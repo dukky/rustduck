@@ -92,7 +92,7 @@ usual default) or `[always]`.
 - **Rated configuration:** every strength figure we publish was measured with `Threads=1`.
 - **Threads:** Lazy SMP, up to 32 threads. In our self-play tests 4 threads measured about +80 Elo over 1
   thread (short time control); 8 or more threads work but have not been measured yet.
-- **Hash:** 1-2048 MB (default 64); 256 MB or more is recommended for longer time controls. Each search
+- **Hash:** 1-2048 MB (default 256). Each search
   thread also uses a 32 MB evaluation cache, and the embedded net takes about 40 MB.
 - **Which binary:** `x86-64-v3` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
   `x86-64-v2` for older ones. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
