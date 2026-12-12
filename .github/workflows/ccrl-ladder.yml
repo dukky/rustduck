@@ -404,8 +404,8 @@ jobs:
                       if factors:
                           row["tc_factor_mean"] = round(sum(factors) / len(factors), 4)
               git = lambda *a: subprocess.run(["git", *a], check=True)
-              git("config", "user.name", "rustfish-queue")
-              git("config", "user.email", "rustfish-queue@users.noreply.github.com")
+              git("config", "user.name", "rustduck-queue")
+              git("config", "user.email", "rustduck-queue@users.noreply.github.com")
               for attempt in range(5):
                   git("fetch", "-q", "origin", "main")
                   git("checkout", "-q", "-B", "main", "origin/main")

@@ -4,10 +4,10 @@ Rustduck is a UCI chess engine written in Rust with no dependencies beyond the R
 uses an NNUE evaluation (a neural network embedded in the binary) and an alpha-beta search. It was called
 rustfish during development and was renamed in December 2026 because another engine already used that name.
 
-| | |
+| | Details |
 |---|---|
-| Strength | **3677** (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval 3662-3692, 12 December 2026 |
-| Live progress | **https://rustduck-dash.dev.duk.im**: strength over time, the test in flight, recent results, the roadmap |
+| Strength | **3690** (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval 3676-3704, 12 December 2026 |
+| Live progress | [rustduck-dash.dev.duk.im](https://rustduck-dash.dev.duk.im): strength over time, the test in flight, recent results, the roadmap |
 | Releases | [GitHub releases](https://github.com/dukky/rustduck/releases): binaries and release notes |
 | Roadmap | [`plan.md`](plan.md) |
 | Licence | Apache License 2.0 ([`LICENSE`](LICENSE)); credits and data licences in [`CREDITS.md`](CREDITS.md) |
@@ -69,7 +69,7 @@ may ask you to confirm ("More info", "Run anyway").
 
 | Option | Default | Notes |
 |---|---|---|
-| `Hash` | 64 | transposition table in MB (1-2048); 256 or more for long games |
+| `Hash` | 256 | transposition table in MB (1-2048) |
 | `Threads` | 1 | search threads (Lazy SMP); rating lists usually test with 1 |
 | `Clear Hash` | | empties the transposition table |
 | `SyzygyPath` | empty | Syzygy tablebase folder(s), separated by `;` on Windows and `:` elsewhere |

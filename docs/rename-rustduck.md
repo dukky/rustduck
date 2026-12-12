@@ -50,10 +50,11 @@ record of how it was done.
 - The Lichess account is already `rustduck`. Only the Dokku app `rustfish-bot` (server-side, not
   public) keeps the old name (owner decision pending). The dashboard app is now `rustduck-dash` (renamed 12 Dec, served at
   `rustduck-dash.dev.duk.im`; the old `rustfish-dash.dev.duk.im` address still reaches it).
-- The queue's git identity `rustfish-queue` (commits on `queue-state`).
 - Internal JSON keys: `rustfish_sha` (peer-match results), `rustfish_nps_*` and
   `rustfish_bench_nodes` (runner profiles), and the `peer-match.yml` input
   `rustfish_ref`, so existing logs, readers and dispatch commands keep working.
+- (Renamed later: the queue's git identity `rustfish-queue` -> `rustduck-queue`, 12 Dec evening; nothing
+  matched on it.)
 
 ## Before merging (historical: done, merged 11 Dec)
 

@@ -40,12 +40,12 @@ binary must print the bench count in the table above.
 
 Rustduck 1.0 measured the strength in the table above on our own ladder. Rustduck has
 not been tested or listed by CCRL. The latest ladder before the code freeze (12 December
-2026) measured 3677, 95% interval 3662-3692.
+2026, main `c4d4828`) measured 3690, 95% interval 3676-3704.
 
 How that number is measured:
 
 - 440 games at 120+1 against 11 engines with published CCRL Blitz ratings, from 3487
-  to 3773, one CPU each, 64 MB hash, 3-4-5-piece Syzygy tablebases for every engine that
+  to 3773, one CPU each, 64 MB hash (the 1.0 default is 256 MB), 3-4-5-piece Syzygy tablebases for every engine that
   supports them, openings from a standard public book, on GitHub Actions runners.
 - The time control is scaled by each runner's measured speed relative to CCRL's
   reference machine (Stockfish 10 speed, measured under full load), so games get roughly
@@ -87,7 +87,7 @@ possibly downward. The method and its history are in `README.md` and
 
 | Option | Default | Notes |
 |---|---|---|
-| `Hash` | 64 | transposition table in MB (1-2048); 256 or more for long games |
+| `Hash` | 256 | transposition table in MB (1-2048) |
 | `Threads` | 1 | search threads (Lazy SMP), up to 32 |
 | `Clear Hash` | button | empties the transposition table |
 | `Move Overhead` | 10 | ms kept back per move; raise to 50-100 if it loses on time (slow GUI, online play) |
@@ -120,7 +120,7 @@ lacks POPCNT and AVX2. On Apple Silicon a plain `cargo build --release` is as fa
 - **Rated configuration:** every strength figure we publish was measured with `Threads=1`.
 - **Threads:** Lazy SMP, up to 32 threads. In our self-play tests 4 threads measured about +80 Elo over 1
   thread (short time control); 8 or more threads work but have not been measured yet.
-- **Hash:** 1-2048 MB (default 64); 256 MB or more is recommended for longer time controls. Each search
+- **Hash:** 1-2048 MB (default 256). Our check of 256 against 64 MB at 30+0.3 measured no difference (320 games). Each search
   thread also uses a 32 MB evaluation cache, and the embedded net takes about 40 MB.
 - **Which binary:** `x86-64-v3` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
   `x86-64-v2` for older ones. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
