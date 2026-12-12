@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "main",
-      "mode": "ladder",
-      "front": true
-    },
-    {
       "branch": "tuned-stack-3a",
       "mode": "verify",
       "sha": "0f3d6cdd4021ff99ea8109f2d98f2c265c3444fd",
@@ -19,7 +14,15 @@
       "base": "0f785549d1e510544270cbccb4b7ff15b3272a42"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "main",
+    "mode": "ladder",
+    "front": true,
+    "test_id": "q-ladder-1212-2114",
+    "sha": "c4d48286b90a31033ba9aa671cbacca7b1499fd3",
+    "base_sha": "c4d48286b90a31033ba9aa671cbacca7b1499fd3",
+    "started": "2026-12-12T21:14:41Z"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
