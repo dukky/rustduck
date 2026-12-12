@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "tuned-stack-3c",
-      "mode": "stcm",
-      "front": true
-    },
-    {
       "branch": "tuned-stack-3a",
       "mode": "verify",
       "sha": "0f3d6cdd4021ff99ea8109f2d98f2c265c3444fd",
@@ -19,7 +14,17 @@
       "base": "0f785549d1e510544270cbccb4b7ff15b3272a42"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "tuned-stack-3c",
+    "mode": "stcm",
+    "front": true,
+    "test_id": "q-tuned-stack-3c-1212-2228",
+    "sha": "05c20aef6d37d718c46b908a3321ad31b1d98162",
+    "base_sha": "5befb5ef9ed359f173105035c403eaa4f60ed5c5",
+    "started": "2026-12-12T22:28:03Z",
+    "bench": 209132,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
