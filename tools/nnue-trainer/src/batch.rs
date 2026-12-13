@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_l1, head_backward, head_fwd_acc, head_offs, q_w1, sq01, dsq01, head_small_grads, head_w1t, pw_dacc, pw_in, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, ft_l1, head_backward, head_fwd_acc, head_offs, q_w1, sq01, dsq01, head_small_grads, head_w1t, pw_dacc, pw_in, pw_qat, PW_HALF, PW_QX, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -1016,6 +1016,31 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
     let sh = a.sh;
     let h = sh.h;
     let mut e: Vec<f32> = Vec::new();
+    // Pairwise heads: every sample's pairwise inputs, then z1 two samples
+    // at a time (two independent sum chains; each sums in the reference's
+    // order).
+    let mut z1s = [[0.0f32; H1]; FB];
+    if sh.pw() {
+        assert!(a.ss.len() <= FB);
+        for j in 0..a.ss.len() {
+            pw_inputs::<V>(std::slice::from_raw_parts(a.acc.add(j * 2 * h), 2 * h), std::slice::from_raw_parts_mut(a.pwx.add(j * h), h));
+        }
+        let mut j = 0;
+        while j < a.ss.len() {
+            let j2 = (j + 1).min(a.ss.len() - 1);
+            let (b0, b1) = (a.ss[j].bucket, a.ss[j2].bucket);
+            let (za, zb) = pw_z1_pair::<V>(
+                a.p,
+                sh,
+                [b0, b1],
+                [a.pwx.add(j * h), a.pwx.add(j2 * h)],
+                [a.w1t.as_ptr().add(b0 * h * H1), a.w1t.as_ptr().add(b1 * h * H1)],
+            );
+            z1s[j] = za;
+            z1s[j2] = zb;
+            j += 2;
+        }
+    }
     for (j, s) in a.ss.iter().enumerate() {
         let acc = a.acc.add(j * 2 * h);
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
@@ -1053,19 +1078,7 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         out += sum;
         let mut scr = [0.0f32; HS];
         if sh.pw() {
-            // Pairwise inputs once per sample (the W1 gradient reuses them).
-            let accs = std::slice::from_raw_parts(acc, 2 * h);
-            let x = std::slice::from_raw_parts_mut(a.pwx.add(j * h), h);
-            // `pw_at` without its per-input divisions.
-            let half = h / 2;
-            for side in 0..2 {
-                let (a0, x0) = (&accs[side * h..side * h + h], &mut x[side * half..side * half + half]);
-                for (q, v) in x0.iter_mut().enumerate() {
-                    *v = pw_in(a0[q], a0[q + half]);
-                }
-            }
-            let t = a.w1t.as_ptr().add(s.bucket * h * H1);
-            out += pw_head_fwd::<V>(a.p, sh, s.bucket, x, t, a.w2t.as_ptr().add(s.bucket * H1 * H2), &mut scr);
+            out += pw_head_fwd::<V>(a.p, sh, s.bucket, &z1s[j], a.w2t.as_ptr().add(s.bucket * H1 * H2), &mut scr);
         } else if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
@@ -1306,28 +1319,69 @@ unsafe fn pw_w1_grad<V: Simd>(a: &BwdArgs) {
     }
 }
 
+/// Pairwise inputs of one sample (`pw_at` for i in 0..H) into `x`.
+#[inline(always)]
+unsafe fn pw_inputs<V: Simd>(accs: &[f32], x: &mut [f32]) {
+    let h = accs.len() / 2;
+    let half = h / 2;
+    // With QAT (always, outside diagnostics) as vectors: the vector clamp's
+    // +0 for -0 is absorbed by the floor, so the values are the scalar ones
+    // bit for bit.
+    let vec = pw_qat() && half % V::W == 0;
+    for side in 0..2 {
+        let (a0, x0) = (&accs[side * h..side * h + h], &mut x[side * half..side * half + half]);
+        if vec {
+            let (qx, hf) = (V::splat(PW_QX), V::splat(PW_HALF));
+            for q in (0..half).step_by(V::W) {
+                let pr = V::load(a0.as_ptr().add(q)).clamp01().mul(V::load(a0.as_ptr().add(q + half)).clamp01());
+                pr.mul(qx).add(hf).floor().div(qx).store(x0.as_mut_ptr().add(q));
+            }
+        } else {
+            for (q, v) in x0.iter_mut().enumerate() {
+                *v = pw_in(a0[q], a0[q + half]);
+            }
+        }
+    }
+}
+
+/// z1 (`head_forward`'s first layer) of two samples at once: buckets `b`,
+/// pairwise inputs `x` (H each), transposed quantised W1 `t` (`[H][H1]`).
+/// Two independent chains; each sums over i in the reference's order.
+#[inline(always)]
+unsafe fn pw_z1_pair<V: Simd>(p: &[f32], sh: Shape, b: [usize; 2], x: [*const f32; 2], t: [*const f32; 2]) -> ([f32; H1], [f32; H1]) {
+    let n1 = H1 / V::W;
+    let mut z = [[V::zero(); 8]; 2];
+    for s in 0..2 {
+        let b1 = head_offs(sh, b[s])[1];
+        for (r, v) in z[s][..n1].iter_mut().enumerate() {
+            *v = V::load(p.as_ptr().add(b1 + r * V::W));
+        }
+    }
+    for i in 0..sh.h {
+        let (a0, a1) = (V::splat(*x[0].add(i)), V::splat(*x[1].add(i)));
+        let (r0, r1) = (t[0].add(i * H1), t[1].add(i * H1));
+        for r in 0..n1 {
+            z[0][r] = z[0][r].add(a0.mul(V::load(r0.add(r * V::W))));
+            z[1][r] = z[1][r].add(a1.mul(V::load(r1.add(r * V::W))));
+        }
+    }
+    let mut out = ([0.0f32; H1], [0.0f32; H1]);
+    for r in 0..n1 {
+        z[0][r].store(out.0.as_mut_ptr().add(r * V::W));
+        z[1][r].store(out.1.as_mut_ptr().add(r * V::W));
+    }
+    out
+}
+
 /// `head_forward` for a pairwise head with vectors along H1 (z1) and H2
 /// (z2): every z sums its terms in the reference's order, so the result is
 /// bit-identical. `x` = the H pairwise inputs, `t` = this bucket's
 /// quantised `[H][H1]` W1, `w2t` its `[H1][H2]` W2.
 #[inline(always)]
-unsafe fn pw_head_fwd<V: Simd>(p: &[f32], sh: Shape, b: usize, x: &[f32], t: *const f32, w2t: *const f32, scr: &mut [f32; HS]) -> f32 {
-    let [_, b1, _, b2, w3, b3] = head_offs(sh, b);
-    let (n1, n2) = (H1 / V::W, H2 / V::W);
-    let mut z = [V::zero(); 8];
-    for (r, v) in z[..n1].iter_mut().enumerate() {
-        *v = V::load(p.as_ptr().add(b1 + r * V::W));
-    }
-    for (i, &xi) in x.iter().enumerate() {
-        let a = V::splat(xi);
-        let row = t.add(i * H1);
-        for (r, v) in z[..n1].iter_mut().enumerate() {
-            *v = v.add(a.mul(V::load(row.add(r * V::W))));
-        }
-    }
-    for (r, v) in z[..n1].iter().enumerate() {
-        v.store(scr.as_mut_ptr().add(r * V::W));
-    }
+unsafe fn pw_head_fwd<V: Simd>(p: &[f32], sh: Shape, b: usize, z1: &[f32; H1], w2t: *const f32, scr: &mut [f32; HS]) -> f32 {
+    let [_, _, _, b2, w3, b3] = head_offs(sh, b);
+    let n2 = H2 / V::W;
+    scr[..H1].copy_from_slice(z1);
     let mut zz = [V::zero(); 8];
     for (r, v) in zz[..n2].iter_mut().enumerate() {
         *v = V::load(p.as_ptr().add(b2 + r * V::W));

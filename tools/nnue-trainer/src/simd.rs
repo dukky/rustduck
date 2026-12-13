@@ -75,6 +75,9 @@ pub trait Simd: Copy {
     unsafe fn store(self, p: *mut f32);
     unsafe fn add(self, o: Self) -> Self;
     unsafe fn mul(self, o: Self) -> Self;
+    /// IEEE division and floor (exact, as the scalar ops).
+    unsafe fn div(self, o: Self) -> Self;
+    unsafe fn floor(self) -> Self;
     /// `x.clamp(0, 1)` (for non-NaN x; may differ in the sign of a zero,
     /// which no caller can observe: only `a * a` and masked uses follow).
     unsafe fn clamp01(self) -> Self;
@@ -204,6 +207,22 @@ impl Simd for Portable {
         Portable(r)
     }
     #[inline(always)]
+    unsafe fn div(self, o: Self) -> Self {
+        let mut r = self.0;
+        for i in 0..8 {
+            r[i] /= o.0[i];
+        }
+        Portable(r)
+    }
+    #[inline(always)]
+    unsafe fn floor(self) -> Self {
+        let mut r = self.0;
+        for x in &mut r {
+            *x = x.floor();
+        }
+        Portable(r)
+    }
+    #[inline(always)]
     unsafe fn clamp01(self) -> Self {
         let mut r = self.0;
         for x in &mut r {
@@ -265,6 +284,16 @@ mod x86 {
         #[target_feature(enable = "avx2,fma")]
         unsafe fn mul(self, o: Self) -> Self {
             Avx2(_mm256_mul_ps(self.0, o.0))
+        }
+        #[inline]
+        #[target_feature(enable = "avx2,fma")]
+        unsafe fn div(self, o: Self) -> Self {
+            Avx2(_mm256_div_ps(self.0, o.0))
+        }
+        #[inline]
+        #[target_feature(enable = "avx2,fma")]
+        unsafe fn floor(self) -> Self {
+            Avx2(_mm256_floor_ps(self.0))
         }
         #[inline]
         #[target_feature(enable = "avx2,fma")]
@@ -337,6 +366,16 @@ mod x86 {
         }
         #[inline]
         #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2,fma")]
+        unsafe fn div(self, o: Self) -> Self {
+            Avx512(_mm512_div_ps(self.0, o.0))
+        }
+        #[inline]
+        #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2,fma")]
+        unsafe fn floor(self) -> Self {
+            Avx512(_mm512_roundscale_ps::<{ _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC }>(self.0))
+        }
+        #[inline]
+        #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2,fma")]
         unsafe fn clamp01(self) -> Self {
             Avx512(_mm512_min_ps(_mm512_max_ps(self.0, _mm512_setzero_ps()), _mm512_set1_ps(1.0)))
         }
@@ -406,6 +445,14 @@ mod arm {
         #[inline(always)]
         unsafe fn mul(self, o: Self) -> Self {
             Neon(vmulq_f32(self.0, o.0))
+        }
+        #[inline(always)]
+        unsafe fn div(self, o: Self) -> Self {
+            Neon(vdivq_f32(self.0, o.0))
+        }
+        #[inline(always)]
+        unsafe fn floor(self) -> Self {
+            Neon(vrndmq_f32(self.0))
         }
         #[inline(always)]
         unsafe fn clamp01(self) -> Self {

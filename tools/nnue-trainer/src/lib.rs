@@ -437,6 +437,12 @@ thread_local! {
     static NO_QAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Is the pairwise fake quantisation on (`pw_in` rounds)?
+#[inline(always)]
+pub(crate) fn pw_qat() -> bool {
+    qat()
+}
+
 #[inline(always)]
 fn qat() -> bool {
     #[cfg(test)]
