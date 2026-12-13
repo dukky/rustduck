@@ -257,6 +257,8 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmplimitd1" => engine.search_params.lmp_limit_d1 = v.clamp(0, 24),
             "lmplimitd2" => engine.search_params.lmp_limit_d2 = v.clamp(0, 32),
             "lmplimitd3" => engine.search_params.lmp_limit_d3 = v.clamp(0, 40),
+            "lmplimitd4" => engine.search_params.lmp_limit_d4 = v.clamp(0, 40),
+            "lmplimitd5" => engine.search_params.lmp_limit_d5 = v.clamp(0, 40),
             "lmrminmoveindex" => engine.search_params.lmr_min_move_index = v.clamp(1, 24),
             "lmrextramoveindex" => engine.search_params.lmr_extra_move_index = v.clamp(1, 32),
             "nodetmbase" => engine.search_params.node_tm_base = (v.max(0) as u64).clamp(110, 300),

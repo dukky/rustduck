@@ -982,6 +982,8 @@ struct SearchParams {
     // Plies the TT move loses when not singular but its TT score is >= beta.
     se_negative_extension: i32,
     lmp_limit_d3: usize,
+    lmp_limit_d4: usize,
+    lmp_limit_d5: usize,
     lmr_min_depth: i32,
     // Extra LMR plies for quiets at nodes whose static eval is not improving.
     lmr_not_improving: i32,
@@ -1016,6 +1018,8 @@ impl Default for SearchParams {
             se_negative_extension: 1,
             lmp_limit_d2: 9,
             lmp_limit_d3: 13,
+            lmp_limit_d4: 18,
+            lmp_limit_d5: 24,
             lmr_min_depth: 3,
             lmr_not_improving: 0,
             lmr_min_move_index: 3,
@@ -1331,6 +1335,8 @@ fn uci_main() {
                 println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
                 println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
                 println!("option name LmpLimitD3 type spin default 13 min 0 max 40");
+                println!("option name LmpLimitD4 type spin default 18 min 0 max 40");
+                println!("option name LmpLimitD5 type spin default 24 min 0 max 40");
                 println!("option name LmrMinDepth type spin default 3 min 1 max 12");
                 println!("option name LmrNotImproving type spin default 0 min 0 max 3");
                 println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
