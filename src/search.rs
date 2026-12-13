@@ -2117,12 +2117,14 @@ fn negamax_body(
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
-            && depth <= 3
+            && depth <= 5
             && best > -(MATE_SCORE - 1000)
         {
             let mut limit = match depth {
                 1 => params.lmp_limit_d1,
                 2 => params.lmp_limit_d2,
+                4 => params.lmp_limit_d4,
+                5 => params.lmp_limit_d5,
                 _ => params.lmp_limit_d3,
             };
             // Good history lets a quiet through the move-count gate later, bad
