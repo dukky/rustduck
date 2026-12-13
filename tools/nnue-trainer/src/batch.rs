@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_l1, head_backward, head_forward, head_fwd_acc, head_offs, q_w1, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, ft_l1, head_backward, head_forward, head_fwd_acc, head_offs, q_w1, head_small_grads, head_w1t, pw_dacc, pw_in, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -970,8 +970,13 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             // Pairwise inputs once per sample (the W1 gradient reuses them).
             let accs = std::slice::from_raw_parts(acc, 2 * h);
             let x = std::slice::from_raw_parts_mut(a.pwx.add(j * h), h);
-            for (i, v) in x.iter_mut().enumerate() {
-                *v = pw_at(accs, h, i);
+            // `pw_at` without its per-input divisions.
+            let half = h / 2;
+            for side in 0..2 {
+                let (a0, x0) = (&accs[side * h..side * h + h], &mut x[side * half..side * half + half]);
+                for (q, v) in x0.iter_mut().enumerate() {
+                    *v = pw_in(a0[q], a0[q + half]);
+                }
             }
             let t = &a.w1t[s.bucket * h * H1..(s.bucket + 1) * h * H1];
             out += head_forward(a.p, sh, s.bucket, |i| x[i], Some(t), &mut scr);
@@ -1009,11 +1014,17 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                 }
                 v.store(ep.add(i0));
             }
-            for i in 0..2 * h {
-                let x = acc[i];
-                let c = x.clamp(0.0, 1.0);
-                let (pi, partner) = pw_lane(h, i);
-                *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e[pi] + l1, acc[partner].clamp(0.0, 1.0));
+            // `pw_lane` without its per-lane divisions: lane side * h + q
+            // pairs with input side * half + q % half and lane q ^ half.
+            let half = h / 2;
+            for side in 0..2 {
+                for q in 0..h {
+                    let i = side * h + q;
+                    let (pi, partner) = if q < half { (side * half + q, i + half) } else { (side * half + q - half, i - half) };
+                    let x = acc[i];
+                    let c = x.clamp(0.0, 1.0);
+                    *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e[pi] + l1, acc[partner].clamp(0.0, 1.0));
+                }
             }
         }
     }
