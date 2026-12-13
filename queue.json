@@ -1,5 +1,26 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "qs-delta-eval",
+      "mode": "stcm"
+    },
+    {
+      "branch": "lmp-deeper",
+      "mode": "stcm"
+    },
+    {
+      "branch": "lmr-root-pv",
+      "mode": "stcm"
+    },
+    {
+      "branch": "lmr-root-close",
+      "mode": "stcm"
+    },
+    {
+      "branch": "nmp-allnode",
+      "mode": "ltc"
+    }
+  ],
   "current": {
     "branch": "main",
     "mode": "ladder",
