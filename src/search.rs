@@ -288,6 +288,9 @@ const LMR_MAX_MOVES: usize = 64;
 const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
+/// A late root move whose previous-iteration score was within this many cp
+/// of that iteration's best is not reduced.
+const ROOT_LMR_CLOSE_MARGIN: i32 = 30;
 
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
@@ -370,6 +373,14 @@ pub(crate) struct Search {
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
     root_nodes: Vec<u64>,
+    /// Each root move's score (from * 64 + to) in the current iteration and
+    /// in the previous completed one, the previous iteration's best score,
+    /// and the depth `root_scores` belongs to. Allocated by search_root.
+    root_scores: Vec<i32>,
+    root_prev_scores: Vec<i32>,
+    root_prev_best: i32,
+    root_last_best: i32,
+    root_iter_depth: i32,
     /// rep_stack index of the position after the most recent null move on
     /// the current path (0 when there is none); repetition lookahead must
     /// not reach behind it.
@@ -411,6 +422,11 @@ impl Search {
             excluded: [None; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
+            root_scores: Vec::new(),
+            root_prev_scores: Vec::new(),
+            root_prev_best: -INF,
+            root_last_best: -INF,
+            root_iter_depth: 0,
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
@@ -1407,6 +1423,18 @@ fn search_root(
     if search.root_nodes.is_empty() {
         search.root_nodes = vec![0; 64 * 64];
     }
+    if search.root_scores.is_empty() {
+        search.root_scores = vec![-INF; 64 * 64];
+        search.root_prev_scores = vec![-INF; 64 * 64];
+    }
+    // A new iteration: the scores so far (the last, completed aspiration
+    // window of the previous depth) become the previous iteration's.
+    if depth != search.root_iter_depth {
+        std::mem::swap(&mut search.root_scores, &mut search.root_prev_scores);
+        search.root_scores.fill(-INF);
+        search.root_prev_best = search.root_last_best;
+        search.root_iter_depth = depth;
+    }
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {
         if search.should_stop() {
@@ -1437,7 +1465,16 @@ fn search_root(
             );
         } else {
             let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
-                ROOT_LMR_REDUCTION
+                // Close to the best move last iteration: search it unreduced.
+                let prev = search.root_prev_scores[root_node_index(mv)];
+                if prev > -INF
+                    && search.root_prev_best > -INF
+                    && prev >= search.root_prev_best - ROOT_LMR_CLOSE_MARGIN
+                {
+                    (ROOT_LMR_REDUCTION - 1).max(0)
+                } else {
+                    ROOT_LMR_REDUCTION
+                }
             } else {
                 0
             };
@@ -1501,6 +1538,7 @@ fn search_root(
         if search.stop {
             return (best_score, best_move, false);
         }
+        search.root_scores[root_node_index(mv)] = score;
 
         if score > best_score {
             best_score = score;
@@ -1514,6 +1552,7 @@ fn search_root(
         }
     }
 
+    search.root_last_best = best_score;
     let bound = if best_score <= alpha_orig {
         Bound::Upper
     } else if best_score >= beta {
