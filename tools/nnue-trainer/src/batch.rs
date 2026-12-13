@@ -298,13 +298,15 @@ pub struct BatchTrainer {
     /// Pairwise heads: per accumulator slot, each sample's pairwise inputs (H),
     /// computed once by the output layer and reused by the W1 gradient.
     pwx: [ABuf; NACC],
-    /// Pairwise heads: W1 of every output bucket, quantised, in its own
-    /// `[H1][H]` layout (the dLoss/dinput product runs along H).
+    /// Pairwise heads: W1 of every output bucket, quantised, tile-major
+    /// `[H / TB][H1][TB]` (the dLoss/dinput product runs along H; a tile's
+    /// H1 rows contiguous so they don't alias in L1).
     w1q: Vec<f32>,
     /// Pairwise heads: this batch's head gradients in cache-line-owned
     /// slots, so that column tiles running at once never write the same
     /// line (the head's own params are not 64-byte aligned in `grest`).
-    /// `gw1`: W1 gradient `[bucket][H1][H]`; `gsm`: per bucket `H2 + 1`
+    /// `gw1`: W1 gradient tile-major, `[bucket][H / TB][H1][TB]` (a tile's
+    /// rows contiguous: rows H floats apart alias in L1); `gsm`: per bucket `H2 + 1`
     /// slots of `SL` floats, slot m = [W2 row m, b2[m], W3[m]], the last
     /// slot = [b1, b3]. Folded into `grest` at the end of `run`.
     gw1: ABuf,
@@ -541,8 +543,12 @@ impl BatchTrainer {
             let hn = H1 * self.sh.h;
             for b in 0..self.sh.buckets {
                 let w1 = head_offs(self.sh, b)[0];
-                for (d, &w) in self.w1q[b * hn..(b + 1) * hn].iter_mut().zip(&p[w1..w1 + hn]) {
-                    *d = q_w1(w);
+                let h = self.sh.h;
+                let dst = &mut self.w1q[b * hn..(b + 1) * hn];
+                for k in 0..H1 {
+                    for i in 0..h {
+                        dst[(i / TB * H1 + k) * TB + i % TB] = q_w1(p[w1 + k * h + i]);
+                    }
                 }
                 let w2 = head_offs(self.sh, b)[2];
                 for m in 0..H2 {
@@ -759,8 +765,12 @@ impl BatchTrainer {
                     *gr.add(dst - fb) += *src;
                     *src = 0.0;
                 };
-                for x in 0..H1 * h {
-                    add(w1 + x, gw1.add(b * H1 * h + x));
+                for c in 0..h / TB {
+                    for k in 0..H1 {
+                        for r in 0..TB {
+                            add(w1 + k * h + c * TB + r, gw1.add(((b * (h / TB) + c) * H1 + k) * TB + r));
+                        }
+                    }
                 }
                 let sl = gsm.add(b * (H2 + 1) * SL);
                 for m in 0..H2 {
@@ -1081,12 +1091,18 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             e.resize(h, 0.0);
             let w1 = a.w1q.as_ptr().add(s.bucket * H1 * h);
             let ep = e.as_mut_ptr();
-            for i0 in (0..h).step_by(V::W) {
-                let mut v = V::zero();
+            for c in 0..h / TB {
+                let wc = w1.add(c * H1 * TB);
+                let mut v = [V::zero(); 16];
                 for (k, &dzk) in dz.iter().enumerate() {
-                    v = v.add(V::splat(dzk).mul(V::load(w1.add(k * h + i0))));
+                    let dk = V::splat(dzk);
+                    for (r, x) in v[..TB / V::W].iter_mut().enumerate() {
+                        *x = x.add(dk.mul(V::load(wc.add(k * TB + r * V::W))));
+                    }
                 }
-                v.store(ep.add(i0));
+                for (r, x) in v[..TB / V::W].iter().enumerate() {
+                    x.store(ep.add(c * TB + r * V::W));
+                }
             }
             // dLoss/dacc of every lane (`pw_lane`/`pw_dacc` as vectors): lane
             // side * h + q pairs with lane q ^ half and uses input
@@ -1207,7 +1223,7 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
             }
             for k in 0..H1 {
                 let dz = V::splat(scr[H1 + H2 + k]);
-                let gq = a.gw1.add((s.bucket * H1 + k) * h + col);
+                let gq = a.gw1.add(((s.bucket * (h / TB) + a.c) * H1 + k) * TB);
                 for (q, x) in xv[..n].iter().enumerate() {
                     let p = gq.add(q * V::W);
                     V::load(p).add(dz.mul(*x)).store(p);
