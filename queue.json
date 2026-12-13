@@ -1,14 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "tuned-stack-3b",
-    "mode": "verify",
-    "sha": "ec16500c995b25a001560cd15abcf009ad3f996c",
-    "base": "0f785549d1e510544270cbccb4b7ff15b3272a42",
-    "test_id": "q-tuned-stack-3b-verify-1213-0415",
-    "base_sha": "0f785549d1e510544270cbccb4b7ff15b3272a42",
-    "started": "2026-12-13T04:15:08Z"
-  },
+  "current": null,
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
