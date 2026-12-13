@@ -1088,16 +1088,34 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                 }
                 v.store(ep.add(i0));
             }
-            // `pw_lane` without its per-lane divisions: lane side * h + q
-            // pairs with input side * half + q % half and lane q ^ half.
+            // dLoss/dacc of every lane (`pw_lane`/`pw_dacc` as vectors): lane
+            // side * h + q pairs with lane q ^ half and uses input
+            // side * half + q % half; outside (0, 1) it is +0.
             let half = h / 2;
+            let (gv, two, l1v) = (V::splat(g), V::splat(2.0), V::splat(l1));
             for side in 0..2 {
-                for q in 0..h {
-                    let i = side * h + q;
-                    let (pi, partner) = if q < half { (side * half + q, i + half) } else { (side * half + q - half, i - half) };
-                    let x = acc[i];
-                    let c = x.clamp(0.0, 1.0);
-                    *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e[pi] + l1, acc[partner].clamp(0.0, 1.0));
+                let base = side * h;
+                if half % V::W != 0 {
+                    // A vector would straddle the halves: scalar.
+                    for q in 0..h {
+                        let i = base + q;
+                        let (pi, partner) = if q < half { (side * half + q, i + half) } else { (side * half + q - half, i - half) };
+                        let x = acc[i];
+                        let c = x.clamp(0.0, 1.0);
+                        *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e[pi] + l1, acc[partner].clamp(0.0, 1.0));
+                    }
+                    continue;
+                }
+                for q in (0..h).step_by(V::W) {
+                    let i = base + q;
+                    let partner = if q < half { i + half } else { i - half };
+                    let pi = side * half + if q < half { q } else { q - half };
+                    let x = V::load(acc.as_ptr().add(i));
+                    let c = x.clamp01();
+                    let lin = gv.mul(V::load(ow.as_ptr().add(i))).mul(two).mul(c);
+                    let dp = V::load(ep.add(pi)).add(l1v);
+                    let cp = V::load(acc.as_ptr().add(partner)).clamp01();
+                    V::select_in01(x, lin.add(dp.mul(cp))).store(d.add(i));
                 }
             }
         }
