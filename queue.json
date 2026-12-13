@@ -7,16 +7,7 @@
       "base": "0f785549d1e510544270cbccb4b7ff15b3272a42"
     }
   ],
-  "current": {
-    "branch": "tuned-stack-3a",
-    "mode": "verify",
-    "sha": "0f3d6cdd4021ff99ea8109f2d98f2c265c3444fd",
-    "base": "3e725b99ab3ec160669319d9c00519c38875c437",
-    "passed_over": 1,
-    "test_id": "q-tuned-stack-3a-verify-1213-0002",
-    "base_sha": "3e725b99ab3ec160669319d9c00519c38875c437",
-    "started": "2026-12-13T00:02:14Z"
-  },
+  "current": null,
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
