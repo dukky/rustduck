@@ -1,8 +1,4 @@
-# Rustduck 1.0 (draft release notes)
-
-> Draft for the release planned for Sunday 13 December 2026. Before publishing, replace
-> the four placeholders in the "Release candidate" table below (and nowhere else) with
-> the release-candidate ladder and the release workflow's bench.
+# Rustduck 1.0
 
 **Rustduck 1.0** (UCI `id name Rustduck 1.0`, `id author dukky`), from
 https://github.com/dukky/rustduck.
@@ -15,9 +11,9 @@ development; it was renamed because another engine already uses that name.
 
 | | |
 |---|---|
-| Commit | `{{RC_SHA}}` |
-| Strength | **{{LADDER}}** (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval {{LADDER_CI}} |
-| Bench | `{{BENCH}}` nodes (every binary must print this for `bench`) |
+| Commit | tag `v1.0`; the engine is identical to `c4d4828`, the commit the ladder measured |
+| Strength | **3690** (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval 3676-3704 |
+| Bench | `177847` nodes (every binary must print this for `bench`) |
 
 ## Downloads
 
@@ -136,6 +132,8 @@ lacks POPCNT and AVX2. On Apple Silicon a plain `cargo build --release` is as fa
   until set). The prober was validated against 3-5-piece tables; 6- and 7-piece tables
   follow the same format but were not validated.
 - No pondering, no MultiPV, no Chess960, no `go mate` or `searchmoves`.
+- Search output is minimal: `info` lines show the best move only as the PV (no full line), and no
+  `seldepth`, `nps` or `hashfull`. Planned for 1.0.1.
 - Multi-threaded play was measured at 4 threads (STC); more threads work but are
   untested for strength.
 - No Windows large pages yet.
