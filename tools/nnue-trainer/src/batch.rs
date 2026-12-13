@@ -1197,6 +1197,7 @@ unsafe fn bwd_impl<V: Simd>(a: &BwdArgs) {
 /// they start (both perspectives).
 #[inline(always)]
 unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
+    pw_w1_grad::<V>(a);
     let sh = a.sh;
     let h = sh.h;
     let n = TB / V::W;
@@ -1213,23 +1214,6 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
         }
         let scr = &*(a.hs.add(j * HS) as *const [f32; HS]);
         head_small_slots(sh, g, scr, a.gsm.add(s.bucket * (H2 + 1) * SL), a.c, sh.h / TB);
-        {
-            // W1 gradient of pairwise inputs col..col + TB (each tile owns TB
-            // of the H inputs): gW1[k][i] += dz[k] * x[i], in sample order.
-            let x0 = a.pwx.add(j * h + col);
-            let mut xv = [V::zero(); 16];
-            for (q, x) in xv[..n].iter_mut().enumerate() {
-                *x = V::load(x0.add(q * V::W));
-            }
-            for k in 0..H1 {
-                let dz = V::splat(scr[H1 + H2 + k]);
-                let gq = a.gw1.add(((s.bucket * (h / TB) + a.c) * H1 + k) * TB);
-                for (q, x) in xv[..n].iter().enumerate() {
-                    let p = gq.add(q * V::W);
-                    V::load(p).add(dz.mul(*x)).store(p);
-                }
-            }
-        }
         for side in 0..2 {
             let off = s.bucket * 2 * h + side * h + col;
             let x0 = a.acc.add(j * 2 * h + side * h + col);
@@ -1250,6 +1234,67 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
                 for k in 0..n {
                     let q = row.add(k * V::W);
                     V::load(q).add(d[k]).store(q);
+                }
+            }
+        }
+    }
+}
+
+/// Pairwise heads: the W1 gradient of pairwise inputs `col..col + TB`
+/// (column tile `c` owns TB of the H inputs), gW1[k][i] += dz[k] * x[i].
+/// Samples are taken bucket by bucket (sample order within a bucket, the
+/// only order an element sees), with KG rows of the gradient in registers.
+#[inline(always)]
+unsafe fn pw_w1_grad<V: Simd>(a: &BwdArgs) {
+    const KG: usize = 8;
+    let (sh, h) = (a.sh, a.sh.h);
+    let n = TB / V::W;
+    let col = a.c * TB;
+    let mut start = [0usize; 65];
+    assert!(sh.buckets <= 64);
+    for s in a.ss {
+        start[s.bucket + 1] += 1;
+    }
+    for b in 0..sh.buckets {
+        start[b + 1] += start[b];
+    }
+    let mut order = vec![0u32; a.ss.len()];
+    let mut fill = start;
+    for (j, s) in a.ss.iter().enumerate() {
+        order[fill[s.bucket]] = j as u32;
+        fill[s.bucket] += 1;
+    }
+    for b in 0..sh.buckets {
+        let group = &order[start[b]..start[b + 1]];
+        if group.is_empty() {
+            continue;
+        }
+        let g0 = a.gw1.add((b * (h / TB) + a.c) * H1 * TB);
+        for k0 in (0..H1).step_by(KG) {
+            let mut acc = [[V::zero(); 4]; KG];
+            for (kk, r) in acc.iter_mut().enumerate() {
+                for (q, v) in r[..n].iter_mut().enumerate() {
+                    *v = V::load(g0.add((k0 + kk) * TB + q * V::W));
+                }
+            }
+            for &j in group {
+                let j = j as usize;
+                let x0 = a.pwx.add(j * h + col);
+                let mut xv = [V::zero(); 4];
+                for (q, x) in xv[..n].iter_mut().enumerate() {
+                    *x = V::load(x0.add(q * V::W));
+                }
+                let dz = a.hs.add(j * HS + H1 + H2 + k0);
+                for (kk, r) in acc.iter_mut().enumerate() {
+                    let d = V::splat(*dz.add(kk));
+                    for (q, v) in r[..n].iter_mut().enumerate() {
+                        *v = v.add(d.mul(xv[q]));
+                    }
+                }
+            }
+            for (kk, r) in acc.iter().enumerate() {
+                for (q, v) in r[..n].iter().enumerate() {
+                    v.store(g0.add((k0 + kk) * TB + q * V::W));
                 }
             }
         }
