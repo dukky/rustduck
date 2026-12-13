@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "lmp-deeper",
-      "mode": "stcm"
-    },
-    {
       "branch": "lmr-root-pv",
       "mode": "stcm"
     },
@@ -17,7 +13,16 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "lmp-deeper",
+    "mode": "stcm",
+    "test_id": "q-lmp-deeper-1213-2129",
+    "sha": "dc750f6b4149cb2225f7f80e582ad45acae6f909",
+    "base_sha": "b44da2d6ce3c289fcc25d4463427e1df5031d406",
+    "started": "2026-12-13T21:30:00Z",
+    "bench": 165002,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
