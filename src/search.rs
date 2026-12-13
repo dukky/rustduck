@@ -288,6 +288,9 @@ const LMR_MAX_MOVES: usize = 64;
 const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
+/// PV nodes at most this many plies from the root reduce their 2nd..4th
+/// moves one ply less in LMR.
+const NEAR_ROOT_PV_MAX_PLY: usize = 2;
 
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
@@ -2234,6 +2237,12 @@ fn negamax_body(
                 }
                 if pv_node {
                     r -= params.lmr_pv_node * crate::tunables::LMR_ONE;
+                    // Near the root the second-best quiet is under-searched:
+                    // the 2nd..4th moves of a PV node at ply <= 2 reduce one
+                    // ply less.
+                    if ply <= NEAR_ROOT_PV_MAX_PLY && (1..=3).contains(&idx) {
+                        r -= crate::tunables::LMR_ONE;
+                    }
                 }
                 // Reduce more when our static eval is not improving.
                 if !improving {
