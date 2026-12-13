@@ -1095,7 +1095,7 @@ fn permute_neurons(p: &[f32], sh: Shape, perm: &[usize]) -> Vec<f32> {
 }
 
 #[inline(always)]
-fn sq01(z: f32) -> f32 {
+pub(crate) fn sq01(z: f32) -> f32 {
     let c = z.clamp(0.0, 1.0);
     c * c
 }

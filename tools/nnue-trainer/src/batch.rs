@@ -37,13 +37,16 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_l1, head_backward, head_forward, head_fwd_acc, head_offs, q_w1, head_small_grads, head_w1t, pw_dacc, pw_in, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, ft_l1, head_backward, head_forward, head_fwd_acc, head_offs, q_w1, sq01, head_small_grads, head_w1t, pw_dacc, pw_in, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
 
 /// Backward column tile (floats): one 64-byte cache line.
 pub const TB: usize = 16;
+/// Pairwise heads: floats per small-gradient slot (`gsm`), a whole number
+/// of cache lines holding an H1 row plus two scalars.
+const SL: usize = (H1 + 2).div_ceil(16) * 16;
 /// Forward register tile (floats).
 const TF: usize = 64;
 /// Samples per forward unit.
@@ -298,6 +301,14 @@ pub struct BatchTrainer {
     /// Pairwise heads: W1 of every output bucket, quantised, in its own
     /// `[H1][H]` layout (the dLoss/dinput product runs along H).
     w1q: Vec<f32>,
+    /// Pairwise heads: this batch's head gradients in cache-line-owned
+    /// slots, so that column tiles running at once never write the same
+    /// line (the head's own params are not 64-byte aligned in `grest`).
+    /// `gw1`: W1 gradient `[bucket][H1][H]`; `gsm`: per bucket `H2 + 1`
+    /// slots of `SL` floats, slot m = [W2 row m, b2[m], W3[m]], the last
+    /// slot = [b1, b3]. Folded into `grest` at the end of `run`.
+    gw1: ABuf,
+    gsm: ABuf,
     /// The batch's decoded samples.
     samples: Vec<Sample>,
     /// Per sub-batch, its `(sample << 1) | side` pairs stably sorted by the
@@ -358,6 +369,8 @@ impl BatchTrainer {
             w1t: vec![0.0; sh.buckets * if sh.hd > 0 { sh.head_in() * H1 } else { 0 }],
             pwx: std::array::from_fn(|_| ABuf::new(if sh.pw() { sb * sh.h } else { 0 })),
             w1q: vec![0.0; if sh.pw() { sh.buckets * H1 * sh.h } else { 0 }],
+            gw1: ABuf::new(if sh.pw() { sh.buckets * H1 * sh.h } else { 0 }),
+            gsm: ABuf::new(if sh.pw() { sh.buckets * (H2 + 1) * SL } else { 0 }),
             samples: vec![blank; sb],
             pairs: Vec::new(),
             grad: Vec::new(),
@@ -532,6 +545,7 @@ impl BatchTrainer {
         let w1t = &self.w1t[..];
         let w1q = &self.w1q[..];
         let pwxs: [Ptr; NACC] = std::array::from_fn(|i| self.pwx[i].ptr());
+        let (gw1, gsm) = (self.gw1.ptr(), self.gsm.ptr());
         let samples = SPtr(self.samples.as_mut_ptr());
         let pairs = UPtr(self.pairs.as_mut_ptr());
         let grad = Ptr(self.grad.as_mut_ptr());
@@ -657,7 +671,7 @@ impl BatchTrainer {
                     let len = sb_len(k);
                     let ss = std::slice::from_raw_parts(samples.get().add(k * sb), len);
                     let gr = std::slice::from_raw_parts(grad.get().add(k * sb), len);
-                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), pwx: pwxs[k % NACC].get(), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
+                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), pwx: pwxs[k % NACC].get(), gw1: gw1.get(), gsm: gsm.get(), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
                     bwd_dispatch(isa, &a);
                     tile_k[u].store(k + 1, Ordering::Release);
                     bwd_done[k].fetch_add(1, Ordering::AcqRel);
@@ -711,7 +725,47 @@ impl BatchTrainer {
                 }
             });
         }
+        if self.sh.pw() {
+            self.fold_head_grads();
+        }
         self.loss.iter().map(|&l| l as f64).sum()
+    }
+
+    /// Pairwise heads: adds the batch's slot gradients (`gw1`, `gsm`) into
+    /// `grest` and clears them. `grest` is zero there before (AdamW clears
+    /// it), and each slot summed its samples in order, so the values equal
+    /// those of summing straight into `grest`.
+    fn fold_head_grads(&mut self) {
+        let sh = self.sh;
+        let (h, fb) = (sh.h, sh.ft_b());
+        let gr = self.grest.ptr().get();
+        let (gw1, gsm) = (self.gw1.ptr().get(), self.gsm.ptr().get());
+        unsafe {
+            for b in 0..sh.buckets {
+                let [w1, b1, w2, b2, w3, b3] = head_offs(sh, b);
+                let add = |dst: usize, src: *mut f32| {
+                    *gr.add(dst - fb) += *src;
+                    *src = 0.0;
+                };
+                for x in 0..H1 * h {
+                    add(w1 + x, gw1.add(b * H1 * h + x));
+                }
+                let sl = gsm.add(b * (H2 + 1) * SL);
+                for m in 0..H2 {
+                    let r = sl.add(m * SL);
+                    for k in 0..H1 {
+                        add(w2 + m * H1 + k, r.add(k));
+                    }
+                    add(b2 + m, r.add(H1));
+                    add(w3 + m, r.add(H1 + 1));
+                }
+                let r = sl.add(H2 * SL);
+                for k in 0..H1 {
+                    add(b1 + k, r.add(k));
+                }
+                add(b3, r.add(H1));
+            }
+        }
     }
 
     /// Rebuilds the tile-major FT copy (merged rows with the factoriser)
@@ -842,6 +896,9 @@ struct BwdArgs<'a> {
     /// Pairwise heads: the sub-batch's dLoss/dacc and pairwise inputs.
     dacc: *const f32,
     pwx: *const f32,
+    /// Pairwise heads: the batch's slot gradients (`BatchTrainer::gw1`, `gsm`).
+    gw1: *mut f32,
+    gsm: *mut f32,
     grad: &'a [f32],
     gft: *mut f32,
     grest: *mut f32,
@@ -1104,11 +1161,10 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
             *gob.add(s.bucket) += g;
         }
         let scr = &*(a.hs.add(j * HS) as *const [f32; HS]);
-        head_small_grads(sh, s.bucket, g, scr, std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB);
+        head_small_slots(sh, g, scr, a.gsm.add(s.bucket * (H2 + 1) * SL), a.c, sh.h / TB);
         {
             // W1 gradient of pairwise inputs col..col + TB (each tile owns TB
             // of the H inputs): gW1[k][i] += dz[k] * x[i], in sample order.
-            let w1 = head_offs(sh, s.bucket)[0];
             let x0 = a.pwx.add(j * h + col);
             let mut xv = [V::zero(); 16];
             for (q, x) in xv[..n].iter_mut().enumerate() {
@@ -1116,7 +1172,7 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
             }
             for k in 0..H1 {
                 let dz = V::splat(scr[H1 + H2 + k]);
-                let gq = a.grest.add(w1 + k * h + col - sh.ft_b());
+                let gq = a.gw1.add((s.bucket * H1 + k) * h + col);
                 for (q, x) in xv[..n].iter().enumerate() {
                     let p = gq.add(q * V::W);
                     V::load(p).add(dz.mul(*x)).store(p);
@@ -1146,6 +1202,31 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
                 }
             }
         }
+    }
+}
+
+/// `head_small_grads` (same per-element expressions, in sample order) into
+/// one bucket's `gsm` slots: unit `part` of `parts` owns the slots of rows
+/// m with `m % parts == part`, and part 0 also the [b1, b3] slot.
+#[inline(always)]
+unsafe fn head_small_slots(sh: Shape, g: f32, scr: &[f32; HS], sl: *mut f32, part: usize, parts: usize) {
+    let (z, d) = scr.split_at(H1 + H2);
+    if part == 0 {
+        let r = sl.add(H2 * SL);
+        *r.add(H1) += g;
+        for k in 0..H1 {
+            *r.add(k) += d[k];
+        }
+    }
+    let mut m = part;
+    while m < H2 {
+        let r = sl.add(m * SL);
+        *r.add(H1 + 1) += g * sq01(z[H1 + m]);
+        *r.add(H1) += d[H1 + m];
+        for k in 0..sh.h1_act() {
+            *r.add(k) += d[H1 + m] * sq01(z[k]);
+        }
+        m += parts;
     }
 }
 
