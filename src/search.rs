@@ -742,7 +742,9 @@ struct MovePicker {
     tt_move: Option<Move>,
     tt_yielded: bool,
     bufs: PickerBufs,
-    total: usize,
+    // Includes discarded captures. Qsearch still stores its fail-low TT
+    // bound when every generated move lost material.
+    generated: usize,
     /// Opponent attack mask the quiet history was read with (see `history_threats`).
     threats: u64,
 }
@@ -777,7 +779,7 @@ impl MovePicker {
                 tt_move: None,
                 tt_yielded: true,
                 bufs,
-                total: 0,
+                generated: 0,
                 threats: 0,
             };
         }
@@ -797,7 +799,7 @@ impl MovePicker {
             tt_move: None,
             tt_yielded: false,
             bufs,
-            total: 0,
+            generated: move_buf.len(),
             threats,
         };
         // The quiet scores below are `quiet_stage_score` / `is_priority_quiet`
@@ -807,7 +809,6 @@ impl MovePicker {
             .map(|prev| &engine.continuation_history[color_index(side)][prev.to as usize]);
 
         for mv in move_buf.iter().copied() {
-            picker.total += 1;
             if Some(mv) == tt_move {
                 picker.tt_move = Some(mv);
                 continue;
@@ -817,6 +818,11 @@ impl MovePicker {
             // captures by SEE, never treated as quiets.
             if is_tactical_move(board, mv) {
                 let see_score = see(board, mv);
+                // Both capture-only callers discard the entire losing stage.
+                // TT moves above still use the caller's own SEE threshold.
+                if captures_only && see_score < 0 {
+                    continue;
+                }
                 let score = capture_stage_score_from_see(board, mv, see_score)
                     + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
                 let e = (mv, score);
@@ -857,7 +863,7 @@ impl MovePicker {
     }
 
     fn is_empty(&self) -> bool {
-        self.total == 0
+        self.generated == 0
     }
 
     fn next(&mut self) -> Option<(Move, Stage)> {
@@ -1875,8 +1881,8 @@ fn negamax_body(
                 true,
                 &mut search.move_buf,
             );
-            while let Some((mv, stage)) = picker.next() {
-                if stage == Stage::BadCapture || !see_ge(board, mv, see_threshold) {
+            while let Some((mv, _)) = picker.next() {
+                if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
                 let undo = board.make_move(mv);
@@ -2513,19 +2519,13 @@ fn quiescence(
     }
 
     while let Some((mv, stage)) = picker.next() {
+        // In check we need every evasion, even a losing capture.
+        if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
+            continue;
+        }
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
         engine.tt.prefetch(early);
         engine.eval_cache.prefetch(early);
-        if !in_check {
-            // Stage buckets already encode the SEE sign, so only the TT move
-            // (which bypassed bucketing) needs a fresh SEE here.
-            if stage == Stage::BadCapture {
-                continue;
-            }
-            if stage == Stage::Tt && !see_ge(board, mv, 0) {
-                continue;
-            }
-        }
 
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
@@ -3627,6 +3627,29 @@ mod tests {
         assert_eq!(see_of("8/8/4k3/3p4/8/4N3/8/4K3 w - - 0 1", "e3d5"), -220);
         // With a bishop also covering d5 the king cannot recapture.
         assert_eq!(see_of("8/8/4k3/3p4/8/4N3/B7/4K3 w - - 0 1", "e3d5"), 100);
+    }
+
+    #[test]
+    fn capture_only_picker_skips_losers_but_preserves_tt_and_full_search() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut board = Board::new();
+            board.set_fen("7k/8/4p3/3p4/8/8/8/3Q3K w - - 0 1");
+            let sacrifice = parse_uci_move(&mut board, "d1d5").unwrap();
+            assert!(see(&board, sacrifice) < 0);
+            let engine = EngineState::new();
+            let mut buf = Vec::new();
+            let mut pick = |tt, captures_only| MovePicker::new(
+                &mut board, &engine, tt, None, None, &[None, None],
+                &engine.history, captures_only, &mut buf,
+            );
+            let mut captures = pick(None, true);
+            assert!(!captures.is_empty()); // keep qsearch's TT store
+            assert!(captures.next().is_none());
+            let mut tt = pick(Some(sacrifice), true);
+            assert!(matches!(tt.next(), Some((m, Stage::Tt)) if m == sacrifice));
+            let mut all = pick(None, false);
+            assert!(std::iter::from_fn(|| all.next()).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
+        }).unwrap().join().unwrap();
     }
 
     #[test]
