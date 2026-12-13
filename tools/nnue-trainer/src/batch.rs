@@ -349,7 +349,12 @@ impl BatchTrainer {
     pub fn with_half(sh: Shape, sb: usize, exact: bool, fl: usize, wd_active: bool, half: bool) -> Self {
         assert!(fl == 0 || (fl == INPUTS * sh.h && sh.kb > 1), "factoriser needs KB > 1");
         assert!(sh.h % TB == 0 && sh.h > 0, "--hidden must be a multiple of {TB}");
-        let sb = if sb == 0 { ((2 << 20) / (8 * sh.h)).clamp(128, 2048) } else { sb };
+        // Automatic: ~2 MB of accumulators per slot; a pairwise head keeps
+        // 2.5x as much per sample (dLoss/dacc 2H, pairwise inputs H), so
+        // its slots get proportionally fewer samples (H1536: 192 -> 128,
+        // +8-10% pos/s on the 9600X, whose L3 the H1536 FT already exceeds).
+        let per = if sh.pw() { 20 } else { 8 };
+        let sb = if sb == 0 { ((2 << 20) / (per * sh.h)).clamp(128, 2048) } else { sb };
         let sb = sb.div_ceil(FB) * FB;
         let rows = sh.kb * INPUTS;
         let tiles = sh.h / TB;
