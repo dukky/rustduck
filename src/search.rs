@@ -2525,6 +2525,22 @@ fn quiescence(
             if stage == Stage::Tt && !see_ge(board, mv, 0) {
                 continue;
             }
+            // Delta pruning on the eval scale (qs_delta_value): a capture that
+            // cannot lift stand pat to alpha even with the captured piece
+            // plus a margin is skipped. Not for promotions, not for a side
+            // with only pawns and king left (zugzwang-prone endings).
+            if let Some(se) = static_eval {
+                if mv.promotion.is_none() && has_non_pawn_material(board, board.side_to_move) {
+                    let gain = if mv.is_en_passant {
+                        qs_delta_value(PieceType::Pawn)
+                    } else {
+                        board.squares[mv.to as usize].map_or(0, |c| qs_delta_value(c.kind))
+                    };
+                    if gain > 0 && se + gain + QS_DELTA_MARGIN < alpha {
+                        continue;
+                    }
+                }
+            }
         }
 
         let undo = board.make_move(mv);
@@ -3211,6 +3227,29 @@ fn move_order_score(
     let bonus = params.threat_escape_bonus;
     let escape = threat_escape_bonus(board, maps, threatened_pieces(board, maps, bonus), mv, bonus);
     history_score(history, board.side_to_move, threats, mv) + continuation / 2 + promo + castle + escape
+}
+
+/// Margin (eval cp) added to a capture's gain in qsearch delta pruning.
+const QS_DELTA_MARGIN: i32 = 200;
+
+/// Piece values on the NNUE eval scale (centipawns), used only by qsearch
+/// delta pruning. piece_value() (SEE) is on a smaller scale and would prune
+/// too little.
+fn qs_delta_value(kind: PieceType) -> i32 {
+    match kind {
+        PieceType::Pawn => 200,
+        PieceType::Knight => 750,
+        PieceType::Bishop => 800,
+        PieceType::Rook => 1200,
+        PieceType::Queen => 2400,
+        PieceType::King => 0,
+    }
+}
+
+/// Whether `color` has a knight, bishop, rook or queen on the board.
+fn has_non_pawn_material(board: &Board, color: Color) -> bool {
+    let p = &board.bb.pieces[color_index(color)];
+    (p[1] | p[2] | p[3] | p[4]) != 0
 }
 
 pub(crate) fn piece_value(kind: PieceType) -> i32 {
