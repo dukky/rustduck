@@ -1102,7 +1102,7 @@ pub(crate) fn sq01(z: f32) -> f32 {
 
 /// d sq01(z) / dz.
 #[inline(always)]
-fn dsq01(z: f32) -> f32 {
+pub(crate) fn dsq01(z: f32) -> f32 {
     if z > 0.0 && z < 1.0 {
         2.0 * z
     } else {

@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_l1, head_backward, head_forward, head_fwd_acc, head_offs, q_w1, sq01, head_small_grads, head_w1t, pw_dacc, pw_in, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, ft_l1, head_backward, head_fwd_acc, head_offs, q_w1, sq01, dsq01, head_small_grads, head_w1t, pw_dacc, pw_in, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -309,6 +309,9 @@ pub struct BatchTrainer {
     /// slot = [b1, b3]. Folded into `grest` at the end of `run`.
     gw1: ABuf,
     gsm: ABuf,
+    /// Pairwise heads: W2 of every bucket transposed to `[H1][H2]` (the L2
+    /// forward runs along H2).
+    w2t: Vec<f32>,
     /// The batch's decoded samples.
     samples: Vec<Sample>,
     /// Per sub-batch, its `(sample << 1) | side` pairs stably sorted by the
@@ -371,6 +374,7 @@ impl BatchTrainer {
             w1q: vec![0.0; if sh.pw() { sh.buckets * H1 * sh.h } else { 0 }],
             gw1: ABuf::new(if sh.pw() { sh.buckets * H1 * sh.h } else { 0 }),
             gsm: ABuf::new(if sh.pw() { sh.buckets * (H2 + 1) * SL } else { 0 }),
+            w2t: vec![0.0; if sh.pw() { sh.buckets * H1 * H2 } else { 0 }],
             samples: vec![blank; sb],
             pairs: Vec::new(),
             grad: Vec::new(),
@@ -540,10 +544,17 @@ impl BatchTrainer {
                 for (d, &w) in self.w1q[b * hn..(b + 1) * hn].iter_mut().zip(&p[w1..w1 + hn]) {
                     *d = q_w1(w);
                 }
+                let w2 = head_offs(self.sh, b)[2];
+                for m in 0..H2 {
+                    for k in 0..H1 {
+                        self.w2t[b * H1 * H2 + k * H2 + m] = p[w2 + m * H1 + k];
+                    }
+                }
             }
         }
         let w1t = &self.w1t[..];
         let w1q = &self.w1q[..];
+        let w2t = &self.w2t[..];
         let pwxs: [Ptr; NACC] = std::array::from_fn(|i| self.pwx[i].ptr());
         let (gw1, gsm) = (self.gw1.ptr(), self.gsm.ptr());
         let samples = SPtr(self.samples.as_mut_ptr());
@@ -719,6 +730,7 @@ impl BatchTrainer {
                         pwx: if sh.pw() { pwxs[k % NACC].get().add(s0 * sh.h) } else { std::ptr::null_mut() },
                         w1t,
                         w1q,
+                        w2t,
                     };
                     out_dispatch(isa, exact, &a);
                     out_done[k].fetch_add(1, Ordering::AcqRel);
@@ -883,6 +895,8 @@ struct OutArgs<'a> {
     pwx: *mut f32,
     w1t: &'a [f32],
     w1q: &'a [f32],
+    /// Pairwise heads: W2 of every bucket, `[H1][H2]`.
+    w2t: &'a [f32],
 }
 
 struct BwdArgs<'a> {
@@ -1035,8 +1049,8 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                     *v = pw_in(a0[q], a0[q + half]);
                 }
             }
-            let t = &a.w1t[s.bucket * h * H1..(s.bucket + 1) * h * H1];
-            out += head_forward(a.p, sh, s.bucket, |i| x[i], Some(t), &mut scr);
+            let t = a.w1t.as_ptr().add(s.bucket * h * H1);
+            out += pw_head_fwd::<V>(a.p, sh, s.bucket, x, t, a.w2t.as_ptr().add(s.bucket * H1 * H2), &mut scr);
         } else if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
@@ -1047,7 +1061,10 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         let g = 2.0 * err * pred * (1.0 - pred);
         *a.grad.add(j) = g;
         *a.loss.add(j) = err * err;
-        if sh.hd > 0 {
+        if sh.pw() {
+            pw_head_bwd::<V>(a.p, sh, s.bucket, g, &mut scr);
+            std::ptr::copy_nonoverlapping(scr.as_ptr(), a.hs.add(j * HS), HS);
+        } else if sh.hd > 0 {
             head_backward(a.p, sh, s.bucket, g, &mut scr);
             std::ptr::copy_nonoverlapping(scr.as_ptr(), a.hs.add(j * HS), HS);
         }
@@ -1202,6 +1219,82 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
                 }
             }
         }
+    }
+}
+
+/// `head_forward` for a pairwise head with vectors along H1 (z1) and H2
+/// (z2): every z sums its terms in the reference's order, so the result is
+/// bit-identical. `x` = the H pairwise inputs, `t` = this bucket's
+/// quantised `[H][H1]` W1, `w2t` its `[H1][H2]` W2.
+#[inline(always)]
+unsafe fn pw_head_fwd<V: Simd>(p: &[f32], sh: Shape, b: usize, x: &[f32], t: *const f32, w2t: *const f32, scr: &mut [f32; HS]) -> f32 {
+    let [_, b1, _, b2, w3, b3] = head_offs(sh, b);
+    let (n1, n2) = (H1 / V::W, H2 / V::W);
+    let mut z = [V::zero(); 8];
+    for (r, v) in z[..n1].iter_mut().enumerate() {
+        *v = V::load(p.as_ptr().add(b1 + r * V::W));
+    }
+    for (i, &xi) in x.iter().enumerate() {
+        let a = V::splat(xi);
+        let row = t.add(i * H1);
+        for (r, v) in z[..n1].iter_mut().enumerate() {
+            *v = v.add(a.mul(V::load(row.add(r * V::W))));
+        }
+    }
+    for (r, v) in z[..n1].iter().enumerate() {
+        v.store(scr.as_mut_ptr().add(r * V::W));
+    }
+    let mut zz = [V::zero(); 8];
+    for (r, v) in zz[..n2].iter_mut().enumerate() {
+        *v = V::load(p.as_ptr().add(b2 + r * V::W));
+    }
+    for k in 0..sh.h1_act() {
+        let c = V::splat(sq01(scr[k]));
+        let row = w2t.add(k * H2);
+        for (r, v) in zz[..n2].iter_mut().enumerate() {
+            *v = v.add(c.mul(V::load(row.add(r * V::W))));
+        }
+    }
+    for (r, v) in zz[..n2].iter().enumerate() {
+        v.store(scr.as_mut_ptr().add(H1 + r * V::W));
+    }
+    let mut out = p[b3];
+    for m in 0..H2 {
+        out += sq01(scr[H1 + m]) * p[w3 + m];
+    }
+    if sh.skip() {
+        out += scr[H1 - 1];
+    }
+    out
+}
+
+/// `head_backward` for a pairwise head, dz1 as vectors along H1 (each sums
+/// over m in the reference's order).
+#[inline(always)]
+unsafe fn pw_head_bwd<V: Simd>(p: &[f32], sh: Shape, b: usize, g: f32, scr: &mut [f32; HS]) {
+    let [_, _, w2, _, w3, _] = head_offs(sh, b);
+    let (z, d) = scr.split_at_mut(H1 + H2);
+    for m in 0..H2 {
+        d[H1 + m] = g * p[w3 + m] * dsq01(z[H1 + m]);
+    }
+    let n1 = H1 / V::W;
+    let mut sv = [V::zero(); 8];
+    for m in 0..H2 {
+        let dm = V::splat(d[H1 + m]);
+        let row = p.as_ptr().add(w2 + m * H1);
+        for (r, v) in sv[..n1].iter_mut().enumerate() {
+            *v = v.add(dm.mul(V::load(row.add(r * V::W))));
+        }
+    }
+    let two = V::splat(2.0);
+    for (r, v) in sv[..n1].iter().enumerate() {
+        let zk = V::load(z.as_ptr().add(r * V::W));
+        v.mul(V::select_in01(zk, two.mul(zk))).store(d.as_mut_ptr().add(r * V::W));
+    }
+    if sh.skip() {
+        // h1_act excludes the skip neuron: the reference leaves its dz1 at
+        // 0, then sets the linear skip's gradient.
+        d[H1 - 1] = g;
     }
 }
 
