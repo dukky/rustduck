@@ -297,6 +297,9 @@ const LMR_MAX_MOVES: usize = 64;
 const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
+/// Null-move pruning at expected all-nodes at least this deep reduces one
+/// ply more.
+const NMP_ALL_NODE_MIN_DEPTH: i32 = 8;
 
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
@@ -1837,7 +1840,12 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            let mut reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            // Expected all-nodes (non-PV, not an expected cut node) rarely
+            // fail high, so their null move is searched one ply shallower.
+            if !cut_node && depth >= NMP_ALL_NODE_MIN_DEPTH {
+                reduction += 1;
+            }
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
