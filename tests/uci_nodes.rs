@@ -34,8 +34,7 @@ fn interrupted_iteration_reports_total_without_claiming_a_new_depth() {
         }
         assert_eq!(depth_seen, limit > 1);
         let summary = last.unwrap();
-        // A stop can unwind through a re-search after reaching the budget.
-        // Report actual work, even if it exceeds the requested limit.
+        // Single-thread cancellation must unwind without re-searching.
         let nodes = summary
             .strip_prefix("info nodes ")
             .unwrap()
@@ -44,7 +43,7 @@ fn interrupted_iteration_reports_total_without_claiming_a_new_depth() {
             .0
             .parse::<u64>()
             .unwrap();
-        assert!(nodes >= limit, "{text}");
+        assert_eq!(nodes, limit, "{text}");
         assert!(summary.contains(" nps "));
         assert!(!summary.contains(" depth "));
     }
