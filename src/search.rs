@@ -357,6 +357,13 @@ thread_local! {
 
 pub(crate) struct Search {
     pub(crate) nodes: u64,
+    diag_handoffs: u64,
+    diag_qnodes: u64,
+    // Requested frontiers at depth 0, 1, 2, 3 and 4+.
+    diag_depth: [u64; 5],
+    // Outside-check quiet moves after three searched moves, by remaining depth.
+    // Searched, alpha raises, cutoffs, LMR retries, PVS retries.
+    diag_late_quiet: [[u64; 5]; 5],
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
     deadline: Option<Instant>,
@@ -403,6 +410,10 @@ impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
+            diag_handoffs: 0,
+            diag_qnodes: 0,
+            diag_depth: [0; 5],
+            diag_late_quiet: [[0; 5]; 5],
             node_limit: u64::MAX,
             deadline,
             stop: false,
@@ -1159,6 +1170,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             let nodes = search.total_nodes();
             if !QUIET_SEARCH.with(|q| q.get()) {
                 print_info(d, best_score, nodes, elapsed, best_move);
+                println!("info string gap iteration {d} {} {}", search.diag_handoffs, search.diag_qnodes);
             }
             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
                 break;
@@ -1221,6 +1233,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    println!("info string gap totals {} {} {} {:?} {:?}", search.nodes,
+        search.diag_handoffs, search.diag_qnodes, search.diag_depth, search.diag_late_quiet);
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1572,6 +1586,7 @@ fn negamax(
     cut_node: bool,
 ) -> i32 {
     search.nodes += 1;
+    search.diag_depth[depth.clamp(0, 4) as usize] += 1;
     if search.should_stop() {
         return 0;
     }
@@ -2157,6 +2172,8 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        let diag_late = quiet && !in_check && idx >= 4;
+        let diag_depth = depth.clamp(0, 4) as usize;
 
         let mut score;
         if idx == 0 {
@@ -2260,6 +2277,9 @@ fn negamax_body(
             );
 
             if reduced && score > alpha {
+                if diag_late {
+                    search.diag_late_quiet[diag_depth][3] += 1;
+                }
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2278,6 +2298,9 @@ fn negamax_body(
             }
 
             if score > alpha && score < beta {
+                if diag_late {
+                    search.diag_late_quiet[diag_depth][4] += 1;
+                }
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2303,6 +2326,12 @@ fn negamax_body(
             return 0;
         }
 
+        if diag_late {
+            let stats = &mut search.diag_late_quiet[diag_depth];
+            stats[0] += 1;
+            stats[1] += u64::from(score > alpha);
+            stats[2] += u64::from(score >= beta);
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -2422,6 +2451,8 @@ fn quiescence(
     prev_move: Option<Move>,
 ) -> i32 {
     search.nodes += 1;
+    search.diag_qnodes += 1;
+    search.diag_handoffs += u64::from(handoff.is_some());
     if search.should_stop() {
         return 0;
     }
