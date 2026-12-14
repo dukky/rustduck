@@ -7,6 +7,10 @@
     {
       "branch": "fix-preroot-repetition",
       "mode": "ltc"
+    },
+    {
+      "branch": "fix-local-validation",
+      "mode": "speedup"
     }
   ],
   "current": {
@@ -121,6 +125,7 @@
     "5d8625bf5b52def4891a19502cf8906759fc7739",
     "66a91ba22a5a474a7f7a7450b5c165f6f940beb1",
     "26b20f8e7243d2aa38f699f662707bef2765276d",
-    "1f13245e7e3bf4d77055710770bc0d54e3609124"
+    "1f13245e7e3bf4d77055710770bc0d54e3609124",
+    "e5b91f09a2be2101d53ec86fc8fbab6248182d1d"
   ]
 }
