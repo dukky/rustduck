@@ -1117,6 +1117,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     let mut best_move = Some(root_moves[0]);
     let mut stable_iterations = 0usize;
     let mut completed_depth = 0i32;
+    let mut reported_nodes = 0;
 
     // Lazy SMP: with Threads > 1, helper threads run their own iterative
     // deepening from the root on the shared TT until this (main) thread's
@@ -1166,6 +1167,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             let nodes = search.total_nodes();
             if !QUIET_SEARCH.with(|q| q.get()) {
                 print_info(d, best_score, nodes, elapsed, best_move);
+                reported_nodes = nodes;
             }
             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
                 break;
@@ -1228,6 +1230,17 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    // Include unfinished iterations and the helpers' final batches. A separate
+    // line without depth keeps the completed-depth curve and PV intact.
+    if engine.last_search_nodes != reported_nodes
+        && ACTIVE_GO.load(Ordering::Relaxed) != 0
+        && !QUIET_SEARCH.with(|q| q.get())
+    {
+        let elapsed = start.elapsed();
+        let nodes = engine.last_search_nodes;
+        let nps = u128::from(nodes) * 1_000_000_000 / elapsed.as_nanos().max(1);
+        println!("info nodes {nodes} time {} nps {nps}", elapsed.as_millis());
+    }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
