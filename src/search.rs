@@ -1681,7 +1681,7 @@ fn negamax_body(
     }
 
     if depth <= 0 {
-        return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
+        return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
     }
 
     let alpha_orig = alpha;
@@ -1754,7 +1754,7 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
-                return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(in_check), prev_move);
+                return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
         }
 
@@ -2406,6 +2406,12 @@ pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
     (q - eval_for_side(board)).abs()
 }
 
+/// Only for a same-position handoff. Negamax has tested terminal draws
+/// and wraps the result in the upcoming-repetition floor when necessary.
+struct AfterNegamax {
+    in_check: bool,
+}
+
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -2415,8 +2421,7 @@ fn quiescence(
     rep_stack: &mut Vec<u64>,
     key: u64,
     ply: usize,
-    // Whether the side to move is in check, when the caller already knows.
-    known_in_check: Option<bool>,
+    handoff: Option<AfterNegamax>,
     // The move that led here (continuation correction history).
     prev_move: Option<Move>,
 ) -> i32 {
@@ -2425,25 +2430,27 @@ fn quiescence(
         return 0;
     }
 
-    if board.halfmove_clock >= 100 {
-        return fifty_move_score(board, ply);
-    }
-
-    if is_repetition(rep_stack, key, board.halfmove_clock) {
-        return 0;
-    }
-    // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
-    if ply > 0 && is_insufficient_material(board) {
-        return 0;
-    }
-    // Fail-soft floor: a forced draw is available when the repetition check
-    // raised alpha to 0, so the node never scores below it.
     let mut floor = -INF;
-    if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search) {
-        alpha = 0;
-        floor = 0;
-        if alpha >= beta {
-            return alpha;
+    if handoff.is_none() {
+        if board.halfmove_clock >= 100 {
+            return fifty_move_score(board, ply);
+        }
+
+        if is_repetition(rep_stack, key, board.halfmove_clock) {
+            return 0;
+        }
+        // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
+        if ply > 0 && is_insufficient_material(board) {
+            return 0;
+        }
+        // Fail-soft floor: a forced draw is available when the repetition check
+        // raised alpha to 0, so the node never scores below it.
+        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search) {
+            alpha = 0;
+            floor = 0;
+            if alpha >= beta {
+                return alpha;
+            }
         }
     }
 
@@ -2465,7 +2472,7 @@ fn quiescence(
         }
     }
 
-    let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
+    let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let raw_static_eval = if in_check {
         None
@@ -3794,7 +3801,12 @@ mod tests {
                 let score = quiescence(
                     &mut board, -1000, 1000, &mut search, &mut engine, &mut rep_stack, key, 3, None, None,
                 );
-                assert!(score >= 0, "draw floor ignored: {score}");
+                assert_eq!(score, 0, "direct qsearch lost the draw floor");
+                let via_negamax = negamax(
+                    &mut board, 0, -1000, 1000, 3, &mut search, &mut engine, &mut rep_stack,
+                    key, None, true, None, false,
+                );
+                assert_eq!(via_negamax, score, "handoff lost the draw floor");
             })
             .unwrap()
             .join()
