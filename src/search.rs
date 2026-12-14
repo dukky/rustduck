@@ -2990,6 +2990,13 @@ fn see(board: &Board, mv: Move) -> i32 {
             break;
         }
 
+        // Once a recapture exists its gain depends on the occupant, not
+        // the recapturing piece. Only pick that piece for a further swap.
+        gain[depth] = occupant_value - gain[depth - 1];
+        if gain[depth].max(-gain[depth - 1]) < 0 {
+            break;
+        }
+
         let p = &pc[c];
         let (bit, kind) = if mine & p[0] != 0 {
             let b = mine & p[0];
@@ -3008,8 +3015,6 @@ fn see(board: &Board, mv: Move) -> i32 {
             (b & b.wrapping_neg(), PieceType::King)
         };
 
-        gain[depth] = occupant_value - gain[depth - 1];
-
         occ &= !bit;
         match kind {
             PieceType::Pawn | PieceType::Bishop => {
@@ -3026,10 +3031,6 @@ fn see(board: &Board, mv: Move) -> i32 {
         }
         occupant_value = piece_value(kind);
         side = side.opposite();
-
-        if gain[depth].max(-gain[depth - 1]) < 0 {
-            break;
-        }
     }
 
     while depth > 0 {
@@ -3076,15 +3077,18 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         .map(|p| piece_value(p) - piece_value(PieceType::Pawn))
         .unwrap_or(0);
 
-    let mut gain = [0i32; 32];
-    let mut depth = 0usize;
-    gain[0] = captured_value + promo_delta;
-
-    if gain[0] < threshold {
+    let mut gain = captured_value + promo_delta;
+    if gain < threshold {
         return false;
     }
-    // `ge` selects the running bound: true tests `gain[depth] >= bound`,
-    // false tests `gain[depth] <= bound`.
+    // Even losing the piece immediately meets the threshold. No attack
+    // lookup is needed, including when there is no legal recapture.
+    let mut occupant_value = piece_value(placed_kind);
+    if gain - occupant_value >= threshold {
+        return true;
+    }
+    // `ge` selects the running bound: true tests `gain >= bound`,
+    // false tests `gain <= bound`.
     let mut ge = false;
     let mut bound = -threshold;
 
@@ -3100,14 +3104,8 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         | (rook_attacks(t, occ) & ortho_sliders);
 
     let mut side = board.side_to_move.opposite();
-    let mut occupant_value = piece_value(placed_kind);
-
-    loop {
-        depth += 1;
-        if depth >= gain.len() {
-            return !ge;
-        }
-
+    // Same maximum number of recaptures as the 32-entry full SEE.
+    for _ in 1..32 {
         attackers &= occ;
         let c = color_index(side);
         let mine = attackers & board.bb.occ[c];
@@ -3116,6 +3114,22 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         if mine == 0 {
             return !ge;
         }
+
+        // Match the full SEE stopping rule before selecting the next piece.
+        let previous = gain;
+        gain = occupant_value - previous;
+        if gain.max(-previous) < 0 {
+            return if ge { gain >= bound } else { gain <= bound };
+        }
+        if ge {
+            if gain < bound {
+                return false;
+            }
+        } else if gain <= bound {
+            return true;
+        }
+        ge = !ge;
+        bound = -bound;
 
         let p = &pc[c];
         let (bit, kind) = if mine & p[0] != 0 {
@@ -3135,23 +3149,6 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
             (b & b.wrapping_neg(), PieceType::King)
         };
 
-        gain[depth] = occupant_value - gain[depth - 1];
-
-        // Same early stop as `see`: the side to move would rather not
-        // continue the exchange, so this gain entry is the final one.
-        if gain[depth].max(-gain[depth - 1]) < 0 {
-            return if ge { gain[depth] >= bound } else { gain[depth] <= bound };
-        }
-        if ge {
-            if gain[depth] < bound {
-                return false;
-            }
-        } else if gain[depth] <= bound {
-            return true;
-        }
-        ge = !ge;
-        bound = -bound;
-
         occ &= !bit;
         match kind {
             PieceType::Pawn | PieceType::Bishop => {
@@ -3167,6 +3164,7 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         occupant_value = piece_value(kind);
         side = side.opposite();
     }
+    !ge
 }
 
 fn move_order_score(
