@@ -923,3 +923,4 @@
 {"branch": "speed-dec14-exact", "logged_at": "2026-12-14T21:13:26Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "5d8625bf5b52def4891a19502cf8906759fc7739"}
 {"branch": "speed-pair-layout", "logged_at": "2026-12-14T21:24:08Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "1f13245e7e3bf4d77055710770bc0d54e3609124"}
 {"branch": "fix-uci-search-constraints", "logged_at": "2026-12-14T22:06:05Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "e5b91f09a2be2101d53ec86fc8fbab6248182d1d"}
+{"branch": "fix-local-validation", "logged_at": "2026-12-14T22:07:07Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "0b454edeeb2d4d6bf055b3662ba606e7c00673be"}
