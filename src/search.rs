@@ -1845,12 +1845,12 @@ fn negamax_body(
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
     let tt_entry = engine.tt.probe(key);
-    let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
-
+    // A move remains useful for ordering even when its mate needs proof.
+    let tt_move = tt_entry.and_then(|entry| entry.best);
+    let tt_entry = tt_entry.filter(|entry| entry.mate_fits_clock(board.halfmove_clock));
     if let Some(entry) = tt_entry {
-        tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
         // its search would be exactly as deep as an entry one ply shallower.
         let iir = entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
@@ -2669,9 +2669,9 @@ fn quiescence(
 
     let alpha_orig = alpha;
     let tt_entry = engine.tt.probe(key);
-    let mut tt_move = None;
+    let tt_move = tt_entry.and_then(|entry| entry.best);
+    let tt_entry = tt_entry.filter(|entry| entry.mate_fits_clock(board.halfmove_clock));
     if let Some(entry) = tt_entry {
-        tt_move = entry.best;
         if entry.depth >= 0 {
             // `.max(floor)`: an available repetition draw bounds the node
             // from below whatever the TT says (as the fall-through does).
@@ -3636,6 +3636,31 @@ mod tests {
                 }
             }
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn warm_mate_does_not_survive_a_shorter_fifty_move_horizon() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut engine = EngineState::new();
+                engine.set_hash(1);
+                let mut board = Board::new();
+                let mut search = |clock, depth| {
+                    handle_position(
+                        &format!("position fen k7/8/2K5/2Q5/8/8/8/8 b - - {clock} 2"),
+                        &mut board, &mut engine,
+                    );
+                    handle_go(&format!("go depth {depth}"), &mut board, &mut engine);
+                    LAST_SEARCH_SCORE.with(|s| s.get())
+                };
+                assert!(search(0, 4) <= -MATE_SCORE + 1000);
+                assert!(search(98, 1).abs() < MATE_SCORE - 1000);
+                assert_eq!(search(98, 2), 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
