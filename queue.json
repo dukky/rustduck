@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "lmr-root-pv",
-      "mode": "stcm"
-    },
-    {
       "branch": "nmp-allnode",
       "mode": "ltc"
     },
@@ -13,7 +9,16 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "lmr-root-pv",
+    "mode": "stcm",
+    "test_id": "q-lmr-root-pv-1214-1900",
+    "sha": "a0d2abe4e6a800d0c311c5ef2f99e7647c89fcf6",
+    "base_sha": "6f4dec2a3881357ffa0445c41c71b180a6797265",
+    "started": "2026-12-14T19:00:13Z",
+    "bench": 188065,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
