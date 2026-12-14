@@ -2412,6 +2412,41 @@ pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
     (q - eval_for_side(board)).abs()
 }
 
+// A single pawn push cannot expose a file attack. Outside the king's
+// rank and diagonals it cannot expose any other slider attack either.
+static SAFE_PUSH_FROM: [u64; 64] = {
+    let mut masks = [0; 64];
+    let mut k = 0usize;
+    while k < 64 {
+        let mut p = 0usize;
+        while p < 64 {
+            let ranks = (k / 8).abs_diff(p / 8);
+            if ranks != 0 && ranks != (k % 8).abs_diff(p % 8) {
+                masks[k] |= 1u64 << p;
+            }
+            p += 1;
+        }
+        k += 1;
+    }
+    masks
+};
+
+/// Only called outside check. A vacant forward square also suffices
+/// on the promotion rank. For uncertain positions use full legality.
+#[inline]
+fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
+    let us = board.side_to_move;
+    if let Some(king) = board.king_square(us) {
+        let vacant = !board.bb.occ_all();
+        let sources = if us == Color::White { vacant >> 8 } else { vacant << 8 };
+        if sources & board.bb.pieces[color_index(us)][0] & SAFE_PUSH_FROM[king as usize] != 0 {
+            return false;
+        }
+    }
+    board.generate_legal_moves(false, moves);
+    moves.is_empty()
+}
+
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -2472,6 +2507,9 @@ fn quiescence(
     }
 
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
+    if !in_check && stalemated(board, &mut search.move_buf) {
+        return 0;
+    }
     let mut best_move = None;
     let raw_static_eval = if in_check {
         None
@@ -3633,6 +3671,29 @@ mod tests {
         assert_eq!(see_of("8/8/4k3/3p4/8/4N3/8/4K3 w - - 0 1", "e3d5"), -220);
         // With a bishop also covering d5 the king cannot recapture.
         assert_eq!(see_of("8/8/4k3/3p4/8/4N3/B7/4K3 w - - 0 1", "e3d5"), 100);
+    }
+
+    #[test]
+    fn quiescence_stalemate_precedes_stand_pat() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut board = Board::new();
+            let mut engine = EngineState::new();
+            let mut search = Search::new(None);
+            for fen in ["2Q5/k7/2K5/8/8/8/8/8 b - - 0 1", "8/8/8/8/8/2k5/K7/2q5 w - - 0 1"] {
+                board.set_fen(fen);
+                assert!(!board.is_in_check(board.side_to_move));
+                let key = board_hash(&board, &engine.zobrist);
+                for (alpha, beta) in [(-INF, INF), (-20001, -20000)] {
+                    assert_eq!(quiescence(
+                        &mut board, alpha, beta, &mut search, &mut engine,
+                        &mut vec![key], key, 1, None, None,
+                    ), 0, "{fen}");
+                }
+            }
+            // With one mobile pawn the same trapped king is no draw by stalemate.
+            board.set_fen("2Q5/k6p/2K5/8/8/8/8/8 b - - 0 1");
+            assert!(!stalemated(&mut board, &mut search.move_buf));
+        }).unwrap().join().unwrap();
     }
 
     #[test]
