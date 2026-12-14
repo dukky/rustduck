@@ -1233,6 +1233,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     best_move.map(move_to_uci)
 }
 
+#[cfg(feature = "root-trace")]
+fn tracing_root(search: &Search) -> bool {
+    search.smp.is_none() && ACTIVE_GO.load(Ordering::Relaxed) != 0 && !QUIET_SEARCH.with(|q| q.get())
+}
+
 /// One iteration at depth `d` with an aspiration window around the previous
 /// iteration's score, widened and re-searched on a fail high or low.
 fn aspiration_search(
@@ -1260,6 +1265,19 @@ fn aspiration_search(
     let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
     loop {
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
+        #[cfg(feature = "root-trace")]
+        if tracing_root(search) {
+            let status = if !result.2 {
+                "stop"
+            } else if result.0 <= alpha {
+                "low"
+            } else if result.0 >= beta {
+                "high"
+            } else {
+                "done"
+            };
+            println!("info string root-window {d} {alpha} {beta} {status} {}", result.0);
+        }
         if !result.2 || d < 4 {
             return result;
         }
@@ -1418,6 +1436,15 @@ fn search_root(
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
 
+        #[cfg(feature = "root-trace")]
+        let mut verify_start = None;
+        #[cfg(feature = "root-trace")]
+        let mut pv_start = None;
+        let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
+            ROOT_LMR_REDUCTION
+        } else {
+            0
+        };
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -1436,11 +1463,6 @@ fn search_root(
                 false,
             );
         } else {
-            let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
-                ROOT_LMR_REDUCTION
-            } else {
-                0
-            };
             score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -1457,6 +1479,8 @@ fn search_root(
                 true,
             );
             if reduction > 0 && score > alpha {
+                #[cfg(feature = "root-trace")]
+                { verify_start = Some(search.nodes); }
                 // The reduced search says this move might beat alpha; verify it
                 // at full depth before accepting the score.
                 score = -negamax(
@@ -1476,6 +1500,8 @@ fn search_root(
                 );
             }
             if score > alpha && score < beta {
+                #[cfg(feature = "root-trace")]
+                { pv_start = Some(search.nodes); }
                 score = -negamax(
                     board,
                     depth - 1,
@@ -1497,6 +1523,23 @@ fn search_root(
         rep_stack.pop();
         board.undo_move(mv, undo);
         search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
+
+        #[cfg(feature = "root-trace")]
+        if tracing_root(search) {
+            let bound = if search.stop {
+                "stop"
+            } else if score <= alpha {
+                "upper"
+            } else if score >= beta {
+                "lower"
+            } else {
+                "exact"
+            };
+            let pv = pv_start.map_or(0, |start| search.nodes - start);
+            let verify = verify_start.map_or(0, |start| search.nodes - pv - start);
+            println!("info string root-move {} {} {alpha} {score} {bound} {reduction} {} {verify} {pv}",
+                idx + 1, move_to_uci(mv), search.nodes - nodes_before);
+        }
 
         if search.stop {
             return (best_score, best_move, false);
