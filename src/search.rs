@@ -651,6 +651,7 @@ fn tt_refine_eval(tt_entry: Option<crate::tt::TTEntry>, mut se: i32, ply: usize)
 
 #[derive(Default)]
 struct PickerBufs {
+    pending: Vec<Move>,
     good_captures: Vec<(Move, i32)>,
     priority_quiets: Vec<(Move, i32)>,
     quiets: Vec<(Move, i32)>,
@@ -661,6 +662,7 @@ impl PickerBufs {
     /// Empty all lists and make room for any position's moves (no legal
     /// position has more than 218), so `push_either` never reallocates.
     fn clear(&mut self) {
+        self.pending.clear();
         for v in [&mut self.good_captures, &mut self.priority_quiets, &mut self.quiets, &mut self.bad_captures] {
             v.clear();
             v.reserve(PICK_CAP);
@@ -743,8 +745,6 @@ struct MovePicker {
     tt_yielded: bool,
     bufs: PickerBufs,
     total: usize,
-    /// Opponent attack mask the quiet history was read with (see `history_threats`).
-    threats: u64,
 }
 
 impl Drop for MovePicker {
@@ -759,10 +759,6 @@ impl MovePicker {
         board: &mut Board,
         engine: &EngineState,
         tt_move: Option<Move>,
-        counter_move: Option<Move>,
-        prev_move: Option<Move>,
-        killers: &[Option<Move>; 2],
-        history: &HistoryTable,
         captures_only: bool,
         move_buf: &mut Vec<Move>,
     ) -> Self {
@@ -778,34 +774,19 @@ impl MovePicker {
                 tt_yielded: true,
                 bufs,
                 total: 0,
-                threats: 0,
             };
         }
 
         let side = board.side_to_move;
-        let params = &engine.search_params;
-        // Only nodes that generated quiets need the threat maps.
-        let maps = if captures_only {
-            ThreatMaps::default()
-        } else {
-            node_threat_maps(board, params)
-        };
-        let threats = history_threats(&maps, params);
-        let escape = params.threat_escape_bonus;
-        let threatened = threatened_pieces(board, &maps, escape);
         let mut picker = Self {
             tt_move: None,
             tt_yielded: false,
             bufs,
             total: 0,
-            threats,
         };
-        // The quiet scores below are `quiet_stage_score` / `is_priority_quiet`
-        // with each history table read once per move.
-        let side_hist = &history[color_index(side)];
-        let cont_row = prev_move
-            .map(|prev| &engine.continuation_history[color_index(side)][prev.to as usize]);
-
+        if !captures_only {
+            picker.bufs.pending.reserve(move_buf.len());
+        }
         for mv in move_buf.iter().copied() {
             picker.total += 1;
             if Some(mv) == tt_move {
@@ -825,6 +806,25 @@ impl MovePicker {
                 continue;
             }
 
+            picker.bufs.pending.push(mv);
+        }
+        picker
+    }
+
+    // Use the current history after searching the TT move and good captures.
+    // Keep killers and counter fixed at node entry, and preserve generation order.
+    fn score_quiets(
+        &mut self, board: &Board, engine: &EngineState, maps: &ThreatMaps,
+        counter_move: Option<Move>, prev_move: Option<Move>, killers: &[Option<Move>; 2],
+    ) {
+        let side = color_index(board.side_to_move);
+        let side_hist = &engine.history[side];
+        let cont_row = prev_move.map(|prev| &engine.continuation_history[side][prev.to as usize]);
+        let threats = history_threats(maps, &engine.search_params);
+        let escape = engine.search_params.threat_escape_bonus;
+        let threatened = threatened_pieces(board, maps, escape);
+        let b = &mut self.bufs;
+        for mv in b.pending.drain(..) {
             let (tf, tt) = threat_slot(threats, mv);
             let h = side_hist[tf][tt][mv.from as usize][mv.to as usize] as i32;
             let ch = cont_row.map(|row| row[mv.from as usize][mv.to as usize] as i32).unwrap_or(0);
@@ -847,13 +847,10 @@ impl MovePicker {
                 .map(piece_value)
                 .unwrap_or(0)
                 .saturating_sub(piece_value(PieceType::Pawn));
-            let esc = threat_escape_bonus(board, &maps, threatened, mv, escape);
+            let esc = threat_escape_bonus(board, maps, threatened, mv, escape);
             let priority = is_k0 | is_k1 | is_counter | (h > 0) | (ch > 0);
-            let b = &mut picker.bufs;
             push_either(&mut b.priority_quiets, &mut b.quiets, priority, (mv, score + esc), (mv, score.max(h) + esc));
         }
-
-        picker
     }
 
     fn is_empty(&self) -> bool {
@@ -1868,10 +1865,6 @@ fn negamax_body(
                 board,
                 engine,
                 tt_move,
-                None,
-                None,
-                &[None, None],
-                &engine.history,
                 true,
                 &mut search.move_buf,
             );
@@ -1939,10 +1932,6 @@ fn negamax_body(
         board,
         engine,
         tt_move,
-        counter_move,
-        prev_move,
-        &killers,
-        &engine.history,
         false,
         &mut search.move_buf,
     );
@@ -1953,7 +1942,7 @@ fn negamax_body(
         return 0;
     }
 
-    let threats = picker.threats;
+    let mut maps = None;
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -1962,7 +1951,14 @@ fn negamax_body(
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
 
-    while let Some((mv, stage)) = picker.next() {
+    loop {
+        if !picker.bufs.pending.is_empty() && (picker.tt_yielded || picker.tt_move.is_none())
+            && picker.bufs.good_captures.is_empty()
+        {
+            let m = maps.get_or_insert_with(|| node_threat_maps(board, &params));
+            picker.score_quiets(board, engine, m, counter_move, prev_move, &killers);
+        }
+        let Some((mv, stage)) = picker.next() else { break };
         if Some(mv) == excluded {
             continue;
         }
@@ -2025,6 +2021,11 @@ fn negamax_body(
             Stage::Tt => !is_tactical_move(board, mv),
             Stage::GoodCapture | Stage::BadCapture => false,
             Stage::PriorityQuiet | Stage::Quiet => true,
+        };
+        let threats = if quiet {
+            history_threats(maps.get_or_insert_with(|| node_threat_maps(board, &params)), &params)
+        } else {
+            0
         };
         let quiet_history = if quiet {
             history_score(&engine.history, side, threats, mv)
@@ -2504,10 +2505,6 @@ fn quiescence(
         board,
         engine,
         tt_move,
-        None,
-        None,
-        &[None, None],
-        &engine.history,
         !in_check,
         &mut search.move_buf,
     );
@@ -2518,6 +2515,10 @@ fn quiescence(
         return best;
     }
 
+    if !picker.bufs.pending.is_empty() {
+        let maps = node_threat_maps(board, &engine.search_params);
+        picker.score_quiets(board, engine, &maps, None, None, &[None, None]);
+    }
     while let Some((mv, stage)) = picker.next() {
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
         engine.tt.prefetch(early);
