@@ -1277,6 +1277,7 @@ pub(crate) mod kernels {
                 mut n: usize,
             ) -> (i64, usize) {
                 assert!(x.len() == HALF && HALF % 64 == 0 && adds.len() == NA && subs.len() == NS);
+                assert!(n <= NNZ_BUF - HALF / 4);
                 // SAFETY: the flavour's features are enabled; offsets are
                 // <= H - 32 (lanes) / HALF - 64 (bytes).
                 unsafe {
@@ -1305,7 +1306,8 @@ pub(crate) mod kernels {
                     // kernels' `slot` order (qwords 0, 2, 1, 3 of a source).
                     let order = _mm512_set_epi64(7, 3, 5, 1, 6, 2, 4, 0);
                     let mut sum = [_mm512_setzero_si512(); 4];
-                    let mut bv = _mm_set1_epi16(base as i16);
+                    let lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+                    let mut indices = _mm512_add_epi32(lanes, _mm512_set1_epi32(base as i32));
                     for i in (0..HALF).step_by(64) {
                         let (a0, a1) = (delta(i), delta(i + 32));
                         let (b0, b1) = (delta(i + HALF), delta(i + HALF + 32));
@@ -1327,12 +1329,16 @@ pub(crate) mod kernels {
                         let x1 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(a1), b1);
                         let v = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(x0, x1));
                         _mm512_storeu_si512(x.as_mut_ptr().add(i) as *mut __m512i, v);
-                        // Bit j: chunk j of these 16 is all zero.
-                        let z = _mm512_cmpeq_epi32_mask(v, lo) as usize;
-                        n = push8z(nnz, n, bv, z & 0xFF);
-                        bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
-                        n = push8z(nnz, n, bv, z >> 8);
-                        bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                        // Compress in chunk order using AVX-512F. Narrowing
+                        // afterwards avoids requiring VBMI2 for word compression.
+                        let mask = _mm512_cmpneq_epi32_mask(v, lo);
+                        let packed = _mm512_maskz_compress_epi32(mask, indices);
+                        // n counts at most the chunks preceding this group.
+                        // Only the first popcount(mask) entries become live.
+                        debug_assert!(n + 16 <= NNZ_BUF);
+                        _mm256_storeu_si256(nnz.as_mut_ptr().add(n).cast(), _mm512_cvtepi32_epi16(packed));
+                        n += mask.count_ones() as usize;
+                        indices = _mm512_add_epi32(indices, _mm512_set1_epi32(16));
                     }
                     let total = if DOT {
                         let wide = |v: __m512i| {
