@@ -11,6 +11,10 @@
     {
       "branch": "nmp-allnode",
       "mode": "ltc"
+    },
+    {
+      "branch": "fix-preroot-repetition",
+      "mode": "ltc"
     }
   ],
   "current": {
