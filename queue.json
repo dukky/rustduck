@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "lmr-root-close",
-      "mode": "stcm",
-      "front": true
-    },
-    {
       "branch": "lmr-root-pv",
       "mode": "stcm"
     },
@@ -18,7 +13,17 @@
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "lmr-root-close",
+    "mode": "stcm",
+    "front": true,
+    "test_id": "q-lmr-root-close-1214-1630",
+    "sha": "db5edf1dd54311fce4f6b1b1d6b0a434d7a6b4db",
+    "base_sha": "6f4dec2a3881357ffa0445c41c71b180a6797265",
+    "started": "2026-12-14T16:30:28Z",
+    "bench": 196740,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
