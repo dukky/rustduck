@@ -2408,6 +2408,50 @@ struct AfterNegamax {
     in_check: bool,
 }
 
+// A single pawn push cannot expose a file attack. Outside the king's
+// rank and diagonals it cannot expose any other slider attack either.
+static SAFE_PUSH_FROM: [u64; 64] = {
+    let mut masks = [0; 64];
+    let mut k = 0usize;
+    while k < 64 {
+        let mut p = 0usize;
+        while p < 64 {
+            let ranks = (k / 8).abs_diff(p / 8);
+            if ranks != 0 && ranks != (k % 8).abs_diff(p % 8) {
+                masks[k] |= 1u64 << p;
+            }
+            p += 1;
+        }
+        k += 1;
+    }
+    masks
+};
+
+/// Only called outside check. A vacant forward square also suffices
+/// on the promotion rank. For uncertain positions use full legality.
+#[inline]
+fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
+    let us = board.side_to_move;
+    if let Some(king) = board.king_square(us) {
+        let vacant = !board.bb.occ_all();
+        let sources = if us == Color::White { vacant >> 8 } else { vacant << 8 };
+        if sources & board.bb.pieces[color_index(us)][0] & SAFE_PUSH_FROM[king as usize] != 0 {
+            return false;
+        }
+        let mut escapes = crate::bitboard::KING_ATTACKS[king as usize] & !board.bb.occ[color_index(us)];
+        let occ_without_king = !vacant & !(1u64 << king);
+        while escapes != 0 {
+            let to = escapes.trailing_zeros() as u8;
+            escapes &= escapes - 1;
+            if !crate::movegen::is_square_attacked_occ(board, to, us.opposite(), occ_without_king) {
+                return false;
+            }
+        }
+    }
+    board.generate_legal_moves(false, moves);
+    moves.is_empty()
+}
+
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -2489,6 +2533,9 @@ fn quiescence(
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
+            if stalemated(board, &mut search.move_buf) {
+                return 0;
+            }
             return stand_pat;
         }
         best = best.max(stand_pat);
@@ -2511,6 +2558,11 @@ fn quiescence(
     if picker.is_empty() {
         if in_check {
             return -MATE_SCORE + ply as i32;
+        }
+        // A generated capture or promotion already proves the position has
+        // a legal move, even when SEE discards every candidate.
+        if stalemated(board, &mut search.move_buf) {
+            return 0;
         }
         return best;
     }
@@ -3669,6 +3721,29 @@ mod tests {
             assert!(matches!(tt.next(), Some((m, Stage::Tt)) if m == sacrifice));
             let mut all = pick(None, false);
             assert!(std::iter::from_fn(|| all.next()).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn quiescence_stalemate_precedes_stand_pat() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut board = Board::new();
+            let mut engine = EngineState::new();
+            let mut search = Search::new(None);
+            for fen in ["2Q5/k7/2K5/8/8/8/8/8 b - - 0 1", "8/8/8/8/8/2k5/K7/2q5 w - - 0 1"] {
+                board.set_fen(fen);
+                assert!(!board.is_in_check(board.side_to_move));
+                let key = board_hash(&board, &engine.zobrist);
+                for (alpha, beta) in [(-INF, INF), (-20001, -20000)] {
+                    assert_eq!(quiescence(
+                        &mut board, alpha, beta, &mut search, &mut engine,
+                        &mut vec![key], key, 1, None, None,
+                    ), 0, "{fen}");
+                }
+            }
+            // With one mobile pawn the same trapped king is no draw by stalemate.
+            board.set_fen("2Q5/k6p/2K5/8/8/8/8/8 b - - 0 1");
+            assert!(!stalemated(&mut board, &mut search.move_buf));
         }).unwrap().join().unwrap();
     }
 
