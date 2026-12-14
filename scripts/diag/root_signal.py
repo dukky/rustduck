@@ -14,8 +14,8 @@ from pathlib import Path
 SETUP = "setoption name Hash value 16\nsetoption name Threads value 1\nsetoption name OwnBook value false\n"
 
 
-def search(engine, position, fresh=True):
-    cmd = ("ucinewgame\n" if fresh else "") + f"position fen {position}\ngo nodes 200000"
+def search(engine, position, fresh=True, probe=""):
+    cmd = ("ucinewgame\n" if fresh else "") + f"position fen {position}\ngo nodes 200000{probe}"
     print(cmd, file=engine.stdin, flush=True)
     events, depths = [], []
     for line in engine.stdout:

@@ -356,6 +356,8 @@ thread_local! {
 }
 
 pub(crate) struct Search {
+    #[cfg(feature = "root-trace")]
+    root_probe: Option<(i32, usize)>,
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
@@ -402,6 +404,8 @@ impl SmpShared {
 impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
+            #[cfg(feature = "root-trace")]
+            root_probe: None,
             nodes: 0,
             node_limit: u64::MAX,
             deadline,
@@ -1066,6 +1070,10 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
+    #[cfg(feature = "root-trace")]
+    if let Some(args) = tokens.windows(3).find(|w| w[0] == "rootprobe") {
+        search.root_probe = args[1].parse().ok().zip(args[2].parse().ok());
+    }
     search.node_limit = node_limit.unwrap_or(u64::MAX);
     let mut best_score = -INF;
 
@@ -1445,6 +1453,11 @@ fn search_root(
         } else {
             0
         };
+        // A fixed-node replay changes only this one root move, then stops.
+        #[cfg(feature = "root-trace")]
+        let probing = search.root_probe == Some((depth, idx + 1)) && tracing_root(search);
+        #[cfg(feature = "root-trace")]
+        let reduction = if probing { 0 } else { reduction };
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -1539,6 +1552,9 @@ fn search_root(
             let verify = verify_start.map_or(0, |start| search.nodes - pv - start);
             println!("info string root-move {} {} {alpha} {score} {bound} {reduction} {} {verify} {pv}",
                 idx + 1, move_to_uci(mv), search.nodes - nodes_before);
+            if probing {
+                search.stop = true;
+            }
         }
 
         if search.stop {
