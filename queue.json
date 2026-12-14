@@ -1,11 +1,12 @@
 {
   "pending": [
     {
-      "branch": "lmr-root-pv",
-      "mode": "stcm"
+      "branch": "lmr-root-close",
+      "mode": "stcm",
+      "front": true
     },
     {
-      "branch": "lmr-root-close",
+      "branch": "lmr-root-pv",
       "mode": "stcm"
     },
     {
