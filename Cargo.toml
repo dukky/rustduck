@@ -7,6 +7,12 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+# Independent research builds. Select one mechanism per binary.
+screen-history = []
+screen-child = []
+screen-late = []
+screen-swing = []
+screen-control = []
 
 [profile.release]
 lto = true

@@ -356,6 +356,10 @@ thread_local! {
 }
 
 pub(crate) struct Search {
+    #[cfg(feature = "screen-swing")]
+    earlier_score: Option<i32>,
+    #[cfg(any(feature = "screen-history", feature = "screen-child", feature = "screen-late", feature = "screen-swing"))]
+    screen_events: u64,
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
@@ -402,6 +406,10 @@ impl SmpShared {
 impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
+            #[cfg(feature = "screen-swing")]
+            earlier_score: None,
+            #[cfg(any(feature = "screen-history", feature = "screen-child", feature = "screen-late", feature = "screen-swing"))]
+            screen_events: 0,
             nodes: 0,
             node_limit: u64::MAX,
             deadline,
@@ -1228,6 +1236,10 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    #[cfg(any(feature = "screen-history", feature = "screen-child", feature = "screen-late", feature = "screen-swing"))]
+    if std::env::var_os("RUSTDUCK_SCREEN_REPORT").is_some() {
+        eprintln!("screen {} {}", search.screen_events, search.nodes);
+    }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1251,13 +1263,26 @@ fn aspiration_search(
     // depth >= 4 (the main thread already passed depth 3) has no score yet;
     // a window around -INF would take ~16k trivial fail-high re-searches,
     // 60 cp at a time, to climb back to real scores.
+    let window = crate::tunables::aspiration_window() + i32::from(cfg!(feature = "screen-control"));
+    #[cfg(feature = "screen-swing")]
+    let earlier_score = search.earlier_score.replace(prev_score);
     if d >= 4 && prev_score > -INF {
-        alpha = prev_score - crate::tunables::aspiration_window();
-        beta = prev_score + crate::tunables::aspiration_window();
+        #[cfg(feature = "screen-swing")]
+        let window = {
+            // Widen on a large swing between completed iterations. Do not
+            // treat a helper's missing score as a change in evaluation.
+            let swing = earlier_score.filter(|s| *s > -INF)
+                .map_or(0, |s| (prev_score - s).abs());
+            let extra = (swing - window / 2).clamp(0, window);
+            search.screen_events += u64::from(extra > 0);
+            window + extra
+        };
+        alpha = prev_score - window;
+        beta = prev_score + window;
     }
     // Widening step per fail; it grows by AspirationWidenGrowthPct % per fail
     // (default 0: linear widening, the original rule).
-    let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
+    let mut widen = window * crate::tunables::aspiration_widen_mul();
     loop {
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
         if !result.2 || d < 4 {
@@ -2072,6 +2097,14 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
+            #[cfg(feature = "screen-history")]
+            if stage == Stage::PriorityQuiet && coupled_history >= HIST_UNIT / 8 {
+                // Ordinary quiets still have a fixed limit. Positive history
+                // at generation is required to enter the priority bucket.
+                let extended = limit.max(1) + 2;
+                search.screen_events += u64::from(idx >= limit.max(1) && idx < extended);
+                limit = extended;
+            }
             if idx >= limit.max(1) {
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
@@ -2173,6 +2206,26 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        #[cfg(feature = "screen-child")]
+        if depth == 2 && idx >= 3 && quiet && !prune_exempt && !in_check && !gives_check
+            && !pv_node && mv.promotion.is_none() && !mv.is_castle
+            && best > -MATE_SCORE + 1000 && alpha.abs() < MATE_SCORE - 1000
+            && board.halfmove_clock < 100 && !is_repetition(rep_stack, child_key, board.halfmove_clock)
+        {
+            // Apply the existing depth-two margin to the resulting position.
+            // A skipped quiet must not receive a history penalty.
+            let raw = engine.eval_cache.eval(board, child_key);
+            let upper = -scale_static_eval(board, raw, &params) + params.futility_margin_d1;
+            if upper <= alpha {
+                search.screen_events += 1;
+                best = best.max(upper);
+                rep_stack.pop();
+                board.undo_move(mv, undo);
+                quiets_tried.pop();
+                continue;
+            }
+        }
+
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2249,6 +2302,15 @@ fn negamax_body(
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
+                #[cfg(feature = "screen-late")]
+                let r = if depth >= 8 && idx >= 12 && !pv_node && !gives_check && !prune_exempt
+                    && r >= 0 && r < depth - 2
+                {
+                    search.screen_events += 1;
+                    r + 1
+                } else {
+                    r
+                };
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
                 r.clamp(0, (depth - 2).max(0))
