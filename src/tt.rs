@@ -31,6 +31,16 @@ impl Default for TTEntry {
 }
 
 impl TTEntry {
+    /// Stored mate distance is relative to this position, not the root.
+    /// The position key omits the clock and a TT entry cannot prove a
+    /// zeroing move on the line. Re-search if mate would run past 100.
+    /// Mate exactly on the hundredth halfmove still takes precedence.
+    #[inline]
+    pub(crate) fn mate_fits_clock(self, clock: u32) -> bool {
+        let score = self.score.abs();
+        score < MATE_SCORE - 1000 || MATE_SCORE - score <= 100 - clock as i32
+    }
+
     pub(crate) fn static_eval(self) -> Option<i32> {
         if self.static_eval == i16::MIN {
             None
@@ -463,6 +473,18 @@ pub(crate) fn score_from_tt(score: i32, ply: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tt_mate_horizon_is_relative_to_the_position() {
+        for sign in [-1, 1] {
+            let mut entry = TTEntry::default();
+            entry.score = score_to_tt(sign * (MATE_SCORE - 10), 7);
+            assert!(entry.mate_fits_clock(97));
+            assert!(!entry.mate_fits_clock(98));
+            entry.score = sign * 500;
+            assert!(entry.mate_fits_clock(99));
+        }
+    }
 
     fn key_after(moves: &[&str]) -> (u64, Option<u8>) {
         let zobrist = Zobrist::new();
