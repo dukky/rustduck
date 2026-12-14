@@ -355,7 +355,24 @@ thread_local! {
     pub(crate) static SOFT_NODE_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
 }
 
+/// Research only. Count negamax picker work. Excludes root, ProbCut,
+/// quiescence and the TT move, which bypasses the scoring loop.
+#[cfg(feature = "quiet-work")]
+#[derive(Default, Debug)]
+struct QuietWork {
+    pickers: u64,
+    scored: u64,
+    reached_pickers: u64,
+    reached_scores: u64,
+    yielded: u64,
+    cleared: u64,
+    changed_first: u64,
+    changed_lists: u64,
+}
+
 pub(crate) struct Search {
+    #[cfg(feature = "quiet-work")]
+    quiet_work: QuietWork,
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
@@ -402,6 +419,8 @@ impl SmpShared {
 impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
+            #[cfg(feature = "quiet-work")]
+            quiet_work: QuietWork::default(),
             nodes: 0,
             node_limit: u64::MAX,
             deadline,
@@ -1228,6 +1247,10 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    #[cfg(feature = "quiet-work")]
+    if search.smp.is_none() {
+        eprintln!("{:?}", search.quiet_work);
+    }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1954,6 +1977,13 @@ fn negamax_body(
     }
 
     let threats = picker.threats;
+    #[cfg(feature = "quiet-work")]
+    let mut first_quiet = {
+        let scored = (picker.bufs.priority_quiets.len() + picker.bufs.quiets.len()) as u64;
+        search.quiet_work.pickers += u64::from(scored > 0);
+        search.quiet_work.scored += scored;
+        scored
+    };
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -1963,6 +1993,29 @@ fn negamax_body(
     let mut check_info: Option<CheckInfo> = None;
 
     while let Some((mv, stage)) = picker.next() {
+        #[cfg(feature = "quiet-work")]
+        if matches!(stage, Stage::PriorityQuiet | Stage::Quiet) {
+            search.quiet_work.yielded += 1;
+            if first_quiet != 0 {
+                search.quiet_work.reached_pickers += 1;
+                search.quiet_work.reached_scores += first_quiet;
+                first_quiet = 0;
+                // Re-score on the restored board with current histories but
+                // keep this node's original TT move, counter and killers.
+                // Only inspect the shadow picker. Search uses the original.
+                let mut shadow = MovePicker::new(
+                    board, engine, tt_move, counter_move, prev_move, &killers,
+                    &engine.history, false, &mut search.move_buf,
+                );
+                let now = take_best_scored(&mut shadow.bufs.priority_quiets)
+                    .or_else(|| take_best_scored(&mut shadow.bufs.quiets));
+                let changed = now != Some(mv);
+                search.quiet_work.changed_first += u64::from(changed);
+                search.quiet_work.changed_lists += u64::from(changed
+                    || shadow.bufs.priority_quiets != picker.bufs.priority_quiets
+                    || shadow.bufs.quiets != picker.bufs.quiets);
+            }
+        }
         if Some(mv) == excluded {
             continue;
         }
@@ -2077,6 +2130,8 @@ fn negamax_body(
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
                 if crate::tunables::lmp_hist_mul_16() == 0 {
+                    #[cfg(feature = "quiet-work")]
+                    { search.quiet_work.cleared += picker.bufs.quiets.len() as u64; }
                     picker.bufs.quiets.clear();
                 }
                 continue;

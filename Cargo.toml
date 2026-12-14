@@ -7,6 +7,7 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+quiet-work = []
 
 [profile.release]
 lto = true
