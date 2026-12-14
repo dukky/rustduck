@@ -1265,6 +1265,17 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     best_move.map(move_to_uci)
 }
 
+/// Widen one failed edge, expressed as a fail high for either colour.
+/// A mate bound is thousands of centipawns beyond an ordinary window.
+/// Re-search with that side open so we still verify the move and distance.
+fn widen_edge(edge: i32, score: i32, step: i32) -> i32 {
+    if score >= MATE_SCORE - MAX_PLY as i32 {
+        INF
+    } else {
+        (edge + step).min(INF)
+    }
+}
+
 /// One iteration at depth `d` with an aspiration window around the previous
 /// iteration's score, widened and re-searched on a fail high or low.
 fn aspiration_search(
@@ -1296,12 +1307,12 @@ fn aspiration_search(
             return result;
         }
         if result.0 <= alpha {
-            alpha = (alpha - widen).max(-INF);
+            alpha = -widen_edge(-alpha, -result.0, widen);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
         }
         if result.0 >= beta {
-            beta = (beta + widen).min(INF);
+            beta = widen_edge(beta, result.0, widen);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
         }
@@ -3259,6 +3270,14 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aspiration_opens_only_the_failed_mate_edge() {
+        assert_eq!(widen_edge(998, MATE_SCORE - 7, 60), INF);
+        assert_eq!(-widen_edge(998, -(-MATE_SCORE + 8), 60), -INF);
+        assert_eq!(widen_edge(998, 1200, 60), 1058);
+        assert_eq!(widen_edge(998, syzygy::TB_WIN, 60), 1058);
+    }
     use std::thread;
 
     #[test]
