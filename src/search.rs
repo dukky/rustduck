@@ -958,22 +958,16 @@ pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     }
 }
 
-pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) -> bool {
-    if rep_stack.len() < 3 || halfmove_clock < 4 {
-        return false;
-    }
-
-    let mut idx = rep_stack.len() - 3;
-    let mut remaining = halfmove_clock as usize;
-    loop {
-        if rep_stack[idx] == key {
-            return true;
+pub(crate) fn is_repetition(
+    rep_stack: &[u64], key: u64, halfmove_clock: u32, ply: usize, null_idx: usize,
+) -> bool {
+    let last = rep_stack.len().saturating_sub(1);
+    let limit = (halfmove_clock as usize).min(last.saturating_sub(null_idx));
+    // Four plies is the shortest legal cycle. Only the same side can recur.
+    for back in (4..=limit).step_by(2) {
+        if rep_stack[last - back] == key {
+            return crate::cycle::counts_as_draw(rep_stack, back, limit, ply);
         }
-        if idx < 2 || remaining < 2 {
-            break;
-        }
-        idx -= 2;
-        remaining -= 2;
     }
     false
 }
@@ -982,9 +976,9 @@ pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) ->
 /// `is_repetition` would score as a draw (see `cycle.rs`). The scan stops at
 /// the last null move on the path.
 #[inline]
-fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search) -> bool {
+fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize) -> bool {
     let max_back = rep_stack.len() - 1 - search.null_idx;
-    crate::cycle::upcoming_repetition(board, rep_stack, key, max_back)
+    crate::cycle::upcoming_repetition(board, rep_stack, key, max_back, ply)
 }
 
 pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) -> Option<String> {
@@ -1632,13 +1626,13 @@ fn negamax(
     if board.halfmove_clock >= 100 {
         return fifty_move_score(board, ply);
     }
-    if is_repetition(rep_stack, key, board.halfmove_clock) {
+    if is_repetition(rep_stack, key, board.halfmove_clock, ply, search.null_idx) {
         return 0;
     }
     if is_insufficient_material(board) {
         return 0;
     }
-    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search) {
+    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
         if beta <= 0 {
             return 0;
         }
@@ -2481,7 +2475,7 @@ fn quiescence(
             return fifty_move_score(board, ply);
         }
 
-        if is_repetition(rep_stack, key, board.halfmove_clock) {
+        if is_repetition(rep_stack, key, board.halfmove_clock, ply, search.null_idx) {
             return 0;
         }
         // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
@@ -2490,7 +2484,7 @@ fn quiescence(
         }
         // Fail-soft floor: a forced draw is available when the repetition check
         // raised alpha to 0, so the node never scores below it.
-        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search) {
+        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
             alpha = 0;
             floor = 0;
             if alpha >= beta {
