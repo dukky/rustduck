@@ -1005,10 +1005,9 @@ fn fifty_move_score(board: &mut Board, ply: usize) -> i32 {
     0
 }
 
-/// True for positions no sequence of legal moves can (sensibly) win:
-/// K vs K, KN vs K, KB vs K, KNN vs K, and kings plus any bishops that all
-/// stand on one square colour (covers KB vs KB same-coloured). Pure bitboard
-/// work; the leading popcount check rejects nearly every node immediately.
+/// Detect dead positions with at most four pieces: bare kings, one minor
+/// piece, or bishops all on the same square colour. Two knights can deliver
+/// mate. The leading popcount check rejects nearly every search node.
 #[inline]
 pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     let bb = &board.bb;
@@ -1026,17 +1025,7 @@ pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     let minors = knights | bishops;
     match minors.count_ones() {
         0 | 1 => true,
-        _ => {
-            if knights == 0 {
-                // Bishops only: dead draw if all share a square colour.
-                bishops & DARK_SQUARES == 0 || bishops & !DARK_SQUARES == 0
-            } else {
-                // KNN vs K: exactly two knights, both owned by one side.
-                bishops == 0
-                    && knights.count_ones() == 2
-                    && (p[0][1] == 0 || p[1][1] == 0)
-            }
-        }
+        _ => knights == 0 && (bishops & DARK_SQUARES == 0 || bishops & !DARK_SQUARES == 0),
     }
 }
 
@@ -3674,11 +3663,11 @@ mod tests {
         check("8/8/4k3/8/8/3K4/8/8 w - - 0 1", true); // K vs K
         check("8/8/4k3/8/8/3KN3/8/8 w - - 0 1", true); // KN vs K
         check("8/8/4k3/8/8/3K4/8/5b2 b - - 0 1", true); // KB vs K
-        check("8/8/4k3/8/8/3KNN2/8/8 w - - 0 1", true); // KNN vs K
-        check("8/8/2n1k3/8/8/3K4/8/4n3 b - - 0 1", true); // K vs KNN
         check("8/8/4k3/8/8/3K4/8/2B1b3 w - - 0 1", true); // KB vs KB, c1 and e1 both dark
         check("8/8/4kb2/8/8/3K4/8/2B5 w - - 0 1", true); // c1 dark, f6 dark
         // Not dead draws.
+        check("8/8/4k3/8/8/3KNN2/8/8 w - - 0 1", false); // KNN vs K
+        check("8/8/2n1k3/8/8/3K4/8/4n3 b - - 0 1", false); // K vs KNN
         check("8/8/4k3/8/8/3K4/8/2B2b2 w - - 0 1", false); // c1 dark vs f1 light: opposite bishops
         check("8/8/4k3/8/8/3KB3/4P3/8 w - - 0 1", false); // KBP vs K
         check("8/8/4k3/8/8/3KR3/8/8 w - - 0 1", false); // KR vs K
@@ -3689,6 +3678,20 @@ mod tests {
         check("8/8/4kn2/8/8/3KB3/8/8 w - - 0 1", false); // KB vs KN
         check("8/8/4k3/8/8/3KNN2/4p3/8 w - - 0 1", false); // KNN vs KP
         check("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", false);
+    }
+
+    #[test]
+    fn two_knights_can_deliver_mate() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut board = Board::new();
+            let mut engine = EngineState::new();
+            handle_position(
+                "position fen 5N1k/5K2/8/4N3/8/8/8/8 w - - 0 1",
+                &mut board, &mut engine,
+            );
+            assert_eq!(handle_go("go depth 1", &mut board, &mut engine).as_deref(), Some("e5g6"));
+            assert_eq!(LAST_SEARCH_SCORE.with(|s| s.get()), MATE_SCORE - 1);
+        }).unwrap().join().unwrap();
     }
 
     fn see_of(fen: &str, uci: &str) -> i32 {
