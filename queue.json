@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "speed-head-broadcast",
-      "mode": "speedup",
-      "front": true
-    },
-    {
       "branch": "fix-preroot-repetition",
       "mode": "ltc"
     },
@@ -129,6 +124,7 @@
     "1f13245e7e3bf4d77055710770bc0d54e3609124",
     "e5b91f09a2be2101d53ec86fc8fbab6248182d1d",
     "0b454edeeb2d4d6bf055b3662ba606e7c00673be",
-    "71463aec97ef824a35140c094ee6f7d8be3fe4d4"
+    "71463aec97ef824a35140c094ee6f7d8be3fe4d4",
+    "738bc4c7d47d2a1ea9755f1b034166cee53468c2"
   ]
 }
