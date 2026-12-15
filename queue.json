@@ -1,15 +1,20 @@
 {
   "pending": [
     {
-      "branch": "nmp-allnode",
-      "mode": "ltc"
-    },
-    {
       "branch": "fix-preroot-repetition",
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "nmp-allnode",
+    "mode": "ltc",
+    "test_id": "q-nmp-allnode-1215-0139",
+    "sha": "c14c40df68b277594a6f0542562542a51976dbc1",
+    "base_sha": "0b454edeeb2d4d6bf055b3662ba606e7c00673be",
+    "started": "2026-12-15T01:39:17Z",
+    "bench": 186269,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
