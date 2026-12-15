@@ -3,6 +3,10 @@
     {
       "branch": "fix-preroot-repetition",
       "mode": "ltc"
+    },
+    {
+      "branch": "main",
+      "mode": "ladder"
     }
   ],
   "current": {
