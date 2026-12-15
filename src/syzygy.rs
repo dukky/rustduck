@@ -746,6 +746,11 @@ struct Entry {
     dtz: OnceLock<Option<Arc<TbFile>>>,
 }
 
+enum RawProbeError {
+    Unavailable,
+    OtherSide,
+}
+
 pub(crate) struct Tablebases {
     entries: Vec<Entry>,
     /// Material key -> (entry index, colours swapped relative to the file).
@@ -804,7 +809,11 @@ impl Tablebases {
             let wp = ent.counts[0][0] > 0;
             let bp = ent.counts[1][0] > 0;
             match parse_file(data, wp, bp) {
-                Ok(f) => Some(Arc::new(f)),
+                Ok(f) if f.wdl != dtz => Some(Arc::new(f)),
+                Ok(_) => {
+                    eprintln!("info string syzygy: wrong table type in {}", path.display());
+                    None
+                }
                 Err(e) => {
                     eprintln!("info string syzygy: cannot use {}: {}", path.display(), e);
                     None
@@ -816,9 +825,11 @@ impl Tablebases {
 
     /// Raw table value for `pcs` = (code, square) pairs (codes 1..6 white,
     /// 9..14 black), ignoring en passant. Returns (value, dtz flags) where
-    /// value is the stored WDL 0..4 or the stored DTZ symbol; None if the
-    /// table is missing or (DTZ) the side to move is not stored.
-    fn raw(&self, pcs: &[(u8, u8)], white_to_move: bool, dtz: bool) -> Option<(u32, u8, Option<[Vec<u8>; 4]>)> {
+    /// value is the stored WDL 0..4 or the stored DTZ symbol. A DTZ lookup
+    /// on the unstored side can be resolved by searching a move.
+    fn raw(
+        &self, pcs: &[(u8, u8)], white_to_move: bool, dtz: bool,
+    ) -> Result<(u32, u8, Option<[Vec<u8>; 4]>), RawProbeError> {
         let mut c: Counts = [[0; 5]; 2];
         for &(code, _) in pcs {
             let k = code & 7;
@@ -826,8 +837,8 @@ impl Tablebases {
                 c[(code >> 3) as usize][(k - 1) as usize] += 1;
             }
         }
-        let &(e, swapped) = self.by_key.get(&counts_key(&c))?;
-        let f = self.file(e, dtz)?;
+        let &(e, swapped) = self.by_key.get(&counts_key(&c)).ok_or(RawProbeError::Unavailable)?;
+        let f = self.file(e, dtz).ok_or(RawProbeError::Unavailable)?;
         let symmetric = self.entries[e].counts[0] == self.entries[e].counts[1];
         let mut flip = swapped;
         let mut stm = (!white_to_move) as usize ^ flip as usize;
@@ -875,7 +886,7 @@ impl Tablebases {
             let side = (f.tables[ti].pairs.flags & 1) as usize;
             if f.tables[ti].pairs.constant.is_none() && side != stm {
                 if !symmetric {
-                    return None;
+                    return Err(RawProbeError::OtherSide);
                 }
                 flip = !flip;
                 stm ^= 1;
@@ -886,28 +897,29 @@ impl Tablebases {
                 fidx = pick(&mut sq);
                 ti = fidx;
                 if (f.tables[ti].pairs.flags & 1) as usize != stm && f.tables[ti].pairs.constant.is_none() {
-                    return None;
+                    return Err(RawProbeError::OtherSide);
                 }
             }
         }
         let st = &f.tables[ti];
         if let Some(v) = st.pairs.constant {
-            return Some((v as u32, st.pairs.flags, None));
+            return Ok((v as u32, st.pairs.flags, None));
         }
         // Squares in table piece order.
         let mut ordered = [0u8; 8];
         let mut used = [false; 8];
         for (i, &code) in st.enc.pieces.iter().enumerate() {
-            let j = (0..sq.len()).find(|&j| !used[j] && sq[j].0 == code)?;
+            let j = (0..sq.len()).find(|&j| !used[j] && sq[j].0 == code)
+                .ok_or(RawProbeError::Unavailable)?;
             used[j] = true;
             ordered[i] = sq[j].1;
         }
         let idx = st.enc.index(&ordered[..sq.len()]);
         if idx >= st.pairs.size {
-            return None;
+            return Err(RawProbeError::Unavailable);
         }
         let maps = if dtz { st.pairs.maps.clone() } else { None };
-        Some((st.pairs.value(&f.data, idx) as u32, st.pairs.flags, maps))
+        Ok((st.pairs.value(&f.data, idx) as u32, st.pairs.flags, maps))
     }
 }
 
@@ -940,7 +952,7 @@ fn table_wdl(tb: &Tablebases, board: &Board) -> Option<i32> {
     if pcs.len() == 2 {
         return Some(0);
     }
-    let (v, _, _) = tb.raw(&pcs, board.side_to_move == Color::White, false)?;
+    let (v, _, _) = tb.raw(&pcs, board.side_to_move == Color::White, false).ok()?;
     Some(v as i32 - 2)
 }
 
@@ -1004,10 +1016,12 @@ pub(crate) fn probe_dtz(tb: &Tablebases, board: &mut Board) -> Option<i32> {
     if w == 0 {
         return Some(0);
     }
-    dtz_inner(tb, board, w)
+    // A reversible move clears en passant. Another switches to the stored
+    // side without changing material or the pawn file. Stop if neither works.
+    dtz_inner(tb, board, w, 2)
 }
 
-fn dtz_inner(tb: &Tablebases, board: &mut Board, w: i32) -> Option<i32> {
+fn dtz_inner(tb: &Tablebases, board: &mut Board, w: i32, fallback_plies: u8) -> Option<i32> {
     let mut moves = Vec::with_capacity(64);
     board.generate_legal_moves(false, &mut moves);
     if moves.is_empty() {
@@ -1036,9 +1050,14 @@ fn dtz_inner(tb: &Tablebases, board: &mut Board, w: i32) -> Option<i32> {
     }
     let pcs = piece_list(board);
     if board.en_passant.is_none() {
-        if let Some((raw, flags, maps)) = tb.raw(&pcs, board.side_to_move == Color::White, true) {
-            return Some(decode_dtz(raw, flags, maps.as_ref(), w));
+        match tb.raw(&pcs, board.side_to_move == Color::White, true) {
+            Ok((raw, flags, maps)) => return Some(decode_dtz(raw, flags, maps.as_ref(), w)),
+            Err(RawProbeError::Unavailable) => return None,
+            Err(RawProbeError::OtherSide) => {}
         }
+    }
+    if fallback_plies == 0 {
+        return None;
     }
     // Side not stored (or ep right present): one ply of search.
     let mut best: Option<i32> = None;
@@ -1053,7 +1072,7 @@ fn dtz_inner(tb: &Tablebases, board: &mut Board, w: i32) -> Option<i32> {
                 if zeroing {
                     Some(Some(zero_dtz(w).abs()))
                 } else {
-                    let cd = probe_dtz_inner_child(tb, board, -w);
+                    let cd = probe_dtz_inner_child(tb, board, -w, fallback_plies - 1);
                     cd.map(|d| Some(1 + d.abs()))
                 }
             }
@@ -1077,9 +1096,7 @@ fn dtz_inner(tb: &Tablebases, board: &mut Board, w: i32) -> Option<i32> {
     Some(if w > 0 { d } else { -d })
 }
 
-fn probe_dtz_inner_child(tb: &Tablebases, board: &mut Board, w: i32) -> Option<i32> {
-    // Child of a DTZ search: the side to move here is the stored side for
-    // non-symmetric tables, so this terminates after at most one more ply.
+fn probe_dtz_inner_child(tb: &Tablebases, board: &mut Board, w: i32, fallback_plies: u8) -> Option<i32> {
     if w == 0 {
         return Some(0);
     }
@@ -1108,11 +1125,13 @@ fn probe_dtz_inner_child(tb: &Tablebases, board: &mut Board, w: i32) -> Option<i
                 }
             }
         }
-        if let Some((raw, flags, maps)) = tb.raw(&pcs, board.side_to_move == Color::White, true) {
-            return Some(decode_dtz(raw, flags, maps.as_ref(), w));
+        match tb.raw(&pcs, board.side_to_move == Color::White, true) {
+            Ok((raw, flags, maps)) => return Some(decode_dtz(raw, flags, maps.as_ref(), w)),
+            Err(RawProbeError::Unavailable) => return None,
+            Err(RawProbeError::OtherSide) => {}
         }
     }
-    dtz_inner(tb, board, w)
+    dtz_inner(tb, board, w, fallback_plies)
 }
 
 /// Whether the side to move (after a move) is checkmated.
@@ -1246,6 +1265,71 @@ pub(crate) fn test_tb_path() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wdl_only_kqk() -> Tablebases {
+        let queen_side = [0, 0, 0, 0, 1];
+        let bare_king = [0; 5];
+        let file = TbFile {
+            data: Vec::new(),
+            wdl: true,
+            has_pawns: false,
+            ntab: 2,
+            tables: [4, 0].map(|value| SubTable {
+                enc: Encoding::default(),
+                pairs: Pairs { constant: Some(value), ..Pairs::default() },
+            }).into(),
+        };
+        Tablebases {
+            entries: vec![Entry {
+                counts: [queen_side, bare_king],
+                wdl_path: None,
+                dtz_path: None,
+                wdl: OnceLock::from(Some(Arc::new(file))),
+                dtz: OnceLock::new(),
+            }],
+            by_key: HashMap::from([
+                (counts_key(&[queen_side, bare_king]), (0, false)),
+                (counts_key(&[bare_king, queen_side]), (0, true)),
+            ]),
+            max_pieces: 3,
+        }
+    }
+
+    #[test]
+    fn missing_dtz_keeps_root_moves_and_board() {
+        let tb = wdl_only_kqk();
+        let mut board = Board::new();
+        board.set_fen("7k/8/8/8/8/8/4Q3/K7 w - - 0 1");
+        let zobrist = crate::tt::Zobrist::new();
+        let key = crate::tt::board_hash(&board, &zobrist);
+        assert_eq!(probe_wdl(&tb, &mut board), Some(2));
+        assert_eq!(probe_dtz(&tb, &mut board), None);
+        let mut moves = Vec::new();
+        board.generate_legal_moves(false, &mut moves);
+        let original = moves.clone();
+        assert!(!filter_root_moves(&tb, &mut board, &mut moves, false));
+        assert_eq!(moves, original);
+        assert_eq!(crate::tt::board_hash(&board, &zobrist), key);
+        assert_eq!(board.halfmove_clock, 0);
+    }
+
+    #[test]
+    fn root_search_respects_syzygy_probe_limit() {
+        std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let tb = Arc::new(wdl_only_kqk());
+            let mut board = Board::new();
+            board.set_fen("7k/8/8/8/8/8/4Q3/K7 w - - 0 1");
+            let mut engine = crate::EngineState::new();
+            engine.syzygy = Some(tb.clone());
+            engine.syzygy_probe_limit = 0;
+            assert!(crate::search::handle_go("go depth 1", &mut board, &mut engine).is_some());
+            assert!(tb.entries[0].dtz.get().is_none());
+
+            engine.syzygy_probe_limit = 5;
+            assert!(crate::search::handle_go("go depth 1", &mut board, &mut engine).is_some());
+            assert!(matches!(tb.entries[0].dtz.get(), Some(None)));
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     fn index_tables_have_expected_sizes() {
@@ -1405,7 +1489,7 @@ mod tests {
         for _ in 0..5 {
             for b in boards.iter_mut() {
                 let pcs = piece_list(b);
-                std::hint::black_box(tb.raw(&pcs, b.side_to_move == Color::White, false));
+                let _ = std::hint::black_box(tb.raw(&pcs, b.side_to_move == Color::White, false));
                 n += 1;
             }
         }
