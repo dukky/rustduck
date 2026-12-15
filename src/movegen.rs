@@ -753,7 +753,8 @@ pub(crate) fn is_square_attacked(board: &Board, sq: u8, by: Color) -> bool {
 #[inline(always)]
 pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64) -> bool {
     use crate::bitboard::{
-        bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS,
+        bishop_attacks, rook_attacks, BISHOP_EMPTY_REACH, KING_ATTACKS, KNIGHT_ATTACKS,
+        PAWN_ATTACKERS, ROOK_EMPTY_REACH,
     };
 
     let c = color_index(by);
@@ -770,11 +771,11 @@ pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64)
         return true;
     }
 
-    let diag_sliders = bb.pieces[c][2] | bb.pieces[c][4];
+    let diag_sliders = (bb.pieces[c][2] | bb.pieces[c][4]) & BISHOP_EMPTY_REACH[s];
     if diag_sliders != 0 && bishop_attacks(s, occ) & diag_sliders != 0 {
         return true;
     }
-    let ortho_sliders = bb.pieces[c][3] | bb.pieces[c][4];
+    let ortho_sliders = (bb.pieces[c][3] | bb.pieces[c][4]) & ROOK_EMPTY_REACH[s];
     if ortho_sliders != 0 && rook_attacks(s, occ) & ortho_sliders != 0 {
         return true;
     }

@@ -165,6 +165,20 @@ pub(crate) static DIAG_RAYS: [[u64; 64]; 4] =
 pub(crate) static ORTHO_RAYS: [[u64; 64]; 4] =
     build_ray_table([(0, 1), (1, 0), (0, -1), (-1, 0)]);
 
+const fn join_rays(rays: &[[u64; 64]; 4]) -> [u64; 64] {
+    let mut joined = [0; 64];
+    let mut sq = 0;
+    while sq < 64 {
+        joined[sq] = rays[0][sq] | rays[1][sq] | rays[2][sq] | rays[3][sq];
+        sq += 1;
+    }
+    joined
+}
+
+/// Slider destinations on an empty board, including the board edge.
+pub(crate) static BISHOP_EMPTY_REACH: [u64; 64] = join_rays(&DIAG_RAYS);
+pub(crate) static ROOK_EMPTY_REACH: [u64; 64] = join_rays(&ORTHO_RAYS);
+
 /// Magic-bitboard slider lookup ("plain" magics). Multipliers were found
 /// offline with a fixed-seed search; the attack table itself is built at
 /// compile time, so there is no runtime init and no lazy-init check.
