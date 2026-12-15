@@ -1191,10 +1191,10 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         }
         return None;
     }
-    if let Some(tb) = engine.syzygy.clone() {
+    if let Some(tb) = engine.syzygy.as_ref().filter(|_| syzygy::piece_count(board) <= engine.syzygy_probe_limit) {
         let h = board_hash(board, &engine.zobrist);
         let repeated = engine.position_history.iter().filter(|&&x| x == h).count() >= 2;
-        syzygy::filter_root_moves(&tb, board, &mut root_moves, repeated);
+        syzygy::filter_root_moves(tb, board, &mut root_moves, repeated);
     }
     // A forced reply needs no thinking time: under clock management, search
     // one ply (so a score and PV are still reported) and play it. Fixed
