@@ -364,6 +364,10 @@ pub(crate) struct Search {
     // Outside-check quiet moves after three searched moves, by remaining depth.
     // Searched, alpha raises, cutoffs, LMR retries, PVS retries.
     diag_late_quiet: [[u64; 5]; 5],
+    // Remaining depth, window type, move rank, protection and eval gap.
+    diag_quiet_cost: Box<[[u64; 10]; 162]>,
+    diag_in_late_quiet: bool,
+    diag_in_shadow: bool,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
     deadline: Option<Instant>,
@@ -414,6 +418,9 @@ impl Search {
             diag_qnodes: 0,
             diag_depth: [0; 5],
             diag_late_quiet: [[0; 5]; 5],
+            diag_quiet_cost: Box::new([[0; 10]; 162]),
+            diag_in_late_quiet: false,
+            diag_in_shadow: false,
             node_limit: u64::MAX,
             deadline,
             stop: false,
@@ -1235,6 +1242,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     engine.last_search_nodes = search.total_nodes();
     println!("info string gap totals {} {} {} {:?} {:?}", search.nodes,
         search.diag_handoffs, search.diag_qnodes, search.diag_depth, search.diag_late_quiet);
+    for (id, row) in search.diag_quiet_cost.iter().enumerate() {
+        if row[0] != 0 {
+            println!("info string gap cost {id} {row:?}");
+        }
+    }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -2174,6 +2186,16 @@ fn negamax_body(
         let gives_check = board.is_in_check(board.side_to_move);
         let diag_late = quiet && !in_check && idx >= 4;
         let diag_depth = depth.clamp(0, 4) as usize;
+        let trace_move = diag_late && (1..=3).contains(&depth);
+        let previous_late = search.diag_in_late_quiet;
+        let previous_shadow = search.diag_in_shadow;
+        let eval_gap = static_eval.map_or(0, |eval| eval - alpha);
+        let protected = prune_exempt || gives_check || excluded.is_some() || best <= -(MATE_SCORE - 1000);
+        let shadow = trace_move && !pv_node && !protected && eval_gap <= -64;
+        search.diag_in_late_quiet |= trace_move;
+        search.diag_in_shadow |= shadow;
+        let child_start = search.nodes;
+        let first_end;
 
         let mut score;
         if idx == 0 {
@@ -2192,6 +2214,7 @@ fn negamax_body(
                 Some(gives_check),
                 !pv_node && !cut_node,
             );
+            first_end = search.nodes;
         } else {
             let reduction = if quiet
                 && !in_check
@@ -2275,6 +2298,7 @@ fn negamax_body(
                 Some(gives_check),
                 reduced || !cut_node,
             );
+            first_end = search.nodes;
 
             if reduced && score > alpha {
                 if diag_late {
@@ -2321,11 +2345,37 @@ fn negamax_body(
 
         rep_stack.pop();
         board.undo_move(mv, undo);
+        search.diag_in_late_quiet = previous_late;
+        search.diag_in_shadow = previous_shadow;
 
         if search.stop {
             return 0;
         }
 
+        if trace_move {
+            let window = if pv_node { 0 } else if cut_node { 1 } else { 2 };
+            let rank = if idx < 6 { 0 } else if idx < 9 { 1 } else { 2 };
+            let gap = if eval_gap > 0 { 0 } else if eval_gap > -64 { 1 } else { 2 };
+            let index = ((((diag_depth - 1) * 3 + window) * 3 + rank) * 2 + usize::from(protected)) * 3 + gap;
+            let initial = first_end - child_start;
+            let retry = search.nodes - first_end;
+            let row = &mut search.diag_quiet_cost[index];
+            row[0] += 1;
+            row[1] += u64::from(score > alpha);
+            row[2] += u64::from(score >= beta);
+            row[3] += u64::from(score > best);
+            row[4] += initial;
+            row[5] += retry;
+            // Only charge whole subtrees at the outermost matching move.
+            if !previous_late {
+                row[6] += initial;
+                row[7] += retry;
+            }
+            if shadow && !previous_shadow {
+                row[8] += initial;
+                row[9] += retry;
+            }
+        }
         if diag_late {
             let stats = &mut search.diag_late_quiet[diag_depth];
             stats[0] += 1;
