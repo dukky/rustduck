@@ -723,6 +723,54 @@ enum Stage {
     BadCapture,
 }
 
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum PickerMode {
+    All,
+    Captures,
+    Quiescence,
+}
+
+// SEE can count a recapture barred by an existing absolute pin. Limit the
+// quiescence exception to direct checks from a neighbouring square where
+// a pinned defender attacks the landing square off its pin ray.
+#[inline]
+fn contact_check_with_pinned_recapture(board: &Board, mv: Move) -> bool {
+    use crate::movegen::piece_attacks;
+
+    let defender = board.side_to_move.opposite();
+    let Some(king) = board.king_square(defender) else {
+        return false;
+    };
+    let to = mv.to();
+    let target = square_mask(to);
+    if crate::bitboard::KING_ATTACKS[king as usize] & target == 0 {
+        return false;
+    }
+    let Some(mut piece) = board.squares[mv.from() as usize] else {
+        return false;
+    };
+    piece.kind = mv.promotion().unwrap_or(piece.kind);
+    // A direct check from a neighbouring square has no intervening blocker.
+    if piece_attacks(to, piece, 0) & square_mask(king) == 0 {
+        return false;
+    }
+
+    let state = board.legal_state(defender);
+    let mut pinned = state.pinned & !target;
+    let occ = board.bb.occ_all() & !square_mask(mv.from());
+    while pinned != 0 {
+        let from = pinned.trailing_zeros() as u8;
+        pinned &= pinned - 1;
+        if state.allowed(from) & target == 0
+            && board.squares[from as usize]
+                .is_some_and(|piece| piece_attacks(from, piece, occ) & target != 0)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 struct MovePicker {
     tt_move: Option<Move>,
     tt_yielded: bool,
@@ -753,9 +801,10 @@ impl MovePicker {
         prev_move: Option<Move>,
         killers: &[Option<Move>; 2],
         history: &HistoryTable,
-        captures_only: bool,
+        mode: PickerMode,
         move_buf: &mut Vec<Move>,
     ) -> Self {
+        let captures_only = mode != PickerMode::All;
         board.generate_legal_moves(captures_only, move_buf);
         if move_buf.is_empty() {
             return Self {
@@ -805,9 +854,11 @@ impl MovePicker {
             // captures by SEE, never treated as quiets.
             if is_tactical_move(board, mv) {
                 let see_score = see(board, mv);
-                // Both capture-only callers discard the entire losing stage.
-                // TT moves above still use the caller's own SEE threshold.
-                if captures_only && see_score < 0 {
+                // In qsearch a contact check can mate even when SEE counts a
+                // pinned defender. Try such captures after nonlosing ones.
+                if captures_only && see_score < 0
+                    && (mode != PickerMode::Quiescence || !contact_check_with_pinned_recapture(board, mv))
+                {
                     continue;
                 }
                 let score = capture_stage_score_from_see(board, mv, see_score)
@@ -1914,7 +1965,7 @@ fn negamax_body(
                 None,
                 &[None, None],
                 &engine.history,
-                true,
+                PickerMode::Captures,
                 &mut search.move_buf,
             );
             while let Some((mv, _)) = picker.next() {
@@ -1985,7 +2036,7 @@ fn negamax_body(
         prev_move,
         &killers,
         &engine.history,
-        false,
+        PickerMode::All,
         &mut search.move_buf,
     );
     if picker.is_empty() {
@@ -2554,7 +2605,7 @@ fn quiescence(
         None,
         &[None, None],
         &engine.history,
-        !in_check,
+        if in_check { PickerMode::All } else { PickerMode::Quiescence },
         &mut search.move_buf,
     );
     if picker.is_empty() {
@@ -2566,7 +2617,9 @@ fn quiescence(
 
     while let Some((mv, stage)) = picker.next() {
         // In check we need every evasion, even a losing capture.
-        if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
+        if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0)
+            && !contact_check_with_pinned_recapture(board, mv)
+        {
             continue;
         }
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
@@ -3703,18 +3756,56 @@ mod tests {
             assert!(see(&board, sacrifice) < 0);
             let engine = EngineState::new();
             let mut buf = Vec::new();
-            let mut pick = |tt, captures_only| MovePicker::new(
+            let mut pick = |tt, mode| MovePicker::new(
                 &mut board, &engine, tt, None, None, &[None, None],
-                &engine.history, captures_only, &mut buf,
+                &engine.history, mode, &mut buf,
             );
-            let mut captures = pick(None, true);
+            let mut captures = pick(None, PickerMode::Captures);
             assert!(!captures.is_empty()); // keep qsearch's TT store
             assert!(captures.next().is_none());
-            let mut tt = pick(Some(sacrifice), true);
+            let mut qsearch = pick(None, PickerMode::Quiescence);
+            assert!(qsearch.next().is_none());
+            let mut tt = pick(Some(sacrifice), PickerMode::Captures);
             assert!(matches!(tt.next(), Some((m, Stage::Tt)) if m == sacrifice));
-            let mut all = pick(None, false);
+            let mut all = pick(None, PickerMode::All);
             assert!(std::iter::from_fn(|| all.next()).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn quiescence_finds_contact_mate_despite_see() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut board = Board::new();
+                board.set_fen("R3n2k/6p1/5B2/8/8/8/8/K5Q1 w - - 0 1");
+                let mate = parse_uci_move(&mut board, "g1g7").unwrap();
+                assert!(see(&board, mate) < 0);
+                assert!(!see_ge(&board, mate, 0));
+                assert!(contact_check_with_pinned_recapture(&board, mate));
+                let mut unpinned = Board::new();
+                unpinned.set_fen("4n2k/6p1/5B2/8/8/8/8/K5Q1 w - - 0 1");
+                assert!(!contact_check_with_pinned_recapture(&unpinned, mate));
+
+                let mut engine = EngineState::new();
+                engine.set_hash(1);
+                let key = board_hash(&board, &engine.zobrist);
+                for tt_move in [None, Some(mate)] {
+                    if tt_move.is_some() {
+                        engine.set_hash(1);
+                        engine.tt.store(key, 0, 0, None, Bound::Upper, tt_move);
+                    }
+                    let score = quiescence(
+                        &mut board, -INF, INF, &mut Search::new(None), &mut engine,
+                        &mut vec![key], key, 1, None, None,
+                    );
+                    assert_eq!(score, MATE_SCORE - 2, "TT move {tt_move:?}");
+                    assert_eq!(board_hash(&board, &engine.zobrist), key);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
