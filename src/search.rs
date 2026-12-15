@@ -2003,6 +2003,9 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let history_pruning = crate::tunables::lmp_hist_mul_16() != 0
+        || crate::tunables::futility_hist_mul() != 0
+        || crate::tunables::see_quiet_hist_mul() != 0;
 
     while let Some((mv, stage)) = picker.next() {
         if Some(mv) == excluded {
@@ -2068,15 +2071,17 @@ fn negamax_body(
             Stage::GoodCapture | Stage::BadCapture => false,
             Stage::PriorityQuiet | Stage::Quiet => true,
         };
-        let quiet_history = if quiet {
-            history_score(&engine.history, side, threats, mv)
+        let can_reduce = quiet && !in_check
+            && depth >= params.lmr_min_depth && idx >= params.lmr_min_move_index;
+        // Read the current histories before making a move when a reduction or
+        // a tuned prune can use them. The picker has its own ordering scores.
+        let (quiet_history, quiet_continuation) = if can_reduce || quiet && history_pruning {
+            (
+                history_score(&engine.history, side, threats, mv),
+                continuation_history_score(engine, side, prev_move, mv),
+            )
         } else {
-            0
-        };
-        let quiet_continuation = if quiet {
-            continuation_history_score(engine, side, prev_move, mv)
-        } else {
-            0
+            (0, 0)
         };
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
@@ -2225,11 +2230,7 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if quiet
-                && !in_check
-                && depth >= params.lmr_min_depth
-                && idx >= params.lmr_min_move_index
-            {
+            let reduction = if can_reduce {
                 let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
                 let m = idx.min(LMR_MAX_MOVES - 1);
                 // Fractional: 1/1024 ply (tunables::LMR_ONE), rounded once below.
