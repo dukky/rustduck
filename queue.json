@@ -3,6 +3,10 @@
     {
       "branch": "fix-endgame-correctness",
       "mode": "ltc"
+    },
+    {
+      "branch": "fix-qs-stalemate-fast-r2",
+      "mode": "ltc"
     }
   ],
   "current": {
