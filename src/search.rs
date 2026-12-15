@@ -366,6 +366,7 @@ thread_local! {
 
 pub(crate) struct Search {
     pub(crate) nodes: u64,
+    refutation_trace: RefutationTrace,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
     deadline: Option<Instant>,
@@ -392,6 +393,103 @@ pub(crate) struct Search {
     flushed_nodes: u64,
 }
 
+type VerificationKey = (u64, u16, u32);
+
+struct VerificationOrder {
+    key: VerificationKey,
+    hints: [Option<Move>; 2],
+    tried: [bool; 2],
+    first_move: Option<u64>,
+}
+
+#[derive(Default)]
+struct RefutationRow {
+    offered: u64,
+    tried: u64,
+    cutoffs: u64,
+    late: u64,
+    prefixes: Vec<(u64, u64)>,
+}
+
+impl RefutationRow {
+    fn record(&mut self, tried: bool, cut_off: bool, from: Option<u64>, to: u64) {
+        self.offered += 1;
+        self.tried += u64::from(tried);
+        self.cutoffs += u64::from(cut_off);
+        if cut_off {
+            if let Some(from) = from.filter(|&from| from < to) {
+                self.late += 1;
+                self.prefixes.push((from, to));
+            }
+        }
+    }
+
+    fn prefix_nodes(&mut self) -> u64 {
+        self.prefixes.sort_unstable();
+        let mut end = 0;
+        let mut nodes = 0;
+        for &(from, to) in &self.prefixes {
+            nodes += to.saturating_sub(from.max(end));
+            end = end.max(to);
+        }
+        nodes
+    }
+}
+
+#[derive(Default)]
+struct RefutationTrace {
+    last_cutoff: std::collections::HashMap<VerificationKey, Move>,
+    // All verifications that reached move selection, followed by the two hints.
+    rows: [RefutationRow; 3],
+}
+
+impl RefutationTrace {
+    fn record(&mut self, order: VerificationOrder, cutoff: Option<Move>, before: u64) {
+        self.rows[0].record(order.first_move.is_some(), cutoff.is_some(), order.first_move, before);
+        for (i, hint) in order.hints.into_iter().enumerate() {
+            if let Some(hint) = hint {
+                self.rows[i + 1].record(order.tried[i], cutoff == Some(hint), order.first_move, before);
+            }
+        }
+        if let Some(cutoff) = cutoff {
+            self.last_cutoff.insert(order.key, cutoff);
+        }
+    }
+}
+
+/// Select a candidate from a pre-verification TT snapshot. These bounds are
+/// ordering hints only. Restrict the probe to children with an exact cheap
+/// key and use depth sufficient even when the child is in check.
+fn verification_child_hint(
+    board: &Board,
+    engine: &EngineState,
+    moves: &[Move],
+    key: u64,
+    excluded: Move,
+    depth: i32,
+    beta: i32,
+    ply: usize,
+) -> Option<Move> {
+    if board.castling != 0 {
+        return None;
+    }
+    moves.iter().copied().filter_map(|mv| {
+        if mv == excluded || mv.promotion().is_some() || mv.is_en_passant()
+            || mv.is_castle() || mv.from().abs_diff(mv.to()) == 16
+                && board.squares[mv.from() as usize].is_some_and(|p| p.kind == PieceType::Pawn)
+        {
+            return None;
+        }
+        let child = approx_child_hash(key, board, mv, &engine.zobrist);
+        let entry = engine.tt.probe(child)?;
+        let score = -score_from_tt(entry.score, ply + 1);
+        (matches!(entry.bound, Bound::Upper | Bound::Exact)
+            && entry.depth as i32 >= depth
+            && score >= beta && score.abs() < MATE_SCORE - 1000)
+            .then_some((mv, entry.depth, score))
+    }).max_by_key(|&(_, depth, score)| (depth, score)).map(|(mv, _, _)| mv)
+}
+
 /// What the threads of one multi-threaded `go` share besides the TT.
 pub(crate) struct SmpShared {
     /// Set by the main thread when its search ends; helpers then unwind.
@@ -415,6 +513,7 @@ impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
+            refutation_trace: RefutationTrace::default(),
             node_limit: u64::MAX,
             deadline,
             stop: false,
@@ -1266,6 +1365,14 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    if ACTIVE_GO.load(Ordering::Relaxed) != 0 && !QUIET_SEARCH.with(|q| q.get()) {
+        print!("info string gap singular-order {}", search.nodes);
+        for row in &mut search.refutation_trace.rows {
+            let nodes = row.prefix_nodes();
+            print!(" {} {} {} {} {nodes}", row.offered, row.tried, row.cutoffs, row.late);
+        }
+        println!();
+    }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1995,6 +2102,13 @@ fn negamax_body(
         return 0;
     }
 
+    let mut refutation_order = excluded.map(|skip| {
+        let trace_key = (key, skip.0.get(), board.halfmove_clock);
+        let prior = search.refutation_trace.last_cutoff.get(&trace_key).copied()
+            .filter(|mv| search.move_buf.contains(mv));
+        let child = verification_child_hint(board, engine, &search.move_buf, key, skip, depth, beta, ply);
+        VerificationOrder { key: trace_key, hints: [prior, child], tried: [false; 2], first_move: None }
+    });
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2199,6 +2313,13 @@ fn negamax_body(
             continue;
         }
 
+        let before_move = search.nodes;
+        if let Some(order) = &mut refutation_order {
+            order.first_move.get_or_insert(before_move);
+            for (i, hint) in order.hints.into_iter().enumerate() {
+                order.tried[i] |= hint == Some(mv);
+            }
+        }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2360,6 +2481,9 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if let Some(order) = refutation_order.take() {
+                search.refutation_trace.record(order, Some(mv), before_move);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2417,6 +2541,9 @@ fn negamax_body(
     }
 
     if excluded.is_some() {
+        if let Some(order) = refutation_order {
+            search.refutation_trace.record(order, None, search.nodes);
+        }
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
     }
