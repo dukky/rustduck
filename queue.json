@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "fix-endgame-correctness",
+      "mode": "ltc"
+    }
+  ],
   "current": {
     "branch": "fix-preroot-repetition-v2",
     "mode": "ltc",
