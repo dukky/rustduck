@@ -51,6 +51,16 @@ pub(crate) const HEAD: bool = true;
 #[path = "nnue_head.rs"]
 pub(crate) mod head;
 
+/// Research prototype: rank of the king-bucketed low-rank piece-pair FM term
+/// (`src/nnue_fm.rs`). `0` (the default) keeps the old net format and
+/// inference path unchanged; the `fm16` cargo feature selects rank 16.
+pub(crate) const FM_R: usize = if cfg!(feature = "fm16") { 16 } else { 0 };
+
+#[path = "nnue_fm.rs"]
+pub(crate) mod nnue_fm;
+
+type FmState = nnue_fm::FmState<FM_R>;
+
 // ------------------------------------------------------------ king buckets
 
 /// Input (king) buckets: each perspective picks its feature-transformer
@@ -191,9 +201,11 @@ impl Layout for Active {
 pub(crate) const KB: usize = layout_buckets(&KING_LAYOUT);
 
 /// Bytes in a net file with `kb` king buckets:
-/// (kb*768*H + H + BUCKETS*2H + BUCKETS) little-endian i16.
+/// (kb*768*H + H + BUCKETS*2H + BUCKETS + head) little-endian i16, plus the
+/// trailing FM block when `FM_R > 0`.
 pub(crate) const fn net_bytes(kb: usize) -> usize {
-    (kb * INPUTS * H + H + BUCKETS * (2 * H + 1) + if HEAD { head::HEAD_WORDS } else { 0 }) * 2
+    let base = (kb * INPUTS * H + H + BUCKETS * (2 * H + 1) + if HEAD { head::HEAD_WORDS } else { 0 }) * 2;
+    base + if FM_R == 0 { 0 } else { nnue_fm::words(kb, FM_R) * 2 }
 }
 
 /// Bytes in a net file for the active layout.
@@ -203,7 +215,7 @@ pub(crate) const NET_BYTES: usize = net_bytes(KB);
 // `H` is a constant (the accumulator is `[i16; H]` throughout, so the
 // kernels unroll for it); a net of another width needs `H` changed with it,
 // which `netloop.py embed` does. A mismatch fails the build, not startup.
-const _: () = assert!(crate::EMBEDDED_NET.len() == NET_BYTES, "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs");
+const _: () = assert!(FM_R != 0 || crate::EMBEDDED_NET.len() == NET_BYTES, "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs");
 
 /// A perspective's king context: feature block offset (`bucket * 768`) and
 /// the square xor (7 when mirrored).
@@ -535,6 +547,8 @@ pub(crate) struct Network {
     /// Which rows the update kernels read: `ROW_I16` (`ft_w`) or `ROW_I8`
     /// (`ft8`).
     ft_kind: u8,
+    /// Research prototype: trailing FM factor tables (`None` when `FM_R == 0`).
+    fm: Option<Box<nnue_fm::FmNet<FM_R>>>,
 }
 
 #[path = "nnue_layout.rs"]
@@ -583,13 +597,19 @@ impl Network {
         }
         let mut net = Self::from_parts(ft_w, ft_b, out_w, out_b);
         if HEAD {
-            let mut raw: Vec<_> = words.collect();
+            let mut raw: Vec<_> = words.by_ref().take(head::HEAD_WORDS).collect();
             if reorder {
                 for bucket in raw.chunks_exact_mut(head::HEAD_WORDS / BUCKETS) {
                     layout::reorder(&mut bucket[..head::H1 * H]);
                 }
             }
             net.head = Some(Box::new(head::HeadNet::from_words(raw)));
+        }
+        if FM_R > 0 {
+            let raw: Vec<i16> = words.collect();
+            net.fm = Some(Box::new(nnue_fm::FmNet::<FM_R>::from_words(&raw, kb)?));
+        } else {
+            debug_assert!(words.next().is_none());
         }
         // FtStore auto: i8 rows when every feature weight fits (exact, half
         // the bytes per row); other nets keep the original i16 kernels.
@@ -622,6 +642,7 @@ impl Network {
             head,
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
+            fm: if FM_R > 0 { Some(Box::new(nnue_fm::FmNet::<FM_R>::zero(kb))) } else { None },
         }
     }
 
@@ -679,6 +700,11 @@ impl Network {
         for w in all.chain(self.out_b.iter()).chain(head.iter()) {
             out.extend_from_slice(&w.to_le_bytes());
         }
+        if let Some(fm) = &self.fm {
+            for w in fm.to_words() {
+                out.extend_from_slice(&w.to_le_bytes());
+            }
+        }
         out
     }
 
@@ -708,6 +734,9 @@ impl Network {
         let mut net = Self::from_parts(ft_w, ft_b, out_w, out_b);
         if HEAD {
             net.head = Some(Box::new(head::HeadNet::from_words(head::random_words(seed))));
+        }
+        if FM_R > 0 {
+            net.fm = Some(Box::new(nnue_fm::FmNet::<FM_R>::random(kb, seed ^ 0x5EED, 64)));
         }
         net
     }
@@ -906,6 +935,42 @@ fn bb_after(board: &Board, d: &Delta) -> PieceBBs {
     bb
 }
 
+/// FM state of both perspectives from scratch (`FM_R == 0`: empty state).
+fn fm_refresh_state<L: Layout>(net: &Network, board: &Board) -> FmState {
+    let mut st = FmState::EMPTY;
+    if FM_R == 0 {
+        return st;
+    }
+    let fm = net.fm.as_deref().expect("FM net without FM block");
+    let ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
+    for sq in 0..64u8 {
+        if let Some(p) = board.squares[sq as usize] {
+            for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                fm.add_feature(&mut st, pi, feature(persp, p, sq, ctx[pi]), 1);
+            }
+        }
+    }
+    st
+}
+
+/// Rebuild perspective `pi`'s FM state from the post-move piece bitboards
+/// `bb` in its new king context `k`.
+#[inline(never)]
+fn fm_refresh_persp(net: &Network, st: &mut FmState, pi: usize, persp: Color, k: KingCtx, bb: &PieceBBs) {
+    let fm = net.fm.as_deref().expect("FM net without FM block");
+    fm.clear_perspective(st, pi);
+    for c in 0..2 {
+        for t in 0..6 {
+            let mut m = bb[c][t];
+            while m != 0 {
+                let sq = m.trailing_zeros() as u8;
+                m &= m - 1;
+                fm.add_feature(st, pi, feature_ck(persp, c, t, sq, k), 1);
+            }
+        }
+    }
+}
+
 /// One ply of the accumulator stack: the move's feature delta from the
 /// entry below, and the accumulator it yields once materialised. With king
 /// buckets (`L::REFRESH`) also each perspective's king context after the
@@ -918,6 +983,7 @@ struct Slot {
     ctx: [KingCtx; 2],
     refresh: [bool; 2],
     bb: PieceBBs,
+    fm: FmState,
 }
 
 impl Slot {
@@ -927,6 +993,7 @@ impl Slot {
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
         bb: [[0; 6]; 2],
+        fm: FmState::EMPTY,
     };
 }
 
@@ -992,6 +1059,7 @@ impl<L: Layout> NnueState<L> {
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
         }
+        stack[0].fm = fm_refresh_state::<L>(&self.net, board);
     }
 
     /// The (materialised) accumulator of the current position.
@@ -999,6 +1067,14 @@ impl<L: Layout> NnueState<L> {
     pub(crate) fn current(&self) -> Accumulator {
         self.materialise();
         self.stack.borrow()[self.top].acc
+    }
+
+    /// The (materialised) FM state of the current position.
+    #[cfg(test)]
+    #[cfg_attr(not(feature = "fm16"), allow(dead_code))]
+    pub(crate) fn current_fm(&self) -> FmState {
+        self.materialise();
+        self.stack.borrow()[self.top].fm
     }
 
     /// Called by `make_move` before the board changes.
@@ -1083,7 +1159,7 @@ impl<L: Layout> NnueState<L> {
         let net = &*self.net;
         while k < target {
             let (lo, hi) = stack.split_at_mut(k + 1);
-            apply_delta::<L>(net, &lo[k].acc, &mut hi[0], &self.cache);
+            apply_delta::<L>(net, &lo[k].acc, &lo[k].fm, &mut hi[0], &self.cache);
             k += 1;
         }
         self.computed.set(k);
@@ -1109,30 +1185,34 @@ impl<L: Layout> NnueState<L> {
                 return head::with_scratch(|sc| {
                     sc.n = 0;
                     let sum = if head::SKIP {
-                        apply_delta_with::<L, false>(net, &lo[k].acc, &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
+                        apply_delta_with::<L, false>(net, &lo[k].acc, &lo[k].fm, &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
                     } else {
-                        apply_delta_with::<L, true>(net, &lo[k].acc, &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
+                        apply_delta_with::<L, true>(net, &lo[k].acc, &lo[k].fm, &mut hi[0], &self.cache, stm, b, Some(&mut *sc))
                     };
                     self.computed.set(self.top);
+                    let fy = fm_value(net, b, stm, &hi[0].fm);
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
-                    head::finish(net.out_b[b], sum, h, EVAL_LIMIT)
+                    head::finish(net.out_b[b], sum, h + fy, EVAL_LIMIT)
                 });
             }
-            let sum = apply_delta_with::<L, true>(net, &lo[k].acc, &mut hi[0], &self.cache, stm, b, None);
+            let sum = apply_delta_with::<L, true>(net, &lo[k].acc, &lo[k].fm, &mut hi[0], &self.cache, stm, b, None);
             self.computed.set(self.top);
-            return finish(net, b, sum);
+            if FM_R == 0 {
+                return finish(net, b, sum);
+            }
+            return finish_fm(net, b, sum, fm_value(net, b, stm, &hi[0].fm));
         }
         self.materialise();
         let stack = self.stack.borrow();
-        evaluate_acc(net, &stack[self.top].acc, stm, pieces)
+        evaluate_acc(net, &stack[self.top].acc, &stack[self.top].fm, stm, pieces)
     }
 }
 
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
 /// pass; a perspective marked for refresh is rebuilt from the finny table.
 #[inline(always)]
-fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Slot, cache: &RefCell<Vec<CacheEntry>>) {
-    apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None);
+fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, src_fm: &FmState, dst: &mut Slot, cache: &RefCell<Vec<CacheEntry>>) {
+    apply_delta_with::<L, false>(net, src, src_fm, dst, cache, Color::White, 0, None);
 }
 
 /// `apply_delta`, and with `EVAL` also the output sum of the result for
@@ -1144,6 +1224,7 @@ fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Slot, cach
 fn apply_delta_with<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
+    src_fm: &FmState,
     dst: &mut Slot,
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
@@ -1151,10 +1232,10 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
 ) -> i64 {
     match net.ft_kind() {
-        ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
-        ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, src_fm, dst, cache, stm, b, act),
+        ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, src_fm, dst, cache, stm, b, act),
+        ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, src_fm, dst, cache, stm, b, act),
+        _ => apply_delta_i8x4::<L, EVAL>(net, src, src_fm, dst, cache, stm, b, act),
     }
 }
 
@@ -1163,13 +1244,14 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
 fn apply_delta_i10<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
+    src_fm: &FmState,
     dst: &mut Slot,
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, I10>(net, src, src_fm, dst, cache, stm, b, act)
 }
 
 /// The i8x4-row instance, out of line like `apply_delta_i8`.
@@ -1177,13 +1259,14 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
 fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
+    src_fm: &FmState,
     dst: &mut Slot,
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I8x4>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, I8x4>(net, src, src_fm, dst, cache, stm, b, act)
 }
 
 /// The i8-row instance, out of line so the i16 path's inlined code stays
@@ -1192,13 +1275,14 @@ fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
 fn apply_delta_i8<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
+    src_fm: &FmState,
     dst: &mut Slot,
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, [i8; H]>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, [i8; H]>(net, src, src_fm, dst, cache, stm, b, act)
 }
 
 /// `apply_delta_with` for feature rows of type `R`.
@@ -1206,6 +1290,7 @@ fn apply_delta_i8<L: Layout, const EVAL: bool>(
 fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     net: &Network,
     src: &Accumulator,
+    src_fm: &FmState,
     dst: &mut Slot,
     cache: &RefCell<Vec<CacheEntry>>,
     stm: Color,
@@ -1214,6 +1299,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
 ) -> i64 {
     let d = dst.delta;
     let mut sum = 0i64;
+    let mut fm_st = *src_fm;
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
         let w = if EVAL { out_half(net, b, persp == stm) } else { &net.ft_b };
         let k = if L::REFRESH { dst.ctx[pi] } else { KingCtx::ZERO };
@@ -1221,6 +1307,9 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         if L::REFRESH && dst.refresh[pi] {
             let mut c = cache.borrow_mut();
             let bb = dst.bb;
+            if FM_R > 0 {
+                fm_refresh_persp(net, &mut fm_st, pi, persp, k, &bb);
+            }
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], w);
@@ -1230,6 +1319,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
                 a.n = head::kernels::activate(&dst.acc.v[pi], &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
             }
             continue;
+        }
+        if FM_R > 0 {
+            let fmnet = net.fm.as_deref().expect("FM net without FM block");
+            for &(sq, p) in d.add[..d.n_add].iter() {
+                fmnet.add_feature(&mut fm_st, pi, feature(persp, p.unwrap(), sq, k), 1);
+            }
+            for &(sq, p) in d.sub[..d.n_sub].iter() {
+                fmnet.add_feature(&mut fm_st, pi, feature(persp, p.unwrap(), sq, k), -1);
+            }
         }
         let f = |e: (u8, Option<Piece>)| R::get(net, feature(persp, e.1.unwrap(), e.0, k));
         let a0 = f(d.add[0]);
@@ -1261,6 +1359,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             _ => unreachable!(),
         };
     }
+    dst.fm = fm_st;
     sum
 }
 
@@ -1313,6 +1412,27 @@ fn finish(net: &Network, b: usize, sum: i64) -> i32 {
     raw.clamp(-EVAL_LIMIT as i64, EVAL_LIMIT as i64) as i32
 }
 
+/// `finish` with the FM term (only used when `FM_R > 0` and `HEAD` is off).
+#[inline(always)]
+fn finish_fm(net: &Network, b: usize, sum: i64, fm: f32) -> i32 {
+    let lin = (sum / QA as i64 + net.out_b[b] as i64) as f64 / (QA as i64 * QB as i64) as f64;
+    let raw = ((lin + fm as f64) * SCALE as f64).trunc();
+    raw.clamp(-EVAL_LIMIT as f64, EVAL_LIMIT as f64) as i32
+}
+
+/// The FM readout in `eval / SCALE` units (`0.0` when `FM_R == 0`).
+#[inline(always)]
+fn fm_value(net: &Network, b: usize, stm: Color, fm: &FmState) -> f32 {
+    if FM_R == 0 {
+        return 0.0;
+    }
+    let stm_idx = match stm {
+        Color::White => 0,
+        Color::Black => 1,
+    };
+    net.fm.as_deref().expect("FM net without FM block").y(b, stm_idx, fm)
+}
+
 #[inline(always)]
 pub(crate) fn bucket(pieces: u32) -> usize {
     if BUCKETS == 1 {
@@ -1322,29 +1442,34 @@ pub(crate) fn bucket(pieces: u32) -> usize {
     }
 }
 
-pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces: u32) -> i32 {
+pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, fm: &FmState, stm: Color, pieces: u32) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
         Color::Black => (&acc.v[1], &acc.v[0]),
     };
     let b = bucket(pieces);
+    let fy = fm_value(net, b, stm, fm);
     if HEAD {
         let sum = if head::SKIP { 0 } else { output_sum(net, b, us, them) };
-        return finish_head(net, b, sum, acc, stm);
+        return finish_head(net, b, sum, acc, stm, fy);
     }
-    finish(net, b, output_sum(net, b, us, them))
+    if FM_R == 0 {
+        finish(net, b, output_sum(net, b, us, them))
+    } else {
+        finish_fm(net, b, output_sum(net, b, us, them), fy)
+    }
 }
 
 /// `HEAD`: `finish` plus the deeper head on the accumulators (the one hook
 /// into `src/nnue_head.rs`).
 #[inline(always)]
-fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color) -> i32 {
+fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color, fy: f32) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
         Color::Black => (&acc.v[1], &acc.v[0]),
     };
     let h = net.head.as_ref().expect("HEAD net without head").forward(b, us, them);
-    head::finish(net.out_b[b], sum, h, EVAL_LIMIT)
+    head::finish(net.out_b[b], sum, h + fy, EVAL_LIMIT)
 }
 
 #[inline(always)]
@@ -2516,12 +2641,13 @@ mod tests {
         // White to move: us = white.
         let sum_w: i64 = 150 * 150 * 3 + 255 * 255 * -2 + 20 * 20 * 7;
         let want_w = (sum_w / 255 + 11) * 400 / (255 * 64);
-        assert_eq!(evaluate_acc(&net2, &acc, Color::White, 1) as i64, want_w);
+        let empty_fm = nnue_fm::FmState::<FM_R>::EMPTY;
+        assert_eq!(evaluate_acc(&net2, &acc, &empty_fm, Color::White, 1) as i64, want_w);
         // Black to move: us = black acc (0, 255, 20...), them = white acc.
         // us[0]=0 (clamped), us[1]=255 -> -2*255^2; them[2]=white acc[2]=0.
         let sum_b: i64 = 255 * 255 * -2;
         let want_b = (sum_b / 255 + 11) * 400 / (255 * 64);
-        assert_eq!(evaluate_acc(&net2, &acc, Color::Black, 1) as i64, want_b);
+        assert_eq!(evaluate_acc(&net2, &acc, &empty_fm, Color::Black, 1) as i64, want_b);
         // ((22500*3 - 65025*2 + 400*7)/255 + 11)*400/16320 = (-234+11)*400/16320
         assert_eq!(want_w, -5);
         assert_eq!(want_b, -12);
@@ -2558,7 +2684,7 @@ mod tests {
                     assert!(st.current().v == full.v, "after {}", move_to_uci(mv));
                     for stm in [Color::White, Color::Black] {
                         let n = board.bb.occ_all().count_ones();
-                        assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n));
+                        assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, &nnue_fm::FmState::<FM_R>::EMPTY, stm, n));
                     }
                 }
                 // Unwind and check the root accumulator is intact.
@@ -2731,7 +2857,7 @@ mod tests {
                     1 => {
                         let full = Accumulator::refresh_with::<L>(&net, &board);
                         let (stm, n) = (board.side_to_move, board.bb.occ_all().count_ones());
-                        assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "after {}", move_to_uci(mv));
+                        assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, &nnue_fm::FmState::<FM_R>::EMPTY, stm, n), "after {}", move_to_uci(mv));
                         assert!(st.current().v == full.v, "after {}", move_to_uci(mv));
                     }
                     _ => {
@@ -3132,6 +3258,56 @@ mod tests {
         assert!(Network::from_bytes(&vec![0u8; NET_BYTES]).is_ok());
     }
 
+    /// Research prototype (`cargo test --features fm16`): the lazy incremental
+    /// FM state stays equal to a fresh refresh through captures, castling,
+    /// en passant, promotions and king-bucket/mirror changes, and a net
+    /// round-trips through its bytes with the trailing FM block.
+    #[cfg(feature = "fm16")]
+    #[test]
+    fn fm_engine_incremental_and_bytes_roundtrip() {
+        assert_eq!(FM_R, 16);
+        let mut next = rng(0xC0FFEE);
+        let mut legal = Vec::new();
+        for seed in [7u64, 99] {
+            let net = Arc::new(Network::random(seed, 64, 100));
+            let bytes = net.to_bytes();
+            assert_eq!(bytes.len(), NET_BYTES);
+            let net2 = Arc::new(Network::from_bytes(&bytes).unwrap());
+            for game in 0..12 {
+                let mut board = Board::new();
+                board.set_fen(FENS[game % FENS.len()]);
+                board.attach_nnue(Some(net.clone()));
+                let mut history = Vec::new();
+                for _ in 0..80 {
+                    board.generate_legal_moves(false, &mut legal);
+                    if legal.is_empty() {
+                        break;
+                    }
+                    let mv = legal[(next() as usize) % legal.len()];
+                    let undo = board.make_move(mv);
+                    history.push((mv, undo));
+                    let st = board.nnue.as_ref().unwrap();
+                    let fresh = NnueState::<Active>::new(net.clone(), &board);
+                    let fresh2 = NnueState::<Active>::new(net2.clone(), &board);
+                    assert_eq!(st.current_fm(), fresh.current_fm(), "FM state after {}", move_to_uci(mv));
+                    assert!(st.current().v == fresh.current().v, "acc after {}", move_to_uci(mv));
+                    for stm in [Color::White, Color::Black] {
+                        let n = board.bb.occ_all().count_ones();
+                        let e = st.evaluate(stm, n);
+                        assert_eq!(e, fresh.evaluate(stm, n), "seed {seed} game {game} after {}", move_to_uci(mv));
+                        assert_eq!(e, fresh2.evaluate(stm, n), "bytes roundtrip after {}", move_to_uci(mv));
+                    }
+                }
+                while let Some((mv, undo)) = history.pop() {
+                    board.undo_move(mv, undo);
+                    let st = board.nnue.as_ref().unwrap();
+                    let fresh = NnueState::<Active>::new(net.clone(), &board);
+                    assert_eq!(st.current_fm(), fresh.current_fm(), "undo {}", move_to_uci(mv));
+                }
+            }
+        }
+    }
+
     /// Throughput report: `cargo test --release nnue_throughput -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -3146,7 +3322,7 @@ mod tests {
         let mut x = 0i64;
         for _ in 0..n {
             let acc = Accumulator::refresh(&net, &board);
-            x += evaluate_acc(&net, std::hint::black_box(&acc), Color::White, 32) as i64;
+            x += evaluate_acc(&net, std::hint::black_box(&acc), &nnue_fm::FmState::<FM_R>::EMPTY, Color::White, 32) as i64;
         }
         let full = n as f64 / t.elapsed().as_secs_f64();
         let mut legal = Vec::new();

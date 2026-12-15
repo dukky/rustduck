@@ -25,6 +25,14 @@
 //! `--keep-best` (needs `--val`): `<out>` is the epoch with the lowest
 //! quantised val loss, the start net included, instead of the last one.
 //!
+//! `--fm <R>` (research prototype, 2026-12-15): appends a king-bucketed
+//! low-rank piece-pair factorization-machine term over the sparse FT features
+//! (`U [kb*768][R]`, `V [kb*768][R]`, `w [buckets][2][R]`) to the output;
+//! net files carry the block after the head (see `src/nnue_fm.rs` in the
+//! engine). `--init` from an old net appends fresh small random factors (or
+//! zeros with `--fm-zero-init`, an exact baseline start). `eval` and
+//! `fen-eval` take `--fm <R>` to read such a file. Default 0: unchanged nets.
+//!
 //! `--wd-active-only` (default on when KB > 1, `--no-wd-active-only` turns
 //! it off): AdamW weight decay on the bucketed FT rows (`W`) only for rows
 //! whose feature occurs in the batch, so rarely hit buckets are not shrunk
@@ -67,6 +75,13 @@ const SCALE: f32 = 400.0;
 pub const CLIP: f32 = 1.98;
 pub const REC: usize = 32;
 const CKPT_MAGIC: &[u8; 8] = b"RFNNT2\0\0";
+/// FM low-rank piece-pair prototype export scales (must match `QF` / `QW` in
+/// `src/nnue_fm.rs`). U, V are exported at `FM_QF`; the readout `w` at `FM_QW`.
+pub const FM_QF: f32 = 1024.0;
+pub const FM_QW: f32 = 1024.0;
+/// Largest FM rank this prototype supports (stack scratch arrays are sized
+/// for it; the first candidate is 16).
+pub const MAX_FM_R: usize = 64;
 
 /// Packed position: occupancy (8), piece nibbles in square order (16),
 /// score cp White POV i16 (2), result 0/1/2 = Black win/draw/White win (1),
@@ -389,6 +404,11 @@ pub struct Shape {
     /// (pairwise, no linear output: L1 neuron 15 is added to the output
     /// as is, neurons 0..15 feed L2). See `pw_in`.
     pub hd: usize,
+    /// Research prototype `--fm <R>`: rank of the king-bucketed low-rank
+    /// piece-pair FM term (0 = off, old net format unchanged). Its
+    /// parameters are appended after the head as `U [kb*768][R]`,
+    /// `V [kb*768][R]`, `w [buckets][2][R]`; see `src/nnue_fm.rs`.
+    pub fm_r: usize,
 }
 
 /// Pairwise heads (`hd` 2 and 3), the engine's integer scheme modelled
@@ -555,32 +575,55 @@ impl Shape {
         H1 * self.head_in() + H1 + H2 * H1 + H2 + H2 + 1
     }
     pub fn len(&self) -> usize {
+        self.fm_off() + self.fm_words()
+    }
+    /// First FM parameter (= the net's length without an FM block).
+    pub fn fm_off(&self) -> usize {
         self.head_off() + (self.hd > 0) as usize * self.buckets * self.head_len()
+    }
+    /// Number of FM parameters (`U + V + w`).
+    pub fn fm_words(&self) -> usize {
+        (2 * self.kb * INPUTS + 2 * self.buckets) * self.fm_r
     }
     /// Size of the exported i16 file.
     fn file_bytes(&self) -> usize {
         self.len() * 2
     }
-    /// The shape of a net file: a plain net, or else a `--head` net.
-    fn from_file_bytes(bytes: usize, buckets: usize, kb: usize) -> Option<Self> {
+    /// Shape of the pre-FM part of a net file (head included, `fm_r = 0`).
+    fn base_from_file_bytes(bytes: usize, buckets: usize, kb: usize) -> Option<Self> {
         let words = bytes / 2;
         let h = words.checked_sub(buckets)? / (kb * INPUTS + 1 + 2 * buckets);
-        let s = Shape { h, buckets, kb, hd: 0 };
+        let s = Shape { h, buckets, kb, hd: 0, fm_r: 0 };
         if s.file_bytes() == bytes {
             return Some(s);
         }
         // Head: per bucket H1*2H + (H1 + H1*32 + 32 + 32 + 1) more words.
         let fixed = buckets * (1 + H1 + H2 * H1 + 2 * H2 + 1);
         let h = words.checked_sub(fixed)? / (kb * INPUTS + 1 + 2 * buckets + buckets * 2 * H1);
-        let s = Shape { h, buckets, kb, hd: 1 };
+        let s = Shape { h, buckets, kb, hd: 1, fm_r: 0 };
         if s.file_bytes() == bytes {
             return Some(s);
         }
         // Pairwise: W1 is H1 x H per bucket.
         let h = words.checked_sub(fixed)? / (kb * INPUTS + 1 + 2 * buckets + buckets * H1);
         let hd = if HEAD_SKIP.load(std::sync::atomic::Ordering::Relaxed) { 3 } else { 2 };
-        let s = Shape { h, buckets, kb, hd };
+        let s = Shape { h, buckets, kb, hd, fm_r: 0 };
         (h % 8 == 0 && s.file_bytes() == bytes).then_some(s)
+    }
+    /// The shape of a net file: a plain net, a `--head` net, or with `fm_r > 0`
+    /// one carrying the trailing FM block (fail closed on any other length).
+    fn from_file_bytes(bytes: usize, buckets: usize, kb: usize) -> Option<Self> {
+        Self::from_file_bytes_fm(bytes, buckets, kb, 0)
+    }
+    fn from_file_bytes_fm(bytes: usize, buckets: usize, kb: usize, fm_r: usize) -> Option<Self> {
+        if bytes % 2 != 0 {
+            return None;
+        }
+        let fm_words = (2 * kb * INPUTS + 2 * buckets).checked_mul(fm_r)?;
+        let base_bytes = (bytes / 2).checked_sub(fm_words)?.checked_mul(2)?;
+        let base = Self::base_from_file_bytes(base_bytes, buckets, kb)?;
+        let s = Shape { fm_r, ..base };
+        (s.file_bytes() == bytes).then_some(s)
     }
 }
 
@@ -662,7 +705,134 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
         let mut scr = [0.0f32; HS];
         out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr);
     }
+    if sh.fm_r > 0 {
+        out += fm_forward(p, sh, s);
+    }
     out
+}
+
+/// Quantise one FM parameter at scale `q` to the engine's i16 range.
+#[inline(always)]
+fn fm_q(x: f32, q: f32) -> i32 {
+    (x * q).round().clamp(-32768.0, 32767.0) as i32
+}
+
+/// FM low-rank piece-pair readout (`--fm R`), in trainer output units
+/// (`eval / SCALE`) for sample `s`. Quantisation-aware: with `qat()` on, this
+/// models the engine's i16 U/V/w export and i32 sums exactly, in the same f32
+/// operation order as `src/nnue_fm.rs::FmNet::y`; with `NO_QAT` it is the
+/// plain float bilinear form (for finite-difference gradient checks).
+pub(crate) fn fm_forward(p: &[f32], sh: Shape, s: &Sample) -> f32 {
+    let r = sh.fm_r;
+    if r == 0 {
+        return 0.0;
+    }
+    assert!(r <= MAX_FM_R, "--fm rank {r} exceeds MAX_FM_R={MAX_FM_R}");
+    let off = sh.fm_off();
+    let nf = sh.kb * INPUTS * r;
+    let u = &p[off..off + nf];
+    let v = &p[off + nf..off + 2 * nf];
+    let w = &p[off + 2 * nf..off + 2 * nf + sh.buckets * 2 * r];
+    let wb = s.bucket * 2 * r;
+    let mut acc = 0.0f32;
+    if qat() {
+        for side in 0..2 {
+            let mut sq = [0i32; MAX_FM_R];
+            let mut tq = [0i32; MAX_FM_R];
+            for &f in &s.f[side][..s.n] {
+                let o = f as usize * r;
+                for k in 0..r {
+                    sq[k] += fm_q(u[o + k], FM_QF);
+                    tq[k] += fm_q(v[o + k], FM_QF);
+                }
+            }
+            let wr = &w[wb + side * r..wb + (side + 1) * r];
+            for k in 0..r {
+                let qw = fm_q(wr[k], FM_QW);
+                acc += (qw as f32 * sq[k] as f32) * tq[k] as f32;
+            }
+        }
+        acc * (1.0 / (FM_QW * FM_QF * FM_QF))
+    } else {
+        for side in 0..2 {
+            let mut sf = [0.0f32; MAX_FM_R];
+            let mut tf = [0.0f32; MAX_FM_R];
+            for &f in &s.f[side][..s.n] {
+                let o = f as usize * r;
+                for k in 0..r {
+                    sf[k] += u[o + k];
+                    tf[k] += v[o + k];
+                }
+            }
+            let wr = &w[wb + side * r..wb + (side + 1) * r];
+            for k in 0..r {
+                acc += (wr[k] * sf[k]) * tf[k];
+            }
+        }
+        acc
+    }
+}
+
+/// Accumulate the FM gradients of one sample (straight through the i16
+/// rounding when QAT is on) into `gr` (`base` = offset of `gr[0]` in the full
+/// parameter layout). The reference (`train_sample`) passes the full gradient
+/// with `base = 0`; `batch.rs` passes its `grest` slice with `base = ft_b()`.
+pub(crate) fn fm_backward_into(p: &[f32], sh: Shape, s: &Sample, g: f32, gr: &mut [f32], base: usize) {
+    let r = sh.fm_r;
+    if r == 0 {
+        return;
+    }
+    assert!(r <= MAX_FM_R);
+    let off = sh.fm_off();
+    let nf = sh.kb * INPUTS * r;
+    let u = &p[off..off + nf];
+    let v = &p[off + nf..off + 2 * nf];
+    let w = &p[off + 2 * nf..off + 2 * nf + sh.buckets * 2 * r];
+    let wb = s.bucket * 2 * r;
+    let qon = qat();
+    for side in 0..2 {
+        let mut sf = [0.0f32; MAX_FM_R];
+        let mut tf = [0.0f32; MAX_FM_R];
+        let mut wf = [0.0f32; MAX_FM_R];
+        if qon {
+            let mut sq = [0i32; MAX_FM_R];
+            let mut tq = [0i32; MAX_FM_R];
+            for &f in &s.f[side][..s.n] {
+                let o = f as usize * r;
+                for k in 0..r {
+                    sq[k] += fm_q(u[o + k], FM_QF);
+                    tq[k] += fm_q(v[o + k], FM_QF);
+                }
+            }
+            for k in 0..r {
+                sf[k] = sq[k] as f32 / FM_QF;
+                tf[k] = tq[k] as f32 / FM_QF;
+                wf[k] = fm_q(w[wb + side * r + k], FM_QW) as f32 / FM_QW;
+            }
+        } else {
+            for &f in &s.f[side][..s.n] {
+                let o = f as usize * r;
+                for k in 0..r {
+                    sf[k] += u[o + k];
+                    tf[k] += v[o + k];
+                }
+            }
+            for k in 0..r {
+                wf[k] = w[wb + side * r + k];
+            }
+        }
+        for k in 0..r {
+            let i = off + 2 * nf + wb + side * r + k;
+            gr[i - base] += g * (sf[k] * tf[k]);
+        }
+        for &f in &s.f[side][..s.n] {
+            let o = f as usize * r;
+            for k in 0..r {
+                gr[off + o + k - base] += g * (wf[k] * tf[k]);
+                gr[off + nf + o + k - base] += g * (wf[k] * sf[k]);
+            }
+        }
+    }
 }
 
 /// `head_forward` on accumulators `acc` (2H): SCReLU or pairwise inputs.
@@ -754,7 +924,27 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
             }
         }
     }
+    if sh.fm_r > 0 {
+        fm_backward_into(p, sh, s, grad, g, 0);
+    }
     err * err
+}
+
+/// Fill an FM block (`U`, `V`, `w`) with small deterministic random values.
+/// Provisional init amplitudes (`NNUE_FM_INIT` / `NNUE_FM_READOUT` override):
+/// small enough to start near the base net's scale, non-zero so all three
+/// tables receive gradient from the first batch.
+fn fill_fm(dst: &mut [f32], kb: usize, buckets: usize, r: usize, rng: &mut Rng) {
+    let nf = kb * INPUTS * r;
+    assert_eq!(dst.len(), (2 * kb * INPUTS + 2 * buckets) * r);
+    let a = env_f32("NNUE_FM_INIT", 0.01);
+    let b = env_f32("NNUE_FM_READOUT", a);
+    for x in &mut dst[..2 * nf] {
+        *x = rng.uniform(a);
+    }
+    for x in &mut dst[2 * nf..] {
+        *x = rng.uniform(b);
+    }
 }
 
 fn init_params(sh: Shape, rng: &mut Rng) -> Vec<f32> {
@@ -796,7 +986,27 @@ fn init_params(sh: Shape, rng: &mut Rng) -> Vec<f32> {
         // No linear output (see `add_head`).
         p[sh.out_w()..sh.out_b()].fill(0.0);
     }
+    if sh.fm_r > 0 {
+        fill_fm(&mut p[sh.fm_off()..], sh.kb, sh.buckets, sh.fm_r, rng);
+    }
     p
+}
+
+/// `--init` from a net without an FM block + `--fm R`: keep the base/head
+/// params and append an FM block (fresh small random, or all zero with
+/// `--fm-zero-init` for an exact baseline start). The old RNG stream for
+/// base/head params is untouched.
+fn add_fm(p: &[f32], old: Shape, r: usize, rng: &mut Rng, zero: bool) -> Vec<f32> {
+    assert_eq!(old.fm_r, 0);
+    assert!(r > 0 && r <= MAX_FM_R);
+    let sh = Shape { fm_r: r, ..old };
+    assert_eq!(p.len(), old.len());
+    let mut out = p.to_vec();
+    out.resize(sh.len(), 0.0);
+    if !zero {
+        fill_fm(&mut out[old.len()..], sh.kb, sh.buckets, r, rng);
+    }
+    out
 }
 
 /// `--init <plain net> --head`: the plain net's params, then a fresh head
@@ -839,6 +1049,7 @@ fn add_head(p: &[f32], plain: Shape, hd: usize, rng: &mut Rng) -> Vec<f32> {
 /// inference (`src/nnue_head.rs`) against the trainer.
 fn cmd_fen_eval(args: &[String]) {
     let (mut net, mut fens, mut buckets, mut kl) = (None, None, 1usize, NO_BUCKETS);
+    let mut fm_r = 0usize;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -846,10 +1057,11 @@ fn cmd_fen_eval(args: &[String]) {
             "--fens" => fens = Some(PathBuf::from(it.next().unwrap())),
             "--buckets" => buckets = it.next().unwrap().parse().unwrap(),
             "--king-buckets" => kl = KingLayout::by_name(it.next().unwrap()),
+            "--fm" => fm_r = it.next().unwrap().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb(), fm_r);
     let text = std::fs::read_to_string(fens.expect("--fens")).unwrap();
     let mut acc = vec![0.0f32; 2 * sh.h];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -887,7 +1099,7 @@ fn cmd_pair_order(args: &[String]) {
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb(), 0);
     assert_eq!(sh.hd, 0, "pair-order takes a plain net (the warm start)");
     let mut recs = read_recs_n(&data.expect("--data"), n);
     recs.truncate(n);
@@ -962,7 +1174,7 @@ fn cmd_permute(args: &[String]) {
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb(), 0);
     let mut recs = read_recs_n(&data.expect("--data"), n);
     recs.truncate(n);
     if sh.pw() {
@@ -1235,19 +1447,30 @@ fn is_pw_w1(sh: Shape, i: usize) -> bool {
     sh.pw() && i >= sh.head_off() && (i - sh.head_off()) % sh.head_len() < H1 * sh.head_in()
 }
 
+fn param_scale(sh: Shape, i: usize) -> f32 {
+    if i < sh.out_w() {
+        QA
+    } else if i < sh.out_b() {
+        QB
+    } else if i < sh.head_off() {
+        QA * QB
+    } else if i < sh.fm_off() {
+        HEAD_Q
+    } else {
+        let nf = sh.kb * INPUTS * sh.fm_r;
+        if i < sh.fm_off() + 2 * nf {
+            FM_QF
+        } else {
+            FM_QW
+        }
+    }
+}
+
 fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     let mut out = Vec::with_capacity(sh.file_bytes());
     for (i, &x) in p[..sh.len()].iter().enumerate() {
         let x = if is_pw_w1(sh, i) { q_w1(x) } else { x };
-        let scale = if i < sh.out_w() {
-            QA
-        } else if i < sh.out_b() {
-            QB
-        } else if i < sh.head_off() {
-            QA * QB
-        } else {
-            HEAD_Q
-        };
+        let scale = param_scale(sh, i);
         let q = (x * scale).round().clamp(-32768.0, 32767.0) as i16;
         out.extend_from_slice(&q.to_le_bytes());
     }
@@ -1260,36 +1483,70 @@ fn dequantize(bytes: &[u8], sh: Shape) -> Vec<f32> {
         .enumerate()
         .map(|(i, c)| {
             let q = i16::from_le_bytes([c[0], c[1]]) as f32;
-            let scale = if i < sh.out_w() {
-                QA
-            } else if i < sh.out_b() {
-                QB
-            } else if i < sh.head_off() {
-                QA * QB
-            } else {
-                HEAD_Q
-            };
-            q / scale
+            q / param_scale(sh, i)
         })
         .collect()
 }
 
-fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
+fn load_net(path: &Path, buckets: usize, kb: usize, fm_r: usize) -> (Vec<f32>, Shape) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let sh = Shape::from_file_bytes(bytes.len(), buckets, kb).unwrap_or_else(|| {
-        panic!("{}: {} bytes is no ({kb}*768->H)x2->{buckets} net", path.display(), bytes.len())
+    let sh = Shape::from_file_bytes_fm(bytes.len(), buckets, kb, fm_r).unwrap_or_else(|| {
+        panic!(
+            "{}: {} bytes is no ({kb}*768->H)x2->{buckets} net with fm={fm_r}",
+            path.display(),
+            bytes.len()
+        )
     });
     (dequantize(&bytes, sh), sh)
 }
 
+/// Make a loaded init net match the target shape by appending a fresh (or
+/// zero, with `--fm-zero-init`) head and/or FM block. Base and head params
+/// are kept; source nets with an existing FM rank must match `--fm`.
+fn extend_init(p: Vec<f32>, s: Shape, sh: Shape, rng: &mut Rng, zero_fm: bool) -> Vec<f32> {
+    assert_eq!(
+        (s.h, s.buckets, s.kb),
+        (sh.h, sh.buckets, sh.kb),
+        "init net shape differs from --hidden/--buckets/--king-buckets/--head"
+    );
+    assert!(s.hd <= sh.hd, "init net has a head; add --head");
+    let mut p = p;
+    let mut cur = s;
+    if cur.hd != sh.hd {
+        println!("init: added a head whose output starts at 0 (W3 = 0)");
+        p = add_head(&p, Shape { hd: 0, fm_r: cur.fm_r, ..sh }, sh.hd, rng);
+        cur = Shape { hd: sh.hd, ..cur };
+    }
+    if cur.fm_r != sh.fm_r {
+        assert!(
+            cur.fm_r == 0 && sh.fm_r > 0,
+            "init net FM rank {} differs from --fm {}",
+            cur.fm_r,
+            sh.fm_r
+        );
+        println!(
+            "init: added an FM block r={} ({})",
+            sh.fm_r,
+            if zero_fm { "zero-init" } else { "fresh random" }
+        );
+        p = add_fm(&p, cur, sh.fm_r, rng, zero_fm);
+        cur = Shape { fm_r: sh.fm_r, ..cur };
+    }
+    assert_eq!(cur, sh, "init net shape differs from --hidden/--buckets/--king-buckets/--head/--fm");
+    p
+}
+
 /// Warm start: a net with `kb` king buckets from `path`, which may also be a
 /// one-bucket net; its 768 FT rows are then copied into every bucket.
-fn load_init(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
+fn load_init(path: &Path, buckets: usize, kb: usize, fm_r: usize) -> (Vec<f32>, Shape) {
     let bytes = std::fs::metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() as usize;
-    if kb == 1 || Shape::from_file_bytes(bytes, buckets, kb).is_some() {
-        return load_net(path, buckets, kb);
+    let has_fm = Shape::from_file_bytes_fm(bytes, buckets, kb, fm_r).is_some();
+    let has_old = fm_r > 0 && Shape::from_file_bytes(bytes, buckets, kb).is_some();
+    if kb == 1 || has_fm || has_old {
+        return load_net(path, buckets, kb, if has_fm { fm_r } else { 0 });
     }
-    let (p1, s1) = load_net(path, buckets, 1);
+    let one_fm = fm_r > 0 && Shape::from_file_bytes_fm(bytes, buckets, 1, fm_r).is_some();
+    let (p1, s1) = load_net(path, buckets, 1, if one_fm { fm_r } else { 0 });
     println!("init: {} is a one-bucket net; copying its FT rows into all {kb} king buckets", path.display());
     (expand_buckets(&p1, s1, kb), Shape { kb, ..s1 })
 }
@@ -1319,31 +1576,22 @@ fn init_factor(sh: Shape, rng: &mut Rng) -> Vec<f32> {
 /// `--factorise --init`: a one-bucket net goes into `F` (`W = 0`, so every
 /// bucket starts as that net's rows); a net of the full bucketed shape goes
 /// into `W` with `F = 0`.
-fn load_init_factor(path: &Path, sh: Shape, rng: &mut Rng) -> Vec<f32> {
+fn load_init_factor(path: &Path, sh: Shape, rng: &mut Rng, zero_fm: bool) -> Vec<f32> {
     let bytes = std::fs::metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() as usize;
-    // `--head` from a plain net: add a head whose output starts at 0 (add_head).
-    let mut headed = |p: Vec<f32>, s: Shape| -> Vec<f32> {
-        if sh.hd > 0 && s.hd == 0 {
-            println!("init: {} has no head; added one whose output starts at 0 (W3 = 0)", path.display());
-            add_head(&p, Shape { kb: sh.kb, ..s }, sh.hd, rng)
-        } else {
-            p
-        }
-    };
-    if Shape::from_file_bytes(bytes, sh.buckets, sh.kb).is_some() {
-        let (p, s) = load_net(path, sh.buckets, sh.kb);
-        assert_eq!(Shape { hd: sh.hd, ..s }, sh, "init net shape differs from --hidden/--buckets/--king-buckets");
-        assert!(s.hd <= sh.hd, "init net has a head; add --head");
+    let full_fm = Shape::from_file_bytes_fm(bytes, sh.buckets, sh.kb, sh.fm_r).is_some();
+    let full_old = sh.fm_r > 0 && Shape::from_file_bytes(bytes, sh.buckets, sh.kb).is_some();
+    if full_fm || full_old {
+        let (p, s) = load_net(path, sh.buckets, sh.kb, if full_fm { sh.fm_r } else { 0 });
+        let p = extend_init(p, s, sh, rng, zero_fm);
         println!("init: {} has all {} king buckets; factoriser starts at 0", path.display(), sh.kb);
-        return factor_vector(headed(p, s), sh, None);
+        return factor_vector(p, sh, None);
     }
-    let (p1, s1) = load_net(path, sh.buckets, 1);
-    assert_eq!(Shape { kb: sh.kb, hd: sh.hd, ..s1 }, sh, "init net shape differs from --hidden/--buckets");
-    assert!(s1.hd <= sh.hd, "init net has a head; add --head");
+    let one_fm = sh.fm_r > 0 && Shape::from_file_bytes_fm(bytes, sh.buckets, 1, sh.fm_r).is_some();
+    let (p1, s1) = load_net(path, sh.buckets, 1, if one_fm { sh.fm_r } else { 0 });
     println!("init: {} is a one-bucket net; its FT rows become the factoriser, buckets start at 0", path.display());
     let mut p = vec![0.0f32; sh.ft_b()];
     p.extend_from_slice(&p1[s1.ft_b()..]);
-    let p = headed(p, s1);
+    let p = extend_init(p, Shape { kb: sh.kb, ..s1 }, sh, rng, zero_fm);
     factor_vector(p, sh, Some(&p1[..s1.ft_b()]))
 }
 
@@ -1504,8 +1752,8 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
 /// (0 for `none`, so one-bucket checkpoints are unchanged). With the
 /// factoriser, `p`, `m` and `v` are the training vector (net params + F).
 fn ckpt_word1(sh: Shape, kl: &KingLayout, fac: Fac) -> u64 {
-    // Bit 48 is the threat id on threat-inputs-v2; the head takes bit 56.
-    sh.buckets as u64 | (kl.id() as u64) << 32 | (fac.on() as u64) << 40 | (sh.hd as u64) << 56
+    // Bit 48..55 = FM rank (0 = old checkpoint format); the head takes bit 56.
+    sh.buckets as u64 | (kl.id() as u64) << 32 | (fac.on() as u64) << 40 | (sh.fm_r as u64) << 48 | (sh.hd as u64) << 56
 }
 
 fn save_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac, p: &[f32], opt: &Adam, seen: u64) {
@@ -1694,6 +1942,7 @@ fn cmd_eval(args: &[String]) {
     let mut kl = NO_BUCKETS;
     let mut threads = threads_default();
     let mut best_scale = false;
+    let mut fm_r = 0usize;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -1704,10 +1953,11 @@ fn cmd_eval(args: &[String]) {
             "--lambda" => lambda = it.next().unwrap().parse().unwrap(),
             "--threads" => threads = it.next().unwrap().parse().unwrap(),
             "--best-scale" => best_scale = true,
+            "--fm" => fm_r = it.next().unwrap().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb(), fm_r);
     let val = read_recs(&val.expect("--val"));
     let (l, e) = validate(&p, sh, kl, &val, lambda, threads);
     print!("H={} buckets={} ", sh.h, sh.buckets);
@@ -1833,7 +2083,7 @@ fn cmd_scalecheck(args: &[String]) {
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb(), 0);
     let data = data.expect("--data");
     let mut bytes = Vec::new();
     File::open(&data)
@@ -2072,7 +2322,7 @@ fn cmd_rescale(args: &[String]) {
         (None, Some(rp)) => {
             let (path, recs) = val.as_ref().expect("--match needs --val");
             let rkl = ref_kl.unwrap_or(kl);
-            let (rp_, rsh) = load_net(rp, ref_buckets.unwrap_or(buckets), rkl.kb());
+            let (rp_, rsh) = load_net(rp, ref_buckets.unwrap_or(buckets), rkl.kb(), 0);
             let r = score_eval_pairs(&rp_, rsh, rkl, recs, threads);
             let c = score_eval_pairs(&p, sh, kl, recs, threads);
             let pairs: Vec<(f64, f64)> = r.iter().zip(&c).map(|(r, c)| (r.1, c.1)).collect();
@@ -2143,7 +2393,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let mut data = Vec::new();
     let mut val_path = None;
     let mut out = PathBuf::from("net.bin");
-    let mut sh = Shape { h: 256, buckets: 1, kb: 1, hd: 0 };
+    let mut sh = Shape { h: 256, buckets: 1, kb: 1, hd: 0, fm_r: 0 };
     let mut kl = NO_BUCKETS;
     let (mut epochs, mut epoch_size) = (10u64, 0u64);
     let (mut batch, mut lr, mut lr_end, mut wd, mut lambda) = (16384usize, 1e-3f32, 1e-5f32, 0.0f32, 0.5f32);
@@ -2151,7 +2401,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut init, mut resume, mut ckpt) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let (mut exact, mut sub_batch, mut max_batches) = (false, 0usize, u64::MAX);
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
-    let mut half = false;
+    let (mut half, mut zero_fm) = (false, false);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
@@ -2188,6 +2438,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--head" => sh.hd = 1,
             "--head-pairwise" => sh.hd = 2,
             "--head-pairwise-skip" => sh.hd = 3,
+            "--fm" => sh.fm_r = v().parse().unwrap(),
+            "--fm-zero-init" => zero_fm = true,
             "--ft-l1" => FT_L1.store(v().parse::<f32>().unwrap().to_bits(), std::sync::atomic::Ordering::Relaxed),
             "--half" => half = true,
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
@@ -2198,6 +2450,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     }
     assert!(!data.is_empty(), "--data required");
     sh.kb = kl.kb();
+    assert!(sh.fm_r <= MAX_FM_R, "--fm rank {} exceeds MAX_FM_R={MAX_FM_R}", sh.fm_r);
+    assert!(!zero_fm || init.is_some(), "--fm-zero-init is a warm-start option (use --init)");
     assert!(!factorise || sh.kb > 1, "--factorise needs a king-bucket layout with KB > 1");
     let fac = Fac::new(sh, factorise);
     let wd_active = wd_active.unwrap_or(sh.kb > 1);
@@ -2221,16 +2475,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         (Some(r), _) => load_ckpt(r, sh, kl, fac),
         (None, Some(i)) => {
             let p = if fac.on() {
-                load_init_factor(i, sh, &mut rng)
+                load_init_factor(i, sh, &mut rng, zero_fm)
             } else {
-                let (mut p, s) = load_init(i, sh.buckets, sh.kb);
-                if sh.hd > 0 && s.hd == 0 {
-                    p = add_head(&p, Shape { hd: 0, ..sh }, sh.hd, &mut rng);
-                    println!("init: {} has no head; added one whose output starts at 0 (W3 = 0)", i.display());
-                } else {
-                    assert_eq!(s, sh, "init net shape differs from --hidden/--buckets/--king-buckets/--head");
-                }
-                p
+                let (p, s) = load_init(i, sh.buckets, sh.kb, sh.fm_r);
+                extend_init(p, s, sh, &mut rng, zero_fm)
             };
             let n = p.len();
             (p.into_iter().map(|x| x.clamp(-CLIP, CLIP)).collect(), Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 }, 0)
@@ -2252,6 +2500,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let mut kb_note = if kl.id() != 0 { format!(" king-buckets={} (KB={})", kl.name, sh.kb) } else { String::new() };
     if fac.on() {
         kb_note += " factorised";
+    }
+    if sh.fm_r > 0 {
+        kb_note += &format!(" fm={}", sh.fm_r);
     }
     if wd_active {
         kb_note += " wd-active-only";
@@ -2579,7 +2830,7 @@ mod tests {
 
     #[test]
     fn warm_start_copies_rows_into_every_bucket() {
-        let s1 = Shape { h: 8, buckets: 2, kb: 1, hd: 0 };
+        let s1 = Shape { h: 8, buckets: 2, kb: 1, hd: 0, fm_r: 0 };
         let mut rng = Rng::new(5);
         let p1 = init_params(s1, &mut rng);
         let p = expand_buckets(&p1, s1, 8);
@@ -2608,7 +2859,7 @@ mod tests {
     #[test]
     fn factoriser_merge_gradient_and_init() {
         let kl = KingLayout::by_name("kb4");
-        let sh = Shape { h: 8, buckets: 2, kb: kl.kb(), hd: 0 };
+        let sh = Shape { h: 8, buckets: 2, kb: kl.kb(), hd: 0, fm_r: 0 };
         let fac = Fac::new(sh, true);
         assert_eq!(fac.fl, 768 * 8);
         let mut rng = Rng::new(11);
@@ -2695,7 +2946,7 @@ mod tests {
         let init = dir.join("plain.bin");
         File::create(&init).unwrap().write_all(&quantize(&p1, s1)).unwrap();
         let q1 = dequantize(&quantize(&p1, s1), s1);
-        let pi = load_init_factor(&init, sh, &mut Rng::new(1));
+        let pi = load_init_factor(&init, sh, &mut Rng::new(1), false);
         merge_factor(&pi, sh, fac, &mut m);
         assert_eq!(m, expand_buckets(&q1, s1, sh.kb));
         assert_eq!(&pi[sh.len()..], &q1[..s1.ft_b()]);
@@ -2743,7 +2994,7 @@ mod tests {
 
     #[test]
     fn quantize_roundtrip_and_shape() {
-        let sh = Shape { h: 32, buckets: 8, kb: 1, hd: 0 };
+        let sh = Shape { h: 32, buckets: 8, kb: 1, hd: 0, fm_r: 0 };
         let mut rng = Rng::new(3);
         let p = init_params(sh, &mut rng);
         let q = quantize(&p, sh);
@@ -2753,12 +3004,12 @@ mod tests {
             let tol = if i < sh.out_w() { 0.5 / QA } else { 0.5 / QB };
             assert!((p[i] - d[i]).abs() <= tol + 1e-6);
         }
-        assert_eq!(Shape::from_file_bytes(394_753 * 2, 1, 1), Some(Shape { h: 512, buckets: 1, kb: 1, hd: 0 }));
+        assert_eq!(Shape::from_file_bytes(394_753 * 2, 1, 1), Some(Shape { h: 512, buckets: 1, kb: 1, hd: 0, fm_r: 0 }));
     }
 
     #[test]
     fn scalecheck_slope_detects_halved_scores() {
-        let sh = Shape { h: 32, buckets: 1, kb: 1, hd: 0 };
+        let sh = Shape { h: 32, buckets: 1, kb: 1, hd: 0, fm_r: 0 };
         let mut rng = Rng::new(11);
         let mut p = init_params(sh, &mut rng);
         for x in &mut p[sh.out_w()..] {
@@ -2824,7 +3075,7 @@ mod tests {
 
     #[test]
     fn rescale_scales_evals_and_leaves_ft_alone() {
-        let sh = Shape { h: 32, buckets: 2, kb: 1, hd: 0 };
+        let sh = Shape { h: 32, buckets: 2, kb: 1, hd: 0, fm_r: 0 };
         let net = rescale_test_net(sh, 1.0);
         let mut out = net.clone();
         let (cw, cb) = rescale_output(&mut out, sh, 0.9);
@@ -2840,7 +3091,7 @@ mod tests {
 
     #[test]
     fn rescale_match_recovers_the_scale() {
-        let sh = Shape { h: 32, buckets: 1, kb: 1, hd: 0 };
+        let sh = Shape { h: 32, buckets: 1, kb: 1, hd: 0, fm_r: 0 };
         let reference = rescale_test_net(sh, 1.0);
         let wide = rescale_test_net(sh, 1.25);
         let pairs: Vec<(f64, f64)> = evals(&reference, sh).into_iter().zip(evals(&wide, sh)).collect();
@@ -2893,7 +3144,7 @@ mod tests {
             assert!((*a as f64 * 0.92 - *b as f64).abs() < 1.0);
         }
         // Exact on a real net's evals: achieved factor == slope of new evals on old ones.
-        let sh = Shape { h: 32, buckets: 2, kb: 1, hd: 0 };
+        let sh = Shape { h: 32, buckets: 2, kb: 1, hd: 0, fm_r: 0 };
         let net = rescale_test_net(sh, 1.0);
         let p = dequantize(&net, sh);
         let recs: Vec<Rec> = RESCALE_FENS.iter().map(|f| encode(&format!("{f} | 0 | 0.5")).unwrap()).collect();
@@ -2912,7 +3163,7 @@ mod tests {
 
     #[test]
     fn rescale_clips_output_weights_to_the_fast_path() {
-        let sh = Shape { h: 32, buckets: 1, kb: 1, hd: 0 };
+        let sh = Shape { h: 32, buckets: 1, kb: 1, hd: 0, fm_r: 0 };
         let mut net = rescale_test_net(sh, 1.0);
         net[2 * sh.out_w()..2 * sh.out_w() + 2].copy_from_slice(&120i16.to_le_bytes());
         net[2 * sh.out_w() + 2..2 * sh.out_w() + 4].copy_from_slice(&(-100i16).to_le_bytes());
@@ -2925,8 +3176,150 @@ mod tests {
     }
 
     #[test]
+    fn fm_zero_noop_quantize_and_shape_roundtrip() {
+        let base = Shape { h: 16, buckets: 2, kb: 1, hd: 0, fm_r: 0 };
+        let sh = Shape { fm_r: 16, ..base };
+        let mut rng = Rng::new(21);
+        let p0 = init_params(base, &mut rng);
+        let r = encode("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 35 | 1.0").unwrap();
+        let s = decode(&r, 0.5, sh.buckets, false, NO_BUCKETS);
+        let mut acc = vec![0.0f32; 2 * sh.h];
+        let o0 = forward(&p0, base, &s, &mut acc);
+        // Zero FM block (the default) is an exact no-op.
+        let mut p1 = p0.clone();
+        p1.resize(sh.len(), 0.0);
+        let o1 = forward(&p1, sh, &s, &mut acc);
+        assert_eq!(o0.to_bits(), o1.to_bits());
+        assert_eq!(fm_forward(&p1, sh, &s), 0.0);
+        // Export appends exactly the FM block; shape inference needs --fm.
+        let q0 = quantize(&p0, base);
+        let q = quantize(&p1, sh);
+        assert_eq!(q.len(), q0.len() + (2 * sh.kb * INPUTS + 2 * sh.buckets) * 16 * 2);
+        assert_eq!(&q[..q0.len()], &q0[..]);
+        assert!(Shape::from_file_bytes(q.len(), sh.buckets, sh.kb).is_none());
+        assert_eq!(Shape::from_file_bytes_fm(q.len(), sh.buckets, sh.kb, 16), Some(sh));
+        assert!(Shape::from_file_bytes_fm(q.len() - 2, sh.buckets, sh.kb, 16).is_none());
+        // Non-zero factors/w readout round-trip within half an export step.
+        let nf = sh.kb * INPUTS * 16;
+        for x in &mut p1[sh.fm_off()..] {
+            *x = rng.uniform(0.5);
+        }
+        let q = quantize(&p1, sh);
+        let d = dequantize(&q, sh);
+        assert_eq!(d.len(), sh.len());
+        for i in 0..nf {
+            assert!((p1[sh.fm_off() + i] - d[sh.fm_off() + i]).abs() <= 0.5 / FM_QF + 1e-6);
+            assert!((p1[sh.fm_off() + nf + i] - d[sh.fm_off() + nf + i]).abs() <= 0.5 / FM_QF + 1e-6);
+        }
+        for i in sh.fm_off() + 2 * nf..sh.len() {
+            assert!((p1[i] - d[i]).abs() <= 0.5 / FM_QW + 1e-6);
+        }
+    }
+
+    #[test]
+    fn fm_add_fm_warm_start_zero_keeps_eval() {
+        let base = Shape { h: 16, buckets: 2, kb: 1, hd: 2, fm_r: 0 };
+        let sh = Shape { fm_r: 16, ..base };
+        let mut rng = Rng::new(29);
+        let p0 = init_params(base, &mut rng);
+        let mut r = encode("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 35 | 1.0").unwrap();
+        let s = decode(&r, 0.5, sh.buckets, false, NO_BUCKETS);
+        r = encode("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | 0 | 0.5").unwrap();
+        let s2 = decode(&r, 0.5, sh.buckets, false, NO_BUCKETS);
+        let mut acc = vec![0.0f32; 2 * sh.h];
+        for smp in [&s, &s2] {
+            let o0 = forward(&p0, base, smp, &mut acc);
+            let pz = add_fm(&p0, base, 16, &mut rng, true);
+            assert_eq!(pz.len(), sh.len());
+            assert!(pz[sh.fm_off()..].iter().all(|&x| x == 0.0));
+            let o1 = forward(&pz, sh, smp, &mut acc);
+            assert_eq!(o0.to_bits(), o1.to_bits());
+            let q = quantize(&pz, sh);
+            assert_eq!(Shape::from_file_bytes_fm(q.len(), sh.buckets, sh.kb, 16), Some(sh));
+            assert!(Shape::from_file_bytes(q.len(), sh.buckets, sh.kb).is_none());
+        }
+        let pr = add_fm(&p0, base, 16, &mut rng, false);
+        assert!(pr[sh.fm_off()..].iter().any(|&x| x != 0.0));
+        assert_eq!(&pr[..base.len()], &p0[..]);
+    }
+
+    #[test]
+    fn fm_gradient_matches_finite_difference() {
+        NO_QAT.with(|c| c.set(true));
+        let sh = Shape { h: 16, buckets: 2, kb: 1, hd: 0, fm_r: 16 };
+        let mut rng = Rng::new(23);
+        let mut p = init_params(sh, &mut rng);
+        for x in &mut p[sh.ft_b()..sh.out_w()] {
+            *x = 0.3;
+        }
+        let nf = sh.kb * INPUTS * 16;
+        for x in &mut p[sh.fm_off()..] {
+            *x = rng.uniform(0.2);
+        }
+        let r = encode("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3 | 35 | 1.0").unwrap();
+        let s = decode(&r, 0.5, sh.buckets, false, NO_BUCKETS);
+        let mut g = vec![0.0f32; sh.len()];
+        let (mut acc, mut dacc) = (vec![0.0; 2 * sh.h], vec![0.0; 2 * sh.h]);
+        train_sample(&p, sh, &s, &mut g, &mut acc, &mut dacc);
+        let loss = |p: &[f32]| {
+            let mut acc = vec![0.0; 2 * sh.h];
+            let d = sigmoid(forward(p, sh, &s, &mut acc)) - s.target;
+            (d * d) as f64
+        };
+        let f0 = s.f[0][0] as usize * 16;
+        let w0 = sh.fm_off() + 2 * nf + s.bucket * 2 * 16;
+        let checks = [sh.fm_off() + f0, sh.fm_off() + f0 + 5, sh.fm_off() + nf + f0, sh.fm_off() + 3, w0, w0 + 7, w0 + 16 + 3];
+        for &i in &checks {
+            let eps = 1e-3;
+            let mut a = p.clone();
+            a[i] += eps;
+            let mut b = p.clone();
+            b[i] -= eps;
+            let num = (loss(&a) - loss(&b)) / (2.0 * eps as f64);
+            assert!((num - g[i] as f64).abs() < 1e-4 + 1e-2 * num.abs(), "FM param {i}: numeric {num} vs analytic {}", g[i]);
+        }
+        NO_QAT.with(|c| c.set(false));
+    }
+
+    #[test]
+    fn fm_batch_matches_reference() {
+        let kl = NO_BUCKETS;
+        let sh = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 2, fm_r: 16 };
+        let fac = Fac::new(sh, false);
+        let mut rng = Rng::new(31);
+        let mut p = init_params(sh, &mut rng);
+        for x in &mut p[sh.ft_b()..sh.out_w()] {
+            *x = 0.2;
+        }
+        let (recs, mirror) = test_recs(301);
+        let n = p.len();
+        let mut ropt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+        let (gref, lref, pref) = reference_step(&p, sh, kl, fac, false, &recs, &mirror, &mut ropt);
+        assert!(gref[sh.fm_off()..].iter().any(|&x| x != 0.0), "FM block got no gradient");
+        for isa in isas() {
+            for threads in [1, 3] {
+                let what = format!("FM hd=2 {isa:?} threads={threads}");
+                let mut bt = batch::BatchTrainer::new(sh, 64, true, 0, false);
+                bt.isa = isa;
+                let mut p2 = p.clone();
+                let mut opt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+                batch::Pool::with(threads, |pool| {
+                    let loss = bt.batch(pool, &p2, &recs, &mirror, 0.5, kl);
+                    assert_eq!(loss, lref, "{what}: loss");
+                    let g = bt.gradient();
+                    for (i, (a, b)) in g.iter().zip(&gref).enumerate() {
+                        assert!(a.to_bits() == b.to_bits(), "{what}: grad {i} (fm from {}): {a} vs {b}", sh.fm_off());
+                    }
+                    bt.adam(pool, &mut p2, &mut opt, 1e-3, 0.01, 1.0 / recs.len() as f32);
+                });
+                assert!(p2.iter().zip(&pref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: Adam step");
+            }
+        }
+    }
+
+    #[test]
     fn gradient_matches_finite_difference() {
-        let sh = Shape { h: 16, buckets: 2, kb: 1, hd: 0 };
+        let sh = Shape { h: 16, buckets: 2, kb: 1, hd: 0, fm_r: 0 };
         let mut rng = Rng::new(7);
         let mut p = init_params(sh, &mut rng);
         for x in &mut p[sh.ft_b()..sh.out_w()] {
@@ -3040,7 +3433,7 @@ mod tests {
             (32, 1, KingLayout::by_name("kb4"), true, false),
         ];
         for (h, buckets, kl, factorise, wd_active) in cases {
-            let sh = Shape { h, buckets, kb: kl.kb(), hd: 0 };
+            let sh = Shape { h, buckets, kb: kl.kb(), hd: 0, fm_r: 0 };
             let fac = Fac::new(sh, factorise);
             let mut rng = Rng::new(5);
             let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
@@ -3107,7 +3500,7 @@ mod tests {
             (32, 1, KingLayout::by_name("kb4"), true, false),
         ];
         for (h, buckets, kl, factorise, wd_active) in cases {
-            let sh = Shape { h, buckets, kb: kl.kb(), hd: 0 };
+            let sh = Shape { h, buckets, kb: kl.kb(), hd: 0, fm_r: 0 };
             let fac = Fac::new(sh, factorise);
             let mut rng = Rng::new(7);
             let p0 = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
@@ -3216,7 +3609,7 @@ mod tests {
     #[test]
     fn half_forward_is_deterministic_and_close() {
         let (h, buckets, kl) = (64, 8, KingLayout::by_name("kb8m"));
-        let sh = Shape { h, buckets, kb: kl.kb(), hd: 0 };
+        let sh = Shape { h, buckets, kb: kl.kb(), hd: 0, fm_r: 0 };
         let fac = Fac::new(sh, true);
         let mut rng = Rng::new(11);
         let p0 = init_factor(sh, &mut rng);
@@ -3255,7 +3648,7 @@ mod tests {
     fn head_file_shape_warm_start_and_permute() {
       for hd in [1, 2] {
         let kl = KingLayout::by_name("kb4");
-        let plain = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0 };
+        let plain = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0, fm_r: 0 };
         let sh = Shape { hd, ..plain };
         assert_eq!(Shape::from_file_bytes(plain.file_bytes(), 8, kl.kb()), Some(plain));
         assert_eq!(Shape::from_file_bytes(sh.file_bytes(), 8, kl.kb()), Some(sh));
@@ -3298,7 +3691,7 @@ mod tests {
     #[test]
     fn pairwise_skip_warm_start_and_quantisation() {
         let kl = KingLayout::by_name("kb4");
-        let plain = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0 };
+        let plain = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0, fm_r: 0 };
         let sh = Shape { hd: 3, ..plain };
         let mut rng = Rng::new(5);
         let p0 = init_params(plain, &mut rng);
@@ -3329,7 +3722,7 @@ mod tests {
       // straight through by design; `head_batch_matches_reference` covers it).
       NO_QAT.with(|c| c.set(true));
       for hd in [1, 2, 3] {
-        let sh = Shape { h: 16, buckets: 2, kb: 1, hd };
+        let sh = Shape { h: 16, buckets: 2, kb: 1, hd, fm_r: 0 };
         let mut rng = Rng::new(11);
         let mut p = init_params(sh, &mut rng);
         for x in &mut p[sh.ft_b()..sh.out_w()] {
@@ -3379,7 +3772,7 @@ mod tests {
         let cases = [(32, 8, NO_BUCKETS, false, 1), (64, 2, KingLayout::by_name("kb4"), true, 1), (512, 8, NO_BUCKETS, false, 1),
             (32, 8, NO_BUCKETS, false, 2), (64, 2, KingLayout::by_name("kb4"), true, 2), (512, 8, NO_BUCKETS, false, 2), (64, 8, NO_BUCKETS, false, 3)];
         for (h, buckets, kl, factorise, hd) in cases {
-            let sh = Shape { h, buckets, kb: kl.kb(), hd };
+            let sh = Shape { h, buckets, kb: kl.kb(), hd, fm_r: 0 };
             let fac = Fac::new(sh, factorise);
             let mut rng = Rng::new(13);
             let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
@@ -3415,7 +3808,7 @@ mod tests {
 
     #[test]
     fn batch_trainer_is_deterministic() {
-        let sh = Shape { h: 96, buckets: 8, kb: 1, hd: 0 };
+        let sh = Shape { h: 96, buckets: 8, kb: 1, hd: 0, fm_r: 0 };
         let mut rng = Rng::new(9);
         let p = init_params(sh, &mut rng);
         let (recs, mirror) = test_recs(500);

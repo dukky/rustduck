@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, fm_backward_into, fm_forward, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS, MAX_FM_R};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -327,6 +327,7 @@ impl BatchTrainer {
     pub fn with_half(sh: Shape, sb: usize, exact: bool, fl: usize, wd_active: bool, half: bool) -> Self {
         assert!(fl == 0 || (fl == INPUTS * sh.h && sh.kb > 1), "factoriser needs KB > 1");
         assert!(sh.h % TB == 0 && sh.h > 0, "--hidden must be a multiple of {TB}");
+        assert!(sh.fm_r <= MAX_FM_R, "--fm rank {} exceeds MAX_FM_R={MAX_FM_R}", sh.fm_r);
         let sb = if sb == 0 { ((2 << 20) / (8 * sh.h)).clamp(128, 2048) } else { sb };
         let sb = sb.div_ceil(FB) * FB;
         let rows = sh.kb * INPUTS;
@@ -944,6 +945,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
             out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr);
         }
+        if sh.fm_r > 0 {
+            out += fm_forward(a.p, sh, s);
+        }
         let pred = sigmoid(out);
         let err = pred - s.target;
         let g = 2.0 * err * pred * (1.0 - pred);
@@ -976,6 +980,22 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
     }
 }
 
+/// FM gradients of the whole sub-batch into `grest`, done once per sub-batch
+/// by column tile 0 (tiles of one sub-batch run serially by `tile_k`), in
+/// sample order so the reference and batch gradients are bit-identical.
+#[inline(always)]
+unsafe fn fm_batch_grad(a: &BwdArgs) {
+    let sh = a.sh;
+    if sh.fm_r == 0 || a.c != 0 {
+        return;
+    }
+    let gr = std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b());
+    let base = sh.ft_b();
+    for (j, s) in a.ss.iter().enumerate() {
+        fm_backward_into(a.p, sh, s, a.grad[j], gr, base);
+    }
+}
+
 /// Column tile `c` of the sub-batch's gradient, in sample order.
 #[inline(always)]
 unsafe fn bwd_impl<V: Simd>(a: &BwdArgs) {
@@ -998,6 +1018,7 @@ unsafe fn bwd_impl<V: Simd>(a: &BwdArgs) {
         bwd_head_batch::<V>(a);
         return;
     }
+    fm_batch_grad(a);
     for (j, s) in a.ss.iter().enumerate() {
         let g = a.grad[j];
         if a.c == 0 {
@@ -1037,6 +1058,7 @@ unsafe fn bwd_impl<V: Simd>(a: &BwdArgs) {
 unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
     let sh = a.sh;
     let h = sh.h;
+    fm_batch_grad(a);
     let n = TB / V::W;
     let col = a.c * TB;
     let gtile = a.gft.add(a.c * a.rows * TB);
@@ -1097,6 +1119,7 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
 unsafe fn bwd_head_batch<V: Simd>(a: &BwdArgs) {
     let sh = a.sh;
     let h = sh.h;
+    fm_batch_grad(a);
     let n = TB / V::W;
     let col = a.c * TB;
     let gtile = a.gft.add(a.c * a.rows * TB);
