@@ -364,8 +364,16 @@ thread_local! {
     pub(crate) static SOFT_NODE_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
 }
 
+const QUIET_TRACE_RANKS: usize = LMR_MAX_MOVES;
+const QUIET_TRACE_ROWS: usize = 3 * 2 * QUIET_TRACE_RANKS * 4;
+
 pub(crate) struct Search {
     pub(crate) nodes: u64,
+    // Depth, node type, searched rank and two threat flags. Each row holds
+    // moves, cutoffs, best-score improvements, summed subtree nodes, and
+    // outermost subtree nodes for each of the three shadow rules.
+    quiet_trace: Box<[[u64; 7]]>,
+    active_quiet_rules: u8,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
     deadline: Option<Instant>,
@@ -415,6 +423,8 @@ impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
+            quiet_trace: vec![[0; 7]; QUIET_TRACE_ROWS].into_boxed_slice(),
+            active_quiet_rules: 0,
             node_limit: u64::MAX,
             deadline,
             stop: false,
@@ -1265,6 +1275,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     // depth-limited infinite search idle before sending stop.
     if infinite {
         wait_for_infinite_stop();
+    }
+    if ACTIVE_GO.load(Ordering::Relaxed) != 0 && !QUIET_SEARCH.with(|q| q.get()) {
+        println!("info string gap quiet-total {}", search.nodes);
+        for (index, row) in search.quiet_trace.iter().enumerate().filter(|(_, row)| row[0] != 0) {
+            println!("info string gap quiet-threat {index} {} {} {} {} {} {} {}",
+                row[0], row[1], row[2], row[3], row[4], row[5], row[6]);
+        }
     }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
@@ -2199,6 +2216,25 @@ fn negamax_body(
             continue;
         }
 
+        // Record candidates after the existing pruning gates. Neither the
+        // pre-move threat map nor SEE is a proof that the quiet can be skipped.
+        let quiet_flags = if stage == Stage::Quiet
+            && idx >= 4
+            && (1..=3).contains(&depth)
+            && !in_check
+            && beta - alpha == 1
+            && !prune_exempt
+            && excluded.is_none()
+            && best > -(MATE_SCORE - 1000)
+            && mv.promotion().is_none()
+            && !mv.is_castle()
+        {
+            let enters_attack = threat_slot(threats, mv) == (0, 1);
+            let loses_exchange = !see_ge(board, mv, 0);
+            Some(u8::from(enters_attack) | (u8::from(loses_exchange) << 1))
+        } else {
+            None
+        };
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2206,6 +2242,12 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        let quiet_flags = quiet_flags.filter(|_| !gives_check);
+        let quiet_rules = quiet_flags.map_or(0, |flags| flags | (u8::from(flags == 3) << 2));
+        let outer_quiet_rules = quiet_rules & !search.active_quiet_rules;
+        let previous_quiet_rules = search.active_quiet_rules;
+        let quiet_start_nodes = search.nodes;
+        search.active_quiet_rules |= quiet_rules;
 
         let mut score;
         if idx == 0 {
@@ -2347,9 +2389,26 @@ fn negamax_body(
 
         rep_stack.pop();
         board.undo_move(mv, undo);
+        search.active_quiet_rules = previous_quiet_rules;
 
         if search.stop {
             return 0;
+        }
+
+        if let Some(flags) = quiet_flags {
+            let rank = idx.min(QUIET_TRACE_RANKS - 1);
+            let stratum = ((depth as usize - 1) * 2 + usize::from(cut_node)) * QUIET_TRACE_RANKS + rank;
+            let row = &mut search.quiet_trace[stratum * 4 + usize::from(flags)];
+            let nodes = search.nodes - quiet_start_nodes;
+            row[0] += 1;
+            row[1] += u64::from(score >= beta);
+            row[2] += u64::from(score > best);
+            row[3] += nodes;
+            for (i, outer_nodes) in row[4..].iter_mut().enumerate() {
+                if outer_quiet_rules & (1 << i) != 0 {
+                    *outer_nodes += nodes;
+                }
+            }
         }
 
         if score > best {
