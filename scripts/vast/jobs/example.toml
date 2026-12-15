@@ -1,0 +1,38 @@
+# Example Vast.ai job for Rustduck.  Copy and change id/paths/args.
+# Price is a maximum bid in $/hour; an empty/removed price is on-demand.
+id = "example-h1536"
+repo = "/home/duk/dev/projects/rustduck"
+data = "/home/duk/rustfish-data/pools/g18"   # dir of .rfp or 32-byte .bin files
+val = "/home/duk/rustfish-data/val-current.bin"
+
+gpu_name = "RTX 3090"
+image = "nvidia/cuda:12.8.1-devel-ubuntu24.04"
+disk_gb = 120
+price = 0.25
+max_usd = 2.00
+max_hours = 6.0
+min_reliability = 0.95
+min_download_mbps = 500
+min_cores = 8
+min_ram_gb = 24
+cuda_arch = "compute_86"
+cargo_features = "h1-32"
+build = true
+
+# Keep epochs short: the trainer checkpoints at epoch boundaries only, so a
+# preemption costs at most one epoch.  Adjust to the GPU's pos/s.
+train_args = [
+  "--hidden", "1536",
+  "--buckets", "8",
+  "--king-buckets", "kb16m",
+  "--factorise",
+  "--mirror",
+  "--head-pairwise",
+  "--half",
+  "--epochs", "12",
+  "--epoch-size", "300000000",
+  "--batch", "16384",
+  "--threads", "2",
+  "--loader-threads", "2",
+  "--shuffle-buffer", "16777216",
+]
