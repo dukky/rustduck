@@ -355,10 +355,34 @@ thread_local! {
     pub(crate) static SOFT_NODE_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
 }
 
+// Diagnostic request scoped to one first child call in a depth-one move loop.
+#[derive(Clone, Copy)]
+struct SiblingCaptureProbe {
+    key: u64,
+    ply: usize,
+    late_quiet: bool,
+    hint: Option<Move>,
+    cutoff: Option<Move>,
+}
+
+#[derive(Default)]
+struct SiblingCaptureStats {
+    late_children: u64,
+    presented: u64,
+    capture_loops: u64,
+    accepted: u64,
+    hint_cutoffs: u64,
+    delayed_cutoffs: u64,
+    preceding_nodes: u64,
+    wrong_unsearched: u64,
+}
+
 pub(crate) struct Search {
     pub(crate) nodes: u64,
     diag_handoffs: u64,
     diag_qnodes: u64,
+    sibling_capture_probe: Option<SiblingCaptureProbe>,
+    sibling_capture_stats: SiblingCaptureStats,
     // Requested frontiers at depth 0, 1, 2, 3 and 4+.
     diag_depth: [u64; 5],
     // Outside-check quiet moves after three searched moves, by remaining depth.
@@ -416,6 +440,8 @@ impl Search {
             nodes: 0,
             diag_handoffs: 0,
             diag_qnodes: 0,
+            sibling_capture_probe: None,
+            sibling_capture_stats: SiblingCaptureStats::default(),
             diag_depth: [0; 5],
             diag_late_quiet: [[0; 5]; 5],
             diag_quiet_cost: Box::new([[0; 10]; 162]),
@@ -1242,6 +1268,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     engine.last_search_nodes = search.total_nodes();
     println!("info string gap totals {} {} {} {:?} {:?}", search.nodes,
         search.diag_handoffs, search.diag_qnodes, search.diag_depth, search.diag_late_quiet);
+    let sibling = &search.sibling_capture_stats;
+    println!(
+        "info string gap sibling {} {} {} {} {} {} {} {}",
+        sibling.late_children, sibling.presented, sibling.capture_loops, sibling.accepted,
+        sibling.hint_cutoffs, sibling.delayed_cutoffs, sibling.preceding_nodes, sibling.wrong_unsearched,
+    );
     for (id, row) in search.diag_quiet_cost.iter().enumerate() {
         if row[0] != 0 {
             println!("info string gap cost {id} {row:?}");
@@ -1981,6 +2013,8 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let trace_sibling_captures = depth == 1 && !in_check && !pv_node && excluded.is_none();
+    let mut preceding_capture = None;
 
     while let Some((mv, stage)) = picker.next() {
         if Some(mv) == excluded {
@@ -2195,6 +2229,21 @@ fn negamax_body(
         search.diag_in_late_quiet |= trace_move;
         search.diag_in_shadow |= shadow;
         let child_start = search.nodes;
+        let previous_probe = if trace_sibling_captures {
+            let late_quiet = diag_late && !gives_check;
+            let hint = if late_quiet { preceding_capture } else { None };
+            search.sibling_capture_stats.late_children += u64::from(late_quiet);
+            search.sibling_capture_stats.presented += u64::from(hint.is_some());
+            search.sibling_capture_probe.replace(SiblingCaptureProbe {
+                key: child_key,
+                ply: ply + 1,
+                late_quiet,
+                hint,
+                cutoff: None,
+            })
+        } else {
+            None
+        };
         let first_end;
 
         let mut score;
@@ -2215,6 +2264,9 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
             first_end = search.nodes;
+            if trace_sibling_captures {
+                preceding_capture = finish_sibling_capture_probe(search, previous_probe);
+            }
         } else {
             let reduction = if quiet
                 && !in_check
@@ -2299,6 +2351,9 @@ fn negamax_body(
                 reduced || !cut_node,
             );
             first_end = search.nodes;
+            if trace_sibling_captures {
+                preceding_capture = finish_sibling_capture_probe(search, previous_probe);
+            }
 
             if reduced && score > alpha {
                 if diag_late {
@@ -2487,6 +2542,14 @@ struct AfterNegamax {
     in_check: bool,
 }
 
+fn finish_sibling_capture_probe(
+    search: &mut Search,
+    previous: Option<SiblingCaptureProbe>,
+) -> Option<Move> {
+    // Discard the request even if the child exited before reaching qsearch.
+    std::mem::replace(&mut search.sibling_capture_probe, previous).and_then(|probe| probe.cutoff)
+}
+
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -2549,7 +2612,7 @@ fn quiescence(
         }
     }
 
-    let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    let in_check = handoff.as_ref().map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let raw_static_eval = if in_check {
         None
@@ -2596,6 +2659,23 @@ fn quiescence(
         return best;
     }
 
+    // Only the requested child may supply a reply. In particular, captures
+    // deeper in this qsearch must never become the next sibling's hint.
+    let sibling_probe = search.sibling_capture_probe.filter(|probe| {
+        handoff.is_some() && !in_check && probe.key == key && probe.ply == ply
+    });
+    let hint = sibling_probe.and_then(|probe| probe.hint).filter(|&mv| {
+        is_capture_move(board, mv)
+            && (picker.bufs.good_captures.iter().any(|&(capture, _)| capture == mv)
+                || (picker.tt_move == Some(mv) && see_ge(board, mv, 0)))
+    });
+    if sibling_probe.is_some_and(|probe| probe.late_quiet) {
+        search.sibling_capture_stats.capture_loops += 1;
+        search.sibling_capture_stats.accepted += u64::from(hint.is_some());
+    }
+    let mut hint_tried = false;
+    let mut preceding_nodes = 0;
+
     while let Some((mv, stage)) = picker.next() {
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
@@ -2611,6 +2691,7 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        let child_start = search.nodes;
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
         board.undo_move(mv, undo);
@@ -2619,7 +2700,20 @@ fn quiescence(
             return 0;
         }
 
+        let is_hint = hint == Some(mv);
+        hint_tried |= is_hint;
         if score >= beta {
+            if sibling_probe.is_some() && is_capture_move(board, mv) {
+                search.sibling_capture_probe.as_mut().unwrap().cutoff = Some(mv);
+            }
+            if is_hint {
+                let stats = &mut search.sibling_capture_stats;
+                stats.hint_cutoffs += 1;
+                stats.delayed_cutoffs += u64::from(preceding_nodes != 0);
+                stats.preceding_nodes += preceding_nodes;
+            } else if stage != Stage::Tt && hint.is_some() && !hint_tried {
+                search.sibling_capture_stats.wrong_unsearched += 1;
+            }
             engine
                 .tt
                 .store(
@@ -2631,6 +2725,10 @@ fn quiescence(
                     Some(mv),
                 );
             return score;
+        }
+        // The counterfactual preserves TT-first ordering.
+        if hint.is_some() && stage != Stage::Tt {
+            preceding_nodes += search.nodes - child_start;
         }
         best = best.max(score);
         if score > alpha {
