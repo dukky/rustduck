@@ -366,6 +366,8 @@ thread_local! {
 
 pub(crate) struct Search {
     pub(crate) nodes: u64,
+    root_iteration: i32,
+    singular_trace: SingularTrace,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
     deadline: Option<Instant>,
@@ -392,6 +394,45 @@ pub(crate) struct Search {
     flushed_nodes: u64,
 }
 
+#[derive(Clone, Copy)]
+struct Verification {
+    iteration: i32,
+    depth: i32,
+    beta: i32,
+    fail_low: bool,
+}
+
+#[derive(Default)]
+struct SingularTrace {
+    // Most recent result and most recent result from an earlier iteration.
+    history: std::collections::HashMap<(u64, u16, u32), [Option<Verification>; 2]>,
+    active: u8,
+    // All verifications, compatible prior bounds, and compatible bounds at
+    // the same verification depth. Counts, disagreements, outermost nodes.
+    totals: [[u64; 3]; 3],
+}
+
+impl SingularTrace {
+    fn prior_bound(
+        &self,
+        key: (u64, u16, u32),
+        iteration: i32,
+        beta: i32,
+    ) -> Option<Verification> {
+        self.history.get(&key)?.iter().flatten().copied().find(|v| {
+            v.iteration < iteration && if v.fail_low { v.beta <= beta } else { v.beta >= beta }
+        })
+    }
+
+    fn record(&mut self, key: (u64, u16, u32), result: Verification) {
+        let entries = self.history.entry(key).or_default();
+        if entries[0].is_some_and(|v| v.iteration != result.iteration) {
+            entries[1] = entries[0];
+        }
+        entries[0] = Some(result);
+    }
+}
+
 /// What the threads of one multi-threaded `go` share besides the TT.
 pub(crate) struct SmpShared {
     /// Set by the main thread when its search ends; helpers then unwind.
@@ -415,6 +456,8 @@ impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
+            root_iteration: 0,
+            singular_trace: SingularTrace::default(),
             node_limit: u64::MAX,
             deadline,
             stop: false,
@@ -1171,6 +1214,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 break;
             }
 
+            search.root_iteration = d;
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
@@ -1265,6 +1309,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     // depth-limited infinite search idle before sending stop.
     if infinite {
         wait_for_infinite_stop();
+    }
+    if ACTIVE_GO.load(Ordering::Relaxed) != 0 && !QUIET_SEARCH.with(|q| q.get()) {
+        print!("info string gap singular-reuse {}", search.nodes);
+        for [calls, disagreements, nodes] in search.singular_trace.totals {
+            print!(" {calls} {disagreements} {nodes}");
+        }
+        println!();
     }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
@@ -2025,13 +2076,26 @@ fn negamax_body(
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    let verify_depth = (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32;
+                    // Shadow comparison only. Clock, window and depth can
+                    // agree even when repetition context or earlier pruning
+                    // differs, so neither case can skip verification here.
+                    let verification_key = (key, mv.0.get(), board.halfmove_clock);
+                    let prior = search.singular_trace.prior_bound(
+                        verification_key, search.root_iteration, singular_beta,
+                    );
+                    let same_depth = prior.is_some_and(|v| v.depth == verify_depth);
+                    let rules = 1 | (u8::from(prior.is_some()) << 1) | (u8::from(same_depth) << 2);
+                    let previous_rules = search.singular_trace.active;
+                    let first_node = search.nodes;
+                    search.singular_trace.active |= rules;
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
                     let s = negamax(
                         board,
-                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
+                        verify_depth,
                         singular_beta - 1,
                         singular_beta,
                         ply,
@@ -2045,9 +2109,28 @@ fn negamax_body(
                         cut_node,
                     );
                     search.excluded[ply] = None;
+                    search.singular_trace.active = previous_rules;
                     if search.stop {
                         return 0;
                     }
+                    let fail_low = s < singular_beta;
+                    let disagreement = prior.is_some_and(|v| v.fail_low != fail_low);
+                    for (i, row) in search.singular_trace.totals.iter_mut().enumerate() {
+                        let bit = 1 << i;
+                        if rules & bit != 0 {
+                            row[0] += 1;
+                            row[1] += u64::from(i != 0 && disagreement);
+                            if previous_rules & bit == 0 {
+                                row[2] += search.nodes - first_node;
+                            }
+                        }
+                    }
+                    search.singular_trace.record(verification_key, Verification {
+                        iteration: search.root_iteration,
+                        depth: verify_depth,
+                        beta: singular_beta,
+                        fail_low,
+                    });
                     if s < singular_beta {
                         extension = 1;
                     } else if singular_beta >= beta && beta - alpha <= 1 {
