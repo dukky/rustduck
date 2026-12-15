@@ -930,3 +930,4 @@
 {"branch": "speed-head-broadcast", "logged_at": "2026-12-15T11:15:18Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "738bc4c7d47d2a1ea9755f1b034166cee53468c2"}
 {"branch": "nmp-allnode", "elo": 0.41, "elo_ci95": [-3.26, 4.08], "games": 8424, "llr": -2.975, "logged_at": "2026-12-15T16:16:54Z", "mode": "ltc", "outcome": "rejected", "sha": "c14c40df68b277594a6f0542562542a51976dbc1", "test_id": "q-nmp-allnode-1215-0139", "verdict": "H0"}
 {"branch": "fix-preroot-repetition", "logged_at": "2026-12-15T16:16:57Z", "mode": "ltc", "outcome": "needs-human", "reason": "rebase conflict"}
+{"branch": "main", "logged_at": "2026-12-15T16:17:00Z", "mode": "ladder", "outcome": "dispatched", "priority": {"rule": "scheduled"}, "sha": "738bc4c7d47d2a1ea9755f1b034166cee53468c2", "test_id": "q-ladder-1215-1616"}
