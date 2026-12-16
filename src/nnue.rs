@@ -64,6 +64,9 @@ pub(crate) struct KingLayout {
     /// Bucket of each king square (a1 = 0, h8 = 63, perspective-relative).
     pub(crate) buckets: [u8; 64],
     pub(crate) mirror: bool,
+    /// Material experts: the king-bucket blocks repeated per piece-count
+    /// band (`(pieces - 2) * experts / 32`), one band active. 1 = off.
+    pub(crate) experts: u8,
 }
 
 /// Rank-major half-board (files a-d, rank 1 first) -> left-right symmetric table.
@@ -81,10 +84,10 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// One bucket, no mirroring: the original 768-input net.
 #[allow(dead_code)]
-pub(crate) const LAYOUT_NONE: KingLayout = KingLayout { buckets: [0; 64], mirror: false };
+pub(crate) const LAYOUT_NONE: KingLayout = KingLayout { buckets: [0; 64], mirror: false, experts: 1 };
 /// One bucket with horizontal mirroring (`m1`).
 #[allow(dead_code)]
-pub(crate) const LAYOUT_M1: KingLayout = KingLayout { buckets: [0; 64], mirror: true };
+pub(crate) const LAYOUT_M1: KingLayout = KingLayout { buckets: [0; 64], mirror: true, experts: 1 };
 /// Four buckets, no mirroring (`kb4`): back rank queenside / kingside,
 /// second rank, everything further up.
 #[allow(dead_code)]
@@ -101,6 +104,7 @@ pub(crate) const LAYOUT_KB4: KingLayout = KingLayout {
         3, 3, 3, 3, 3, 3, 3, 3,
     ],
     mirror: false,
+    experts: 1,
 };
 /// Four buckets with mirroring (`kb4m`): back rank a-b / c-d, second rank, rest.
 #[allow(dead_code)]
@@ -117,6 +121,7 @@ pub(crate) const LAYOUT_KB4M: KingLayout = KingLayout {
         3, 3, 3, 3,
     ]),
     mirror: true,
+    experts: 1,
 };
 /// Eight buckets with mirroring (`kb8m`), the common half-board layout:
 /// every back-rank file on its own, second rank in pairs, ranks 3-4, 5-8.
@@ -134,6 +139,7 @@ pub(crate) const LAYOUT_KB8M: KingLayout = KingLayout {
         7, 7, 7, 7,
     ]),
     mirror: true,
+    experts: 1,
 };
 
 /// Sixteen buckets with mirroring (`kb16m`): kb8m refined where kings
@@ -153,13 +159,26 @@ pub(crate) const LAYOUT_KB16M: KingLayout = KingLayout {
         15, 15, 15, 15,
     ]),
     mirror: true,
+    experts: 1,
 };
+
+/// `kb16m` repeated for four material bands by total piece count (2-9,
+/// 10-17, 18-25, 26-32): 64 feature blocks, one band active per position.
+/// Matches `tools/nnue-trainer --king-buckets kb16m-e4`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB16M_E4: KingLayout = KingLayout { experts: 4, ..LAYOUT_KB16M };
 
 /// The layout the engine runs. Switching it changes the net format (KB
 /// blocks of 768 feature rows): embed a net trained with the same layout.
 pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M;
 
+/// Feature blocks of 768 rows: king buckets x material bands.
 pub(crate) const fn layout_buckets(l: &KingLayout) -> usize {
+    layout_king_buckets(l) * l.experts as usize
+}
+
+/// King buckets alone (one material band's blocks).
+pub(crate) const fn layout_king_buckets(l: &KingLayout) -> usize {
     let mut m = 0;
     let mut i = 0;
     while i < 64 {
@@ -179,6 +198,19 @@ pub(crate) trait Layout: Clone {
     const KB: usize = layout_buckets(&Self::L);
     /// Whether a king move can change its perspective's feature block.
     const REFRESH: bool = Self::KB > 1 || Self::L.mirror;
+    /// Material bands (1 = no experts).
+    const EXPERTS: usize = Self::L.experts as usize;
+    /// Feature offset of one material band.
+    const BAND_SPAN: usize = layout_king_buckets(&Self::L) * INPUTS;
+}
+
+/// Feature offset of the material band of a position with `pieces` pieces.
+#[inline(always)]
+pub(crate) fn band_base<L: Layout>(pieces: u32) -> usize {
+    if L::EXPERTS <= 1 {
+        return 0;
+    }
+    (pieces.saturating_sub(2) as usize * L::EXPERTS / 32).min(L::EXPERTS - 1) * L::BAND_SPAN
 }
 
 #[derive(Clone, Copy)]
@@ -237,7 +269,8 @@ fn board_ctx<L: Layout>(board: &Board, persp: Color) -> KingCtx {
     if !L::REFRESH {
         return KingCtx::ZERO;
     }
-    king_ctx::<L>(persp, board.king_square(persp).unwrap_or(0))
+    let k = king_ctx::<L>(persp, board.king_square(persp).unwrap_or(0));
+    KingCtx { base: k.base + band_base::<L>(board.bb.occ_all().count_ones()), ..k }
 }
 
 /// NNUE scores are clamped well inside the mate range.
@@ -1018,10 +1051,27 @@ impl<L: Layout> NnueState<L> {
             slot.ctx = prev;
             slot.refresh = [false; 2];
             let moving = delta.sub[0].1.unwrap();
+            // Material experts: a capture can move the position into another
+            // band, which changes both perspectives' feature blocks.
+            let band = if L::EXPERTS > 1 {
+                let after = board.bb.occ_all().count_ones() + delta.n_add as u32 - delta.n_sub as u32;
+                let band = band_base::<L>(after);
+                if band != prev[0].base / L::BAND_SPAN * L::BAND_SPAN {
+                    for (pi, k) in prev.iter().enumerate() {
+                        slot.ctx[pi] = KingCtx { base: band + k.base % L::BAND_SPAN, ..*k };
+                        slot.refresh[pi] = true;
+                    }
+                    slot.bb = bb_after(board, &delta);
+                }
+                band
+            } else {
+                0
+            };
             if moving.kind == PieceType::King {
                 let pi = moving.color as usize;
                 let k = king_ctx::<L>(moving.color, mv.to());
-                if k != prev[pi] {
+                let k = KingCtx { base: k.base + band, ..k };
+                if k != slot.ctx[pi] {
                     slot.ctx[pi] = k;
                     slot.refresh[pi] = true;
                     slot.bb = bb_after(board, &delta);
@@ -2587,6 +2637,18 @@ mod tests {
     layout!(Kb4m, LAYOUT_KB4M);
     layout!(Kb8m, LAYOUT_KB8M);
     layout!(Kb16m, LAYOUT_KB16M);
+    layout!(Kb16mE4, LAYOUT_KB16M_E4);
+
+    #[test]
+    fn material_bands() {
+        assert_eq!((Kb16mE4::KB, Kb16mE4::EXPERTS, Kb16mE4::BAND_SPAN), (64, 4, 16 * 768));
+        let span = 16 * 768;
+        assert_eq!([2, 9, 10, 17, 18, 25, 26, 32].map(band_base::<Kb16mE4>), [0, 0, span, span, 2 * span, 2 * span, 3 * span, 3 * span]);
+        assert_eq!(band_base::<Kb16m>(32), 0);
+        // Start position: band 3 on top of the king bucket.
+        let board = Board::new();
+        assert_eq!(board_ctx::<Kb16mE4>(&board, Color::White).base, 3 * span + king_ctx::<Kb16m>(Color::White, 4).base);
+    }
 
     #[test]
     fn layouts_are_well_formed() {
@@ -2764,6 +2826,8 @@ mod tests {
         incremental_matches_refresh_for::<Kb4m>(7);
         incremental_matches_refresh_for::<Kb8m>(8);
         incremental_matches_refresh_for::<Kb16m>(9);
+        incremental_matches_refresh_for::<Kb16mE4>(10);
+        incremental_matches_refresh_for::<Kb16mE4>(11);
     }
 
     /// `FtStore`: i8 rows decode to the exact weights, incremental updates
