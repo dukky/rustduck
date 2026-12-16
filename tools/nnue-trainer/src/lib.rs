@@ -123,7 +123,7 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 7] = [
+const LAYOUTS: [KingLayout; 9] = [
     KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1 },
     KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1 },
     KingLayout {
@@ -209,6 +209,40 @@ const LAYOUTS: [KingLayout; 7] = [
         ]),
         mirror: true,
         experts: 4,
+    },
+    // kb16m with two material bands (2-17, 18-32 pieces): 32 blocks, the
+    // same row count as kb32m, to separate material from king routing.
+    KingLayout {
+        name: "kb16m-e2",
+        buckets: mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirror: true,
+        experts: 2,
+    },
+    // Thirty-two buckets with mirroring (`kb32m`): one per square of the
+    // a-d half-board.
+    KingLayout {
+        name: "kb32m",
+        buckets: mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  9, 10, 11,
+            12, 13, 14, 15,
+            16, 17, 18, 19,
+            20, 21, 22, 23,
+            24, 25, 26, 27,
+            28, 29, 30, 31,
+        ]),
+        mirror: true,
+        experts: 1,
     },
 ];
 
@@ -3134,6 +3168,10 @@ mod tests {
         let block = (16 * INPUTS) as u16;
         assert_eq!([2, 9, 10, 17, 18, 25, 26, 32].map(|n| e4.band_base(n)), [0, 0, block, block, 2 * block, 2 * block, 3 * block, 3 * block]);
         assert_eq!(kb16m.band_base(32), 0);
+        let e2 = KingLayout::by_name("kb16m-e2");
+        assert_eq!((e2.kb(), e2.band_base(17), e2.band_base(18)), (32, 0, block));
+        let kb32m = KingLayout::by_name("kb32m");
+        assert_eq!((kb32m.kb(), kb32m.buckets[7], kb32m.buckets[63]), (32, 0, 28));
         assert_eq!(&kb16m.buckets[..24], &[0, 1, 2, 3, 3, 2, 1, 0, 4, 5, 6, 7, 7, 6, 5, 4, 8, 8, 9, 9, 9, 9, 8, 8]);
         assert!((0..16).all(|b| kb16m.buckets.contains(&b)));
         // Checkpoint ids of the older layouts are unchanged.
