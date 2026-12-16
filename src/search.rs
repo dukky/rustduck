@@ -1894,7 +1894,7 @@ fn negamax_body(
     // ProbCut; extra trials are enabled only when their margin is non-zero.
     // Not in a singular verification search: it would search the excluded move
     // (its picker does not skip it) and store a bound for the full node.
-    let probcut_trials = [
+    let mut probcut_trials = [
         (
             crate::tunables::probcut_reduction(),
             crate::tunables::probcut_margin(),
@@ -1916,6 +1916,10 @@ fn negamax_body(
         && beta - alpha <= 1
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
+        // Cheapest trial first (largest reduction), as in Multi-ProbCut: a
+        // shallow check with a wide margin, then the more accurate ones.
+        // Stable, so equal reductions keep their listed order.
+        probcut_trials.sort_by_key(|t| -t.0);
         for (reduction, margin, min_depth) in probcut_trials {
             if margin <= 0 || depth < min_depth || depth <= reduction {
                 continue;

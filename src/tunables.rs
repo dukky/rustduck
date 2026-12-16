@@ -77,7 +77,8 @@ tunables! {
     // ProbCut margin over beta and the first trial's depth reduction.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     probcut_reduction, "ProbcutReduction", 3, 1, 7;
-    // Multi-ProbCut additional trials. A zero margin disables a trial, so the
+    // Multi-ProbCut additional trials, tried cheapest (largest reduction) first.
+    // A zero margin disables a trial, so the
     // default search is identical to the single-trial code; tune builds can
     // turn the extra attempts on with setoption or SPSA.
     probcut2_margin, "Probcut2Margin", 0, 0, 500;
