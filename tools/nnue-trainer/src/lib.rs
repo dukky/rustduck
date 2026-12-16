@@ -2575,6 +2575,12 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let mut epoch_n = 0u64;
     let mut ep = seen / epoch_size;
     let mut batches = 0u64;
+    // Progress: one line (and `<out>.progress`, overwritten) every
+    // NNUE_PROGRESS_SECS seconds (default 60, 0 = off), so long epochs are
+    // not silent. Output only; training is unchanged.
+    let progress_secs: u64 = std::env::var("NNUE_PROGRESS_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let progress_path = out.with_extension("progress");
+    let (mut last_t, mut last_seen) = (Instant::now(), seen);
     batch::Pool::with(threads, |pool| {
         while seen < total && batches < max_batches {
             let t = seen as f64 / total as f64;
@@ -2586,6 +2592,29 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             batches += 1;
             epoch_loss += loss;
             epoch_n += recs.len() as u64;
+            if progress_secs > 0 && last_t.elapsed().as_secs() >= progress_secs {
+                let now = last_t.elapsed().as_secs_f64();
+                let rate = (seen - last_seen) as f64 / now;
+                let overall = (seen - start_seen) as f64 / started.elapsed().as_secs_f64();
+                let left = (total - seen) as f64 / overall.max(1.0);
+                let eta = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) + left as u64;
+                let line = format!(
+                    "progress {:.1}% {}M/{}M pos, {:.2}M pos/s (last {:.0} s), {:.2}M pos/s overall, ETA {:02}:{:02} UTC ({:.0} min), train {:.6}",
+                    100.0 * seen as f64 / total as f64,
+                    seen / 1_000_000,
+                    total / 1_000_000,
+                    rate / 1e6,
+                    now,
+                    overall / 1e6,
+                    eta % 86400 / 3600,
+                    eta % 3600 / 60,
+                    left / 60.0,
+                    epoch_loss / epoch_n.max(1) as f64
+                );
+                println!("{line}");
+                let _ = std::fs::write(&progress_path, line + "\n");
+                (last_t, last_seen) = (Instant::now(), seen);
+            }
 
             if seen / epoch_size != (seen - recs.len() as u64) / epoch_size || seen >= total || batches == max_batches {
                 ep += 1;
