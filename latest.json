@@ -1,0 +1,34 @@
+{
+  "status": "continue",
+  "llr": -0.14,
+  "llr_bounds": [
+    -2.944,
+    2.944
+  ],
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "ptnml": [
+    7,
+    814,
+    1945,
+    862,
+    8
+  ],
+  "pairs": 3636,
+  "games": 7272,
+  "elo": 2.39,
+  "elo_ci95": [
+    -1.51,
+    6.29
+  ],
+  "test_id": "q-fix-preroot-repetition-v2-1215-1856",
+  "candidate": "fix-preroot-repetition-v2",
+  "base": "87ed2e4",
+  "candidate_sha": "999399b9c82ce4cad4f8926fa2b4c389a7f40eba",
+  "base_sha": "87ed2e42445928c204969df1b9b17e64cb4dff53",
+  "tc": "60+0.6",
+  "wave": 8,
+  "final": false,
+  "shard_logs": 18,
+  "updated_at": "2026-12-16T08:55:56+00:00"
+}
