@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -0.362,
+  "llr": 0.168,
   "llr_bounds": [
     -2.944,
     2.944
@@ -9,17 +9,17 @@
   "elo1": 5.0,
   "ptnml": [
     0,
-    60,
-    204,
-    60,
+    131,
+    481,
+    144,
     0
   ],
-  "pairs": 324,
-  "games": 648,
-  "elo": -0.0,
+  "pairs": 756,
+  "games": 1512,
+  "elo": 2.99,
   "elo_ci95": [
-    -11.52,
-    11.52
+    -4.48,
+    10.46
   ],
   "test_id": "q-fix-endgame-correctness-1216-1123",
   "candidate": "fix-endgame-correctness",
@@ -27,10 +27,10 @@
   "candidate_sha": "c07431b5d07defdb1a7ed3ad3ebeb769c2bf0abe",
   "base_sha": "eddb934894c48d970cd78eb82c20269dc94cb64f",
   "tc": "60+0.6",
-  "wave": 2,
+  "wave": 3,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-16T12:51:56+00:00",
+  "updated_at": "2026-12-16T13:35:43+00:00",
   "history": [
     {
       "test_id": "q-fix-endgame-correctness-1216-1123",
@@ -87,6 +87,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-16T12:51:56+00:00"
+    },
+    {
+      "test_id": "q-fix-endgame-correctness-1216-1123",
+      "wave": 3,
+      "games": 1512,
+      "llr": 0.168,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": 2.99,
+      "elo_ci95": [
+        -4.48,
+        10.46
+      ],
+      "ptnml": [
+        0,
+        131,
+        481,
+        144,
+        0
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-16T13:35:43+00:00"
     }
   ]
 }
