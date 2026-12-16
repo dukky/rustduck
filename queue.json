@@ -1,15 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "fix-qs-stalemate-fast-r2",
-    "mode": "ltc",
-    "test_id": "q-fix-qs-stalemate-fast-r2-1216-1723",
-    "sha": "412fab3351901198ba4a3f7323be6559ea9af450",
-    "base_sha": "d8088e6396e164ca3f80a5d046bdfc6bfe445258",
-    "started": "2026-12-16T17:23:52Z",
-    "bench": 186266,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
