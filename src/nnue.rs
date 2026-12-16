@@ -167,6 +167,27 @@ pub(crate) const LAYOUT_KB16M: KingLayout = KingLayout {
 /// Matches `tools/nnue-trainer --king-buckets kb16m-e4`.
 #[allow(dead_code)]
 pub(crate) const LAYOUT_KB16M_E4: KingLayout = KingLayout { experts: 4, ..LAYOUT_KB16M };
+/// `kb16m` with two material bands (2-17, 18-32 pieces); `tools/nnue-trainer
+/// --king-buckets kb16m-e2`. Same row count as `kb32m`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB16M_E2: KingLayout = KingLayout { experts: 2, ..LAYOUT_KB16M };
+/// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
+#[allow(dead_code)]
+#[rustfmt::skip]
+pub(crate) const LAYOUT_KB32M: KingLayout = KingLayout {
+    buckets: mirrored([
+         0,  1,  2,  3,
+         4,  5,  6,  7,
+         8,  9, 10, 11,
+        12, 13, 14, 15,
+        16, 17, 18, 19,
+        20, 21, 22, 23,
+        24, 25, 26, 27,
+        28, 29, 30, 31,
+    ]),
+    mirror: true,
+    experts: 1,
+};
 
 /// The layout the engine runs. Switching it changes the net format (KB
 /// blocks of 768 feature rows): embed a net trained with the same layout.
@@ -2638,6 +2659,8 @@ mod tests {
     layout!(Kb8m, LAYOUT_KB8M);
     layout!(Kb16m, LAYOUT_KB16M);
     layout!(Kb16mE4, LAYOUT_KB16M_E4);
+    layout!(Kb16mE2, LAYOUT_KB16M_E2);
+    layout!(Kb32m, LAYOUT_KB32M);
 
     #[test]
     fn material_bands() {
@@ -2828,6 +2851,8 @@ mod tests {
         incremental_matches_refresh_for::<Kb16m>(9);
         incremental_matches_refresh_for::<Kb16mE4>(10);
         incremental_matches_refresh_for::<Kb16mE4>(11);
+        incremental_matches_refresh_for::<Kb16mE2>(12);
+        incremental_matches_refresh_for::<Kb32m>(13);
     }
 
     /// `FtStore`: i8 rows decode to the exact weights, incremental updates
