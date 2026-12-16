@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "correctness-stack",
+    "mode": "ltc",
+    "test_id": "q-correctness-stack-1216-2015",
+    "sha": "90668b26c19347d90bad62d4d1233c75eac9c0cb",
+    "base_sha": "9e42e85e3b63fed30a900581b4f2431de4d0e1f4",
+    "started": "2026-12-16T20:15:09Z",
+    "bench": 186272,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
