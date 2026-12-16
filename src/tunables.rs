@@ -81,9 +81,9 @@ tunables! {
     // A zero margin disables a trial, so the
     // default search is identical to the single-trial code; tune builds can
     // turn the extra attempts on with setoption or SPSA.
-    probcut2_margin, "Probcut2Margin", 0, 0, 500;
-    probcut2_reduction, "Probcut2Reduction", 5, 1, 8;
-    probcut2_min_depth, "Probcut2MinDepth", 8, 4, 12;
+    probcut2_margin, "Probcut2Margin", 170, 0, 500;
+    probcut2_reduction, "Probcut2Reduction", 2, 1, 8;
+    probcut2_min_depth, "Probcut2MinDepth", 10, 4, 12;
     probcut3_margin, "Probcut3Margin", 0, 0, 500;
     probcut3_reduction, "Probcut3Reduction", 2, 1, 8;
     probcut3_min_depth, "Probcut3MinDepth", 8, 4, 12;
