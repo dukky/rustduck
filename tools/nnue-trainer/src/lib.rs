@@ -82,6 +82,9 @@ pub struct KingLayout {
     pub name: &'static str,
     pub buckets: [u8; 64],
     pub mirror: bool,
+    /// Material experts: the king-bucket blocks repeated per piece-count band
+    /// (`(pieces - 2) * experts / 32`), one band active per position. 1 = off.
+    pub experts: u8,
 }
 
 /// Rank-major half-board (files a-d, rank 1 first) -> left-right symmetric table.
@@ -99,9 +102,9 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 6] = [
-    KingLayout { name: "none", buckets: [0; 64], mirror: false },
-    KingLayout { name: "m1", buckets: [0; 64], mirror: true },
+const LAYOUTS: [KingLayout; 7] = [
+    KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1 },
+    KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1 },
     KingLayout {
         name: "kb4",
         buckets: [
@@ -115,6 +118,7 @@ const LAYOUTS: [KingLayout; 6] = [
             3, 3, 3, 3, 3, 3, 3, 3,
         ],
         mirror: false,
+        experts: 1,
     },
     KingLayout {
         name: "kb4m",
@@ -129,6 +133,7 @@ const LAYOUTS: [KingLayout; 6] = [
             3, 3, 3, 3,
         ]),
         mirror: true,
+        experts: 1,
     },
     KingLayout {
         name: "kb8m",
@@ -143,6 +148,7 @@ const LAYOUTS: [KingLayout; 6] = [
             7, 7, 7, 7,
         ]),
         mirror: true,
+        experts: 1,
     },
     // Sixteen buckets with mirroring (`kb16m`): kb8m refined where kings
     // spend their time. Back rank and second rank one bucket per file
@@ -164,6 +170,24 @@ const LAYOUTS: [KingLayout; 6] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
+        experts: 1,
+    },
+    // kb16m repeated for four material bands by total piece count (2-9,
+    // 10-17, 18-25, 26-32 pieces): 64 feature blocks, one band active.
+    KingLayout {
+        name: "kb16m-e4",
+        buckets: mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirror: true,
+        experts: 4,
     },
 ];
 
@@ -177,8 +201,22 @@ impl KingLayout {
     fn id(&self) -> usize {
         LAYOUTS.iter().position(|l| l == self).unwrap()
     }
+    /// Feature blocks of 768 rows: king buckets x material bands.
     pub fn kb(&self) -> usize {
+        self.king_kb() * self.experts as usize
+    }
+    /// King buckets alone (one band's blocks).
+    pub fn king_kb(&self) -> usize {
         *self.buckets.iter().max().unwrap() as usize + 1
+    }
+    /// Feature offset of the material band of a position with `pieces` pieces.
+    #[inline]
+    pub fn band_base(&self, pieces: usize) -> u16 {
+        if self.experts <= 1 {
+            return 0;
+        }
+        let band = (pieces.saturating_sub(2) * self.experts as usize / 32).min(self.experts as usize - 1);
+        (band * self.king_kb() * INPUTS) as u16
     }
     /// Feature offset and square xor for a perspective whose own king is on
     /// `ksq_rel` (already in the perspective's orientation).
@@ -343,9 +381,11 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             }
             n += 1;
         }
+        let band = kl.band_base(n);
         for (i, persp_black) in [stm_black, !stm_black].into_iter().enumerate() {
             let k = ksq[persp_black as usize];
-            ctx[i] = kl.ctx(if persp_black { k ^ 56 } else { k });
+            let (base, flip) = kl.ctx(if persp_black { k ^ 56 } else { k });
+            ctx[i] = (band + base, flip);
         }
     }
     let mut occ = occ0;
@@ -2716,6 +2756,12 @@ mod tests {
         let src = include_str!("../../../src/nnue.rs");
         let kb16m = KingLayout::by_name("kb16m");
         assert_eq!(kb16m.kb(), 16);
+        // Experts: kb16m blocks per material band, bands by (pieces - 2) * 4 / 32.
+        let e4 = KingLayout::by_name("kb16m-e4");
+        assert_eq!((e4.kb(), e4.king_kb(), e4.buckets, e4.mirror), (64, 16, kb16m.buckets, true));
+        let block = (16 * INPUTS) as u16;
+        assert_eq!([2, 9, 10, 17, 18, 25, 26, 32].map(|n| e4.band_base(n)), [0, 0, block, block, 2 * block, 2 * block, 3 * block, 3 * block]);
+        assert_eq!(kb16m.band_base(32), 0);
         assert_eq!(&kb16m.buckets[..24], &[0, 1, 2, 3, 3, 2, 1, 0, 4, 5, 6, 7, 7, 6, 5, 4, 8, 8, 9, 9, 9, 9, 8, 8]);
         assert!((0..16).all(|b| kb16m.buckets.contains(&b)));
         // Checkpoint ids of the older layouts are unchanged.
