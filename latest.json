@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -0.384,
+  "llr": -0.395,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    0,
-    19,
-    74,
-    14,
+    1,
+    51,
+    220,
+    51,
     1
   ],
-  "pairs": 108,
-  "games": 216,
-  "elo": -4.83,
+  "pairs": 324,
+  "games": 648,
+  "elo": -0.0,
   "elo_ci95": [
-    -24.02,
-    14.34
+    -11.03,
+    11.03
   ],
   "test_id": "q-fix-qs-stalemate-fast-r2-1216-1723",
   "candidate": "fix-qs-stalemate-fast-r2",
@@ -27,10 +27,10 @@
   "candidate_sha": "412fab3351901198ba4a3f7323be6559ea9af450",
   "base_sha": "d8088e6396e164ca3f80a5d046bdfc6bfe445258",
   "tc": "60+0.6",
-  "wave": 1,
+  "wave": 2,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-16T17:38:48+00:00",
+  "updated_at": "2026-12-16T18:03:34+00:00",
   "history": [
     {
       "test_id": "q-fix-qs-stalemate-fast-r2-1216-1723",
@@ -59,6 +59,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-16T17:38:48+00:00"
+    },
+    {
+      "test_id": "q-fix-qs-stalemate-fast-r2-1216-1723",
+      "wave": 2,
+      "games": 648,
+      "llr": -0.395,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -0.0,
+      "elo_ci95": [
+        -11.03,
+        11.03
+      ],
+      "ptnml": [
+        1,
+        51,
+        220,
+        51,
+        1
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-16T18:03:34+00:00"
     }
   ]
 }
