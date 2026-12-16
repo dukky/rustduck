@@ -5,16 +5,7 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "fix-endgame-correctness",
-    "mode": "ltc",
-    "test_id": "q-fix-endgame-correctness-1216-1123",
-    "sha": "c07431b5d07defdb1a7ed3ad3ebeb769c2bf0abe",
-    "base_sha": "eddb934894c48d970cd78eb82c20269dc94cb64f",
-    "started": "2026-12-16T11:23:33Z",
-    "bench": 186266,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
