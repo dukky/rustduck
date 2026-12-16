@@ -286,9 +286,10 @@ fn wait_for_infinite_stop() {
 // the counter-move in a non-PV node is skipped when SEE < -SeeQuietMargin * depth^2.
 // Non-PV nodes up to SeeCaptureMaxDepth skip losing captures with SEE below
 // -SeeCaptureMargin * depth (shifted by capture history). All in src/tunables.rs.
-// ProbCut: minimum depth (ProbcutMinDepth), margin over beta (ProbcutMargin), and depth
-// reduction for the verification search (child searched at depth - 1 - PROBCUT_REDUCTION).
-const PROBCUT_REDUCTION: i32 = 3;
+// ProbCut: minimum depth (ProbcutMinDepth), margin over beta (ProbcutMargin), and
+// depth reduction for the verification search (child searched at depth - 1 -
+// ProbcutReduction). Additional Multi-ProbCut trials use their own tunables and
+// are disabled by default with a zero margin.
 const LMR_MAX_DEPTH: usize = 64;
 const LMR_MAX_MOVES: usize = 64;
 // Root LMR: after the early root moves, search late moves one ply shallower
@@ -1887,89 +1888,112 @@ fn negamax_body(
         }
     }
 
-    // ProbCut: if a good capture beats beta by a wide margin in qsearch and
-    // then in a shallow (depth - PROBCUT_REDUCTION) null-window search, the
-    // full-depth search would almost surely fail high too. Not in a singular
-    // verification search: it would search the excluded move (its picker
-    // does not skip it) and store a bound for the full node.
+    // Multi-ProbCut: if a good capture beats beta by a wide margin in qsearch and
+    // then in a shallow (depth - reduction) null-window search, the full-depth
+    // search would almost surely fail high too. The first trial is the original
+    // ProbCut; extra trials are enabled only when their margin is non-zero.
+    // Not in a singular verification search: it would search the excluded move
+    // (its picker does not skip it) and store a bound for the full node.
+    let probcut_trials = [
+        (
+            crate::tunables::probcut_reduction(),
+            crate::tunables::probcut_margin(),
+            crate::tunables::probcut_min_depth(),
+        ),
+        (
+            crate::tunables::probcut2_reduction(),
+            crate::tunables::probcut2_margin(),
+            crate::tunables::probcut2_min_depth(),
+        ),
+        (
+            crate::tunables::probcut3_reduction(),
+            crate::tunables::probcut3_margin(),
+            crate::tunables::probcut3_min_depth(),
+        ),
+    ];
     if !in_check
         && excluded.is_none()
         && beta - alpha <= 1
-        && depth >= crate::tunables::probcut_min_depth()
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
-        let probcut_beta = beta + crate::tunables::probcut_margin();
-        let tt_says_no = tt_entry
-            .map(|e| {
-                e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
-            })
-            .unwrap_or(false);
-        if let (false, Some(se)) = (tt_says_no, static_eval) {
-            let see_threshold = probcut_beta - se;
-            let mut picker = MovePicker::new(
-                board,
-                engine,
-                tt_move,
-                None,
-                None,
-                &[None, None],
-                &engine.history,
-                true,
-                &mut search.move_buf,
-            );
-            while let Some((mv, _)) = picker.next() {
-                if !see_ge(board, mv, see_threshold) {
-                    continue;
-                }
-                let undo = board.make_move(mv);
-                let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
-                engine.tt.prefetch(child_key);
-                engine.eval_cache.prefetch(child_key);
-                rep_stack.push(child_key);
-                let mut score = -quiescence(
+        for (reduction, margin, min_depth) in probcut_trials {
+            if margin <= 0 || depth < min_depth || depth <= reduction {
+                continue;
+            }
+            let probcut_beta = beta + margin;
+            let tt_says_no = tt_entry
+                .map(|e| {
+                    e.depth as i32 >= depth - reduction
+                        && score_from_tt(e.score, ply) < probcut_beta
+                })
+                .unwrap_or(false);
+            if let (false, Some(se)) = (tt_says_no, static_eval) {
+                let see_threshold = probcut_beta - se;
+                let mut picker = MovePicker::new(
                     board,
-                    -probcut_beta,
-                    -probcut_beta + 1,
-                    search,
                     engine,
-                    rep_stack,
-                    child_key,
-                    ply + 1,
+                    tt_move,
                     None,
-                    Some(mv),
+                    None,
+                    &[None, None],
+                    &engine.history,
+                    true,
+                    &mut search.move_buf,
                 );
-                if score >= probcut_beta && !search.stop {
-                    score = -negamax(
+                while let Some((mv, _)) = picker.next() {
+                    if !see_ge(board, mv, see_threshold) {
+                        continue;
+                    }
+                    let undo = board.make_move(mv);
+                    let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
+                    engine.tt.prefetch(child_key);
+                    engine.eval_cache.prefetch(child_key);
+                    rep_stack.push(child_key);
+                    let mut score = -quiescence(
                         board,
-                        depth - 1 - PROBCUT_REDUCTION,
                         -probcut_beta,
                         -probcut_beta + 1,
-                        ply + 1,
                         search,
                         engine,
                         rep_stack,
                         child_key,
-                        Some(mv),
-                        true,
+                        ply + 1,
                         None,
-                        !cut_node,
-                    );
-                }
-                rep_stack.pop();
-                board.undo_move(mv, undo);
-                if search.stop {
-                    return 0;
-                }
-                if score >= probcut_beta {
-                    engine.tt.store(
-                        key,
-                        depth - 3,
-                        score_to_tt(score, ply),
-                        raw_static_eval,
-                        Bound::Lower,
                         Some(mv),
                     );
-                    return score;
+                    if score >= probcut_beta && !search.stop {
+                        score = -negamax(
+                            board,
+                            depth - 1 - reduction,
+                            -probcut_beta,
+                            -probcut_beta + 1,
+                            ply + 1,
+                            search,
+                            engine,
+                            rep_stack,
+                            child_key,
+                            Some(mv),
+                            true,
+                            None,
+                            !cut_node,
+                        );
+                    }
+                    rep_stack.pop();
+                    board.undo_move(mv, undo);
+                    if search.stop {
+                        return 0;
+                    }
+                    if score >= probcut_beta {
+                        engine.tt.store(
+                            key,
+                            depth - reduction,
+                            score_to_tt(score, ply),
+                            raw_static_eval,
+                            Bound::Lower,
+                            Some(mv),
+                        );
+                        return score;
+                    }
                 }
             }
         }
