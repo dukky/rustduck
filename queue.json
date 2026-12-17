@@ -5,19 +5,10 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "se-path-budget-r2",
-    "mode": "ltc",
-    "test_id": "q-se-path-budget-r2-1217-0909",
-    "sha": "2d45565c5b24dfb43a3399c549d05b06484b860a",
-    "base_sha": "43ba27e407284a5cbd04800076125ab647705318",
-    "started": "2026-12-17T09:09:57Z",
-    "bench": 115017,
-    "evalhash": "248c85c4a1cc6558"
-  },
+  "current": null,
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
-  "merges_since_check": 0,
-  "merges_since_ladder": 0,
+  "merges_since_check": 1,
+  "merges_since_ladder": 1,
   "next_seed": 509,
   "consecutive_bursts": 0,
   "identical_merges": [

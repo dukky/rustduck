@@ -960,3 +960,4 @@
 {"branch": "dashboard-cci", "logged_at": "2026-12-17T18:04:06Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "4c3030454c9c40597650cb98d8cc8da37b29fd58"}
 {"branch": "dashboard-cci-rank", "logged_at": "2026-12-17T18:21:05Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "456750537998132e986f1cc1b28fa43accbe51e3"}
 {"branch": "dashboard-cci-version", "logged_at": "2026-12-17T18:43:25Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "1ada86745fad6d199b052482c0e0da2f34baae27"}
+{"branch": "se-path-budget-r2", "elo": 3.89, "elo_ci95": [0.35, 7.43], "games": 8940, "llr": 2.125, "logged_at": "2026-12-17T22:10:38Z", "mode": "ltc", "outcome": "merged", "reason": "cap rule: inconclusive at the cap, +3.89 [+0.35, +7.43]", "sha": "2d45565c5b24dfb43a3399c549d05b06484b860a", "test_id": "q-se-path-budget-r2-1217-0909", "verdict": "inconclusive"}
