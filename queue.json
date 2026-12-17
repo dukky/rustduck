@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "node-count-once-v2",
-      "mode": "nonreg"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "node-count-once-v2",
+    "mode": "nonreg",
+    "test_id": "q-node-count-once-v2-1217-0442",
+    "sha": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
+    "base_sha": "e70527e9b9fbbcc6774a0948b9b7cc885581a928",
+    "started": "2026-12-17T04:42:43Z",
+    "bench": 148168,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
