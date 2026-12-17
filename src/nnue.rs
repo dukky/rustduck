@@ -67,6 +67,10 @@ pub(crate) struct KingLayout {
     /// Material experts: the king-bucket blocks repeated per piece-count
     /// band (`(pieces - 2) * experts / 32`), one band active. 1 = off.
     pub(crate) experts: u8,
+    /// Per-side material experts: each perspective picks its band from the
+    /// non-pawn material it faces (the opponent's), `side_band`, instead of
+    /// one band by total piece count.
+    pub(crate) per_side: bool,
 }
 
 /// Rank-major half-board (files a-d, rank 1 first) -> left-right symmetric table.
@@ -84,10 +88,10 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// One bucket, no mirroring: the original 768-input net.
 #[allow(dead_code)]
-pub(crate) const LAYOUT_NONE: KingLayout = KingLayout { buckets: [0; 64], mirror: false, experts: 1 };
+pub(crate) const LAYOUT_NONE: KingLayout = KingLayout { buckets: [0; 64], mirror: false, experts: 1, per_side: false };
 /// One bucket with horizontal mirroring (`m1`).
 #[allow(dead_code)]
-pub(crate) const LAYOUT_M1: KingLayout = KingLayout { buckets: [0; 64], mirror: true, experts: 1 };
+pub(crate) const LAYOUT_M1: KingLayout = KingLayout { buckets: [0; 64], mirror: true, experts: 1, per_side: false };
 /// Four buckets, no mirroring (`kb4`): back rank queenside / kingside,
 /// second rank, everything further up.
 #[allow(dead_code)]
@@ -105,6 +109,7 @@ pub(crate) const LAYOUT_KB4: KingLayout = KingLayout {
     ],
     mirror: false,
     experts: 1,
+    per_side: false,
 };
 /// Four buckets with mirroring (`kb4m`): back rank a-b / c-d, second rank, rest.
 #[allow(dead_code)]
@@ -122,6 +127,7 @@ pub(crate) const LAYOUT_KB4M: KingLayout = KingLayout {
     ]),
     mirror: true,
     experts: 1,
+    per_side: false,
 };
 /// Eight buckets with mirroring (`kb8m`), the common half-board layout:
 /// every back-rank file on its own, second rank in pairs, ranks 3-4, 5-8.
@@ -140,6 +146,7 @@ pub(crate) const LAYOUT_KB8M: KingLayout = KingLayout {
     ]),
     mirror: true,
     experts: 1,
+    per_side: false,
 };
 
 /// Sixteen buckets with mirroring (`kb16m`): kb8m refined where kings
@@ -160,6 +167,7 @@ pub(crate) const LAYOUT_KB16M: KingLayout = KingLayout {
     ]),
     mirror: true,
     experts: 1,
+    per_side: false,
 };
 
 /// `kb16m` repeated for four material bands by total piece count (2-9,
@@ -171,6 +179,42 @@ pub(crate) const LAYOUT_KB16M_E4: KingLayout = KingLayout { experts: 4, ..LAYOUT
 /// --king-buckets kb16m-e2`. Same row count as `kb32m`.
 #[allow(dead_code)]
 pub(crate) const LAYOUT_KB16M_E2: KingLayout = KingLayout { experts: 2, ..LAYOUT_KB16M };
+/// `kb16m` repeated for four bands of the non-pawn material each perspective
+/// faces (`side_band`): 64 blocks, and the two perspectives of a position can
+/// sit in different bands. `tools/nnue-trainer --king-buckets kb16m-s4`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB16M_S4: KingLayout = KingLayout { experts: 4, per_side: true, ..LAYOUT_KB16M };
+
+/// Non-pawn material of one side for the per-side bands (N = B = 3, R = 5,
+/// Q = 9); matches `SIDE_NPM` in `tools/nnue-trainer`.
+#[inline(always)]
+pub(crate) fn side_npm_value(kind: PieceType) -> u32 {
+    match kind {
+        PieceType::Knight | PieceType::Bishop => 3,
+        PieceType::Rook => 5,
+        PieceType::Queen => 9,
+        PieceType::Pawn | PieceType::King => 0,
+    }
+}
+
+/// Non-pawn material of `color` on `bb` (per-side bands).
+#[inline(always)]
+fn side_npm(bb: &PieceBBs, color: Color) -> u32 {
+    let b = &bb[color as usize];
+    3 * (b[PieceType::Knight as usize] | b[PieceType::Bishop as usize]).count_ones()
+        + 5 * b[PieceType::Rook as usize].count_ones()
+        + 9 * b[PieceType::Queen as usize].count_ones()
+}
+
+/// Lower edges of per-side bands 1..3 (faced non-pawn material); matches
+/// `SIDE_BAND_EDGES` in `tools/nnue-trainer`.
+pub(crate) const SIDE_BAND_EDGES: [u32; 3] = [7, 16, 28];
+
+/// Band (0..4) of a perspective facing `npm` non-pawn material.
+#[inline(always)]
+pub(crate) fn side_band(npm: u32) -> usize {
+    (npm >= SIDE_BAND_EDGES[0]) as usize + (npm >= SIDE_BAND_EDGES[1]) as usize + (npm >= SIDE_BAND_EDGES[2]) as usize
+}
 /// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
 #[allow(dead_code)]
 #[rustfmt::skip]
@@ -187,6 +231,7 @@ pub(crate) const LAYOUT_KB32M: KingLayout = KingLayout {
     ]),
     mirror: true,
     experts: 1,
+    per_side: false,
 };
 
 /// The layout the engine runs. Switching it changes the net format (KB
@@ -223,15 +268,24 @@ pub(crate) trait Layout: Clone {
     const EXPERTS: usize = Self::L.experts as usize;
     /// Feature offset of one material band.
     const BAND_SPAN: usize = layout_king_buckets(&Self::L) * INPUTS;
+    /// Bands chosen per perspective by the material it faces.
+    const PER_SIDE: bool = Self::L.per_side;
 }
 
 /// Feature offset of the material band of a position with `pieces` pieces.
 #[inline(always)]
 pub(crate) fn band_base<L: Layout>(pieces: u32) -> usize {
-    if L::EXPERTS <= 1 {
+    if L::EXPERTS <= 1 || L::PER_SIDE {
         return 0;
     }
     (pieces.saturating_sub(2) as usize * L::EXPERTS / 32).min(L::EXPERTS - 1) * L::BAND_SPAN
+}
+
+/// Feature offset of the band of a perspective facing `npm` non-pawn
+/// material (per-side layouts).
+#[inline(always)]
+pub(crate) fn side_band_base<L: Layout>(npm: u32) -> usize {
+    side_band(npm) * L::BAND_SPAN
 }
 
 #[derive(Clone, Copy)]
@@ -291,7 +345,12 @@ fn board_ctx<L: Layout>(board: &Board, persp: Color) -> KingCtx {
         return KingCtx::ZERO;
     }
     let k = king_ctx::<L>(persp, board.king_square(persp).unwrap_or(0));
-    KingCtx { base: k.base + band_base::<L>(board.bb.occ_all().count_ones()), ..k }
+    let band = if L::EXPERTS > 1 && L::PER_SIDE {
+        side_band_base::<L>(side_npm(&board.bb.pieces, persp.opposite()))
+    } else {
+        band_base::<L>(board.bb.occ_all().count_ones())
+    };
+    KingCtx { base: k.base + band, ..k }
 }
 
 /// NNUE scores are clamped well inside the mate range.
@@ -1074,7 +1133,36 @@ impl<L: Layout> NnueState<L> {
             let moving = delta.sub[0].1.unwrap();
             // Material experts: a capture can move the position into another
             // band, which changes both perspectives' feature blocks.
-            let band = if L::EXPERTS > 1 {
+            let band = if L::EXPERTS > 1 && L::PER_SIDE {
+                // Per-side experts: a perspective's band follows the
+                // non-pawn material it faces, which changes on a capture of
+                // the opponent's piece or the opponent's promotion; only
+                // that perspective is refreshed.
+                let mut d = [0i32; 2];
+                for &(_, p) in delta.add[..delta.n_add].iter() {
+                    let p = p.unwrap();
+                    d[p.color as usize] += side_npm_value(p.kind) as i32;
+                }
+                for &(_, p) in delta.sub[..delta.n_sub].iter() {
+                    let p = p.unwrap();
+                    d[p.color as usize] -= side_npm_value(p.kind) as i32;
+                }
+                let mut band = [prev[0].base / L::BAND_SPAN * L::BAND_SPAN, prev[1].base / L::BAND_SPAN * L::BAND_SPAN];
+                for (pi, faced) in [(0, Color::Black), (1, Color::White)] {
+                    if d[faced as usize] == 0 {
+                        continue;
+                    }
+                    let after = (side_npm(&board.bb.pieces, faced) as i32 + d[faced as usize]) as u32;
+                    let b = side_band_base::<L>(after);
+                    if b != band[pi] {
+                        band[pi] = b;
+                        slot.ctx[pi] = KingCtx { base: b + prev[pi].base % L::BAND_SPAN, ..prev[pi] };
+                        slot.refresh[pi] = true;
+                        slot.bb = bb_after(board, &delta);
+                    }
+                }
+                band
+            } else if L::EXPERTS > 1 {
                 let after = board.bb.occ_all().count_ones() + delta.n_add as u32 - delta.n_sub as u32;
                 let band = band_base::<L>(after);
                 if band != prev[0].base / L::BAND_SPAN * L::BAND_SPAN {
@@ -1084,14 +1172,14 @@ impl<L: Layout> NnueState<L> {
                     }
                     slot.bb = bb_after(board, &delta);
                 }
-                band
+                [band; 2]
             } else {
-                0
+                [0; 2]
             };
             if moving.kind == PieceType::King {
                 let pi = moving.color as usize;
                 let k = king_ctx::<L>(moving.color, mv.to());
-                let k = KingCtx { base: k.base + band, ..k };
+                let k = KingCtx { base: k.base + band[pi], ..k };
                 if k != slot.ctx[pi] {
                     slot.ctx[pi] = k;
                     slot.refresh[pi] = true;
@@ -2661,6 +2749,93 @@ mod tests {
     layout!(Kb16mE4, LAYOUT_KB16M_E4);
     layout!(Kb16mE2, LAYOUT_KB16M_E2);
     layout!(Kb32m, LAYOUT_KB32M);
+    layout!(Kb16mS4, LAYOUT_KB16M_S4);
+
+    #[test]
+    fn per_side_bands() {
+        assert_eq!((Kb16mS4::KB, Kb16mS4::EXPERTS, Kb16mS4::BAND_SPAN, Kb16mS4::PER_SIDE), (64, 4, 16 * 768, true));
+        let span = 16 * 768;
+        assert_eq!([0, 6, 7, 15, 16, 27, 28, 31, 40].map(side_band), [0, 0, 1, 1, 2, 2, 3, 3, 3]);
+        assert_eq!(band_base::<Kb16mS4>(32), 0);
+        // (fen, White perspective's band, Black's): each faces the other side's pieces.
+        for (fen, bw, bb) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 3, 3),
+            ("4k3/r7/8/8/8/8/8/Q3K2R b - - 0 1", 0, 1),
+            ("1nbqkbq1/8/8/8/8/8/8/RN2K3 w - - 0 1", 2, 1),
+            ("1nbqkbqn/8/8/8/8/8/8/RN2K3 b - - 0 1", 3, 1),
+        ] {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            for (persp, band) in [(Color::White, bw), (Color::Black, bb)] {
+                let ksq = board.king_square(persp).unwrap();
+                assert_eq!(board_ctx::<Kb16mS4>(&board, persp).base, band * span + king_ctx::<Kb16m>(persp, ksq).base, "{fen}");
+            }
+        }
+    }
+
+    /// Per-side bands under captures and promotions: games from material-rich
+    /// positions where captures are preferred, so faced material crosses every
+    /// band edge in both directions (promotions raise it again).
+    #[test]
+    fn per_side_incremental_matches_refresh() {
+        let net = Arc::new(Network::random_kb(77, 64, 100, Kb16mS4::KB));
+        let mut next = rng(4242);
+        let mut legal = Vec::new();
+        let mut crossings = [0usize; 2];
+        let fens = [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "r1bqk2r/pP3ppp/2n2n2/3pp3/1b1PP3/2N2N2/P1P2PPP/R1BQKB1R w KQkq - 0 1",
+            "4k3/1P4P1/8/2r1n3/8/3N1R2/1p4p1/4K3 w - - 0 1",
+            "r3k2r/pppq1ppp/2n1bn2/3pp3/3PP3/2N1BN2/PPPQ1PPP/R3K2R w KQkq - 0 1",
+        ];
+        for game in 0..200 {
+            let mut board = Board::new();
+            board.set_fen(fens[game % fens.len()]);
+            let mut st = NnueState::<Kb16mS4>::new(net.clone(), &board);
+            let mut history = Vec::new();
+            for _ in 0..100 {
+                board.generate_legal_moves(false, &mut legal);
+                if legal.is_empty() {
+                    break;
+                }
+                let caps: Vec<Move> = legal
+                    .iter()
+                    .copied()
+                    .filter(|m| board.squares[m.to() as usize].is_some() || m.promotion().is_some() || m.is_en_passant())
+                    .collect();
+                let mv = if !caps.is_empty() && next() % 3 != 0 {
+                    caps[(next() as usize) % caps.len()]
+                } else {
+                    legal[(next() as usize) % legal.len()]
+                };
+                let before = [board_ctx::<Kb16mS4>(&board, Color::White), board_ctx::<Kb16mS4>(&board, Color::Black)];
+                st.push_move(&board, mv);
+                let undo = board.make_move(mv);
+                history.push((mv, undo));
+                for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                    let after = board_ctx::<Kb16mS4>(&board, persp);
+                    if after.base / Kb16mS4::BAND_SPAN != before[pi].base / Kb16mS4::BAND_SPAN {
+                        crossings[pi] += 1;
+                    }
+                }
+                if next() % 2 == 0 {
+                    let full = Accumulator::refresh_with::<Kb16mS4>(&net, &board);
+                    let (stm, n) = (board.side_to_move, board.bb.occ_all().count_ones());
+                    assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "after {}", move_to_uci(mv));
+                    assert!(st.current().v == full.v, "after {}", move_to_uci(mv));
+                }
+            }
+            while let Some((mv, undo)) = history.pop() {
+                board.undo_move(mv, undo);
+                st.pop();
+                if next() % 4 == 0 {
+                    let full = Accumulator::refresh_with::<Kb16mS4>(&net, &board);
+                    assert!(st.current().v == full.v, "undo {}", move_to_uci(mv));
+                }
+            }
+        }
+        assert!(crossings[0] > 100 && crossings[1] > 100, "{crossings:?}");
+    }
 
     #[test]
     fn material_bands() {
@@ -2853,6 +3028,8 @@ mod tests {
         incremental_matches_refresh_for::<Kb16mE4>(11);
         incremental_matches_refresh_for::<Kb16mE2>(12);
         incremental_matches_refresh_for::<Kb32m>(13);
+        incremental_matches_refresh_for::<Kb16mS4>(14);
+        incremental_matches_refresh_for::<Kb16mS4>(15);
     }
 
     /// `FtStore`: i8 rows decode to the exact weights, incremental updates

@@ -3256,6 +3256,11 @@ mod tests {
         assert_eq!([0, 6, 7, 15, 16, 27, 28, 31, 40].map(side_band), [0, 0, 1, 1, 2, 2, 3, 3, 3]);
         assert_eq!([0, 7, 16, 28].map(|m| s4.side_band_base(m)), [0, block, 2 * block, 3 * block]);
         assert_eq!((s4.band_base(32), e4.side_band_base(31)), (0, 0));
+        // The engine's per-side band edges and values must be identical.
+        assert!(src.contains(&format!("SIDE_BAND_EDGES: [u32; 3] = {SIDE_BAND_EDGES:?};")));
+        assert!(src.contains("PieceType::Knight | PieceType::Bishop => 3,") && src.contains("PieceType::Rook => 5,") && src.contains("PieceType::Queen => 9,"));
+        assert_eq!(SIDE_NPM, [0, 3, 3, 5, 9, 0]);
+        assert!(src.contains("LAYOUT_KB16M_S4: KingLayout = KingLayout { experts: 4, per_side: true, ..LAYOUT_KB16M };"));
         assert_eq!(&kb16m.buckets[..24], &[0, 1, 2, 3, 3, 2, 1, 0, 4, 5, 6, 7, 7, 6, 5, 4, 8, 8, 9, 9, 9, 9, 8, 8]);
         assert!((0..16).all(|b| kb16m.buckets.contains(&b)));
         // Checkpoint ids of the older layouts are unchanged.
@@ -3263,7 +3268,9 @@ mod tests {
         for (engine, name) in [("LAYOUT_KB4", "kb4"), ("LAYOUT_KB4M", "kb4m"), ("LAYOUT_KB8M", "kb8m"), ("LAYOUT_KB16M", "kb16m")] {
             let start = src.find(&format!("const {engine}: KingLayout")).unwrap();
             let body = &src[start..start + src[start..].find("};").unwrap()];
-            let nums: Vec<u8> = body
+            // Only the bucket table (later fields such as `experts: 1` hold digits too).
+            let table = &body[..body.find(']').unwrap()];
+            let nums: Vec<u8> = table
                 .split(|c: char| !c.is_ascii_digit())
                 .filter(|t| !t.is_empty())
                 .map(|t| t.parse().unwrap())
