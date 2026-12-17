@@ -957,3 +957,4 @@
 {"branch": "speed-hce-live", "logged_at": "2026-12-17T15:11:44Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "493f42349ea78a1a69144ee6d8ad770db2e38d32"}
 {"branch": "revert-hce-live", "logged_at": "2026-12-17T15:30:51Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "19a3a7a5d66e78b52248165653634bbcf537ab2b"}
 {"branch": "ladder-calibration-engine", "logged_at": "2026-12-17T16:05:56Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "23e65065c3ddbfde2b313711b1b46fe11b716e22"}
+{"branch": "dashboard-cci", "logged_at": "2026-12-17T18:04:06Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "4c3030454c9c40597650cb98d8cc8da37b29fd58"}
