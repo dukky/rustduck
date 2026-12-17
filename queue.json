@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "lmp-deeper-r",
-      "mode": "ltc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "lmp-deeper-r",
+    "mode": "ltc",
+    "test_id": "q-lmp-deeper-r-1217-2211",
+    "sha": "e91ad82a22a145c39bbf522672716ce5953d688b",
+    "base_sha": "fc47f50133dfc24152982a4171d2bec6b8df4c7a",
+    "started": "2026-12-17T22:11:36Z",
+    "bench": 112319,
+    "evalhash": "248c85c4a1cc6558"
+  },
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
