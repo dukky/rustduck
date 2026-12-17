@@ -369,6 +369,7 @@ struct Kernels {
     adam_flat: Handle,
     adam_ft: Handle,
     adam_ft_s: Handle,
+    adam_ft_r: Handle,
     adam_catchup: Handle,
     backward_head_w1: Handle,
     backward_head_small: Handle,
@@ -510,6 +511,7 @@ impl GpuTrainer {
             adam_flat: get("adam_flat"),
             adam_ft: get("adam_ft"),
             adam_ft_s: get("adam_ft_s"),
+            adam_ft_r: get("adam_ft_r"),
             adam_catchup: get("adam_catchup"),
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
@@ -983,7 +985,7 @@ impl Backend for GpuTrainer {
             ((h / 32) as u32, ni as u32),
             1024,
             st,
-            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi)],
+            &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.items.ptr), P(self.csr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.part.ptr), I(hi), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(bi), P(sl.ilo.ptr), I(self.lazy as i32)],
         );
         mark(5);
         launch(k.backward_rest, ((2 * h).div_ceil(256) as u32, chunks as u32), 256, s2, &[P(sl.ss.ptr), P(self.acc.ptr), P(self.gout.ptr), P(self.pr.ptr), P(self.prest.ptr), I(hi), I(bi), I(nn), P(self.hsc.ptr), P(self.dacc.ptr), I(hd), I(self.runs as i32)]);
@@ -1009,7 +1011,14 @@ impl Backend for GpuTrainer {
         let act = if wd_active { sl.active.ptr } else { 0 };
         mark(10);
         // Bucket gradients in shared memory when they fit (kb <= 32: 32 KB).
-        let (adam, ash) = if kb <= 32 && std::env::var_os("NNUE_CUDA_NO_ADAMS").is_none() { (k.adam_ft_s, (kb * 256 * 4) as u32) } else { (k.adam_ft, 0) };
+        // Larger kb: adam_ft_r (sums again instead of storing); NNUE_CUDA_ADAM=ft|r forces one (tests).
+        let am = std::env::var("NNUE_CUDA_ADAM").unwrap_or_default();
+        let (adam, ash) = match am.as_str() {
+            "ft" => (k.adam_ft, 0),
+            "r" => (k.adam_ft_r, 0),
+            _ if kb <= 32 && std::env::var_os("NNUE_CUDA_NO_ADAMS").is_none() => (k.adam_ft_s, (kb * 256 * 4) as u32),
+            _ => (k.adam_ft_r, 0),
+        };
         launch_sh(
             adam,
             ((INPUTS * h).div_ceil(256) as u32, 1),

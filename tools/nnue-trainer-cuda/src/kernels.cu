@@ -219,6 +219,23 @@ __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t 
     int n = ns;
     float4 a = *(const float4 *)(ftb + c), b = a;
     int i = 0;
+#ifndef F2U
+#define F2U 4
+#endif
+    // F2U rows per side in flight, added in feature order.
+    for (; i + F2U <= n; i += F2U) {
+        float4 wv[F2U], vv[F2U];
+#pragma unroll
+        for (int u = 0; u < F2U; u++) {
+            wv[u] = row4(wt, (size_t)f0[i + u] * H + c);
+            vv[u] = row4(wt, (size_t)f1[i + u] * H + c);
+        }
+#pragma unroll
+        for (int u = 0; u < F2U; u++) {
+            a.x += wv[u].x; a.y += wv[u].y; a.z += wv[u].z; a.w += wv[u].w;
+            b.x += vv[u].x; b.y += vv[u].y; b.z += vv[u].z; b.w += vv[u].w;
+        }
+    }
     for (; i + 2 <= n; i += 2) {
         float4 w0 = row4(wt, (size_t)f0[i] * H + c);
         float4 v0 = row4(wt, (size_t)f1[i] * H + c);
@@ -544,9 +561,10 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
 #ifndef HGB
 #define HGB 3
 #endif
-extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSample *ss, const float *acc, const float *rest,
-                                                                const int8_t *qw, float *gout, float *loss,
-                                                                float *hs, uint8_t *hin8, float *dacc, int H,
+extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSample *ss, const float *__restrict__ acc, const float *rest,
+                                                                const int8_t *__restrict__ qw, float *gout, float *loss,
+                                                                float *__restrict__ hs, const uint8_t *__restrict__ hin8,
+                                                                float *__restrict__ dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
                                                                 const uint32_t *grp, float *pr, int chunks) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
@@ -863,7 +881,8 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
                                                                const Item *items, const uint32_t *csr,
                                                                const float *acc, const float *gout,
                                                                const float *rest, float *part, int H,
-                                                               const float *hs, const float *dacc, int hd, int buckets) {
+                                                               const float *hs, const float *dacc, int hd, int buckets,
+                                                               const int *ilo, int lazy) {
     __shared__ float sd[R][32];
     __shared__ uint32_t so[INPUTS];
     __shared__ uint32_t sl[LIST_WORDS];
@@ -874,6 +893,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
     float g[FPW];
 #pragma unroll
     for (int i = 0; i < FPW; i++) g[i] = 0.0f;
+    uint32_t touched = 0;
     for (int r0 = it.start, rg = it.range; r0 < it.end; r0 += R, rg++) {
         int nr = min(R, it.end - r0);
         // Single-buffered (R = 256 fills the 48 KB): the previous range's
@@ -894,12 +914,15 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
 #pragma unroll
         for (int i = 0; i < FPW; i++) {
             uint32_t oe = so[warp + 32 * i];
+            if ((oe & 0xffff) < (oe >> 16)) touched |= 1u << i;
             for (int k = oe & 0xffff, e = oe >> 16; k < e; k++) g[i] += sd[lb[k]][lane];
         }
     }
+    const bool skip = lazy && ilo[it.bucket + 1] - ilo[it.bucket] == 1;
     float *out = part + (size_t)blockIdx.y * INPUTS * H;
 #pragma unroll
-    for (int i = 0; i < FPW; i++) out[(size_t)(warp + 32 * i) * H + col] = g[i];
+    for (int i = 0; i < FPW; i++)
+        if (!skip || (touched >> i & 1)) out[(size_t)(warp + 32 * i) * H + col] = g[i];
 }
 
 // ---------------------------------------------------------------- rest backward
@@ -1135,18 +1158,22 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
                                              float *gb, int lazy) {
     size_t nf = (size_t)INPUTS * H;
     int f = e / H;
-    for (int b = 0; b < kb; b++) {
+    // Bucket b's gradient: its items' partials in item order. Lazy: a row
+    // the batch did not touch has all-zero partials (backward_ft writes +0,
+    // or nothing when adam never reads them), so its sum is +0 unread.
+    auto bsum = [&](int b) {
         float s = 0.0f;
-        // Lazy: a row the batch did not touch has all-zero partials
-        // (backward_ft writes +0), so its sum is +0 without reading them.
         if (!lazy || active[b * INPUTS + f])
             for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
-        gb[b * GS] = s;
-    }
+        return s;
+    };
+    // GS == 0 (adam_ft_r): no per-bucket storage; the W loop sums again.
+    if (GS > 0)
+        for (int b = 0; b < kb; b++) gb[b * GS] = bsum(b);
     float fp = 0.0f;
     if (fac) {
         float gf = 0.0f;
-        for (int b = 0; b < kb; b++) gf += gb[b * GS];
+        for (int b = 0; b < kb; b++) gf += GS > 0 ? gb[b * GS] : bsum(b);
         float pp = pf[e], mm = mf[e], vv = vf[e];
         adam1(c, c.decay, pp, mm, vv, gf, c.ftc);
         pf[e] = pp;
@@ -1161,7 +1188,7 @@ __device__ __forceinline__ void adam_ft_impl(const AdamC &c, float *__restrict__
         if (lazy && !active[b * INPUTS + f]) continue;
         float decay = (active && !active[b * INPUTS + f]) ? 1.0f : c.decay;
         float pp = pw[i], mm = mw[i], vv = vw[i];
-        adam1(c, decay, pp, mm, vv, gb[b * GS], fac ? CLIP : c.ftc);
+        adam1(c, decay, pp, mm, vv, GS > 0 ? gb[b * GS] : bsum(b), fac ? CLIP : c.ftc);
         float w = fac ? fminf(fmaxf(pp + fp, -c.ftc), c.ftc) : pp;
         // --ft-clip with the factoriser: project W so that W + F stays in
         // the box (lib.rs `clip_ft`); off by default (ftc = CLIP).
@@ -1198,6 +1225,17 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_s(AdamC c, float *pw, 
     adam_ft_impl<256>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, gbs + threadIdx.x, lazy);
 }
 
+// The same without storing the bucket gradients (summed again in the W
+// loop; for kb > 32, where adam_ft's local array was slow).
+extern "C" __global__ void __launch_bounds__(256) adam_ft_r(AdamC c, float *pw, float *mw, float *vw, float *pf, float *mf,
+                                                          float *vf, float *wt, __half *wth, const float *part,
+                                                          const int *ilo, const uint8_t *active, int H, int kb, int fac,
+                                                          int lazy) {
+    size_t e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= (size_t)INPUTS * H) return;
+    adam_ft_impl<0>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, nullptr, lazy);
+}
+
 // Lazy AdamW of the FT rows, exact (own design; the idea of skipping rows
 // without a gradient is the standard "lazy/sparse Adam"). adam_ft skips the
 // rows a batch did not touch; this kernel replays their skipped steps when
@@ -1228,7 +1266,21 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
     } else {
         for (int s = l + 1; s <= t; s++) {
             AdamC c = s == t ? ct : hist[s % cap];
+            uint32_t m0 = __float_as_uint(mm);
             adam1(c, one, pp, mm, vv, gz, clip);
+            // With g = +0, m's step depends on m alone (b1 m + (+0)); once a
+            // step leaves m's bits unchanged (a denormal or +0 fixed point) m
+            // stays, and |lr upd| <= lr |m| / (c1 eps) < 1e-30 cannot move a
+            // clamped |p| >= 2^-60. Only v still changes: v = b2 v (+0),
+            // until it is a fixed point too. Same bits as the full steps.
+            if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) {
+                for (s++; s <= t; s++) {
+                    float v1 = __fmul_rn(0.999f, vv);
+                    if (__float_as_uint(v1) == __float_as_uint(vv)) break;
+                    vv = v1;
+                }
+                break;
+            }
         }
         mw[i] = mm;
         vw[i] = vv;
