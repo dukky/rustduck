@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "lmp-deeper-r",
+      "mode": "ltc"
+    }
+  ],
   "current": {
     "branch": "se-path-budget-r2",
     "mode": "ltc",
@@ -130,6 +135,7 @@
     "aa269aa1c8d8e05d7275cae21d8a4e3fb75a6159",
     "1a1ec91168b2f2f2329e4288bc28ffb2c2febdc5",
     "e617def131402f80bca0f466e1468063f9a92077",
-    "493f42349ea78a1a69144ee6d8ad770db2e38d32"
+    "493f42349ea78a1a69144ee6d8ad770db2e38d32",
+    "19a3a7a5d66e78b52248165653634bbcf537ab2b"
   ]
 }

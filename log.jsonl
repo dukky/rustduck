@@ -955,3 +955,4 @@
 {"branch": "cuda-trainer-speed-r", "logged_at": "2026-12-17T14:08:31Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "aa269aa1c8d8e05d7275cae21d8a4e3fb75a6159"}
 {"branch": "main", "logged_at": "2026-12-17T14:43:21Z", "mode": "ladder", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "speed-hce-live", "logged_at": "2026-12-17T15:11:44Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "493f42349ea78a1a69144ee6d8ad770db2e38d32"}
+{"branch": "revert-hce-live", "logged_at": "2026-12-17T15:30:51Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "19a3a7a5d66e78b52248165653634bbcf537ab2b"}
