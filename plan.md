@@ -37,6 +37,30 @@ _Last updated: 2026-12-16 20:30 (UK)._
 
 [Full 15 December log](docs/archive/plan-log-2026-12-15.md).
 
+## Candidate ports from the chess core SIMD work (17 Dec, not on main)
+
+Branch `chesscore-simd` in engine-learning (commit `dab9ab1`), measured in the
+core, not in Rustduck. What transfers to Rustduck, and what does not:
+
+- **Not transferable:** the perft list-allocation fix (the core's `Position::perft`
+  and the NNUE crate's perft). Rustduck's search uses its own move buffers, so this
+  saves nothing in play.
+- **Make/unmake** (castling, hash, accumulator skip): already settled in the
+  Rustduck changelog above; the core's further gains are about 0.1-0.2% NPS here.
+- **Changes Rustduck would need to verify:** set-wise pawn generation, the
+  pin/check lookup, and the AVX-512 compress move writer. These are in `movegen.rs`
+  (shared ancestry). The AVX-512 writer matches the scalar list exactly. Pawn
+  generation and the pin lookup change the move order, so bench node counts may
+  change; that makes them a functional change with a bench trailer and an SPRT, not
+  a pure speedup. Please verify order-independence in search before porting.
+- **PEXT slider lookup** (BMI2): not a clear gain on the Intel runners (+2-5% bulk,
+  within noise in full mode). Measure in search before porting.
+- **Measurement needed for any of these:** the share of search time in move
+  generation, which we have not profiled at line level on x86.
+
+Checks in the core branch: 17 tests, perft counts match on the laptop, under Rosetta
+and on CI (Intel and Zen 3).
+
 ## 16 December 2026 — post-1.0 SPSA result
 
 - **Finished:** `spsa-post10` completed all 40 rounds on 16 Dec (run `49801242912`; 20+0.2, 12 shards x 20 iterations x 8 pairs, 40 rounds; 153,600 games). **Do not queue the full 32-parameter final point.** Final values are essentially the starting defaults: the biggest move was `LmrTableDiv` 1925 -> 1970 (+2.6% of its range), with `ThreatEscapeBonus` 8085 -> 8047 and most parameters below 1% of range; none near a bound. The zero-start history terms also stayed tiny (`FutilityHistMul` 0 -> -0.073, `LmpHistMul16` 0 -> -0.008, `SeeQuietHistMul` 0 -> +0.106).
