@@ -2,15 +2,18 @@
   "pending": [
     {
       "branch": "main",
-      "mode": "ltc-check",
-      "base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b"
-    },
-    {
-      "branch": "main",
       "mode": "ladder"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "main",
+    "mode": "ltc-check",
+    "base": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
+    "test_id": "q-main-ltc-check-1217-0521",
+    "sha": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
+    "base_sha": "ecd68ce737d2d7b3cfb1c64a6e6b24bea08b343b",
+    "started": "2026-12-17T05:21:21Z"
+  },
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
