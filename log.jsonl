@@ -953,3 +953,4 @@
 {"base_sha": "43ba27e407284a5cbd04800076125ab647705318", "branch": "se-path-budget-r2", "logged_at": "2026-12-17T09:09:57Z", "mode": "ltc", "outcome": "dispatched", "priority": {"considered": 1, "gain": 6.2, "gain_source": "base-rate", "p_accept": 0.221, "rule": "score", "runner_hours": 117.59, "samples": 23, "score": 0.0117}, "sha": "2d45565c5b24dfb43a3399c549d05b06484b860a", "test_id": "q-se-path-budget-r2-1217-0909"}
 {"branch": "speed-castle-mask", "logged_at": "2026-12-17T11:09:03Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "28fe83a9e587082f1089b3e0916b40f73d60fa2b"}
 {"branch": "cuda-trainer-speed-r", "logged_at": "2026-12-17T14:08:31Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "aa269aa1c8d8e05d7275cae21d8a4e3fb75a6159"}
+{"branch": "main", "logged_at": "2026-12-17T14:43:21Z", "mode": "ladder", "outcome": "removed", "reason": "queue.py remove"}

@@ -1,10 +1,5 @@
 {
-  "pending": [
-    {
-      "branch": "main",
-      "mode": "ladder"
-    }
-  ],
+  "pending": [],
   "current": {
     "branch": "se-path-budget-r2",
     "mode": "ltc",
