@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "main",
+      "mode": "ladder"
+    }
+  ],
   "current": {
     "branch": "se-path-budget-r2",
     "mode": "ltc",
@@ -13,7 +18,7 @@
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
-  "next_seed": 502,
+  "next_seed": 503,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
