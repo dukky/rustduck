@@ -2306,6 +2306,25 @@ fn negamax_body(
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
                 r.clamp(0, (depth - 2).max(0))
+            } else if !quiet
+                && crate::tunables::lmr_capture_1024() > 0
+                && !in_check
+                && depth >= params.lmr_min_depth
+                && idx >= params.lmr_min_move_index
+                && (stage == Stage::BadCapture
+                    || (crate::tunables::lmr_capture_bad_only() == 0 && stage == Stage::GoodCapture))
+            {
+                let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
+                let m = idx.min(LMR_MAX_MOVES - 1);
+                let mut r = engine.lmr_table[d][m] * crate::tunables::lmr_capture_1024();
+                if gives_check {
+                    r -= crate::tunables::lmr_check_1024();
+                }
+                if cut_node {
+                    r += params.lmr_cut_node * crate::tunables::LMR_ONE;
+                }
+                let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
+                r.clamp(0, (depth - 2).max(0))
             } else {
                 0
             };

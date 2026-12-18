@@ -108,6 +108,12 @@ tunables! {
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
+    // LMR for captures (not the TT move): the quiet table scaled by
+    // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
+    // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1
+    // limits it to losing captures (the BadCapture stage).
+    lmr_capture_1024, "LmrCapture1024", 0, 0, 2048;
+    lmr_capture_bad_only, "LmrCaptureBadOnly", 1, 0, 1;
 
     // ---- Search-coupling programme step 1 (plan.md, 7 Dec): the remaining
     // hard-coded search literals, defaults = the old constants (bench-identical).
