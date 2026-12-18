@@ -974,3 +974,4 @@
 {"branch": "lmr-captures-bad", "logged_at": "2026-12-18T12:17:07Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "search-tunables-1218", "logged_at": "2026-12-18T12:21:22Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "speed-lazy-quiets", "elo": 5.17, "elo_ci95": [-0.4, 10.74], "games": 4032, "llr": 4.755, "logged_at": "2026-12-18T12:21:55Z", "mode": "nonreg", "outcome": "merged", "sha": "4586bd8802c402dc465e71e4ed41b7b8c3c66a31", "test_id": "q-speed-lazy-quiets-1218-1142", "verdict": "H1"}
+{"branch": "search-tunables-1218", "logged_at": "2026-12-18T12:21:58Z", "mode": "speedup", "outcome": "needs-human", "reason": "rebase conflict"}
