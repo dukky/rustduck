@@ -87,8 +87,8 @@ tunables! {
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 30, 10, 100;
     // History bonus = min(mul * depth, max).
-    history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
-    history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
+    history_bonus_mul, "HistoryBonusMul", 162, 64, 400;
+    history_bonus_max, "HistoryBonusMax", 1148, 512, 4096;
     // LMR: table = round(ln d * ln m * 1000 / div + base / 1000), in plies.
     lmr_table_div, "LmrTableDiv", 1925, 1200, 3500;
     lmr_table_base, "LmrTableBase", 448, 0, 1000;
@@ -117,8 +117,8 @@ tunables! {
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
     // table is then neither read nor written).
-    pawn_hist_order_pct, "PawnHistOrderPct", 0, 0, 200;
-    pawn_hist_coupled_pct, "PawnHistCoupledPct", 0, 0, 200;
+    pawn_hist_order_pct, "PawnHistOrderPct", 62, 0, 200;
+    pawn_hist_coupled_pct, "PawnHistCoupledPct", 23, 0, 200;
     // LMR for captures (not the TT move): the quiet table scaled by
     // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
     // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1
@@ -159,7 +159,7 @@ tunables! {
     capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;
     // History updates, in % of history_bonus(depth): malus on the other tried quiets
     // (main + continuation), the continuation-history share of both, and capture bonus/malus.
-    history_malus_pct, "HistoryMalusPct", 100, 25, 300;
+    history_malus_pct, "HistoryMalusPct", 102, 25, 300;
     cont_history_pct, "ContHistoryPct", 100, 25, 300;
     capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
     capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;
@@ -177,8 +177,8 @@ tunables! {
     // ply), replacing the old LmrPriority1024 step for positive-history quiets; defaults fitted
     // to match that step on average (see search.rs). LmrHistContinuous = 0 restores the old step.
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
-    lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
-    lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+    lmr_hist_mul_1024, "LmrHistMul1024", 1090, -512, 3072;
+    lmr_hist_offset_1024, "LmrHistOffset1024", 304, -1024, 2048;
 }
 
 #[cfg(test)]
