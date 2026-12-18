@@ -54,13 +54,38 @@ pub(crate) unsafe fn write_scalar(dst: *mut u16, mut targets: u64, base: u16, wi
     n
 }
 
+/// For each byte value, the positions of its set bits in ascending order,
+/// packed one per byte (unused bytes zero).
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+static BYTE_BITS: [u64; 256] = {
+    let mut t = [0u64; 256];
+    let mut b = 0;
+    while b < 256 {
+        let mut packed = 0u64;
+        let mut k = 0;
+        let mut bit = 0;
+        while bit < 8 {
+            if b & (1 << bit) != 0 {
+                packed |= (bit as u64) << (8 * k);
+                k += 1;
+            }
+            bit += 1;
+        }
+        t[b] = packed;
+        b += 1;
+    }
+    t
+};
+
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod avx512 {
     use std::arch::x86_64::*;
 
     /// AVX-512 with 16-bit compress (VBMI2): Ice Lake and later, Zen 4 and later.
+    /// Off with `RUSTDUCK_NO_AVX512` (as the NNUE kernels).
     pub(crate) fn available() -> bool {
-        is_x86_feature_detected!("avx512f")
+        crate::nnue::avx512::enabled()
+            && is_x86_feature_detected!("avx512f")
             && is_x86_feature_detected!("avx512bw")
             && is_x86_feature_detected!("avx512vbmi2")
     }
@@ -112,29 +137,9 @@ pub(crate) mod avx512 {
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) mod neon {
+    use super::BYTE_BITS;
     use std::arch::aarch64::*;
 
-    /// For each byte value, the positions of its set bits in ascending order,
-    /// packed one per byte (unused bytes zero).
-    static BYTE_BITS: [u64; 256] = {
-        let mut t = [0u64; 256];
-        let mut b = 0;
-        while b < 256 {
-            let mut packed = 0u64;
-            let mut k = 0;
-            let mut bit = 0;
-            while bit < 8 {
-                if b & (1 << bit) != 0 {
-                    packed |= (bit as u64) << (8 * k);
-                    k += 1;
-                }
-                bit += 1;
-            }
-            t[b] = packed;
-            b += 1;
-        }
-        t
-    };
 
     /// NEON has no compress instruction, so a table stands in for it: each
     /// non-empty rank byte of `targets` looks up its set-bit positions, which
@@ -162,6 +167,45 @@ pub(crate) mod neon {
                 vst1q_u16(dst.add(n), v);
                 n += (byte as u32).count_ones() as usize;
             }
+        }
+        n
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod avx2 {
+    use super::BYTE_BITS;
+    use std::arch::x86_64::*;
+
+    pub(crate) fn available() -> bool {
+        is_x86_feature_detected!("avx2")
+    }
+
+    /// The NEON writer's table method with SSE/AVX2: each non-empty rank
+    /// byte of `targets` looks up its set-bit positions, which are widened
+    /// to 16 bits, turned into 8 candidate moves and stored with one 16-byte
+    /// store; the write pointer advances by the byte's popcount.
+    ///
+    /// # Safety
+    /// The CPU must support AVX2 (`available()`), and `dst` must be valid
+    /// for writes of `targets.count_ones() + 8` `u16`s.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    pub(crate) unsafe fn write(dst: *mut u16, mut targets: u64, base: u16, with_sq: bool) -> usize {
+        let mut n = 0;
+        let add = _mm_set1_epi16(base as i16);
+        while targets != 0 {
+            let shift = targets.trailing_zeros() & !7;
+            let byte = ((targets >> shift) & 0xff) as usize;
+            targets &= !(0xffu64 << shift);
+            let sq = _mm_add_epi16(_mm_cvtepu8_epi16(_mm_cvtsi64_si128(BYTE_BITS[byte] as i64)), _mm_set1_epi16(shift as i16));
+            let mut v = _mm_add_epi16(_mm_slli_epi16::<6>(sq), add);
+            if with_sq {
+                v = _mm_add_epi16(v, sq);
+            }
+            // SAFETY: writes 8 u16s at dst + n, n + 8 <= count + 8.
+            unsafe { _mm_storeu_si128(dst.add(n) as *mut __m128i, v) };
+            n += (byte as u32).count_ones() as usize;
         }
         n
     }

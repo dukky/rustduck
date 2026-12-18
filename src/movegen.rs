@@ -211,6 +211,8 @@ pub(crate) const EMIT_SCALAR: u8 = 0;
 #[allow(dead_code)]
 pub(crate) const EMIT_AVX512: u8 = 1;
 pub(crate) const EMIT_NEON: u8 = 2;
+#[allow(dead_code)]
+pub(crate) const EMIT_AVX2: u8 = 3;
 
 /// Append-only writer into a `Vec<Move>`'s reserved spare capacity, without
 /// the per-push capacity check; the generator commits the length at the end.
@@ -256,6 +258,12 @@ impl<const V: u8> MoveSink<V> {
             // only after `emit::avx512::available()` returned true.
             EMIT_AVX512 => unsafe {
                 crate::emit::avx512::write(dst, targets, base, with_sq);
+            },
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: V == EMIT_AVX2 only inside `fused_avx2`, which runs
+            // only after `emit::avx2::available()` returned true.
+            EMIT_AVX2 => unsafe {
+                crate::emit::avx2::write(dst, targets, base, with_sq);
             },
             #[cfg(target_arch = "aarch64")]
             // SAFETY: as above; NEON needs no runtime check on aarch64.
@@ -488,6 +496,11 @@ pub(crate) fn generate_legal_moves_fused(
         // SAFETY: the CPU supports the features `fused_avx512` enables.
         return unsafe { fused_avx512(board, captures_only, st, ep_legal_from, moves) };
     }
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
+    if crate::emit::avx2::available() {
+        // SAFETY: the CPU supports AVX2.
+        return unsafe { fused_avx2(board, captures_only, st, ep_legal_from, moves) };
+    }
     #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     if USE_NEON_EMIT {
         return fused_impl::<EMIT_NEON>(board, captures_only, st, ep_legal_from, moves);
@@ -514,6 +527,22 @@ unsafe fn fused_avx512(
     moves: &mut Vec<Move>,
 ) {
     fused_impl::<EMIT_AVX512>(board, captures_only, st, ep_legal_from, moves)
+}
+
+/// The generator compiled with AVX2 enabled, for the table writer.
+///
+/// # Safety
+/// The CPU must support AVX2.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn fused_avx2(
+    board: &Board,
+    captures_only: bool,
+    st: &LegalState,
+    ep_legal_from: u64,
+    moves: &mut Vec<Move>,
+) {
+    fused_impl::<EMIT_AVX2>(board, captures_only, st, ep_legal_from, moves)
 }
 
 /// The generator with move writer `V` (`EMIT_*`).
@@ -800,6 +829,11 @@ mod tests {
         if crate::emit::avx512::available() {
             // SAFETY: the features were detected just above.
             writers.push(("avx512", |b, c, st, ep, m| unsafe { fused_avx512(b, c, st, ep, m) }));
+        }
+        #[cfg(target_arch = "x86_64")]
+        if crate::emit::avx2::available() {
+            // SAFETY: AVX2 was detected just above.
+            writers.push(("avx2", |b, c, st, ep, m| unsafe { fused_avx2(b, c, st, ep, m) }));
         }
         eprintln!("move writers tested: {:?}", writers.iter().map(|w| w.0).collect::<Vec<_>>());
         let mut rng = 0x0bad_5eed_1234_5678u64;
