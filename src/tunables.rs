@@ -112,7 +112,7 @@ tunables! {
     // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
     // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1
     // limits it to losing captures (the BadCapture stage).
-    lmr_capture_1024, "LmrCapture1024", 0, 0, 2048;
+    lmr_capture_1024, "LmrCapture1024", 1024, 0, 2048;
     lmr_capture_bad_only, "LmrCaptureBadOnly", 1, 0, 1;
 
     // ---- Search-coupling programme step 1 (plan.md, 7 Dec): the remaining
