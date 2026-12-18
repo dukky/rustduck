@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -0.324,
+  "llr": 1.71,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": -5.0,
   "elo1": 0.0,
   "ptnml": [
-    1,
-    76,
-    144,
-    66,
-    1
+    9,
+    196,
+    428,
+    228,
+    3
   ],
-  "pairs": 288,
-  "games": 576,
-  "elo": -6.03,
+  "pairs": 864,
+  "games": 1728,
+  "elo": 4.02,
   "elo_ci95": [
-    -20.52,
-    8.43
+    -4.54,
+    12.58
   ],
   "test_id": "q-speed-lazy-quiets-1218-1142",
   "candidate": "speed-lazy-quiets",
@@ -27,10 +27,10 @@
   "candidate_sha": "4586bd8802c402dc465e71e4ed41b7b8c3c66a31",
   "base_sha": "d41221cff15ff54a368896cdb26343023e6eb035",
   "tc": "10+0.1",
-  "wave": 1,
+  "wave": 2,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-18T11:50:25+00:00",
+  "updated_at": "2026-12-18T12:01:12+00:00",
   "history": [
     {
       "test_id": "q-speed-lazy-quiets-1218-1142",
@@ -59,6 +59,34 @@
       "elo0": -5.0,
       "elo1": 0.0,
       "updated_at": "2026-12-18T11:50:25+00:00"
+    },
+    {
+      "test_id": "q-speed-lazy-quiets-1218-1142",
+      "wave": 2,
+      "games": 1728,
+      "llr": 1.71,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": 4.02,
+      "elo_ci95": [
+        -4.54,
+        12.58
+      ],
+      "ptnml": [
+        9,
+        196,
+        428,
+        228,
+        3
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "10+0.1",
+      "elo0": -5.0,
+      "elo1": 0.0,
+      "updated_at": "2026-12-18T12:01:12+00:00"
     }
   ]
 }
