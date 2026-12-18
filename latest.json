@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": 2.428,
+  "llr": 2.702,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": -5.0,
   "elo1": 0.0,
   "ptnml": [
-    36,
-    1030,
-    2196,
-    1031,
-    27
+    52,
+    1302,
+    2775,
+    1308,
+    35
   ],
-  "pairs": 4320,
-  "games": 8640,
-  "elo": -0.68,
+  "pairs": 5472,
+  "games": 10944,
+  "elo": -0.89,
   "elo_ci95": [
-    -4.47,
-    3.11
+    -4.27,
+    2.5
   ],
   "test_id": "q-speed-setwise-pawns-1218-0845",
   "candidate": "speed-setwise-pawns",
@@ -27,10 +27,10 @@
   "candidate_sha": "d4e6edea0e500a1a7258bddc5558286fc1ca11d7",
   "base_sha": "7d19a16473689fa3dcdb8a8c3e4e432e07d5f97e",
   "tc": "10+0.1",
-  "wave": 5,
+  "wave": 6,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-18T10:02:58+00:00",
+  "updated_at": "2026-12-18T10:22:08+00:00",
   "history": [
     {
       "test_id": "q-speed-setwise-pawns-1218-0845",
@@ -171,6 +171,34 @@
       "elo0": -5.0,
       "elo1": 0.0,
       "updated_at": "2026-12-18T10:02:58+00:00"
+    },
+    {
+      "test_id": "q-speed-setwise-pawns-1218-0845",
+      "wave": 6,
+      "games": 10944,
+      "llr": 2.702,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -0.89,
+      "elo_ci95": [
+        -4.27,
+        2.5
+      ],
+      "ptnml": [
+        52,
+        1302,
+        2775,
+        1308,
+        35
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "10+0.1",
+      "elo0": -5.0,
+      "elo1": 0.0,
+      "updated_at": "2026-12-18T10:22:08+00:00"
     }
   ]
 }
