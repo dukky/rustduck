@@ -2320,7 +2320,24 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if quiet
+            // Failed cut nodes (18 Dec tree trace, diag-treestat): once an
+            // expected cut node's first move fails, its moves #2-#3 are
+            // searched at full depth (LMR starts at LmrMinMoveIndex) and took
+            // ~29% of failed-cut subtrees. LmrCutEarly1024 reduces those
+            // quiets by a flat amount; 0 = off.
+            let cut_early = cut_node
+                && quiet
+                && !in_check
+                && !gives_check
+                && depth >= params.lmr_min_depth
+                && idx >= 1
+                && idx < params.lmr_min_move_index
+                && crate::tunables::lmr_cut_early_1024() > 0;
+            let reduction = if cut_early {
+                let r = (crate::tunables::lmr_cut_early_1024() + crate::tunables::lmr_round_1024())
+                    .div_euclid(crate::tunables::LMR_ONE);
+                r.clamp(0, (depth - 2).max(0))
+            } else if quiet
                 && !in_check
                 && depth >= params.lmr_min_depth
                 && idx >= params.lmr_min_move_index
