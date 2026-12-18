@@ -1,6 +1,20 @@
 {
-  "pending": [],
-  "current": null,
+  "pending": [
+    {
+      "branch": "lmr-all-late-4",
+      "mode": "ltc"
+    }
+  ],
+  "current": {
+    "branch": "lmr-all-late-8",
+    "mode": "ltc",
+    "test_id": "q-lmr-all-late-8-1218-1713",
+    "sha": "ffa2c11d52e1513c052ebaf7610e2a3bb056819b",
+    "base_sha": "da3aa9b392856195211e0bf7c2901d091122a9a3",
+    "started": "2026-12-18T17:13:54Z",
+    "bench": 127096,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
