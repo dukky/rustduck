@@ -1674,6 +1674,51 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+
+/// Diagnostic tree statistics (feature `treestat`, never in normal builds).
+#[cfg(feature = "treestat")]
+pub(crate) mod treestat {
+    use std::cell::RefCell;
+    pub const PRE: u8 = 255;
+    pub struct St { pub node: Vec<(u64, u64)>, pub child: Vec<(u64, u64)>, pub stack: Vec<(u8, u8, u8)> }
+    thread_local!(pub static S: RefCell<St> = RefCell::new(St { node: vec![(0, 0); 25 * 3 * 3], child: vec![(0, 0); 25 * 3 * 7 * 3], stack: Vec::new() }));
+    fn rb(r: u8) -> usize { match r { PRE => 0, 0 => 1, 1 => 2, 2..=3 => 3, 4..=7 => 4, 8..=15 => 5, _ => 6 } }
+    pub fn enter(depth: i32, ty: u8) -> Option<(u8, u8, u8)> {
+        S.with(|s| { let mut s = s.borrow_mut(); let p = s.stack.last().copied(); s.stack.push((depth.clamp(0, 24) as u8, ty, PRE)); p })
+    }
+    pub fn set_rank(r: u8) { S.with(|s| { if let Some(t) = s.borrow_mut().stack.last_mut() { t.2 = r; } }) }
+    pub fn exit(parent: Option<(u8, u8, u8)>, res: usize, nodes: u64) {
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            let (d, ty, _) = s.stack.pop().unwrap();
+            let i = (d as usize * 3 + ty as usize) * 3 + res;
+            s.node[i].0 += 1; s.node[i].1 += nodes;
+            if let Some((pd, pt, pr)) = parent {
+                let j = ((pd as usize * 3 + pt as usize) * 7 + rb(pr)) * 3 + res;
+                s.child[j].0 += 1; s.child[j].1 += nodes;
+            }
+        })
+    }
+    pub fn dump() {
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            for i in 0..s.node.len() { let (c, n) = s.node[i]; if c > 0 { println!("treestat node d {} t {} r {} count {} nodes {}", i / 9, (i / 3) % 3, i % 3, c, n); } }
+            for j in 0..s.child.len() { let (c, n) = s.child[j]; if c > 0 { println!("treestat child pd {} pt {} rank {} r {} count {} nodes {}", j / 63, (j / 21) % 3, (j / 3) % 7, j % 3, c, n); } }
+            let st = &mut *s; st.node.iter_mut().for_each(|v| *v = (0, 0)); st.child.iter_mut().for_each(|v| *v = (0, 0));
+        })
+    }
+}
+#[inline(always)]
+fn treestat_rank(_idx: usize) {
+    #[cfg(feature = "treestat")]
+    treestat::set_rank(_idx.min(254) as u8);
+}
+#[inline(always)]
+fn treestat_clear() {
+    #[cfg(feature = "treestat")]
+    treestat::set_rank(treestat::PRE);
+}
+
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -1690,6 +1735,37 @@ fn negamax(
     known_in_check: Option<bool>,
     // Expected cut node: a null-window node whose parent expects it to fail
     // high (alternates on null-window chains; never true at PV nodes).
+    cut_node: bool,
+) -> i32 {
+    #[cfg(feature = "treestat")]
+    {
+        let ty: u8 = if beta - alpha > 1 { 0 } else if cut_node { 1 } else { 2 };
+        let parent = treestat::enter(depth, ty);
+        let n0 = search.nodes;
+        let v = negamax_inner(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+        let res = if v <= alpha { 0 } else if v >= beta { 2 } else { 1 };
+        treestat::exit(parent, res, search.nodes - n0);
+        return v;
+    }
+    #[cfg(not(feature = "treestat"))]
+    negamax_inner(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn negamax_inner(
+    board: &mut Board,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    prev_move: Option<Move>,
+    allow_null: bool,
+    known_in_check: Option<bool>,
     cut_node: bool,
 ) -> i32 {
     search.nodes += 1;
@@ -2294,6 +2370,7 @@ fn negamax_body(
             continue;
         }
 
+        treestat_rank(idx);
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2533,6 +2610,7 @@ fn negamax_body(
         } else if is_capture_move(board, mv) {
             picker.bufs.captures_tried.push(mv);
         }
+        treestat_clear();
         idx += 1;
     }
 
