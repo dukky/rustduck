@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod emit;
 mod eval;
 mod evalcache;
 mod eval_params;
@@ -133,6 +134,7 @@ struct Piece {
 }
 
 #[derive(Copy, Clone, Eq, PartialEq)]
+#[repr(transparent)]
 struct Move(std::num::NonZeroU16);
 
 impl Move {
