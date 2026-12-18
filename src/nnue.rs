@@ -1267,6 +1267,11 @@ impl<L: Layout> NnueState<L> {
         let d = slot.delta;
         for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
             if L::REFRESH && slot.refresh[pi] {
+                // A refresh (king move, or a material band change) reads its
+                // cache entry first: start loading it.
+                let cache = self.cache.borrow();
+                let e = &cache[pi * 2 * L::KB + slot.ctx[pi].slot()];
+                prefetch_lines(e);
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
@@ -1520,6 +1525,24 @@ fn prefetch_row<R: FtRow>(row: &R) {
             std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.add(i) as *const i8);
         }
         i += PREFETCH_STRIDE;
+    }
+}
+
+/// Prefetch every 64-byte line of `*v`.
+#[inline(always)]
+fn prefetch_lines<T>(v: &T) {
+    let p = v as *const T as *const u8;
+    let mut i = 0;
+    while i < std::mem::size_of::<T>() {
+        // SAFETY: prefetches are hints that never fault or write memory, and
+        // p + i stays inside `*v`.
+        unsafe {
+            #[cfg(target_arch = "aarch64")]
+            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p.add(i), options(nostack, readonly, preserves_flags));
+            #[cfg(target_arch = "x86_64")]
+            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.add(i) as *const i8);
+        }
+        i += 64;
     }
 }
 
