@@ -2320,10 +2320,18 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
+            // Expected all-nodes may start LMR earlier (18 Dec tree trace:
+            // moves #2-#4 there take ~29% of the subtree and help in 2-4% of
+            // visits). LmrAllMinIndex >= LmrMinMoveIndex = off.
+            let lmr_first = if !pv_node && !cut_node {
+                params.lmr_min_move_index.min(crate::tunables::lmr_all_min_index() as usize)
+            } else {
+                params.lmr_min_move_index
+            };
             let reduction = if quiet
                 && !in_check
                 && depth >= params.lmr_min_depth
-                && idx >= params.lmr_min_move_index
+                && idx >= lmr_first
             {
                 let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
                 let m = idx.min(LMR_MAX_MOVES - 1);
