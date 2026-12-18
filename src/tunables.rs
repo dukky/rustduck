@@ -113,6 +113,9 @@ tunables! {
     // 0 = off (the old rule; a flat all-node term lost at LTC on 26 Nov).
     lmr_all_node_slope_1024, "LmrAllNodeSlope1024", 0, 0, 512;
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
+    // Extra reduction for late moves at expected all-nodes (depth >= LmrAllNodeMinDepth); 0 = off.
+    lmr_all_late_1024, "LmrAllLate1024", 0, 0, 3072;
+    lmr_all_late_index, "LmrAllLateIndex", 8, 2, 32;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the

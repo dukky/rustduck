@@ -2368,6 +2368,17 @@ fn negamax_body(
                     r += crate::tunables::lmr_all_node_slope_1024()
                         * (depth - crate::tunables::lmr_all_node_min_depth()).max(0);
                 }
+                // Late moves at expected all-nodes of the middle tree: the
+                // 18 Dec tree trace (diag-treestat) found moves #5+ under
+                // all-nodes at depth 6-12 take ~29% of the subtree and help
+                // in <1% of visits. Extra reduction from move LmrAllLateIndex on.
+                if !pv_node
+                    && !cut_node
+                    && depth >= crate::tunables::lmr_all_node_min_depth()
+                    && idx as i32 >= crate::tunables::lmr_all_late_index()
+                {
+                    r += crate::tunables::lmr_all_late_1024();
+                }
                 // Reduce more when our static eval is not improving.
                 if !improving {
                     r += params.lmr_not_improving * crate::tunables::LMR_ONE + crate::tunables::lmr_not_improving_1024();
