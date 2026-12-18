@@ -1,15 +1,20 @@
 {
   "pending": [
     {
-      "branch": "speed-lazy-quiets",
-      "mode": "nonreg"
-    },
-    {
       "branch": "lmr-captures-bad",
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "speed-lazy-quiets",
+    "mode": "nonreg",
+    "test_id": "q-speed-lazy-quiets-1218-1142",
+    "sha": "4586bd8802c402dc465e71e4ed41b7b8c3c66a31",
+    "base_sha": "d41221cff15ff54a368896cdb26343023e6eb035",
+    "started": "2026-12-18T11:43:00Z",
+    "bench": 127786,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
