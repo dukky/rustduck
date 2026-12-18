@@ -1,5 +1,11 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "search-tunables-1218",
+      "mode": "speedup",
+      "front": true
+    }
+  ],
   "current": {
     "branch": "speed-lazy-quiets",
     "mode": "nonreg",
