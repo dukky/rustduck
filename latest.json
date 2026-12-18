@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -0.216,
+  "llr": 0.511,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": -5.0,
   "elo1": 0.0,
   "ptnml": [
-    1,
-    74,
-    146,
-    66,
-    1
+    6,
+    206,
+    444,
+    201,
+    7
   ],
-  "pairs": 288,
-  "games": 576,
-  "elo": -4.83,
+  "pairs": 864,
+  "games": 1728,
+  "elo": -0.6,
   "elo_ci95": [
-    -19.22,
-    9.55
+    -9.05,
+    7.84
   ],
   "test_id": "q-speed-movegen-emit-1218-1043",
   "candidate": "speed-movegen-emit",
@@ -27,10 +27,10 @@
   "candidate_sha": "ae342b532ca0e5a5837156c3689c44da03d1c015",
   "base_sha": "dba895ea0edee836baf93a7b8c923a56174e04fa",
   "tc": "10+0.1",
-  "wave": 1,
+  "wave": 2,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-18T10:50:39+00:00",
+  "updated_at": "2026-12-18T11:01:35+00:00",
   "history": [
     {
       "test_id": "q-speed-movegen-emit-1218-1043",
@@ -59,6 +59,34 @@
       "elo0": -5.0,
       "elo1": 0.0,
       "updated_at": "2026-12-18T10:50:39+00:00"
+    },
+    {
+      "test_id": "q-speed-movegen-emit-1218-1043",
+      "wave": 2,
+      "games": 1728,
+      "llr": 0.511,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -0.6,
+      "elo_ci95": [
+        -9.05,
+        7.84
+      ],
+      "ptnml": [
+        6,
+        206,
+        444,
+        201,
+        7
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "10+0.1",
+      "elo0": -5.0,
+      "elo1": 0.0,
+      "updated_at": "2026-12-18T11:01:35+00:00"
     }
   ]
 }
