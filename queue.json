@@ -1,10 +1,5 @@
 {
-  "pending": [
-    {
-      "branch": "lmr-captures-bad",
-      "mode": "ltc"
-    }
-  ],
+  "pending": [],
   "current": {
     "branch": "speed-lazy-quiets",
     "mode": "nonreg",
@@ -18,7 +13,7 @@
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
-  "next_seed": 521,
+  "next_seed": 522,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
