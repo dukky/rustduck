@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -0.837,
+  "llr": -2.342,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    3,
-    470,
-    976,
-    477,
+    7,
+    612,
+    1281,
+    609,
     6
   ],
-  "pairs": 1932,
-  "games": 3864,
-  "elo": 1.17,
+  "pairs": 2515,
+  "games": 5030,
+  "elo": -0.35,
   "elo_ci95": [
-    -4.36,
-    6.69
+    -5.18,
+    4.49
   ],
   "test_id": "q-lmp-deeper-r-1217-2211",
   "candidate": "lmp-deeper-r",
@@ -27,10 +27,10 @@
   "candidate_sha": "e91ad82a22a145c39bbf522672716ce5953d688b",
   "base_sha": "fc47f50133dfc24152982a4171d2bec6b8df4c7a",
   "tc": "60+0.6",
-  "wave": 5,
+  "wave": 6,
   "final": false,
-  "shard_logs": 14,
-  "updated_at": "2026-12-18T02:10:45+00:00",
+  "shard_logs": 11,
+  "updated_at": "2026-12-18T03:41:22+00:00",
   "history": [
     {
       "test_id": "q-lmp-deeper-r-1217-2211",
@@ -171,6 +171,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-18T02:10:45+00:00"
+    },
+    {
+      "test_id": "q-lmp-deeper-r-1217-2211",
+      "wave": 6,
+      "games": 5030,
+      "llr": -2.342,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -0.35,
+      "elo_ci95": [
+        -5.18,
+        4.49
+      ],
+      "ptnml": [
+        7,
+        612,
+        1281,
+        609,
+        6
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-18T03:41:22+00:00"
     }
   ]
 }
