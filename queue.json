@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "speed-setwise-pawns",
+    "mode": "nonreg",
+    "test_id": "q-speed-setwise-pawns-1218-0845",
+    "sha": "d4e6edea0e500a1a7258bddc5558286fc1ca11d7",
+    "base_sha": "7d19a16473689fa3dcdb8a8c3e4e432e07d5f97e",
+    "started": "2026-12-18T08:45:37Z",
+    "bench": 123710,
+    "evalhash": "801182f3358d99e1"
+  },
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
