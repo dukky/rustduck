@@ -1414,6 +1414,11 @@ fn uci_main() {
             flush_stdout();
             continue;
         }
+        #[cfg(feature = "treestat")]
+        if cmd == "treestat" {
+            search::treestat::dump();
+            continue;
+        }
         if cmd == "perfttest" {
             handle_perft_test(&mut board);
             continue;
