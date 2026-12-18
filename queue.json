@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "history-tuned-1218",
-      "mode": "stc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "history-tuned-1218",
+    "mode": "stc",
+    "test_id": "q-history-tuned-1218-1218-2221",
+    "sha": "57bf25e78b0febe69711b484828e928738adc73f",
+    "base_sha": "52b5fb38c081fcaea610761525be3b5973739aed",
+    "started": "2026-12-18T22:21:07Z",
+    "bench": 121970,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
