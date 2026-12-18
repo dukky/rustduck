@@ -9,19 +9,10 @@
       "mode": "ltc"
     }
   ],
-  "current": {
-    "branch": "speed-movegen-emit",
-    "mode": "nonreg",
-    "test_id": "q-speed-movegen-emit-1218-1043",
-    "sha": "ae342b532ca0e5a5837156c3689c44da03d1c015",
-    "base_sha": "dba895ea0edee836baf93a7b8c923a56174e04fa",
-    "started": "2026-12-18T10:43:10Z",
-    "bench": 131130,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
-  "merges_since_check": 2,
-  "merges_since_ladder": 2,
+  "merges_since_check": 3,
+  "merges_since_ladder": 3,
   "next_seed": 520,
   "consecutive_bursts": 0,
   "identical_merges": [
