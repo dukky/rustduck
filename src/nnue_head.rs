@@ -859,8 +859,14 @@ pub(crate) mod kernels {
     #[inline(always)]
     pub(crate) fn activate(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
         if avx2() {
-            // SAFETY: AVX2 is available.
-            unsafe { activate_avx2(acc, out, base, nnz, n) }
+            // SAFETY: AVX2 (and, for the compress kernel, VBMI2 + VL) is available.
+            unsafe {
+                if nnz_compress() {
+                    activate_avx2_c(acc, out, base, nnz, n)
+                } else {
+                    activate_avx2(acc, out, base, nnz, n)
+                }
+            }
         } else {
             scalar::activate(acc, out, base, nnz, n)
         }
@@ -982,7 +988,21 @@ pub(crate) mod kernels {
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn activate_avx2(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
+    unsafe fn activate_avx2(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
+        // SAFETY: AVX2 is enabled.
+        unsafe { activate_body::<false>(acc, out, base, nnz, n) }
+    }
+
+    #[target_feature(enable = "avx2,avx512f,avx512vl,avx512vbmi2")]
+    unsafe fn activate_avx2_c(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
+        // SAFETY: AVX2 and AVX-512 VBMI2 + VL are enabled.
+        unsafe { activate_body::<true>(acc, out, base, nnz, n) }
+    }
+
+    /// `activate`'s AVX2 body; `C`: the nonzero-chunk list by VPCOMPRESSW
+    /// (callers enable AVX-512 VBMI2 + VL).
+    #[inline(always)]
+    unsafe fn activate_body<const C: bool>(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
         assert!(out.len() == HALF && HALF % 32 == 0);
         // SAFETY: HALF % 32 == 0, all loads/stores in bounds.
         unsafe {
@@ -996,7 +1016,7 @@ pub(crate) mod kernels {
                 let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(i + 16)), c(i + 16 + HALF));
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(out.as_mut_ptr().add(i) as *mut __m256i, v);
-                n = push8z(nnz, n, bv, zero_mask(v));
+                n = push8z_g::<C>(nnz, n, bv, zero_mask(v));
                 bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
             }
         }
@@ -1074,16 +1094,19 @@ pub(crate) mod kernels {
                 };
             }
             // The output sum's multiply-accumulate is one vpdpwssd with VNNI.
+            let c = nnz_compress();
             match if DOT { vnni() } else { 0 } {
                 1 => go!(update_pw_v1),
+                2 if c => go!(update_pw_v2_c),
                 2 => go!(update_pw_v2),
+                _ if c => go!(update_pw_avx2_c),
                 _ => go!(update_pw_avx2),
             }
         }
     }
 
     macro_rules! update_pw_flavour {
-        ($name:ident, $feat:literal, $v:literal) => {
+        ($name:ident, $feat:literal, $v:literal, $c:literal) => {
             #[allow(clippy::too_many_arguments)]
             #[target_feature(enable = $feat)]
             unsafe fn $name<const DOT: bool, const NA: usize, const NS: usize, T: FtRow>(
@@ -1098,13 +1121,15 @@ pub(crate) mod kernels {
                 n: usize,
             ) -> (i64, usize) {
                 // SAFETY: the features of flavour $v are enabled.
-                unsafe { update_pw_body::<DOT, NA, NS, $v, T>(out, src, adds, subs, w, x, base, nnz, n) }
+                unsafe { update_pw_body::<DOT, NA, NS, $v, $c, T>(out, src, adds, subs, w, x, base, nnz, n) }
             }
         };
     }
-    update_pw_flavour!(update_pw_avx2, "avx2", 0);
-    update_pw_flavour!(update_pw_v1, "avx2,avxvnni", 1);
-    update_pw_flavour!(update_pw_v2, "avx2,avx512f,avx512vnni,avx512vl", 2);
+    update_pw_flavour!(update_pw_avx2, "avx2", 0, false);
+    update_pw_flavour!(update_pw_v1, "avx2,avxvnni", 1, false);
+    update_pw_flavour!(update_pw_v2, "avx2,avx512f,avx512vnni,avx512vl", 2, false);
+    update_pw_flavour!(update_pw_avx2_c, "avx2,avx512f,avx512vl,avx512vbmi2", 0, true);
+    update_pw_flavour!(update_pw_v2_c, "avx2,avx512f,avx512vnni,avx512vl,avx512vbmi2", 2, true);
 
     /// Which 512-bit fused update to use: 0 = none (the 256-bit kernels),
     /// 1 = AVX-512BW, 2 = AVX-512BW + VNNI. On only where 512-bit vectors
@@ -1181,7 +1206,7 @@ pub(crate) mod kernels {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
+    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, const C: bool, T: FtRow>(
         out: &mut [i16; H],
         src: &[i16; H],
         adds: &[&T],
@@ -1248,7 +1273,7 @@ pub(crate) mod kernels {
                 let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(a1), b1);
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(x.as_mut_ptr().add(i) as *mut __m256i, v);
-                n = push8z(nnz, n, bv, zero_mask(v));
+                n = push8z_g::<C>(nnz, n, bv, zero_mask(v));
                 bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
             }
             let sum = [_mm256_add_epi32(sum[0], sum[2]), _mm256_add_epi32(sum[1], sum[3])];
@@ -1400,7 +1425,8 @@ pub(crate) mod kernels {
     fn nnz_compress() -> bool {
         static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *HAVE.get_or_init(|| {
-            is_x86_feature_detected!("avx512vbmi2")
+            crate::nnue::avx512::enabled()
+                && is_x86_feature_detected!("avx512vbmi2")
                 && is_x86_feature_detected!("avx512vl")
                 && crate::env_var("NO_NNZ_COMPRESS").is_err()
         })
@@ -1431,6 +1457,24 @@ pub(crate) mod kernels {
     unsafe fn zero_mask(v: __m256i) -> usize {
         // SAFETY: register-only AVX2; callers enable it.
         unsafe { _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(v, _mm256_setzero_si256()))) as usize }
+    }
+
+    /// `push8z`, or with `C` the same list by one VPCOMPRESSW of the 8
+    /// chunk numbers (callers enable AVX-512 VBMI2 + VL).
+    #[inline(always)]
+    unsafe fn push8z_g<const C: bool>(nnz: &mut [u16; NNZ_BUF], n: usize, base: __m128i, zmask: usize) -> usize {
+        if !C {
+            // SAFETY: as push8z.
+            return unsafe { push8z(nnz, n, base, zmask) };
+        }
+        debug_assert!(zmask < 256 && n + 8 <= NNZ_BUF);
+        // SAFETY: as push8z (the store is the same 16 bytes); VBMI2 + VL per caller.
+        unsafe {
+            let keep = (!zmask & 0xFF) as __mmask8;
+            let idx = _mm_add_epi16(base, _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7));
+            _mm_storeu_si128(nnz.as_mut_ptr().add(n) as *mut __m128i, _mm_maskz_compress_epi16(keep, idx));
+            n + (keep as u32).count_ones() as usize
+        }
     }
 
     /// `push8` for a zero mask (< 256), with the 8 chunk numbers of this
