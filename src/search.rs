@@ -1680,22 +1680,37 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
 pub(crate) mod treestat {
     use std::cell::RefCell;
     pub const PRE: u8 = 255;
-    pub struct St { pub node: Vec<(u64, u64)>, pub child: Vec<(u64, u64)>, pub stack: Vec<(u8, u8, u8)> }
-    thread_local!(pub static S: RefCell<St> = RefCell::new(St { node: vec![(0, 0); 25 * 3 * 3], child: vec![(0, 0); 25 * 3 * 7 * 3], stack: Vec::new() }));
+    // node: [depth][type][result] -> (count, nodes)
+    // child: [parent depth][parent type][parent result][rank bucket][child result] -> (count, nodes),
+    // buffered per parent frame and flushed when the parent's result is known.
+    pub struct St { pub node: Vec<(u64, u64)>, pub child: Vec<(u64, u64)>, pub stack: Vec<(u8, u8, u8)>, pub buf: Vec<[(u64, u64); 21]> }
+    thread_local!(pub static S: RefCell<St> = RefCell::new(St { node: vec![(0, 0); 25 * 9], child: vec![(0, 0); 25 * 9 * 21], stack: Vec::new(), buf: Vec::new() }));
     fn rb(r: u8) -> usize { match r { PRE => 0, 0 => 1, 1 => 2, 2..=3 => 3, 4..=7 => 4, 8..=15 => 5, _ => 6 } }
     pub fn enter(depth: i32, ty: u8) -> Option<(u8, u8, u8)> {
-        S.with(|s| { let mut s = s.borrow_mut(); let p = s.stack.last().copied(); s.stack.push((depth.clamp(0, 24) as u8, ty, PRE)); p })
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            let p = s.stack.last().copied();
+            s.stack.push((depth.clamp(0, 24) as u8, ty, PRE));
+            let n = s.stack.len();
+            if s.buf.len() < n { s.buf.push([(0, 0); 21]); } else { s.buf[n - 1] = [(0, 0); 21]; }
+            p
+        })
     }
     pub fn set_rank(r: u8) { S.with(|s| { if let Some(t) = s.borrow_mut().stack.last_mut() { t.2 = r; } }) }
     pub fn exit(parent: Option<(u8, u8, u8)>, res: usize, nodes: u64) {
         S.with(|s| {
             let mut s = s.borrow_mut();
+            let n = s.stack.len();
             let (d, ty, _) = s.stack.pop().unwrap();
             let i = (d as usize * 3 + ty as usize) * 3 + res;
             s.node[i].0 += 1; s.node[i].1 += nodes;
-            if let Some((pd, pt, pr)) = parent {
-                let j = ((pd as usize * 3 + pt as usize) * 7 + rb(pr)) * 3 + res;
-                s.child[j].0 += 1; s.child[j].1 += nodes;
+            // flush this node's children with its own result known
+            let b = s.buf[n - 1];
+            let base = ((d as usize * 3 + ty as usize) * 3 + res) * 21;
+            for k in 0..21 { s.child[base + k].0 += b[k].0; s.child[base + k].1 += b[k].1; }
+            if let Some((_, _, pr)) = parent {
+                let e = &mut s.buf[n - 2][rb(pr) * 3 + res];
+                e.0 += 1; e.1 += nodes;
             }
         })
     }
@@ -1703,7 +1718,7 @@ pub(crate) mod treestat {
         S.with(|s| {
             let mut s = s.borrow_mut();
             for i in 0..s.node.len() { let (c, n) = s.node[i]; if c > 0 { println!("treestat node d {} t {} r {} count {} nodes {}", i / 9, (i / 3) % 3, i % 3, c, n); } }
-            for j in 0..s.child.len() { let (c, n) = s.child[j]; if c > 0 { println!("treestat child pd {} pt {} rank {} r {} count {} nodes {}", j / 63, (j / 21) % 3, (j / 3) % 7, j % 3, c, n); } }
+            for j in 0..s.child.len() { let (c, n) = s.child[j]; if c > 0 { let p = j / 21; println!("treestat child2 pd {} pt {} pr {} rank {} r {} count {} nodes {}", p / 9, (p / 3) % 3, p % 3, (j % 21) / 3, j % 3, c, n); } }
             let st = &mut *s; st.node.iter_mut().for_each(|v| *v = (0, 0)); st.child.iter_mut().for_each(|v| *v = (0, 0));
         })
     }
