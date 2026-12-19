@@ -247,7 +247,7 @@ pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M_S4;
 /// 1,500 gen-15 datagen positions at 5,000 nodes and fitting the score ratio in
 /// win-probability space (18 Dec: this H1536 net 0.903). Re-measure whenever
 /// the embedded net changes. Search and eval never read it. 19 Dec: experts s4 net 0.921 -> 910.
-pub(crate) const LABEL_SCALE_1024: i32 = 910;
+pub(crate) const LABEL_SCALE_1024: i32 = 1024;
 
 /// Feature blocks of 768 rows: king buckets x material bands.
 pub(crate) const fn layout_buckets(l: &KingLayout) -> usize {
