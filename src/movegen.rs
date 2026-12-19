@@ -301,6 +301,20 @@ fn emit_promos<const V: u8>(sink: &mut MoveSink<V>, mut targets: u64, delta: i32
     }
 }
 
+/// `emit_promos` without the queen: the quiet-stage part of a promotion push
+/// (the queen push belongs to the capture stage), in the same order.
+#[inline(always)]
+fn emit_underpromos<const V: u8>(sink: &mut MoveSink<V>, mut targets: u64, delta: i32) {
+    while targets != 0 {
+        let to = targets.trailing_zeros();
+        targets &= targets - 1;
+        let base = 0x8000 | (to as i32 - delta) as u16 | ((to as u16) << 6);
+        for kind in [3u16, 2, 1] {
+            sink.push(Move::from_raw(base | (kind << 12)));
+        }
+    }
+}
+
 /// Set-wise legal pawn moves. Unpinned pawns only need the check-evasion
 /// mask, which applies to whole destination sets; pinned pawns (rare) keep
 /// the per-pawn path with their pin ray. En passant moves come from
@@ -309,6 +323,7 @@ fn emit_promos<const V: u8>(sink: &mut MoveSink<V>, mut targets: u64, delta: i32
 fn gen_pawns_setwise<const V: u8>(
     board: &Board,
     captures_only: bool,
+    quiets_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     non_king: bool,
@@ -345,19 +360,26 @@ fn gen_pawns_setwise<const V: u8>(
             emit_shifted(sink, single & ev, fwd, 0);
             emit_shifted(sink, double, 2 * fwd, 0);
         }
-        emit_shifted(sink, shift(normal & NOT_A_FILE, west) & them & ev, west, 0);
-        emit_shifted(sink, shift(normal & NOT_H_FILE, east) & them & ev, east, 0);
+        if !quiets_only {
+            emit_shifted(sink, shift(normal & NOT_A_FILE, west) & them & ev, west, 0);
+            emit_shifted(sink, shift(normal & NOT_H_FILE, east) & them & ev, east, 0);
+        }
 
         if promo != 0 {
             let push = shift(promo, fwd) & empty & ev;
             if captures_only {
                 // Quiescence set: quiet queen promotions only.
                 emit_shifted(sink, push, fwd, 4);
+            } else if quiets_only {
+                // Quiet stage: the under-promotion pushes (the queen push is a capture-stage move).
+                emit_underpromos(sink, push, fwd);
             } else {
                 emit_promos(sink, push, fwd);
             }
-            emit_promos(sink, shift(promo & NOT_A_FILE, west) & them & ev, west);
-            emit_promos(sink, shift(promo & NOT_H_FILE, east) & them & ev, east);
+            if !quiets_only {
+                emit_promos(sink, shift(promo & NOT_A_FILE, west) & them & ev, west);
+                emit_promos(sink, shift(promo & NOT_H_FILE, east) & them & ev, east);
+            }
         }
 
         // Pinned pawns: destinations limited to the pin ray (and evasions).
@@ -371,7 +393,11 @@ fn gen_pawns_setwise<const V: u8>(
             let one = shift(bit, fwd) & empty;
             if !captures_only {
                 if is_promo {
-                    emit_promos(sink, one & allowed, fwd);
+                    if quiets_only {
+                        emit_underpromos(sink, one & allowed, fwd);
+                    } else {
+                        emit_promos(sink, one & allowed, fwd);
+                    }
                 } else {
                     emit_shifted(sink, one & allowed, fwd, 0);
                     let two = shift(one & third_rank, fwd) & empty & allowed;
@@ -379,6 +405,9 @@ fn gen_pawns_setwise<const V: u8>(
                 }
             } else if is_promo {
                 emit_shifted(sink, one & allowed, fwd, 4);
+            }
+            if quiets_only {
+                continue;
             }
             let caps = PAWN_ATTACKERS[1 - c][sq as usize] & them & allowed;
             for (d, files) in [(west, NOT_A_FILE), (east, NOT_H_FILE)] {
@@ -392,7 +421,7 @@ fn gen_pawns_setwise<const V: u8>(
         }
     }
 
-    if let Some(ep) = board.en_passant {
+    if let Some(ep) = board.en_passant.filter(|_| !quiets_only) {
         let mut from = ep_legal_from;
         while from != 0 {
             let sq = from.trailing_zeros() as u8;
@@ -479,6 +508,7 @@ fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalSta
 pub(crate) fn generate_legal_moves_fused(
     board: &Board,
     captures_only: bool,
+    quiets_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
@@ -486,13 +516,13 @@ pub(crate) fn generate_legal_moves_fused(
     #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if crate::emit::avx512::available() {
         // SAFETY: the CPU supports the features `fused_avx512` enables.
-        return unsafe { fused_avx512(board, captures_only, st, ep_legal_from, moves) };
+        return unsafe { fused_avx512(board, captures_only, quiets_only, st, ep_legal_from, moves) };
     }
     #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     if USE_NEON_EMIT {
-        return fused_impl::<EMIT_NEON>(board, captures_only, st, ep_legal_from, moves);
+        return fused_impl::<EMIT_NEON>(board, captures_only, quiets_only, st, ep_legal_from, moves);
     }
-    fused_impl::<EMIT_SCALAR>(board, captures_only, st, ep_legal_from, moves)
+    fused_impl::<EMIT_SCALAR>(board, captures_only, quiets_only, st, ep_legal_from, moves)
 }
 
 /// Whether aarch64 builds use the NEON table writer (see REPORT: measured).
@@ -509,11 +539,12 @@ const USE_NEON_EMIT: bool = true;
 unsafe fn fused_avx512(
     board: &Board,
     captures_only: bool,
+    quiets_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
 ) {
-    fused_impl::<EMIT_AVX512>(board, captures_only, st, ep_legal_from, moves)
+    fused_impl::<EMIT_AVX512>(board, captures_only, quiets_only, st, ep_legal_from, moves)
 }
 
 /// The generator with move writer `V` (`EMIT_*`).
@@ -521,6 +552,7 @@ unsafe fn fused_avx512(
 pub(crate) fn fused_impl<const V: u8>(
     board: &Board,
     captures_only: bool,
+    quiets_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
@@ -536,13 +568,13 @@ pub(crate) fn fused_impl<const V: u8>(
     let own = bb.occ[c];
     let them = bb.occ[1 - c];
     let occ = own | them;
-    let target_mask = if captures_only { them } else { !own };
+    let target_mask = if captures_only { them } else if quiets_only { !occ } else { !own };
 
     // Double check: only king moves (and en passant, which the caller has
     // already tested via make/undo) can be legal.
     let non_king = st.check_count < 2;
 
-    gen_pawns_setwise(board, captures_only, st, ep_legal_from, non_king, &mut sink);
+    gen_pawns_setwise(board, captures_only, quiets_only, st, ep_legal_from, non_king, &mut sink);
 
     if non_king {
         // A pinned knight never has a legal move.
@@ -792,14 +824,14 @@ mod tests {
             "R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1",
             "r3k2r/1P4P1/8/2pPp3/8/8/1p4p1/R3K2R w KQkq e6 0 1",
         ];
-        let mut writers: Vec<(&str, fn(&Board, bool, &LegalState, u64, &mut Vec<Move>))> =
+        let mut writers: Vec<(&str, fn(&Board, bool, bool, &LegalState, u64, &mut Vec<Move>))> =
             vec![("scalar", fused_impl::<EMIT_SCALAR>)];
         #[cfg(target_arch = "aarch64")]
         writers.push(("neon", fused_impl::<EMIT_NEON>));
         #[cfg(target_arch = "x86_64")]
         if crate::emit::avx512::available() {
             // SAFETY: the features were detected just above.
-            writers.push(("avx512", |b, c, st, ep, m| unsafe { fused_avx512(b, c, st, ep, m) }));
+            writers.push(("avx512", |b, c, q, st, ep, m| unsafe { fused_avx512(b, c, q, st, ep, m) }));
         }
         eprintln!("move writers tested: {:?}", writers.iter().map(|w| w.0).collect::<Vec<_>>());
         let mut rng = 0x0bad_5eed_1234_5678u64;
@@ -811,13 +843,13 @@ mod tests {
                 board.set_fen(fen);
                 for _ in 0..80 {
                     let st = board.legal_state(board.side_to_move);
-                    for captures_only in [false, true] {
+                    for (captures_only, quiets_only) in [(false, false), (true, false), (false, true)] {
                         // En passant sources are exercised by the fused-vs-reference test.
-                        fused_impl::<EMIT_SCALAR>(&board, captures_only, &st, 0, &mut want);
+                        fused_impl::<EMIT_SCALAR>(&board, captures_only, quiets_only, &st, 0, &mut want);
                         max_moves = max_moves.max(want.len());
                         for (name, f) in &writers {
-                            f(&board, captures_only, &st, 0, &mut got);
-                            assert_eq!(want, got, "{name} captures_only={captures_only} in a line from {fen}");
+                            f(&board, captures_only, quiets_only, &st, 0, &mut got);
+                            assert_eq!(want, got, "{name} captures_only={captures_only} quiets_only={quiets_only} in a line from {fen}");
                         }
                     }
                     board.generate_legal_moves(false, &mut want);
