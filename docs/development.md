@@ -313,6 +313,30 @@ monthly, whichever comes first:
 4. **Re-tune** eval weights after any large search change, since tuned values
    drift as search changes.
 
+## Results by runner hardware (19 Dec 2026)
+
+CI runners are a mix (in the 19 Dec corr-tuned STC: 20% Zen 3, AVX2 only;
+30% Zen 4; 11% Zen 5; 40% AVX-512 Xeons). Each game is still a fair paired
+comparison on one machine, so the mix cannot favour either engine, but the
+overall Elo is an average over CI's hardware, which has more AVX-512 than
+testers' machines. `scripts/sprt_by_cpu.py <test id>` (the run name between
+`SPRT ` and ` wave`) splits any SPRT's games by hardware class from the shard
+artifacts (about 2 minutes; artifacts last 90 days).
+
+How it is used:
+- **Search and tuning changes:** nothing new. Their effect does not depend
+  on hardware; the split is for curiosity only.
+- **Changes that move speed** (net size or shape, a new embedded net, SIMD
+  kernels, eval cost): after the verdict, run the split and record the
+  `avx2` row in plan.md next to the result. A pass merges as usual unless
+  the `avx2` row's upper 95% bound is below 0 (clearly worse on AVX2-only
+  machines). If it is, or the row is too small to say (CI under about +-10),
+  run a short confirmation with every runner on the AVX2 path
+  (`RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1` for both engines) before a
+  release ships the change.
+- **Before a release:** split the release's speed-affecting merges the same
+  way, so the notes can say how the build behaves on AVX2-only hardware.
+
 ## Paired ladder deltas
 
 `python3 scripts/ci.py ladder-delta --old <sha> --new <sha> [--tc 40+0.4]
