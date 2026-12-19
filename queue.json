@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "research-steer-50-10",
+    "mode": "stc",
+    "test_id": "q-research-steer-50-10-1219-1020",
+    "sha": "19e63c3d36cd6820214e125b67dca8b1d0f15489",
+    "base_sha": "6caf5e1d12638f3002ac4ccf557890abef8d0d01",
+    "started": "2026-12-19T10:20:43Z",
+    "bench": 132719,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
