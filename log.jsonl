@@ -1003,3 +1003,4 @@
 {"branch": "hindsight-150", "logged_at": "2026-12-19T17:04:27Z", "mode": "stc", "outcome": "needs-human", "reason": "rebase conflict"}
 {"base_sha": "c373ac2447827c10cfc205c76ca7be0711ff5ff7", "branch": "nmp-gap-200", "logged_at": "2026-12-19T17:06:05Z", "mode": "stc", "outcome": "dispatched", "priority": {"considered": 2, "gain": 13.57, "gain_source": "base-rate", "p_accept": 0.283, "rule": "score", "runner_hours": 25.89, "samples": 134, "score": 0.1482}, "sha": "ad5bb649088d2eb5ff16c596b3182919c9180552", "test_id": "q-nmp-gap-200-1219-1706"}
 {"branch": "fast-load", "logged_at": "2026-12-19T18:16:17Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
+{"branch": "fast-load", "logged_at": "2026-12-19T19:54:23Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
