@@ -12,6 +12,14 @@
     {
       "branch": "hindsight-150",
       "mode": "stc"
+    },
+    {
+      "branch": "lmr-cutoffs-1024",
+      "mode": "stc"
+    },
+    {
+      "branch": "lmr-ttcap-1024",
+      "mode": "stc"
     }
   ],
   "current": {
