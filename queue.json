@@ -5,14 +5,7 @@
       "mode": "stc"
     }
   ],
-  "current": {
-    "branch": "main",
-    "mode": "ladder",
-    "test_id": "q-ladder-1219-0410",
-    "sha": "396a5776491e67113045d75a810304525948deb0",
-    "base_sha": "396a5776491e67113045d75a810304525948deb0",
-    "started": "2026-12-19T04:10:17Z"
-  },
+  "current": null,
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
