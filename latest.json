@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -1.403,
+  "llr": -2.44,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    3,
-    73,
-    153,
-    59,
-    0
+    8,
+    217,
+    440,
+    197,
+    2
   ],
-  "pairs": 288,
-  "games": 576,
-  "elo": -12.07,
+  "pairs": 864,
+  "games": 1728,
+  "elo": -6.43,
   "elo_ci95": [
-    -26.23,
-    2.06
+    -14.83,
+    1.95
   ],
   "test_id": "q-hindsight-150-1219-2042",
   "candidate": "hindsight-150",
@@ -27,10 +27,10 @@
   "candidate_sha": "41bd2b881df12fb6e0a1123127b9833eecd2ad50",
   "base_sha": "c9c1b34e721ad63ebb1cb6858d480ec7dbdaee5c",
   "tc": "10+0.1",
-  "wave": 1,
+  "wave": 2,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-19T20:50:32+00:00",
+  "updated_at": "2026-12-19T21:01:14+00:00",
   "history": [
     {
       "test_id": "q-hindsight-150-1219-2042",
@@ -59,6 +59,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-19T20:50:32+00:00"
+    },
+    {
+      "test_id": "q-hindsight-150-1219-2042",
+      "wave": 2,
+      "games": 1728,
+      "llr": -2.44,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -6.43,
+      "elo_ci95": [
+        -14.83,
+        1.95
+      ],
+      "ptnml": [
+        8,
+        217,
+        440,
+        197,
+        2
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "10+0.1",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-19T21:01:14+00:00"
     }
   ]
 }
