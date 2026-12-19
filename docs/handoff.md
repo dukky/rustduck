@@ -101,8 +101,9 @@ itself (every 5 merges) or by a human.
 Production nets are trained on the 9600X desktop (CPU trainer
 `tools/nnue-trainer`, AVX-512, ~3x the M3; see docs/desktop-9600x-setup.md);
 the laptop's Metal GPU trainer (`tools/nnue-trainer-metal`) runs net-shape
-experiments on a fixed pool. GitHub Actions is for testing only since
-2026-11-11 (no bulk datagen or training there). `scripts/netloop.py` pulls datagen output, trains, screens on
+experiments on a fixed pool. GitHub Actions was testing-only from
+2026-11-11; since 19 Dec 2026 capped datagen in idle windows is allowed once a
+data test shows it pays (never training; see docs/standing-rules.md). `scripts/netloop.py` pulls datagen output, trains, screens on
 best-scale validation loss (val.bin + val17x2), embeds the net on a
 `nnue-<id>` branch and queues the gate; every run, failed or not, gets a row
 in `net/experiments.jsonl`. `netloop.py auto` runs unattended but only

@@ -89,8 +89,12 @@ kept here: each machine has a gitignored `CLAUDE.local.md` for those.
   a row in plan.md's deferred-actions table with its trigger).
 
 ## Compute
-- GitHub Actions is for testing only (SPRTs, ladders, peer matches), never
-  bulk datagen or training.
+- GitHub Actions is first for testing (SPRTs, ladders, peer matches). Datagen
+  there is allowed again (owner, 19 Dec 2026; GitHub's terms allow work for
+  the repository's own software, and the embedded net is part of it), but only
+  capped, in idle queue windows, and only once a data test shows fresh data
+  pays. Never training there. Testing must never be starved, and the usage
+  must never look excessive: losing Actions would cost the whole test pipeline.
 - Own-data datagen is no longer the main data source (T80 accepted 5 Dec);
   restart it only if a test shows own data still adds Elo on top of T80.
 - **GPU power cap:** the owner sets it by hand on Windows: 150 W overnight,

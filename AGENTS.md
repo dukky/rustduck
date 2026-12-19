@@ -435,5 +435,5 @@ See `plan.md` for the live version (its Status table is the source of truth; the
    in the shallow tree. Post-release search order is in `plan.md`. Other engines are benchmarks only: never port their
    code, formulas or constants.
 3. **Nets:** our self-play plus Lc0 test80 data (ODbL, accepted 5 Dec; notice in CREDITS.md). Recipe science before
-   bigger nets; GPU jobs only with a stated expected gain. GitHub Actions is for testing only (no bulk datagen or training).
+   bigger nets; GPU jobs only with a stated expected gain. GitHub Actions is first for testing; capped datagen in idle windows is allowed once a data test shows it pays (19 Dec), never training.
 4. Preserve no-dependency constraint.

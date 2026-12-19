@@ -205,8 +205,9 @@ against the current `main`, so a stale base can't happen.
   The `dispatched` log row carries a `priority` field with the score and its
   inputs. `python3 scripts/queue.py rates` prints the base rates and the pick
   order for the live queue without changing anything.
-- **Datagen bursts** (disabled since 2026-11-11, `burst.enabled` false: CI
-  is for testing only). When the item the queue would start next scores below
+- **Datagen bursts** (disabled since 2026-11-11, `burst.enabled` false; since
+  19 Dec 2026 the owner allows capped datagen in idle windows once a data test
+  shows it pays, so bursts may be re-enabled then: see docs/standing-rules.md). When the item the queue would start next scores below
   `burst.below_score` (0.1 in the settings; scores scale with 1/shards, so
   retune it when the lanes change), or nothing is pending (`burst.when_idle`),
   it runs one datagen seed on the foreground runners instead (`burst` block:
