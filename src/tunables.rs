@@ -136,7 +136,7 @@ tunables! {
     see_quiet_max_depth, "SeeQuietMaxDepth", 8, 3, 12;
     see_capture_max_depth, "SeeCaptureMaxDepth", 6, 2, 10;
     probcut_min_depth, "ProbcutMinDepth", 5, 3, 9;
-    probcut_reduction, "ProbcutReduction", 3, 2, 6;
+    probcut_reduction, "ProbcutReduction", 4, 2, 6;
     // IIR from this depth (>= 4: futility/RFP/razoring decide on the true depth).
     iir_min_depth, "IirMinDepth", 4, 4, 10;
     // Aspiration: each fail widens the failing side by AspirationWindow * AspirationWidenMul,
