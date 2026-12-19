@@ -98,7 +98,7 @@ tunables! {
     lmr_priority_1024, "LmrPriority1024", 1246, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1088, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
-    lmr_tt_capture_1024, "LmrTtCapture1024", 0, 0, 2048;
+    lmr_tt_capture_1024, "LmrTtCapture1024", 1024, 0, 2048;
     lmr_cutoffs_1024, "LmrCutoffs1024", 0, 0, 2048;
     lmr_cutoffs_min, "LmrCutoffsMin", 2, 0, 8;
     // Rounding of the summed fractional reduction (512 = to nearest).
