@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "se-reuse",
+    "mode": "ltc",
+    "test_id": "q-se-reuse-1219-2225",
+    "sha": "74ab187eaa4197ba3615c9e6e52993d70c59ae3c",
+    "base_sha": "095b4c7df12413ce284a23411da365b7bdc1f994",
+    "started": "2026-12-19T22:25:28Z",
+    "bench": 120666,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
