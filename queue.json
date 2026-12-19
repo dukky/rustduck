@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "tt-pv-1024",
+      "mode": "stc"
+    }
+  ],
   "current": {
     "branch": "research-steer-50-10",
     "mode": "stc",
