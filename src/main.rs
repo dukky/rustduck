@@ -634,6 +634,75 @@ impl Board {
         st
     }
 
+    /// Whether the generator would produce `mv` for the side to move, decided
+    /// without generating: Some(answer) for pawn, knight, bishop, rook and queen
+    /// moves; None for king moves, castling and en passant (callers generate).
+    #[inline]
+    fn move_is_legal_fast(&self, mv: Move) -> Option<bool> {
+        use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        if mv.is_castle() || mv.is_en_passant() {
+            return None;
+        }
+        let side = self.side_to_move;
+        let c = color_index(side);
+        let e = 1 - c;
+        let (from, to) = (mv.from() as usize, mv.to() as usize);
+        let Some(p) = self.squares[from] else {
+            return Some(false);
+        };
+        if p.color != side {
+            return Some(false);
+        }
+        if p.kind == PieceType::King {
+            return None;
+        }
+        let bb = &self.bb;
+        let to_bit = 1u64 << to;
+        if (bb.occ[c] | bb.pieces[e][5]) & to_bit != 0 {
+            return Some(false);
+        }
+        let occ = bb.occ[c] | bb.occ[e];
+        let reach = if p.kind == PieceType::Pawn {
+            let last = if c == 0 { to / 8 == 7 } else { to / 8 == 0 };
+            if last != mv.promotion().is_some() {
+                return Some(false);
+            }
+            let fwd: isize = if c == 0 { 8 } else { -8 };
+            let one = from as isize + fwd;
+            let start = if c == 0 { from / 8 == 1 } else { from / 8 == 6 };
+            let capture = PAWN_ATTACKERS[c][to] & (1u64 << from) != 0 && bb.occ[e] & to_bit != 0;
+            let push1 = to as isize == one && occ & to_bit == 0;
+            let push2 = start && to as isize == one + fwd && occ & (1u64 << one) == 0 && occ & to_bit == 0;
+            capture || push1 || push2
+        } else {
+            if mv.promotion().is_some() {
+                return Some(false);
+            }
+            let att = match p.kind {
+                PieceType::Knight => KNIGHT_ATTACKS[from],
+                PieceType::Bishop => bishop_attacks(from, occ),
+                PieceType::Rook => rook_attacks(from, occ),
+                _ => bishop_attacks(from, occ) | rook_attacks(from, occ),
+            };
+            att & to_bit != 0
+        };
+        if !reach {
+            return Some(false);
+        }
+        let st = self.legal_state(side);
+        if st.check_count >= 2 || st.evasion_mask & to_bit == 0 {
+            return Some(false);
+        }
+        let from_bit = 1u64 << from;
+        if st.pinned & from_bit != 0 {
+            let ray = st.pin_rays.iter().copied().find(|r| r & from_bit != 0).unwrap_or(0);
+            if ray & to_bit == 0 {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
     #[cfg(test)]
     fn legal_filter_state(&self, color: Color) -> (usize, u64, [u64; 64]) {
         let mut pin_masks = [u64::MAX; 64];
@@ -1531,6 +1600,67 @@ mod legal_filter_tests {
             walk(board, depth - 1, fen);
             board.undo_move(mv, undo);
         }
+    }
+
+    fn walk_fast_legal(board: &mut Board, depth: u32, fen: &str, checked: &mut usize) {
+        let mut legal = Vec::new();
+        board.generate_legal_moves(false, &mut legal);
+        let raw: std::collections::HashSet<u16> = legal.iter().map(|m| m.raw()).collect();
+        let own = board.bb.occ[color_index(board.side_to_move)];
+        let promos = [None, Some(PieceType::Knight), Some(PieceType::Bishop), Some(PieceType::Rook), Some(PieceType::Queen)];
+        for from in 0..64u8 {
+            if own & (1u64 << from) == 0 {
+                continue;
+            }
+            for to in 0..64u8 {
+                if to == from {
+                    continue;
+                }
+                for promo in promos {
+                    let mv = Move::new(from, to, promo, false, false);
+                    if let Some(ok) = board.move_is_legal_fast(mv) {
+                        *checked += 1;
+                        assert_eq!(ok, raw.contains(&mv.raw()), "{} {fen} / {}", move_to_uci(mv), crate::tune::board_to_fen(board));
+                    }
+                }
+            }
+        }
+        for mv in &legal {
+            if board.move_is_legal_fast(*mv) == Some(false) {
+                panic!("legal move rejected: {} in {}", move_to_uci(*mv), crate::tune::board_to_fen(board));
+            }
+        }
+        if depth == 0 {
+            return;
+        }
+        for mv in legal {
+            let undo = board.make_move(mv);
+            walk_fast_legal(board, depth - 1, fen, checked);
+            board.undo_move(mv, undo);
+        }
+    }
+
+    /// `move_is_legal_fast` (the staged picker's hash-move check) must agree
+    /// with the generator on every from/to/promotion it decides.
+    #[test]
+    fn fast_legality_matches_generator() {
+        let positions = [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+            "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+            "4r1k1/8/8/b7/7q/8/3PN3/4K3 w - - 0 1",
+            "8/P7/8/8/8/8/7p/7k w - - 0 1",
+            "8/8/8/K2pP2q/8/8/8/7k w - d6 0 1",
+        ];
+        let mut board = Board::new();
+        let mut checked = 0usize;
+        for fen in positions {
+            board.set_fen(fen);
+            walk_fast_legal(&mut board, 2, fen, &mut checked);
+        }
+        assert!(checked > 1_000_000, "only {checked} moves checked");
     }
 
     /// The fused legal generator must reproduce the pseudo-generate-then-
