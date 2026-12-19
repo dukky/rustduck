@@ -1,15 +1,20 @@
 {
   "pending": [
     {
-      "branch": "corr-band-32",
-      "mode": "stc"
-    },
-    {
       "branch": "hindsight-150",
       "mode": "stc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "corr-band-32",
+    "mode": "stc",
+    "test_id": "q-corr-band-32-1219-2003",
+    "sha": "b79127f7892d447ef9230271fcf83a177f3ea338",
+    "base_sha": "9a8ab621f9e0d4522d36a2231bdca945d989cfea",
+    "started": "2026-12-19T20:03:24Z",
+    "bench": 123003,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
