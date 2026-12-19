@@ -381,6 +381,10 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// Singular verdict cache (`SeReuseGap`): recent clearly-singular
+    /// verifications by position, so the next iteration's visit to the same
+    /// node can extend without re-verifying. Allocated on first use.
+    se_cache: Vec<u64>,
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -393,6 +397,20 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+}
+
+/// Entries in the singular verdict cache (`Search::se_cache`): 512 KB.
+const SE_CACHE: usize = 1 << 16;
+
+/// Cache word: key's top 32 bits, move (16), depth (8), gap in cp / 4 (8).
+fn se_cache_pack(key: u64, mv: u16, depth: i32, gap: i32) -> u64 {
+    (key & 0xffff_ffff_0000_0000) | (u64::from(mv) << 16) | ((depth.clamp(0, 255) as u64) << 8) | (gap / 4).clamp(1, 255) as u64
+}
+
+/// (move, depth, gap in cp) of a cache word for `key`, if it holds one.
+fn se_cache_get(word: u64, key: u64) -> Option<(u16, i32, i32)> {
+    (word != 0 && (word ^ key) >> 32 == 0)
+        .then(|| (((word >> 16) & 0xffff) as u16, ((word >> 8) & 0xff) as i32, (word & 0xff) as i32 * 4))
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -427,6 +445,7 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            se_cache: Vec::new(),
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -2123,7 +2142,35 @@ fn negamax_body(
                     && entry.depth as i32 >= depth - crate::tunables::se_tt_depth_slack()
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
+                    // Verdict reuse: this node's TT move was verified singular
+                    // by at least SeReuseGap at a depth within SeReuseSlack of
+                    // this one (usually the previous iteration): extend
+                    // without searching the alternatives again.
+                    let reuse_gap = crate::tunables::se_reuse_gap();
+                    let slot = (key as usize) & (SE_CACHE - 1);
+                    if reuse_gap > 0 {
+                        if search.se_cache.is_empty() {
+                            search.se_cache = vec![0; SE_CACHE];
+                        }
+                        if let Some((cmv, cdepth, cgap)) = se_cache_get(search.se_cache[slot], key) {
+                            if cmv == mv.raw() && cdepth + crate::tunables::se_reuse_slack() >= depth && cgap >= reuse_gap {
+                                extension = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if extension == 0 && stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
+            if let Some(entry) = tt_entry {
+                let tt_score = score_from_tt(entry.score, ply);
+                if entry.best == Some(mv)
+                    && matches!(entry.bound, Bound::Lower | Bound::Exact)
+                    && entry.depth as i32 >= depth - crate::tunables::se_tt_depth_slack()
+                    && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
+                {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    let slot = (key as usize) & (SE_CACHE - 1);
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
@@ -2146,6 +2193,13 @@ fn negamax_body(
                     search.excluded[ply] = None;
                     if search.stop {
                         return 0;
+                    }
+                    if !search.se_cache.is_empty() {
+                        search.se_cache[slot] = if s < singular_beta {
+                            se_cache_pack(key, mv.raw(), depth, singular_beta - s)
+                        } else {
+                            0
+                        };
                     }
                     if s < singular_beta {
                         extension = 1;
