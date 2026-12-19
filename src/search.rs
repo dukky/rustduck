@@ -2202,13 +2202,18 @@ fn negamax_body(
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
-            && depth <= 3
+            && depth <= crate::tunables::lmp_max_depth().max(3)
             && best > -(MATE_SCORE - 1000)
         {
+            // Depths 1-3: the tuned table. Deeper (LmpMaxDepth > 3): a
+            // limit growing with depth squared, LmpDeepBase + d^2 *
+            // LmpDeepMul16 / 16 (late quiets at deep expected all-nodes
+            // take ~12% of nodes there and refute about 1 call in 500).
             let mut limit = match depth {
                 1 => params.lmp_limit_d1,
                 2 => params.lmp_limit_d2,
-                _ => params.lmp_limit_d3,
+                3 => params.lmp_limit_d3,
+                _ => (crate::tunables::lmp_deep_base() + depth * depth * crate::tunables::lmp_deep_mul_16() / 16) as usize,
             };
             // Good history lets a quiet through the move-count gate later, bad
             // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
