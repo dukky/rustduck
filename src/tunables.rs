@@ -115,6 +115,10 @@ tunables! {
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
+    // Re-search depth steering after a reduced move beats alpha (search.rs): +1 ply above
+    // alpha + deeper margin, -1 ply at or below alpha + shallower margin; 0 = off.
+    research_deeper_margin, "ResearchDeeperMargin", 0, 0, 400;
+    research_shallower_margin, "ResearchShallowerMargin", 0, 0, 100;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
