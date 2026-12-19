@@ -79,8 +79,8 @@ tunables! {
     se_path_plies_x4, "SePathPliesX4", 8, 4, 24;
     // Singular verdict reuse (search.rs): min verified gap in cp to extend a revisit without
     // re-verifying (0 = off), and how many plies deeper than the cached check it may be.
-    se_reuse_gap, "SeReuseGap", 0, 0, 400;
-    se_reuse_slack, "SeReuseSlack", 1, 0, 4;
+    se_reuse_gap, "SeReuseGap", 120, 0, 400;
+    se_reuse_slack, "SeReuseSlack", 2, 0, 4;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
