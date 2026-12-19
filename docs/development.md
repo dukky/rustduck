@@ -323,19 +323,13 @@ testers' machines. `scripts/sprt_by_cpu.py <test id>` (the run name between
 `SPRT ` and ` wave`) splits any SPRT's games by hardware class from the shard
 artifacts (about 2 minutes; artifacts last 90 days).
 
-How it is used:
-- **Search and tuning changes:** nothing new. Their effect does not depend
-  on hardware; the split is for curiosity only.
-- **Changes that move speed** (net size or shape, a new embedded net, SIMD
-  kernels, eval cost): after the verdict, run the split and record the
-  `avx2` row in plan.md next to the result. A pass merges as usual unless
-  the `avx2` row's upper 95% bound is below 0 (clearly worse on AVX2-only
-  machines). If it is, or the row is too small to say (CI under about +-10),
-  run a short confirmation with every runner on the AVX2 path
-  (`RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1` for both engines) before a
-  release ships the change.
-- **Before a release:** split the release's speed-affecting merges the same
-  way, so the notes can say how the build behaves on AVX2-only hardware.
+**Trial, not a rule (owner, 19 Dec):** no gate or process change yet. Run
+the split on the next few speed-moving results (the experts net first, then
+any other net or kernel change) and record the `avx2` row in plan.md. Adopt a
+rule only if a split ever shows something the overall result hid (a change
+clearly better on AVX-512 than on AVX2-only machines). If, after a handful
+of speed-moving changes, the classes always agree within noise, drop the
+idea and keep the script as a diagnostic.
 
 ## Paired ladder deltas
 
