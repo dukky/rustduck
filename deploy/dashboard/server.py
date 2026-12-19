@@ -759,6 +759,8 @@ def build_status():
     for r in qlog:
         events.append({"branch": r.get("branch"), "mode": r.get("mode"), "outcome": r.get("outcome"),
                        "elo": r.get("elo"), "ci": r.get("elo_ci95"), "games": r.get("games"),
+                       "llr": r.get("llr"), "llr_bounds": r.get("llr_bounds"),
+                       "bounds": r.get("llr_bounds"),
                        "verdict": r.get("verdict"), "reason": r.get("reason"),
                        "test_id": r.get("test_id"), "sha": (r.get("sha") or "")[:7],
                        "when": parse_when(r.get("logged_at")), "seed": r.get("seed"),
