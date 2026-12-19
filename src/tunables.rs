@@ -115,6 +115,11 @@ tunables! {
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
+    // Hindsight depth adjustment (search.rs): parent reduction at least this many plies, and
+    // eval swing margins for +1 / -1 ply (0 = off).
+    hindsight_min_reduction, "HindsightMinReduction", 2, 1, 8;
+    hindsight_extend_margin, "HindsightExtendMargin", 0, 0, 1000;
+    hindsight_reduce_margin, "HindsightReduceMargin", 0, 0, 1000;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the

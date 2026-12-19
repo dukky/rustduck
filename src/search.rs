@@ -379,6 +379,9 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    /// LMR reduction (plies) the parent at this ply applied to the child it is
+    /// searching now; 0 outside that reduced search (hindsight adjustment).
+    reduction: [i8; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -425,6 +428,7 @@ impl Search {
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            reduction: [0; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -1875,6 +1879,27 @@ fn negamax_body(
         _ => false,
     };
 
+    // Hindsight depth adjustment (public idea, our own terms): when the parent
+    // reduced the move into this node, compare where the move left the parent
+    // (minus our static eval) with the parent's own static eval. Much better
+    // for the parent than it expected: search one ply deeper; much worse:
+    // one ply shallower. Margins 0 = off.
+    if let Some(se) = static_eval {
+        if !pv_node && excluded.is_none() && ply >= 1 && search.reduction[ply - 1] as i32 >= crate::tunables::hindsight_min_reduction() {
+            let parent = search.static_evals[ply - 1];
+            if parent != NO_EVAL {
+                let swing = -se - parent;
+                let up = crate::tunables::hindsight_extend_margin();
+                let down = crate::tunables::hindsight_reduce_margin();
+                if up > 0 && swing > up {
+                    depth += 1;
+                } else if down > 0 && swing < -down && depth >= 2 {
+                    depth -= 1;
+                }
+            }
+        }
+    }
+
     let params = engine.search_params;
 
     if let Some(se) = static_eval {
@@ -2428,6 +2453,7 @@ fn negamax_body(
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
+            search.reduction[ply] = reduction.min(i8::MAX as i32) as i8;
             score = -negamax(
                 board,
                 reduced_depth,
@@ -2443,6 +2469,7 @@ fn negamax_body(
                 Some(gives_check),
                 reduced || !cut_node,
             );
+            search.reduction[ply] = 0;
 
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
