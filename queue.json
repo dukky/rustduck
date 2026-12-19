@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "experts-s4",
-      "mode": "stc",
-      "front": true
-    },
-    {
       "branch": "tt-pv-1024",
       "mode": "stc"
     },
@@ -26,7 +21,17 @@
       "mode": "stc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "experts-s4",
+    "mode": "stc",
+    "front": true,
+    "test_id": "q-experts-s4-1219-1242",
+    "sha": "6878a1422bc512a101dfa73098c20f894f34d71c",
+    "base_sha": "3e871b0e9687321211e84fe93fefde96ffaba589",
+    "started": "2026-12-19T12:42:30Z",
+    "bench": 130374,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 1,
   "merges_since_ladder": 1,
