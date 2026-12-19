@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "corr-tuned-1219",
-      "mode": "stc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "corr-tuned-1219",
+    "mode": "stc",
+    "test_id": "q-corr-tuned-1219-1219-0526",
+    "sha": "84fe46ed3820f442df5802bfa5fad6a6aadc5880",
+    "base_sha": "621ab09c0ca36a1f5cdbcc4addf4f9ce2c0214ca",
+    "started": "2026-12-19T05:26:13Z",
+    "bench": 125749,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
