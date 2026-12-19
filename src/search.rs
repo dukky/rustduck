@@ -2437,9 +2437,21 @@ fn negamax_body(
             );
 
             if reduced && score > alpha && !search.stop {
+                // Re-search depth steering (public idea, our margins): one ply
+                // deeper when the reduced search cleared alpha by a wide margin,
+                // one ply shallower (still deeper than the reduced search) when it
+                // barely did. Margins 0 = off (full-depth re-search as before).
+                let mut research_depth = depth - 1;
+                let deeper = crate::tunables::research_deeper_margin();
+                let shallower = crate::tunables::research_shallower_margin();
+                if deeper > 0 && score > alpha + deeper && research_depth < MAX_PLY as i32 - 1 {
+                    research_depth += 1;
+                } else if shallower > 0 && score <= alpha + shallower && research_depth - 1 > reduced_depth {
+                    research_depth -= 1;
+                }
                 score = -negamax(
                     board,
-                    depth - 1,
+                    research_depth,
                     -alpha - 1,
                     -alpha,
                     ply + 1,
