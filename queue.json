@@ -1,18 +1,19 @@
 {
-  "pending": [],
-  "current": {
-    "branch": "cont-piece-to",
-    "mode": "nonreg",
-    "test_id": "q-cont-piece-to-1219-0102",
-    "sha": "ceda4f6b7fd672998b00f1739c6d15e500b5ee8c",
-    "base_sha": "4eebb88ead2467f17f3f667fe1a2eb699bc01846",
-    "started": "2026-12-19T01:02:30Z",
-    "bench": 135700,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
-  "check_base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9",
-  "merges_since_check": 4,
-  "merges_since_ladder": 4,
+  "pending": [
+    {
+      "branch": "main",
+      "mode": "ltc-check",
+      "base": "26314bbdfe082a11bd6c1d51ef8b52dac7ec4fc9"
+    },
+    {
+      "branch": "main",
+      "mode": "ladder"
+    }
+  ],
+  "current": null,
+  "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
+  "merges_since_check": 0,
+  "merges_since_ladder": 0,
   "next_seed": 526,
   "consecutive_bursts": 0,
   "identical_merges": [
