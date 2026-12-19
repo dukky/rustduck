@@ -404,12 +404,12 @@ const SE_CACHE: usize = 1 << 16;
 
 /// Cache word: key's top 32 bits, move (16), depth (8), gap in cp / 4 (8).
 fn se_cache_pack(key: u64, mv: u16, depth: i32, gap: i32) -> u64 {
-    (key & 0xffff_ffff_0000_0000) | (u64::from(mv) << 16) | ((depth.clamp(0, 255) as u64) << 8) | (gap / 4).clamp(1, 255) as u64
+    (key & 0xffff_ffff_0000_0000) | (u64::from(mv) << 16) | ((depth.clamp(0, 255) as u64) << 8) | if gap > 0 { (gap / 4).clamp(1, 255) as u64 } else { 0 }
 }
 
 /// (move, depth, gap in cp) of a cache word for `key`, if it holds one.
 fn se_cache_get(word: u64, key: u64) -> Option<(u16, i32, i32)> {
-    (word != 0 && (word ^ key) >> 32 == 0)
+    (word != 0 && (word ^ key) >> 32 == 0 && (word >> 16) & 0xffff != 0)
         .then(|| (((word >> 16) & 0xffff) as u16, ((word >> 8) & 0xff) as i32, (word & 0xff) as i32 * 4))
 }
 
@@ -2126,6 +2126,7 @@ fn negamax_body(
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
+        let mut reused = false;
         // Singular path budget: at most one singular extension per
         // SePathPliesX4 / 4 plies from the root. Unbounded, a line of singular
         // TT moves (most often the PV) is extended at every ply and its depth
@@ -2153,15 +2154,30 @@ fn negamax_body(
                             search.se_cache = vec![0; SE_CACHE];
                         }
                         if let Some((cmv, cdepth, cgap)) = se_cache_get(search.se_cache[slot], key) {
-                            if cmv == mv.raw() && cdepth + crate::tunables::se_reuse_slack() >= depth && cgap >= reuse_gap {
-                                extension = 1;
+                            if cmv == mv.raw() && cdepth + crate::tunables::se_reuse_slack() >= depth {
+                                if cgap >= reuse_gap {
+                                    extension = 1;
+                                    reused = true;
+                                } else if cgap == 0 && crate::tunables::se_reuse_cut() != 0 {
+                                    // Cached "not singular": an alternative
+                                    // reached singular beta. Reuse the
+                                    // multi-cut / negative-extension verdict.
+                                    let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                                    if singular_beta >= beta && beta - alpha <= 1 {
+                                        return singular_beta
+                                            - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
+                                    } else if tt_score >= beta {
+                                        extension = -params.se_negative_extension;
+                                    }
+                                    reused = true;
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        if extension == 0 && stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
+        if extension == 0 && !reused && stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
                 if entry.best == Some(mv)
@@ -2195,11 +2211,8 @@ fn negamax_body(
                         return 0;
                     }
                     if !search.se_cache.is_empty() {
-                        search.se_cache[slot] = if s < singular_beta {
-                            se_cache_pack(key, mv.raw(), depth, singular_beta - s)
-                        } else {
-                            0
-                        };
+                        // Not singular: gap 0 (reused only with SeReuseCut).
+                        search.se_cache[slot] = se_cache_pack(key, mv.raw(), depth, (singular_beta - s).max(0));
                     }
                     if s < singular_beta {
                         extension = 1;

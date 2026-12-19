@@ -81,6 +81,8 @@ tunables! {
     // re-verifying (0 = off), and how many plies deeper than the cached check it may be.
     se_reuse_gap, "SeReuseGap", 120, 0, 400;
     se_reuse_slack, "SeReuseSlack", 2, 0, 4;
+    // 1: also reuse a cached "not singular" verdict (multi-cut or negative extension).
+    se_reuse_cut, "SeReuseCut", 0, 0, 1;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
