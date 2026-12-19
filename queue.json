@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "fast-load",
+      "mode": "speedup",
+      "front": true
+    },
+    {
       "branch": "corr-band-32",
       "mode": "stc"
     },
