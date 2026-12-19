@@ -14,16 +14,7 @@
       "mode": "stc"
     }
   ],
-  "current": {
-    "branch": "nmp-gap-200",
-    "mode": "stc",
-    "test_id": "q-nmp-gap-200-1219-1706",
-    "sha": "ad5bb649088d2eb5ff16c596b3182919c9180552",
-    "base_sha": "c373ac2447827c10cfc205c76ca7be0711ff5ff7",
-    "started": "2026-12-19T17:06:05Z",
-    "bench": 120756,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
