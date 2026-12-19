@@ -136,6 +136,9 @@ pub(crate) struct CorrIdx {
     slots: [u16; CK_COUNT],
     /// piece_index(moved piece) * 64 + to of the move that led here.
     cont: Option<u16>,
+    /// Material bands (as the experts net's per-side bands): 4 * the band
+    /// the side to move faces + the band its opponent faces.
+    band: u8,
 }
 
 impl CorrIdx {
@@ -155,6 +158,11 @@ impl CorrIdx {
                 (keys[3] >> (64 - CORR_BITS)) as u16,
             ],
             cont,
+            band: {
+                let stm = board.side_to_move;
+                let faced = |c: Color| crate::nnue::side_band(crate::nnue::side_npm(&board.bb.pieces, c)) as u8;
+                4 * faced(stm.opposite()) + faced(stm)
+            },
         }
     }
 }
@@ -165,16 +173,20 @@ pub(crate) struct CorrectionHistory {
     tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
     /// [side to move][piece_index(moved piece) * 64 + to]
     cont: [[i16; 12 * 64]; 2],
+    /// [side to move][band pair]: the net's average error per material
+    /// phase, which the placement-keyed tables only see entry by entry.
+    band: [[i16; 16]; 2],
 }
 
 impl CorrectionHistory {
     pub(crate) fn new_boxed() -> Box<Self> {
-        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2] })
+        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2], band: [[0; 16]; 2] })
     }
 
     pub(crate) fn clear(&mut self) {
         self.tables.as_flattened_mut().as_flattened_mut().fill(0);
         self.cont.as_flattened_mut().fill(0);
+        self.band.as_flattened_mut().fill(0);
     }
 
     /// Correction in centipawns for the side to move.
@@ -189,6 +201,7 @@ impl CorrectionHistory {
         if let Some(i) = idx.cont {
             sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
         }
+        sum += crate::tunables::corr_weight_band() * self.band[idx.stm][idx.band as usize] as i32;
         sum >> CORR_WEIGHT_SHIFT
     }
 
@@ -215,6 +228,7 @@ impl CorrectionHistory {
         if let Some(i) = idx.cont {
             gravity(&mut self.cont[idx.stm][i as usize], bonus);
         }
+        gravity(&mut self.band[idx.stm][idx.band as usize], bonus);
     }
 }
 
