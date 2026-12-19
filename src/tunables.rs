@@ -173,7 +173,7 @@ tunables! {
     see_quiet_hist_mul, "SeeQuietHistMul", 0, -64, 256;
     futility_hist_mul, "FutilityHistMul", 0, -64, 256;
     lmp_hist_mul_16, "LmpHistMul16", 0, -64, 128;
-    lmp_max_depth, "LmpMaxDepth", 3, 3, 16;
+    lmp_max_depth, "LmpMaxDepth", 8, 3, 16;
     lmp_deep_base, "LmpDeepBase", 3, 0, 40;
     lmp_deep_mul_16, "LmpDeepMul16", 16, 4, 64;
     // LMR for non-killer quiets: r -= LmrHistOffset1024 + h * LmrHistMul1024 / 16384 (1/1024
