@@ -19,6 +19,10 @@
     {
       "branch": "lmp-deep-8",
       "mode": "stc"
+    },
+    {
+      "branch": "nmp-gap-200",
+      "mode": "stc"
     }
   ],
   "current": {
