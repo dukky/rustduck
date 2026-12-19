@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "experts-s4",
+      "mode": "stc",
+      "front": true
+    },
+    {
       "branch": "tt-pv-1024",
       "mode": "stc"
     },
