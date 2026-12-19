@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "hindsight-150",
-      "mode": "stc"
-    },
-    {
       "branch": "nmp-gap-200",
       "mode": "stc"
     },
