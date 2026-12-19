@@ -1938,7 +1938,15 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            let mut reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            // Far above beta the null search is cheap to make shallower: it
+            // succeeds more often the larger the margin (bench 16: 16% at
+            // < 50 above beta, 60-84% at 100-800, depth 3-4 cut nodes).
+            let gap_div = crate::tunables::nmp_gap_div();
+            if gap_div > 0 {
+                let gap = static_eval.unwrap_or(beta) - beta;
+                reduction += (gap / gap_div).clamp(0, crate::tunables::nmp_gap_max_r());
+            }
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
