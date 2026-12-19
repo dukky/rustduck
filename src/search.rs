@@ -1650,7 +1650,7 @@ fn search_root(
     // iteration's best), which the re-search then orders first.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     if !search.restricted_root {
-        engine.tt.store(key, depth, score_to_tt(best_score, 0), None, bound, tt_best);
+        engine.tt.store(key, depth, score_to_tt(best_score, 0), None, bound, tt_best, true);
     }
 
     (best_score, best_move, true)
@@ -1766,7 +1766,7 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
         Bound::Upper => score <= alpha,
     };
     if cut {
-        engine.tt.store(key, (depth + 6).min(MAX_PLY as i32), score_to_tt(score, ply), None, bound, None);
+        engine.tt.store(key, (depth + 6).min(MAX_PLY as i32), score_to_tt(score, ply), None, bound, None, false);
         return Some(score);
     }
     None
@@ -1820,6 +1820,8 @@ fn negamax_body(
     let excluded = search.excluded[ply];
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
+    // The position is or was on the principal variation (sticky TT bit).
+    let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
 
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
@@ -2055,6 +2057,7 @@ fn negamax_body(
                         raw_static_eval,
                         Bound::Lower,
                         Some(mv),
+                        tt_pv,
                     );
                     return score;
                 }
@@ -2378,6 +2381,11 @@ fn negamax_body(
                     r += crate::tunables::lmr_all_node_slope_1024()
                         * (depth - crate::tunables::lmr_all_node_min_depth()).max(0);
                 }
+                // Positions that were on the PV earlier reduce less
+                // (TtPvLmr1024, 0 = off).
+                if tt_pv && !pv_node {
+                    r -= crate::tunables::tt_pv_lmr_1024();
+                }
                 // Reduce more when our static eval is not improving.
                 if !improving {
                     r += params.lmr_not_improving * crate::tunables::LMR_ONE + crate::tunables::lmr_not_improving_1024();
@@ -2534,6 +2542,7 @@ fn negamax_body(
                     raw_static_eval,
                     Bound::Lower,
                     best_move,
+                    tt_pv,
                 );
             }
             return alpha;
@@ -2566,7 +2575,7 @@ fn negamax_body(
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     engine
         .tt
-        .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best);
+        .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
 
     best
 }
@@ -2730,6 +2739,7 @@ fn quiescence(
                     raw_static_eval,
                     Bound::Lower,
                     Some(mv),
+                    false,
                 );
             return score;
         }
@@ -2746,7 +2756,7 @@ fn quiescence(
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine
         .tt
-        .store(key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move));
+        .store(key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);
     best
 }
 
@@ -3937,6 +3947,7 @@ mod tests {
                     None,
                     Bound::Exact,
                     None,
+                    false,
                 );
 
                 let mut rep_stack = vec![key];
@@ -4010,7 +4021,7 @@ mod tests {
                     rep_stack.push(board_hash(&board, &engine.zobrist));
                 }
                 let key = *rep_stack.last().unwrap();
-                engine.tt.store(key, 0, score_to_tt(-500, 3), None, Bound::Upper, None);
+                engine.tt.store(key, 0, score_to_tt(-500, 3), None, Bound::Upper, None, false);
                 let mut search = Search::new(None);
                 let score = quiescence(
                     &mut board, -1000, 1000, &mut search, &mut engine, &mut rep_stack, key, 3, None, None,
