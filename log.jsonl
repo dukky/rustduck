@@ -996,3 +996,4 @@
 {"base_sha": "3e871b0e9687321211e84fe93fefde96ffaba589", "branch": "experts-s4", "logged_at": "2026-12-19T12:42:30Z", "mode": "stc", "outcome": "dispatched", "priority": {"rule": "front"}, "sha": "6878a1422bc512a101dfa73098c20f894f34d71c", "test_id": "q-experts-s4-1219-1242"}
 {"branch": "lmr-ttcap-1024", "logged_at": "2026-12-19T13:23:35Z", "mode": "stc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "lmp-deep-8", "logged_at": "2026-12-19T13:23:35Z", "mode": "stc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "experts-s4", "elo": 11.77, "elo_ci95": [6.69, 16.85], "games": 4992, "llr": 6.91, "logged_at": "2026-12-19T14:08:34Z", "mode": "stc", "outcome": "merged", "sha": "6878a1422bc512a101dfa73098c20f894f34d71c", "test_id": "q-experts-s4-1219-1242", "verdict": "H1"}
