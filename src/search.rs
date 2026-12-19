@@ -287,8 +287,7 @@ fn wait_for_infinite_stop() {
 // Non-PV nodes up to SeeCaptureMaxDepth skip losing captures with SEE below
 // -SeeCaptureMargin * depth (shifted by capture history). All in src/tunables.rs.
 // ProbCut: minimum depth (ProbcutMinDepth), margin over beta (ProbcutMargin), and depth
-// reduction for the verification search (child searched at depth - 1 - PROBCUT_REDUCTION).
-const PROBCUT_REDUCTION: i32 = 3;
+// reduction for the verification search (child searched at depth - 1 - ProbcutReduction).
 const LMR_MAX_DEPTH: usize = 64;
 const LMR_MAX_MOVES: usize = 64;
 // Root LMR: after the early root moves, search late moves one ply shallower
@@ -1975,7 +1974,7 @@ fn negamax_body(
     }
 
     // ProbCut: if a good capture beats beta by a wide margin in qsearch and
-    // then in a shallow (depth - PROBCUT_REDUCTION) null-window search, the
+    // then in a shallow (depth - 1 - ProbcutReduction) null-window search, the
     // full-depth search would almost surely fail high too. Not in a singular
     // verification search: it would search the excluded move (its picker
     // does not skip it) and store a bound for the full node.
@@ -2028,7 +2027,7 @@ fn negamax_body(
                 if score >= probcut_beta && !search.stop {
                     score = -negamax(
                         board,
-                        depth - 1 - PROBCUT_REDUCTION,
+                        depth - 1 - crate::tunables::probcut_reduction(),
                         -probcut_beta,
                         -probcut_beta + 1,
                         ply + 1,
