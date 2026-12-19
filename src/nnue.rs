@@ -201,7 +201,7 @@ pub(crate) fn side_npm_value(kind: PieceType) -> u32 {
 
 /// Non-pawn material of `color` on `bb` (per-side bands).
 #[inline(always)]
-fn side_npm(bb: &PieceBBs, color: Color) -> u32 {
+pub(crate) fn side_npm(bb: &PieceBBs, color: Color) -> u32 {
     let b = &bb[color as usize];
     3 * (b[PieceType::Knight as usize] | b[PieceType::Bishop as usize]).count_ones()
         + 5 * b[PieceType::Rook as usize].count_ones()
@@ -963,7 +963,7 @@ impl Accumulator {
 }
 
 /// Piece bitboards, `[colour][kind]` (as `BoardBB::pieces`).
-type PieceBBs = [[u64; 6]; 2];
+pub(crate) type PieceBBs = [[u64; 6]; 2];
 
 /// Finny-table entry: the accumulator of one perspective in one king
 /// context for the pieces in `bb`. Refreshing applies only the difference
