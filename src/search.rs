@@ -720,6 +720,8 @@ struct PickerBufs {
     bad_captures: Vec<(Move, i32)>,
     /// Quiet moves in generation order, scored when the quiet stage starts.
     unscored_quiets: Vec<Move>,
+    /// Generation buffer of a deferred picker.
+    gen: Vec<Move>,
 }
 
 impl PickerBufs {
@@ -772,6 +774,9 @@ enum Stage {
 struct MovePicker {
     tt_move: Option<Move>,
     tt_yielded: bool,
+    /// The hash move was proved legal without generating: the other moves are
+    /// generated and scored only if it does not cut (`next`).
+    deferred: bool,
     bufs: PickerBufs,
     // Includes discarded captures. Qsearch still stores its fail-low TT
     // bound when every generated move lost material.
@@ -810,11 +815,17 @@ impl MovePicker {
         captures_only: bool,
         move_buf: &mut Vec<Move>,
     ) -> Self {
-        board.generate_legal_moves(captures_only, move_buf);
-        if move_buf.is_empty() {
+        // Staged: a hash move the board proves legal is searched before any
+        // generation; most such nodes cut on it.
+        let deferred = !captures_only && tt_move.is_some_and(|m| board.move_is_legal_fast(m) == Some(true));
+        if !deferred {
+            board.generate_legal_moves(captures_only, move_buf);
+        }
+        if !deferred && move_buf.is_empty() {
             return Self {
                 tt_move: None,
                 tt_yielded: true,
+                deferred: false,
                 bufs: PickerBufs::default(),
                 generated: 0,
                 threats: 0,
@@ -831,7 +842,6 @@ impl MovePicker {
             .unwrap_or_default();
         bufs.clear();
 
-        let side = board.side_to_move;
         let params = &engine.search_params;
         // Only nodes that generated quiets need the threat maps.
         let maps = if captures_only {
@@ -845,8 +855,9 @@ impl MovePicker {
         let mut picker = Self {
             tt_move: None,
             tt_yielded: false,
+            deferred,
             bufs,
-            generated: move_buf.len(),
+            generated: if deferred { 1 } else { move_buf.len() },
             threats,
             maps,
             threatened,
@@ -856,9 +867,20 @@ impl MovePicker {
             pawn_slot,
         };
 
-        for mv in move_buf.iter().copied() {
+        if deferred {
+            picker.tt_move = tt_move;
+        } else {
+            picker.classify(board, engine, move_buf, tt_move, captures_only);
+        }
+        picker
+    }
+
+    /// Sort generated moves into the stages (the hash move is held apart).
+    fn classify(&mut self, board: &Board, engine: &EngineState, moves: &[Move], tt_move: Option<Move>, captures_only: bool) {
+        let side = board.side_to_move;
+        for mv in moves.iter().copied() {
             if Some(mv) == tt_move {
-                picker.tt_move = Some(mv);
+                self.tt_move = Some(mv);
                 continue;
             }
 
@@ -874,15 +896,14 @@ impl MovePicker {
                 let score = capture_stage_score_from_see(board, mv, see_score)
                     + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
                 let e = (mv, score);
-                let b = &mut picker.bufs;
+                let b = &mut self.bufs;
                 push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
                 continue;
             }
 
-            picker.bufs.unscored_quiets.push(mv);
+            self.bufs.unscored_quiets.push(mv);
         }
 
-        picker
     }
 
     /// Score the quiet moves with the history as it is now (after the
@@ -931,13 +952,23 @@ impl MovePicker {
         self.generated == 0
     }
 
-    fn next(&mut self, board: &Board, engine: &EngineState) -> Option<(Move, Stage)> {
+    fn next(&mut self, board: &mut Board, engine: &EngineState) -> Option<(Move, Stage)> {
         if !self.tt_yielded {
             self.tt_yielded = true;
             if let Some(mv) = self.tt_move {
                 return Some((mv, Stage::Tt));
             }
         }
+        if self.deferred {
+            self.deferred = false;
+            let mut moves = std::mem::take(&mut self.bufs.gen);
+            board.generate_legal_moves(false, &mut moves);
+            self.generated = moves.len();
+            let tt_move = self.tt_move;
+            self.classify(board, engine, &moves, tt_move, false);
+            self.bufs.gen = moves;
+        }
+        let board: &Board = board;
 
         if let Some(mv) = take_best_scored(&mut self.bufs.good_captures) {
             return Some((mv, Stage::GoodCapture));
@@ -3842,11 +3873,11 @@ mod tests {
             );
             let mut captures = pick(&mut board, None, true);
             assert!(!captures.is_empty()); // keep qsearch's TT store
-            assert!(captures.next(&board, &engine).is_none());
+            assert!(captures.next(&mut board, &engine).is_none());
             let mut tt = pick(&mut board, Some(sacrifice), true);
-            assert!(matches!(tt.next(&board, &engine), Some((m, Stage::Tt)) if m == sacrifice));
+            assert!(matches!(tt.next(&mut board, &engine), Some((m, Stage::Tt)) if m == sacrifice));
             let mut all = pick(&mut board, None, false);
-            assert!(std::iter::from_fn(|| all.next(&board, &engine)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
+            assert!(std::iter::from_fn(|| all.next(&mut board, &engine)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
         }).unwrap().join().unwrap();
     }
 
