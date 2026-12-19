@@ -114,7 +114,7 @@ tunables! {
     lmr_all_node_slope_1024, "LmrAllNodeSlope1024", 0, 0, 512;
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
-    tt_pv_lmr_1024, "TtPvLmr1024", 0, 0, 2048;
+    tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
