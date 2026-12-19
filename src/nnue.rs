@@ -1395,10 +1395,31 @@ impl<L: Layout> NnueState<L> {
         let net = &*self.net;
         let d = slot.delta;
         for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+            let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             if L::REFRESH && slot.refresh[pi] {
+                // A king-region or material-band switch: the refresh reads
+                // this context's cache entry and the rows that differ from
+                // its stored position, mostly cold (a band or region the
+                // search has not used lately). Start those loads now.
+                let cache = self.cache.borrow();
+                let e = &cache[pi * 2 * L::KB + k.slot()];
+                prefetch_row(&e.acc);
+                for c in 0..2 {
+                    for t in 0..6 {
+                        let mut diff = slot.bb[c][t] ^ e.bb[c][t];
+                        while diff != 0 {
+                            let f = feature_ck(persp, c, t, diff.trailing_zeros() as u8, k);
+                            match net.ft_kind() {
+                                ROW_I8 | ROW_I8X4 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
+                                ROW_I10 => prefetch_row(I10::get(net, f)),
+                                _ => prefetch_row(net.row(f)),
+                            }
+                            diff &= diff - 1;
+                        }
+                    }
+                }
                 continue;
             }
-            let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
                 let f = feature(persp, p.unwrap(), sq, k);
                 match net.ft_kind() {
