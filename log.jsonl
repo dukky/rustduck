@@ -1005,3 +1005,4 @@
 {"branch": "fast-load", "logged_at": "2026-12-19T18:16:17Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "fast-load", "logged_at": "2026-12-19T19:54:23Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "nmp-gap-200", "elo": 1.05, "elo_ci95": [-1.45, 3.55], "games": 20160, "llr": -4.462, "logged_at": "2026-12-19T20:01:34Z", "mode": "stc", "outcome": "rejected", "sha": "ad5bb649088d2eb5ff16c596b3182919c9180552", "test_id": "q-nmp-gap-200-1219-1706", "verdict": "H0"}
+{"branch": "fast-load", "logged_at": "2026-12-19T20:02:32Z", "mode": "speedup", "outcome": "needs-human", "reason": "cargo test failed"}
