@@ -1,6 +1,6 @@
 {
-  "status": "H0",
-  "llr": -4.462,
+  "status": "continue",
+  "llr": 0.149,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,32 +8,32 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    57,
-    2475,
-    4954,
-    2538,
-    56
+    2,
+    69,
+    138,
+    78,
+    1
   ],
-  "pairs": 10080,
-  "games": 20160,
-  "elo": 1.05,
+  "pairs": 288,
+  "games": 576,
+  "elo": 4.22,
   "elo_ci95": [
-    -1.45,
-    3.55
+    -10.68,
+    19.14
   ],
-  "test_id": "q-nmp-gap-200-1219-1706",
-  "candidate": "nmp-gap-200",
-  "base": "c373ac2",
-  "candidate_sha": "ad5bb649088d2eb5ff16c596b3182919c9180552",
-  "base_sha": "c373ac2447827c10cfc205c76ca7be0711ff5ff7",
+  "test_id": "q-corr-band-32-1219-2003",
+  "candidate": "corr-band-32",
+  "base": "9a8ab62",
+  "candidate_sha": "b79127f7892d447ef9230271fcf83a177f3ea338",
+  "base_sha": "9a8ab621f9e0d4522d36a2231bdca945d989cfea",
   "tc": "10+0.1",
-  "wave": 10,
-  "final": true,
+  "wave": 1,
+  "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-19T20:01:15+00:00",
+  "updated_at": "2026-12-19T20:10:52+00:00",
   "history": [
     {
-      "test_id": "q-nmp-gap-200-1219-1706",
+      "test_id": "q-corr-band-32-1219-2003",
       "wave": 1,
       "games": 576,
       "llr": 0.149,
@@ -48,269 +48,17 @@
       ],
       "ptnml": [
         2,
-        70,
-        135,
-        81,
-        0
+        69,
+        138,
+        78,
+        1
       ],
       "status": "continue",
       "final": false,
       "tc": "10+0.1",
       "elo0": 0.0,
       "elo1": 5.0,
-      "updated_at": "2026-12-19T17:14:16+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 2,
-      "games": 1728,
-      "llr": -0.622,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 0.2,
-      "elo_ci95": [
-        -8.22,
-        8.63
-      ],
-      "ptnml": [
-        9,
-        197,
-        446,
-        208,
-        4
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T17:25:47+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 3,
-      "games": 4032,
-      "llr": -0.578,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 1.55,
-      "elo_ci95": [
-        -4.07,
-        7.17
-      ],
-      "ptnml": [
-        16,
-        484,
-        994,
-        510,
-        12
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T17:45:32+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 4,
-      "games": 6336,
-      "llr": 0.073,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 2.58,
-      "elo_ci95": [
-        -1.94,
-        7.09
-      ],
-      "ptnml": [
-        21,
-        778,
-        1520,
-        831,
-        18
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T18:05:09+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 5,
-      "games": 8640,
-      "llr": 0.255,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 2.69,
-      "elo_ci95": [
-        -1.13,
-        6.52
-      ],
-      "ptnml": [
-        25,
-        1048,
-        2103,
-        1123,
-        21
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T18:24:39+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 6,
-      "games": 10944,
-      "llr": 0.067,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 2.54,
-      "elo_ci95": [
-        -0.85,
-        5.93
-      ],
-      "ptnml": [
-        31,
-        1324,
-        2678,
-        1412,
-        27
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T18:44:12+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 7,
-      "games": 13248,
-      "llr": 1.302,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 3.15,
-      "elo_ci95": [
-        0.06,
-        6.24
-      ],
-      "ptnml": [
-        35,
-        1608,
-        3218,
-        1728,
-        35
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T19:03:27+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 8,
-      "games": 15552,
-      "llr": -1.169,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 2.01,
-      "elo_ci95": [
-        -0.82,
-        4.85
-      ],
-      "ptnml": [
-        39,
-        1894,
-        3821,
-        1982,
-        40
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T19:22:38+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 9,
-      "games": 17856,
-      "llr": -2.157,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 1.71,
-      "elo_ci95": [
-        -0.94,
-        4.36
-      ],
-      "ptnml": [
-        46,
-        2183,
-        4382,
-        2271,
-        46
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T19:42:08+00:00"
-    },
-    {
-      "test_id": "q-nmp-gap-200-1219-1706",
-      "wave": 10,
-      "games": 20160,
-      "llr": -4.462,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 1.05,
-      "elo_ci95": [
-        -1.45,
-        3.55
-      ],
-      "ptnml": [
-        57,
-        2475,
-        4954,
-        2538,
-        56
-      ],
-      "status": "H0",
-      "final": true,
-      "tc": "10+0.1",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-19T20:01:15+00:00"
+      "updated_at": "2026-12-19T20:10:52+00:00"
     }
   ]
 }
