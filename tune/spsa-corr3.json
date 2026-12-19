@@ -1,0 +1,52 @@
+{
+  "comment": "19 Dec. Correction-history round 2 from the merged tuned point (corr-tuned-1219, STC +3.3): round 1 ended with CorrLimit t +3.16 and CorrBonusDepthDiv t -3.27, still pointing the same way.",
+  "iteration": 0,
+  "total_iterations": 1200,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "A_ratio": 0.1,
+  "params": {
+    "CorrLimit": {
+      "value": 1107,
+      "min": 512.0,
+      "max": 2560.0,
+      "c_end": 100.0,
+      "r_end": 0.002
+    },
+    "CorrBonusDepthDiv": {
+      "value": 5,
+      "min": 2.0,
+      "max": 16.0,
+      "c_end": 1.0,
+      "r_end": 0.002
+    },
+    "CorrWeightPawn": {
+      "value": 59,
+      "min": 8.0,
+      "max": 160.0,
+      "c_end": 8.0,
+      "r_end": 0.002
+    },
+    "CorrWeightNonPawn": {
+      "value": 50,
+      "min": 8.0,
+      "max": 160.0,
+      "c_end": 8.0,
+      "r_end": 0.002
+    },
+    "CorrWeightMinor": {
+      "value": 47,
+      "min": 0.0,
+      "max": 128.0,
+      "c_end": 8.0,
+      "r_end": 0.002
+    },
+    "CorrWeightCont": {
+      "value": 42,
+      "min": 0.0,
+      "max": 128.0,
+      "c_end": 8.0,
+      "r_end": 0.002
+    }
+  }
+}
