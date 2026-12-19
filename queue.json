@@ -7,6 +7,10 @@
     {
       "branch": "nmp-gap-200",
       "mode": "stc"
+    },
+    {
+      "branch": "corr-band-32",
+      "mode": "stc"
     }
   ],
   "current": {
@@ -22,7 +26,7 @@
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
-  "next_seed": 534,
+  "next_seed": 535,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
