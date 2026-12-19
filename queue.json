@@ -3,6 +3,10 @@
     {
       "branch": "corr-band-32",
       "mode": "stc"
+    },
+    {
+      "branch": "hindsight-150",
+      "mode": "stc"
     }
   ],
   "current": {
@@ -18,7 +22,7 @@
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
-  "next_seed": 536,
+  "next_seed": 537,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
