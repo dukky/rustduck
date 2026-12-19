@@ -379,6 +379,9 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    /// Fail highs among the children searched so far at this ply (reset
+    /// by the parent before its move loop), for the LMR cutoff term.
+    cutoffs: [u8; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -425,6 +428,7 @@ impl Search {
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            cutoffs: [0; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -2091,6 +2095,13 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    // LMR terms: a capture as the hash move makes the quiets less likely to
+    // be best; children that keep failing high (our moves keep getting
+    // refuted) make the later quiets less likely too.
+    let tt_capture = tt_move.is_some_and(|m| is_capture_move(board, m));
+    if ply + 1 < MAX_PLY {
+        search.cutoffs[ply + 1] = 0;
+    }
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         if Some(mv) == excluded {
@@ -2390,6 +2401,12 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                if tt_capture {
+                    r += crate::tunables::lmr_tt_capture_1024();
+                }
+                if ply + 1 < MAX_PLY && search.cutoffs[ply + 1] as i32 > crate::tunables::lmr_cutoffs_min() {
+                    r += crate::tunables::lmr_cutoffs_1024();
+                }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2488,6 +2505,7 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            search.cutoffs[ply] = search.cutoffs[ply].saturating_add(1);
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
