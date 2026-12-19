@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": 0.149,
+  "llr": -0.622,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    2,
-    70,
-    135,
-    81,
-    0
+    9,
+    197,
+    446,
+    208,
+    4
   ],
-  "pairs": 288,
-  "games": 576,
-  "elo": 4.22,
+  "pairs": 864,
+  "games": 1728,
+  "elo": 0.2,
   "elo_ci95": [
-    -10.68,
-    19.14
+    -8.22,
+    8.63
   ],
   "test_id": "q-nmp-gap-200-1219-1706",
   "candidate": "nmp-gap-200",
@@ -27,10 +27,10 @@
   "candidate_sha": "ad5bb649088d2eb5ff16c596b3182919c9180552",
   "base_sha": "c373ac2447827c10cfc205c76ca7be0711ff5ff7",
   "tc": "10+0.1",
-  "wave": 1,
+  "wave": 2,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-19T17:14:16+00:00",
+  "updated_at": "2026-12-19T17:25:47+00:00",
   "history": [
     {
       "test_id": "q-nmp-gap-200-1219-1706",
@@ -59,6 +59,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-19T17:14:16+00:00"
+    },
+    {
+      "test_id": "q-nmp-gap-200-1219-1706",
+      "wave": 2,
+      "games": 1728,
+      "llr": -0.622,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": 0.2,
+      "elo_ci95": [
+        -8.22,
+        8.63
+      ],
+      "ptnml": [
+        9,
+        197,
+        446,
+        208,
+        4
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "10+0.1",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-19T17:25:47+00:00"
     }
   ]
 }
