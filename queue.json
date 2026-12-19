@@ -3,6 +3,10 @@
     {
       "branch": "tt-pv-1024",
       "mode": "stc"
+    },
+    {
+      "branch": "hindsight-150",
+      "mode": "stc"
     }
   ],
   "current": {
