@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "cont-piece-to",
+      "mode": "nonreg"
+    }
+  ],
   "current": {
     "branch": "history-tuned-1218",
     "mode": "stc",
