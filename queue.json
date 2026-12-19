@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "hindsight-150",
-      "mode": "stc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "hindsight-150",
+    "mode": "stc",
+    "test_id": "q-hindsight-150-1219-2042",
+    "sha": "41bd2b881df12fb6e0a1123127b9833eecd2ad50",
+    "base_sha": "c9c1b34e721ad63ebb1cb6858d480ec7dbdaee5c",
+    "started": "2026-12-19T20:42:24Z",
+    "bench": 124548,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
