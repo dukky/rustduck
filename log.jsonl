@@ -997,3 +997,4 @@
 {"branch": "lmr-ttcap-1024", "logged_at": "2026-12-19T13:23:35Z", "mode": "stc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "lmp-deep-8", "logged_at": "2026-12-19T13:23:35Z", "mode": "stc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "experts-s4", "elo": 11.77, "elo_ci95": [6.69, 16.85], "games": 4992, "llr": 6.91, "logged_at": "2026-12-19T14:08:34Z", "mode": "stc", "outcome": "merged", "sha": "6878a1422bc512a101dfa73098c20f894f34d71c", "test_id": "q-experts-s4-1219-1242", "verdict": "H1"}
+{"base_sha": "c6239cff7c810985fd86885558e947e6d6df853c", "branch": "tt-pv-1024", "logged_at": "2026-12-19T14:09:42Z", "mode": "stc", "outcome": "dispatched", "priority": {"considered": 4, "gain": 13.57, "gain_source": "base-rate", "p_accept": 0.285, "rule": "score", "runner_hours": 25.7, "samples": 133, "score": 0.1504}, "sha": "2612c6d6d7b08da19c42a04f2c3c99dee98a126a", "test_id": "q-tt-pv-1024-1219-1409"}

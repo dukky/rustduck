@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "tt-pv-1024",
-      "mode": "stc"
-    },
-    {
       "branch": "hindsight-150",
       "mode": "stc"
     },
@@ -17,7 +13,16 @@
       "mode": "stc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "tt-pv-1024",
+    "mode": "stc",
+    "test_id": "q-tt-pv-1024-1219-1409",
+    "sha": "2612c6d6d7b08da19c42a04f2c3c99dee98a126a",
+    "base_sha": "c6239cff7c810985fd86885558e947e6d6df853c",
+    "started": "2026-12-19T14:09:42Z",
+    "bench": 120866,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
