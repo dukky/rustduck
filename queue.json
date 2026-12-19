@@ -13,14 +13,6 @@
       "mode": "stc"
     },
     {
-      "branch": "lmr-ttcap-1024",
-      "mode": "stc"
-    },
-    {
-      "branch": "lmp-deep-8",
-      "mode": "stc"
-    },
-    {
       "branch": "nmp-gap-200",
       "mode": "stc"
     }
