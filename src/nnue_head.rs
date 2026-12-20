@@ -2003,6 +2003,9 @@ mod fixture {
             panic!("{path}: {e}. A HEAD net cannot be gated without the trainer's evals of it: scripts/head_check.py --write-fixture")
         });
         let head = net.head.as_ref().unwrap();
+        // `RUSTDUCK_THREAT_FILE`: threat rows (`crate::threats`) for a
+        // `--threats` net; the trainer's fixture then includes them.
+        let rows = crate::env_var("THREAT_FILE").ok().map(|p| crate::threats::load(&p).unwrap());
         let (mut sum, mut worst, mut worst_fen) = (0.0f64, 0.0f64, String::new());
         let mut diffs = Vec::new();
         let mut nnz_sum = 0usize;
@@ -2012,6 +2015,9 @@ mod fixture {
             let mut board = Board::new();
             board.set_fen(fen.trim());
             let st = NnueState::<Active>::new(net.clone(), &board);
+            if let Some(r) = rows.as_ref() {
+                super::with_scratch(|sc| sc.has_off = crate::threats::offset(r, &board.bb, board.side_to_move as usize, &mut sc.off));
+            }
             let got = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) as f64;
             let acc = Accumulator::refresh(&net, &board);
             let (mut x, mut idx) = ([0u8; HALF], [0u16; NNZ_BUF]);
