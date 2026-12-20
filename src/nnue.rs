@@ -1124,12 +1124,20 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
             debug_assert!(a == 0 && s == 0, "more than 32 pieces");
         }
     }
+    let placeholder = R::get(net, 0);
     let (mut i, mut j) = (0, 0);
     while i < na || j < ns {
         let ka = (na - i).min(4);
         let ks = (ns - j).min(4);
-        let ar: [&R; 4] = std::array::from_fn(|x| R::get(net, adds[(i + x.min(ka.saturating_sub(1))).min(31)]));
-        let sr: [&R; 4] = std::array::from_fn(|x| R::get(net, subs[(j + x.min(ks.saturating_sub(1))).min(31)]));
+        // The kernel reads only the live prefix of each row array.
+        let mut ar = [placeholder; 4];
+        let mut sr = [placeholder; 4];
+        for (row, &feature) in ar.iter_mut().zip(&adds[i..i + ka]) {
+            *row = R::get(net, feature);
+        }
+        for (row, &feature) in sr.iter_mut().zip(&subs[j..j + ks]) {
+            *row = R::get(net, feature);
+        }
         // In place on the entry, every chunk also stored to `out` (the last
         // one's stores leave it final), so neither side needs a copy.
         let acc = e.acc.as_mut_ptr();
