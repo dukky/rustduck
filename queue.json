@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "queue-check-request-origin",
-      "mode": "speedup",
-      "front": true
-    },
-    {
       "branch": "cut-fail-1024",
       "mode": "ltc"
     },
@@ -169,6 +164,7 @@
     "aa83846aee735ebba9d239a01c6ecf0de8640e32",
     "26790dd27d0bb134bb5929d97a1dfa78edf9fee8",
     "13b4aa295ffbac3d0e3cf5580333b61f47c57948",
-    "3eed94bef84e0725160138a4503569d991b3035f"
+    "3eed94bef84e0725160138a4503569d991b3035f",
+    "5cfdef55cb406d39edcee4d666044fab850bd32d"
   ]
 }

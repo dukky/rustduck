@@ -1026,3 +1026,4 @@
 {"branch": "fix-netloop-packed-s4", "logged_at": "2026-12-20T19:59:34Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "13b4aa295ffbac3d0e3cf5580333b61f47c57948"}
 {"branch": "queue-check-request-origin", "logged_at": "2026-12-20T20:14:48Z", "mode": "speedup", "outcome": "requeued", "reason": "speedup merge refused: main moved"}
 {"branch": "datagen-label-scale-neutral", "logged_at": "2026-12-20T20:16:00Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "3eed94bef84e0725160138a4503569d991b3035f"}
+{"branch": "queue-check-request-origin", "logged_at": "2026-12-20T20:18:53Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "5cfdef55cb406d39edcee4d666044fab850bd32d"}
