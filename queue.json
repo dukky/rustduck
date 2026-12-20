@@ -15,16 +15,7 @@
       "mode": "stc"
     }
   ],
-  "current": {
-    "branch": "lmr-close-retry",
-    "mode": "stcm",
-    "test_id": "q-lmr-close-retry-1220-2231",
-    "sha": "a490b66f10687ba2b118a471fd66b4dd858a037d",
-    "base_sha": "7588a93c112abb095883dd15b6c62589c314f04e",
-    "started": "2026-12-20T22:31:09Z",
-    "bench": 118896,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
