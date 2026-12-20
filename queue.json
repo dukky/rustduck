@@ -13,17 +13,7 @@
       "mode": "stcm"
     }
   ],
-  "current": {
-    "branch": "research-steer-shallower-10",
-    "mode": "ltc",
-    "passed_over": 1,
-    "test_id": "q-research-steer-shallower-10-1220-1852",
-    "sha": "fd75629f462472814568071cb0ac49c6eae512e2",
-    "base_sha": "3926b860f1e47a5ec2cfc1ffb3264464dc913617",
-    "started": "2026-12-20T18:52:08Z",
-    "bench": 128775,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,

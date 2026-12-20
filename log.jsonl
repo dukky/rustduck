@@ -1030,3 +1030,4 @@
 {"branch": "speed-slot-soa", "logged_at": "2026-12-20T20:20:22Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "d787e791c60a4679659d293d283e962e1917e24e"}
 {"branch": "openbench-make", "logged_at": "2026-12-20T20:44:19Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "e6bc37bccd378d15c188f59ba03b47c0c27ceef3"}
 {"branch": "queue-verify-eval-replay", "logged_at": "2026-12-20T20:46:09Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "7d9a31e4e08b498d349c1a1d287ab3a0c8fddc74"}
+{"branch": "research-steer-shallower-10", "elo": -2.17, "elo_ci95": [-7.53, 3.19], "games": 3840, "llr": -3.122, "logged_at": "2026-12-20T22:29:47Z", "mode": "ltc", "outcome": "rejected", "sha": "fd75629f462472814568071cb0ac49c6eae512e2", "test_id": "q-research-steer-shallower-10-1220-1852", "verdict": "H0"}
