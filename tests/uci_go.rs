@@ -56,6 +56,21 @@ impl Drop for Engine {
 }
 
 #[test]
+fn forced_ka2_only_draws_on_the_third_occurrence() {
+    // Ka2 is forced and Black has Qb2#. Returning to the position before
+    // the root once cannot save White. A second return allows a claim.
+    for (extra, score) in [("", "mate -1"), (" a1a2 e5e4 a2a1 e4e5", "cp 0")] {
+        let mut engine = Engine::start();
+        engine.send(&format!(
+            "position fen 8/8/8/4q3/8/8/K1k5/8 b - - 0 1 moves e5e4 a2a1 e4e5{extra}\ngo depth 7"
+        ));
+        let info = engine.read_until("info depth 7 ");
+        assert!(info.contains(&format!("score {score} ")), "{info}");
+        assert_eq!(engine.read_until("bestmove "), "bestmove a1a2");
+    }
+}
+
+#[test]
 fn searchmoves_filters_before_book_and_keeps_following_limits() {
     let mut engine = Engine::start();
     engine.send("setoption name OwnBook value true\nposition startpos");
