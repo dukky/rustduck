@@ -2393,16 +2393,26 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
+                let child_eval = (!gives_check).then(|| -engine.eval_cache.eval(board, child_key));
+                if child_eval.is_some_and(|e| e > alpha - crate::tunables::lmr_child_eval_margin()) {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
-                r.clamp(0, (depth - 2).max(0))
+                let r = r.clamp(0, (depth - 2).max(0));
+                if crate::tunables::lmr_upfront_margin() > 0
+                    && r >= crate::tunables::lmr_retry_min_reduction()
+                    && idx < crate::tunables::lmr_retry_rank() as usize
+                    && depth >= crate::tunables::lmr_retry_min_depth()
+                    && depth <= crate::tunables::lmr_retry_max_depth()
+                    && child_eval.is_some_and(|e| e >= alpha - crate::tunables::lmr_upfront_margin())
+                {
+                    r - 1
+                } else {
+                    r
+                }
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check

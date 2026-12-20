@@ -121,6 +121,8 @@ tunables! {
     lmr_retry_min_depth, "LmrRetryMinDepth", 6, 2, 16;
     lmr_retry_max_depth, "LmrRetryMaxDepth", 12, 2, 24;
     lmr_retry_min_reduction, "LmrRetryMinReduction", 2, 2, 6;
+    // Give one ply upfront if the static child score is close to alpha.
+    lmr_upfront_margin, "LmrUpfrontMargin", 0, 0, 100;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
