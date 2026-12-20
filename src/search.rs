@@ -52,7 +52,8 @@ const NO_EVAL: i32 = i32::MIN;
 // corrected eval = raw + sum(weight_k * entry_k) / 2^CORR_WEIGHT_SHIFT, clamped
 // to +-CORR_EVAL_BOUND (clear of mate scores). It is the static eval for every
 // decision: futility/razoring, RFP, the NMP condition, improving, ProbCut and
-// qsearch stand-pat (the existing TT-bound refinement is applied on top).
+// qsearch stand-pat. Bound-based refinement is applied to pruning and
+// stand-pat, while improving compares corrected static evals.
 //
 // TT: stores the *raw* eval (net output, neither corrected nor TT-refined);
 // the correction is applied on every load, so stored evals never go stale as
@@ -377,8 +378,8 @@ pub(crate) struct Search {
     /// Singular extensions taken on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
-    // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
-    static_evals: [i32; MAX_PLY],
+    // Corrected static eval per ply (NO_EVAL when in check), for improving.
+    improving_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -424,7 +425,7 @@ impl Search {
             stop_on_input_close: false,
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
-            static_evals: [NO_EVAL; MAX_PLY],
+            improving_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -1504,14 +1505,13 @@ fn search_root(
     // The root's static eval, computed as negamax computes a node's, so the
     // ply-2 nodes' `improving` has something to compare with (it was always
     // NO_EVAL here, so improving was false at every ply-2 node).
-    search.static_evals[0] = if board.is_in_check(board.side_to_move) {
+    search.improving_evals[0] = if board.is_in_check(board.side_to_move) {
         NO_EVAL
     } else {
         let raw = root_entry
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
-        let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
-        tt_refine_eval(root_entry, corr, 0)
+        engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params))
     };
     order_moves(
         board,
@@ -1869,11 +1869,12 @@ fn negamax_body(
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
-    search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
-    // Improving: our static eval beats the one from our previous move (two plies up).
-    let improving = match static_eval {
-        Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
-            se > search.static_evals[ply - 2]
+    search.improving_evals[ply] = corr_eval.unwrap_or(NO_EVAL);
+    // Compare like-for-like static scores two plies apart. TT bounds may
+    // reflect different depths and windows at the two positions.
+    let improving = match corr_eval {
+        Some(se) if ply >= 2 && search.improving_evals[ply - 2] != NO_EVAL => {
+            se > search.improving_evals[ply - 2]
         }
         _ => false,
     };
