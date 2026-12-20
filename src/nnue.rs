@@ -1124,6 +1124,8 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
             debug_assert!(a == 0 && s == 0, "more than 32 pieces");
         }
     }
+    #[cfg(feature = "probe-quiets")]
+    crate::probe::refresh(na.max(ns).div_ceil(4));
     let (mut i, mut j) = (0, 0);
     while i < na || j < ns {
         let ka = (na - i).min(4);

@@ -2444,6 +2444,37 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            #[cfg(feature = "probe-quiets")]
+            if reduced && quiet && (6..=12).contains(&depth) && score <= alpha && !search.stop {
+                if let Some(arm) = crate::probe::select(idx + 1, alpha - score) {
+                    // Only the chosen fail-low is probed. Stop before any
+                    // subsequent sibling can observe the extra TT/history writes.
+                    let start = search.nodes;
+                    let probe_depth = match arm {
+                        0 => 0, // replay control
+                        1 => reduced_depth + 1,
+                        2 => depth - 1,
+                        3 => depth,
+                        _ => unreachable!(),
+                    };
+                    let result = if arm == 0 {
+                        score
+                    } else {
+                        -negamax(board, probe_depth, -alpha - 1, -alpha, ply + 1,
+                            search, engine, rep_stack, child_key, Some(mv), true,
+                            Some(gives_check), !cut_node)
+                    };
+                    let prior = prev_move.map(move_to_uci).unwrap_or_default();
+                    let attacked = picker.maps.all;
+                    let escape = (attacked >> mv.from()) & 1 != 0 && (attacked >> mv.to()) & 1 == 0;
+                    println!("probe_row {key:x} {child_key:x} {start} {ply} {depth} {} {reduction} {alpha} {beta} {score} {quiet_history} {quiet_continuation} {} {} {} {} {} {} {} {} {} {result} {} {}",
+                        idx + 1, move_to_uci(mv), if prior.is_empty() { "-" } else { &prior },
+                        cut_node as u8, pv_node as u8, tt_pv as u8, tt_move.is_some() as u8,
+                        escape as u8, gives_check as u8, probe_depth, search.nodes - start, search.stop as u8);
+                    search.stop = true;
+                }
+            }
+
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
