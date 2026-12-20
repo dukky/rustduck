@@ -766,11 +766,19 @@ mod tests {
                 let key = board_hash(&board, &engine.zobrist);
                 assert_eq!(engine.position_history.first().copied(), Some(key));
                 assert_eq!(engine.position_history.last().copied(), Some(key));
-                assert!(crate::search::is_repetition(
-                    &engine.position_history,
-                    key,
-                    board.halfmove_clock,
-                ));
+                let repeated = |history: &[u64], clock, ply, null_idx| {
+                    crate::search::is_repetition(history, key, clock, ply, null_idx)
+                };
+                assert!(!repeated(&engine.position_history, board.halfmove_clock, 3, 0));
+                assert!(repeated(&engine.position_history, board.halfmove_clock, 4, 0));
+                assert!(!repeated(&engine.position_history, 4, 4, 1));
+                handle_position(
+                    "position startpos moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8",
+                    &mut board,
+                    &mut engine,
+                );
+                assert!(repeated(&engine.position_history, board.halfmove_clock, 0, 0));
+                assert!(!repeated(&engine.position_history, 7, 0, 0));
             })
             .unwrap()
             .join()
