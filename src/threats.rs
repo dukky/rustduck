@@ -138,16 +138,37 @@ pub(crate) fn features(bb: &BoardBB, stm: usize, out: &mut [u16; MAX_THREATS]) -
 /// Returns false (and leaves `off` alone) when no feature is active.
 #[inline(always)]
 pub(crate) fn offset(rows: &Rows, bb: &BoardBB, stm: usize, off: &mut [i32; H1]) -> bool {
-    let mut f = [0u16; MAX_THREATS];
-    let n = features(bb, stm, &mut f);
-    if n == 0 {
+    let m = en_prise(bb);
+    let total = (m[0] | m[1]).count_ones() as usize;
+    if total == 0 {
         return false;
     }
-    *off = rows[f[0] as usize];
-    for &i in &f[1..n] {
-        let r = &rows[i as usize];
+    let add = |off: &mut [i32; H1], r: &[i32; H1]| {
         for k in 0..H1 {
             off[k] = off[k].wrapping_add(r[k]);
+        }
+    };
+    *off = [0; H1];
+    if total > MAX_THREATS {
+        // Rare: keep the trainer's first MAX_THREATS in square order.
+        let mut f = [0u16; MAX_THREATS];
+        let n = features(bb, stm, &mut f);
+        for &i in &f[..n] {
+            add(off, &rows[i as usize]);
+        }
+        return true;
+    }
+    // Order is irrelevant when all are kept: walk per colour and kind.
+    let flip = if stm == 0 { 0 } else { 56 };
+    for c in 0..2 {
+        let base = ((c != stm) as usize) * 384;
+        for k in 0..5 {
+            let mut x = m[c] & bb.pieces[c][k];
+            while x != 0 {
+                let sq = x.trailing_zeros() as usize;
+                x &= x - 1;
+                add(off, &rows[base + k * 64 + (sq ^ flip)]);
+            }
         }
     }
     true
