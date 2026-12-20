@@ -14,10 +14,6 @@
       "mode": "ltc"
     },
     {
-      "branch": "datagen-label-scale-neutral",
-      "mode": "speedup"
-    },
-    {
       "branch": "speed-slot-soa",
       "mode": "speedup"
     }
@@ -172,6 +168,7 @@
     "fd681085e81c33db5f88a2c7d816883fed5f0b44",
     "aa83846aee735ebba9d239a01c6ecf0de8640e32",
     "26790dd27d0bb134bb5929d97a1dfa78edf9fee8",
-    "13b4aa295ffbac3d0e3cf5580333b61f47c57948"
+    "13b4aa295ffbac3d0e3cf5580333b61f47c57948",
+    "3eed94bef84e0725160138a4503569d991b3035f"
   ]
 }
