@@ -2,18 +2,24 @@
   "pending": [
     {
       "branch": "research-steer-shallower-10",
-      "mode": "ltc"
-    },
-    {
-      "branch": "tt-start-1",
-      "mode": "stcm"
+      "mode": "ltc",
+      "passed_over": 1
     },
     {
       "branch": "cut-fail-1024",
       "mode": "ltc"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "tt-start-1",
+    "mode": "stcm",
+    "test_id": "q-tt-start-1-1220-1620",
+    "sha": "c6b30f2f967b75aba51ae9de59648ab451ce681c",
+    "base_sha": "80575f8b1edfca5d9fb65ddaa05c71bfbf43727b",
+    "started": "2026-12-20T16:20:56Z",
+    "bench": 121535,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
