@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "net-expcont",
+    "mode": "net-gate",
+    "test_id": "q-net-expcont-1220-0727",
+    "sha": "cc39ca13c7a08c4fe1b486d5b1133f32e879887c",
+    "base_sha": "17989f08331a2d6c90b1a3f04efaceef434f92d8",
+    "started": "2026-12-20T07:27:56Z",
+    "bench": 121535,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
