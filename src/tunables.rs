@@ -181,6 +181,16 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+
+    // Failed cut nodes: once an expected cut node has searched CutFailAfter moves
+    // without a cutoff and its best score so far is more than CutFailMargin cp
+    // below alpha (the cut prediction is clearly failing), reduced quiets get
+    // CutFailLmr1024 / 1024 ply more, as at an all-node. 0 = off. Only moves LMR
+    // already reduces get it. Without the margin it raised nodes to depth 16 on
+    // bench (+9% to +35%, every setting tried); with 150 cp from move #5, -3%.
+    cut_fail_lmr_1024, "CutFailLmr1024", 0, 0, 3072;
+    cut_fail_after, "CutFailAfter", 4, 1, 32;
+    cut_fail_margin, "CutFailMargin", 150, 0, 1000;
 }
 
 #[cfg(test)]

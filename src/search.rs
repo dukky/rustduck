@@ -2373,6 +2373,13 @@ fn negamax_body(
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
                     r += params.lmr_cut_node * crate::tunables::LMR_ONE;
+                    // Every move before this one failed low: past CutFailAfter
+                    // such moves the node is likely a mispredicted all-node.
+                    if idx >= crate::tunables::cut_fail_after() as usize
+                        && best < alpha - crate::tunables::cut_fail_margin()
+                    {
+                        r += crate::tunables::cut_fail_lmr_1024();
+                    }
                 }
                 if pv_node {
                     r -= params.lmr_pv_node * crate::tunables::LMR_ONE;
