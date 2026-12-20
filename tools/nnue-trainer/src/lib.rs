@@ -2926,7 +2926,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         q = bq;
     }
     write_net(&out, &q, sh);
-    println!("wrote {} ({} bytes, H={} buckets={}{kb_note})", out.display(), q.len(), sh.h, sh.buckets);
+    println!("wrote {} ({} bytes, H={} buckets={}{kb_note})", out.display(), sh.file_bytes().min(q.len()), sh.h, sh.buckets);
 }
 
 /// `buckets` statistics of a sample: output-bucket counts, results and
