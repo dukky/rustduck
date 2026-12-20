@@ -1731,7 +1731,7 @@ fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
         // Threat rows: from `<net>.thr` if there is one, else zero (exact warm start).
         match std::fs::read(thr_path(path)) {
             Ok(t) if t.len() == 2 * sh.threat_len() => {
-                println!("threats: rows from {}", thr_path(path).display());
+                eprintln!("threats: rows from {}", thr_path(path).display());
                 p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / HEAD_Q));
             }
             _ => p.resize(sh.len(), 0.0),
