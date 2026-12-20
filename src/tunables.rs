@@ -115,6 +115,12 @@ tunables! {
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
+    // One extra verification ply after a close reduced quiet fail-low. Zero margin disables it.
+    lmr_retry_margin, "LmrRetryMargin", 25, 0, 100;
+    lmr_retry_rank, "LmrRetryRank", 8, 1, 32;
+    lmr_retry_min_depth, "LmrRetryMinDepth", 6, 2, 16;
+    lmr_retry_max_depth, "LmrRetryMaxDepth", 12, 2, 24;
+    lmr_retry_min_reduction, "LmrRetryMinReduction", 2, 2, 6;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
