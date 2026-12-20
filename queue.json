@@ -3,6 +3,10 @@
     {
       "branch": "research-steer-shallower-10",
       "mode": "ltc"
+    },
+    {
+      "branch": "tt-start-1",
+      "mode": "stcm"
     }
   ],
   "current": {
