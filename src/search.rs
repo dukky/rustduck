@@ -2444,6 +2444,24 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            // Early quiet moves can narrowly miss alpha at reduced depth.
+            // Probe one ply farther only when that still costs less depth
+            // than normal verification. A hit must pass the full test below.
+            if quiet && reduction >= crate::tunables::lmr_retry_min_reduction()
+                && idx < crate::tunables::lmr_retry_rank() as usize
+                && depth >= crate::tunables::lmr_retry_min_depth()
+                && depth <= crate::tunables::lmr_retry_max_depth()
+                && crate::tunables::lmr_retry_margin() > 0
+                && score <= alpha && score >= alpha - crate::tunables::lmr_retry_margin()
+                && !search.stop
+            {
+                score = -negamax(
+                    board, reduced_depth + 1, -alpha - 1, -alpha, ply + 1,
+                    search, engine, rep_stack, child_key, Some(mv), true,
+                    Some(gives_check), !cut_node,
+                );
+            }
+
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
