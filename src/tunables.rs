@@ -188,7 +188,7 @@ tunables! {
     // CutFailLmr1024 / 1024 ply more, as at an all-node. 0 = off. Only moves LMR
     // already reduces get it. Without the margin it raised nodes to depth 16 on
     // bench (+9% to +35%, every setting tried); with 150 cp from move #5, -3%.
-    cut_fail_lmr_1024, "CutFailLmr1024", 0, 0, 3072;
+    cut_fail_lmr_1024, "CutFailLmr1024", 1024, 0, 3072;
     cut_fail_after, "CutFailAfter", 4, 1, 32;
     cut_fail_margin, "CutFailMargin", 150, 0, 1000;
 }
