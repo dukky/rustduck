@@ -1058,9 +1058,11 @@ pub(crate) fn is_repetition(
 /// `is_repetition` would score as a draw (see `cycle.rs`). The scan stops at
 /// the last null move on the path.
 #[inline]
-fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize) -> bool {
+fn upcoming_repetition(
+    board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize, excluded: Option<Move>,
+) -> bool {
     let max_back = rep_stack.len() - 1 - search.null_idx;
-    crate::cycle::upcoming_repetition(board, rep_stack, key, max_back, ply)
+    crate::cycle::upcoming_repetition(board, rep_stack, key, max_back, ply, excluded)
 }
 
 pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) -> Option<String> {
@@ -1741,7 +1743,7 @@ fn negamax(
     if is_insufficient_material(board) {
         return 0;
     }
-    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
+    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply, search.excluded[ply]) {
         if beta <= 0 {
             return 0;
         }
@@ -2656,7 +2658,7 @@ fn quiescence(
         }
         // Fail-soft floor: a forced draw is available when the repetition check
         // raised alpha to 0, so the node never scores below it.
-        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
+        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply, None) {
             alpha = 0;
             floor = 0;
             if alpha >= beta {
