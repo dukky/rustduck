@@ -456,6 +456,154 @@ pub struct Sample {
     /// Output bucket.
     pub bucket: usize,
     pub target: f32,
+    /// `--threats`: active threat features (`threat_feature`), `nt` of them
+    /// (at most `MAX_THREATS`, in the record's square order; the engine
+    /// takes the same first `MAX_THREATS`). Empty without `--threats`.
+    pub t: [u16; MAX_THREATS],
+    pub nt: usize,
+}
+
+impl Sample {
+    pub const BLANK: Sample = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, t: [0; MAX_THREATS], nt: 0 };
+}
+
+// ---------------------------------------------------------------- threat inputs
+//
+// `--threats` (global flag, every subcommand): threat inputs into the head's
+// first layer. Feature set "en prise", relative to the side to move: for
+// every non-king piece of either side, one bit if it is attacked by a
+// lower-value enemy piece (P < N = B < R < Q), or attacked by any enemy piece
+// (king included) and defended by none (king included). Plain attack sets on
+// the current occupancy (no x-rays, no pins). Index
+// `rel * 384 + kind * 64 + (sq ^ flip)`: rel 0 = the side to move's pieces,
+// flip = 56 when Black is to move, sq after `--mirror`. Each active feature
+// adds row `W_t[f]` (H1 values, quantised like a pairwise W1 column times
+// QX = 127) to the head's z1 before its activation, shared by all output
+// buckets; `THREAT_FEATURES * H1` params after the head.
+
+/// Threat features per position kept (in the record's square order).
+pub const MAX_THREATS: usize = 16;
+pub const THREAT_FEATURES: usize = 768;
+
+static THREATS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Is `--threats` on?
+#[inline(always)]
+pub fn threats_on() -> bool {
+    THREATS_ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_threats(on: bool) {
+    THREATS_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+const fn leaper_table(d: [(i32, i32); 8]) -> [u64; 64] {
+    let mut t = [0u64; 64];
+    let mut sq = 0;
+    while sq < 64 {
+        let (f, r) = ((sq % 8) as i32, (sq / 8) as i32);
+        let mut i = 0;
+        while i < 8 {
+            let (nf, nr) = (f + d[i].0, r + d[i].1);
+            if nf >= 0 && nf < 8 && nr >= 0 && nr < 8 {
+                t[sq] |= 1 << (nr * 8 + nf);
+            }
+            i += 1;
+        }
+        sq += 1;
+    }
+    t
+}
+
+static KNIGHT_ATT: [u64; 64] = leaper_table([(1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1)]);
+static KING_ATT: [u64; 64] = leaper_table([(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]);
+const DIAG: [(i32, i32); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
+const ORTHO: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+
+/// Sliding attacks by ray walks (the first blocker is attacked).
+fn slide(sq: usize, occ: u64, dirs: &[(i32, i32); 4]) -> u64 {
+    let (f0, r0) = ((sq % 8) as i32, (sq / 8) as i32);
+    let mut a = 0u64;
+    for &(df, dr) in dirs {
+        let (mut f, mut r) = (f0 + df, r0 + dr);
+        while (0..8).contains(&f) && (0..8).contains(&r) {
+            let b = 1u64 << (r * 8 + f);
+            a |= b;
+            if occ & b != 0 {
+                break;
+            }
+            f += df;
+            r += dr;
+        }
+    }
+    a
+}
+
+/// Squares attacked by colour `c`'s pieces, per attacker kind.
+fn attacks_by_kind(bb: &[[u64; 6]; 2], c: usize, occ: u64) -> [u64; 6] {
+    const FILE_A: u64 = 0x0101_0101_0101_0101;
+    const FILE_H: u64 = FILE_A << 7;
+    let p = &bb[c];
+    let pawns = if c == 0 { ((p[0] & !FILE_A) << 7) | ((p[0] & !FILE_H) << 9) } else { ((p[0] & !FILE_A) >> 9) | ((p[0] & !FILE_H) >> 7) };
+    let mut a = [pawns, 0, 0, 0, 0, 0];
+    for k in 1..6 {
+        let mut x = p[k];
+        while x != 0 {
+            let s = x.trailing_zeros() as usize;
+            x &= x - 1;
+            a[k] |= match k {
+                1 => KNIGHT_ATT[s],
+                2 => slide(s, occ, &DIAG),
+                3 => slide(s, occ, &ORTHO),
+                4 => slide(s, occ, &DIAG) | slide(s, occ, &ORTHO),
+                _ => KING_ATT[s],
+            };
+        }
+    }
+    a
+}
+
+/// En-prise bits of a record's pieces: bit `n` = the record's `n`-th piece
+/// (square order, as the nibbles). A property of the position, unchanged by
+/// `--mirror` (mirroring maps attacks to attacks).
+pub fn en_prise_mask(r: &Rec) -> u32 {
+    let occ = u64::from_le_bytes(r[..8].try_into().unwrap());
+    let mut bb = [[0u64; 6]; 2];
+    let (mut sqs, mut nibs) = ([0u8; 32], [0u8; 32]);
+    let (mut o, mut n) = (occ, 0usize);
+    while o != 0 && n < 32 {
+        let sq = o.trailing_zeros() as u8;
+        o &= o - 1;
+        let nib = r[8 + n / 2] >> (4 * (n & 1)) & 0xF;
+        bb[(nib >> 3) as usize & 1][((nib & 7) as usize).min(5)] |= 1 << sq;
+        sqs[n] = sq;
+        nibs[n] = nib;
+        n += 1;
+    }
+    let att = [attacks_by_kind(&bb, 0, occ), attacks_by_kind(&bb, 1, occ)];
+    let all = |a: &[u64; 6]| a[0] | a[1] | a[2] | a[3] | a[4] | a[5];
+    let any = [all(&att[0]), all(&att[1])];
+    let mut m = 0u32;
+    for i in 0..n {
+        let (c, k) = ((nibs[i] >> 3) as usize & 1, (nibs[i] & 7) as usize);
+        if k >= 5 {
+            continue;
+        }
+        let b = 1u64 << sqs[i];
+        let e = &att[1 - c];
+        let lower = [0, e[0], e[0], e[0] | e[1] | e[2], e[0] | e[1] | e[2] | e[3]][k];
+        if b & (lower | (any[1 - c] & !any[c])) != 0 {
+            m |= 1 << i;
+        }
+    }
+    m
+}
+
+/// Threat feature of a piece of kind `kind` (0..5, no king) at square `sq`
+/// (after `--mirror`): `own` = it belongs to the side to move.
+#[inline(always)]
+pub fn threat_feature(own: bool, kind: u16, sq: u16, stm_black: bool) -> u16 {
+    (if own { 0 } else { 384 }) + kind * 64 + (sq ^ if stm_black { 56 } else { 0 })
 }
 
 /// Output (material) bucket of a position with `n` pieces (kings included).
@@ -500,8 +648,9 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let occ0 = u64::from_le_bytes(r[..8].try_into().unwrap());
     let score = i16::from_le_bytes([r[24], r[25]]) as f32;
     let stm_black = r[27] == 1;
-    let mut s = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+    let mut s = Sample::BLANK;
     let flip = if mirror { 7u16 } else { 0 };
+    let tmask = if threats_on() { en_prise_mask(r) } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
     let mut ctx = [(0u16, 0u16); 2];
     if kl.kb() > 1 || kl.mirror {
@@ -539,6 +688,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             let side = if black == persp_black { 0 } else { 384 };
             let rel = if persp_black { sq ^ 56 } else { sq };
             s.f[i][s.n] = ctx[i].0 + side + kind * 64 + (rel ^ ctx[i].1);
+        }
+        if tmask >> s.n & 1 == 1 && s.nt < MAX_THREATS {
+            s.t[s.nt] = threat_feature(black == stm_black, kind, sq, stm_black);
+            s.nt += 1;
         }
         s.n += 1;
     }
@@ -2979,8 +3132,17 @@ fn head_args(args: Vec<String>) -> Vec<String> {
     out
 }
 
+/// `--threats` (no value) for every subcommand, taken out of the args.
+fn threat_args(args: Vec<String>) -> Vec<String> {
+    let (on, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a == "--threats");
+    if !on.is_empty() {
+        set_threats(true);
+    }
+    rest
+}
+
 pub fn cli(gpu: Option<&MakeBackend>) {
-    let args = head_args(std::env::args().skip(1).collect());
+    let args = head_args(threat_args(std::env::args().skip(1).collect()));
     let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
@@ -3004,6 +3166,29 @@ pub fn cli(gpu: Option<&MakeBackend>) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn threat_features_hand_checked() {
+        set_threats(true);
+        let kl = KingLayout::by_name("kb16m");
+        // White knight e5 attacked by the pawn d6.
+        let r = encode("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1 | 0 | 0.5").unwrap();
+        let s = decode(&r, 0.0, 8, false, &kl);
+        assert_eq!(&s.t[..s.nt], &[64 + 36]);
+        let r = encode("4k3/8/3p4/4N3/8/8/8/4K3 b - - 0 1 | 0 | 0.5").unwrap();
+        let s = decode(&r, 0.0, 8, false, &kl);
+        assert_eq!(&s.t[..s.nt], &[384 + 64 + (36 ^ 56)]);
+        // Defended rook attacked by a knight: en prise (lower value). Undefended
+        // bishop attacked by a rook: en prise. Defended bishop attacked by a rook: not.
+        let r = encode("4k3/8/8/3n4/8/2R1B3/3P4/4K3 w - - 0 1 | 0 | 0.5").unwrap();
+        let s = decode(&r, 0.0, 8, false, &kl);
+        assert_eq!(&s.t[..s.nt], &[192 + 18], "rook c3 hit by knight d5; bishop e3 defended by pawn d2");
+        // Mirror flips files of the feature square too.
+        let r = encode("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1 | 0 | 0.5").unwrap();
+        let s = decode(&r, 0.0, 8, true, &kl);
+        assert_eq!(&s.t[..s.nt], &[64 + (36 ^ 7)]);
+        set_threats(false);
+    }
     use super::*;
 
     #[test]

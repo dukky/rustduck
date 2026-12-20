@@ -331,7 +331,7 @@ impl BatchTrainer {
         let sb = sb.div_ceil(FB) * FB;
         let rows = sh.kb * INPUTS;
         let tiles = sh.h / TB;
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample::BLANK;
         assert!(sh.kb <= MAX_KB);
         BatchTrainer {
             sh,
@@ -491,7 +491,7 @@ impl BatchTrainer {
         assert_eq!(p.len(), self.sh.len() + self.fl);
         self.grad.resize(n, 0.0);
         self.loss.resize(n, 0.0);
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample::BLANK;
         self.samples.resize(n, blank);
         if !self.wt_ok {
             self.sync_weights(p);
