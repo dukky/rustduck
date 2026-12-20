@@ -503,8 +503,10 @@ impl GpuTrainer {
         let nrest = sh.len() - sh.ft_b();
         let thr = threats_on().then(|| {
             assert!(sh.hd >= 2, "nnue-trainer-cuda: --threats needs a pairwise head (--head pairwise)");
-            let off = sh.head_off() - sh.ft_b() + sh.buckets * sh.head_len();
-            assert_eq!(off + THREAT_FEATURES * H1, nrest, "nnue-trainer-cuda: --threats: W_t is expected right after the heads, at the end of the net params");
+            let off = sh.threat_off() - sh.ft_b();
+            assert_eq!(off, sh.head_off() - sh.ft_b() + sh.buckets * sh.head_len(), "nnue-trainer-cuda: --threats: W_t is expected right after the heads");
+            assert_eq!(off + sh.threat_len(), nrest, "nnue-trainer-cuda: --threats: W_t is expected at the end of the net params");
+            assert_eq!(sh.threat_len(), THREAT_FEATURES * H1);
             off
         });
         ck(unsafe { cuInit(0) }, "init");
