@@ -211,6 +211,26 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         engine.tt.clear();
         return;
     }
+    if n == "threatfile" {
+        // Experimental threat inputs (src/threats.rs): a threat-row file, `zero`, or empty/none = off.
+        let v = value.trim();
+        if v.is_empty() || v == "<empty>" || v.eq_ignore_ascii_case("none") {
+            crate::threats::install(None);
+        } else {
+            match crate::threats::load(v) {
+                Ok(rows) => {
+                    crate::threats::install(Some(rows));
+                    println!("info string threat rows loaded from {v}");
+                }
+                Err(e) => println!("info string ThreatFile error: {e}; threats off"),
+            }
+            flush_stdout();
+        }
+        engine.eval_cache.clear();
+        engine.helpers.clear();
+        engine.tt.clear();
+        return;
+    }
     if n == "usennue" {
         let v = value.trim().to_ascii_lowercase();
         engine.use_nnue = v == "true" || v == "1" || v == "on";

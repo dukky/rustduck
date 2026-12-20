@@ -1482,6 +1482,7 @@ impl<L: Layout> NnueState<L> {
                     };
                     self.computed.set(self.top);
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
+                    sc.has_off = false;
                     head::finish(net.out_b[b], sum, h, EVAL_LIMIT)
                 });
             }

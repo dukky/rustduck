@@ -110,27 +110,26 @@ pub(crate) fn en_prise(bb: &BoardBB) -> [u64; 2] {
     out
 }
 
-/// Active feature indices for side to move `stm` (0 = White) into `out`;
-/// returns the count (at most 30).
+/// Features kept per position (the trainer's `MAX_THREATS`).
+pub(crate) const MAX_THREATS: usize = 16;
+
+/// Active feature indices for side to move `stm` (0 = White) into `out`,
+/// in ascending square order (the trainer's record order), at most
+/// `MAX_THREATS`; returns the count.
 #[inline(always)]
-pub(crate) fn features(bb: &BoardBB, stm: usize, out: &mut [u16; 32]) -> usize {
+pub(crate) fn features(bb: &BoardBB, stm: usize, out: &mut [u16; MAX_THREATS]) -> usize {
     let m = en_prise(bb);
+    let mut all = m[0] | m[1];
     let flip = if stm == 0 { 0 } else { 56 };
     let mut n = 0;
-    for rel in 0..2 {
-        let c = if rel == 0 { stm } else { 1 - stm };
-        if m[c] == 0 {
-            continue;
-        }
-        for kind in 0..5 {
-            let mut b = m[c] & bb.pieces[c][kind];
-            while b != 0 {
-                let sq = b.trailing_zeros() as usize;
-                out[n] = (rel * 384 + kind * 64 + (sq ^ flip)) as u16;
-                n += 1;
-                b &= b - 1;
-            }
-        }
+    while all != 0 && n < MAX_THREATS {
+        let sq = all.trailing_zeros() as usize;
+        all &= all - 1;
+        let c = if m[0] >> sq & 1 == 1 { 0 } else { 1 };
+        let kind = (0..5).find(|&k| bb.pieces[c][k] >> sq & 1 == 1).unwrap_or(0);
+        let rel = (c != stm) as usize;
+        out[n] = (rel * 384 + kind * 64 + (sq ^ flip)) as u16;
+        n += 1;
     }
     n
 }
@@ -139,7 +138,7 @@ pub(crate) fn features(bb: &BoardBB, stm: usize, out: &mut [u16; 32]) -> usize {
 /// Returns false (and leaves `off` alone) when no feature is active.
 #[inline(always)]
 pub(crate) fn offset(rows: &Rows, bb: &BoardBB, stm: usize, off: &mut [i32; H1]) -> bool {
-    let mut f = [0u16; 32];
+    let mut f = [0u16; MAX_THREATS];
     let n = features(bb, stm, &mut f);
     if n == 0 {
         return false;
@@ -216,10 +215,12 @@ mod tests {
     fn en_prise_matches_naive_on_random_games() {
         let mut rng = 0x9E37_79B9_7F4A_7C15u64;
         for game in 0..200 {
-            let mut board = crate::Board::startpos();
-            for _ply in 0..120 {
-                assert_eq!(en_prise(&board.bb), naive(&board), "game {game} fen {}", board.to_fen());
-                let moves = crate::movegen::generate_legal_moves(&mut board);
+            let mut board = crate::Board::new();
+            board.set_startpos();
+            let mut moves = Vec::new();
+            for ply in 0..120 {
+                assert_eq!(en_prise(&board.bb), naive(&board), "game {game} ply {ply}");
+                board.generate_legal_moves(false, &mut moves);
                 if moves.is_empty() {
                     break;
                 }
@@ -235,8 +236,9 @@ mod tests {
     #[test]
     fn features_are_stm_relative() {
         // White knight on e5 attacked by a black pawn on d6; Black to move sees it as "theirs".
-        let w = crate::Board::from_fen("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1").unwrap();
-        let mut f = [0u16; 32];
+        let mut w = crate::Board::new();
+        w.set_fen("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1");
+        let mut f = [0u16; MAX_THREATS];
         let n = features(&w.bb, 0, &mut f);
         assert_eq!(&f[..n], &[(64 + 36) as u16]);
         let n = features(&w.bb, 1, &mut f);

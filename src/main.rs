@@ -12,6 +12,7 @@ mod nnue;
 mod psqt;
 mod search;
 mod syzygy;
+mod threats;
 mod tt;
 mod tune;
 mod tunables;
@@ -1358,6 +1359,7 @@ fn uci_main() {
             println!("option name BookStyle type combo default normal var normal var grinder var chaos");
             println!("option name BookFile type string default");
             println!("option name EvalFile type string default");
+            println!("option name ThreatFile type string default");
             println!("option name UseNNUE type check default true");
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
