@@ -681,6 +681,67 @@ impl GpuTrainer {
         self.live = true;
     }
 
+    /// NNUE_CUDA_THR_CHECK: after batch `si` (`n` samples; `rest` = the
+    /// rest params it read), recomputes on the host (1) every sample's z1
+    /// from its head inputs, W1, b1 and W_t (other summation order: close,
+    /// not equal) and (2) the W_t gradient from dz1 and the threat lists
+    /// (same order: equal), and prints the differences.
+    fn check_threats(&mut self, si: usize, n: usize, rest: &[f32]) {
+        let (sh, off) = (self.sh, self.thr.unwrap());
+        let nin = sh.head_in();
+        assert!(self.grouped, "NNUE_CUDA_THR_CHECK needs the grouped head (H % 512 == 0)");
+        let mut hsv = vec![0.0f32; n * HS];
+        self.hsc.down_at(0, &mut hsv);
+        let mut hin8 = vec![0u8; n * nin];
+        self.hin8.down_at(0, &mut hin8);
+        let mut gt = vec![0.0f32; THREAT_FEATURES * H1];
+        self.gr.down_at(off, &mut gt);
+        let sl = &mut self.slots[si];
+        let hs: Vec<GSample> = sl.hs.slice()[..n].to_vec();
+        let tf = sl.hthr.slice()[..n * MAX_THREATS].to_vec();
+        let tn = sl.hthrn.slice()[..n].to_vec();
+        let q = |w: f32| (w * 64.0).round().clamp(-127.0, 127.0) / 64.0;
+        let head0 = sh.head_off() - sh.ft_b();
+        let wt = &rest[off..off + THREAT_FEATURES * H1];
+        let (mut dz_max, mut dz_nothr_max, mut nthr, mut gdiff, mut gmax) = (0.0f64, 0.0f64, 0usize, 0.0f64, 0.0f64);
+        for (j, s) in hs.iter().enumerate() {
+            let w1 = head0 + s.bucket as usize * sh.head_len();
+            let b1 = w1 + H1 * nin;
+            nthr += tn[j] as usize;
+            for k in 0..H1 {
+                let mut z = rest[b1 + k] as f64;
+                for l in 0..nin {
+                    z += (hin8[j * nin + l] as f32 / nnue_trainer::PW_QX) as f64 * q(rest[w1 + k * nin + l]) as f64;
+                }
+                let z0 = z;
+                for &f in &tf[j * MAX_THREATS..j * MAX_THREATS + tn[j] as usize] {
+                    z += q(wt[f as usize * H1 + k]) as f64;
+                }
+                let g = hsv[j * HS + k] as f64;
+                dz_max = dz_max.max((g - z).abs());
+                dz_nothr_max = dz_nothr_max.max((g - z0).abs());
+            }
+        }
+        let mut want = vec![0.0f32; THREAT_FEATURES * H1];
+        // Per element in sample order, as backward_threats.
+        for j in 0..n {
+            for &f in &tf[j * MAX_THREATS..j * MAX_THREATS + tn[j] as usize] {
+                for k in 0..H1 {
+                    want[f as usize * H1 + k] += hsv[j * HS + H1 + nnue_trainer::H2 + k];
+                }
+            }
+        }
+        for (a, b) in gt.iter().zip(&want) {
+            gdiff = gdiff.max((a - b).abs() as f64);
+            gmax = gmax.max(b.abs() as f64);
+        }
+        let wmax = wt.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+        eprintln!(
+            "thr-check: {n} samples, {:.2} threats/sample, max|W_t| {wmax:.5}; z1 max diff {dz_max:.2e} (ignoring W_t: {dz_nothr_max:.2e}); W_t grad max diff {gdiff:.2e} (max |grad| {gmax:.3e})",
+            nthr as f64 / n as f64
+        );
+    }
+
     /// Lazy AdamW: replays the skipped steps (up to step `t`, whose constants
     /// are `prev_c`) of the `n` (row, last update) pairs at `list`, so those
     /// rows read as in a dense run.
@@ -994,6 +1055,15 @@ impl Backend for GpuTrainer {
             (false, false) => (k.forward, self.wt.ptr),
         };
         let fthreads = if f2 { h / 4 } else { h / 2 };
+        // NNUE_CUDA_THR_CHECK=N (--threats): host checks of batches 1, N + 1, 2N + 1, ...
+        let every: u64 = std::env::var("NNUE_CUDA_THR_CHECK").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let thr_check = self.thr.is_some() && every > 0 && opt.step % every == 1 % every;
+        let rest_before = thr_check.then(|| {
+            ck(unsafe { cuStreamSynchronize(st) }, "sync");
+            let mut r = vec![0.0f32; nrest];
+            self.pr.down_at(0, &mut r);
+            r
+        });
         if let Some(p) = self.prof.as_mut() {
             p.host_ms += t_host.elapsed().as_secs_f64() * 1e3;
         }
@@ -1119,6 +1189,10 @@ impl Backend for GpuTrainer {
         ck(unsafe { cuMemcpyDtoHAsync_v2(sl.hloss.ptr as *mut c_void, sl.loss.ptr, n * 4, st) }, "loss download");
         mark(13);
         ck(unsafe { cuEventRecord(sl.done, st) }, "event record");
+        if let Some(rest) = rest_before {
+            ck(unsafe { cuStreamSynchronize(st) }, "sync");
+            self.check_threats(si, n, &rest);
+        }
         // Return the previous batch's loss (it runs ahead of this one).
         let prev = self.pending.replace((si, n));
         prev.map_or(0.0, |(ps, pn)| self.loss_of(ps, pn))
