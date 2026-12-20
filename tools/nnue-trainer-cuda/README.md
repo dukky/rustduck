@@ -345,3 +345,33 @@ reads are fake-quantised to multiples of 4/QA within +-127 steps (kernel
 master W and F stay float (straight-through), and the export is projected
 onto the grid, so the engine stores the net as `FtStore` i8x4. Off (0) by
 default: no change to other runs.
+
+## Threat inputs (`--threats`, pairwise heads)
+
+The shared CLI's `--threats` (lib.rs "threat inputs"): every sample carries
+up to `MAX_THREATS` = 16 active threat features, and the threat rows W_t
+(`THREAT_FEATURES` = 768 x H1, feature-major) sit in the training vector at
+`Shape::threat_off()`, right after the heads, so on the GPU they are the last
+`768 * H1` floats of `rest` (`pr`/`mr`/`vr`/`gr`): import/export, checkpoints,
+`<net>.thr` files and validation are the CPU trainer's code, and `adam_flat`
+updates W_t exactly like the head params (same lr schedule and decay).
+
+- Decode writes the per-sample lists into pinned `hthr` / `hthrn` (parallel
+  to the `GSample`s, which are unchanged); the host builds a per-feature CSR
+  of samples (`htoff` / `htl`, sample order).
+- `head_forward` / `head_forward_g`: `z1[q] = (b1 + W1 x) + sum q_w1(W_t[f][q])`
+  over the sample's features in list order, before the activation
+  (`add_threats`; a null W_t pointer = off).
+- `backward_threats` (side stream, after `reduce_head`): thread per (f, q),
+  `gr[W_t + f H1 + q] = sum dz1[q]` over the feature's samples in sample
+  order (straight through q_w1); no atomics, deterministic.
+- `NNUE_CUDA_THR_CHECK=N`: on batches 1, N+1, ... recomputes every z1 and the
+  W_t gradient on the host and prints the differences (diagnostics; slow).
+
+Checks (20 Dec 2026, H1536 kb16m pairwise H1 = 32, 3.3M positions of s63):
+without `--threats` the net is byte-identical to the build before the
+change; with `--threats` the start val loss equals the plain one (W_t = 0);
+z1 host diff ~1e-6 (fp32 order), W_t gradient diff 0; at lr 2e-3 GPU val
+0.021144 (quantized 0.021175) vs CPU trainer 0.021147 (0.021168), train
+loss equal to 6 digits, no-threats GPU val 0.021163; resume reproduces the
+checkpoint's val loss; `kb16m-s4` works the same.
