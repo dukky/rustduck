@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "se-reuse-g60",
+    "mode": "ltc",
+    "test_id": "q-se-reuse-g60-1220-0256",
+    "sha": "28c8511e1b69cf274a08f7f78d6a0fb31d984612",
+    "base_sha": "6be6a7e6642d7c51d26171651ef859dd9ba14b14",
+    "started": "2026-12-20T02:56:20Z",
+    "bench": 120672,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "ab074aca59df18319bad10ee3bd4db6a8602ac02",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
