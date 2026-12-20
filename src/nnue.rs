@@ -1104,20 +1104,22 @@ struct CacheEntry {
 /// through its cache entry; the result goes to `out` and the entry.
 /// Exact: wrapping i16 sums do not depend on the order of the rows.
 fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, bb: &PieceBBs, out: &mut [i16; H]) {
-    let mut adds = [0usize; 32];
-    let mut subs = [0usize; 32];
+    // Resolve each changed feature to a row once, as we enumerate it.
+    let placeholder = R::get(net, 0);
+    let mut adds = [placeholder; 32];
+    let mut subs = [placeholder; 32];
     let (mut na, mut ns) = (0, 0);
     for c in 0..2 {
         for t in 0..6 {
             let (new, old) = (bb[c][t], e.bb[c][t]);
             let (mut a, mut s) = (new & !old, old & !new);
             while a != 0 && na < 32 {
-                adds[na] = feature_ck(persp, c, t, a.trailing_zeros() as u8, k);
+                adds[na] = R::get(net, feature_ck(persp, c, t, a.trailing_zeros() as u8, k));
                 na += 1;
                 a &= a - 1;
             }
             while s != 0 && ns < 32 {
-                subs[ns] = feature_ck(persp, c, t, s.trailing_zeros() as u8, k);
+                subs[ns] = R::get(net, feature_ck(persp, c, t, s.trailing_zeros() as u8, k));
                 ns += 1;
                 s &= s - 1;
             }
@@ -1128,8 +1130,8 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
     while i < na || j < ns {
         let ka = (na - i).min(4);
         let ks = (ns - j).min(4);
-        let ar: [&R; 4] = std::array::from_fn(|x| R::get(net, adds[(i + x.min(ka.saturating_sub(1))).min(31)]));
-        let sr: [&R; 4] = std::array::from_fn(|x| R::get(net, subs[(j + x.min(ks.saturating_sub(1))).min(31)]));
+        let ar = &adds[i..i + ka];
+        let sr = &subs[j..j + ks];
         // In place on the entry, every chunk also stored to `out` (the last
         // one's stores leave it final), so neither side needs a copy.
         let acc = e.acc.as_mut_ptr();
@@ -1137,9 +1139,9 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
         // reads each lane of `acc` before storing it.
         unsafe {
             if R::NARROW {
-                ftp::update_dual(acc, out.as_mut_ptr(), acc, &ar[..ka], &sr[..ks])
+                ftp::update_dual(acc, out.as_mut_ptr(), acc, ar, sr)
             } else {
-                simd::update_dual(acc, out.as_mut_ptr(), acc, cast_rows(&ar[..ka]), cast_rows(&sr[..ks]))
+                simd::update_dual(acc, out.as_mut_ptr(), acc, cast_rows(ar), cast_rows(sr))
             }
         };
         i += ka;
