@@ -712,7 +712,7 @@ fn tt_refine_eval(tt_entry: Option<crate::tt::TTEntry>, mut se: i32, ply: usize)
 struct PickerBufs {
     // Share the picker lifetime and allocation pool. Only prior moves
     // need a malus, so a cutoff move never enters either list.
-    quiets_tried: Vec<Move>,
+    quiets_tried: Vec<(Move, bool)>,
     captures_tried: Vec<Move>,
     good_captures: Vec<(Move, i32)>,
     priority_quiets: Vec<(Move, i32)>,
@@ -2314,6 +2314,7 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        let mut reduced_only = false;
 
         let mut score;
         if idx == 0 {
@@ -2444,6 +2445,7 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            reduced_only = reduced && score <= alpha;
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2523,8 +2525,15 @@ fn negamax_body(
                 apply_history_delta(engine, side, threats, mv, bonus);
                 apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);
                 apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
-                for tried in picker.bufs.quiets_tried.iter().copied() {
+                for (tried, shallow) in picker.bufs.quiets_tried.iter().copied() {
                     if tried != mv {
+                        let pct = if shallow {
+                            crate::tunables::reduced_malus_pct()
+                        } else {
+                            crate::tunables::verified_malus_pct()
+                        };
+                        let malus = malus * pct / 100;
+                        let cont_malus = cont_malus * pct / 100;
                         apply_history_delta(engine, side, threats, tried, -malus);
                         apply_continuation_history_delta(engine, board, prev_move, tried, -cont_malus);
                         apply_pawn_history_delta(engine, board, pawn_slot, tried, -malus);
@@ -2548,7 +2557,7 @@ fn negamax_body(
             return alpha;
         }
         if quiet {
-            picker.bufs.quiets_tried.push(mv);
+            picker.bufs.quiets_tried.push((mv, reduced_only));
         } else if is_capture_move(board, mv) {
             picker.bufs.captures_tried.push(mv);
         }

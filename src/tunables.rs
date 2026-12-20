@@ -162,6 +162,9 @@ tunables! {
     // History updates, in % of history_bonus(depth): malus on the other tried quiets
     // (main + continuation), the continuation-history share of both, and capture bonus/malus.
     history_malus_pct, "HistoryMalusPct", 100, 25, 300;
+    // Relative weight of failed quiet moves in the history update, by search depth.
+    reduced_malus_pct, "ReducedMalusPct", 100, 0, 200;
+    verified_malus_pct, "VerifiedMalusPct", 100, 0, 200;
     cont_history_pct, "ContHistoryPct", 100, 25, 300;
     capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
     capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;
