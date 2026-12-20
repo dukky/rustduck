@@ -7,6 +7,10 @@
     {
       "branch": "tt-start-1",
       "mode": "stcm"
+    },
+    {
+      "branch": "cut-fail-1024",
+      "mode": "ltc"
     }
   ],
   "current": {
