@@ -9,6 +9,10 @@
       "branch": "fix-repetition-root-1220",
       "mode": "ltc",
       "passed_over": 1
+    },
+    {
+      "branch": "search-improving-static",
+      "mode": "stc"
     }
   ],
   "current": {
@@ -24,7 +28,7 @@
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 562,
+  "next_seed": 563,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
