@@ -1,12 +1,25 @@
 {
   "pending": [
     {
+      "branch": "queue-check-request-origin",
+      "mode": "speedup",
+      "front": true
+    },
+    {
       "branch": "cut-fail-1024",
       "mode": "ltc"
     },
     {
       "branch": "fix-repetition-root-1220",
       "mode": "ltc"
+    },
+    {
+      "branch": "datagen-label-scale-neutral",
+      "mode": "speedup"
+    },
+    {
+      "branch": "speed-slot-soa",
+      "mode": "speedup"
     }
   ],
   "current": {
