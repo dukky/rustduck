@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -0.321,
+  "llr": -0.712,
   "llr_bounds": [
     -2.944,
     2.944
@@ -9,17 +9,17 @@
   "elo1": 5.0,
   "ptnml": [
     0,
-    28,
-    57,
-    22,
+    79,
+    174,
+    70,
     1
   ],
-  "pairs": 108,
-  "games": 216,
-  "elo": -6.44,
+  "pairs": 324,
+  "games": 648,
+  "elo": -3.75,
   "elo_ci95": [
-    -29.64,
-    16.71
+    -16.76,
+    9.24
   ],
   "test_id": "q-research-steer-shallower-10-1220-1852",
   "candidate": "research-steer-shallower-10",
@@ -27,10 +27,10 @@
   "candidate_sha": "fd75629f462472814568071cb0ac49c6eae512e2",
   "base_sha": "3926b860f1e47a5ec2cfc1ffb3264464dc913617",
   "tc": "60+0.6",
-  "wave": 1,
+  "wave": 2,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-20T19:07:43+00:00",
+  "updated_at": "2026-12-20T19:33:53+00:00",
   "history": [
     {
       "test_id": "q-research-steer-shallower-10-1220-1852",
@@ -59,6 +59,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-20T19:07:43+00:00"
+    },
+    {
+      "test_id": "q-research-steer-shallower-10-1220-1852",
+      "wave": 2,
+      "games": 648,
+      "llr": -0.712,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -3.75,
+      "elo_ci95": [
+        -16.76,
+        9.24
+      ],
+      "ptnml": [
+        0,
+        79,
+        174,
+        70,
+        1
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-20T19:33:53+00:00"
     }
   ]
 }
