@@ -657,6 +657,8 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     board.set_startpos();
 
     println!("Total time (ms) : {}", ms);
+    #[cfg(feature = "refresh-count")]
+    crate::nnue::report_refresh_counts();
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);
     println!("NNUE SIMD       : {}", crate::nnue::simd_name());

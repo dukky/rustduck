@@ -1100,6 +1100,34 @@ struct CacheEntry {
     bb: PieceBBs,
 }
 
+#[cfg(feature = "refresh-count")]
+mod refresh_counts {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    // Up to 32 feature changes per side of the diff, batched in groups of 4.
+    static CHUNKS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+    static ROWS: AtomicU64 = AtomicU64::new(0);
+    static ACTIVE_ROW_SLOTS: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn record(adds: usize, subs: usize) {
+        let chunks = adds.max(subs).div_ceil(4);
+        CHUNKS[chunks].fetch_add(1, Relaxed);
+        ROWS.fetch_add((adds + subs) as u64, Relaxed);
+        ACTIVE_ROW_SLOTS.fetch_add(8 * chunks as u64, Relaxed);
+    }
+
+    pub(crate) fn report() {
+        let chunks = CHUNKS.each_ref().map(|n| n.swap(0, Relaxed));
+        let rows = ROWS.swap(0, Relaxed);
+        let slots = ACTIVE_ROW_SLOTS.swap(0, Relaxed);
+        println!("Refreshes by chunk count (0–8): {chunks:?}");
+        println!("Refresh rows: {rows}; padded row lookups: {}", slots - rows);
+    }
+}
+
+#[cfg(feature = "refresh-count")]
+pub(crate) use refresh_counts::report as report_refresh_counts;
+
 /// Refresh perspective `persp` in king context `k` for the position `bb`
 /// through its cache entry; the result goes to `out` and the entry.
 /// Exact: wrapping i16 sums do not depend on the order of the rows.
@@ -1124,6 +1152,8 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
             debug_assert!(a == 0 && s == 0, "more than 32 pieces");
         }
     }
+    #[cfg(feature = "refresh-count")]
+    refresh_counts::record(na, ns);
     let (mut i, mut j) = (0, 0);
     while i < na || j < ns {
         let ka = (na - i).min(4);

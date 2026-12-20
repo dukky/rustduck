@@ -7,6 +7,8 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+# Count Finny-table refresh work for diagnostic benches.
+refresh-count = []
 # Scalar move writing only (no AVX-512 / NEON kernels), for A/B measurement.
 scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
