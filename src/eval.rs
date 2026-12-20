@@ -1109,8 +1109,11 @@ pub(crate) const NNUE_EVAL_DIV: i32 = 2;
 
 pub(crate) fn evaluate(board: &Board) -> i32 {
     if let Some(st) = board.nnue.as_ref() {
-        if threat_probe_on() {
-            std::hint::black_box(en_prise_mask(&board.bb));
+        match threat_probe_mode() {
+            1 => { std::hint::black_box(en_prise_mask(&board.bb)); }
+            2 => { std::hint::black_box(lower_attacked_mask(&board.bb)); }
+            3 => { std::hint::black_box(attack_maps(&board.bb.pieces[board.side_to_move.opposite() as usize], board.side_to_move.opposite() == Color::White, board.bb.occ_all())); }
+            _ => {}
         }
         let s = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV;
         return if board.side_to_move == Color::White { s } else { -s };
@@ -1608,10 +1611,42 @@ mod tests {
 
 /// Speed probe only: the en-prise mask a threat-input net would need per eval
 /// (non-king pieces attacked by a lower-value enemy, or attacked and undefended).
-fn threat_probe_on() -> bool {
+fn threat_probe_mode() -> u8 {
     use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RUSTDUCK_THREAT_PROBE").is_some())
+    static ON: OnceLock<u8> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RUSTDUCK_THREAT_PROBE").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// Cheaper variant: pieces attacked by a lower-value enemy only (no full maps, no defence).
+fn lower_attacked_mask(bb: &crate::bitboard::BoardBB) -> [u64; 2] {
+    use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS};
+    const NOT_A: u64 = 0xfefe_fefe_fefe_fefe;
+    const NOT_H: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let occ = bb.occ_all();
+    let mut out = [0u64; 2];
+    for c in 0..2 {
+        let e = &bb.pieces[1 - c];
+        let own = &bb.pieces[c];
+        let pawn = if c == 1 { ((e[0] << 7) & NOT_H) | ((e[0] << 9) & NOT_A) } else { ((e[0] >> 9) & NOT_H) | ((e[0] >> 7) & NOT_A) };
+        let mut m = pawn & (own[1] | own[2] | own[3] | own[4]);
+        let rq = own[3] | own[4];
+        if rq != 0 {
+            let mut minor = 0u64;
+            let mut b = e[1];
+            while b != 0 { minor |= KNIGHT_ATTACKS[b.trailing_zeros() as usize]; b &= b - 1; }
+            let mut b = e[2];
+            while b != 0 { minor |= bishop_attacks(b.trailing_zeros() as usize, occ); b &= b - 1; }
+            m |= minor & rq;
+            if own[4] != 0 {
+                let mut b = e[3];
+                let mut rook = 0u64;
+                while b != 0 { rook |= rook_attacks(b.trailing_zeros() as usize, occ); b &= b - 1; }
+                m |= rook & own[4];
+            }
+        }
+        out[c] = m;
+    }
+    out
 }
 
 fn attack_maps(p: &[u64; 6], white: bool, occ: u64) -> [u64; 4] {
