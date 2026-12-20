@@ -1109,6 +1109,9 @@ pub(crate) const NNUE_EVAL_DIV: i32 = 2;
 
 pub(crate) fn evaluate(board: &Board) -> i32 {
     if let Some(st) = board.nnue.as_ref() {
+        if threat_probe_on() {
+            std::hint::black_box(en_prise_mask(&board.bb));
+        }
         let s = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV;
         return if board.side_to_move == Color::White { s } else { -s };
     }
@@ -1601,4 +1604,46 @@ mod tests {
             parse_square("h8").unwrap(),
         ));
     }
+}
+
+/// Speed probe only: the en-prise mask a threat-input net would need per eval
+/// (non-king pieces attacked by a lower-value enemy, or attacked and undefended).
+fn threat_probe_on() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUSTDUCK_THREAT_PROBE").is_some())
+}
+
+fn attack_maps(p: &[u64; 6], white: bool, occ: u64) -> [u64; 4] {
+    use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS};
+    const NOT_A: u64 = 0xfefe_fefe_fefe_fefe;
+    const NOT_H: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let pawn = if white { ((p[0] << 7) & NOT_H) | ((p[0] << 9) & NOT_A) } else { ((p[0] >> 9) & NOT_H) | ((p[0] >> 7) & NOT_A) };
+    let mut minor = pawn;
+    let mut b = p[1];
+    while b != 0 { minor |= KNIGHT_ATTACKS[b.trailing_zeros() as usize]; b &= b - 1; }
+    let mut b = p[2];
+    while b != 0 { minor |= bishop_attacks(b.trailing_zeros() as usize, occ); b &= b - 1; }
+    let mut rook = minor;
+    let mut b = p[3];
+    while b != 0 { rook |= rook_attacks(b.trailing_zeros() as usize, occ); b &= b - 1; }
+    let mut all = rook;
+    let mut b = p[4];
+    while b != 0 { let s = b.trailing_zeros() as usize; all |= bishop_attacks(s, occ) | rook_attacks(s, occ); b &= b - 1; }
+    if p[5] != 0 { all |= KING_ATTACKS[p[5].trailing_zeros() as usize]; }
+    [pawn, minor, rook, all]
+}
+
+fn en_prise_mask(bb: &crate::bitboard::BoardBB) -> [u64; 2] {
+    let occ = bb.occ_all();
+    let a = [attack_maps(&bb.pieces[0], true, occ), attack_maps(&bb.pieces[1], false, occ)];
+    let mut out = [0u64; 2];
+    for c in 0..2 {
+        let e = &a[1 - c];
+        let own = &bb.pieces[c];
+        let lower = (own[1] | own[2]) & e[0] | own[3] & e[1] | own[4] & e[2];
+        let undefended = bb.occ[c] & !own[5] & e[3] & !a[c][3];
+        out[c] = lower | undefended;
+    }
+    out
 }
