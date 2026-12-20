@@ -1,176 +1,64 @@
 {
-  "status": "H0",
-  "llr": -3.122,
+  "status": "continue",
+  "llr": -0.347,
   "llr_bounds": [
     -2.944,
     2.944
   ],
   "elo0": 0.0,
-  "elo1": 5.0,
+  "elo1": 3.0,
   "ptnml": [
-    3,
-    457,
-    1024,
-    433,
-    3
+    4,
+    73,
+    141,
+    68,
+    2
   ],
-  "pairs": 1920,
-  "games": 3840,
-  "elo": -2.17,
+  "pairs": 288,
+  "games": 576,
+  "elo": -5.43,
   "elo_ci95": [
-    -7.53,
-    3.19
+    -20.63,
+    9.75
   ],
-  "test_id": "q-research-steer-shallower-10-1220-1852",
-  "candidate": "research-steer-shallower-10",
-  "base": "3926b86",
-  "candidate_sha": "fd75629f462472814568071cb0ac49c6eae512e2",
-  "base_sha": "3926b860f1e47a5ec2cfc1ffb3264464dc913617",
-  "tc": "60+0.6",
-  "wave": 5,
-  "final": true,
+  "test_id": "q-lmr-close-retry-1220-2231",
+  "candidate": "lmr-close-retry",
+  "base": "7588a93",
+  "candidate_sha": "a490b66f10687ba2b118a471fd66b4dd858a037d",
+  "base_sha": "7588a93c112abb095883dd15b6c62589c314f04e",
+  "tc": "10+0.1",
+  "wave": 1,
+  "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-20T22:29:23+00:00",
+  "updated_at": "2026-12-20T22:38:43+00:00",
   "history": [
     {
-      "test_id": "q-research-steer-shallower-10-1220-1852",
+      "test_id": "q-lmr-close-retry-1220-2231",
       "wave": 1,
-      "games": 216,
-      "llr": -0.321,
+      "games": 576,
+      "llr": -0.347,
       "llr_bounds": [
         -2.944,
         2.944
       ],
-      "elo": -6.44,
+      "elo": -5.43,
       "elo_ci95": [
-        -29.64,
-        16.71
+        -20.63,
+        9.75
       ],
       "ptnml": [
-        0,
-        28,
-        57,
-        22,
-        1
+        4,
+        73,
+        141,
+        68,
+        2
       ],
       "status": "continue",
       "final": false,
-      "tc": "60+0.6",
+      "tc": "10+0.1",
       "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-20T19:07:43+00:00"
-    },
-    {
-      "test_id": "q-research-steer-shallower-10-1220-1852",
-      "wave": 2,
-      "games": 648,
-      "llr": -0.712,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -3.75,
-      "elo_ci95": [
-        -16.76,
-        9.24
-      ],
-      "ptnml": [
-        0,
-        79,
-        174,
-        70,
-        1
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-20T19:33:53+00:00"
-    },
-    {
-      "test_id": "q-research-steer-shallower-10-1220-1852",
-      "wave": 3,
-      "games": 1512,
-      "llr": -0.861,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -0.92,
-      "elo_ci95": [
-        -9.65,
-        7.82
-      ],
-      "ptnml": [
-        1,
-        186,
-        386,
-        182,
-        1
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-20T20:17:24+00:00"
-    },
-    {
-      "test_id": "q-research-steer-shallower-10-1220-1852",
-      "wave": 4,
-      "games": 2688,
-      "llr": -2.11,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -2.07,
-      "elo_ci95": [
-        -8.52,
-        4.38
-      ],
-      "ptnml": [
-        3,
-        322,
-        708,
-        310,
-        1
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-20T21:31:25+00:00"
-    },
-    {
-      "test_id": "q-research-steer-shallower-10-1220-1852",
-      "wave": 5,
-      "games": 3840,
-      "llr": -3.122,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -2.17,
-      "elo_ci95": [
-        -7.53,
-        3.19
-      ],
-      "ptnml": [
-        3,
-        457,
-        1024,
-        433,
-        3
-      ],
-      "status": "H0",
-      "final": true,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-20T22:29:23+00:00"
+      "elo1": 3.0,
+      "updated_at": "2026-12-20T22:38:43+00:00"
     }
   ]
 }
