@@ -31,8 +31,16 @@ pub(crate) fn flush_stdout() {
 /// mid-search) is forwarded in order; the channel closes at EOF.
 pub(crate) fn spawn_input_reader() -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel();
+    // Commands given as arguments (`rustduck bench`, `rustduck "genfens ..." quit`, as
+    // OpenBench runs engines) are read instead of stdin, followed by an implicit `quit`.
+    let args: Vec<String> = std::env::args().skip(1).collect();
     thread::spawn(move || {
-        for line in io::stdin().lock().lines() {
+        let lines: Box<dyn Iterator<Item = io::Result<String>>> = if args.is_empty() {
+            Box::new(io::stdin().lock().lines())
+        } else {
+            Box::new(args.into_iter().chain(std::iter::once("quit".to_string())).map(Ok))
+        };
+        for line in lines {
             let Ok(line) = line else { break };
             let cmd = line.trim();
             if cmd == "stop" {
@@ -651,6 +659,8 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);
     println!("NNUE SIMD       : {}", crate::nnue::simd_name());
+    // Last line in the short form OpenBench's client parses.
+    println!("{} nodes {} nps", total_nodes, total_nodes * 1000 / ms);
     flush_stdout();
 }
 
