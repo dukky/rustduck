@@ -117,7 +117,7 @@ tunables! {
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
     // Re-search depth steering after a reduced move beats alpha (search.rs): +1 ply above
     // alpha + deeper margin, -1 ply at or below alpha + shallower margin; 0 = off.
-    research_deeper_margin, "ResearchDeeperMargin", 0, 0, 400;
+    research_deeper_margin, "ResearchDeeperMargin", 50, 0, 400;
     research_shallower_margin, "ResearchShallowerMargin", 0, 0, 100;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
