@@ -186,9 +186,9 @@ tunables! {
     // Eval-change history: when a node is reached by a quiet move, the mover's main quiet
     // history for that move gets (gain * EvalHistMul16 / 16 + EvalHistOffset) clamped to
     // +-EvalHistMax, where gain = how much the move raised the mover's corrected static eval.
-    eval_hist_mul_16, "EvalHistMul16", 0, 0, 256;
-    eval_hist_offset, "EvalHistOffset", 0, -512, 512;
-    eval_hist_max, "EvalHistMax", 0, 0, 2048;
+    eval_hist_mul_16, "EvalHistMul16", 32, 0, 256;
+    eval_hist_offset, "EvalHistOffset", 128, -512, 512;
+    eval_hist_max, "EvalHistMax", 768, 0, 2048;
     // Follow-up history (keyed on the side to move's own previous move): weight in quiet
     // ordering (% of the table value) and update size (% of the continuation-history update).
     followup_order_pct, "FollowupOrderPct", 0, 0, 200;
