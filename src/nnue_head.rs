@@ -1472,6 +1472,40 @@ pub(crate) mod kernels {
         })
     }
 
+    /// Every refresh kernel this CPU can run, by name (tests).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub(crate) fn refresh_pw_all<const DOT: bool, const ACT: bool, T: FtRow>(
+        acc: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        w: &[i16; H],
+        base: usize,
+        n: usize,
+    ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
+        assert!(T::NARROW && !T::LO2);
+        let have512 = is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512vnni")
+            && is_x86_feature_detected!("avx512vbmi2") && is_x86_feature_detected!("avx512vl");
+        let mut res = Vec::new();
+        for (name, on) in [("avx2", is_x86_feature_detected!("avx2") && T::PAIR != 64), ("avx512", have512 && T::PAIR != 32)] {
+            if !on {
+                continue;
+            }
+            let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
+            let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
+            // SAFETY: the kernel's CPU features were checked above.
+            let (sum, m) = unsafe {
+                if name == "avx2" {
+                    refresh_pw256::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n)
+                } else {
+                    refresh_pw512::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n)
+                }
+            };
+            res.push((name, a, o, x, sum, nnz[n..m].to_vec()));
+        }
+        res
+    }
+
     /// `refresh_pw_t` with 256-bit vectors: per step the four vectors of
     /// lanes `i..i + 32` and `i + HALF..i + HALF + 32`, then each row once,
     /// so the row loops run once per four vectors.
@@ -2089,6 +2123,80 @@ mod tests {
             assert_eq!((k, x3), (r1.1, x1));
             assert_eq!(r1.0, crate::nnue::scalar::screlu_dot(&o1, &w));
         }
+    }
+
+    /// The one-pass refresh kernels against scalar sums, for 0 to 32 rows a
+    /// side, full-range weights (so the i16 lanes wrap) and all-zero chunks.
+    #[cfg(target_arch = "x86_64")]
+    fn check_refresh<T: crate::nnue::FtRow>(as_row: fn(&[i8; H]) -> Box<T>) {
+        let mut r = rng(41);
+        let rows: Vec<Box<T>> = (0..64)
+            .map(|k| {
+                let mut a = Box::new([0i8; H]);
+                for x in a.iter_mut() {
+                    *x = if k % 4 == 0 { [i8::MIN, i8::MAX][(r() % 2) as usize] } else { (r() % 61) as i8 - 30 };
+                }
+                as_row(&a)
+            })
+            .collect();
+        let mut w = [0i16; H];
+        for x in w.iter_mut() {
+            *x = (r() % 255) as i16 - 127;
+        }
+        let counts = [(0, 0), (1, 0), (0, 1), (1, 1), (3, 2), (4, 4), (5, 9), (16, 16), (17, 3), (2, 31), (32, 32)];
+        for t in 0..66 {
+            let (na, ns) = counts[t % counts.len()];
+            let adds: Vec<&T> = (0..na).map(|i| &*rows[(i + t) % 64]).collect();
+            let subs: Vec<&T> = (0..ns).map(|i| &*rows[(i + t + 32) % 64]).collect();
+            let mut acc = [0i16; H];
+            for (i, x) in acc.iter_mut().enumerate() {
+                *x = match t % 3 {
+                    0 => (r() % 700) as i16 - 250,
+                    1 => r() as i16,
+                    _ if i / 32 % 2 == 0 => -20000,
+                    _ => 300,
+                };
+            }
+            let mut want = [0i16; H];
+            for i in 0..H {
+                want[i] = acc[i];
+                adds.iter().for_each(|a| want[i] = want[i].wrapping_add(a.val(i)));
+                subs.iter().for_each(|s| want[i] = want[i].wrapping_sub(s.val(i)));
+            }
+            let (mut x, mut nz) = ([0u8; HALF], [0u16; NNZ_BUF]);
+            let (base, n0) = if t % 2 == 0 { (0, 0) } else { (HALF / 4, HALF / 4) };
+            let n = scalar::activate(&want, &mut x, base, &mut nz, n0);
+            let dot = crate::nnue::scalar::screlu_dot(&want, &w);
+            let same = |full: bool, sum: i64, all: Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)>| {
+                for (name, a, o, gx, gs, gn) in all {
+                    assert!(*a == want && *o == want, "{name} accumulator, case {t}");
+                    assert_eq!(gs, sum, "{name} sum, case {t}");
+                    if full {
+                        assert_eq!((&gx[..], &gn[..]), (&x[..], &nz[n0..n]), "{name} activation, case {t}");
+                    }
+                }
+            };
+            same(true, dot, kernels::refresh_pw_all::<true, true, T>(&acc, &adds, &subs, &w, base, n0));
+            same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &w, base, n0));
+            same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &w, base, n0));
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn fused_refresh_matches_scalar() {
+        use crate::nnue::{pair_pos, I8x4, I8x4Pair};
+        fn paired<const W: usize>(r: &[i8; H]) -> Box<I8x4Pair<W>> {
+            let mut p = Box::new(I8x4Pair::<W>([0; H]));
+            for (i, &b) in r.iter().enumerate() {
+                p.0[pair_pos(W, i)] = b as u8 ^ 0x80;
+            }
+            p
+        }
+        check_refresh::<[i8; H]>(|r| Box::new(*r));
+        check_refresh::<I8x4>(|r| Box::new(I8x4(*r)));
+        check_refresh::<I8x4Pair<32>>(paired::<32>);
+        check_refresh::<I8x4Pair<64>>(paired::<64>);
     }
 
     #[cfg(target_arch = "x86_64")]
