@@ -3,19 +3,24 @@
     {
       "branch": "cut-fail-1024",
       "mode": "ltc",
-      "passed_over": 2
+      "passed_over": 3
     },
     {
       "branch": "fix-repetition-root-1220",
       "mode": "ltc",
-      "passed_over": 2
-    },
-    {
-      "branch": "search-probcut-tt-capture",
-      "mode": "stc"
+      "passed_over": 3
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "search-probcut-tt-capture",
+    "mode": "stc",
+    "test_id": "q-search-probcut-tt-capture-1221-0029",
+    "sha": "6a277fcf4e14d43a83514a8be7adf1c48d6142ef",
+    "base_sha": "4342fcd85db5a223b86a5f1537b7518b62f62484",
+    "started": "2026-12-21T00:29:54Z",
+    "bench": 120977,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
