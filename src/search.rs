@@ -888,7 +888,7 @@ impl MovePicker {
     /// Score the quiet moves with the history as it is now (after the
     /// earlier stages' searches). The scores are `quiet_stage_score` /
     /// `is_priority_quiet` with each history table read once per move.
-    fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
+    fn score_quiets(&mut self, board: &Board, engine: &EngineState, only_exempt: bool) {
         let side = board.side_to_move;
         let (threats, maps, threatened) = (self.threats, &self.maps, self.threatened);
         let escape = engine.search_params.threat_escape_bonus;
@@ -897,12 +897,15 @@ impl MovePicker {
         let cont_row = cont_row(board, self.prev_move).map(|r| &engine.continuation_history[r]);
         let b = &mut self.bufs;
         for mv in b.unscored_quiets.iter().copied() {
-            let (tf, tt) = threat_slot(threats, mv);
-            let h = side_hist[tf][tt][mv.from() as usize][mv.to() as usize] as i32;
-            let ch = cont_row.map(|row| row[mover_kind(board, mv)][mv.to() as usize] as i32).unwrap_or(0);
             let is_k0 = Some(mv) == killers[0];
             let is_k1 = Some(mv) == killers[1];
             let is_counter = Some(mv) == counter_move;
+            if only_exempt && !(is_k0 || is_k1 || is_counter) {
+                continue;
+            }
+            let (tf, tt) = threat_slot(threats, mv);
+            let h = side_hist[tf][tt][mv.from() as usize][mv.to() as usize] as i32;
+            let ch = cont_row.map(|row| row[mover_kind(board, mv)][mv.to() as usize] as i32).unwrap_or(0);
             let mut score = h + ch;
             if pawn_slot.is_some() {
                 score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
@@ -931,7 +934,7 @@ impl MovePicker {
         self.generated == 0
     }
 
-    fn next(&mut self, board: &Board, engine: &EngineState) -> Option<(Move, Stage)> {
+    fn next(&mut self, board: &Board, engine: &EngineState, only_exempt_quiets: bool) -> Option<(Move, Stage)> {
         if !self.tt_yielded {
             self.tt_yielded = true;
             if let Some(mv) = self.tt_move {
@@ -943,7 +946,7 @@ impl MovePicker {
             return Some((mv, Stage::GoodCapture));
         }
         if !self.bufs.unscored_quiets.is_empty() {
-            self.score_quiets(board, engine);
+            self.score_quiets(board, engine, only_exempt_quiets);
             self.bufs.unscored_quiets.clear();
         }
         take_best_scored(&mut self.bufs.priority_quiets)
@@ -2009,7 +2012,7 @@ fn negamax_body(
                 true,
                 &mut search.move_buf,
             );
-            while let Some((mv, _)) = picker.next(board, engine) {
+            while let Some((mv, _)) = picker.next(board, engine, false) {
                 if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
@@ -2098,7 +2101,22 @@ fn negamax_body(
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
 
-    while let Some((mv, stage)) = picker.next(board, engine) {
+    let lmp_depth = !in_check && depth <= 3;
+    let lmp_limit = match depth {
+        1 => params.lmp_limit_d1,
+        2 => params.lmp_limit_d2,
+        _ => params.lmp_limit_d3,
+    };
+    let lmp_hist_mul = crate::tunables::lmp_hist_mul_16();
+    // When the fixed gate has closed, the searched count and best score
+    // can only rise. At the start of the quiet stage, any non-exempt quiet
+    // which would be scored is already guaranteed to be pruned.
+    while let Some((mv, stage)) = picker.next(
+        board,
+        engine,
+        lmp_depth && lmp_hist_mul == 0 && idx >= lmp_limit.max(1)
+            && beta - alpha <= 1 && best > -(MATE_SCORE - 1000),
+    ) {
         if Some(mv) == excluded {
             continue;
         }
@@ -2206,20 +2224,15 @@ fn negamax_body(
         // score that the pruned moves never had a chance to refute.
         if quiet
             && !prune_exempt
-            && !in_check
+            && lmp_depth
             && beta - alpha <= 1
-            && depth <= 3
             && best > -(MATE_SCORE - 1000)
         {
-            let mut limit = match depth {
-                1 => params.lmp_limit_d1,
-                2 => params.lmp_limit_d2,
-                _ => params.lmp_limit_d3,
-            };
+            let mut limit = lmp_limit;
             // Good history lets a quiet through the move-count gate later, bad
             // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
-            if crate::tunables::lmp_hist_mul_16() != 0 {
-                let shift = coupled_history * crate::tunables::lmp_hist_mul_16() / (16 * HIST_UNIT);
+            if lmp_hist_mul != 0 {
+                let shift = coupled_history * lmp_hist_mul / (16 * HIST_UNIT);
                 limit = (limit as i32 + shift).max(1) as usize;
             }
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
@@ -2229,7 +2242,7 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if lmp_hist_mul == 0 {
                     picker.bufs.quiets.clear();
                 }
                 continue;
@@ -2709,7 +2722,7 @@ fn quiescence(
         return best;
     }
 
-    while let Some((mv, stage)) = picker.next(board, engine) {
+    while let Some((mv, stage)) = picker.next(board, engine, false) {
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
@@ -3855,11 +3868,11 @@ mod tests {
             );
             let mut captures = pick(&mut board, None, true);
             assert!(!captures.is_empty()); // keep qsearch's TT store
-            assert!(captures.next(&board, &engine).is_none());
+            assert!(captures.next(&board, &engine, false).is_none());
             let mut tt = pick(&mut board, Some(sacrifice), true);
-            assert!(matches!(tt.next(&board, &engine), Some((m, Stage::Tt)) if m == sacrifice));
+            assert!(matches!(tt.next(&board, &engine, false), Some((m, Stage::Tt)) if m == sacrifice));
             let mut all = pick(&mut board, None, false);
-            assert!(std::iter::from_fn(|| all.next(&board, &engine)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
+            assert!(std::iter::from_fn(|| all.next(&board, &engine, false)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
         }).unwrap().join().unwrap();
     }
 
