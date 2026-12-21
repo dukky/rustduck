@@ -1020,6 +1020,13 @@ struct SearchParams {
     tm_opponent_clock_pct: i32,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
+    // Self-adjusting LMR (search::LmrAdapt): on/off, gain in 1/1024 ply per
+    // doubling of the reduced-search fail-high ratio, cap in 1/1024 ply, and
+    // log2 of the averaging window in reduced searches.
+    lmr_adapt: bool,
+    lmr_adapt_gain: i32,
+    lmr_adapt_max: i32,
+    lmr_adapt_shift: u32,
 }
 
 impl Default for SearchParams {
@@ -1049,6 +1056,10 @@ impl Default for SearchParams {
             tm_base_pct: 107,
             tm_opponent_clock_pct: 25,
             rule50_div: 180,
+            lmr_adapt: false,
+            lmr_adapt_gain: 512,
+            lmr_adapt_max: 768,
+            lmr_adapt_shift: 14,
         }
     }
 }
@@ -1066,6 +1077,8 @@ struct EngineState {
     corr: Box<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
+    /// Self-adjusting LMR state (per thread; kept across moves, cleared by ucinewgame).
+    lmr_adapt: search::LmrAdapt,
     searches_since_decay: u8,
     threads: usize,
     hash_mb: usize,
@@ -1143,6 +1156,7 @@ impl EngineState {
             corr: search::CorrectionHistory::new_boxed(),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
+            lmr_adapt: search::LmrAdapt::default(),
             searches_since_decay: 0,
             threads: 1,
             hash_mb,
@@ -1208,6 +1222,7 @@ impl EngineState {
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
+        self.lmr_adapt = search::LmrAdapt::default();
         self.searches_since_decay = 0;
     }
 
@@ -1275,6 +1290,7 @@ impl EngineState {
             corr: self.corr.clone(),
             search_params: self.search_params,
             lmr_table: self.lmr_table,
+            lmr_adapt: self.lmr_adapt,
             searches_since_decay: 0,
             threads: 1,
             hash_mb: self.hash_mb,
@@ -1368,6 +1384,11 @@ fn uci_main() {
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
+            // Self-adjusting LMR (experimental, off by default).
+            println!("option name LmrAdapt type check default false");
+            println!("option name LmrAdaptGain type spin default 512 min 0 max 4096");
+            println!("option name LmrAdaptMax type spin default 768 min 0 max 3072");
+            println!("option name LmrAdaptShift type spin default 14 min 8 max 22");
             if cfg!(feature = "tune") {
                 println!("option name FutilityMarginD1 type spin default 78 min 0 max 500");
                 println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
@@ -1404,6 +1425,14 @@ fn uci_main() {
                 println!("info string {line}");
             }
             println!("readyok");
+            flush_stdout();
+            continue;
+        }
+        #[cfg(feature = "lmrstats")]
+        if let Some(label) = cmd.strip_prefix("lmrstat ") {
+            search::lmrstat::dump(label);
+            println!("lmradapt {label} {}", engine.lmr_adapt.adj);
+            search::lmrstat::reset();
             flush_stdout();
             continue;
         }

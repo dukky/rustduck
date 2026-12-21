@@ -2428,6 +2428,11 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                // Self-adjusting LMR (LmrAdapt, off by default): the game's
+                // recent reduced-search fail-high rate against its expected rate.
+                if params.lmr_adapt {
+                    r += engine.lmr_adapt.adj;
+                }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2474,6 +2479,56 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            if params.lmr_adapt && reduced && quiet && !search.stop {
+                let nt = if pv_node { 0 } else if cut_node { 1 } else { 2 };
+                engine.lmr_adapt.update(nt, depth, score > alpha, &params);
+            }
+            #[cfg(feature = "lmrstats")]
+            let stat_idx = (
+                if pv_node { 0 } else if cut_node { 1 } else { 2 },
+                lmrstat::dbucket(depth),
+                lmrstat::rbucket(reduction),
+            );
+            #[cfg(feature = "lmrstats")]
+            if reduced && !search.stop {
+                let fh = score > alpha;
+                let probe = lmrstat::with(|s| {
+                    let c = &mut s.c[stat_idx.0][stat_idx.1][stat_idx.2];
+                    c.n += 1;
+                    c.fh += fh as u64;
+                    if !fh && s.probe_every > 0 {
+                        s.fl_count += 1;
+                        s.fl_count % s.probe_every == 0
+                    } else {
+                        false
+                    }
+                });
+                if probe {
+                    let full = -negamax(
+                        board,
+                        depth - 1,
+                        -alpha - 1,
+                        -alpha,
+                        ply + 1,
+                        search,
+                        engine,
+                        rep_stack,
+                        child_key,
+                        Some(mv),
+                        true,
+                        Some(gives_check),
+                        !cut_node,
+                    );
+                    if !search.stop {
+                        lmrstat::with(|s| {
+                            let c = &mut s.c[stat_idx.0][stat_idx.1][stat_idx.2];
+                            c.probes += 1;
+                            c.misses += (full > alpha) as u64;
+                        });
+                    }
+                }
+            }
+
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2490,6 +2545,10 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+                #[cfg(feature = "lmrstats")]
+                if !search.stop && score > alpha {
+                    lmrstat::with(|s| s.c[stat_idx.0][stat_idx.1][stat_idx.2].conf += 1);
+                }
             }
 
             if score > alpha && score < beta && !search.stop {
@@ -4148,5 +4207,136 @@ mod tests {
         let (rook_see, rook_score) = capture_see_and_score(fen, 0, 32);
         assert_eq!((knight_see, rook_see), (-220, -400));
         assert!(knight_score > rook_score, "{knight_score} vs {rook_score}");
+    }
+}
+
+/// LMR outcome counters for the adaptive-LMR study (`--features lmrstats`
+/// only; a normal build has none of this). Per thread, by node type (0 PV,
+/// 1 cut, 2 all), depth bucket and reduction bucket: reduced searches, reduced
+/// fail highs, confirmed fail highs (the full-depth re-search also > alpha), and
+/// for a sample of reduced fail lows (every `RUSTDUCK_LMR_PROBE`-th, 0 = none)
+/// an extra full-depth null-window probe and whether it failed high (a miss).
+#[cfg(feature = "lmrstats")]
+pub(crate) mod lmrstat {
+    use std::cell::RefCell;
+    pub(crate) const NT: usize = 3;
+    pub(crate) const DB: usize = 5;
+    pub(crate) const RB: usize = 5;
+    #[derive(Clone, Copy, Default)]
+    pub(crate) struct Cell {
+        pub n: u64,
+        pub fh: u64,
+        pub conf: u64,
+        pub probes: u64,
+        pub misses: u64,
+    }
+    pub(crate) struct Stats {
+        pub c: [[[Cell; RB]; DB]; NT],
+        pub probe_every: u64,
+        pub fl_count: u64,
+    }
+    thread_local! {
+        pub(crate) static S: RefCell<Stats> = RefCell::new(Stats {
+            c: [[[Cell::default(); RB]; DB]; NT],
+            probe_every: crate::env_var("LMR_PROBE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            fl_count: 0,
+        });
+    }
+    pub(crate) fn dbucket(depth: i32) -> usize {
+        match depth {
+            ..=4 => 0,
+            5..=6 => 1,
+            7..=9 => 2,
+            10..=13 => 3,
+            _ => 4,
+        }
+    }
+    pub(crate) fn rbucket(r: i32) -> usize {
+        (r.max(1) as usize - 1).min(RB - 1)
+    }
+    pub(crate) fn with<R>(f: impl FnOnce(&mut Stats) -> R) -> R {
+        S.with(|s| f(&mut s.borrow_mut()))
+    }
+    pub(crate) fn reset() {
+        with(|s| s.c = [[[Cell::default(); RB]; DB]; NT]);
+    }
+    pub(crate) fn total() -> Cell {
+        with(|s| {
+            let mut t = Cell::default();
+            for a in s.c.iter() {
+                for b in a.iter() {
+                    for x in b.iter() {
+                        t.n += x.n;
+                        t.fh += x.fh;
+                        t.conf += x.conf;
+                        t.probes += x.probes;
+                        t.misses += x.misses;
+                    }
+                }
+            }
+            t
+        })
+    }
+    pub(crate) fn dump(label: &str) {
+        with(|s| {
+            println!("lmrstat {label} nt db rb n fh conf probes misses");
+            for (nt, a) in s.c.iter().enumerate() {
+                for (db, b) in a.iter().enumerate() {
+                    for (rb, x) in b.iter().enumerate() {
+                        if x.n > 0 {
+                            println!(
+                                "lmrstat {label} {nt} {db} {rb} {} {} {} {} {}",
+                                x.n, x.fh, x.conf, x.probes, x.misses
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Expected fail-high rate of a reduced quiet-move search (the reduced score
+/// beats alpha, so it is searched again at full depth), in 1/65536, by node
+/// type (PV, cut, all) and depth bucket (<= 4, 5-6, 7-9, 10+). Measured with
+/// `--features lmrstats` on 1,200 positions of 30 self-play games from UHO
+/// openings at depth 13 (21 Dec 2026, main 9e267f3d): 0.49% overall.
+const LMR_ADAPT_PRIOR: [[u32; 4]; 3] = [[309, 261, 202, 157], [1213, 492, 331, 355], [85, 77, 54, 35]];
+
+/// Self-adjusting LMR (`LmrAdapt`). Each reduced quiet-move search adds its
+/// outcome (fail high or not) and its expected fail-high rate for its node
+/// type and depth to two running sums that decay by 2^-LmrAdaptShift per
+/// search. Their ratio says whether reductions in this game, lately, turn up
+/// more better-than-expected moves than usual (a tactical stretch: misses are
+/// likelier too, so reduce less) or fewer (a quiet stretch: reduce more). The
+/// reduction moves by -LmrAdaptGain/1024 ply per doubling of the ratio, capped
+/// at LmrAdaptMax/1024 ply either way. Per thread; cleared by ucinewgame.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LmrAdapt {
+    obs: u64,
+    exp: u64,
+    pub(crate) adj: i32,
+}
+
+impl LmrAdapt {
+    #[inline]
+    fn update(&mut self, nt: usize, depth: i32, fail_high: bool, p: &SearchParams) {
+        let k = p.lmr_adapt_shift;
+        let db = match depth {
+            ..=4 => 0,
+            5..=6 => 1,
+            7..=9 => 2,
+            _ => 3,
+        };
+        self.obs = self.obs - (self.obs >> k) + ((fail_high as u64) << 16);
+        self.exp = self.exp - (self.exp >> k) + LMR_ADAPT_PRIOR[nt][db] as u64;
+        // Wait for 16 expected fail highs before acting.
+        if self.exp < (16 << 16) {
+            self.adj = 0;
+            return;
+        }
+        let ratio = (self.obs as f32 + 65536.0) / (self.exp as f32 + 65536.0);
+        let a = -(p.lmr_adapt_gain as f32) * ratio.log2();
+        self.adj = (a as i32).clamp(-p.lmr_adapt_max, p.lmr_adapt_max);
     }
 }

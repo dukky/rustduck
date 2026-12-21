@@ -224,6 +224,12 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         return;
     }
 
+    if n == "lmradapt" {
+        let v = value.trim().to_ascii_lowercase();
+        engine.search_params.lmr_adapt = v == "true" || v == "1" || v == "on";
+        return;
+    }
+
     if n == "threathistory" {
         let v = value.trim().to_ascii_lowercase();
         engine.search_params.threat_history = v == "true" || v == "1" || v == "on";
@@ -253,6 +259,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmrextradepth" => engine.search_params.lmr_extra_depth = v.clamp(1, 16),
             "tmopponentclockpct" => engine.search_params.tm_opponent_clock_pct = v.clamp(-50, 50),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
+            "lmradaptgain" => engine.search_params.lmr_adapt_gain = v.clamp(0, 4096),
+            "lmradaptmax" => engine.search_params.lmr_adapt_max = v.clamp(0, 3072),
+            "lmradaptshift" => engine.search_params.lmr_adapt_shift = v.clamp(8, 22) as u32,
             _ => {
                 // SPSA builds (`--features tune`): the table depends on two of them.
                 if crate::tunables::set(n.as_str(), v) {
