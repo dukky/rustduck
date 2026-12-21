@@ -191,8 +191,8 @@ tunables! {
     eval_hist_max, "EvalHistMax", 768, 0, 2048;
     // Follow-up history (keyed on the side to move's own previous move): weight in quiet
     // ordering (% of the table value) and update size (% of the continuation-history update).
-    followup_order_pct, "FollowupOrderPct", 0, 0, 200;
-    followup_update_pct, "FollowupUpdatePct", 0, 0, 300;
+    followup_order_pct, "FollowupOrderPct", 100, 0, 200;
+    followup_update_pct, "FollowupUpdatePct", 100, 0, 300;
 }
 
 #[cfg(test)]
