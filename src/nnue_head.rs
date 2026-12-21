@@ -257,6 +257,48 @@ impl HeadNet {
         self.l1_rest(b, &s.x.0, &s.nnz[..s.n])
     }
 
+    #[cfg(all(test, target_arch = "x86_64"))]
+    pub(crate) fn l1_pair_bench(&self, b: usize, accs: &[super::Accumulator]) {
+        let mut plain = self.clone();
+        plain.w1p.clear();
+        let scs: Vec<Box<Scratch>> = accs
+            .iter()
+            .map(|a| {
+                let mut s = Box::new(Scratch::new());
+                let n = kernels::activate(&a.v[0], &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
+                s.n = kernels::activate(&a.v[1], &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+                s
+            })
+            .collect();
+        let nets = [&plain, self];
+        let mut r = Vec::new();
+        let mut o = Vec::new();
+        let mut f = [0.0f32; 2];
+        for k in 0..600 {
+            let mut t = [0.0; 2];
+            for q in 0..2 {
+                let v = (k + q) % 2;
+                let at = std::time::Instant::now();
+                for s in &scs {
+                    f[v] += nets[v].l1_rest(b, std::hint::black_box(&s.x.0), &s.nnz[..s.n]);
+                }
+                t[v] = at.elapsed().as_nanos() as f64 / scs.len() as f64;
+            }
+            o.push(t[0]);
+            r.push(t[1] / t[0] - 1.0);
+        }
+        assert_eq!(f[0], f[1]);
+        r.sort_by(f64::total_cmp);
+        o.sort_by(f64::total_cmp);
+        eprintln!(
+            "l1_rest bucket {b}: nnz {:.0}, fix {:?}, plain {:.1} ns, paired {:+.2}%",
+            scs.iter().map(|s| s.n).sum::<usize>() as f64 / scs.len() as f64,
+            self.w1p[b].as_ref().map(|p| p.fix.len()),
+            o[300],
+            100.0 * r[300]
+        );
+    }
+
     /// L1 on `x` (nonzero chunks `nnz`), then `rest`. On x86 one kernel
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]

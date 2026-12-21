@@ -3893,6 +3893,83 @@ mod tests {
         assert!(Network::from_bytes(&vec![0u8; NET_BYTES]).is_ok());
     }
 
+    /// Old rows (i8x4) vs auto rows, and plain vs paired L1, alternating in
+    /// ~1 ms blocks on real moves of the bench positions; medians of per-block ratios.
+    #[test]
+    #[ignore]
+    fn pair_microbench() {
+        use std::time::Instant;
+        let auto = Network::from_bytes(crate::EMBEDDED_NET_FILE).unwrap();
+        let old = Arc::new(auto.with_ft_kind(ROW_I8X4).unwrap());
+        let dup = Arc::new(auto.with_ft_kind(ROW_I8X4).unwrap());
+        eprintln!("rows: {} vs {}, {}", ft_kind_name(old.ft_kind), ft_kind_name(auto.ft_kind), simd_name());
+        let auto = Arc::new(auto);
+        let nets = [old.clone(), dup, auto.clone()];
+        let mut seed = 0x1234_5678_u64;
+        let mut boards = Vec::new();
+        let mut legal = Vec::new();
+        for fen in crate::uci::BENCH_FENS {
+            let mut b = Board::new();
+            b.set_fen(fen);
+            for _ in 0..12 {
+                b.generate_legal_moves(false, &mut legal);
+                if legal.is_empty() {
+                    break;
+                }
+                boards.push((b.clone(), legal.clone()));
+                b.make_move(legal[(crate::tt::splitmix64(&mut seed) % legal.len() as u64) as usize]);
+            }
+        }
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            (v[v.len() / 2], v[v.len() / 4], v[3 * v.len() / 4])
+        };
+        for class in ["all", "captures", "refresh"] {
+            let mut st: Vec<Vec<NnueState>> = nets.iter().map(|n| boards.iter().map(|(b, _)| NnueState::new(n.clone(), b)).collect()).collect();
+            let mvs: Vec<(usize, Move)> = boards
+                .iter()
+                .enumerate()
+                .flat_map(|(i, (_, l))| l.iter().map(move |&m| (i, m)))
+                .filter(|&(i, m)| {
+                    let mut s = st[0][i].clone();
+                    s.push_move(&boards[i].0, m);
+                    let slot = s.stack.borrow()[s.top];
+                    match class {
+                        "captures" => slot.delta.n_sub == 2 && slot.refresh == [false; 2],
+                        "refresh" => slot.refresh != [false; 2],
+                        _ => true,
+                    }
+                })
+                .collect();
+            let mut ns: [Vec<f64>; 3] = Default::default();
+            let mut sink = [0i64; 3];
+            let block = 2000;
+            for r in 0..3000usize {
+                for q in 0..3 {
+                    let v = (q + r) % 3;
+                    let t = Instant::now();
+                    for k in 0..block {
+                        let (i, m) = mvs[(r * block + k) * 7919 % mvs.len()];
+                        let s = &mut st[v][i];
+                        s.push_move(&boards[i].0, m);
+                        sink[v] += s.evaluate(Color::White, 20) as i64;
+                        s.pop();
+                    }
+                    ns[v].push(t.elapsed().as_nanos() as f64 / block as f64);
+                }
+            }
+            assert!(sink[0] == sink[1] && sink[0] == sink[2]);
+            let mut rd: Vec<f64> = (0..ns[0].len()).map(|r| ns[1][r] / ns[0][r] - 1.0).collect();
+            let mut rp: Vec<f64> = (0..ns[0].len()).map(|r| ns[2][r] / ((ns[0][r] + ns[1][r]) / 2.0) - 1.0).collect();
+            let (d, p, o) = (med(&mut rd), med(&mut rp), med(&mut ns[0]));
+            eprintln!("{class:9} {} moves: old {:.1} ns/eval; dup {:+.2}%; new {:+.2}% (quartiles {:+.2}..{:+.2})", mvs.len(), o.0, 100.0 * d.0, 100.0 * p.0, 100.0 * p.1, 100.0 * p.2);
+        }
+        #[cfg(target_arch = "x86_64")]
+        for b in 0..BUCKETS {
+            old.head.as_ref().unwrap().l1_pair_bench(b, &boards.iter().map(|(b, _)| Accumulator::refresh(&old, b)).collect::<Vec<_>>());
+        }
+    }
+
     /// Throughput report: `cargo test --release nnue_throughput -- --ignored --nocapture`.
     #[test]
     #[ignore]
