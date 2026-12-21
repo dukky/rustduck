@@ -57,6 +57,14 @@ pub(crate) fn scale(mode: i32, board: &Board, raw: i32, k: i32) -> f32 {
         1 => (head_u(board, raw), UNC_HEAD_MEDIAN),
         _ => (cheap_u(board, raw), UNC_CHEAP_MEDIAN),
     };
-    (u / med).powf(k as f32 / 1024.0).clamp(0.5, 2.0)
+    // sqrt for the default K = 512 (correctly rounded everywhere, so benches match across
+    // platforms); powf otherwise (research only).
+    let r = u / med;
+    let s = match k {
+        512 => r.sqrt(),
+        1024 => r,
+        _ => r.powf(k as f32 / 1024.0),
+    };
+    s.clamp(0.5, 2.0)
 }
 
