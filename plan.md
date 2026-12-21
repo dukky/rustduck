@@ -24,6 +24,49 @@ _Last updated: 2026-12-20 20:04 (UTC)._
 | Against Clover 9.1 (benchmark only) | 19 Dec 10+0.1, 792 games, `7192efa`: **−50.4 [−63.7, −37.2]** (W139 D400 L253), from −68.9 on 15 Dec and −93.4 on 12 Dec ([run](https://github.com/dukky/rustduck/actions/runs/50545038714)). 60+0.6 last −90.0 (13 Dec). |
 | Compute | GitHub Actions plays every test game and the ladders; one desktop (Ryzen 9600X AVX-512, GTX 1080 Ti) trains nets; five OVH VPS (24 vCPU, AVX2) run datagen, fixed-node matches and speed A/B; a laptop is used occasionally. GPU time is not free: a net job runs only with a stated expected gain. |
 
+## 21 December 2026 — threat cost, what is running, decisions
+
+**Threat net cost, first measurements (21 Dec; cycle figures superseded by the corrected table below, same binary for both nets, bench, interleaved rounds; threat net = `thrcont-1220`, control = `expcont-1219`, both full size):**
+
+| Setup | Metric | Threat net vs control |
+|---|---|---|
+| Warsaw VPS, AVX2, 6 vCPU, 5 rounds, bench NPS (no PMU, so no cycle counts) | nps | **−11% mean, −8% median** (control spread 460k–524k) |
+| Desktop, AVX-512 path, 1 pinned core, 15 rounds, bench NPS (trainer running) | nps | +1% mean; per-round noise ±5%; not used |
+| Desktop, AVX-512 path, 5 rounds, perf | cycles/node | **+9%** (8,626 vs 7,932); instructions/node +6% (23,365 vs 22,017) |
+| Desktop, AVX2 (x86-64-v3 build, `RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1`, runtime reports `avx2`), 5 rounds, perf | cycles/node | **+12%** (9,527 vs 8,501); instructions/node +5.5% (26,117 vs 24,747) |
+
+Threat-mask probe (earlier, desktop, identical tree): en-prise mask both sides +2.4–3.4%; attacked by lower-value only +1.7–2.1%; one side's full attack maps +1.4–1.6%.
+
+**Cost, corrected (21 Dec, desktop, perf, one pinned core; supersedes the cycle figures above).** The earlier cycles/node figures counted the net load (`Network::decode`, `with_ft_kind`, `from_words`: about 600M cycles per process, 60% of a bench run). That start-up cost varied between runs and was divided by the node count, so it manufactured the "zero-row" gap. Start-up is now measured separately (a `quit`-only run) and subtracted from the bench run. Search-only cycles/node, medians of 5 interleaved rounds:
+
+| Check | ISA | Search cycles/node | Instructions/node |
+|---|---|---|---|
+| Full size, threat inputs on vs off, same weights | AVX-512 | **+1.3%** (3,371 vs 3,328) | +3.7% |
+| Full size, same | AVX2 | **+1.4%** (3,587 vs 3,537) | +2.3% |
+| 1/30 net, same | AVX-512 | **+0.4%** (3,234 vs 3,222) | +3.2% |
+| Full size, threat-capable net with rows off vs shipped net (`expcont-1219`) | AVX-512 | **−2%** (3,169 vs 3,233) | — |
+
+**Reading.** There is no zero-row performance cost: the threat-capable net with its rows off is as fast as the shipped net, within noise. The real cost of the threat inputs is about **1.3–1.4% of search cycles** on full size (AVX-512 and AVX2), well inside the 4% limit. The plan's earlier 5.6% (20 Dec) and the +9–12% figures from the same session are not usable: they were start-up-diluted and the measurement is now fixed. The fix was the measurement (start-up subtracted), not an engine change; nothing in the search or net code needed changing. Instruction overhead (+2–4%) is larger than the cycle overhead, which fits the threat rows being cheap in cycles. Wall-clock NPS on the desktop, with the trainer running, was not used.
+
+**Attribution still pending:** the no-threat control (`rd-thrctl-1221`, `expcont-1219` recipe, no threat rows): main stage ETA 11:31 UTC, done ~13:35 UTC. Its OpenBench games vs shipped (200k nodes) decide how much of the +9.0 [4.3, 13.7] is threats. The 1/30 result (+12.5 ±8, from-scratch twin, clean control) and the full-size +9.0 agree in sign and size, but the full-size gain includes extra training until the control lands.
+
+**Threat net, CI gate (21 Dec, owner OK):** branch `threat-net-ci` (565ae222 on current main 12f11fa7): the full-size continuation net (packed 8-bit, `net/nnue.bin`) with its threat rows embedded (`net/threats.bin`, default; `ThreatFile` still overrides). Head fixture regenerated for this net (engine vs trainer mean 0.249 cp). Bench **115791** (main 121535 is the OpenBench snapshot; the trailer records the new count). perft 8/8, selftest 200, cargo test all pass. **Queued `threat-net-ci:stc`** (10+0.1, SPRT 0 to +5, 18 shards) from the main checkout. Why now: the cost is ~1.3% of search cycles (inside the 4% limit), and the owner decided to ship the no-threat longer training instead if the threat net does not win. Earlier branch `threat-head` (d16d4646) is not gated: it sits on an old base and would revert main.
+
+**Timed OpenBench test 10 (21 Dec): stopped, no result.** Set up wrongly: the dev side was the old `threat-head-ob` branch (not the gate branch), and the base was the OpenBench `main` snapshot `b4241484`, an older main with the same net (`net/nnue.bin` identical to main) but older search code (bench 121535 against main's 135700). The two sides differed in search code as well as the net, so the result could not be read. Stopped at 1,338 games (W323 L291 D724); not used. The CI gate `threat-net-ci:stc` on current main is the timed test.
+
+**Next when the control lands (~13:35 UTC):** head-to-head threat vs control on OpenBench at 200k fixed nodes, ~6,000 games, to separate threats from extra training. The control vs shipped (200k nodes) follows, to size the training gain. CI result stays the acceptance decision.
+
+**What is running (08:30 UTC, 21 Dec):**
+- **Desktop GPU:** the no-threat control trainer, 100% GPU, 58% through (14.9B of 25.6B positions, ETA 11:31 UTC for the main stage). CPU use ~1.3 of 12 threads.
+- **Desktop CPU:** idle apart from the trainer. Built `thr-avx512-1221` (`2a0dcbe7`, AVX-512 native and x86-64-v3 targets) for the cost runs above. Scratch only.
+- **OpenBench (London, five VPS):** idle. Tests 1–9 all finished; no test is queued or running.
+- **CI:** `main` at 12f11fa7. The `fix-repetition-root-1220` queue waves ran to wave 6 (last at 07:05, all success); I have not confirmed the final verdict or a merge into `main`. The threat net is not queued on CI.
+
+**Open decisions:**
+1. **Threat net on CI:** do not gate until the cost is cut below 4% and the control result is in. Options: a cheaper design (fewer features, int8 rows, or a smaller accumulator), or drop the threat inputs. Owner decision.
+2. **1/30 cost check on the desktop:** would show whether the 5.6% figure came from net size or from method. No decision needed; say the word.
+3. **Plan commit:** this section is in the working tree only; commit and push need a branch and owner OK.
+
 ## 20 December 2026 — state and what is running
 
 **Running overnight:** full-scale **threat-input continuation** of the shipped net on the desktop GPU (zero-init threat
