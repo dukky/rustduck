@@ -1016,6 +1016,8 @@ struct SearchParams {
     // Base soft-time allocation in percent (TmBasePct, search.rs clock_limits);
     // 100 = the old time/movestogo + increment.
     tm_base_pct: u64,
+    // Soft-budget response to the effective clock gap, in percent.
+    tm_opponent_clock_pct: i32,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
 }
@@ -1045,6 +1047,7 @@ impl Default for SearchParams {
             node_tm_base: 175,
             node_tm_scale: 75,
             tm_base_pct: 107,
+            tm_opponent_clock_pct: 25,
             rule50_div: 180,
         }
     }
@@ -1388,6 +1391,7 @@ fn uci_main() {
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");
                 println!("option name NodeTmScale type spin default 75 min 50 max 300");
                 println!("option name TmBasePct type spin default 107 min 50 max 200");
+                println!("option name TmOpponentClockPct type spin default 25 min -50 max 50");
                 println!("option name Rule50Div type spin default 180 min 101 max 2000");
                 tunables::print_uci_options();
             }

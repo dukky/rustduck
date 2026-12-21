@@ -448,6 +448,27 @@ management. A direction to look into later, not a queued experiment.
    when the opponent's effective time is low. Test on STC/LTC SPRT; the effect is mostly at no-increment
    controls (40/15) and small at 12+8.
 
+   **Clock experiment order (21 Dec).**
+
+   1. **Clock rule, `research/tm-opponent-clock`.** Compare each side's clock plus increment times the
+      current move horizon. Scale the soft target by the signed gap divided by the sum of the two effective
+      clocks. The first arm, `TmOpponentClockPct=25`, is untuned and can move the target by at most 25%.
+      The zero setting is the control. The existing spending caps and hard deadline apply. Next timed
+      diagnostic slot, subject to coordinator scheduling: 200 opening pairs at 40/60 (a short proxy for
+      40/15). Check how often the budgets diverge, total time used and time losses. Report the score with
+      its interval. The acceptance test is LTC [0, 5].
+   2. **Learned allocation.** Start with the signed reference-score gain from one more completed iteration
+      and its additional cost. Opponent clock and increment say how scarce that cost is relative to the other
+      side's resources. Next test predicted loss from stopping, which estimates the upside still available;
+      use best-move-change probability last as a diagnostic because a change can be neutral or harmful.
+      Use logged pre-search clocks from timed games and group the split by opening pair. Compare linear and
+      tiny-net fits with and without the clock features against the zero setting and the clock rule. Replay
+      at matched average spend as a screen and keep the 10% move-loss reduction bar for a model. Live timed
+      games are needed because a new policy changes the next clock and position.
+   3. **Complication bias.** Revisit after the allocation experiments. Use opponent clock pressure to
+      break ties among near-equal root moves that differ in complexity. The three stopping targets describe
+      our search, so the complication policy needs its own evidence about the opponent's replies.
+
    **Extension: opponent modelling (owner, 20 Dec) — possible, only after (a)-(c).** The clock is the
    narrow slice of a wider idea: use observable features of the opponent — their clock and time-use
    rate, repetition/shuffling and draw-seeking, opening lines, and (where public match data says so)

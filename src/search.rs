@@ -1150,9 +1150,9 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     let depth_given = depth.is_some();
     let depth = depth.unwrap_or(if timed || infinite { MAX_SEARCH_DEPTH } else { 8 });
 
-    let (time_left, inc) = match board.side_to_move {
-        Color::White => (wtime, winc),
-        Color::Black => (btime, binc),
+    let (time_left, inc, opponent_time, opponent_inc) = match board.side_to_move {
+        Color::White => (wtime, winc, btime, binc),
+        Color::Black => (btime, binc, wtime, winc),
     };
     // soft_ms is checked between iterations; the deadline aborts mid-iteration.
     let (soft_ms, deadline) = if infinite {
@@ -1160,7 +1160,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     } else if let Some(ms) = movetime {
         (None, Some(Instant::now() + Duration::from_millis(ms.max(1))))
     } else if let Some(t) = time_left {
-        let (soft, hard) = clock_limits(t, inc, movestogo, engine.move_overhead, engine.search_params.tm_base_pct);
+        let (soft, hard) = clock_limits(
+            t,
+            inc,
+            movestogo,
+            engine.move_overhead,
+            engine.search_params.tm_base_pct,
+            opponent_time.map(|ms| (ms, opponent_inc)),
+            engine.search_params.tm_opponent_clock_pct,
+        );
         (Some(soft), Some(Instant::now() + Duration::from_millis(hard)))
     } else {
         (None, None)
@@ -1476,7 +1484,15 @@ fn root_node_index(mv: Move) -> usize {
 /// 120+1) found our total think time per game 3-5% below the opponents'
 /// (145-170 s vs 147-178 s), and we finish long games with 14.6 s left vs
 /// their 10.7 s, with no time losses. 100 = the old allocation.
-fn clock_limits(time_left: u64, inc: u64, movestogo: Option<u64>, overhead: u64, base_pct: u64) -> (u64, u64) {
+fn clock_limits(
+    time_left: u64,
+    inc: u64,
+    movestogo: Option<u64>,
+    overhead: u64,
+    base_pct: u64,
+    opponent_clock: Option<(u64, u64)>,
+    opponent_clock_pct: i32,
+) -> (u64, u64) {
     let usable = time_left.saturating_sub(overhead).max(1);
     // A GUI-sent movestogo is used as given (capped so a silly value can't
     // starve a move); only sudden death falls back to the default estimate.
@@ -1484,7 +1500,18 @@ fn clock_limits(time_left: u64, inc: u64, movestogo: Option<u64>, overhead: u64,
     let cap = if mtg == 1 { usable * 4 / 5 } else { usable / 2 };
     let soft = ((usable / mtg + inc) * base_pct / 100).min(cap).max(1);
     let hard = (soft * HARD_LIMIT_FACTOR).min(usable * 4 / 5).max(soft);
-    (soft, hard)
+    let Some((opp_time, opp_inc)) = opponent_clock else {
+        return (soft, hard);
+    };
+
+    // Compare both clocks over the same horizon. Use the existing hard
+    // deadline and caps to bound what the adjustment can spend.
+    let own = i128::from(time_left) + i128::from(mtg) * i128::from(inc);
+    let opp = i128::from(opp_time) + i128::from(mtg) * i128::from(opp_inc);
+    let adjustment = i128::from(soft) * i128::from(opponent_clock_pct) * (own - opp)
+        / (100 * (own + opp).max(1));
+    let adjusted = (i128::from(soft) + adjustment).clamp(1, i128::from(cap.max(1).min(hard)));
+    (adjusted as u64, hard)
 }
 
 fn search_root(
@@ -3416,35 +3443,58 @@ mod tests {
     #[test]
     fn clock_limits_honour_movestogo() {
         // 40/15 at the start: a fortieth of the clock, not a twentieth.
-        let (soft, hard) = clock_limits(900_000, 0, Some(40), 10, 100);
+        let (soft, hard) = clock_limits(900_000, 0, Some(40), 10, 100, None, 0);
         assert_eq!(soft, 899_990 / 40);
         assert!(hard >= soft && hard <= 899_990 * 4 / 5);
         // 40/2 near the end of a period: 3 moves left.
-        let (soft, _) = clock_limits(12_000, 0, Some(3), 10, 100);
+        let (soft, _) = clock_limits(12_000, 0, Some(3), 10, 100, None, 0);
         assert_eq!(soft, 11_990 / 3);
         // Last move before the time control may use most of the clock.
-        let (soft, hard) = clock_limits(5_000, 0, Some(1), 10, 100);
+        let (soft, hard) = clock_limits(5_000, 0, Some(1), 10, 100, None, 0);
         assert_eq!(hard, 4_990 * 4 / 5);
         assert!(soft <= hard);
         // A silly movestogo is capped.
-        assert_eq!(clock_limits(800_000, 0, Some(1000), 0, 100).0, 800_000 / MAX_MOVES_TO_GO);
+        assert_eq!(clock_limits(800_000, 0, Some(1000), 0, 100, None, 0).0, 800_000 / MAX_MOVES_TO_GO);
         // Sudden death and increment: unchanged default estimate.
-        assert_eq!(clock_limits(60_000, 0, None, 10, 100).0, 59_990 / DEFAULT_MOVES_TO_GO);
-        assert_eq!(clock_limits(60_000, 1_000, None, 10, 100).0, 59_990 / DEFAULT_MOVES_TO_GO + 1_000);
+        assert_eq!(clock_limits(60_000, 0, None, 10, 100, None, 0).0, 59_990 / DEFAULT_MOVES_TO_GO);
+        assert_eq!(clock_limits(60_000, 1_000, None, 10, 100, None, 0).0, 59_990 / DEFAULT_MOVES_TO_GO + 1_000);
     }
 
     #[test]
     fn clock_limits_scale_base_allocation() {
         // 120+1, sudden death: (time/20 + inc) * 107%.
-        let (soft, hard) = clock_limits(120_000, 1_000, None, 10, 107);
+        let (soft, hard) = clock_limits(120_000, 1_000, None, 10, 107, None, 0);
         assert_eq!(soft, (119_990 / DEFAULT_MOVES_TO_GO + 1_000) * 107 / 100);
         assert_eq!(hard, soft * HARD_LIMIT_FACTOR);
         // 100 = the old allocation.
-        assert_eq!(clock_limits(120_000, 1_000, None, 10, 100).0, 119_990 / DEFAULT_MOVES_TO_GO + 1_000);
+        assert_eq!(clock_limits(120_000, 1_000, None, 10, 100, None, 0).0, 119_990 / DEFAULT_MOVES_TO_GO + 1_000);
         // The caps still hold: increment bigger than the clock.
-        let (soft, hard) = clock_limits(2_000, 5_000, None, 0, 200);
+        let (soft, hard) = clock_limits(2_000, 5_000, None, 0, 200, None, 0);
         assert_eq!(soft, 1_000);
         assert!(hard <= 2_000 * 4 / 5);
+    }
+
+    #[test]
+    fn opponent_clock_adjusts_only_the_soft_budget() {
+        let clock = |opponent, weight| {
+            clock_limits(60_000, 0, Some(20), 0, 100, opponent, weight)
+        };
+        let (soft, hard) = clock(None, 25);
+        assert_eq!(clock(Some((60_000, 0)), 25), (soft, hard));
+        assert_eq!(clock(Some((20_000, 0)), 0), (soft, hard));
+        assert_eq!(clock(Some((20_000, 0)), 25), (soft + 375, hard));
+        assert_eq!(clock(Some((20_000, 0)), -25), (soft - 375, hard));
+        assert_eq!(clock(Some((20_000, 2_000)), 25), (soft, hard));
+        assert!(clock(Some((60_000, 3_000)), 25).0 < soft);
+    }
+
+    #[test]
+    fn opponent_clock_preserves_caps_and_a_nonzero_budget() {
+        let capped = clock_limits(1_000, 900, Some(2), 0, 107, Some((0, 0)), 50);
+        assert_eq!(capped, (500, 800));
+        let last_move = clock_limits(1_000, 900, Some(1), 0, 107, Some((0, 0)), 50);
+        assert_eq!(last_move, (800, 800));
+        assert_eq!(clock_limits(0, 0, Some(1), 10, 107, Some((u64::MAX, u64::MAX)), 50), (1, 1));
     }
 
     /// The board with only the given [colour][kind] bitboards kept.
