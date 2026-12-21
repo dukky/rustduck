@@ -302,31 +302,35 @@ pub(crate) fn handle_extract(cmd: &str) {
     );
 }
 
-/// Fastchess ladder PGNs annotate each live move with elapsed seconds.
-/// Reconstruct clocks for symmetric sudden-death or repeating time controls.
 #[cfg(feature = "tmlog")]
-fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
-    let tag = |name: &str| game.tags.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
-    let control = tag("TimeControl")?;
+fn pgn_clock(control: &str) -> Option<(u64, u64, u32)> {
     let (period, control) = match control.split_once('/') {
-        Some((moves, control)) => (moves.parse::<u32>().ok()?, control),
+        Some((moves, control)) => (moves.parse().ok()?, control),
         None => (0, control),
     };
     let (base, increment) = control.split_once('+').unwrap_or((control, "0"));
-    let millis = |s: &str| {
-        let seconds = s.parse::<f64>().ok()?;
-        (seconds.is_finite() && (0.0..=86_400.0).contains(&seconds))
-            .then_some((1000.0 * seconds).round() as u64)
-    };
-    let increment = millis(increment)?;
-    let base = millis(base)?;
-    let mut clock = [base + increment; 2];
-    let mut moves_left = [period; 2];
+    Some((pgn_millis(base)?, pgn_millis(increment)?, period))
+}
+
+#[cfg(feature = "tmlog")]
+fn pgn_millis(seconds: &str) -> Option<u64> {
+    let seconds = seconds.parse::<f64>().ok()?;
+    (seconds.is_finite() && (0.0..=86_400.0).contains(&seconds))
+        .then_some((1000.0 * seconds).round() as u64)
+}
+
+/// Reconstruct both clocks from fastchess move annotations.
+#[cfg(feature = "tmlog")]
+fn timed_pgn_positions(game: &PgnGame, min_ply: usize) -> Option<Vec<String>> {
+    let tag = |name: &str| game.tags.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+    let read_clock = |tag_name| pgn_clock(tag(tag_name).or_else(|| tag("TimeControl"))?);
+    let controls = [read_clock("WhiteTimeControl")?, read_clock("BlackTimeControl")?];
+    let mut clock = controls.map(|(base, inc, _)| base + inc);
+    let mut moves_left = controls.map(|(_, _, period)| period);
     let is_rustduck = |side| {
         let player = tag(if side == 0 { "White" } else { "Black" }).unwrap_or("");
-        player.eq_ignore_ascii_case("rustduck")
-            || player.eq_ignore_ascii_case("rustduck-dev")
-            || player.eq_ignore_ascii_case("rustduck-base")
+        let player = player.to_ascii_lowercase();
+        player == "rustduck" || player.starts_with("rustduck-")
     };
     let fen = tag("FEN");
     let mut board = Board::new();
@@ -362,12 +366,13 @@ fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
             }
         } else {
             let clock_note = annotation.split(',').next()?;
-            let elapsed = millis(clock_note.split_whitespace().last()?.strip_suffix('s')?)?;
+            let elapsed = pgn_millis(clock_note.split_whitespace().last()?.strip_suffix('s')?)?;
+            let (base, increment, period) = controls[side];
             let opening = opening.get_or_insert_with(|| {
                 board_to_fen(&board).split_whitespace().take(4).collect::<Vec<_>>().join(" ")
             });
             seen_live_move = true;
-            if moves.len() >= 20
+            if moves.len() >= min_ply
                 && is_rustduck(side)
                 && clock[side] > 0
                 && clock[1 - side] > 0
@@ -396,8 +401,10 @@ fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
 
 #[cfg(feature = "tmlog")]
 pub(crate) fn handle_tmextract(cmd: &str) {
-    let Some((out, pgn)) = cmd.strip_prefix("tmextract ").and_then(|args| args.split_once(' ')) else {
-        println!("info string usage: tmextract <output.tsv> <games.pgn>");
+    let args = cmd.strip_prefix("tmextract ").unwrap_or("");
+    let (args, min_ply) = args.strip_prefix("--all ").map_or((args, 20), |args| (args, 0));
+    let Some((out, pgn)) = args.split_once(' ') else {
+        println!("info string usage: tmextract [--all] <output.tsv> <games.pgn>");
         return;
     };
     let result = (|| -> std::io::Result<_> {
@@ -405,7 +412,7 @@ pub(crate) fn handle_tmextract(cmd: &str) {
         let mut out = std::io::BufWriter::new(fs::File::create(out)?);
         let (mut games, mut skipped, mut positions) = (0, 0, 0);
         for (id, game) in parse_pgn(&text).into_iter().enumerate() {
-            let Some(rows) = timed_pgn_positions(&game) else {
+            let Some(rows) = timed_pgn_positions(&game, min_ply) else {
                 skipped += 1;
                 continue;
             };
@@ -863,7 +870,7 @@ mod tests {
 11. e4 {0.1/8 3.500s} e5 {0.2/8 5.25s} 12. Nf3 {0.3/10 2s, Draw by adjudication} 1/2-1/2
 "#;
         let game = &parse_pgn(pgn)[0];
-        let rows = timed_pgn_positions(game).unwrap();
+        let rows = timed_pgn_positions(game, 20).unwrap();
         assert_eq!(rows.len(), 2);
         let columns: Vec<_> = rows[0].split('\t').collect();
         assert_eq!(&columns[1..5], &["121000", "121000", "1000", "20"]);
@@ -873,19 +880,24 @@ mod tests {
 
         let black_pgn = pgn.replace("[White \"rustduck\"]", "[White \"other\"]")
             .replace("[Black \"other\"]", "[Black \"rustduck\"]");
-        let rows = timed_pgn_positions(&parse_pgn(&black_pgn)[0]).unwrap();
+        let rows = timed_pgn_positions(&parse_pgn(&black_pgn)[0], 20).unwrap();
         assert_eq!(rows.len(), 1);
         let columns: Vec<_> = rows[0].split('\t').collect();
         assert_eq!(&columns[1..5], &["121000", "118500", "1000", "21"]);
 
         let repeating = pgn.replace("120+1", "1/60").replace("[White \"rustduck\"]", "[White \"Rustduck-dev\"]");
-        let rows = timed_pgn_positions(&parse_pgn(&repeating)[0]).unwrap();
+        let rows = timed_pgn_positions(&parse_pgn(&repeating)[0], 20).unwrap();
         let columns: Vec<_> = rows[1].split('\t').collect();
         assert_eq!(&columns[1..5], &["116500", "114750", "0", "22"]);
         assert_eq!(columns[7], "1");
 
+        let asymmetric = pgn.replace("[TimeControl \"120+1\"]", "[WhiteTimeControl \"8\"]\n[BlackTimeControl \"4\"]");
+        let rows = timed_pgn_positions(&parse_pgn(&asymmetric)[0], 0).unwrap();
+        let columns: Vec<_> = rows[0].split('\t').collect();
+        assert_eq!(&columns[1..5], &["8000", "4000", "0", "20"]);
+
         let missing = pgn.replace("e5 {0.2/8 5.25s}", "e5 {no timing}");
-        assert!(timed_pgn_positions(&parse_pgn(&missing)[0]).is_none());
+        assert!(timed_pgn_positions(&parse_pgn(&missing)[0], 20).is_none());
     }
 
     #[test]
