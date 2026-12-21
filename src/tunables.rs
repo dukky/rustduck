@@ -187,8 +187,8 @@ tunables! {
     // that |eval| (evalcache.rs classify).
     sens_lo, "SensLo", 63, 0, 1000;
     sens_hi, "SensHi", 144, 0, 2000;
-    sens_low_pct, "SensLowPct", 100, 50, 150;
-    sens_high_pct, "SensHighPct", 100, 50, 200;
+    sens_low_pct, "SensLowPct", 80, 50, 150;
+    sens_high_pct, "SensHighPct", 125, 50, 200;
 }
 
 #[cfg(test)]
