@@ -831,7 +831,6 @@ impl MovePicker {
             .unwrap_or_default();
         bufs.clear();
 
-        let side = board.side_to_move;
         let params = &engine.search_params;
         // Only nodes that generated quiets need the threat maps.
         let maps = if captures_only {
@@ -856,33 +855,43 @@ impl MovePicker {
             pawn_slot,
         };
 
-        for mv in move_buf.iter().copied() {
-            if Some(mv) == tt_move {
-                picker.tt_move = Some(mv);
-                continue;
-            }
-
-            // Queen promotions are tactical: ordered (and pruned) with the
-            // captures by SEE, never treated as quiets.
-            if is_tactical_move(board, mv) {
-                let see_score = see(board, mv);
-                // Both capture-only callers discard the entire losing stage.
-                // TT moves above still use the caller's own SEE threshold.
-                if captures_only && see_score < 0 {
-                    continue;
-                }
-                let score = capture_stage_score_from_see(board, mv, see_score)
-                    + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
-                let e = (mv, score);
-                let b = &mut picker.bufs;
-                push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
-                continue;
-            }
-
-            picker.bufs.unscored_quiets.push(mv);
+        if captures_only {
+            picker.stage_moves::<true>(board, engine, tt_move, move_buf);
+        } else {
+            picker.stage_moves::<false>(board, engine, tt_move, move_buf);
         }
-
         picker
+    }
+
+    fn stage_moves<const CAPTURES_ONLY: bool>(
+        &mut self, board: &Board, engine: &EngineState, tt_move: Option<Move>, moves: &[Move],
+    ) {
+        for &mv in moves {
+            if Some(mv) == tt_move {
+                self.tt_move = Some(mv);
+                continue;
+            }
+            // The capture-only generator emits captures and quiet queen
+            // promotions, so it can omit the tactical classification.
+            if CAPTURES_ONLY || is_tactical_move(board, mv) {
+                let see_score = see(board, mv);
+                if CAPTURES_ONLY {
+                    if see_score >= 0 {
+                        let score = capture_stage_score_from_see(board, mv, see_score);
+                        self.bufs.good_captures.push((mv, score));
+                    }
+                } else {
+                    let score = capture_stage_score_from_see(board, mv, see_score)
+                        + capture_history_score(engine, board.side_to_move, board, mv)
+                            / crate::tunables::capture_history_div();
+                    let e = (mv, score);
+                    let b = &mut self.bufs;
+                    push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
+                }
+            } else {
+                self.bufs.unscored_quiets.push(mv);
+            }
+        }
     }
 
     /// Score the quiet moves with the history as it is now (after the
