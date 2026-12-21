@@ -15,16 +15,7 @@
       "mode": "stc"
     }
   ],
-  "current": {
-    "branch": "search-improving-static",
-    "mode": "stc",
-    "test_id": "q-search-improving-static-1220-2350",
-    "sha": "337353b38fec3cc3586c8d15b673af28fa02e0ea",
-    "base_sha": "b42414845c78a7ed27e660ac365de36334b67360",
-    "started": "2026-12-20T23:50:36Z",
-    "bench": 117193,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
