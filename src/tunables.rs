@@ -181,6 +181,12 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+    // ---- Research (ideas-a1, src/unc.rs): scale the RFP / futility margins by the predicted
+    // static-eval error u: margin * clamp((u / median)^(K/1024), 1/2, 2). UncMode 0 = off,
+    // 1 = net-head readout, 2 = cheap cells (|eval|, pieces, hanging pieces).
+    unc_mode, "UncMode", 0, 0, 2;
+    unc_rfp_k, "UncRfpK", 512, 0, 2048;
+    unc_fut_k, "UncFutK", 512, 0, 2048;
 }
 
 #[cfg(test)]

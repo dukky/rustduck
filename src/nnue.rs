@@ -1454,6 +1454,22 @@ impl<L: Layout> NnueState<L> {
         self.computed.set(k);
     }
 
+    /// Research (eval uncertainty, ideas-a1): the head's hidden activations
+    /// for side to move `stm` (None without a head).
+    pub(crate) fn head_hidden(&self, stm: Color, pieces: u32) -> Option<([f32; head::H1], [f32; head::H2])> {
+        if !HEAD {
+            return None;
+        }
+        self.materialise();
+        let accs = self.accs.borrow();
+        let acc = &accs[self.top];
+        let (us, them) = match stm {
+            Color::White => (&acc.v[0], &acc.v[1]),
+            Color::Black => (&acc.v[1], &acc.v[0]),
+        };
+        Some(self.net.head.as_ref()?.hidden(bucket(pieces), us, them))
+    }
+
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]

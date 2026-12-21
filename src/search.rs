@@ -1906,6 +1906,19 @@ fn negamax_body(
     };
 
     let params = engine.search_params;
+    // Research (ideas-a1): margin scales from the predicted eval error, computed lazily and only
+    // where the scaled and unscaled decisions can differ.
+    let unc_mode = crate::tunables::unc_mode();
+    let mut unc_u: Option<(f32, f32)> = None;
+    let mut unc_get = |board: &Board| -> (f32, f32) {
+        *unc_u.get_or_insert_with(|| {
+            let raw = raw_static_eval.unwrap_or(0);
+            (
+                crate::unc::scale(unc_mode, board, raw, crate::tunables::unc_rfp_k()),
+                crate::unc::scale(unc_mode, board, raw, crate::tunables::unc_fut_k()),
+            )
+        })
+    };
 
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -1931,6 +1944,9 @@ fn negamax_body(
             };
             if improving {
                 margin -= margin / 4;
+            }
+            if unc_mode != 0 && se - margin / 2 >= beta && se - 2 * margin < beta {
+                margin = (margin as f32 * unc_get(board).0) as i32;
             }
             if se - margin >= beta {
                 return se;
@@ -2282,7 +2298,13 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
+                let m = crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2;
+                let m = if unc_mode != 0 && m > 0 && se + m / 2 + history_margin <= alpha && se + 2 * m + history_margin > alpha {
+                    (m as f32 * unc_get(board).1) as i32
+                } else {
+                    m
+                };
+                se + m + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -4149,4 +4171,136 @@ mod tests {
         assert_eq!((knight_see, rook_see), (-220, -400));
         assert!(knight_score > rook_score, "{knight_score} vs {rook_score}");
     }
+}
+
+
+/// Research (ideas-a1): pieces of `c` (no king) attacked by a lesser enemy piece or attacked
+/// and undefended: the cheap in-search "en prise" count.
+pub(crate) fn hanging_count(board: &Board, c: Color) -> u32 {
+    let them = threat_maps(board, c.opposite());
+    let us = threat_maps(board, c);
+    let p = &board.bb.pieces[color_index(c)];
+    let own = p[0] | p[1] | p[2] | p[3] | p[4];
+    let hang = ((p[1] | p[2]) & them.pawn) | (p[3] & them.minor) | (p[4] & them.rook) | (own & them.all & !us.all);
+    hang.count_ones()
+}
+
+// ---- Research (eval uncertainty, ideas-a1): `uncdump <in.bin> <out.f32> [limit]` writes, per
+// 32-byte training record, NCOL little-endian f32: label score (stm, net units), static eval
+// (stm, net units), result (stm, 0/0.5/1), pieces, bucket, stm en-prise count, opponent en-prise
+// count, material (stm, 1/3/3/5/9 x 100), in check, hanging stm, hanging opp, sq(z1) [H1], sq(z2) [H2].
+pub(crate) fn handle_uncdump(cmd: &str, net: Option<Arc<crate::nnue::Network>>) {
+    use std::io::{Read, Write};
+    let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+    let (Some(inp), Some(out)) = (args.first(), args.get(1)) else {
+        println!("info string usage: uncdump <in.bin> <out.f32> [limit]");
+        return;
+    };
+    let limit = args.get(2).and_then(|a| a.parse::<usize>().ok()).unwrap_or(usize::MAX);
+    let mut data = Vec::new();
+    std::fs::File::open(inp).and_then(|mut f| f.read_to_end(&mut data)).expect("read input");
+    let mut w = std::io::BufWriter::new(std::fs::File::create(out).expect("create output"));
+    let mut board = Board::new();
+    let mut moves = Vec::new();
+    let count_en_prise = |b: &mut Board, moves: &mut Vec<Move>| -> f32 {
+        b.generate_legal_moves(true, moves);
+        let mut targets = 0u64;
+        for &mv in moves.iter() {
+            if !mv.is_castle() && b.squares[mv.to() as usize].is_some() && see(b, mv) > 0 {
+                targets |= 1u64 << mv.to();
+            }
+        }
+        targets.count_ones() as f32
+    };
+    let mut n = 0usize;
+    for r in data.chunks_exact(32).take(limit) {
+        let occ = u64::from_le_bytes(r[..8].try_into().unwrap());
+        let mut sq_piece = [0xFFu8; 64];
+        let (mut o, mut k) = (occ, 0usize);
+        let mut material = [0i32; 2];
+        while o != 0 {
+            let sq = o.trailing_zeros() as usize;
+            o &= o - 1;
+            let nib = r[8 + k / 2] >> (4 * (k & 1)) & 0xF;
+            sq_piece[sq] = nib;
+            material[(nib >> 3) as usize & 1] += [100, 300, 300, 500, 900, 0][(nib & 7).min(5) as usize];
+            k += 1;
+        }
+        let mut fen = String::new();
+        for rank in (0..8).rev() {
+            let mut empty = 0;
+            for file in 0..8 {
+                let p = sq_piece[rank * 8 + file];
+                if p == 0xFF {
+                    empty += 1;
+                    continue;
+                }
+                if empty > 0 {
+                    fen.push((b'0' + empty) as char);
+                    empty = 0;
+                }
+                let c = b"pnbrqk"[(p & 7).min(5) as usize] as char;
+                fen.push(if p >> 3 == 0 { c.to_ascii_uppercase() } else { c });
+            }
+            if empty > 0 {
+                fen.push((b'0' + empty) as char);
+            }
+            if rank > 0 {
+                fen.push('/');
+            }
+        }
+        let stm_black = r[27] == 1;
+        let base = fen.clone();
+        fen.push_str(if stm_black { " b - - 0 1" } else { " w - - 0 1" });
+        board.attach_nnue(None);
+        board.set_fen(&fen);
+        board.attach_nnue(net.clone());
+        let pieces = occ.count_ones();
+        let st = board.nnue.as_ref().expect("uncdump needs NNUE");
+        let eval = st.evaluate(board.side_to_move, pieces) as f32;
+        let (a1, a2) = st.head_hidden(board.side_to_move, pieces).expect("head net");
+        let mut label = i16::from_le_bytes([r[24], r[25]]) as f32;
+        let mut res = r[26] as f32 / 2.0;
+        if stm_black {
+            label = -label;
+            res = 1.0 - res;
+        }
+        let us = stm_black as usize;
+        let hang_stm = hanging_count(&board, board.side_to_move) as f32;
+        let hang_opp = hanging_count(&board, board.side_to_move.opposite()) as f32;
+        let in_check = board.is_in_check(board.side_to_move);
+        // Threats against the opponent: our winning captures now.
+        let opp_ep = count_en_prise(&mut board, &mut moves);
+        // Our pieces en prise: the opponent's winning captures, if it moved now.
+        let mut flipped = base;
+        flipped.push_str(if stm_black { " w - - 0 1" } else { " b - - 0 1" });
+        board.attach_nnue(None);
+        board.set_fen(&flipped);
+        let stm_ep = if in_check || board.is_in_check(board.side_to_move.opposite()) {
+            0.0
+        } else {
+            count_en_prise(&mut board, &mut moves)
+        };
+        let mut row: Vec<f32> = vec![
+            label,
+            eval,
+            res,
+            pieces as f32,
+            crate::nnue::bucket(pieces) as f32,
+            stm_ep,
+            opp_ep,
+            (material[us] - material[1 - us]) as f32,
+            in_check as u8 as f32,
+            hang_stm,
+            hang_opp,
+        ];
+        row.extend_from_slice(&a1);
+        row.extend_from_slice(&a2);
+        for v in row {
+            w.write_all(&v.to_le_bytes()).unwrap();
+        }
+        n += 1;
+    }
+    w.flush().unwrap();
+    println!("info string uncdump wrote {n} rows of {} f32", 11 + crate::nnue::head::H1 + crate::nnue::head::H2);
 }

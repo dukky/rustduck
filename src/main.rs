@@ -15,6 +15,7 @@ mod syzygy;
 mod tt;
 mod tune;
 mod tunables;
+mod unc;
 mod uci;
 
 use std::cmp::Reverse;
@@ -1455,6 +1456,10 @@ fn uci_main() {
         }
         if cmd.starts_with("tune ") {
             tune::handle_tune(cmd);
+            continue;
+        }
+        if cmd.starts_with("uncdump ") {
+            search::handle_uncdump(cmd, engine.active_net());
             continue;
         }
         if cmd.starts_with("evalhash") {
