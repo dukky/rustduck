@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "control-net-ci",
-      "mode": "stc"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "control-net-ci",
+    "mode": "stc",
+    "test_id": "q-control-net-ci-1221-1429",
+    "sha": "29727754ae771004e84aaba5efd49aeeb88f8c2d",
+    "base_sha": "e1563f73c75e8f07b86e2485b5a76b384d2452df",
+    "started": "2026-12-21T14:29:21Z",
+    "bench": 111499,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
