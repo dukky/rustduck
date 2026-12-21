@@ -217,6 +217,54 @@ pub(crate) const SIDE_BAND_EDGES: [u32; 3] = [7, 16, 28];
 pub(crate) fn side_band(npm: u32) -> usize {
     (npm >= SIDE_BAND_EDGES[0]) as usize + (npm >= SIDE_BAND_EDGES[1]) as usize + (npm >= SIDE_BAND_EDGES[2]) as usize
 }
+
+/// Band switching inside the search (experts nets). With `QS_BAND_FREEZE`, a
+/// perspective keeps its band while the search is in quiescence (the band of
+/// the position qsearch was entered from); with `BAND_HYST` = m > 0, a band
+/// changes in the search only when the faced material clears the edge by m
+/// (the root band is always exact). Both trade exact band choice for fewer
+/// accumulator refreshes. UCI `QsBandFreeze` / `BandHysteresis`.
+pub(crate) static QS_BAND_FREEZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static BAND_HYST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Band of a perspective now in band `cur`, facing `npm`, with hysteresis `m`.
+#[inline]
+pub(crate) fn side_band_hyst(cur: usize, npm: u32, m: u32) -> usize {
+    let b = side_band(npm);
+    if b < cur {
+        b.max(side_band(npm + m))
+    } else if b > cur {
+        b.min(side_band(npm.saturating_sub(m)))
+    } else {
+        b
+    }
+}
+
+/// Band-change statistics (`bandstat` builds only).
+#[cfg(feature = "bandstat")]
+pub(crate) mod bandstat {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub(crate) static PUSH: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PUSH_QS: AtomicU64 = AtomicU64::new(0);
+    /// Band refreshes marked (per perspective), in main search / qsearch.
+    pub(crate) static BAND: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static BAND_QS: AtomicU64 = AtomicU64::new(0);
+    /// Band changes an exact choice would have made but freeze/hysteresis skipped.
+    pub(crate) static SKIPPED: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static KING: AtomicU64 = AtomicU64::new(0);
+    /// Refreshes actually materialised.
+    pub(crate) static DONE: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn add(c: &AtomicU64) {
+        c.fetch_add(1, Relaxed);
+    }
+    pub(crate) fn report() {
+        let g = |c: &AtomicU64| c.load(Relaxed);
+        println!(
+            "info string bandstat push {} push_qs {} band {} band_qs {} skipped {} king {} refreshes {}",
+            g(&PUSH), g(&PUSH_QS), g(&BAND), g(&BAND_QS), g(&SKIPPED), g(&KING), g(&DONE)
+        );
+    }
+}
 /// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
 #[allow(dead_code)]
 #[rustfmt::skip]
@@ -1264,6 +1312,8 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
     cache: RefCell<Vec<CacheEntry>>,
+    /// Set by the search while in quiescence (see `QS_BAND_FREEZE`).
+    pub(crate) in_qs: bool,
     _layout: PhantomData<L>,
 }
 
@@ -1294,6 +1344,7 @@ impl<L: Layout> NnueState<L> {
             computed: Cell::new(0),
             top: 0,
             cache: RefCell::new(cache),
+            in_qs: false,
             _layout: PhantomData,
         };
         s.refresh(board);
@@ -1353,13 +1404,34 @@ impl<L: Layout> NnueState<L> {
                     d[p.color as usize] -= side_npm_value(p.kind) as i32;
                 }
                 let mut band = [prev[0].base / L::BAND_SPAN * L::BAND_SPAN, prev[1].base / L::BAND_SPAN * L::BAND_SPAN];
+                let frozen = self.in_qs && QS_BAND_FREEZE.load(std::sync::atomic::Ordering::Relaxed);
+                let hyst = BAND_HYST.load(std::sync::atomic::Ordering::Relaxed);
+                #[cfg(feature = "bandstat")]
+                {
+                    bandstat::add(&bandstat::PUSH);
+                    if self.in_qs {
+                        bandstat::add(&bandstat::PUSH_QS);
+                    }
+                }
                 for (pi, faced) in [(0, Color::Black), (1, Color::White)] {
                     if d[faced as usize] == 0 {
                         continue;
                     }
                     let after = (side_npm(&board.bb.pieces, faced) as i32 + d[faced as usize]) as u32;
-                    let b = side_band_base::<L>(after);
+                    let b = if frozen {
+                        band[pi]
+                    } else if hyst > 0 {
+                        side_band_hyst(band[pi] / L::BAND_SPAN, after, hyst) * L::BAND_SPAN
+                    } else {
+                        side_band_base::<L>(after)
+                    };
+                    #[cfg(feature = "bandstat")]
+                    if b == band[pi] && side_band_base::<L>(after) != band[pi] {
+                        bandstat::add(&bandstat::SKIPPED);
+                    }
                     if b != band[pi] {
+                        #[cfg(feature = "bandstat")]
+                        bandstat::add(if self.in_qs { &bandstat::BAND_QS } else { &bandstat::BAND });
                         band[pi] = b;
                         slot.ctx[pi] = KingCtx { base: b + prev[pi].base % L::BAND_SPAN, ..prev[pi] };
                         slot.refresh[pi] = true;
@@ -1386,6 +1458,8 @@ impl<L: Layout> NnueState<L> {
                 let k = king_ctx::<L>(moving.color, mv.to());
                 let k = KingCtx { base: k.base + band[pi], ..k };
                 if k != slot.ctx[pi] {
+                    #[cfg(feature = "bandstat")]
+                    bandstat::add(&bandstat::KING);
                     slot.ctx[pi] = k;
                     slot.refresh[pi] = true;
                     slot.bb = bb_after(board, &delta);
@@ -1594,6 +1668,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
             let bb = dst.m.bb;
+            #[cfg(feature = "bandstat")]
+            bandstat::add(&bandstat::DONE);
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], w);
@@ -3697,4 +3773,138 @@ mod tests {
             full, inc, out_only, upd_only
         );
     }
+}
+
+/// `bandval <file> <max_positions> <margin>` (`bandstat` builds): over a
+/// 32-byte-record validation file, the eval and loss when each perspective
+/// whose faced material sits in band b < 3 within `margin` of the next edge
+/// up is evaluated in band b + 1 (the error a qsearch band freeze or
+/// hysteresis makes), against the exact band. margin 99 = every such
+/// perspective.
+#[cfg(feature = "bandstat")]
+pub(crate) fn band_val(net: &Network, path: &str, max: usize, margin: u32) {
+    let data = std::fs::read(path).expect("read val file");
+    let mut board = Board::new();
+    let sig = |x: f64| 1.0 / (1.0 + (-x).exp());
+    let (mut n, mut shifted) = (0u64, 0u64);
+    let (mut l_ex, mut l_sh, mut l_ex_s, mut l_sh_s) = (0f64, 0f64, 0f64, 0f64);
+    let (mut l_ex_w, mut l_sh_w) = (0f64, 0f64);
+    let (mut dabs, mut dsum) = (0f64, 0f64);
+    let mut ds: Vec<f64> = Vec::new();
+    for r in data.chunks_exact(32).take(max) {
+        let occ = u64::from_le_bytes(r[..8].try_into().unwrap());
+        let mut sq_piece = [None; 64];
+        let (mut o, mut i) = (occ, 0);
+        while o != 0 {
+            let sq = o.trailing_zeros() as usize;
+            o &= o - 1;
+            let nib = r[8 + i / 2] >> (4 * (i & 1)) & 0xF;
+            let c = if nib >> 3 == 1 { 'b' } else { 'w' };
+            let ch = b"pnbrqk"[(nib & 7) as usize] as char;
+            sq_piece[sq] = Some(if c == 'w' { ch.to_ascii_uppercase() } else { ch });
+            i += 1;
+        }
+        let mut fen = String::new();
+        for rank in (0..8).rev() {
+            let mut empty = 0;
+            for file in 0..8 {
+                match sq_piece[rank * 8 + file] {
+                    Some(ch) => {
+                        if empty > 0 {
+                            fen.push_str(&empty.to_string());
+                            empty = 0;
+                        }
+                        fen.push(ch);
+                    }
+                    None => empty += 1,
+                }
+            }
+            if empty > 0 {
+                fen.push_str(&empty.to_string());
+            }
+            if rank > 0 {
+                fen.push('/');
+            }
+        }
+        let stm_black = r[27] == 1;
+        fen.push_str(if stm_black { " b - - 0 1" } else { " w - - 0 1" });
+        board.set_fen(&fen);
+        let stm = board.side_to_move;
+        let ctx = [board_ctx::<Active>(&board, Color::White), board_ctx::<Active>(&board, Color::Black)];
+        let mut sctx = ctx;
+        let mut any = false;
+        for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+            let npm = side_npm(&board.bb.pieces, persp.opposite());
+            let b = side_band(npm);
+            if b < 3 && npm + margin >= SIDE_BAND_EDGES[b] {
+                sctx[pi] = KingCtx { base: ctx[pi].base + Active::BAND_SPAN, ..ctx[pi] };
+                any = true;
+            }
+        }
+        if !any {
+            continue;
+        }
+        let acc_with = |c: [KingCtx; 2]| match net.ft_kind() {
+            ROW_I8 => refresh_ctx::<[i8; H]>(net, &board, c),
+            ROW_I8X4 => refresh_ctx::<I8x4>(net, &board, c),
+            ROW_I10 => refresh_ctx::<I10>(net, &board, c),
+            _ => refresh_ctx::<[i16; H]>(net, &board, c),
+        };
+        let pieces = board.bb.occ_all().count_ones();
+        let e_ex = evaluate_acc(net, &acc_with(ctx), stm, pieces) as f64;
+        let e_sh = evaluate_acc(net, &acc_with(sctx), stm, pieces) as f64;
+        if shifted < 3 {
+            let st = NnueState::<Active>::new(std::sync::Arc::new(net.clone()), &board);
+            println!("check {fen} exact {e_ex} engine {} shifted {e_sh}", st.evaluate(stm, pieces));
+        }
+        ds.push((e_sh - e_ex).abs());
+        let mut score = i16::from_le_bytes([r[24], r[25]]) as f64;
+        let mut wdl = r[26] as f64 / 2.0;
+        if stm_black {
+            score = -score;
+            wdl = 1.0 - wdl;
+        }
+        let ts = sig(score / 400.0);
+        let t = 0.5 * wdl + 0.5 * ts;
+        let (pe, ps) = (sig(e_ex / 400.0), sig(e_sh / 400.0));
+        l_ex += (pe - t).powi(2);
+        l_sh += (ps - t).powi(2);
+        l_ex_s += (pe - ts).powi(2);
+        l_sh_s += (ps - ts).powi(2);
+        l_ex_w += (pe - wdl).powi(2);
+        l_sh_w += (ps - wdl).powi(2);
+        dabs += (e_sh - e_ex).abs();
+        dsum += e_sh - e_ex;
+        shifted += 1;
+        n += 1;
+    }
+    let total = (data.len() / 32).min(max);
+    let k = n.max(1) as f64;
+    ds.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    if !ds.is_empty() {
+        let q = |f: f64| ds[((ds.len() - 1) as f64 * f) as usize];
+        let over = |c: f64| ds.iter().filter(|&&d| d > c).count() as f64 / ds.len() as f64;
+        println!("bandval |d| quantiles p25 {} p50 {} p75 {} p90 {}; >25cp {:.2} >50cp {:.2} >100cp {:.2}", q(0.25), q(0.5), q(0.75), q(0.9), over(25.0), over(50.0), over(100.0));
+    }
+    println!(
+        "bandval margin {margin} positions {total} shifted {shifted} ({:.1}%) loss(l=0.5) exact {:.6} shifted {:.6} | score-only {:.6} {:.6} | wdl-only {:.6} {:.6} | mean|d| {:.1} cp mean d {:+.1} cp",
+        100.0 * shifted as f64 / total as f64,
+        l_ex / k, l_sh / k, l_ex_s / k, l_sh_s / k, l_ex_w / k, l_sh_w / k, dabs / k, dsum / k
+    );
+}
+
+#[cfg(feature = "bandstat")]
+fn refresh_ctx<R: FtRow>(net: &Network, board: &Board, ctx: [KingCtx; 2]) -> Accumulator {
+    let mut acc = Accumulator { v: [net.ft_b; 2] };
+    for sq in 0..64u8 {
+        if let Some(p) = board.squares[sq as usize] {
+            for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                let row = R::get(net, feature(persp, p, sq, ctx[pi]));
+                for (i, a) in acc.v[pi].iter_mut().enumerate() {
+                    *a = a.wrapping_add(row.val(i));
+                }
+            }
+        }
+    }
+    acc
 }

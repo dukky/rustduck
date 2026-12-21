@@ -2626,7 +2626,31 @@ struct AfterNegamax {
     in_check: bool,
 }
 
+/// Quiescence entry: marks the NNUE state as in qsearch for its duration
+/// (band freeze, `nnue::QS_BAND_FREEZE`).
+#[allow(clippy::too_many_arguments)]
 fn quiescence(
+    board: &mut Board,
+    alpha: i32,
+    beta: i32,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    ply: usize,
+    handoff: Option<AfterNegamax>,
+    prev_move: Option<Move>,
+) -> i32 {
+    let was = board.nnue.as_deref_mut().map(|st| std::mem::replace(&mut st.in_qs, true));
+    let score = quiescence_inner(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    if let (Some(was), Some(st)) = (was, board.nnue.as_deref_mut()) {
+        st.in_qs = was;
+    }
+    score
+}
+
+#[allow(clippy::too_many_arguments)]
+fn quiescence_inner(
     board: &mut Board,
     mut alpha: i32,
     beta: i32,
@@ -2751,7 +2775,7 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
-        let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
+        let score = -quiescence_inner(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
         board.undo_move(mv, undo);
 

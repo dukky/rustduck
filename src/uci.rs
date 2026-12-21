@@ -211,6 +211,22 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         engine.tt.clear();
         return;
     }
+    if n == "qsbandfreeze" {
+        let v = value.trim().to_ascii_lowercase();
+        crate::nnue::QS_BAND_FREEZE.store(v == "true" || v == "1" || v == "on", std::sync::atomic::Ordering::Relaxed);
+        engine.eval_cache.clear();
+        engine.helpers.clear();
+        engine.tt.clear();
+        return;
+    }
+    if n == "bandhysteresis" {
+        let m = value.trim().parse::<u32>().unwrap_or(0).min(9);
+        crate::nnue::BAND_HYST.store(m, std::sync::atomic::Ordering::Relaxed);
+        engine.eval_cache.clear();
+        engine.helpers.clear();
+        engine.tt.clear();
+        return;
+    }
     if n == "usennue" {
         let v = value.trim().to_ascii_lowercase();
         engine.use_nnue = v == "true" || v == "1" || v == "on";
@@ -661,6 +677,8 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);
     println!("NNUE SIMD       : {}", crate::nnue::simd_name());
+    #[cfg(feature = "bandstat")]
+    crate::nnue::bandstat::report();
     // Last line in the short form OpenBench's client parses.
     println!("{} nodes {} nps", total_nodes, total_nodes * 1000 / ms);
     flush_stdout();

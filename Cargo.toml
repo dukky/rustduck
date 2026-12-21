@@ -11,6 +11,8 @@ tune = []
 scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
 simd-pawns-only = []
+# Band-change counters (experts nets), printed after each search.
+bandstat = []
 
 [profile.release]
 lto = true

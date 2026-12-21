@@ -1362,6 +1362,8 @@ fn uci_main() {
             println!("option name BookFile type string default");
             println!("option name EvalFile type string default");
             println!("option name UseNNUE type check default true");
+            println!("option name QsBandFreeze type check default false");
+            println!("option name BandHysteresis type spin default 0 min 0 max 9");
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
@@ -1425,6 +1427,8 @@ fn uci_main() {
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
+            #[cfg(feature = "bandstat")]
+            nnue::bandstat::report();
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
             continue;
@@ -1463,6 +1467,14 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        #[cfg(feature = "bandstat")]
+        if let Some(rest) = cmd.strip_prefix("bandval ") {
+            let a: Vec<&str> = rest.split_whitespace().collect();
+            if let Some(net) = engine.active_net() {
+                nnue::band_val(&net, a[0], a[1].parse().unwrap(), a[2].parse().unwrap());
+            }
             continue;
         }
         if cmd.starts_with("bench") {
