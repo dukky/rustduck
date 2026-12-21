@@ -1294,6 +1294,7 @@ __device__ __forceinline__ bool replay(const AdamC *hist, int cap, const AdamC &
 // and left cul[row] = (its last step, t); the replay runs here again (same
 // bits), so W, m and v are read and written once per batch.
 #define AWB 8
+#define AWN (64 / AWB)
 extern "C" __global__ void __launch_bounds__(256) adam_ft_w(AdamC c, float *__restrict__ pw, float *__restrict__ mw,
                                                           float *__restrict__ vw, float *__restrict__ pf,
                                                           float *__restrict__ mf, float *__restrict__ vf,
@@ -1308,20 +1309,38 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_w(AdamC c, float *__re
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     const int ntc = H / 32, f = blockIdx.x / ntc, col = (blockIdx.x % ntc) * 32 + lane;
     const size_t nf = (size_t)INPUTS * H, e = (size_t)f * H + col;
+    // Everything this thread reads is loaded before the first barrier (F by
+    // warp 0, the W rows of its buckets), so the block waits for DRAM once.
+    float fp0 = 0.f, fm0 = 0.f, fv0 = 0.f;
+    if (fac && warp == 0) {
+        fp0 = pf[e];
+        fm0 = mf[e];
+        fv0 = vf[e];
+    }
+    float P[AWN], M[AWN], V[AWN];
+    uint32_t on = 0;
 #pragma unroll
-    for (int i = 0; i < 64 / AWB; i++) {
+    for (int i = 0; i < AWN; i++) {
         int b = warp + AWB * i;
-        if (b >= kb) break;
+        P[i] = M[i] = V[i] = 0.f;
+        if (b >= kb) continue;
+        bool a = !lazy || active[b * INPUTS + f];
         float s = 0.0f;
-        if (!lazy || active[b * INPUTS + f])
+        if (a) {
+            size_t ix = b * nf + e;
+            P[i] = pw[ix];
+            M[i] = mw[ix];
+            V[i] = vw[ix];
+            on |= 1u << i;
             for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
+        }
         gs[b][lane] = s;
     }
     __syncthreads();
     if (fac && warp == 0) {
         float gf = 0.0f;
         for (int b = 0; b < kb; b++) gf += gs[b][lane];
-        float pp = pf[e], mm = mf[e], vv = vf[e];
+        float pp = fp0, mm = fm0, vv = fv0;
         fos[lane] = pp;
         adam1(c, c.decay, pp, mm, vv, gf, c.ftc);
         pf[e] = pp;
@@ -1332,21 +1351,18 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_w(AdamC c, float *__re
     if (fac) __syncthreads();
     const float fp = fac ? fps[lane] : 0.0f;
 #pragma unroll
-    for (int i = 0; i < 64 / AWB; i++) {
-        int b = warp + AWB * i;
-        if (b >= kb) break;
-        int row = b * INPUTS + f;
-        if (lazy && !active[row]) continue;
+    for (int i = 0; i < AWN; i++) {
+        if (!(on >> i & 1)) continue;
+        int b = warp + AWB * i, row = b * INPUTS + f;
         size_t ix = b * nf + e;
         float decay = (active && !active[row]) ? 1.0f : c.decay;
-        float pp = pw[ix], mm = mw[ix], vv = vw[ix];
+        float pp = P[i], mm = M[i], vv = V[i];
         if (cul) {
             // cul[row] = (last step, step tag): a stale row of this batch
             // when the tag is t (no reset: every column tile reads it).
             uint2 lt = ((const uint2 *)cul)[row];
-            uint32_t l = lt.x;
             if (lt.y == (uint32_t)t) {
-                replay(hist, cap, ct, t, (int)l, pp, mm, vv, fac, gz, one);
+                replay(hist, cap, ct, t, (int)lt.x, pp, mm, vv, fac, gz, one);
                 // adam_catchup's projection against F_t (the stored W).
                 if (fac && ct.ftc < CLIP) {
                     float fv = fos[lane];
