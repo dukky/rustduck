@@ -832,6 +832,7 @@ pub(crate) mod kernels {
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod kernels {
     use super::*;
+    use super::super::ftp::x86 as ftp_x86;
     use std::arch::x86_64::*;
 
     #[inline(always)]
@@ -1249,7 +1250,7 @@ pub(crate) mod kernels {
                 ($o:expr) => {{
                     let o: usize = $o;
                     if T::PAIR == 32 {
-                        let d = super::super::ftp::x86::pairs256(&adds[..NA], &subs[..NS], o);
+                        let d = ftp_x86::pairs256(&adds[..NA], &subs[..NS], o);
                         let v0 = _mm256_add_epi16(ld!(src.as_ptr().add(o)), d[0]);
                         let v1 = _mm256_add_epi16(ld!(src.as_ptr().add(o + 16)), d[1]);
                         (store!(v0, o), store!(v1, o + 16))
@@ -1345,7 +1346,7 @@ pub(crate) mod kernels {
                     // Lanes o..o + 64, updated, stored and clamped.
                     let mut delta2 = |o: usize| {
                         let [v0, v1] = if T::PAIR == 64 {
-                            let d = super::super::ftp::x86::pairs512(&adds[..NA], &subs[..NS], o);
+                            let d = ftp_x86::pairs512(&adds[..NA], &subs[..NS], o);
                             [_mm512_add_epi16(ld(src.as_ptr().add(o)), d[0]), _mm512_add_epi16(ld(src.as_ptr().add(o + 32)), d[1])]
                         } else {
                             [delta(o), delta(o + 32)]
@@ -1455,10 +1456,15 @@ pub(crate) mod kernels {
             return None;
         }
         assert!(!ACT || x.len() == HALF);
+        // Paired rows are laid out for one vector width only.
+        let wide = pw512() == 2 && nnz_compress() && T::PAIR != 32;
+        if T::PAIR == 64 && !wide {
+            return None;
+        }
         // SAFETY: AVX2 is available; pw512() == 2 with nnz_compress()
         // implies the features of the 512-bit kernel.
         Some(unsafe {
-            if pw512() == 2 && nnz_compress() {
+            if wide {
                 refresh_pw512::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
             } else {
                 refresh_pw256::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
@@ -1497,17 +1503,23 @@ pub(crate) mod kernels {
             for i in (0..HALF).step_by(32) {
                 let o = [i, i + 16, i + HALF, i + HALF + 16];
                 let mut d = [lo; 4];
-                for r in adds {
-                    d[0] = _mm256_add_epi16(d[0], wide!(r, o[0]));
-                    d[1] = _mm256_add_epi16(d[1], wide!(r, o[1]));
-                    d[2] = _mm256_add_epi16(d[2], wide!(r, o[2]));
-                    d[3] = _mm256_add_epi16(d[3], wide!(r, o[3]));
-                }
-                for r in subs {
-                    d[0] = _mm256_sub_epi16(d[0], wide!(r, o[0]));
-                    d[1] = _mm256_sub_epi16(d[1], wide!(r, o[1]));
-                    d[2] = _mm256_sub_epi16(d[2], wide!(r, o[2]));
-                    d[3] = _mm256_sub_epi16(d[3], wide!(r, o[3]));
+                if T::PAIR != 0 {
+                    // Lanes i.. and i + HALF.., each as two vectors (exact i16 deltas).
+                    let (d0, d1) = (ftp_x86::pairs256(adds, subs, i), ftp_x86::pairs256(adds, subs, i + HALF));
+                    d = [d0[0], d0[1], d1[0], d1[1]];
+                } else {
+                    for r in adds {
+                        d[0] = _mm256_add_epi16(d[0], wide!(r, o[0]));
+                        d[1] = _mm256_add_epi16(d[1], wide!(r, o[1]));
+                        d[2] = _mm256_add_epi16(d[2], wide!(r, o[2]));
+                        d[3] = _mm256_add_epi16(d[3], wide!(r, o[3]));
+                    }
+                    for r in subs {
+                        d[0] = _mm256_sub_epi16(d[0], wide!(r, o[0]));
+                        d[1] = _mm256_sub_epi16(d[1], wide!(r, o[1]));
+                        d[2] = _mm256_sub_epi16(d[2], wide!(r, o[2]));
+                        d[3] = _mm256_sub_epi16(d[3], wide!(r, o[3]));
+                    }
                 }
                 for k in 0..4 {
                     if T::SHL2 {
@@ -1581,17 +1593,23 @@ pub(crate) mod kernels {
             for i in (0..HALF).step_by(64) {
                 let o = [i, i + 32, i + HALF, i + HALF + 32];
                 let mut d = [lo; 4];
-                for r in adds {
-                    d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));
-                    d[1] = _mm512_add_epi16(d[1], wide!(r, o[1]));
-                    d[2] = _mm512_add_epi16(d[2], wide!(r, o[2]));
-                    d[3] = _mm512_add_epi16(d[3], wide!(r, o[3]));
-                }
-                for r in subs {
-                    d[0] = _mm512_sub_epi16(d[0], wide!(r, o[0]));
-                    d[1] = _mm512_sub_epi16(d[1], wide!(r, o[1]));
-                    d[2] = _mm512_sub_epi16(d[2], wide!(r, o[2]));
-                    d[3] = _mm512_sub_epi16(d[3], wide!(r, o[3]));
+                if T::PAIR != 0 {
+                    // Lanes i.. and i + HALF.., each as two vectors (exact i16 deltas).
+                    let (d0, d1) = (ftp_x86::pairs512(adds, subs, i), ftp_x86::pairs512(adds, subs, i + HALF));
+                    d = [d0[0], d0[1], d1[0], d1[1]];
+                } else {
+                    for r in adds {
+                        d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));
+                        d[1] = _mm512_add_epi16(d[1], wide!(r, o[1]));
+                        d[2] = _mm512_add_epi16(d[2], wide!(r, o[2]));
+                        d[3] = _mm512_add_epi16(d[3], wide!(r, o[3]));
+                    }
+                    for r in subs {
+                        d[0] = _mm512_sub_epi16(d[0], wide!(r, o[0]));
+                        d[1] = _mm512_sub_epi16(d[1], wide!(r, o[1]));
+                        d[2] = _mm512_sub_epi16(d[2], wide!(r, o[2]));
+                        d[3] = _mm512_sub_epi16(d[3], wide!(r, o[3]));
+                    }
                 }
                 for k in 0..4 {
                     if T::SHL2 {
