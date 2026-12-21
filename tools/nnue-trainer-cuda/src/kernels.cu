@@ -1236,6 +1236,119 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_r(AdamC c, float *pw, 
     adam_ft_impl<0>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, nullptr, lazy);
 }
 
+// Lazy catch-up of one element (adam_catchup's replay, shared with
+// adam_ft_w's fused catch-up): replays steps l + 1 .. t of a row the
+// batches skipped (gradient +0, decay 1; step t's constants `ct`, older
+// ones from hist). The caller merges with F_t and projects (--ft-clip).
+// Returns false when the moments are +0 bits (they stay +0: not stored).
+__device__ __forceinline__ bool replay(const AdamC *hist, int cap, const AdamC &ct, int t, int l, float &pp, float &mm,
+                                       float &vv, int fac, float gz, float one) {
+    float clip = fac ? CLIP : ct.ftc;
+    bool mv = true;
+    if (__float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u) {
+        pp = fminf(fmaxf(pp, -clip), clip);
+        mv = false;
+    } else {
+        for (int s = l + 1; s <= t; s++) {
+            AdamC c = s == t ? ct : hist[s % cap];
+            uint32_t m0 = __float_as_uint(mm);
+            adam1(c, one, pp, mm, vv, gz, clip);
+            if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) {
+                for (s++; s <= t; s++) {
+                    float v1 = __fmul_rn(0.999f, vv);
+                    if (__float_as_uint(v1) == __float_as_uint(vv)) break;
+                    vv = v1;
+                }
+                break;
+            }
+        }
+    }
+    return mv;
+}
+
+// adam_ft with a warp per bucket (any kb <= 64; NNUE_CUDA_ADAM unset): block
+// = (feature f, 32 columns), 8 warps. Each warp sums the items of buckets
+// warp, warp + 8, ... into shared memory (each partial read once; adam_ft_r
+// read them twice at kb > 32), warp 0 runs F's step (bucket order), then
+// every warp its buckets' W steps. Same sums, orders and adam1 calls as
+// adam_ft_impl. Fused catch-up (`cul`, NNUE_CUDA_NO_CUFUSE unset):
+// adam_catchup wrote only the merged row of a stale row this batch updates
+// and left cul[row] = its last step; the replay runs here again (same
+// bits), so W, m and v are read and written once.
+#define AWB 8
+extern "C" __global__ void __launch_bounds__(256) adam_ft_w(AdamC c, float *__restrict__ pw, float *__restrict__ mw,
+                                                          float *__restrict__ vw, float *__restrict__ pf,
+                                                          float *__restrict__ mf, float *__restrict__ vf,
+                                                          float *__restrict__ wt, __half *__restrict__ wth,
+                                                          const float *__restrict__ part, const int *__restrict__ ilo,
+                                                          const uint8_t *__restrict__ active, int H, int kb, int fac,
+                                                          int lazy, uint32_t *__restrict__ cul,
+                                                          const AdamC *__restrict__ hist, int cap, AdamC ct, int t,
+                                                          float gz, float one) {
+    __shared__ float gs[64][32];
+    __shared__ float fps[32], fos[32];
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    const int ntc = H / 32, f = blockIdx.x / ntc, col = (blockIdx.x % ntc) * 32 + lane;
+    const size_t nf = (size_t)INPUTS * H, e = (size_t)f * H + col;
+#pragma unroll
+    for (int i = 0; i < 64 / AWB; i++) {
+        int b = warp + AWB * i;
+        if (b >= kb) break;
+        float s = 0.0f;
+        if (!lazy || active[b * INPUTS + f])
+            for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
+        gs[b][lane] = s;
+    }
+    __syncthreads();
+    if (fac && warp == 0) {
+        float gf = 0.0f;
+        for (int b = 0; b < kb; b++) gf += gs[b][lane];
+        float pp = pf[e], mm = mf[e], vv = vf[e];
+        fos[lane] = pp;
+        adam1(c, c.decay, pp, mm, vv, gf, c.ftc);
+        pf[e] = pp;
+        mf[e] = mm;
+        vf[e] = vv;
+        fps[lane] = pp;
+    }
+    if (fac) __syncthreads();
+    const float fp = fac ? fps[lane] : 0.0f;
+#pragma unroll
+    for (int i = 0; i < 64 / AWB; i++) {
+        int b = warp + AWB * i;
+        if (b >= kb) break;
+        int row = b * INPUTS + f;
+        if (lazy && !active[row]) continue;
+        size_t ix = b * nf + e;
+        float decay = (active && !active[row]) ? 1.0f : c.decay;
+        float pp = pw[ix], mm = mw[ix], vv = vw[ix];
+        if (cul) {
+            uint32_t l = cul[row];
+            if (l != 0xffffffffu) {
+                replay(hist, cap, ct, t, (int)l, pp, mm, vv, fac, gz, one);
+                // adam_catchup's projection against F_t (the stored W).
+                if (fac && ct.ftc < CLIP) {
+                    float fv = fos[lane];
+                    pp = fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) - fv;
+                }
+                __syncwarp();
+                if (lane == 0) cul[row] = 0xffffffffu;
+            }
+        }
+        adam1(c, decay, pp, mm, vv, gs[b][lane], fac ? CLIP : c.ftc);
+        float w = fac ? fminf(fmaxf(pp + fp, -c.ftc), c.ftc) : pp;
+        if (fac && c.ftc < CLIP) pp = w - fp;
+        w = ft_fq(w, c.fts);
+        pw[ix] = pp;
+        mw[ix] = mm;
+        vw[ix] = vv;
+        if (wth)
+            wth[ix] = __float2half_rn(w);
+        else
+            wt[ix] = w;
+    }
+}
+
 // Lazy AdamW of the FT rows, exact (own design; the idea of skipping rows
 // without a gradient is the standard "lazy/sparse Adam"). adam_ft skips the
 // rows a batch did not touch; this kernel replays their skipped steps when
@@ -1253,47 +1366,34 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_r(AdamC c, float *pw, 
 extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int cap, AdamC ct, int t,
                                                              const uint32_t *list, int n, float *pw, float *mw,
                                                              float *vw, const float *pf, float *wt, __half *wth, int H,
-                                                             int fac, float gz, float one) {
+                                                             int fac, float gz, float one, const uint8_t *act,
+                                                             uint32_t *cul) {
     if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) hist[t % cap] = ct;
     if ((int)blockIdx.y >= n) return;
     int r = list[2 * blockIdx.y], l = list[2 * blockIdx.y + 1];
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     size_t i = (size_t)r * H + col;
     float pp = pw[i], mm = mw[i], vv = vw[i];
-    float clip = fac ? CLIP : ct.ftc;
-    if (__float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u) {
-        pp = fminf(fmaxf(pp, -clip), clip);
-    } else {
-        for (int s = l + 1; s <= t; s++) {
-            AdamC c = s == t ? ct : hist[s % cap];
-            uint32_t m0 = __float_as_uint(mm);
-            adam1(c, one, pp, mm, vv, gz, clip);
-            // With g = +0, m's step depends on m alone (b1 m + (+0)); once a
-            // step leaves m's bits unchanged (a denormal or +0 fixed point) m
-            // stays, and |lr upd| <= lr |m| / (c1 eps) < 1e-30 cannot move a
-            // clamped |p| >= 2^-60. Only v still changes: v = b2 v (+0),
-            // until it is a fixed point too. Same bits as the full steps.
-            if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) {
-                for (s++; s <= t; s++) {
-                    float v1 = __fmul_rn(0.999f, vv);
-                    if (__float_as_uint(v1) == __float_as_uint(vv)) break;
-                    vv = v1;
-                }
-                break;
-            }
-        }
-        mw[i] = mm;
-        vw[i] = vv;
-    }
     float fv = fac ? pf[(size_t)(r % INPUTS) * H + col] : 0.0f;
+    bool mv = replay(hist, cap, ct, t, l, pp, mm, vv, fac, gz, one);
     float w = fac ? fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) : pp;
     if (fac && ct.ftc < CLIP) pp = w - fv;
     w = ft_fq(w, ct.fts);
-    pw[i] = pp;
     if (wth)
         wth[i] = __float2half_rn(w);
     else
         wt[i] = w;
+    // Fused (adam_ft_w): a row this batch updates keeps its stored W, m, v;
+    // adam_ft_w replays it again from cul[r] = l.
+    if (cul && act[r]) {
+        if (blockIdx.x == 0 && threadIdx.x == 0) cul[r] = (uint32_t)l;
+        return;
+    }
+    if (mv) {
+        mw[i] = mm;
+        vw[i] = vv;
+    }
+    pw[i] = pp;
 }
 
 // `--half`: fp16 copy of the merged FT rows (at import).

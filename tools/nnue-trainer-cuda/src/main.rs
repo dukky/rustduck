@@ -371,6 +371,7 @@ struct Kernels {
     adam_ft_s: Handle,
     adam_ft_r: Handle,
     adam_catchup: Handle,
+    adam_ft_w: Handle,
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
@@ -458,6 +459,14 @@ struct GpuTrainer {
     prev_c: AdamC,
     last_full: u64,
     cu_full: DBuf<u32>,
+    /// FT AdamW kernel: `w` (adam_ft_w, default), `s`, `r` or `ft`
+    /// (NNUE_CUDA_ADAM; the old kernels).
+    adam_kind: u8,
+    /// Fused catch-up (adam_ft_w with lazy; `NNUE_CUDA_NO_CUFUSE=1` off):
+    /// per FT row the last step of a stale row adam_ft_w replays, or !0.
+    cul: DBuf<u32>,
+    /// NNUE_CUDA_PROF: active rows, catch-up rows and replayed steps summed.
+    lazy_stats: [u64; 3],
 }
 
 /// Lazy AdamW: steps of constants kept (kernels.cu `hist`); every row is
@@ -513,6 +522,7 @@ impl GpuTrainer {
             adam_ft_s: get("adam_ft_s"),
             adam_ft_r: get("adam_ft_r"),
             adam_catchup: get("adam_catchup"),
+            adam_ft_w: get("adam_ft_w"),
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
@@ -596,6 +606,22 @@ impl GpuTrainer {
             cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
+            adam_kind: match std::env::var("NNUE_CUDA_ADAM").unwrap_or_default().as_str() {
+                "ft" => b'f',
+                "r" => b'r',
+                "s" => b's',
+                "" | "w" => b'w',
+                o => panic!("NNUE_CUDA_ADAM={o}: w, s, r or ft"),
+            },
+            cul: {
+                let fuse = lazy && std::env::var_os("NNUE_CUDA_NO_CUFUSE").is_none() && !matches!(std::env::var("NNUE_CUDA_ADAM").as_deref(), Ok("ft" | "r" | "s"));
+                let d = DBuf::new(if fuse { rows } else { 0 });
+                if fuse {
+                    ck(unsafe { cuMemsetD8_v2(d.ptr, 0xff, rows * 4) }, "memset");
+                }
+                d
+            },
+            lazy_stats: [0; 3],
         }
     }
 
@@ -653,14 +679,16 @@ impl GpuTrainer {
     /// Lazy AdamW: replays the skipped steps (up to step `t`, whose constants
     /// are `prev_c`) of the `n` (row, last update) pairs at `list`, so those
     /// rows read as in a dense run.
-    fn catch_up(&self, list: CuPtr, n: usize, t: u64, st: Handle) {
+    /// `act` / `cul` (fused, adam_ft_w): rows with this batch's active flag
+    /// get only their merged row here (0 = every row written in full).
+    fn catch_up(&self, list: CuPtr, n: usize, t: u64, st: Handle, act: CuPtr, cul: CuPtr) {
         let h = self.sh.h;
         let bs = if h % 256 == 0 { 256 } else { 64 };
         use Arg::*;
         let args = [
             P(self.hist.ptr), I(self.hist.n as i32), C(self.prev_c), I(t as i32), P(list), I(n as i32),
             P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }),
-            I(h as i32), I((self.fl > 0) as i32), F(0.0), F(1.0),
+            I(h as i32), I((self.fl > 0) as i32), F(0.0), F(1.0), P(act), P(cul),
         ];
         launch(self.k.adam_catchup, ((h / bs) as u32, n.max(1) as u32), bs as u32, st, &args);
     }
@@ -849,6 +877,16 @@ impl Backend for GpuTrainer {
             let t = opt.step;
             let full = t - self.last_full >= (self.hist.n - 8) as u64;
             let act = sl.hact.slice();
+            if self.prof.is_some() {
+                let st = &mut self.lazy_stats;
+                st[0] += act.iter().filter(|&&a| a != 0).count() as u64;
+                for (r, &l) in self.last.iter().enumerate() {
+                    if l < t && (full || act[r] != 0) {
+                        st[1] += 1;
+                        st[2] += t - l;
+                    }
+                }
+            }
             ncu = lazy_list(&mut self.last, t, sl.hcu.slice(), |r| full || act[r] != 0);
             if full {
                 self.last_full = t;
@@ -902,9 +940,12 @@ impl Backend for GpuTrainer {
         if let Some(p) = self.prof.as_ref() {
             p.mark(si, 0, st);
         }
+        let ct = self.prev_c;
+        let fused = self.cul.n > 0;
         if self.lazy {
             // Also stores step t's constants (prev_c) in hist.
-            self.catch_up(cu, ncu, opt.step - 1, st);
+            let act = if fused { sl.active.ptr } else { 0 };
+            self.catch_up(cu, ncu, opt.step - 1, st, act, if fused { self.cul.ptr } else { 0 });
             self.prev_c = c;
         }
         let sl = &self.slots[si];
@@ -1010,12 +1051,22 @@ impl Backend for GpuTrainer {
         }
         let act = if wd_active { sl.active.ptr } else { 0 };
         mark(10);
-        // Bucket gradients in shared memory when they fit (kb <= 32: 32 KB).
-        // Larger kb: adam_ft_r (sums again instead of storing); NNUE_CUDA_ADAM=ft|r forces one (tests).
-        let am = std::env::var("NNUE_CUDA_ADAM").unwrap_or_default();
-        let (adam, ash) = match am.as_str() {
-            "ft" => (k.adam_ft, 0),
-            "r" => (k.adam_ft_r, 0),
+        // Default adam_ft_w (a warp per bucket, partials read once). Old
+        // kernels: NNUE_CUDA_ADAM=s (bucket gradients in shared memory, kb
+        // <= 32; also NNUE_CUDA_NO_ADAMS unset), r (sums twice), ft (local).
+        if self.adam_kind == b'w' {
+            launch(
+                k.adam_ft_w,
+                ((INPUTS * h / 32) as u32, 1),
+                256,
+                st,
+                &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32),
+                  P(if fused { self.cul.ptr } else { 0 }), P(self.hist.ptr), I(self.hist.n as i32), C(ct), I(opt.step as i32 - 1), F(0.0), F(1.0)],
+            );
+        } else {
+        let (adam, ash) = match self.adam_kind {
+            b'f' => (k.adam_ft, 0),
+            b'r' => (k.adam_ft_r, 0),
             _ if kb <= 32 && std::env::var_os("NNUE_CUDA_NO_ADAMS").is_none() => (k.adam_ft_s, (kb * 256 * 4) as u32),
             _ => (k.adam_ft_r, 0),
         };
@@ -1027,6 +1078,7 @@ impl Backend for GpuTrainer {
             st,
             &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
         );
+        }
         mark(11);
         // Join: adam_flat needs the rest / head gradients.
         if let Some((s2, _, join)) = self.side {
@@ -1046,6 +1098,11 @@ impl Backend for GpuTrainer {
     fn flush(&mut self, _p: &mut [f32], _opt: &mut Adam) -> f64 {
         let l = self.pending.take().map_or(0.0, |(ps, pn)| self.loss_of(ps, pn));
         if let Some(p) = self.prof.as_mut() {
+            let (n, st) = (p.n.max(1) as f64, &mut self.lazy_stats);
+            if self.lazy {
+                eprintln!("prof lazy: active rows {:.0} / {}, catch-up rows {:.0}, replayed steps per catch-up row {:.1}", st[0] as f64 / n, self.last.len(), st[1] as f64 / n, st[2] as f64 / st[1].max(1) as f64);
+            }
+            *st = [0; 3];
             p.report();
         }
         l
@@ -1063,7 +1120,7 @@ impl Backend for GpuTrainer {
             self.last_full = t;
             self.cu_full.up(&list[..2 * n]);
             ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
-            self.catch_up(self.cu_full.ptr, n, t, self.stream);
+            self.catch_up(self.cu_full.ptr, n, t, self.stream, 0, 0);
         }
         ck(unsafe { cuStreamSynchronize(self.stream) }, "sync");
         let (ftb, n) = (self.sh.ft_b(), self.sh.len());
