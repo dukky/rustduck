@@ -235,6 +235,7 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
 /// `exp(k * (p - mean))` clamped to [1/2, 2], where p predicts
 /// ln(1 + |deeper score - static eval|). 256 (no change) when k = 0.
 #[inline]
+#[allow(dead_code)] // the cheap baseline branch
 fn unc_scale(level: u8, raw: i32) -> i32 {
     use crate::nnue::head::{UNC_CE, UNC_CE2, UNC_LO, UNC_MEAN, UNC_ON, UNC_STEP};
     let k = crate::tunables::unc_k_100();
@@ -244,6 +245,74 @@ fn unc_scale(level: u8, raw: i32) -> i32 {
     let e = (raw.abs().min(3000)) as f32 / 100.0;
     let p = UNC_LO + level as f32 * UNC_STEP + UNC_CE * e + UNC_CE2 * e * e;
     let f = (k as f32 / 100.0 * (p - UNC_MEAN)).exp().clamp(0.5, 2.0);
+    (f * 256.0) as i32
+}
+
+/// Cheap baseline for the eval-reliability scale: the same target and
+/// scaling as `unc_scale`, predicted by a ridge fit on hand features (|eval|,
+/// hanging pieces, material and imbalance, pawns on the 7th, output bucket).
+fn cheap_unc_scale(board: &Board, raw: i32) -> i32 {
+    use crate::movegen::{threat_maps, ThreatMaps};
+    const W: [f32; 14] = [0.0714, -0.0064, 0.0066, 0.1429, 0.0557, 0.0479, 0.0055, 0.0082, 0.0382, 0.3410, 0.3001, 0.0421, -0.1277, -0.0297];
+    const B: [f32; 8] = [2.6854, 3.1530, 3.3632, 3.4849, 3.2652, 3.1862, 2.9114, 2.6001];
+    const MEAN: f32 = 3.94;
+    let k = crate::tunables::unc_k_100();
+    if k == 0 {
+        return 256;
+    }
+    let us = board.side_to_move;
+    let them = us.opposite();
+    let mu = threat_maps(board, us);
+    let mt = threat_maps(board, them);
+    let kinds = [PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen];
+    let hang = |side: Color, own: &ThreatMaps, opp: &ThreatMaps| -> (i32, i32) {
+        let p = &board.bb.pieces[color_index(side)];
+        let (mut best, mut n) = (0, 0);
+        for (i, &kd) in kinds.iter().enumerate() {
+            let bad = p[i] & ((opp.all & !own.all) | opp.by_lesser(kd));
+            if bad != 0 {
+                best = best.max(piece_value(kd));
+                n += bad.count_ones() as i32;
+            }
+        }
+        (best, n)
+    };
+    let (hu, nu) = hang(us, &mu, &mt);
+    let (ht, nt) = hang(them, &mt, &mu);
+    let pu = &board.bb.pieces[color_index(us)];
+    let pt = &board.bb.pieces[color_index(them)];
+    let (mut mat, mut npm, mut imb) = (0, 0, 0);
+    for (i, &kd) in kinds.iter().enumerate() {
+        let (a, b) = (pu[i].count_ones() as i32, pt[i].count_ones() as i32);
+        mat += (a - b) * piece_value(kd);
+        if i > 0 {
+            npm += (a + b) * piece_value(kd);
+            imb += (a - b).abs();
+        }
+    }
+    let (r7u, r7t) = if us == Color::White { (0x00FF_0000_0000_0000u64, 0xFF00u64) } else { (0xFF00, 0x00FF_0000_0000_0000) };
+    let e = raw.abs().min(3000) as f32 / 100.0;
+    let x = [
+        e,
+        e * e,
+        hu as f32 / 100.0,
+        nu as f32,
+        ht as f32 / 100.0,
+        nt as f32,
+        mat.abs() as f32 / 100.0,
+        npm as f32 / 100.0,
+        imb as f32,
+        (pu[0] & r7u).count_ones() as f32,
+        (pt[0] & r7t).count_ones() as f32,
+        (2 * raw - mat).abs() as f32 / 100.0,
+        (nu > 0 && nt > 0) as i32 as f32,
+        (nu > 1) as i32 as f32,
+    ];
+    let mut p = B[crate::nnue::bucket(board.bb.occ_all().count_ones())];
+    for i in 0..14 {
+        p += W[i] * x[i];
+    }
+    let f = (k as f32 / 100.0 * (p - MEAN)).exp().clamp(0.5, 2.0);
     (f * 256.0) as i32
 }
 
@@ -1909,8 +1978,13 @@ fn negamax_body(
             }
         }
     };
-    // Margin scale (1/256) from the eval-reliability prediction.
-    let unc_scale = raw_static_eval.map_or(256, |raw| unc_scale(unc_lv, raw));
+    // Margin scale (1/256) from the cheap reliability prediction (hand
+    // features; only where RFP / futility can use it).
+    let _ = unc_lv;
+    let unc_scale = match raw_static_eval {
+        Some(raw) if beta - alpha <= 1 && depth <= RFP_MAX_DEPTH.max(crate::tunables::futility_max_depth()) => cheap_unc_scale(board, raw),
+        _ => 256,
+    };
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
