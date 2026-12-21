@@ -2153,7 +2153,8 @@ fn negamax_body(
                     && entry.depth as i32 >= depth - crate::tunables::se_tt_depth_slack()
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
-                    let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    let singular_margin = crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    let singular_beta = tt_score - singular_margin;
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
@@ -2178,7 +2179,16 @@ fn negamax_body(
                         return 0;
                     }
                     if s < singular_beta {
-                        extension = 1;
+                        // Save the extra ply for stronger verdicts on already extended
+                        // cut-node paths. Evasions and tactical TT moves keep the extension.
+                        let skip_repeat = cut_node
+                            && !pv_node
+                            && depth >= 9
+                            && search.se_ext[ply] > 0
+                            && singular_beta - s <= singular_margin
+                            && !in_check
+                            && !is_tactical_move(board, mv);
+                        extension = i32::from(!skip_repeat);
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
