@@ -377,6 +377,14 @@ pub(crate) struct Search {
     /// Singular extensions taken on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
+    #[cfg(feature = "cut-causal")]
+    trace_target: Option<u64>,
+    #[cfg(feature = "cut-causal")]
+    trace_guard: u8,
+    #[cfg(feature = "cut-causal")]
+    trace_ordinal: u64,
+    #[cfg(feature = "cut-causal")]
+    trace_path: [Option<Move>; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
@@ -427,6 +435,18 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            #[cfg(feature = "cut-causal")]
+            trace_target: std::env::var("RD_CUT_CAUSAL").ok().map(|value| value.parse().unwrap()),
+            #[cfg(feature = "cut-causal")]
+            trace_guard: match std::env::var("RD_CUT_GUARD").ok().as_deref() {
+                Some("tt") => 1,
+                Some("position") => 2,
+                _ => 0,
+            },
+            #[cfg(feature = "cut-causal")]
+            trace_ordinal: 0,
+            #[cfg(feature = "cut-causal")]
+            trace_path: [None; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1536,6 +1556,8 @@ fn search_root(
         }
 
         let nodes_before = search.nodes;
+        #[cfg(feature = "cut-causal")]
+        { search.trace_path[0] = Some(mv); }
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
@@ -1941,6 +1963,8 @@ fn negamax_body(
             engine.tt.prefetch(child_key);
             engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
+            #[cfg(feature = "cut-causal")]
+            { search.trace_path[ply] = None; }
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
@@ -2013,6 +2037,8 @@ fn negamax_body(
                 if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
+                #[cfg(feature = "cut-causal")]
+                { search.trace_path[ply] = Some(mv); }
                 let undo = board.make_move(mv);
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
@@ -2310,6 +2336,8 @@ fn negamax_body(
             continue;
         }
 
+        #[cfg(feature = "cut-causal")]
+        { search.trace_path[ply] = Some(mv); }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2374,6 +2402,7 @@ fn negamax_body(
                     r -= crate::tunables::lmr_priority_1024();
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
+                let mut cut_fail = 0;
                 if cut_node {
                     r += params.lmr_cut_node * crate::tunables::LMR_ONE;
                     // Every move before this one failed low: past CutFailAfter
@@ -2381,7 +2410,16 @@ fn negamax_body(
                     if idx >= crate::tunables::cut_fail_after() as usize
                         && best < alpha - crate::tunables::cut_fail_margin()
                     {
-                        r += crate::tunables::cut_fail_lmr_1024();
+                        let extra = crate::tunables::cut_fail_lmr_1024();
+                        #[cfg(feature = "cut-causal")]
+                        let extra = if (search.trace_guard == 1 && tt_move.is_none())
+                            || (search.trace_guard == 2 && (gives_check || static_eval.is_some_and(|se| se > alpha - 50)))
+                        {
+                            0
+                        } else {
+                            extra
+                        };
+                        cut_fail = extra;
                     }
                 }
                 if pv_node {
@@ -2408,11 +2446,37 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
-                // Round once; with whole-ply terms any offset in 0..1024 is exact.
-                let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
-                // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
-                // ranges) a depth-1 node gives clamp(0, -1), which panics.
-                r.clamp(0, (depth - 2).max(0))
+                // Round once, then clamp at the horizon.
+                let rounded = |fractional: i32| {
+                    (fractional + crate::tunables::lmr_round_1024())
+                        .div_euclid(crate::tunables::LMR_ONE).clamp(0, (depth - 2).max(0))
+                };
+                let aggressive = rounded(r + cut_fail);
+                #[cfg(feature = "cut-causal")]
+                {
+                    let original = rounded(r);
+                    if let Some(target) = search.trace_target.filter(|_| original != aggressive) {
+                        search.trace_ordinal += 1;
+                        let ordinal = search.trace_ordinal;
+                        if target == 0 || target == ordinal {
+                            let path = search.trace_path[..=ply].iter()
+                                .map(|mv| mv.map(move_to_uci).unwrap_or_else(|| "null".into()))
+                                .collect::<Vec<_>>().join(" ");
+                            println!("cut_event {ordinal} {} {key:x} {child_key:x} {depth} {} {original} {aggressive} {alpha} {best} {} {} {} {quiet_history} {quiet_continuation} {path}",
+                                search.nodes, idx + 1, static_eval.unwrap_or(NO_EVAL),
+                                gives_check as u8, u8::from(tt_move.is_some()));
+                        }
+                        if target == ordinal || target == u64::MAX {
+                            original
+                        } else {
+                            aggressive
+                        }
+                    } else {
+                        aggressive
+                    }
+                }
+                #[cfg(not(feature = "cut-causal"))]
+                aggressive
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
