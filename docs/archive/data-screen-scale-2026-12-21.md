@@ -85,3 +85,40 @@ slower, within noise; they only shorten the first minute). Two earlier figures o
 (6 threads) used batch 32768. They do not describe production runs, so reverting the default was harmless. Faster
 training now needs kernel work (or a higher power cap, which is the owner's call). An nvprof breakdown at this
 shape is chained after the calibration arm.
+
+### Kernel profile at the production shape
+
+Setup: nvprof plus the trainer's built-in profiler (`NNUE_CUDA_PROF=1`), main trainer, kb16m-s4, batch 16384,
+40M samples from pool8, 150 W cap.
+
+- **GPU time ~14.4 ms per batch vs 14.6 ms wall: GPU-bound.** Host batch preparation (5.1 ms) is hidden behind
+  the GPU.
+- Kernel shares per batch:
+
+| kernel | ms per batch | share |
+|---|---|---|
+| FT Adam (`adam_ft_r`) + lazy catch-up | 3.5 + 1.15 | ~32% |
+| `backward_ft` | 3.9-4.4 | 25-30% |
+| `forward2_half` | 3.0 | ~20% |
+| `head_forward_g` | 2.1 | ~14% |
+| host-to-device copies | | 2% |
+
+- The earlier profile's 15% host-to-device share and 9-21% GPU-busy figures do not hold at this shape.
+- On a 40M-sample run, start-up dominates: 0.92M pos/s overall at 0 loader threads vs 1.09M at 6. This is why
+  short runs made loader threads look important.
+- The next speed lever is the FT optimizer and `backward_ft`: for example, fuse the row-sparse Adam into the
+  FT backward pass, or cut the catch-up cost. Keep the output bit-identical to the current kernels.
+
+## Proxy calibration at 1/10 (21 Dec, running)
+
+All arms use the `cal10.sh` recipe and binary (`nnue-trainer-cuda-ftsub`), seed 1, with one change from the base
+`l05`. Base `l05` (20 Dec): val-g19 0.019463. Its copy survived the E-drive failure
+(`~/rustduck-data/nets-backup-1221/rd-cal10-1220`).
+
+| arm | change | full-scale answer | val-g19 | val-t80-mar | games vs l05 (200k nodes, Hash 256, UHO, 2,000) |
+|---|---|---|---|---|---|
+| ws0 | `--wdl-skip 0` (base 4) | skip 4 +14.3, skip 2 +11.0/+11.2 vs none | 0.019800 (+0.00034, worse) | 0.024026 | running (desktop, from 18:39) |
+| len15 | 1.5x samples (10.25B) | +12 (20 Dec continuation); -4.0 [-10.2, +2.2] (control-net-ci STC, 21 Dec) | training | | queued |
+| sub102 | fixed 102/1000 chunk subset (~2.17B positions, ~3.15 passes) vs the whole pool streamed (~6.8B unique) | ~3x unique T80 at equal samples +5.3 +- 3.9 | queued | | queued |
+
+Results land in `~/agent-runs/gpu1221/{cal10ws,cal10len,cal10sub}/summary.log` on the desktop.
