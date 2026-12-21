@@ -524,6 +524,19 @@ impl I8Rows {
         Self { lines, rows: bytes.len() / H, stride: H }
     }
 
+    /// Turn `ROW_I8X4` rows into paired rows of block width `w` in
+    /// place: every byte + 128, in `pair_pos` order.
+    fn pair(&mut self, w: usize) {
+        debug_assert!(self.stride == H);
+        let mut old = [0i8; 64];
+        for block in self.bytes_mut().chunks_exact_mut(w) {
+            old[..w].copy_from_slice(block);
+            for (i, &b) in old[..w].iter().enumerate() {
+                block[pair_pos(w, i)] = (b as u8 ^ 0x80) as i8;
+            }
+        }
+    }
+
     /// The rows' bytes, row-major (`rows * stride`).
     fn bytes_mut(&mut self) -> &mut [i8] {
         // SAFETY: rows * stride bytes were allocated.
@@ -539,6 +552,9 @@ impl I8Rows {
             match kind {
                 ROW_I8 => w.extend(row.iter().map(|&b| b as i16)),
                 ROW_I8X4 => w.extend(row.iter().map(|&b| (b as i16) << 2)),
+                ROW_PAIR32 => {
+                    w.extend((0..H).map(|i| ((row[pair_pos(32, i)] as u8 ^ 0x80) as i8 as i16) << 2));
+                }
                 _ => {
                     // SAFETY: ROW_I10 rows are I10::BYTES long.
                     let r = unsafe { std::slice::from_raw_parts(row.as_ptr() as *const u8, I10::BYTES) };
@@ -603,6 +619,19 @@ pub(crate) const ROW_I16: u8 = 0;
 pub(crate) const ROW_I8: u8 = 2;
 pub(crate) const ROW_I8X4: u8 = 3;
 pub(crate) const ROW_I10: u8 = 4;
+/// `ROW_I8X4` weights in the layout the 256-bit x86 update kernels read
+/// fastest (`I8x4Pair`).
+pub(crate) const ROW_PAIR32: u8 = 5;
+
+/// The row kind for nets that fit `ROW_I8X4` on this CPU: the paired layout
+/// where the 256-bit fused update runs (x86 with AVX2), else plain i8x4.
+fn i8x4_auto() -> u8 {
+    #[cfg(target_arch = "x86_64")]
+    if HEAD && head::kernels::avx2() && head::kernels::pw512() == 0 {
+        return ROW_PAIR32;
+    }
+    ROW_I8X4
+}
 /// What auto picks for nets in i10 range (not i8/i8x4): i10 only where the
 /// 512-bit fused update runs (`pw512`, AMD Zen 5 by default), where the
 /// update is bound by feature-row traffic and the decode is cheap (CI
@@ -624,6 +653,7 @@ pub(crate) fn ft_kind_name(kind: u8) -> &'static str {
         ROW_I8 => "i8",
         ROW_I8X4 => "i8x4",
         ROW_I10 => "i10",
+        ROW_PAIR32 => "i8x4-pair32",
         _ => "i16",
     }
 }
@@ -633,7 +663,7 @@ fn auto_kind(ft_w: &[i16]) -> u8 {
     if fits_i8(ft_w, 0) {
         ROW_I8
     } else if fits_i8(ft_w, 2) {
-        ROW_I8X4
+        i8x4_auto()
     } else if fits_i10(ft_w) && i10_auto() == ROW_I10 {
         ROW_I10
     } else {
@@ -654,6 +684,12 @@ pub(crate) trait FtRow: Sync + 'static {
     /// `ROW_I10`: the row also carries the low 2 bits of each weight
     /// (`I10`), added after the shift.
     const LO2: bool = Self::KIND == ROW_I10;
+    /// Paired rows (`I8x4Pair`): their block width in weights, else 0.
+    const PAIR: usize = 0;
+    /// A row of zero weights (paired rows only).
+    fn zero_row() -> &'static Self {
+        unreachable!("only paired rows have a zero row")
+    }
     fn get(net: &Network, f: usize) -> &Self;
     /// Weight `i` of the row.
     fn val(&self, i: usize) -> i16;
@@ -699,6 +735,49 @@ impl FtRow for I8x4 {
     #[inline(always)]
     fn val(&self, i: usize) -> i16 {
         (self.0[i] as i16) << 2
+    }
+}
+
+/// An i8x4 row for the kernels that take feature rows in (add, sub) pairs:
+/// each byte is `w / 4 + 128` as u8, and every block of `W` weights is stored
+/// in `pair_pos` order. Interleaving the bytes of an added and a subtracted
+/// row (`unpacklo` / `unpackhi`) and one `maddubs` by (4, -4) then gives
+/// `4 * (a + 128) - 4 * (s + 128)`, the i16 weight difference, for `W`
+/// lanes in lane order: four instructions where sign-extending both rows,
+/// subtracting and shifting takes eight. The bias cancels, and
+/// |4 * 255| cannot saturate. A row without a partner is paired with weight 0
+/// (byte 128).
+#[repr(C, align(64))]
+pub(crate) struct I8x4Pair<const W: usize>([u8; H]);
+
+const _: () = assert!(std::mem::size_of::<I8x4Pair<32>>() == H);
+
+/// Byte position of weight `i` in a paired row of block width `w`:
+/// `unpacklo` takes the low 8 bytes of each 128-bit lane (weights 0..w/2 of
+/// the block), `unpackhi` the high 8 (the rest).
+#[inline(always)]
+const fn pair_pos(w: usize, i: usize) -> usize {
+    let (j, h) = (i % w, w / 2);
+    let (half, q) = (j / h, j % h);
+    i - j + q / 8 * 16 + half * 8 + q % 8
+}
+
+impl<const W: usize> FtRow for I8x4Pair<W> {
+    const KIND: u8 = ROW_PAIR32;
+    const PAIR: usize = W;
+    #[inline(always)]
+    fn get(net: &Network, f: usize) -> &Self {
+        debug_assert!(net.ft_kind == Self::KIND && net.ft8.stride == H);
+        // SAFETY: rows of stride H = size_of::<Self>() start on 64-byte
+        // `Line`s, and every byte pattern is a valid u8.
+        unsafe { &*(net.ft8.row(f) as *const [i8; H] as *const Self) }
+    }
+    #[inline(always)]
+    fn val(&self, i: usize) -> i16 {
+        (self.0[pair_pos(W, i)] as i16 - 128) << 2
+    }
+    fn zero_row() -> &'static Self {
+        const { &Self([128; H]) }
     }
 }
 
@@ -843,10 +922,13 @@ impl Network {
                 // auto_kind of the weights `byte << shift`: i8 when they all
                 // fit [-128, 127] (always for shift 0), else i8x4 (the bytes).
                 let wide = shift == 2 && !ft_src.iter().all(|&b| (-32..=31).contains(&(b as i8)));
-                let (kind, shl) = if wide { (ROW_I8X4, 0) } else { (ROW_I8, shift as u32) };
+                let (kind, shl) = if wide { (i8x4_auto(), 0) } else { (ROW_I8, shift as u32) };
                 let mut ft8 = I8Rows::from_packed(ft_src, shl);
                 if reorder {
                     layout::reorder(ft8.bytes_mut());
+                }
+                if kind == ROW_PAIR32 {
+                    ft8.pair(32);
                 }
                 let mut net = Self::from_parts_kb(AlignedI16::new(&[]), kb, ft_b, out_w, out_b);
                 (net.ft8, net.ft_kind, net.auto) = (ft8, kind, kind);
@@ -938,12 +1020,15 @@ impl Network {
     /// identical for every kind.
     pub(crate) fn with_ft_kind(&self, kind: u8) -> Result<Self, String> {
         let w = self.ft_i16();
-        let ft8 = match kind {
+        let mut ft8 = match kind {
             ROW_I8 => I8Rows::new(&w, 0).ok_or("a feature weight is outside [-128, 127]")?,
-            ROW_I8X4 => I8Rows::new(&w, 2).ok_or("a feature weight is not a multiple of 4 in [-512, 508]")?,
+            ROW_I8X4 | ROW_PAIR32 => I8Rows::new(&w, 2).ok_or("a feature weight is not a multiple of 4 in [-512, 508]")?,
             ROW_I10 => I8Rows::new_i10(&w).ok_or("a feature weight is outside [-512, 511]")?,
             _ => I8Rows::empty(),
         };
+        if kind == ROW_PAIR32 {
+            ft8.pair(32);
+        }
         let narrow = ft8.rows > 0;
         let ft_w = if narrow { AlignedI16::new(&[]) } else { AlignedI16::new(&w) };
         drop(w);
@@ -972,7 +1057,7 @@ impl Network {
     /// Bytes of the feature weights the update kernels read.
     pub(crate) fn ft_bytes(&self) -> usize {
         match self.ft_kind {
-            ROW_I8 | ROW_I8X4 | ROW_I10 => self.ft8.rows * self.ft8.stride,
+            ROW_I8 | ROW_I8X4 | ROW_I10 | ROW_PAIR32 => self.ft8.rows * self.ft8.stride,
             _ => self.ft_w.len() * 2,
         }
     }
@@ -1065,6 +1150,7 @@ impl Accumulator {
             ROW_I8 => Self::refresh_t::<L, [i8; H]>(net, board),
             ROW_I8X4 => Self::refresh_t::<L, I8x4>(net, board),
             ROW_I10 => Self::refresh_t::<L, I10>(net, board),
+            ROW_PAIR32 => Self::refresh_t::<L, I8x4Pair<32>>(net, board),
             _ => Self::refresh_t::<L, [i16; H]>(net, board),
         }
     }
@@ -1413,7 +1499,7 @@ impl<L: Layout> NnueState<L> {
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
                 let f = feature(persp, p.unwrap(), sq, k);
                 match net.ft_kind() {
-                    ROW_I8 | ROW_I8X4 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
+                    ROW_I8 | ROW_I8X4 | ROW_PAIR32 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
                     ROW_I10 => prefetch_row(I10::get(net, f)),
                     _ => prefetch_row(net.row(f)),
                 }
@@ -1527,6 +1613,7 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
         ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
         ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
         ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        ROW_PAIR32 => apply_delta_pair::<L, EVAL>(net, src, dst, cache, stm, b, act),
         _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
     }
 }
@@ -1543,6 +1630,20 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
 ) -> i64 {
     apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act)
+}
+
+/// The paired-row instance, out of line like `apply_delta_i8`.
+#[inline(never)]
+fn apply_delta_pair<L: Layout, const EVAL: bool>(
+    net: &Network,
+    src: &Accumulator,
+    dst: &mut Dst,
+    cache: &RefCell<Vec<CacheEntry>>,
+    stm: Color,
+    b: usize,
+    act: Option<&mut head::Scratch>,
+) -> i64 {
+    apply_delta_t::<L, EVAL, I8x4Pair<32>>(net, src, dst, cache, stm, b, act)
 }
 
 /// The i8x4-row instance, out of line like `apply_delta_i8`.
@@ -1778,7 +1879,21 @@ pub(crate) mod ftp {
         unsafe {
             #[cfg(target_arch = "x86_64")]
             {
-                if super::avx512::enabled() {
+                if R::PAIR != 0 {
+                    let n = adds.len().max(subs.len());
+                    if !is_x86_feature_detected!("avx2") || !(1..=4).contains(&n) {
+                        return scalar::<DUAL, R>(out, out2, src, adds, subs);
+                    }
+                    // Rows without a partner are paired with zero weights.
+                    let a: [&R; 4] = std::array::from_fn(|i| if i < adds.len() { adds[i] } else { R::zero_row() });
+                    let s: [&R; 4] = std::array::from_fn(|i| if i < subs.len() { subs[i] } else { R::zero_row() });
+                    match n {
+                        1 => x86::pairs_run256::<DUAL, R, 1>(out, out2, src, &a, &s),
+                        2 => x86::pairs_run256::<DUAL, R, 2>(out, out2, src, &a, &s),
+                        3 => x86::pairs_run256::<DUAL, R, 3>(out, out2, src, &a, &s),
+                        _ => x86::pairs_run256::<DUAL, R, 4>(out, out2, src, &a, &s),
+                    }
+                } else if super::avx512::enabled() {
                     x86::run512::<DUAL, R>(out, out2, src, adds, subs)
                 } else if is_x86_feature_detected!("avx2") {
                     x86::run256::<DUAL, R>(out, out2, src, adds, subs)
@@ -1789,6 +1904,10 @@ pub(crate) mod ftp {
             #[cfg(target_arch = "aarch64")]
             {
                 use std::arch::aarch64::*;
+                if R::PAIR != 0 {
+                    // An x86 layout; never picked here (tests only).
+                    return scalar::<DUAL, R>(out, out2, src, adds, subs);
+                }
                 let mut i = 0;
                 while i < H {
                     let v = neon::delta16(adds, subs, i);
@@ -1966,6 +2085,57 @@ pub(crate) mod ftp {
                     d = _mm512_add_epi16(d, _mm512_cvtepi8_epi16(l));
                 }
                 d
+            }
+        }
+
+        /// `Σ adds - Σ subs` over lanes `o..o + 32` (`o % 32 == 0`) of paired
+        /// rows (`I8x4Pair<32>`), as the vectors of lanes 0..16 and 16..32.
+        ///
+        /// # Safety
+        /// AVX2 (callers are `#[target_feature]` functions); `o + 32 <= H`.
+        #[inline(always)]
+        pub(crate) unsafe fn pairs256<R: FtRow>(adds: &[&R], subs: &[&R], o: usize) -> [__m256i; 2] {
+            debug_assert!(R::PAIR == 32);
+            // SAFETY: per the caller; the rows are H bytes.
+            unsafe {
+                let none = _mm256_set1_epi8(-128);
+                let k = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+                let mut d = [_mm256_setzero_si256(); 2];
+                for p in 0..adds.len().max(subs.len()) {
+                    let a = if p < adds.len() { _mm256_loadu_si256((adds[p] as *const R as *const u8).add(o) as *const __m256i) } else { none };
+                    let s = if p < subs.len() { _mm256_loadu_si256((subs[p] as *const R as *const u8).add(o) as *const __m256i) } else { none };
+                    d[0] = _mm256_add_epi16(d[0], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), k));
+                    d[1] = _mm256_add_epi16(d[1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), k));
+                }
+                d
+            }
+        }
+
+        /// `run256` for the first `P` (add, sub) pairs of paired rows.
+        ///
+        /// # Safety
+        /// AVX2; pointers cover H i16s; `R::PAIR == 32`.
+        #[target_feature(enable = "avx2")]
+        pub(crate) unsafe fn pairs_run256<const DUAL: bool, R: FtRow, const P: usize>(
+            out: *mut i16,
+            out2: *mut i16,
+            src: *const i16,
+            adds: &[&R; 4],
+            subs: &[&R; 4],
+        ) {
+            // SAFETY: offsets i + 32 <= H.
+            unsafe {
+                for i in (0..H).step_by(32) {
+                    let d = pairs256(&adds[..P], &subs[..P], i);
+                    for (q, d) in d.into_iter().enumerate() {
+                        let o = i + 16 * q;
+                        let v = _mm256_add_epi16(_mm256_loadu_si256(src.add(o) as *const __m256i), d);
+                        _mm256_storeu_si256(out.add(o) as *mut __m256i, v);
+                        if DUAL {
+                            _mm256_storeu_si256(out2.add(o) as *mut __m256i, v);
+                        }
+                    }
+                }
             }
         }
 
@@ -3419,6 +3589,8 @@ mod tests {
     fn ft_store_kernels_match_scalar() {
         ft_kernels_match_scalar::<[i8; H]>(&Network::random_kb(32, 127, 100, KB).with_ft_kind(ROW_I8).unwrap());
         ft_kernels_match_scalar::<I8x4>(&times4(Network::random_kb(33, 127, 100, KB)).with_ft_kind(ROW_I8X4).unwrap());
+        let net = times4(Network::random_kb(35, 127, 100, KB));
+        ft_kernels_match_scalar::<I8x4Pair<32>>(&net.with_ft_kind(ROW_PAIR32).unwrap());
         ft_kernels_match_scalar::<I10>(&Network::random_kb(36, 511, 100, KB).with_ft_kind(ROW_I10).unwrap());
     }
 
@@ -3429,6 +3601,7 @@ mod tests {
         let cases = [
             (Network::random_kb(40, 127, 100, KB), ROW_I8),
             (times4(Network::random_kb(41, 127, 100, KB)), ROW_I8X4),
+            (times4(Network::random_kb(43, 127, 100, KB)), ROW_PAIR32),
             (Network::random_kb(42, 511, 100, KB), ROW_I10),
         ];
         for (base, kind) in cases {
@@ -3464,7 +3637,7 @@ mod tests {
         let mut w = base.ft_w.to_vec();
         (w[0], w[1], w[2]) = (-512, 508, -4);
         base.ft_w = AlignedI16::new(&w);
-        assert_eq!(base.ft_kind_for(FT_AUTO), ROW_I8X4);
+        assert_eq!(base.ft_kind_for(FT_AUTO), i8x4_auto());
         assert!(base.with_ft_kind(ROW_I8).is_err());
         let net = base.with_ft_kind(ROW_I8X4).unwrap();
         assert_eq!(net.ft_bytes() * 2, base.ft_bytes());
@@ -3473,7 +3646,10 @@ mod tests {
             assert!((0..H).all(|i| p.val(i) == r[i]), "row {f}");
         }
         let auto = Network::from_bytes(&base.to_bytes()).unwrap();
-        assert_eq!(auto.ft_kind(), ROW_I8X4);
+        assert_eq!(auto.ft_kind(), i8x4_auto());
+        for kind in [ROW_PAIR32] {
+            incremental_matches_refresh_net::<Active>(35, Arc::new(base.with_ft_kind(kind).unwrap()));
+        }
         let net = Arc::new(net);
         incremental_matches_refresh_net::<Active>(34, net.clone());
         let base = Arc::new(base);
