@@ -117,7 +117,7 @@ All arms use the `cal10.sh` recipe and binary (`nnue-trainer-cuda-ftsub`), seed 
 
 | arm | change | full-scale answer | val-g19 | val-t80-mar | games vs l05 (200k nodes, Hash 256, UHO, 2,000) |
 |---|---|---|---|---|---|
-| ws0 | `--wdl-skip 0` (base 4) | skip 4 +14.3, skip 2 +11.0/+11.2 vs none | 0.019800 (+0.00034, worse) | 0.024026 | OpenBench test 33 (running) |
+| ws0 | `--wdl-skip 0` (base 4) | skip 4 +14.3, skip 2 +11.0/+11.2 vs none | 0.019800 (+0.00034, worse) | 0.024026 | **-13.4 [-21.5, -5.2]** (test 33: 2,002 games, W444 L521 D1037, pentanomial 9/290/480/213/9). Matches full scale in sign and size: **pass** |
 | len15 | 1.5x samples (10.25B) | +12 (20 Dec continuation); -4.0 [-10.2, +2.2] (control-net-ci STC, 21 Dec) | training | | queued |
 | sub102 | fixed 102/1000 chunk subset (~2.17B positions, ~3.15 passes) vs the whole pool streamed (~6.8B unique) | ~3x unique T80 at equal samples +5.3 +- 3.9 | queued | | queued |
 
