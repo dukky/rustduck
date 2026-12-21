@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare linear and eight-unit time management models on held-out openings."""
+"""Compare linear and small time-management models on held-out openings."""
 
 import argparse
 import json
@@ -7,6 +7,8 @@ import math
 import random
 import statistics
 from pathlib import Path
+
+from clock_history import make_features as history_features, remaining_clock_features
 
 
 def utility(score):
@@ -20,7 +22,7 @@ def gap(trace):
     return (own - opponent) / max(1, own + opponent)
 
 
-def decisions(trace, target_kind):
+def decisions(trace, target_kind, history_grid=False):
     steps = trace["iterations"]
     values = {move: utility(score) for move, score in trace["reference_scores"].items()}
     if not values:
@@ -29,6 +31,8 @@ def decisions(trace, target_kind):
     budget = trace["budget"]
     phase = sum(c.lower() in "nbrq" for c in trace["fen"].split()[0])
     result = []
+    history = history_features(trace) if history_grid else ([], [])
+    normalized_clock = remaining_clock_features(trace) if history_grid else None
     for i, step in enumerate(steps):
         if step["move"] not in values or step["nodes"] < budget / 8:
             continue
@@ -58,7 +62,7 @@ def decisions(trace, target_kind):
             math.log1p(trace["own_ms"]), math.log1p(trace["inc_ms"]),
         ]
         clock_features = [math.log1p(trace["opponent_ms"]), gap(trace)]
-        result.append((features, clock_features, target, relative_nodes, best - value, shrink))
+        result.append((features, clock_features, target, relative_nodes, best - value, shrink, history, normalized_clock))
     return result
 
 
@@ -109,7 +113,7 @@ def replay_position(trace, rows, scale, target_factor):
     hard = 3 * scale
     spend = hard
     for row in rows:
-        _, _, _, used, current_loss, shrink = row
+        _, _, _, used, current_loss, shrink, _, _ = row
         if used > hard:
             break
         last_loss = current_loss
@@ -140,25 +144,32 @@ def loss_interval(turns, losses, baseline):
 
 
 
-def load_turns(path, target_kind):
+def load_turns(path, target_kind, history_grid=False):
     with path.open() as source:
         traces = [json.loads(line) for line in source]
-    turns = [(trace, decisions(trace, target_kind)) for trace in traces]
+    turns = [(trace, decisions(trace, target_kind, history_grid)) for trace in traces]
     return [(trace, rows) for trace, rows in turns if len(rows) >= 2], len(traces)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("traces", type=Path)
+    parser.add_argument("--fit-seed", type=int, default=7)
     parser.add_argument("--test-traces", type=Path, help="independent test corpus; shared openings are excluded from training")
     parser.add_argument("--match-test-spend", action="store_true",
                         help="budget-only sensitivity check using test inputs to match mean spend")
     parser.add_argument("--target", choices=("gain", "loss", "change"), default="gain",
                         help="one-iteration gain, stopping loss, or eventual best-move change")
+    grid = parser.add_mutually_exclusive_group()
+    grid.add_argument("--history-grid", action="store_true",
+                        help="compare current inputs, whole-game summaries and eight-move sequences")
+    grid.add_argument("--normalized-grid", action="store_true",
+                        help="try remaining-clock fractions and focus training near the soft stop")
     args = parser.parse_args()
-    turns, trace_count = load_turns(args.traces, args.target)
+    use_history = args.history_grid or args.normalized_grid
+    turns, trace_count = load_turns(args.traces, args.target, use_history)
     if args.test_traces:
-        test, test_count = load_turns(args.test_traces, args.target)
+        test, test_count = load_turns(args.test_traces, args.target, use_history)
         test_openings = {trace["opening"] for trace, _ in test}
         before = len(turns)
         turns = [(trace, rows) for trace, rows in turns if trace["opening"] not in test_openings]
@@ -190,7 +201,7 @@ def main():
     divergence = [100 * abs(0.25 * gap(trace)) for trace, _ in test]
     print(f"held-out clock rule absolute soft shift: median {statistics.median(divergence):.2f}%, "
           f"max {max(divergence):.2f}% before caps")
-    print("policy                            scale  test spend/T  test loss  label RMSE    loss delta 95%          changed")
+    print("policy                                           scale  test spend/T  test loss  label RMSE    loss delta 95%          changed")
     def no_change(trace, row):
         return 1.0
 
@@ -200,7 +211,7 @@ def main():
     print(f"budget scale selected on {scale_source} spend only")
     control_losses = [replay_position(trace, rows, 1, no_change)[1] for trace, rows in test]
 
-    def report(name, factor, error=None, tune=True):
+    def report(name, factor, error=None, tune=True, comparison=None):
         evaluated = {id(row): factor(trace, row) for trace, rows in budget_set + test for row in rows}
         factor = lambda _, row: evaluated[id(row)]
         scale = min(
@@ -211,28 +222,62 @@ def main():
         costs, losses = zip(*outcomes)
         cost, loss = statistics.mean(costs), statistics.mean(losses)
         rmse = f"{error:.6f}" if error is not None else "-"
-        lo, hi = loss_interval(test, losses, control_losses)
+        lo, hi = loss_interval(test, losses, control_losses if comparison is None else comparison)
         changed = sum(abs(loss - old) > 1e-9 for loss, old in zip(losses, control_losses))
-        print(f"{name:<30} {scale:9.2f} {cost:13.3f} {loss:10.6f}  {rmse:>8}   "
+        print(f"{name:<45} {scale:9.2f} {cost:13.3f} {loss:10.6f}  {rmse:>8}   "
               f"[{lo:+.6f}, {hi:+.6f}]  {changed:7}")
+        return losses
 
     zero_rmse = math.sqrt(statistics.mean(row[2] ** 2 for _, rows in test for row in rows if row[2] is not None))
     report("current rule", lambda *_: 1.0, zero_rmse, tune=False)
-    report("clock rule (25%)", lambda trace, _: 1 + 0.25 * gap(trace))
-    for hidden in (0, 8):
-        for use_clock in (False, True):
-            def inputs(row):
-                return row[0] + row[1] if use_clock else row[0]
+    clock_losses = report("clock rule (25%)", lambda trace, _: 1 + 0.25 * gap(trace))
+    if use_history:
+        print("Learned policy intervals below compare to the 25% clock rule.")
+    if args.normalized_grid:
+        models = [(8, True, 0, False, False)]
+        models += [(width, True, level, True, False) for width in (8, 24) for level in (0, 1)]
+        models += [(width, True, 1, True, True) for width in (8, 24)]
+    elif args.history_grid:
+        models = [
+            (0, True, 0), (8, True, 0), (24, True, 0),
+            (0, True, 1), (8, True, 1), (24, True, 1),
+            (8, True, 2), (24, True, 2), (48, True, 2),
+        ]
+        models = [(*model, False, False) for model in models]
+    else:
+        models = [(hidden, use_clock, 0, False, False) for hidden in (0, 8) for use_clock in (False, True)]
+    for hidden, use_clock, history_level, normalized, near_stop in models:
+        def inputs(row):
+            features = row[0] + row[1] if use_clock else row[0].copy()
+            if normalized:
+                features[10:13] = row[7]
+            for group in row[6][:history_level]:
+                features.extend(group)
+            return features
 
-            training = [(inputs(row), row[2]) for _, rows in train for row in rows if row[2] is not None]
-            held_out = [(inputs(row), row[2]) for _, rows in test for row in rows if row[2] is not None]
-            predict, scale = fit(training, hidden, seed=7)
-            error = math.sqrt(statistics.mean((scale * predict(x) - target) ** 2 for x, target in held_out))
-            # Center the extension around the training prior so the models
-            # allocate a similar mean budget before calibration.
-            center = statistics.mean(target for _, target in training) / scale
+        training = [
+            (inputs(row), row[2])
+            for _, rows in train
+            for row in rows
+            if row[2] is not None and (not near_stop or 0.5 * row[5] <= row[3] <= 1.5 * row[5])
+        ]
+        held_out = [(inputs(row), row[2]) for _, rows in test for row in rows if row[2] is not None]
+        predict, scale = fit(training, hidden, seed=args.fit_seed)
+        error = math.sqrt(statistics.mean((scale * predict(x) - target) ** 2 for x, target in held_out))
+        center = statistics.mean(target for _, target in training) / scale
+        if use_history:
+            inputs_count = len(training[0][0])
+            group = ("current", "summary", "sequence")[history_level]
+            name = f"{group} {inputs_count}in/{hidden}h" if hidden else f"{group} {inputs_count}in linear"
+            if normalized:
+                name += " normalized"
+            if near_stop:
+                name += " near stop"
+        else:
             name = f"{'tiny net' if hidden else 'linear'} {'+ clock' if use_clock else 'own clock only'}"
-            report(name, lambda _, row: 1 + 0.3 * math.tanh(predict(inputs(row)) - center), error)
+        report(name, lambda _, row: 1 + 0.3 * math.tanh(predict(inputs(row)) - center),
+               error, comparison=clock_losses if use_history else None)
+
 
 
 if __name__ == "__main__":
