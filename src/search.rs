@@ -393,6 +393,32 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    /// Adaptive LMR (AdaptLmrGain, 0 = off): running over-reduction index,
+    /// 1024 = reduced quiets fail high at the rates main shows (see adapt_lmr_offset).
+    adapt_index: i32,
+    /// Diagnostics (tune build only): per depth bucket, reduced quiet searches,
+    /// how many failed high, how many the full-depth re-search confirmed, and
+    /// the summed reduction in plies.
+    #[cfg(feature = "tune")]
+    pub(crate) lmr_stat: [[u64; 6]; ADAPT_BUCKETS],
+}
+
+/// Depth buckets of the adaptive LMR controller: 3-4, 5-6, 7-9, 10-13, 14+.
+pub(crate) const ADAPT_BUCKETS: usize = 5;
+/// Rate (per 65536) at which reduced quiet searches failed high on main
+/// (net of 20 Dec, 96 UHO openings at 300k nodes, measured 21 Dec: 0.73%,
+/// 0.40%, 0.28%, 0.20%, 0.14% by bucket). A fail high in bucket b adds
+/// 1 / rate_b to the index, so the index averages 1.0 where main's rates hold.
+const ADAPT_EXPECTED: [i32; ADAPT_BUCKETS] = [478, 262, 183, 131, 92];
+#[inline(always)]
+fn adapt_bucket(depth: i32) -> usize {
+    match depth {
+        ..=4 => 0,
+        5..=6 => 1,
+        7..=9 => 2,
+        10..=13 => 3,
+        _ => 4,
+    }
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -432,7 +458,36 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            adapt_index: crate::tunables::adapt_lmr_target_pct() * 1024 / 100,
+            #[cfg(feature = "tune")]
+            lmr_stat: [[0; 6]; ADAPT_BUCKETS],
         }
+    }
+
+    /// Adaptive LMR offset in 1/1024 ply for a quiet: the index is a running
+    /// average, over the last ~2^AdaptLmrShift reduced quiets of this search,
+    /// of (failed high ? 1 / main's rate at that depth : 0), in 1/1024. Above
+    /// AdaptLmrTargetPct % the reductions here hide more fail highs than usual,
+    /// so reduce less; below, reduce more. Offset = (target - index) * gain /
+    /// 1024, capped at +-AdaptLmrMax1024.
+    #[inline(always)]
+    fn adapt_lmr_offset(&self) -> i32 {
+        let gain = crate::tunables::adapt_lmr_gain();
+        if gain == 0 {
+            return 0;
+        }
+        let target = crate::tunables::adapt_lmr_target_pct() * 1024 / 100;
+        let max = crate::tunables::adapt_lmr_max_1024();
+        ((target - self.adapt_index) * gain / 1024).clamp(-max, max)
+    }
+
+    #[inline(always)]
+    fn adapt_lmr_update(&mut self, depth: i32, failed_high: bool) {
+        if crate::tunables::adapt_lmr_gain() == 0 {
+            return;
+        }
+        let x = if failed_high { (1024 * 65536) / ADAPT_EXPECTED[adapt_bucket(depth)] } else { 0 };
+        self.adapt_index += (x - self.adapt_index) >> crate::tunables::adapt_lmr_shift();
     }
 
     /// Add the nodes searched since the last flush to the shared total.
@@ -1340,6 +1395,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    #[cfg(feature = "tune")]
+    if crate::tunables::lmr_stat_print() != 0 {
+        let parts: Vec<String> = search.lmr_stat.iter().map(|b| format!("{} {} {} {} {} {}", b[0], b[1], b[2], b[3], b[4], b[5])).collect();
+        println!("info string lmrstat {}", parts.join(" | "));
+    }
     // Include unfinished iterations and the helpers' final batches. A separate
     // line without depth keeps the completed-depth curve and PV intact.
     if engine.last_search_nodes != reported_nodes
@@ -2428,6 +2488,7 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                r += search.adapt_lmr_offset();
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2474,6 +2535,33 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            if reduced && quiet && !search.stop {
+                search.adapt_lmr_update(depth, score > alpha);
+                #[cfg(feature = "tune")]
+                {
+                    let st = &mut search.lmr_stat[adapt_bucket(depth)];
+                    st[0] += 1;
+                    st[1] += (score > alpha) as u64;
+                    st[3] += reduction as u64;
+                }
+                // Diagnostic only: every LmrVerifyEvery-th reduced fail-low is
+                // searched again at full depth to count missed fail highs.
+                #[cfg(feature = "tune")]
+                {
+                    let every = crate::tunables::lmr_verify_every() as u64;
+                    let b = adapt_bucket(depth);
+                    if every > 0 && score <= alpha && search.lmr_stat[b][0] % every == 0 {
+                        search.lmr_stat[b][4] += 1;
+                        let v = -negamax(
+                            board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack,
+                            child_key, Some(mv), true, Some(gives_check), !cut_node,
+                        );
+                        if v > alpha && !search.stop {
+                            search.lmr_stat[b][5] += 1;
+                        }
+                    }
+                }
+            }
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2490,6 +2578,10 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+                #[cfg(feature = "tune")]
+                if quiet && score > alpha && !search.stop {
+                    search.lmr_stat[adapt_bucket(depth)][2] += 1;
+                }
             }
 
             if score > alpha && score < beta && !search.stop {
