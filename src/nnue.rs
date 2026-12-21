@@ -524,8 +524,8 @@ impl I8Rows {
         Self { lines, rows: bytes.len() / H, stride: H }
     }
 
-    /// Turn `ROW_I8X4` rows into paired rows of block width `w` in
-    /// place: every byte + 128, in `pair_pos` order.
+    /// Turn `ROW_I8X4` rows into paired rows of block width `w` (32 or 64)
+    /// in place: every byte + 128, in `pair_pos` order.
     fn pair(&mut self, w: usize) {
         debug_assert!(self.stride == H);
         let mut old = [0i8; 64];
@@ -552,8 +552,9 @@ impl I8Rows {
             match kind {
                 ROW_I8 => w.extend(row.iter().map(|&b| b as i16)),
                 ROW_I8X4 => w.extend(row.iter().map(|&b| (b as i16) << 2)),
-                ROW_PAIR32 => {
-                    w.extend((0..H).map(|i| ((row[pair_pos(32, i)] as u8 ^ 0x80) as i8 as i16) << 2));
+                ROW_PAIR32 | ROW_PAIR64 => {
+                    let bw = if kind == ROW_PAIR32 { 32 } else { 64 };
+                    w.extend((0..H).map(|i| ((row[pair_pos(bw, i)] as u8 ^ 0x80) as i8 as i16) << 2));
                 }
                 _ => {
                     // SAFETY: ROW_I10 rows are I10::BYTES long.
@@ -619,16 +620,17 @@ pub(crate) const ROW_I16: u8 = 0;
 pub(crate) const ROW_I8: u8 = 2;
 pub(crate) const ROW_I8X4: u8 = 3;
 pub(crate) const ROW_I10: u8 = 4;
-/// `ROW_I8X4` weights in the layout the 256-bit x86 update kernels read
-/// fastest (`I8x4Pair`).
+/// `ROW_I8X4` weights in the layout the x86 update kernels read fastest
+/// (`I8x4Pair`), for 256-bit and 512-bit kernels.
 pub(crate) const ROW_PAIR32: u8 = 5;
+pub(crate) const ROW_PAIR64: u8 = 6;
 
 /// The row kind for nets that fit `ROW_I8X4` on this CPU: the paired layout
-/// where the 256-bit fused update runs (x86 with AVX2), else plain i8x4.
+/// of the fused update's vector width on x86 with AVX2, else plain i8x4.
 fn i8x4_auto() -> u8 {
     #[cfg(target_arch = "x86_64")]
-    if HEAD && head::kernels::avx2() && head::kernels::pw512() == 0 {
-        return ROW_PAIR32;
+    if HEAD && head::kernels::avx2() {
+        return if head::kernels::pw512() != 0 { ROW_PAIR64 } else { ROW_PAIR32 };
     }
     ROW_I8X4
 }
@@ -654,6 +656,7 @@ pub(crate) fn ft_kind_name(kind: u8) -> &'static str {
         ROW_I8X4 => "i8x4",
         ROW_I10 => "i10",
         ROW_PAIR32 => "i8x4-pair32",
+        ROW_PAIR64 => "i8x4-pair64",
         _ => "i16",
     }
 }
@@ -750,7 +753,7 @@ impl FtRow for I8x4 {
 #[repr(C, align(64))]
 pub(crate) struct I8x4Pair<const W: usize>([u8; H]);
 
-const _: () = assert!(std::mem::size_of::<I8x4Pair<32>>() == H);
+const _: () = assert!(std::mem::size_of::<I8x4Pair<64>>() == H);
 
 /// Byte position of weight `i` in a paired row of block width `w`:
 /// `unpacklo` takes the low 8 bytes of each 128-bit lane (weights 0..w/2 of
@@ -763,7 +766,7 @@ const fn pair_pos(w: usize, i: usize) -> usize {
 }
 
 impl<const W: usize> FtRow for I8x4Pair<W> {
-    const KIND: u8 = ROW_PAIR32;
+    const KIND: u8 = if W == 32 { ROW_PAIR32 } else { ROW_PAIR64 };
     const PAIR: usize = W;
     #[inline(always)]
     fn get(net: &Network, f: usize) -> &Self {
@@ -927,8 +930,10 @@ impl Network {
                 if reorder {
                     layout::reorder(ft8.bytes_mut());
                 }
-                if kind == ROW_PAIR32 {
-                    ft8.pair(32);
+                match kind {
+                    ROW_PAIR32 => ft8.pair(32),
+                    ROW_PAIR64 => ft8.pair(64),
+                    _ => {}
                 }
                 let mut net = Self::from_parts_kb(AlignedI16::new(&[]), kb, ft_b, out_w, out_b);
                 (net.ft8, net.ft_kind, net.auto) = (ft8, kind, kind);
@@ -1022,12 +1027,14 @@ impl Network {
         let w = self.ft_i16();
         let mut ft8 = match kind {
             ROW_I8 => I8Rows::new(&w, 0).ok_or("a feature weight is outside [-128, 127]")?,
-            ROW_I8X4 | ROW_PAIR32 => I8Rows::new(&w, 2).ok_or("a feature weight is not a multiple of 4 in [-512, 508]")?,
+            ROW_I8X4 | ROW_PAIR32 | ROW_PAIR64 => I8Rows::new(&w, 2).ok_or("a feature weight is not a multiple of 4 in [-512, 508]")?,
             ROW_I10 => I8Rows::new_i10(&w).ok_or("a feature weight is outside [-512, 511]")?,
             _ => I8Rows::empty(),
         };
-        if kind == ROW_PAIR32 {
-            ft8.pair(32);
+        match kind {
+            ROW_PAIR32 => ft8.pair(32),
+            ROW_PAIR64 => ft8.pair(64),
+            _ => {}
         }
         let narrow = ft8.rows > 0;
         let ft_w = if narrow { AlignedI16::new(&[]) } else { AlignedI16::new(&w) };
@@ -1057,7 +1064,7 @@ impl Network {
     /// Bytes of the feature weights the update kernels read.
     pub(crate) fn ft_bytes(&self) -> usize {
         match self.ft_kind {
-            ROW_I8 | ROW_I8X4 | ROW_I10 | ROW_PAIR32 => self.ft8.rows * self.ft8.stride,
+            ROW_I8 | ROW_I8X4 | ROW_I10 | ROW_PAIR32 | ROW_PAIR64 => self.ft8.rows * self.ft8.stride,
             _ => self.ft_w.len() * 2,
         }
     }
@@ -1151,6 +1158,7 @@ impl Accumulator {
             ROW_I8X4 => Self::refresh_t::<L, I8x4>(net, board),
             ROW_I10 => Self::refresh_t::<L, I10>(net, board),
             ROW_PAIR32 => Self::refresh_t::<L, I8x4Pair<32>>(net, board),
+            ROW_PAIR64 => Self::refresh_t::<L, I8x4Pair<64>>(net, board),
             _ => Self::refresh_t::<L, [i16; H]>(net, board),
         }
     }
@@ -1499,7 +1507,7 @@ impl<L: Layout> NnueState<L> {
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
                 let f = feature(persp, p.unwrap(), sq, k);
                 match net.ft_kind() {
-                    ROW_I8 | ROW_I8X4 | ROW_PAIR32 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
+                    ROW_I8 | ROW_I8X4 | ROW_PAIR32 | ROW_PAIR64 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
                     ROW_I10 => prefetch_row(I10::get(net, f)),
                     _ => prefetch_row(net.row(f)),
                 }
@@ -1613,7 +1621,8 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
         ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
         ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
         ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        ROW_PAIR32 => apply_delta_pair::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        ROW_PAIR32 => apply_delta_pair::<L, EVAL, 32>(net, src, dst, cache, stm, b, act),
+        ROW_PAIR64 => apply_delta_pair::<L, EVAL, 64>(net, src, dst, cache, stm, b, act),
         _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
     }
 }
@@ -1632,9 +1641,9 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
     apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act)
 }
 
-/// The paired-row instance, out of line like `apply_delta_i8`.
+/// The paired-row instances, out of line like `apply_delta_i8`.
 #[inline(never)]
-fn apply_delta_pair<L: Layout, const EVAL: bool>(
+fn apply_delta_pair<L: Layout, const EVAL: bool, const W: usize>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -1643,7 +1652,7 @@ fn apply_delta_pair<L: Layout, const EVAL: bool>(
     b: usize,
     act: Option<&mut head::Scratch>,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I8x4Pair<32>>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, I8x4Pair<W>>(net, src, dst, cache, stm, b, act)
 }
 
 /// The i8x4-row instance, out of line like `apply_delta_i8`.
@@ -1880,18 +1889,28 @@ pub(crate) mod ftp {
             #[cfg(target_arch = "x86_64")]
             {
                 if R::PAIR != 0 {
+                    let ok = if R::PAIR == 64 { super::avx512::enabled() } else { is_x86_feature_detected!("avx2") };
                     let n = adds.len().max(subs.len());
-                    if !is_x86_feature_detected!("avx2") || !(1..=4).contains(&n) {
+                    if !ok || !(1..=4).contains(&n) {
                         return scalar::<DUAL, R>(out, out2, src, adds, subs);
                     }
                     // Rows without a partner are paired with zero weights.
                     let a: [&R; 4] = std::array::from_fn(|i| if i < adds.len() { adds[i] } else { R::zero_row() });
                     let s: [&R; 4] = std::array::from_fn(|i| if i < subs.len() { subs[i] } else { R::zero_row() });
-                    match n {
-                        1 => x86::pairs_run256::<DUAL, R, 1>(out, out2, src, &a, &s),
-                        2 => x86::pairs_run256::<DUAL, R, 2>(out, out2, src, &a, &s),
-                        3 => x86::pairs_run256::<DUAL, R, 3>(out, out2, src, &a, &s),
-                        _ => x86::pairs_run256::<DUAL, R, 4>(out, out2, src, &a, &s),
+                    macro_rules! go {
+                        ($f:ident) => {
+                            match n {
+                                1 => x86::$f::<DUAL, R, 1>(out, out2, src, &a, &s),
+                                2 => x86::$f::<DUAL, R, 2>(out, out2, src, &a, &s),
+                                3 => x86::$f::<DUAL, R, 3>(out, out2, src, &a, &s),
+                                _ => x86::$f::<DUAL, R, 4>(out, out2, src, &a, &s),
+                            }
+                        };
+                    }
+                    if R::PAIR == 64 {
+                        go!(pairs_run512)
+                    } else {
+                        go!(pairs_run256)
                     }
                 } else if super::avx512::enabled() {
                     x86::run512::<DUAL, R>(out, out2, src, adds, subs)
@@ -2111,6 +2130,29 @@ pub(crate) mod ftp {
             }
         }
 
+        /// `pairs256` over lanes `o..o + 64` (`o % 64 == 0`) of `I8x4Pair<64>`
+        /// rows, as the vectors of lanes 0..32 and 32..64.
+        ///
+        /// # Safety
+        /// AVX-512F/BW (callers are `#[target_feature]` functions); `o + 64 <= H`.
+        #[inline(always)]
+        pub(crate) unsafe fn pairs512<R: FtRow>(adds: &[&R], subs: &[&R], o: usize) -> [__m512i; 2] {
+            debug_assert!(R::PAIR == 64);
+            // SAFETY: per the caller; the rows are H bytes.
+            unsafe {
+                let none = _mm512_set1_epi8(-128);
+                let k = _mm512_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+                let mut d = [_mm512_setzero_si512(); 2];
+                for p in 0..adds.len().max(subs.len()) {
+                    let a = if p < adds.len() { _mm512_loadu_si512((adds[p] as *const R as *const u8).add(o) as *const __m512i) } else { none };
+                    let s = if p < subs.len() { _mm512_loadu_si512((subs[p] as *const R as *const u8).add(o) as *const __m512i) } else { none };
+                    d[0] = _mm512_add_epi16(d[0], _mm512_maddubs_epi16(_mm512_unpacklo_epi8(a, s), k));
+                    d[1] = _mm512_add_epi16(d[1], _mm512_maddubs_epi16(_mm512_unpackhi_epi8(a, s), k));
+                }
+                d
+            }
+        }
+
         /// `run256` for the first `P` (add, sub) pairs of paired rows.
         ///
         /// # Safety
@@ -2133,6 +2175,34 @@ pub(crate) mod ftp {
                         _mm256_storeu_si256(out.add(o) as *mut __m256i, v);
                         if DUAL {
                             _mm256_storeu_si256(out2.add(o) as *mut __m256i, v);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// `run512` for the first `P` (add, sub) pairs of paired rows.
+        ///
+        /// # Safety
+        /// AVX-512F/BW; pointers cover H i16s; `R::PAIR == 64`.
+        #[target_feature(enable = "avx2,avx512f,avx512bw")]
+        pub(crate) unsafe fn pairs_run512<const DUAL: bool, R: FtRow, const P: usize>(
+            out: *mut i16,
+            out2: *mut i16,
+            src: *const i16,
+            adds: &[&R; 4],
+            subs: &[&R; 4],
+        ) {
+            // SAFETY: offsets i + 64 <= H.
+            unsafe {
+                for i in (0..H).step_by(64) {
+                    let d = pairs512(&adds[..P], &subs[..P], i);
+                    for (q, d) in d.into_iter().enumerate() {
+                        let o = i + 32 * q;
+                        let v = _mm512_add_epi16(_mm512_loadu_si512(src.add(o) as *const __m512i), d);
+                        _mm512_storeu_si512(out.add(o) as *mut __m512i, v);
+                        if DUAL {
+                            _mm512_storeu_si512(out2.add(o) as *mut __m512i, v);
                         }
                     }
                 }
@@ -3591,6 +3661,7 @@ mod tests {
         ft_kernels_match_scalar::<I8x4>(&times4(Network::random_kb(33, 127, 100, KB)).with_ft_kind(ROW_I8X4).unwrap());
         let net = times4(Network::random_kb(35, 127, 100, KB));
         ft_kernels_match_scalar::<I8x4Pair<32>>(&net.with_ft_kind(ROW_PAIR32).unwrap());
+        ft_kernels_match_scalar::<I8x4Pair<64>>(&net.with_ft_kind(ROW_PAIR64).unwrap());
         ft_kernels_match_scalar::<I10>(&Network::random_kb(36, 511, 100, KB).with_ft_kind(ROW_I10).unwrap());
     }
 
@@ -3602,6 +3673,7 @@ mod tests {
             (Network::random_kb(40, 127, 100, KB), ROW_I8),
             (times4(Network::random_kb(41, 127, 100, KB)), ROW_I8X4),
             (times4(Network::random_kb(43, 127, 100, KB)), ROW_PAIR32),
+            (times4(Network::random_kb(44, 127, 100, KB)), ROW_PAIR64),
             (Network::random_kb(42, 511, 100, KB), ROW_I10),
         ];
         for (base, kind) in cases {
@@ -3647,7 +3719,7 @@ mod tests {
         }
         let auto = Network::from_bytes(&base.to_bytes()).unwrap();
         assert_eq!(auto.ft_kind(), i8x4_auto());
-        for kind in [ROW_PAIR32] {
+        for kind in [ROW_PAIR32, ROW_PAIR64] {
             incremental_matches_refresh_net::<Active>(35, Arc::new(base.with_ft_kind(kind).unwrap()));
         }
         let net = Arc::new(net);
