@@ -184,7 +184,7 @@ tunables! {
     // ---- Research (ideas-a1, src/unc.rs): scale the RFP / futility margins by the predicted
     // static-eval error u: margin * clamp((u / median)^(K/1024), 1/2, 2). UncMode 0 = off,
     // 1 = net-head readout, 2 = cheap cells (|eval|, pieces, hanging pieces).
-    unc_mode, "UncMode", 0, 0, 2;
+    unc_mode, "UncMode", 1, 0, 2;
     unc_rfp_k, "UncRfpK", 512, 0, 2048;
     unc_fut_k, "UncFutK", 512, 0, 2048;
 }
