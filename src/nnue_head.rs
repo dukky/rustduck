@@ -1422,7 +1422,8 @@ pub(crate) mod kernels {
     /// `acc += Σ adds - Σ subs` in place, the result also to `out`, and with
     /// `ACT` the head's pairwise input, nonzero-chunk list and (`DOT`)
     /// output sum of the result, exactly as `update_pw_t` would give them.
-    /// Any number of rows; `T` must be an 8-bit row (`[i8; H]` or `I8x4`).
+    /// Any number of rows; `T` must be an 8-bit row (`[i8; H]`, `I8x4` or, for
+    /// the 256-bit kernel, `I8x4Pair<32>`).
     /// `None` (and nothing done) for other rows and CPUs without AVX2.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
@@ -1442,9 +1443,10 @@ pub(crate) mod kernels {
         }
         assert!(!ACT || x.len() == HALF);
         // SAFETY: AVX2 is available; pw512() == 2 with nnz_compress()
-        // implies the features of the 512-bit kernel.
+        // implies the features of the 512-bit kernel. (Paired rows are laid
+        // out for the 256-bit one.)
         Some(unsafe {
-            if pw512() == 2 && nnz_compress() {
+            if pw512() == 2 && nnz_compress() && T::PAIR == 0 {
                 refresh_pw512::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
             } else {
                 refresh_pw256::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
@@ -1480,20 +1482,53 @@ pub(crate) mod kernels {
                     _mm256_cvtepi8_epi16(_mm_loadu_si128((*$r as *const T as *const u8).add($o) as *const __m128i))
                 };
             }
+            // Paired rows (`I8x4Pair`): `$a` and `$s` hold the same lanes of an
+            // added and a subtracted row, byte 128 = weight 0.
+            let none = _mm256_set1_epi8(-128);
+            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            macro_rules! bytes {
+                ($r:expr, $o:expr) => {
+                    _mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i)
+                };
+            }
+            macro_rules! pair {
+                ($d:ident, $a0:expr, $s0:expr, $a1:expr, $s1:expr) => {{
+                    let (a0, s0, a1, s1) = ($a0, $s0, $a1, $s1);
+                    $d[0] = _mm256_add_epi16($d[0], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a0, s0), by4));
+                    $d[1] = _mm256_add_epi16($d[1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a0, s0), by4));
+                    $d[2] = _mm256_add_epi16($d[2], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a1, s1), by4));
+                    $d[3] = _mm256_add_epi16($d[3], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a1, s1), by4));
+                }};
+            }
             for i in (0..HALF).step_by(32) {
                 let o = [i, i + 16, i + HALF, i + HALF + 16];
                 let mut d = [lo; 4];
-                for r in adds {
-                    d[0] = _mm256_add_epi16(d[0], wide!(r, o[0]));
-                    d[1] = _mm256_add_epi16(d[1], wide!(r, o[1]));
-                    d[2] = _mm256_add_epi16(d[2], wide!(r, o[2]));
-                    d[3] = _mm256_add_epi16(d[3], wide!(r, o[3]));
-                }
-                for r in subs {
-                    d[0] = _mm256_sub_epi16(d[0], wide!(r, o[0]));
-                    d[1] = _mm256_sub_epi16(d[1], wide!(r, o[1]));
-                    d[2] = _mm256_sub_epi16(d[2], wide!(r, o[2]));
-                    d[3] = _mm256_sub_epi16(d[3], wide!(r, o[3]));
+                if T::PAIR != 0 {
+                    // As `ftp::x86::pairs256`, for both halves per pair of rows;
+                    // the longer list's extra rows go with zero weights.
+                    let m = adds.len().min(subs.len());
+                    for (a, s) in adds.iter().zip(subs) {
+                        pair!(d, bytes!(a, i), bytes!(s, i), bytes!(a, i + HALF), bytes!(s, i + HALF));
+                    }
+                    for a in &adds[m..] {
+                        pair!(d, bytes!(a, i), none, bytes!(a, i + HALF), none);
+                    }
+                    for s in &subs[m..] {
+                        pair!(d, none, bytes!(s, i), none, bytes!(s, i + HALF));
+                    }
+                } else {
+                    for r in adds {
+                        d[0] = _mm256_add_epi16(d[0], wide!(r, o[0]));
+                        d[1] = _mm256_add_epi16(d[1], wide!(r, o[1]));
+                        d[2] = _mm256_add_epi16(d[2], wide!(r, o[2]));
+                        d[3] = _mm256_add_epi16(d[3], wide!(r, o[3]));
+                    }
+                    for r in subs {
+                        d[0] = _mm256_sub_epi16(d[0], wide!(r, o[0]));
+                        d[1] = _mm256_sub_epi16(d[1], wide!(r, o[1]));
+                        d[2] = _mm256_sub_epi16(d[2], wide!(r, o[2]));
+                        d[3] = _mm256_sub_epi16(d[3], wide!(r, o[3]));
+                    }
                 }
                 for k in 0..4 {
                     if T::SHL2 {
