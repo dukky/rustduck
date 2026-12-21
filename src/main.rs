@@ -1465,6 +1465,12 @@ fn uci_main() {
             syzygy::handle_tbprobe(&mut board, &engine);
             continue;
         }
+        #[cfg(feature = "se-repeat-diag")]
+        if let Some(mode) = cmd.strip_prefix("serepeat ") {
+            search::se_repeat_mode(mode);
+            flush_stdout();
+            continue;
+        }
         if cmd.starts_with("bench") {
             handle_bench(cmd, &mut board, &mut engine);
             continue;

@@ -2145,6 +2145,10 @@ fn negamax_body(
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
             i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
+        #[cfg(feature = "se-repeat-diag")]
+        let (se_budget_ok, se_repeat_drop) = se_repeat_policy(
+            se_budget_ok, search.se_ext[ply], ply, pv_node, cut_node, depth,
+        );
         if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
@@ -2179,6 +2183,21 @@ fn negamax_body(
                     }
                     if s < singular_beta {
                         extension = 1;
+                        #[cfg(feature = "se-repeat-diag")]
+                        {
+                            let mode = SE_REPEAT_MODE.get();
+                            let strong = singular_beta - s > tt_score - singular_beta;
+                            let protected = (mode == 4 || mode == 5) && strong
+                                || mode == 5 && (in_check || is_tactical_move(board, mv));
+                            let se_repeat_drop = se_repeat_drop && !protected;
+                            count_se_positive(search.se_ext[ply], ply, pv_node, cut_node, se_repeat_drop);
+                            if se_repeat_drop && !se_restore_extension(
+                                search.nodes, ply, depth, mv, in_check,
+                                is_tactical_move(board, mv), singular_beta - s,
+                            ) {
+                                extension = 0;
+                            }
+                        }
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
@@ -4149,4 +4168,59 @@ mod tests {
         assert_eq!((knight_see, rook_see), (-220, -400));
         assert!(knight_score > rook_score, "{knight_score} vs {rook_score}");
     }
+}
+
+#[cfg(feature = "se-repeat-diag")]
+thread_local! {
+    static SE_RESTORE: std::cell::Cell<(usize, usize, bool)> = const { std::cell::Cell::new((0, 0, false)) };
+    static SE_REPEAT_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static SE_POSITIVE: std::cell::Cell<[[u64; 5]; 3]> = const { std::cell::Cell::new([[0; 5]; 3]) };
+}
+
+#[cfg(feature = "se-repeat-diag")]
+pub(crate) fn se_repeat_mode(arg: &str) {
+    if arg == "report" {
+        println!("info string se-repeat counts {:?}", SE_POSITIVE.get());
+    } else if let Some(selector) = arg.strip_prefix("trace ") {
+        SE_RESTORE.set((0, selector.parse().unwrap(), true));
+    } else if let Some(selector) = arg.strip_prefix("restore ") {
+        SE_RESTORE.set((0, selector.parse().unwrap(), false));
+    } else {
+        SE_RESTORE.set((0, 0, false));
+        SE_REPEAT_MODE.set(arg.parse().expect("numeric singular diagnostic mode"));
+        SE_POSITIVE.set([[0; 5]; 3]);
+    }
+}
+
+#[cfg(feature = "se-repeat-diag")]
+fn se_repeat_policy(allowed: bool, earlier: u8, ply: usize, pv: bool, cut: bool, depth: i32) -> (bool, bool) {
+    if earlier == 0 || depth < 9 {
+        return (allowed, false);
+    }
+    let mode = SE_REPEAT_MODE.get();
+    let slack = 4 * ply as i32 - i32::from(earlier) * crate::tunables::se_path_plies_x4();
+    let drop = !pv && cut && (matches!(mode, 2 | 4 | 5) || ((mode == 1 || mode == 3) && slack <= 4));
+    (allowed || (mode == 3 && pv && slack == 0), drop)
+}
+
+#[cfg(feature = "se-repeat-diag")]
+fn count_se_positive(earlier: u8, ply: usize, pv: bool, cut: bool, drop: bool) {
+    let slack = 4 * ply as i32 - i32::from(earlier) * crate::tunables::se_path_plies_x4();
+    let node = if pv { 0 } else if cut { 1 } else { 2 };
+    let class = if earlier == 0 { 0 } else if slack <= 0 { 1 } else if slack <= 4 { 2 } else { 3 };
+    let mut counts = SE_POSITIVE.get();
+    counts[node][class] += 1;
+    counts[node][4] += u64::from(drop);
+    SE_POSITIVE.set(counts);
+}
+
+#[cfg(feature = "se-repeat-diag")]
+fn se_restore_extension(nodes: u64, ply: usize, depth: i32, mv: Move, check: bool, tactical: bool, margin: i32) -> bool {
+    let (seen, selected, trace) = SE_RESTORE.get();
+    let event = seen + 1;
+    SE_RESTORE.set((event, selected, trace));
+    if trace || event == selected {
+        println!("info string se-drop {event} {nodes} {ply} {depth} {} {check} {tactical} {margin}", move_to_uci(mv));
+    }
+    event == selected
 }
