@@ -882,7 +882,7 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
                                                                const float *acc, const float *gout,
                                                                const float *rest, float *part, int H,
                                                                const float *hs, const float *dacc, int hd, int buckets,
-                                                               const int *ilo, int lazy) {
+                                                               const int *ilo, int lazy, int wl) {
     __shared__ float sd[R][32];
     __shared__ uint32_t so[INPUTS];
     __shared__ uint32_t sl[LIST_WORDS];
@@ -915,7 +915,25 @@ extern "C" __global__ void __launch_bounds__(1024) backward_ft(const GSample *ss
         for (int i = 0; i < FPW; i++) {
             uint32_t oe = so[warp + 32 * i];
             if ((oe & 0xffff) < (oe >> 16)) touched |= 1u << i;
-            for (int k = oe & 0xffff, e = oe >> 16; k < e; k++) g[i] += sd[lb[k]][lane];
+            if (wl) {
+                // The list read a 32-bit word (up to 4 offsets) at a time:
+                // fewer shared loads, the same adds in the same order.
+                for (int k = oe & 0xffff, e = oe >> 16; k < e;) {
+                    uint32_t w = sl[k >> 2] >> (8 * (k & 3));
+                    int m = min(4 - (k & 3), e - k);
+                    g[i] += sd[w & 255][lane];
+                    if (m > 1) {
+                        g[i] += sd[(w >> 8) & 255][lane];
+                        if (m > 2) {
+                            g[i] += sd[(w >> 16) & 255][lane];
+                            if (m > 3) g[i] += sd[w >> 24][lane];
+                        }
+                    }
+                    k += m;
+                }
+            } else {
+                for (int k = oe & 0xffff, e = oe >> 16; k < e; k++) g[i] += sd[lb[k]][lane];
+            }
         }
     }
     const bool skip = lazy && ilo[it.bucket + 1] - ilo[it.bucket] == 1;
