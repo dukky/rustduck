@@ -188,7 +188,7 @@ tunables! {
     // (target - index) * gain / 1024 in 1/1024 ply, index and target in 1/1024,
     // averaged over ~2^AdaptLmrShift reduced quiets, capped at +-AdaptLmrMax1024.
     // Gain 0 = off.
-    adapt_lmr_gain, "AdaptLmrGain", 0, 0, 4096;
+    adapt_lmr_gain, "AdaptLmrGain", 1024, 0, 4096;
     adapt_lmr_target_pct, "AdaptLmrTargetPct", 100, 25, 400;
     adapt_lmr_shift, "AdaptLmrShift", 12, 6, 16;
     adapt_lmr_max_1024, "AdaptLmrMax1024", 768, 0, 3072;
