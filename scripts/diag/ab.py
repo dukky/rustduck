@@ -2,19 +2,22 @@
 """Interleaved cycles-per-node comparison of rustduck builds (x86-64 Linux, stdlib only).
 
   ab.py build SRC OUT [--rustflags "..."]   build SRC (a clean checkout) into OUT/native and OUT/v3
-  ab.py run --main DIR name=DIR [name=DIR ...] [--rounds 40] [--paths avx512,avx2] [--json F]
+  ab.py run --main DIR name=DIR[:Option=Value] ... [--rounds 40] [--paths avx512,avx2] [--json F]
          [--quiet-only]
 
 `run` first checks every build (default bench nodes, HCE and NNUE evalhash, reported SIMD path)
 against main and refuses to time one that differs. All builds, plus a byte-identical copy of main
 ("dup"), then stay loaded in one slot and take turns, in random order, at one `bench 13`; user-mode
-cycles are read around each command, so startup is not counted. Every 5 rounds the slot is given
-up and all processes restart, so memory placement is redrawn.
+cycles are read around each command, so startup is not counted. Every 2 rounds the slot is given
+up, and all processes restart from new copies of their binaries under equal-length paths. That
+matters: a copy keeps its physical pages in the page cache, and on an idle machine two copies of
+one binary then differed by a steady 0.5% however many rounds were run.
 
 Change = build over main and dup pooled; negative = faster.
-  quiet  mean of the faster half of each build's runs (contention only ever adds cycles); the
-         interval is a bootstrap over 5-round blocks. This is the headline number.
-  mean   all runs, paired by round, t interval. It should agree in sign with quiet.
+  mean   all runs, paired by round, t interval over 2-round blocks (placement is per block, so
+         rounds are not independent). The number to quote from a --quiet-only run.
+  fast   mean of the faster half of each build's runs, bootstrap interval over blocks. The better
+         one when other load is running (contention only ever adds cycles).
 dup is dup over main: the control. Trust nothing smaller than the dup row's |change| + interval.
 WSL2 warning: vCPUs float over physical cores, so pinning does not isolate a run from other load.
 --quiet-only takes both slots and keeps a run only if the other cpus were under 0.3 busy in total,
@@ -24,7 +27,7 @@ import argparse, ctypes, json, math, os, random, re, shutil, statistics, struct,
 
 BASE = os.path.expanduser("~/agent-runs/speed")
 PATHS = {"avx512": ("native", {}), "avx2": ("v3", {"RUSTDUCK_NO_AVX512": "1", "RUSTDUCK_NO_VNNI": "1"})}
-BLOCK = 5  # rounds per slot call
+BLOCK = 2  # rounds per slot call
 
 
 def environment(path):
@@ -59,12 +62,14 @@ def counter(pid, config):
 
 
 class Engine:
-    def __init__(self, binary, path):
+    def __init__(self, binary, option, path):
         # The shell waits until the counters are attached, then becomes the engine.
         self.p = subprocess.Popen(["/bin/sh", "-c", 'read x; exec "$0"', binary], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, bufsize=1, env=environment(path))
         self.fds = [counter(self.p.pid, 0), counter(self.p.pid, 1)]
         self.p.stdin.write("go\nsetoption name Hash value 16\n")
+        if option:
+            self.p.stdin.write("setoption name {} value {}\n".format(*option.split("=", 1)))
         self.bench(1)
 
     def read(self):
@@ -99,10 +104,21 @@ def other_busy(cpu):
     return sum(sum(map(int, r[1:9])) - int(r[4]) - int(r[5]) for r in rows if r[0] != f"cpu{cpu}")
 
 
-def block(path, depth, rounds, limit, items):
+def fresh_engine(binary, option, path, tmp, i):
+    """Start a new copy of `binary` (new page-cache pages), then unlink the copy."""
+    copy = f"{tmp}/run{i}"
+    shutil.copy(binary, copy)
+    try:
+        return Engine(copy, option, path)
+    finally:
+        os.unlink(copy)
+
+
+def block(path, depth, rounds, limit, tmp, items):
     """Runs inside slot.sh; prints one JSON list of rounds {build: [nodes, cycles, instructions, other cpus busy]}."""
     cpu, give_up = min(os.sched_getaffinity(0)), time.time() + 480
-    engines = {n: Engine(b, path) for n, b in items}
+    random.shuffle(items)
+    engines = {n: fresh_engine(b, o, path, tmp, i) for i, (n, b, o) in enumerate(items)}
     res = []
     for _ in range(rounds):
         order, row = list(engines), {}
@@ -153,15 +169,16 @@ def report(path, blocks, cands):
 
     everything = range(len(blocks))
     cpn = math.exp(quiet([v for b in lg["main"] for v in b]) / 100)
-    print(f"\n{path}: {len(rounds)} rounds, main {cpn:.0f} cycles/node (quiet half), other cpus busy {busy:.1f}")
-    print(f"{'build':<14}{'quiet':>8}{'95% interval':>18}{'mean':>9}{'95%':>7}{'round sd':>10}{'instr':>9}")
+    print(f"\n{path}: {len(rounds)} rounds, main {cpn:.0f} cycles/node (faster half), other cpus busy {busy:.1f}")
+    print(f"{'build':<14}{'mean':>8}{'95%':>7}{'block sd':>10}{'fast':>9}{'95% interval':>18}{'instr':>9}")
     for n in ["dup"] + cands:
         boot = sorted(change(n, random.choices(everything, k=len(blocks)), quiet) for _ in range(2000))
-        pair = [100 * math.log(r[n][1] / (r["main"][1] if n == "dup" else math.sqrt(r["main"][1] * r["dup"][1]))) for r in rounds]
+        pair = [statistics.mean(100 * math.log(r[n][1] / (r["main"][1] if n == "dup" else math.sqrt(r["main"][1] * r["dup"][1])))
+                                for r in b) for b in blocks]
         sd = statistics.stdev(pair)
         ins = 100 * statistics.mean(math.log(r[n][2] / r["main"][2]) for r in rounds)
-        print(f"{n:<14}{change(n, everything, quiet):>+7.2f}%{f'[{boot[49]:+.2f}, {boot[1949]:+.2f}]':>18}"
-              f"{statistics.mean(pair):>+8.2f}%{'±%.2f' % (tcrit(len(pair) - 1) * sd / math.sqrt(len(pair))):>7}{sd:>9.2f}%{ins:>+8.2f}%")
+        print(f"{n:<14}{statistics.mean(pair):>+7.2f}%{'±%.2f' % (tcrit(len(pair) - 1) * sd / math.sqrt(len(pair))):>7}{sd:>9.2f}%"
+              f"{change(n, everything, quiet):>+8.2f}%{f'[{boot[49]:+.2f}, {boot[1949]:+.2f}]':>18}{ins:>+8.2f}%")
 
 
 def run(a):
@@ -170,14 +187,12 @@ def run(a):
         sys.exit("names main and dup are reserved")
     tmp = os.path.join(BASE, f"ab-{os.getpid()}")
     os.mkdir(tmp)
-    data, copies = {}, []
+    data = {}
     try:
         for path in a.paths.split(","):
             f = PATHS[path][0]
-            bins = {"main": f"{a.main}/{f}", "dup": f"{tmp}/dup-{f}", **{n: f"{d}/{f}" for n, d in builds.items()}}
-            copies.append(bins["dup"])
-            shutil.copy(bins["main"], bins["dup"])
-            sig = {n: signature(b, path) for n, b in bins.items()}
+            bins = {"main": f"{a.main}/{f}", "dup": f"{a.main}/{f}", **{n: f"{d.split(':')[0]}/{f}" for n, d in builds.items()}}
+            sig = {n: signature(b, path) for n, b in bins.items() if n != "dup"}
             print(f"{path}: bench {sig['main'][0]}, evalhash {sig['main'][1]} / {sig['main'][2]}, path {sig['main'][3]}")
             if sig["main"][3] != path:
                 sys.exit(f"main reports SIMD path {sig['main'][3]}, wanted {path}")
@@ -188,9 +203,9 @@ def run(a):
             for i in range(0, a.rounds, BLOCK):
                 if not a.quiet_only:
                     yield_slots()
-                items = json.dumps(list(bins.items()))
+                items = json.dumps([(n, b, builds.get(n, "").partition(":")[2]) for n, b in bins.items()])
                 r = subprocess.run([a.slot or BASE + ("/quiet-slot.sh" if a.quiet_only else "/slot.sh"), sys.executable, os.path.abspath(__file__), "_block", path, str(a.depth),
-                                    str(min(BLOCK, a.rounds - i)), "0.3" if a.quiet_only else "0", items], capture_output=True, text=True)
+                                    str(min(BLOCK, a.rounds - i)), "0.3" if a.quiet_only else "0", tmp, items], capture_output=True, text=True)
                 if r.returncode:
                     sys.exit(r.stdout + r.stderr)
                 data[path].append(json.loads(r.stdout))
@@ -202,9 +217,6 @@ def run(a):
             report(path, data[path], list(builds))
             sys.stdout.flush()
     finally:
-        for c in copies:
-            if os.path.exists(c):
-                os.unlink(c)
         os.rmdir(tmp)
 
 
@@ -224,7 +236,7 @@ def build(a):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["_block"]:
-        block(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5]), json.loads(sys.argv[6]))
+        block(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5]), sys.argv[6], json.loads(sys.argv[7]))
         sys.exit()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="mode", required=True)
