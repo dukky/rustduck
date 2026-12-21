@@ -1312,7 +1312,6 @@ impl<L: Layout> NnueState<L> {
     }
 
     /// The (materialised) accumulator of the current position.
-    #[cfg(test)]
     pub(crate) fn current(&self) -> Accumulator {
         self.materialise();
         self.accs.borrow()[self.top]
@@ -3697,4 +3696,143 @@ mod tests {
             full, inc, out_only, upd_only
         );
     }
+}
+
+// ------------------------------------------------------------ nnsig probe
+// Offline diagnostics (`nnsig`, ideas program A2): signals the net already
+// computes, logged per position. Not used by search.
+
+/// One perspective's accumulator for `board` with its material band moved by
+/// `dband` (per-side experts layouts); None if that band does not exist.
+fn refresh_persp_band<R: FtRow>(net: &Network, board: &Board, persp: Color, dband: i32) -> Option<[i16; H]> {
+    let k = board_ctx::<Active>(board, persp);
+    let span = <Active as Layout>::BAND_SPAN;
+    let band = (k.base / span) as i32 % <Active as Layout>::EXPERTS as i32;
+    let nb = band + dband;
+    if nb < 0 || nb >= <Active as Layout>::EXPERTS as i32 {
+        return None;
+    }
+    let ctx = KingCtx { base: (k.base as i32 + dband * span as i32) as usize, flip: k.flip };
+    let mut acc = net.ft_b;
+    for sq in 0..64u8 {
+        if let Some(p) = board.squares[sq as usize] {
+            let row = R::get(net, feature(persp, p, sq, ctx));
+            for (i, a) in acc.iter_mut().enumerate() {
+                *a = a.wrapping_add(row.val(i));
+            }
+        }
+    }
+    Some(acc)
+}
+
+fn refresh_band_any(net: &Network, board: &Board, persp: Color, dband: i32) -> Option<[i16; H]> {
+    match net.ft_kind() {
+        ROW_I8 => refresh_persp_band::<[i8; H]>(net, board, persp, dband),
+        ROW_I8X4 => refresh_persp_band::<I8x4>(net, board, persp, dband),
+        ROW_I10 => refresh_persp_band::<I10>(net, board, persp, dband),
+        _ => refresh_persp_band::<[i16; H]>(net, board, persp, dband),
+    }
+}
+
+/// Full eval (cp, net units, stm POV) of accumulators `us`/`them` at output bucket `b`.
+fn eval_parts(net: &Network, b: usize, us: &[i16; H], them: &[i16; H]) -> f64 {
+    let lin = (output_sum(net, b, us, them) / QA as i64 + net.out_b[b] as i64) as f64 / (QA as i64 * QB as i64) as f64;
+    let h = net.head.as_ref().map(|h| h.forward(b, us, them)).unwrap_or(0.0) as f64;
+    (lin + h) * SCALE as f64
+}
+
+pub(crate) const NNSIG_HEADER: &str = "eval,bucket,lin_cp,head_cp,nnzc_us,nnzc_them,nnzb_us,nnzb_them,xsum_us,xsum_them,\
+accmean_us,accmean_them,accsat_us,accsat_them,acczero_us,acczero_them,accabs_us,accabs_them,\
+z1act,z1sat,z1dead,z1edge,z1std,z2act,z2sat,z2dead,z2edge,\
+bk_prev,bk_next,bk_std,bk_range,exp_maxdiff,exp_meandiff,exp_n";
+
+/// The A2 signals for the current position, as one CSV fragment (see NNSIG_HEADER).
+pub(crate) fn nnsig(board: &Board) -> Option<String> {
+    let st = board.nnue.as_ref()?;
+    let net = &*st.net;
+    let acc = st.current();
+    let stm = board.side_to_move;
+    let pieces = board.bb.occ_all().count_ones();
+    let (us, them) = match stm {
+        Color::White => (&acc.v[0], &acc.v[1]),
+        Color::Black => (&acc.v[1], &acc.v[0]),
+    };
+    let b = bucket(pieces);
+    let eval = st.evaluate(stm, pieces);
+    let head = net.head.as_ref()?;
+    let p = head.probe(us, them);
+    let lin = |bb: usize| (output_sum(net, bb, us, them) / QA as i64 + net.out_b[bb] as i64) as f64 / (QA as i64 * QB as i64) as f64 * SCALE as f64;
+    let full: Vec<f64> = (0..BUCKETS).map(|bb| lin(bb) + p.head[bb] as f64 * SCALE as f64).collect();
+    let accstat = |a: &[i16; H]| {
+        let mut sum = 0i64;
+        let (mut sat, mut zero, mut abs) = (0u32, 0u32, 0i64);
+        for &v in a.iter() {
+            let c = (v as i32).clamp(0, 255);
+            sum += c as i64;
+            sat += (v >= 255) as u32;
+            zero += (v <= 0) as u32;
+            abs += (v as i64).abs();
+        }
+        (sum as f64 / H as f64, sat, zero, abs as f64 / H as f64)
+    };
+    let (mu, su, zu, au) = accstat(us);
+    let (mt, ss, zt, at) = accstat(them);
+    let zst = |z: &[f32]| {
+        let (mut act, mut sat, mut dead, mut edge) = (0, 0, 0, 0);
+        let mut s = 0.0f64;
+        let mut s2 = 0.0f64;
+        for &v in z {
+            let c = v.clamp(0.0, 1.0) as f64;
+            s += c;
+            s2 += c * c;
+            if v <= 0.0 {
+                dead += 1;
+            } else if v >= 1.0 {
+                sat += 1;
+            } else {
+                act += 1;
+            }
+            if v.abs() < 0.1 || (v - 1.0).abs() < 0.1 {
+                edge += 1;
+            }
+        }
+        let n = z.len() as f64;
+        (act, sat, dead, edge, (s2 / n - (s / n) * (s / n)).max(0.0).sqrt())
+    };
+    let (a1, s1, d1, e1, std1) = zst(&p.z1[b]);
+    let (a2, s2, d2, e2, _) = zst(&p.z2[b]);
+    let prev = if b > 0 { (full[b - 1] - full[b]).abs() } else { (full[b + 1] - full[b]).abs() };
+    let next = if b + 1 < BUCKETS { (full[b + 1] - full[b]).abs() } else { prev };
+    let m = full.iter().sum::<f64>() / BUCKETS as f64;
+    let std = (full.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / BUCKETS as f64).sqrt();
+    let lo = b.saturating_sub(1);
+    let hi = (b + 1).min(BUCKETS - 1);
+    let range = full[lo..=hi].iter().cloned().fold(f64::MIN, f64::max) - full[lo..=hi].iter().cloned().fold(f64::MAX, f64::min);
+    // Experts: move one perspective's band by +-1 (others unchanged).
+    let (mut emax, mut esum, mut en) = (0.0f64, 0.0f64, 0u32);
+    if <Active as Layout>::EXPERTS > 1 {
+        for persp in [stm, stm.opposite()] {
+            for d in [-1, 1] {
+                if let Some(a) = refresh_band_any(net, board, persp, d) {
+                    let e = if persp == stm { eval_parts(net, b, &a, them) } else { eval_parts(net, b, us, &a) };
+                    let diff = (e - eval as f64).abs();
+                    emax = emax.max(diff);
+                    esum += diff;
+                    en += 1;
+                }
+            }
+        }
+    }
+    let emean = if en > 0 { esum / en as f64 } else { 0.0 };
+    Some(format!(
+        "{eval},{b},{:.1},{:.1},{},{},{},{},{},{},{mu:.2},{mt:.2},{su},{ss},{zu},{zt},{au:.1},{at:.1},{a1},{s1},{d1},{e1},{std1:.4},{a2},{s2},{d2},{e2},{prev:.1},{next:.1},{std:.1},{range:.1},{emax:.1},{emean:.1},{en}",
+        lin(b),
+        p.head[b] as f64 * SCALE as f64,
+        p.nnz_chunks[0],
+        p.nnz_chunks[1],
+        p.nnz_bytes[0],
+        p.nnz_bytes[1],
+        p.xsum[0],
+        p.xsum[1],
+    ))
 }

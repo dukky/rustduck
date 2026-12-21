@@ -111,6 +111,16 @@ thread_local! {
     static SCRATCH: Box<std::cell::UnsafeCell<Scratch>> = Box::new(std::cell::UnsafeCell::new(Scratch::new()));
 }
 
+/// `HeadNet::probe` output (offline diagnostics).
+pub(crate) struct Probe {
+    pub(crate) nnz_chunks: [usize; 2],
+    pub(crate) nnz_bytes: [usize; 2],
+    pub(crate) xsum: [u32; 2],
+    pub(crate) head: [f32; BUCKETS],
+    pub(crate) z1: [[f32; H1]; BUCKETS],
+    pub(crate) z2: [[f32; H2]; BUCKETS],
+}
+
 #[derive(Clone)]
 pub(crate) struct HeadNet {
     w1: Vec<W1Bucket>,
@@ -174,6 +184,59 @@ impl HeadNet {
     #[allow(dead_code)] // to_bytes (tests)
     pub(crate) fn words(&self) -> &[i16] {
         &self.raw
+    }
+
+    /// Offline probe (`nnsig`): the pairwise input of `us`/`them`, then for
+    /// every output bucket the head output and its L1/L2 pre-activations, all
+    /// with the scalar reference kernels (the same integers as `forward`).
+    pub(crate) fn probe(&self, us: &[i16; H], them: &[i16; H]) -> Probe {
+        let mut x = Input([0; N_IN]);
+        let mut nnz = [0u16; NNZ_BUF];
+        let n_us = scalar::activate(us, &mut x.0[..HALF], 0, &mut nnz, 0);
+        let n = scalar::activate(them, &mut x.0[HALF..], HALF / 4, &mut nnz, n_us);
+        let mut p = Probe {
+            nnz_chunks: [n_us, n - n_us],
+            nnz_bytes: [x.0[..HALF].iter().filter(|&&v| v != 0).count(), x.0[HALF..].iter().filter(|&&v| v != 0).count()],
+            xsum: [x.0[..HALF].iter().map(|&v| v as u32).sum(), x.0[HALF..].iter().map(|&v| v as u32).sum()],
+            head: [0.0; BUCKETS],
+            z1: [[0.0; H1]; BUCKETS],
+            z2: [[0.0; H2]; BUCKETS],
+        };
+        for b in 0..BUCKETS {
+            let zi = scalar::l1(self, b, &x.0, &nnz[..n]);
+            let mut z = [0.0f32; H1];
+            for k in 0..H1 {
+                z[k] = zi[k] as f32 * (1.0 / Z1_DIV) + self.b1[b][k];
+            }
+            let mut z2 = self.b2[b];
+            for k in 0..KA {
+                let c = z[k].clamp(0.0, 1.0);
+                let u = c * c;
+                for m in 0..H2 {
+                    z2[m] += self.w2[b][k][m] * u;
+                }
+            }
+            let mut t = [0.0f32; H2];
+            for m in 0..H2 {
+                let c = z2[m].clamp(0.0, 1.0);
+                t[m] = self.w3[b][m] * (c * c);
+            }
+            let mut w = H2 / 2;
+            while w > 0 {
+                for m in 0..w {
+                    t[m] += t[m + w];
+                }
+                w /= 2;
+            }
+            let mut out = self.b3[b] + t[0];
+            if SKIP {
+                out += z[H1 - 1];
+            }
+            p.head[b] = out;
+            p.z1[b] = z;
+            p.z2[b] = z2;
+        }
+        p
     }
 
     /// The head's output for bucket `b`, in trainer units (1.0 = 400 cp).
