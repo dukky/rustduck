@@ -1,15 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "threat-net-ci",
-    "mode": "stc",
-    "test_id": "q-threat-net-ci-1221-0917",
-    "sha": "565ae2228ee2262b5a253bcdd298dce21d873b72",
-    "base_sha": "12f11fa7ff54a949e2e75c7c671403851edac92f",
-    "started": "2026-12-21T09:17:54Z",
-    "bench": 115791,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "3ed3612a960d10b2f5e40c390446baa2e9f6849f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
