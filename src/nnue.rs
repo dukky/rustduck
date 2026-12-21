@@ -1245,6 +1245,78 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
     e.bb = *bb;
 }
 
+/// The rows that turn `old` into `new` for perspective `persp` in king
+/// context `k`: (rows to add, how many, rows to subtract, how many).
+/// Piece kinds are read from four bit planes over the changed squares, so
+/// the only data-dependent branches are the ends of the two loops.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn diff_rows<'a, R: FtRow>(net: &'a Network, persp: Color, k: KingCtx, new: &PieceBBs, old: &PieceBBs) -> ([&'a R; 64], usize, [&'a R; 64], usize) {
+    let (mut a, mut s) = (0u64, 0u64);
+    let mut plane = [[0u64; 4]; 2]; // [add/sub][bit of side * 6 + kind]
+    for side in 0..2 {
+        let c = side ^ persp as usize;
+        for t in 0..6 {
+            let (add, sub) = (new[c][t] & !old[c][t], old[c][t] & !new[c][t]);
+            a |= add;
+            s |= sub;
+            for bit in 0..4 {
+                if (side * 6 + t) >> bit & 1 != 0 {
+                    plane[0][bit] |= add;
+                    plane[1][bit] |= sub;
+                }
+            }
+        }
+    }
+    let flip = k.flip as usize ^ if persp == Color::White { 0 } else { 56 };
+    let first = R::get(net, 0);
+    let mut rows = [[first; 64]; 2];
+    let mut n = [0usize; 2];
+    for (x, mut m) in [a, s].into_iter().enumerate() {
+        while m != 0 {
+            let sq = m.trailing_zeros() as usize;
+            let code: usize = (0..4).map(|bit| ((plane[x][bit] >> sq & 1) as usize) << bit).sum();
+            rows[x][n[x]] = R::get(net, k.base + code * 64 + (sq ^ flip));
+            n[x] += 1;
+            m &= m - 1;
+        }
+    }
+    (rows[0], n[0], rows[1], n[1])
+}
+
+/// `refresh_cached` by the one-pass x86 kernel; with `act` also the head's
+/// L1 input and (`EVAL`) output sum of the result. `None` (nothing done)
+/// when the row type or the CPU has no such kernel.
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn refresh_fused<const EVAL: bool, R: FtRow>(
+    net: &Network,
+    e: &mut CacheEntry,
+    persp: Color,
+    k: KingCtx,
+    bb: &PieceBBs,
+    out: &mut [i16; H],
+    w: &[i16; H],
+    half: usize,
+    act: Option<&mut head::Scratch>,
+) -> Option<i64> {
+    let (adds, na, subs, ns) = diff_rows::<R>(net, persp, k, bb, &e.bb);
+    let (adds, subs) = (&adds[..na], &subs[..ns]);
+    let sum = if let Some(a) = act {
+        let hx = head::CHUNKS * 2;
+        let x = &mut a.x.0[half * hx..(half + 1) * hx];
+        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
+        a.n = n;
+        sum
+    } else {
+        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
+        if EVAL { simd::screlu_dot(out, w) } else { 0 }
+    };
+    e.bb = *bb;
+    Some(sum)
+}
+
 /// Feature changes of one move: at most two additions and two removals
 /// (castling: king + rook; capture-promotion: pawn + victim removed).
 #[derive(Clone, Copy, Default)]
@@ -1704,6 +1776,14 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
             let bb = dst.m.bb;
+            #[cfg(target_arch = "x86_64")]
+            if const { R::NARROW && !R::LO2 } {
+                let e = &mut c[pi * 2 * L::KB + k.slot()];
+                if let Some(x) = refresh_fused::<EVAL, R>(net, e, persp, k, &bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut()) {
+                    sum += x;
+                    continue;
+                }
+            }
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], w);
