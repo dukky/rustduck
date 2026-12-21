@@ -19,8 +19,9 @@ sources 111-115), by bytes. Throughput at the 1/10 recipe was 1.29M pos/s (about
 ## What fresh data exists (verified 21 Dec)
 
 The data comes from 13 packed VPS files, seed 900001, 5,000 nodes, with disjoint and contiguous game ranges.
-Copies are on the gateway (`/home/duk/datagen/ovh-vps-2026-12-19`, `-20`) and on the desktop's E drive.
-The four 19 Dec unscaled files are also in `~/rustduck-data/vps/900001` on `/`.
+Copies are on the gateway (`/home/duk/datagen/ovh-vps-2026-12-19`, `-20`). The desktop's E-drive copy
+(`/mnt/e/vps-1220`) was lost when E failed on 21 Dec. On the desktop's `/` (sha256-checked 21 Dec): the four
+19 Dec unscaled files in `~/rustduck-data/vps/900001`, the seven 20 Dec files in `~/rustduck-data/vps/900001-20dec`.
 
 - **Neutral labels, usable:** 252.3M. The 19 Dec batch is 140.9M (game indices 0..1,457,000), made by a binary
   older than label scaling (`labelscale: none`). The 20 Dec batch is 111.4M (1,697,000..2,977,000), made by
@@ -62,3 +63,25 @@ fresh data no better per position than our older self-play (+0.7 +- 9.3, 4 passe
 Reopen it only if datagen becomes free (e.g. capped CI datagen in idle windows) and ~1B neutral positions
 accumulate. The 1/10 repetition-matched design is ready. The trainer patch `RD_CHUNK_KEEP_SRC` (per-source keep
 rates, nested inside the control's subset) is built on the desktop as `bin/nnue-trainer-cuda-ftsub2`.
+
+## Trainer loader threads at the production shape (21 Dec, desktop 1080 Ti at its 150 W cap)
+
+This test checks the claim behind `715c322f` (default 6 loader threads) and its revert `8c83980e`. It used the
+main trainer (`17989f08`) at the production shape and flags: kb16m-s4, H1536, `--half`, pairwise head, batch
+16384, stride 4, 64M shuffle buffer, the 116-source pool. Four runs were interleaved (0, 6, 0, 6 threads),
+10 minutes each, with the OpenBench worker running (load 7-11 on 12 threads). Rates are the trainer's
+per-minute progress lines after the first two minutes.
+
+| loader threads | run | steady rate (M pos/s) |
+|---|---|---|
+| 0 | 1 | 1.11 (7 readings, all 1.11) |
+| 6 | 2 | 1.09-1.10 |
+| 0 | 3 | 1.11 |
+| 6 | 4 | 1.09-1.10 |
+
+The GPU ran at 99% utilisation and ~143 W of its 150 W cap throughout. **At the production shape the GPU is
+the limit, not the data producer, and extra loader threads change nothing at steady state** (6 threads ~1%
+slower, within noise; they only shorten the first minute). Two earlier figures of 597k (0 threads) and 965k
+(6 threads) used batch 32768. They do not describe production runs, so reverting the default was harmless. Faster
+training now needs kernel work (or a higher power cap, which is the owner's call). An nvprof breakdown at this
+shape is chained after the calibration arm.
