@@ -1236,6 +1236,55 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_r(AdamC c, float *pw, 
     adam_ft_impl<0>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, nullptr, lazy);
 }
 
+// Lazy mode's split of adam_ft (NNUE_CUDA_ADAM=rows): adam_ft_f does the
+// factoriser's step from every active bucket row's partials (bucket order),
+// then adam_ft_rows updates W, one block per (256 columns, active row), so
+// every access is a contiguous 1 KB run and inactive rows cost nothing.
+// Same sums, orders and adam1 calls as adam_ft_impl.
+extern "C" __global__ void __launch_bounds__(256) adam_ft_f(AdamC c, float *__restrict__ pf, float *__restrict__ mf,
+                                                          float *__restrict__ vf, const float *__restrict__ part,
+                                                          const int *__restrict__ ilo,
+                                                          const uint8_t *__restrict__ active, int H, int kb) {
+    size_t nf = (size_t)INPUTS * H, e = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= nf) return;
+    int f = e / H;
+    float gf = 0.0f;
+    for (int b = 0; b < kb; b++) {
+        float s = 0.0f;
+        if (active[b * INPUTS + f])
+            for (int k = ilo[b]; k < ilo[b + 1]; k++) s += part[(size_t)k * nf + e];
+        gf += s;
+    }
+    float pp = pf[e], mm = mf[e], vv = vf[e];
+    adam1(c, c.decay, pp, mm, vv, gf, c.ftc);
+    pf[e] = pp;
+    mf[e] = mm;
+    vf[e] = vv;
+}
+
+extern "C" __global__ void __launch_bounds__(256) adam_ft_rows(AdamC c, float *__restrict__ pw, float *__restrict__ mw,
+                                                             float *__restrict__ vw, const float *__restrict__ pf,
+                                                             float *__restrict__ wt, __half *__restrict__ wth,
+                                                             const float *__restrict__ part, const int *__restrict__ ilo,
+                                                             const uint32_t *__restrict__ rows, int H, int fac) {
+    int row = rows[blockIdx.y], b = row / INPUTS, col = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t nf = (size_t)INPUTS * H, e = (size_t)(row % INPUTS) * H + col, i = (size_t)row * H + col;
+    float pp = pw[i], mm = mw[i], vv = vw[i], fp = fac ? pf[e] : 0.0f;
+    float g = 0.0f;
+    for (int k = ilo[b]; k < ilo[b + 1]; k++) g += part[(size_t)k * nf + e];
+    adam1(c, c.decay, pp, mm, vv, g, fac ? CLIP : c.ftc);
+    float w = fac ? fminf(fmaxf(pp + fp, -c.ftc), c.ftc) : pp;
+    if (fac && c.ftc < CLIP) pp = w - fp;
+    w = ft_fq(w, c.fts);
+    pw[i] = pp;
+    mw[i] = mm;
+    vw[i] = vv;
+    if (wth)
+        wth[i] = __float2half_rn(w);
+    else
+        wt[i] = w;
+}
+
 // Lazy AdamW of the FT rows, exact (own design; the idea of skipping rows
 // without a gradient is the standard "lazy/sparse Adam"). adam_ft skips the
 // rows a batch did not touch; this kernel replays their skipped steps when
@@ -1284,6 +1333,62 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
         }
         mw[i] = mm;
         vw[i] = vv;
+    }
+    float fv = fac ? pf[(size_t)(r % INPUTS) * H + col] : 0.0f;
+    float w = fac ? fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) : pp;
+    if (fac && ct.ftc < CLIP) pp = w - fv;
+    w = ft_fq(w, ct.fts);
+    pw[i] = pp;
+    if (wth)
+        wth[i] = __float2half_rn(w);
+    else
+        wt[i] = w;
+}
+
+// adam_catchup with the steps' constants staged in shared memory, CUS at a
+// time (each replayed step's 28-byte global load was in the dependent
+// chain). Same steps in the same order. NNUE_CUDA_CUS=1.
+#define CUS 64
+extern "C" __global__ void __launch_bounds__(256) adam_catchup_s(AdamC *hist, int cap, AdamC ct, int t,
+                                                             const uint32_t *list, int n, float *pw, float *mw,
+                                                             float *vw, const float *pf, float *wt, __half *wth, int H,
+                                                             int fac, float gz, float one) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) hist[t % cap] = ct;
+    if ((int)blockIdx.y >= n) return;
+    int r = list[2 * blockIdx.y], l = list[2 * blockIdx.y + 1];
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t i = (size_t)r * H + col;
+    float pp = pw[i], mm = mw[i], vv = vw[i];
+    __shared__ AdamC hc[CUS];
+    float clip = fac ? CLIP : ct.ftc;
+    const bool z = __float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u;
+    if (z) pp = fminf(fmaxf(pp, -clip), clip);
+    {
+        // Phase 0: replay steps; 1: m is fixed, only v decays; 2: done.
+        int ph = z ? 2 : 0;
+        for (int s0 = l + 1; s0 <= t; s0 += CUS) {
+            int ns = min(CUS, t + 1 - s0);
+            __syncthreads();
+            for (int k = threadIdx.x; k < ns; k += blockDim.x) hc[k] = s0 + k == t ? ct : hist[(s0 + k) % cap];
+            __syncthreads();
+            for (int k = 0; k < ns && ph < 2; k++) {
+                if (ph == 0) {
+                    uint32_t m0 = __float_as_uint(mm);
+                    adam1(hc[k], one, pp, mm, vv, gz, clip);
+                    if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) ph = 1;
+                } else {
+                    float v1 = __fmul_rn(0.999f, vv);
+                    if (__float_as_uint(v1) == __float_as_uint(vv))
+                        ph = 2;
+                    else
+                        vv = v1;
+                }
+            }
+        }
+        if (!z) {
+            mw[i] = mm;
+            vw[i] = vv;
+        }
     }
     float fv = fac ? pf[(size_t)(r % INPUTS) * H + col] : 0.0f;
     float w = fac ? fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) : pp;

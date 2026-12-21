@@ -213,6 +213,8 @@ struct Slot {
     hact: HBuf<u8>,
     /// Lazy AdamW: (row, last update) pairs for adam_catchup.
     hcu: HBuf<u32>,
+    /// Lazy AdamW: the batch's active rows, for adam_ft_rows.
+    har: HBuf<u32>,
     hloss: HBuf<f32>,
     ss: DBuf<GSample>,
     order: DBuf<u32>,
@@ -228,6 +230,7 @@ struct Slot {
     grp: DBuf<u32>,
     active: DBuf<u8>,
     cu: DBuf<u32>,
+    ar: DBuf<u32>,
     loss: DBuf<f32>,
     /// Recorded on the compute stream after this slot's batch (and its loss
     /// download), and on the copy stream after its inputs are uploaded.
@@ -256,6 +259,7 @@ impl Slot {
             hgrp: HBuf::new(b / HG + buckets + 1),
             hact: HBuf::new(rows),
             hcu: HBuf::new(2 * rows),
+            har: HBuf::new(rows),
             hloss: HBuf::new(b),
             ss: DBuf::new(b),
             order: DBuf::new(b),
@@ -270,6 +274,7 @@ impl Slot {
             grp: DBuf::new(b / HG + buckets + 1),
             active: DBuf::new(rows),
             cu: DBuf::new(2 * rows),
+            ar: DBuf::new(rows),
             loss: DBuf::new(b),
             done,
             copied,
@@ -371,6 +376,9 @@ struct Kernels {
     adam_ft_s: Handle,
     adam_ft_r: Handle,
     adam_catchup: Handle,
+    adam_catchup_s: Handle,
+    adam_ft_f: Handle,
+    adam_ft_rows: Handle,
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
@@ -513,6 +521,9 @@ impl GpuTrainer {
             adam_ft_s: get("adam_ft_s"),
             adam_ft_r: get("adam_ft_r"),
             adam_catchup: get("adam_catchup"),
+            adam_catchup_s: get("adam_catchup_s"),
+            adam_ft_f: get("adam_ft_f"),
+            adam_ft_rows: get("adam_ft_rows"),
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
@@ -662,7 +673,8 @@ impl GpuTrainer {
             P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }),
             I(h as i32), I((self.fl > 0) as i32), F(0.0), F(1.0),
         ];
-        launch(self.k.adam_catchup, ((h / bs) as u32, n.max(1) as u32), bs as u32, st, &args);
+        let kc = if std::env::var_os("NNUE_CUDA_CUS").is_some() { self.k.adam_catchup_s } else { self.k.adam_catchup };
+        launch(kc, ((h / bs) as u32, n.max(1) as u32), bs as u32, st, &args);
     }
 }
 
@@ -844,7 +856,7 @@ impl Backend for GpuTrainer {
         // Lazy AdamW: this batch's rows that earlier batches skipped, to be
         // replayed up to the last step (t) before the forward reads them; all
         // stale rows every hist.n - 8 steps (the replay reads hist).
-        let mut ncu = 0;
+        let (mut ncu, mut nar) = (0, 0);
         if self.lazy {
             let t = opt.step;
             let full = t - self.last_full >= (self.hist.n - 8) as u64;
@@ -854,9 +866,12 @@ impl Backend for GpuTrainer {
                 self.last_full = t;
             }
             // adam_ft updates this batch's rows at step t + 1.
-            for (l, &a) in self.last.iter_mut().zip(act.iter()) {
+            let ar = sl.har.slice();
+            for (r, (l, &a)) in self.last.iter_mut().zip(act.iter()).enumerate() {
                 if a != 0 {
                     *l = t + 1;
+                    ar[nar] = r as u32;
+                    nar += 1;
                 }
             }
         }
@@ -883,6 +898,9 @@ impl Backend for GpuTrainer {
         }
         if ncu > 0 {
             sl.cu.up_async(&sl.hcu, 2 * ncu, cs);
+        }
+        if nar > 0 {
+            sl.ar.up_async(&sl.har, nar, cs);
         }
         ck(unsafe { cuEventRecord(sl.copied, cs) }, "event record");
         ck(unsafe { cuStreamWaitEvent(st, sl.copied, 0) }, "wait event");
@@ -1019,6 +1037,21 @@ impl Backend for GpuTrainer {
             _ if kb <= 32 && std::env::var_os("NNUE_CUDA_NO_ADAMS").is_none() => (k.adam_ft_s, (kb * 256 * 4) as u32),
             _ => (k.adam_ft_r, 0),
         };
+        if am == "rows" && self.lazy {
+            let bs = if h % 256 == 0 { 256 } else { 64 };
+            if self.fl > 0 {
+                launch(k.adam_ft_f, ((INPUTS * h).div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32)]);
+            }
+            if nar > 0 {
+                launch(
+                    k.adam_ft_rows,
+                    ((h / bs) as u32, nar as u32),
+                    bs as u32,
+                    st,
+                    &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(sl.ar.ptr), I(hi), I((self.fl > 0) as i32)],
+                );
+            }
+        } else {
         launch_sh(
             adam,
             ((INPUTS * h).div_ceil(256) as u32, 1),
@@ -1027,6 +1060,7 @@ impl Backend for GpuTrainer {
             st,
             &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
         );
+        }
         mark(11);
         // Join: adam_flat needs the rest / head gradients.
         if let Some((s2, _, join)) = self.side {
