@@ -1332,8 +1332,14 @@ impl Delta {
     }
 }
 
-fn move_delta(board: &Board, mv: Move) -> Delta {
-    let mut d = Delta::default();
+/// Writes `mv`'s feature delta into `d`, in place. A delta built on the stack
+/// and then copied is read back with one wide load right after its narrow
+/// field writes, which the CPU cannot forward from its store buffer: the load
+/// waits until those stores have reached the cache.
+#[inline(always)]
+fn move_delta(board: &Board, mv: Move, d: &mut Delta) {
+    d.n_add = 0;
+    d.n_sub = 0;
     let moving = board.squares[mv.from() as usize].expect("nnue: no piece on from square");
     let mut placed = moving;
     if let Some(promo) = mv.promotion() {
@@ -1363,17 +1369,16 @@ fn move_delta(board: &Board, mv: Move) -> Delta {
             d.add(rt, rook);
         }
     }
-    d
 }
 
-/// Piece bitboards after `d` is applied to `board`.
-fn bb_after(board: &Board, d: &Delta) -> PieceBBs {
-    let mut bb = board.bb.pieces;
+/// Piece bitboards after `d` is applied to `board`, written in place (see
+/// `move_delta`).
+fn bb_after(board: &Board, d: &Delta, bb: &mut PieceBBs) {
+    *bb = board.bb.pieces;
     for &(sq, p) in d.sub[..d.n_sub].iter().chain(d.add[..d.n_add].iter()) {
         let p = p.unwrap();
         bb[p.color as usize][p.kind as usize] ^= 1u64 << sq;
     }
-    bb
 }
 
 /// One ply of the accumulator stack: the move's feature delta from the
@@ -1479,18 +1484,18 @@ impl<L: Layout> NnueState<L> {
     /// Called by `make_move` before the board changes.
     #[inline]
     pub(crate) fn push_move(&mut self, board: &Board, mv: Move) {
-        let delta = move_delta(board, mv);
         let stack = self.stack.get_mut();
         self.top += 1;
         if self.top == stack.len() {
-            stack.push(Slot { delta, ..Slot::EMPTY });
+            stack.push(Slot::EMPTY);
             self.accs.get_mut().push(Accumulator::ZERO);
-        } else {
-            stack[self.top].delta = delta;
         }
+        let (below, above) = stack.split_at_mut(self.top);
+        let slot = &mut above[0];
+        move_delta(board, mv, &mut slot.delta);
         if L::REFRESH {
-            let prev = stack[self.top - 1].ctx;
-            let slot = &mut stack[self.top];
+            let delta = &slot.delta;
+            let prev = below[self.top - 1].ctx;
             slot.ctx = prev;
             slot.refresh = [false; 2];
             let moving = delta.sub[0].1.unwrap();
@@ -1521,7 +1526,7 @@ impl<L: Layout> NnueState<L> {
                         band[pi] = b;
                         slot.ctx[pi] = KingCtx { base: b + prev[pi].base % L::BAND_SPAN, ..prev[pi] };
                         slot.refresh[pi] = true;
-                        slot.bb = bb_after(board, &delta);
+                        bb_after(board, delta, &mut slot.bb);
                     }
                 }
                 band
@@ -1533,7 +1538,7 @@ impl<L: Layout> NnueState<L> {
                         slot.ctx[pi] = KingCtx { base: band + k.base % L::BAND_SPAN, ..*k };
                         slot.refresh[pi] = true;
                     }
-                    slot.bb = bb_after(board, &delta);
+                    bb_after(board, delta, &mut slot.bb);
                 }
                 [band; 2]
             } else {
@@ -1546,7 +1551,7 @@ impl<L: Layout> NnueState<L> {
                 if k != slot.ctx[pi] {
                     slot.ctx[pi] = k;
                     slot.refresh[pi] = true;
-                    slot.bb = bb_after(board, &delta);
+                    bb_after(board, delta, &mut slot.bb);
                 }
             }
         }
@@ -1562,7 +1567,7 @@ impl<L: Layout> NnueState<L> {
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
         let net = &*self.net;
-        let d = slot.delta;
+        let d = &slot.delta;
         for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
             if L::REFRESH && slot.refresh[pi] {
                 continue;
@@ -1758,7 +1763,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     b: usize,
     mut act: Option<&mut head::Scratch>,
 ) -> i64 {
-    let d = dst.m.delta;
+    let m = dst.m;
+    let d = &m.delta;
     let mut sum = 0i64;
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
         let w = if EVAL { out_half(net, b, persp == stm) } else { &net.ft_b };
@@ -1766,16 +1772,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let half = if persp == stm { 0 } else { 1 };
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
-            let bb = dst.m.bb;
             #[cfg(target_arch = "x86_64")]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
-                if let Some(x) = refresh_fused::<EVAL, R>(net, e, persp, k, &bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut()) {
+                if let Some(x) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut()) {
                     sum += x;
                     continue;
                 }
             }
-            refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &bb, &mut dst.acc.v[pi]);
+            refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], w);
             }
