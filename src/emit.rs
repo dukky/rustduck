@@ -60,9 +60,9 @@ pub(crate) mod avx512 {
 
     /// AVX-512 with 16-bit compress (VBMI2): Ice Lake and later, Zen 4 and later.
     pub(crate) fn available() -> bool {
-        is_x86_feature_detected!("avx512f")
-            && is_x86_feature_detected!("avx512bw")
-            && is_x86_feature_detected!("avx512vbmi2")
+        // `enabled` = AVX-512F/BW present and not turned off by
+        // RUSTDUCK_NO_AVX512, so that switch gives the whole AVX2 path.
+        crate::nnue::avx512::enabled() && is_x86_feature_detected!("avx512vbmi2")
     }
 
     /// VPCOMPRESSW over each 32-square half: all candidate moves of a half
