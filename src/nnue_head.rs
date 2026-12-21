@@ -832,7 +832,6 @@ pub(crate) mod kernels {
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod kernels {
     use super::*;
-    use super::super::ftp::x86 as ftp_x86;
     use std::arch::x86_64::*;
 
     #[inline(always)]
@@ -1250,7 +1249,7 @@ pub(crate) mod kernels {
                 ($o:expr) => {{
                     let o: usize = $o;
                     if T::PAIR == 32 {
-                        let d = ftp_x86::pairs256(&adds[..NA], &subs[..NS], o);
+                        let d = super::super::ftp::x86::pairs256(&adds[..NA], &subs[..NS], o);
                         let v0 = _mm256_add_epi16(ld!(src.as_ptr().add(o)), d[0]);
                         let v1 = _mm256_add_epi16(ld!(src.as_ptr().add(o + 16)), d[1]);
                         (store!(v0, o), store!(v1, o + 16))
@@ -1346,7 +1345,7 @@ pub(crate) mod kernels {
                     // Lanes o..o + 64, updated, stored and clamped.
                     let mut delta2 = |o: usize| {
                         let [v0, v1] = if T::PAIR == 64 {
-                            let d = ftp_x86::pairs512(&adds[..NA], &subs[..NS], o);
+                            let d = super::super::ftp::x86::pairs512(&adds[..NA], &subs[..NS], o);
                             [_mm512_add_epi16(ld(src.as_ptr().add(o)), d[0]), _mm512_add_epi16(ld(src.as_ptr().add(o + 32)), d[1])]
                         } else {
                             [delta(o), delta(o + 32)]
@@ -1534,13 +1533,40 @@ pub(crate) mod kernels {
                     _mm256_cvtepi8_epi16(_mm_loadu_si128((*$r as *const T as *const u8).add($o) as *const __m128i))
                 };
             }
+            // Paired rows (`I8x4Pair`): `$a` and `$s` hold the same lanes of an
+            // added and a subtracted row, byte 128 = weight 0.
+            let none = _mm256_set1_epi8(-128);
+            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            macro_rules! bytes {
+                ($r:expr, $o:expr) => {
+                    _mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i)
+                };
+            }
+            macro_rules! pair {
+                ($d:ident, $a0:expr, $s0:expr, $a1:expr, $s1:expr) => {{
+                    let (a0, s0, a1, s1) = ($a0, $s0, $a1, $s1);
+                    $d[0] = _mm256_add_epi16($d[0], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a0, s0), by4));
+                    $d[1] = _mm256_add_epi16($d[1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a0, s0), by4));
+                    $d[2] = _mm256_add_epi16($d[2], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a1, s1), by4));
+                    $d[3] = _mm256_add_epi16($d[3], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a1, s1), by4));
+                }};
+            }
             for i in (0..HALF).step_by(32) {
                 let o = [i, i + 16, i + HALF, i + HALF + 16];
                 let mut d = [lo; 4];
                 if T::PAIR != 0 {
-                    // Lanes i.. and i + HALF.., each as two vectors (exact i16 deltas).
-                    let (d0, d1) = (ftp_x86::pairs256(adds, subs, i), ftp_x86::pairs256(adds, subs, i + HALF));
-                    d = [d0[0], d0[1], d1[0], d1[1]];
+                    // As `ftp::x86::pairs256`, for both halves per pair of rows;
+                    // the longer list's extra rows go with zero weights.
+                    let m = adds.len().min(subs.len());
+                    for (a, s) in adds.iter().zip(subs) {
+                        pair!(d, bytes!(a, i), bytes!(s, i), bytes!(a, i + HALF), bytes!(s, i + HALF));
+                    }
+                    for a in &adds[m..] {
+                        pair!(d, bytes!(a, i), none, bytes!(a, i + HALF), none);
+                    }
+                    for s in &subs[m..] {
+                        pair!(d, none, bytes!(s, i), none, bytes!(s, i + HALF));
+                    }
                 } else {
                     for r in adds {
                         d[0] = _mm256_add_epi16(d[0], wide!(r, o[0]));
@@ -1624,13 +1650,40 @@ pub(crate) mod kernels {
                     _mm512_cvtepi8_epi16(_mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i))
                 };
             }
+            // Paired rows (`I8x4Pair`): `$a` and `$s` hold the same lanes of an
+            // added and a subtracted row, byte 128 = weight 0.
+            let none = _mm512_set1_epi8(-128);
+            let by4 = _mm512_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            macro_rules! bytes {
+                ($r:expr, $o:expr) => {
+                    _mm512_loadu_si512((*$r as *const T as *const u8).add($o) as *const __m512i)
+                };
+            }
+            macro_rules! pair {
+                ($d:ident, $a0:expr, $s0:expr, $a1:expr, $s1:expr) => {{
+                    let (a0, s0, a1, s1) = ($a0, $s0, $a1, $s1);
+                    $d[0] = _mm512_add_epi16($d[0], _mm512_maddubs_epi16(_mm512_unpacklo_epi8(a0, s0), by4));
+                    $d[1] = _mm512_add_epi16($d[1], _mm512_maddubs_epi16(_mm512_unpackhi_epi8(a0, s0), by4));
+                    $d[2] = _mm512_add_epi16($d[2], _mm512_maddubs_epi16(_mm512_unpacklo_epi8(a1, s1), by4));
+                    $d[3] = _mm512_add_epi16($d[3], _mm512_maddubs_epi16(_mm512_unpackhi_epi8(a1, s1), by4));
+                }};
+            }
             for i in (0..HALF).step_by(64) {
                 let o = [i, i + 32, i + HALF, i + HALF + 32];
                 let mut d = [lo; 4];
                 if T::PAIR != 0 {
-                    // Lanes i.. and i + HALF.., each as two vectors (exact i16 deltas).
-                    let (d0, d1) = (ftp_x86::pairs512(adds, subs, i), ftp_x86::pairs512(adds, subs, i + HALF));
-                    d = [d0[0], d0[1], d1[0], d1[1]];
+                    // As `ftp::x86::pairs512`, for both halves per pair of rows;
+                    // the longer list's extra rows go with zero weights.
+                    let m = adds.len().min(subs.len());
+                    for (a, s) in adds.iter().zip(subs) {
+                        pair!(d, bytes!(a, i), bytes!(s, i), bytes!(a, i + HALF), bytes!(s, i + HALF));
+                    }
+                    for a in &adds[m..] {
+                        pair!(d, bytes!(a, i), none, bytes!(a, i + HALF), none);
+                    }
+                    for s in &subs[m..] {
+                        pair!(d, none, bytes!(s, i), none, bytes!(s, i + HALF));
+                    }
                 } else {
                     for r in adds {
                         d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));
