@@ -2433,6 +2433,8 @@ fn negamax_body(
                 if params.lmr_adapt {
                     r += engine.lmr_adapt.adj;
                 }
+                #[cfg(feature = "lmrstats")]
+                lmrstat::with(|s| s.frac[(r + crate::tunables::lmr_round_1024()).rem_euclid(1024) as usize / 8] += 1);
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -4234,12 +4236,14 @@ pub(crate) mod lmrstat {
         pub c: [[[Cell; RB]; DB]; NT],
         pub probe_every: u64,
         pub fl_count: u64,
+        pub frac: [u64; 128],
     }
     thread_local! {
         pub(crate) static S: RefCell<Stats> = RefCell::new(Stats {
             c: [[[Cell::default(); RB]; DB]; NT],
             probe_every: crate::env_var("LMR_PROBE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             fl_count: 0,
+            frac: [0; 128],
         });
     }
     pub(crate) fn dbucket(depth: i32) -> usize {
@@ -4279,6 +4283,11 @@ pub(crate) mod lmrstat {
     }
     pub(crate) fn dump(label: &str) {
         with(|s| {
+            let tot: u64 = s.frac.iter().sum();
+            if tot > 0 {
+                let top: Vec<String> = s.frac.iter().enumerate().filter(|(_, &c)| c * 20 > tot).map(|(i, c)| format!("{}:{:.1}%", i * 8, 100.0 * *c as f64 / tot as f64)).collect();
+                println!("lmrfrac {label} {} first8={:.1}% last8={:.1}%", top.join(" "), 100.0 * s.frac[0] as f64 / tot as f64, 100.0 * s.frac[127] as f64 / tot as f64);
+            }
             println!("lmrstat {label} nt db rb n fh conf probes misses");
             for (nt, a) in s.c.iter().enumerate() {
                 for (db, b) in a.iter().enumerate() {
