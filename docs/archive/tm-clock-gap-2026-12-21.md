@@ -49,3 +49,27 @@ annotations. Its current-game PGN sample does not include a time-control
 tag. Completed archive PGNs could add an external validation cohort once
 their time controls and annotation semantics are verified.
 [CCRL game export](https://ccrl.live/16064/pgn) · [CCRL archive](https://ccrl.live/pgns/)
+
+## Laptop holdout
+
+Stopping-loss models were fit and calibrated on the corrected 120+1 ladder
+traces. The laptop corpus was held out in full, with no overlapping openings.
+This compares the basic rule, linear models, and eight-unit nets, with and
+without the opponent clock. There were 48 reference-labelled turns per arm.
+
+At matched mean node spend, all policies tied the current rule's move loss,
+0.010704 in the equal arm and 0.001881 in the asymmetric arm. Using the
+unadjusted ladder calibration, the nets spent more nodes in both arms and
+did not improve loss. The labelled asymmetric turns had a median projected
+clock-rule shift of 8.75%. A sweep of ±20% around the current soft budget
+found a lower-loss stopping point on only one of the 48 asymmetric turns,
+versus five of 48 equal-clock turns. The test verifies exposure to large
+clock gaps, with few opportunities to learn a better stopping decision.
+
+Self-play with assigned clock odds supplies controlled inputs and search
+traces. The deeper replay supplies labels for move quality. A live game
+comparison with the learned policy enabled is needed to estimate the effect
+on game score. For test 24, hold out whole opening pairs before fitting and
+report how many turns actually change loss when the budget changes. A later
+peer match can check whether the learned allocation transfers to another
+engine's clock behavior.
