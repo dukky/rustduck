@@ -231,6 +231,31 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
     raw * (p.rule50_div - clock) / p.rule50_div
 }
 
+/// Control arm for the NNUE sensitivity classes: the same 3 classes from
+/// obvious board features instead (2 = some piece of either side hangs:
+/// attacked and undefended or attacked by a cheaper piece; 0 = nothing
+/// hangs and |eval| < 40 engine units (80 net cp); else 1).
+const SENS_CHEAP: bool = true;
+
+fn cheap_class(board: &Board, raw_eval: i32) -> u8 {
+    for side in [Color::White, Color::Black] {
+        let enemy = threat_maps(board, side.opposite());
+        let own = threat_maps(board, side);
+        let p = &board.bb.pieces[color_index(side)];
+        let kinds = [PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen];
+        for (k, kind) in kinds.iter().enumerate() {
+            if p[k] & enemy.all & (!own.all | enemy.by_lesser(*kind)) != 0 {
+                return 2;
+            }
+        }
+    }
+    if raw_eval.abs() < 40 {
+        0
+    } else {
+        1
+    }
+}
+
 /// Folds a finished negamax node into the correction history, when its
 /// result says something about the static eval's error (see above).
 #[allow(clippy::too_many_arguments)]
@@ -1913,7 +1938,12 @@ fn negamax_body(
     let sens_pct = if static_eval.is_some()
         && (crate::tunables::sens_low_pct() != 100 || crate::tunables::sens_high_pct() != 100)
     {
-        match engine.eval_cache.sens_class(key) {
+        let class = if SENS_CHEAP {
+            cheap_class(board, raw_static_eval.unwrap_or(0))
+        } else {
+            engine.eval_cache.sens_class(key)
+        };
+        match class {
             0 => crate::tunables::sens_low_pct(),
             2 => crate::tunables::sens_high_pct(),
             _ => 100,
