@@ -24,3 +24,6 @@ to equal shares as the material values allow.
 - **D2, are queens special?** On the shipped net, splitting every band by "faces a queen" must be the best, or within
   2 standard errors of the best, among the yes/no splits tried (rooks, minors, own material, pawns). If D1 passes
   and D2 fails, report the better split instead.
+
+Boundaries of q4 from shares (every 4th val-g19 record, before any loss was looked at): no faced queen 0-6 / 8-22
+(27.3% / 27.8%), faced queen 9-26 / 28+ (21.6% / 23.3%).
