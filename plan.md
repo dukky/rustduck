@@ -456,7 +456,8 @@ management. A direction to look into later, not a queued experiment.
       The zero setting is the control. The existing spending caps and hard deadline apply. Next timed
       diagnostic slot, subject to coordinator scheduling: 200 opening pairs at 40/60 (a short proxy for
       40/15). Check how often the budgets diverge, total time used and time losses. Report the score with
-      its interval. The acceptance test is LTC [0, 5].
+      its interval. The acceptance test is LTC [0, 5]. Correctness CI passed on `f3b1a627` with bench
+      121535. [CI run](https://github.com/dukky/rustduck/actions/runs/50775171423).
    2. **Learned allocation.** Start with the signed reference-score gain from one more completed iteration
       and its additional cost. Opponent clock and increment say how scarce that cost is relative to the other
       side's resources. Next test predicted loss from stopping, which estimates the upside still available;
