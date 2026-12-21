@@ -394,13 +394,17 @@ pub(crate) struct Search {
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
     /// Adaptive LMR (AdaptLmrGain, 0 = off): running over-reduction index,
-    /// 1024 = reduced quiets fail high at the rates main shows (see adapt_lmr_offset).
-    adapt_index: i32,
+    /// 1 << 20 = reduced quiets fail high at the rates main shows (see
+    /// adapt_lmr_offset); fine units so the shift decay does not round away.
+    adapt_index: i64,
     /// Diagnostics (tune build only): per depth bucket, reduced quiet searches,
     /// how many failed high, how many the full-depth re-search confirmed, and
     /// the summed reduction in plies.
     #[cfg(feature = "tune")]
     pub(crate) lmr_stat: [[u64; 6]; ADAPT_BUCKETS],
+    /// Tune build: sum and count of applied adaptive offsets.
+    #[cfg(feature = "tune")]
+    pub(crate) adapt_off: (i64, i64),
 }
 
 /// Depth buckets of the adaptive LMR controller: 3-4, 5-6, 7-9, 10-13, 14+.
@@ -458,9 +462,11 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
-            adapt_index: crate::tunables::adapt_lmr_target_pct() * 1024 / 100,
+            adapt_index: ((crate::tunables::adapt_lmr_target_pct() as i64) << 20) / 100,
             #[cfg(feature = "tune")]
             lmr_stat: [[0; 6]; ADAPT_BUCKETS],
+            #[cfg(feature = "tune")]
+            adapt_off: (0, 0),
         }
     }
 
@@ -477,8 +483,9 @@ impl Search {
             return 0;
         }
         let target = crate::tunables::adapt_lmr_target_pct() * 1024 / 100;
+        let index = (self.adapt_index >> 10) as i32;
         let max = crate::tunables::adapt_lmr_max_1024();
-        ((target - self.adapt_index) * gain / 1024).clamp(-max, max)
+        ((target - index) * gain / 1024).clamp(-max, max)
     }
 
     #[inline(always)]
@@ -486,7 +493,7 @@ impl Search {
         if crate::tunables::adapt_lmr_gain() == 0 {
             return;
         }
-        let x = if failed_high { (1024 * 65536) / ADAPT_EXPECTED[adapt_bucket(depth)] } else { 0 };
+        let x = if failed_high { (1i64 << 36) / ADAPT_EXPECTED[adapt_bucket(depth)] as i64 } else { 0 };
         self.adapt_index += (x - self.adapt_index) >> crate::tunables::adapt_lmr_shift();
     }
 
@@ -1417,6 +1424,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if crate::tunables::lmr_stat_print() != 0 {
         let parts: Vec<String> = search.lmr_stat.iter().map(|b| format!("{} {} {} {} {} {}", b[0], b[1], b[2], b[3], b[4], b[5])).collect();
         println!("info string lmrstat {}", parts.join(" | "));
+        println!(
+            "info string adaptoff mean {} n {} index {}",
+            search.adapt_off.0 / search.adapt_off.1.max(1),
+            search.adapt_off.1,
+            search.adapt_index >> 10
+        );
     }
     // Include unfinished iterations and the helpers' final batches. A separate
     // line without depth keeps the completed-depth curve and PV intact.
@@ -2551,7 +2564,13 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
-                r += search.adapt_lmr_offset();
+                let adapt = search.adapt_lmr_offset();
+                r += adapt;
+                #[cfg(feature = "tune")]
+                {
+                    search.adapt_off.0 += adapt as i64;
+                    search.adapt_off.1 += 1;
+                }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
