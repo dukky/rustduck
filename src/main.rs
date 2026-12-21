@@ -1,5 +1,6 @@
 mod bitboard;
 mod book;
+mod cnt;
 mod cycle;
 mod datagen;
 mod emit;

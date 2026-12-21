@@ -1882,6 +1882,13 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+    {
+        let c = crate::cnt::c();
+        c.site = match depth { ..=1 => 0, 2 => 1, 3 => 2, 4..=6 => 3, _ => 4 };
+        if c.pk.2 && c.pk.0 == key { c.pk.2 = false; }
+        let e = tt_entry.and_then(|e| e.static_eval()).is_some();
+        if in_check { c.node[c.site][0] += 1; c.node[c.site][2 - 1] += 1; } else if e { c.node[c.site][0] += 1; c.node[c.site][2] += 1; }
+    }
     let raw_static_eval = if in_check {
         None
     } else {
@@ -2423,12 +2430,26 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
+                let r_base = r;
+                let net0 = { let c = crate::cnt::c(); c.node[7][4] + c.node[8][4] + c.node[9][4] };
+                crate::cnt::c().site = match depth { ..=3 => 7, 4..=6 => 8, _ => 9 };
                 if !gives_check
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
+                {
+                    let c = crate::cnt::c();
+                    let net = c.node[7][4] + c.node[8][4] + c.node[9][4];
+                    if !gives_check && net != net0 {
+                        let f = |r: i32| (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE).clamp(0, (depth - 2).max(0));
+                        let ins = f(r_base) == f(r_base - crate::tunables::lmr_child_eval_1024());
+                        c.peek[0] += 1; c.peek[1] += ins as u64;
+                        c.peek[4] += engine.tt.probe(child_key).and_then(|e| e.static_eval()).is_some() as u64;
+                        c.pk = (child_key, ins, true);
+                    }
+                }
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
@@ -2511,6 +2532,10 @@ fn negamax_body(
             }
         }
 
+        {
+            let c = crate::cnt::c();
+            if c.pk.2 && c.pk.0 == child_key { c.peek[2] += 1; c.peek[3] += c.pk.1 as u64; c.pk.2 = false; }
+        }
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -2689,8 +2714,16 @@ fn quiescence(
         }
     }
 
+    let from_nm = handoff.is_some();
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
+    {
+        let c = crate::cnt::c();
+        c.site = if from_nm { 5 } else { 6 };
+        if c.pk.2 && c.pk.0 == key { c.pk.2 = false; }
+        let e = tt_entry.and_then(|e| e.static_eval()).is_some();
+        if in_check { c.node[c.site][0] += 1; c.node[c.site][2 - 1] += 1; } else if e { c.node[c.site][0] += 1; c.node[c.site][2] += 1; }
+    }
     let raw_static_eval = if in_check {
         None
     } else {

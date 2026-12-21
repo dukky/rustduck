@@ -1330,6 +1330,8 @@ impl<L: Layout> NnueState<L> {
         } else {
             stack[self.top].delta = delta;
         }
+        crate::cnt::c().meta[self.top].bb = bb_after(board, &delta);
+        crate::cnt::c().meta[self.top].pf = false;
         if L::REFRESH {
             let prev = stack[self.top - 1].ctx;
             let slot = &mut stack[self.top];
@@ -1398,20 +1400,26 @@ impl<L: Layout> NnueState<L> {
     /// ply will read (when it is the only pending one). A pure hint.
     #[inline]
     pub(crate) fn prefetch_pending(&self) {
+        crate::cnt::c().pf[0] += 1;
         if self.computed.get() + 1 != self.top {
             return;
         }
+        crate::cnt::c().pf[1] += 1;
+        crate::cnt::c().meta[self.top].pf = true;
+        crate::cnt::c().meta[self.top].chk = false;
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
         let net = &*self.net;
         let d = slot.delta;
         for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
             if L::REFRESH && slot.refresh[pi] {
+                crate::cnt::c().pf[6] += 1;
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
                 let f = feature(persp, p.unwrap(), sq, k);
+                crate::cnt::c().pf[5] += 1;
                 match net.ft_kind() {
                     ROW_I8 | ROW_I8X4 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
                     ROW_I10 => prefetch_row(I10::get(net, f)),
@@ -1424,6 +1432,17 @@ impl<L: Layout> NnueState<L> {
     /// Called by `undo_move`.
     #[inline]
     pub(crate) fn pop(&mut self) {
+        {
+            let c = crate::cnt::c();
+            let m = c.meta[self.top];
+            let done = self.computed.get() == self.top;
+            if m.pf { if done { c.pf[2] += 1 } else { c.pf[3] += 1; c.pf[4] += m.chk as u64 } }
+            if done {
+                let u = (m.any as usize).min(4);
+                if m.eval { c.evuse[m.site][u] += 1; c.evpersp[(m.uses[0] == 0) as usize + (m.uses[1] == 0) as usize] += 1; }
+                else { c.inuse[u] += 1; c.inpersp0 += (m.uses[0] == 0) as u64 + (m.uses[1] == 0) as u64; }
+            }
+        }
         self.top -= 1;
         if self.computed.get() > self.top {
             self.computed.set(self.top);
@@ -1440,6 +1459,7 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     fn materialise_to(&self, target: usize) {
         let mut k = self.computed.get();
+        let mut had = [false; 2];
         if k >= target {
             return;
         }
@@ -1448,6 +1468,7 @@ impl<L: Layout> NnueState<L> {
         let net = &*self.net;
         while k < target {
             let (lo, hi) = accs.split_at_mut(k + 1);
+            step::<L>(&stack, k, target != self.top || k + 1 != target, &mut had);
             apply_delta::<L>(net, &lo[k], &mut Dst { m: &stack[k + 1], acc: &mut hi[0] }, &self.cache);
             k += 1;
         }
@@ -1459,6 +1480,10 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
+        {
+            let c = crate::cnt::c();
+            c.pend[c.site][(self.top - self.computed.get()).min(5)] += 1;
+        }
         if self.computed.get() < self.top && net.small_out {
             // Bring all but the last pending ply up to date, then update
             // both perspectives for that ply and take their output sums in
@@ -1469,6 +1494,8 @@ impl<L: Layout> NnueState<L> {
             let stack = self.stack.borrow();
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
+            let mut had = [false; 2];
+            step::<L>(&stack, k, false, &mut had);
             let mut dst = Dst { m: &stack[self.top], acc: &mut hi[0] };
             if HEAD {
                 // The update also writes the head's L1 input (and, unless
@@ -1481,6 +1508,7 @@ impl<L: Layout> NnueState<L> {
                         apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc))
                     };
                     self.computed.set(self.top);
+                    chunks(&lo[k], dst.acc, &stack[self.top].refresh);
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
                     head::finish(net.out_b[b], sum, h, EVAL_LIMIT)
                 });
@@ -1492,6 +1520,62 @@ impl<L: Layout> NnueState<L> {
         self.materialise();
         let accs = self.accs.borrow();
         evaluate_acc(net, &accs[self.top], stm, pieces)
+    }
+}
+
+/// Diagnostic: account one update step k -> k + 1.
+fn step<L: Layout>(stack: &[Slot], k: usize, inter: bool, had: &mut [bool; 2]) {
+    let c = crate::cnt::c();
+    let site = c.site;
+    if inter { c.inter += 1; }
+    c.meta[k].any += 1;
+    let bb = c.meta[k + 1].bb;
+    for pi in 0..2 {
+        if !stack[k + 1].refresh[pi] {
+            c.meta[k].uses[pi] += 1;
+            if had[pi] { c.after_refresh += 1; }
+            continue;
+        }
+        had[pi] = true;
+        let ctx = stack[k + 1].ctx[pi];
+        let old = stack[k].ctx[pi];
+        let king = ctx.flip != old.flip || ctx.base % L::BAND_SPAN != old.base % L::BAND_SPAN;
+        c.refr[(!king) as usize][(!inter) as usize] += 1;
+        let s = pi * 2 * L::KB + ctx.slot();
+        let a = crate::cnt::sim(0, 1, true, s, &bb);
+        c.rows[(a.0 as usize).min(32)] += 1;
+        for (i, r) in [a, crate::cnt::sim(1, 2, true, s, &bb), crate::cnt::sim(2, 2, false, s, &bb), crate::cnt::sim(3, 4, false, s, &bb)].into_iter().enumerate() {
+            c.nrows[i] += r.0; c.passes[i] += r.1;
+        }
+        let mut best = a; let mut found = 0;
+        for j in (1..=k).rev() {
+            if stack[j].ctx[pi] == ctx {
+                found = 1;
+                let d = crate::cnt::diff(&bb, &c.meta[j].bb);
+                if d.0 + d.1 < best.0 { best = (d.0 + d.1, d.0.div_ceil(4).max(d.1.div_ceil(4))); }
+            }
+        }
+        c.nrows[4] += best.0; c.passes[4] += best.1; c.nrows[5] += found;
+    }
+    let m = &mut c.meta[k + 1];
+    m.uses = [0; 2]; m.any = 0; m.eval = !inter; m.site = site; m.refr = stack[k + 1].refresh;
+}
+
+/// Diagnostic: how many L1 input chunks an update changes (1 in 64 evals).
+fn chunks(src: &Accumulator, dst: &Accumulator, refresh: &[bool; 2]) {
+    let c = crate::cnt::c();
+    c.chunks[3] += 1;
+    if c.chunks[3] % 64 != 0 { return; }
+    let f = |v: &[i16; H], i: usize| ((v[i].clamp(0, 255) as i32 * v[i + H / 2].clamp(0, 255) as i32 + 256) >> 9) as u8;
+    for pi in 0..2 {
+        if refresh[pi] { continue; }
+        for ch in 0..H / 8 {
+            let a: [u8; 4] = std::array::from_fn(|j| f(&src.v[pi], ch * 4 + j));
+            let b: [u8; 4] = std::array::from_fn(|j| f(&dst.v[pi], ch * 4 + j));
+            c.chunks[0] += 1;
+            c.chunks[1] += (b != [0; 4]) as u64;
+            c.chunks[2] += (a != b) as u64;
+        }
     }
 }
 

@@ -87,9 +87,13 @@ impl EvalCache {
         // whenever the evaluator changes). The search consumes side-to-move
         // evals: `eval_for_side` is that wrapper for both evaluators.
         let slot = &mut self.entries[key as usize & EVAL_CACHE_MASK];
+        let c = crate::cnt::c();
+        c.node[c.site][0] += 1;
         if let Some(eval) = slot.get(key) {
+            c.node[c.site][3] += 1;
             return eval;
         }
+        c.node[c.site][4] += 1;
         let eval = if board.nnue.is_some() {
             eval_for_side(board)
         } else {
