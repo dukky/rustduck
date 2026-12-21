@@ -379,6 +379,12 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    /// Corrected static eval per ply before the TT-bound refinement (NO_EVAL
+    /// when in check), for the eval-change history update.
+    corr_evals: [i32; MAX_PLY],
+    /// What the parent knew about the move that led to each ply's node;
+    /// written for ply + 1 by its parent (not set at ply 1, below the root).
+    parent_ctx: [ParentCtx; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -393,6 +399,22 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+}
+
+/// The parent's view of the move that led to a node: whether it was a quiet
+/// (ordered by quiet history), the opponent attack mask that history was read
+/// with, and its continuation-history row. Lets the child update the parent's
+/// quiet histories for that move.
+#[derive(Copy, Clone)]
+struct ParentCtx {
+    quiet: bool,
+    threats: u64,
+    /// Continuation-history row at the parent (`cont_row`), or u32::MAX.
+    cont_row: u32,
+}
+
+impl ParentCtx {
+    const NONE: Self = Self { quiet: false, threats: 0, cont_row: u32::MAX };
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -425,6 +447,8 @@ impl Search {
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            corr_evals: [NO_EVAL; MAX_PLY],
+            parent_ctx: [ParentCtx::NONE; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -657,6 +681,11 @@ fn apply_continuation_history_delta(
     apply_gravity(h, delta);
 }
 
+fn apply_followup_delta(engine: &mut EngineState, board: &Board, row: u32, mv: Move, delta: i32) {
+    let h = &mut engine.followup_history[row as usize][mover_kind(board, mv)][mv.to() as usize];
+    apply_gravity(h, delta);
+}
+
 /// Capture-history slot of a capture: (moving kind, to, victim kind).
 #[inline(always)]
 fn capture_slot(board: &Board, mv: Move) -> (usize, usize, usize) {
@@ -786,6 +815,9 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    /// Follow-up history row (u32::MAX = none or off); set by the caller before
+    /// the quiet stage.
+    followup_row: u32,
 }
 
 impl Drop for MovePicker {
@@ -824,6 +856,7 @@ impl MovePicker {
                 counter_move: None,
                 prev_move: None,
                 pawn_slot: None,
+                followup_row: u32::MAX,
             };
         }
         let mut bufs = PICKER_BUF_POOL
@@ -854,6 +887,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            followup_row: u32::MAX,
         };
 
         for mv in move_buf.iter().copied() {
@@ -895,6 +929,9 @@ impl MovePicker {
         let (killers, counter_move, pawn_slot) = (self.killers, self.counter_move, self.pawn_slot);
         let side_hist = &engine.history[color_index(side)];
         let cont_row = cont_row(board, self.prev_move).map(|r| &engine.continuation_history[r]);
+        let fu_pct = crate::tunables::followup_order_pct();
+        let fu_row = (self.followup_row != u32::MAX && fu_pct != 0)
+            .then(|| &engine.followup_history[self.followup_row as usize]);
         let b = &mut self.bufs;
         for mv in b.unscored_quiets.iter().copied() {
             let (tf, tt) = threat_slot(threats, mv);
@@ -906,6 +943,9 @@ impl MovePicker {
             let mut score = h + ch;
             if pawn_slot.is_some() {
                 score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
+            }
+            if let Some(row) = fu_row {
+                score += row[mover_kind(board, mv)][mv.to() as usize] as i32 * fu_pct / 100;
             }
             if is_k0 {
                 score += 30_000;
@@ -1818,6 +1858,7 @@ fn negamax_body(
     // path's singular count; the move loop sets it per move.
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
+        search.parent_ctx[ply + 1] = ParentCtx::NONE;
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
@@ -1897,6 +1938,22 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    search.corr_evals[ply] = corr_eval.unwrap_or(NO_EVAL);
+    // Eval-change history: credit the opponent's quiet move that led here with
+    // how much it raised their corrected static eval (off when EvalHistMax = 0).
+    if crate::tunables::eval_hist_max() != 0 && excluded.is_none() {
+        let ctx = search.parent_ctx[ply];
+        if let (true, Some(ce), Some(prev)) = (ctx.quiet, corr_eval, prev_move) {
+            let parent_eval = search.corr_evals[ply - 1];
+            if parent_eval != NO_EVAL && !prev.is_castle() {
+                let gain = -(ce + parent_eval);
+                let max = crate::tunables::eval_hist_max();
+                let delta = (gain * crate::tunables::eval_hist_mul_16() / 16 + crate::tunables::eval_hist_offset())
+                    .clamp(-max, max);
+                apply_history_delta(engine, board.side_to_move.opposite(), ctx.threats, prev, delta);
+            }
+        }
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2117,6 +2174,15 @@ fn negamax_body(
     }
 
     let threats = picker.threats;
+    // This node's continuation row (the opponent's last move), handed to the
+    // children; its own previous move's row (two plies up) keys the follow-up history.
+    let node_cont_row = cont_row(board, prev_move).map_or(u32::MAX, |r| r as u32);
+    let followup_row = if crate::tunables::followup_order_pct() != 0 || crate::tunables::followup_update_pct() != 0 {
+        search.parent_ctx[ply].cont_row
+    } else {
+        u32::MAX
+    };
+    picker.followup_row = followup_row;
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -2200,6 +2266,9 @@ fn negamax_body(
             Stage::GoodCapture | Stage::BadCapture => false,
             Stage::PriorityQuiet | Stage::Quiet => true,
         };
+        if ply + 1 < MAX_PLY {
+            search.parent_ctx[ply + 1] = ParentCtx { quiet, threats, cont_row: node_cont_row };
+        }
         let quiet_history = if quiet {
             history_score(&engine.history, side, threats, mv)
         } else {
@@ -2553,11 +2622,18 @@ fn negamax_body(
                 apply_history_delta(engine, side, threats, mv, bonus);
                 apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);
                 apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
+                let fu_pct = crate::tunables::followup_update_pct();
+                if followup_row != u32::MAX && fu_pct != 0 {
+                    apply_followup_delta(engine, board, followup_row, mv, cont_bonus * fu_pct / 100);
+                }
                 for tried in picker.bufs.quiets_tried.iter().copied() {
                     if tried != mv {
                         apply_history_delta(engine, side, threats, tried, -malus);
                         apply_continuation_history_delta(engine, board, prev_move, tried, -cont_malus);
                         apply_pawn_history_delta(engine, board, pawn_slot, tried, -malus);
+                        if followup_row != u32::MAX && fu_pct != 0 {
+                            apply_followup_delta(engine, board, followup_row, tried, -cont_malus * fu_pct / 100);
+                        }
                     }
                 }
             }
