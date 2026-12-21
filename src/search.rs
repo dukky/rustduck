@@ -2376,6 +2376,16 @@ fn negamax_body(
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
                     r += params.lmr_cut_node * crate::tunables::LMR_ONE;
+                    // Extra failed-cut reduction requires agreement from the
+                    // static evaluation. Keep the usual reduction for checks
+                    // and when static eval is still close to alpha.
+                    if idx >= crate::tunables::cut_fail_after() as usize
+                        && best < alpha - crate::tunables::cut_fail_margin()
+                        && !gives_check
+                        && static_eval.is_some_and(|se| se <= alpha - 50)
+                    {
+                        r += crate::tunables::cut_fail_lmr_1024();
+                    }
                 }
                 if pv_node {
                     r -= params.lmr_pv_node * crate::tunables::LMR_ONE;
