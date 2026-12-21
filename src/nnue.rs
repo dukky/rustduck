@@ -1474,7 +1474,7 @@ impl<L: Layout> NnueState<L> {
                 // The update also writes the head's L1 input (and, unless
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
-                    sc.n = 0;
+                    sc.start();
                     let sum = if head::SKIP {
                         apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc))
                     } else {

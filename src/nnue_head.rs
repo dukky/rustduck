@@ -99,6 +99,15 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
+    #[inline]
+    pub(crate) fn start(&mut self) {
+        self.n = 0;
+        #[cfg(target_arch = "x86_64")]
+        if kernels::use_chunk_masks() {
+            self.n = NNZ_BUF;
+        }
+    }
+
     pub(crate) const fn new() -> Self {
         Scratch { x: Input([0; N_IN]), nnz: [0; NNZ_BUF], n: 0 }
     }
@@ -183,9 +192,10 @@ impl HeadNet {
             // SAFETY: the only borrow of this thread's scratch; forward
             // does not re-enter.
             let s = unsafe { &mut *s.get() };
-            let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
-            let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
-            self.l1_rest(b, &s.x.0, &s.nnz[..n])
+            s.start();
+            let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, s.n);
+            s.n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+            self.forward_scratch(b, s)
         })
     }
 
@@ -981,6 +991,11 @@ pub(crate) mod kernels {
         unsafe { store_z1(l1_avx512(w, x, nnz)) }
     }
 
+    #[inline]
+    pub(crate) fn use_chunk_masks() -> bool {
+        avx2() && pw512() == 0 && CHUNKS % 64 == 0
+    }
+
     #[target_feature(enable = "avx2")]
     unsafe fn activate_avx2(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
         assert!(out.len() == HALF && HALF % 32 == 0);
@@ -996,8 +1011,14 @@ pub(crate) mod kernels {
                 let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(i + 16)), c(i + 16 + HALF));
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(out.as_mut_ptr().add(i) as *mut __m256i, v);
-                n = push8z(nnz, n, bv, zero_mask(v));
-                bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                let zero = zero_mask(v);
+                if n == NNZ_BUF {
+                    // This phase overwrites a byte for each aligned group of eight chunks.
+                    nnz.as_mut_ptr().cast::<u8>().add(base / 8 + i / 32).write(!(zero as u8));
+                } else {
+                    n = push8z(nnz, n, bv, zero);
+                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                }
             }
         }
         n
@@ -1248,8 +1269,14 @@ pub(crate) mod kernels {
                 let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(a1), b1);
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(x.as_mut_ptr().add(i) as *mut __m256i, v);
-                n = push8z(nnz, n, bv, zero_mask(v));
-                bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                let zero = zero_mask(v);
+                if n == NNZ_BUF {
+                    // This phase overwrites a byte for each aligned group of eight chunks.
+                    nnz.as_mut_ptr().cast::<u8>().add(base / 8 + i / 32).write(!(zero as u8));
+                } else {
+                    n = push8z(nnz, n, bv, zero);
+                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                }
             }
             let sum = [_mm256_add_epi32(sum[0], sum[2]), _mm256_add_epi32(sum[1], sum[3])];
             let total = if DOT {
@@ -1520,9 +1547,45 @@ pub(crate) mod kernels {
         out
     }
 
+    /// Accumulate the same integer dots in pairs, taking indices directly from
+    /// the fixed-width masks produced by the 256-bit activation kernels.
+    #[inline(always)]
+    unsafe fn l1_masks<const V: u8>(w: &[i8; CHUNKS * H1 * 4], x: &[u8; N_IN], masks: &[u16]) -> [__m256i; NV] {
+        unsafe {
+            let mut a = [[_mm256_setzero_si256(); NV]; 2];
+            let xp = x.as_ptr() as *const i32;
+            let wp = w.as_ptr() as *const __m256i;
+            let mp = masks.as_ptr().cast::<u64>();
+            for group in 0..CHUNKS / 64 {
+                let mut bits = mp.add(group).read_unaligned();
+                while bits != 0 {
+                    let c0 = group * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
+                    for q in 0..NV {
+                        a[0][q] = dpbusd::<V>(a[0][q], x0, _mm256_load_si256(wp.add(NV * c0 + q)));
+                    }
+                    if bits != 0 {
+                        let c1 = group * 64 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
+                        for q in 0..NV {
+                            a[1][q] = dpbusd::<V>(a[1][q], x1, _mm256_load_si256(wp.add(NV * c1 + q)));
+                        }
+                    }
+                }
+            }
+            std::array::from_fn(|q| _mm256_add_epi32(a[0][q], a[1][q]))
+        }
+    }
+
     /// z1 of neurons 8q..8q + 8 in vector q.
     #[inline(always)]
     unsafe fn l1_avx2<const V: u8>(w: &[i8; CHUNKS * H1 * 4], x: &[u8; N_IN], nnz: &[u16]) -> [__m256i; NV] {
+        if nnz.len() == NNZ_BUF {
+            // SAFETY: the live scratch buffer contains a mask per group.
+            return unsafe { l1_masks::<V>(w, x, nnz) };
+        }
         // SAFETY: every chunk index is < CHUNKS, so all loads are in bounds.
         // A chunk's 4 input bytes repeat in every i32 lane; its H1 * 4
         // weight bytes are neurons 0..8 (first vector), 8..16 (second), ...
