@@ -47,6 +47,14 @@ pub(crate) fn load(spec: &str) -> Result<Rows, String> {
         return Ok(vec![[0; H1]; FEATURES]);
     }
     let bytes = std::fs::read(spec).map_err(|e| format!("cannot read {spec}: {e}"))?;
+    load_bytes(&bytes)
+}
+
+/// Threat rows built into the binary (`net/threats.bin`, the rows of the embedded net).
+pub(crate) const EMBEDDED_THREATS: &[u8] = include_bytes!("../net/threats.bin");
+
+/// Threat rows from file contents (the `load` format).
+pub(crate) fn load_bytes(bytes: &[u8]) -> Result<Rows, String> {
     if bytes.len() != FEATURES * H1 * 2 {
         return Err(format!("threat file is {} bytes, expected {}", bytes.len(), FEATURES * H1 * 2));
     }

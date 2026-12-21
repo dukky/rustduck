@@ -1329,6 +1329,8 @@ fn main() {
 }
 
 fn uci_main() {
+    // The embedded net's threat rows are the default; `setoption name ThreatFile` overrides.
+    threats::install(Some(threats::load_bytes(threats::EMBEDDED_THREATS).expect("embedded threat rows")));
     let input = spawn_input_reader();
     let mut board = Board::new();
     board.set_startpos();

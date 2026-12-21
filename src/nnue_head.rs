@@ -2005,7 +2005,7 @@ mod fixture {
         let head = net.head.as_ref().unwrap();
         // `RUSTDUCK_THREAT_FILE`: threat rows (`crate::threats`) for a
         // `--threats` net; the trainer's fixture then includes them.
-        let rows = crate::env_var("THREAT_FILE").ok().map(|p| crate::threats::load(&p).unwrap());
+        let rows = Some(crate::env_var("THREAT_FILE").ok().map(|p| crate::threats::load(&p).unwrap()).unwrap_or_else(|| crate::threats::load_bytes(crate::threats::EMBEDDED_THREATS).unwrap()));
         let (mut sum, mut worst, mut worst_fen) = (0.0f64, 0.0f64, String::new());
         let mut diffs = Vec::new();
         let mut nnz_sum = 0usize;
