@@ -2283,8 +2283,15 @@ fn negamax_body(
             } else {
                 0
             };
-            if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin)) {
-                continue;
+            let threshold = -(crate::tunables::see_quiet_margin() * depth * depth + history_margin);
+            if !see_ge(board, mv, threshold) {
+                // Checks can justify a modest sacrifice. Widen the SEE
+                // allowance only for a checking move that failed it.
+                let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+                let check_threshold = threshold - 2 * piece_value(PieceType::Pawn);
+                if !ci.gives_check(board, mv) || !see_ge(board, mv, check_threshold) {
+                    continue;
+                }
             }
         }
 
