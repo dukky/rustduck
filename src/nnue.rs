@@ -3920,11 +3920,16 @@ mod tests {
                 b.make_move(legal[(crate::tt::splitmix64(&mut seed) % legal.len() as u64) as usize]);
             }
         }
+        // RUSTDUCK_MB_BOARDS=n: n boards only, so rows and accumulators stay in L2.
+        if let Ok(n) = crate::env_var("MB_BOARDS") {
+            let n: usize = n.parse().unwrap();
+            boards = boards.into_iter().skip(40).step_by(37).take(n).collect();
+        }
         let med = |v: &mut Vec<f64>| {
             v.sort_by(|a, b| a.total_cmp(b));
             (v[v.len() / 2], v[v.len() / 4], v[3 * v.len() / 4])
         };
-        for class in ["all", "captures", "refresh"] {
+        for class in ["quiet", "captures", "refresh", "all"] {
             let mut st: Vec<Vec<NnueState>> = nets.iter().map(|n| boards.iter().map(|(b, _)| NnueState::new(n.clone(), b)).collect()).collect();
             let mvs: Vec<(usize, Move)> = boards
                 .iter()
@@ -3935,12 +3940,16 @@ mod tests {
                     s.push_move(&boards[i].0, m);
                     let slot = s.stack.borrow()[s.top];
                     match class {
+                        "quiet" => slot.delta.n_sub == 1 && slot.refresh == [false; 2],
                         "captures" => slot.delta.n_sub == 2 && slot.refresh == [false; 2],
                         "refresh" => slot.refresh != [false; 2],
                         _ => true,
                     }
                 })
                 .collect();
+            if mvs.is_empty() {
+                continue;
+            }
             let mut ns: [Vec<f64>; 3] = Default::default();
             let mut sink = [0i64; 3];
             let block = 2000;
