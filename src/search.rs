@@ -2129,11 +2129,6 @@ fn negamax_body(
         if Some(mv) == excluded {
             continue;
         }
-        // Start the child's TT/eval-cache loads before the pruning checks
-        // and make_move; the exact-key prefetch below covers the rest.
-        let early = approx_child_hash(key, board, mv, &engine.zobrist);
-        engine.tt.prefetch(early);
-        engine.eval_cache.prefetch(early);
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
@@ -2337,6 +2332,13 @@ fn negamax_body(
             continue;
         }
 
+        // Start the child's TT/eval-cache loads before make_move, but only for
+        // moves that passed the pruning checks: each prefetch that misses the
+        // TLB costs a page walk, wasted on a pruned move. The exact-key
+        // prefetch below covers special moves.
+        let early = approx_child_hash(key, board, mv, &engine.zobrist);
+        engine.tt.prefetch(early);
+        engine.eval_cache.prefetch(early);
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
