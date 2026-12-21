@@ -53,6 +53,9 @@ pub(crate) const HEAD: bool = true;
 #[path = "nnue_head.rs"]
 pub(crate) mod head;
 
+#[path = "nnue_pairs.rs"]
+pub(crate) mod pairs;
+
 // ------------------------------------------------------------ king buckets
 
 /// Input (king) buckets: each perspective picks its feature-transformer
@@ -778,6 +781,8 @@ pub(crate) struct Network {
     ft_kind: u8,
     /// `auto_kind` of the feature weights, found at load.
     auto: u8,
+    /// Relational pair term (`nnue_pairs.rs`); None = off.
+    pub(crate) pairs: Option<Box<pairs::PairTable>>,
 }
 
 #[path = "nnue_layout.rs"]
@@ -904,6 +909,7 @@ impl Network {
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
             auto: ROW_I16,
+            pairs: pairs::default_table(),
         }
     }
 
@@ -966,6 +972,7 @@ impl Network {
             ft8: I8Rows::empty(),
             ft_kind: self.ft_kind,
             auto: self.auto,
+            pairs: self.pairs.clone(),
         }
     }
 
@@ -1229,6 +1236,8 @@ struct Slot {
     ctx: [KingCtx; 2],
     refresh: [bool; 2],
     bb: PieceBBs,
+    /// Pair-term sums (White view, Black view); 0 when the net has none.
+    pair: [i32; 2],
 }
 
 impl Slot {
@@ -1237,6 +1246,7 @@ impl Slot {
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
         bb: [[0; 6]; 2],
+        pair: [0; 2],
     };
 }
 
@@ -1306,6 +1316,9 @@ impl<L: Layout> NnueState<L> {
         self.computed.set(0);
         let stack = self.stack.get_mut();
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
+        if let Some(t) = &self.net.pairs {
+            stack[0].pair = t.full(board);
+        }
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
         }
@@ -1329,6 +1342,11 @@ impl<L: Layout> NnueState<L> {
             self.accs.get_mut().push(Accumulator::ZERO);
         } else {
             stack[self.top].delta = delta;
+        }
+        if let Some(t) = &self.net.pairs {
+            let d = t.delta(board, &delta.sub[..delta.n_sub], &delta.add[..delta.n_add]);
+            let p = stack[self.top - 1].pair;
+            stack[self.top].pair = [p[0] + d[0], p[1] + d[1]];
         }
         if L::REFRESH {
             let prev = stack[self.top - 1].ctx;
@@ -1458,6 +1476,17 @@ impl<L: Layout> NnueState<L> {
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
+        let v = self.evaluate_net(stm, pieces);
+        match &self.net.pairs {
+            Some(t) => {
+                let p = t.eval(self.stack.borrow()[self.top].pair, stm, bucket(pieces));
+                (v + p).clamp(-EVAL_LIMIT, EVAL_LIMIT)
+            }
+            None => v,
+        }
+    }
+
+    fn evaluate_net(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
         if self.computed.get() < self.top && net.small_out {
             // Bring all but the last pending ply up to date, then update
@@ -3696,5 +3725,47 @@ mod tests {
             "nnue: full refresh+eval {:.0}/s, incremental update+eval {:.0}/s, eval only {:.0}/s, update only {:.0}/s ({x})",
             full, inc, out_only, upd_only
         );
+    }
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::*;
+
+    /// The pair sums kept incrementally through `push_move` equal a full
+    /// recount after every move of random games (random table).
+    #[test]
+    fn pair_sums_incremental_match_full() {
+        let mut r = vec![0i16; pairs::REL_N];
+        let mut x = 12345u64;
+        for v in r.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *v = (x % 2001) as i16 - 1000;
+        }
+        let t = pairs::PairTable::from_rel(&r, [256; 8]);
+        let mut rng = 99u64;
+        for game in 0..40 {
+            let mut board = Board::new();
+            board.set_fen(if game % 2 == 0 { "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1" } else { "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" });
+            let mut sums = t.full(&board);
+            for _ in 0..120 {
+                let mut legal = Vec::new();
+                board.generate_legal_moves(false, &mut legal);
+                if legal.is_empty() {
+                    break;
+                }
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let mv = legal[(rng % legal.len() as u64) as usize];
+                let d = move_delta(&board, mv);
+                let dd = t.delta(&board, &d.sub[..d.n_sub], &d.add[..d.n_add]);
+                sums = [sums[0] + dd[0], sums[1] + dd[1]];
+                board.make_move(mv);
+                assert_eq!(sums, t.full(&board), "game {game} after {}", crate::movegen::move_to_uci(mv));
+            }
+        }
     }
 }

@@ -73,6 +73,7 @@
 
 pub mod batch;
 pub mod packed;
+pub mod pairprobe;
 mod simd;
 pub mod stream;
 
@@ -2998,6 +2999,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "shuffle-check" => stream::cmd_shuffle_check(rest),
         "stream" => stream::cmd_stream(rest),
         "buckets" => cmd_buckets(rest),
+        "pairprobe" => pairprobe::cmd_pairprobe(rest),
         _ => panic!("{usage}"),
     }
 }
