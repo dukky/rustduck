@@ -931,6 +931,38 @@ impl MovePicker {
         self.generated == 0
     }
 
+    /// The next move comes from quiets that have not been scored yet.
+    #[inline(always)]
+    fn quiets_next(&self) -> bool {
+        self.tt_yielded && self.bufs.good_captures.is_empty() && !self.bufs.unscored_quiets.is_empty()
+    }
+
+    /// Drop the scored quiets for which `keep` is false. The kept ones come
+    /// out in the same order as before: by score, and a list whose kept
+    /// moves tie (where the order depends on list positions) is left whole.
+    fn retain_quiets(&mut self, mut keep: impl FnMut(Move) -> bool) {
+        for list in [&mut self.bufs.priority_quiets, &mut self.bufs.quiets] {
+            let mut kept = 0;
+            let mut order = [0u8; PICK_CAP];
+            for i in 0..list.len() {
+                if keep(list[i].0) {
+                    order[kept] = i as u8;
+                    kept += 1;
+                }
+            }
+            let kept = &order[..kept];
+            let tie = kept.iter().enumerate().any(|(n, &a)| {
+                kept[..n].iter().any(|&b| list[a as usize].1 == list[b as usize].1)
+            });
+            if !tie {
+                for (n, &i) in kept.iter().enumerate() {
+                    list[n] = list[i as usize];
+                }
+                list.truncate(kept.len());
+            }
+        }
+    }
+
     fn next(&mut self, board: &Board, engine: &EngineState) -> Option<(Move, Stage)> {
         if !self.tt_yielded {
             self.tt_yielded = true;
@@ -2125,7 +2157,46 @@ fn negamax_body(
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
 
-    while let Some((mv, stage)) = picker.next(board, engine) {
+    // Move futility (below) with its default, history-free margin gives one
+    // value for the whole node, and at a null window alpha is fixed too: once
+    // a move has been searched, either no ordinary quiet passes or all do.
+    // Where none does, only quiet checks, killers and the counter move are
+    // left to look at, so the others need no scoring, selection or prefetch.
+    let mut futile_node = !in_check
+        && beta - alpha <= 1
+        && depth <= crate::tunables::futility_max_depth()
+        && crate::tunables::futility_hist_mul() == 0
+        && crate::tunables::lmp_hist_mul_16() == 0;
+    let node_futility = static_eval.map_or(i32::MAX, |se| {
+        se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2
+    });
+    futile_node &= node_futility <= alpha;
+
+    loop {
+        if futile_node && idx > 0 && picker.quiets_next() {
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            let special = |mv: Move| {
+                let m = Some(mv);
+                m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
+            };
+            if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
+                picker.bufs.unscored_quiets.clear();
+                // As move by move: the move-count prune comes first and
+                // leaves `best` alone, the futility prune raises it.
+                let lmp_limit = match depth {
+                    1 => params.lmp_limit_d1,
+                    2 => params.lmp_limit_d2,
+                    3 => params.lmp_limit_d3,
+                    _ => usize::MAX,
+                };
+                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                    best = best.max(node_futility);
+                }
+            }
+        }
+        let Some((mv, stage)) = picker.next(board, engine) else {
+            break;
+        };
         if Some(mv) == excluded {
             continue;
         }
@@ -2288,6 +2359,13 @@ fn negamax_body(
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
+                    if futile_node {
+                        futile_node = false;
+                        picker.retain_quiets(|mv| {
+                            let m = Some(mv);
+                            m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
+                        });
+                    }
                     continue;
                 }
             }
