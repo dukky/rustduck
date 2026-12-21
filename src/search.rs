@@ -4332,11 +4332,11 @@ impl LmrAdapt {
         self.exp = self.exp - (self.exp >> k) + LMR_ADAPT_PRIOR[nt][db] as u64;
         // Wait for 16 expected fail highs before acting.
         if self.exp < (16 << 16) {
-            self.adj = 0;
+            self.adj = p.lmr_adapt_bias;
             return;
         }
         let ratio = (self.obs as f32 + 65536.0) / (self.exp as f32 + 65536.0);
         let a = -(p.lmr_adapt_gain as f32) * ratio.log2();
-        self.adj = (a as i32).clamp(-p.lmr_adapt_max, p.lmr_adapt_max);
+        self.adj = (a as i32).clamp(-p.lmr_adapt_max, p.lmr_adapt_max) + p.lmr_adapt_bias;
     }
 }

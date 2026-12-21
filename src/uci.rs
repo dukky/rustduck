@@ -262,6 +262,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmradaptgain" => engine.search_params.lmr_adapt_gain = v.clamp(0, 4096),
             "lmradaptmax" => engine.search_params.lmr_adapt_max = v.clamp(0, 3072),
             "lmradaptshift" => engine.search_params.lmr_adapt_shift = v.clamp(8, 22) as u32,
+            "lmradaptbias" => engine.search_params.lmr_adapt_bias = v.clamp(-1024, 1024),
             _ => {
                 // SPSA builds (`--features tune`): the table depends on two of them.
                 if crate::tunables::set(n.as_str(), v) {

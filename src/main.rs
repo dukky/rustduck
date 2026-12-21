@@ -1027,6 +1027,7 @@ struct SearchParams {
     lmr_adapt_gain: i32,
     lmr_adapt_max: i32,
     lmr_adapt_shift: u32,
+    lmr_adapt_bias: i32,
 }
 
 impl Default for SearchParams {
@@ -1060,6 +1061,7 @@ impl Default for SearchParams {
             lmr_adapt_gain: 512,
             lmr_adapt_max: 768,
             lmr_adapt_shift: 14,
+            lmr_adapt_bias: 0,
         }
     }
 }
@@ -1389,6 +1391,7 @@ fn uci_main() {
             println!("option name LmrAdaptGain type spin default 512 min 0 max 4096");
             println!("option name LmrAdaptMax type spin default 768 min 0 max 3072");
             println!("option name LmrAdaptShift type spin default 14 min 8 max 22");
+            println!("option name LmrAdaptBias type spin default 0 min -1024 max 1024");
             if cfg!(feature = "tune") {
                 println!("option name FutilityMarginD1 type spin default 78 min 0 max 500");
                 println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
