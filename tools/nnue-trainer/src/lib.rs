@@ -72,6 +72,7 @@
 //! `target = lambda * wdl + (1 - lambda) * sigmoid(score_cp / SCALE)`.
 
 pub mod batch;
+mod fmres;
 pub mod packed;
 mod simd;
 pub mod stream;
@@ -2998,6 +2999,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "shuffle-check" => stream::cmd_shuffle_check(rest),
         "stream" => stream::cmd_stream(rest),
         "buckets" => cmd_buckets(rest),
+        "fm-residual" => fmres::cmd_fm_residual(rest),
         _ => panic!("{usage}"),
     }
 }
