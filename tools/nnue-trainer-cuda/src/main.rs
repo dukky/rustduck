@@ -463,7 +463,7 @@ struct GpuTrainer {
     /// (NNUE_CUDA_ADAM; the old kernels).
     adam_kind: u8,
     /// Fused catch-up (adam_ft_w with lazy; `NNUE_CUDA_NO_CUFUSE=1` off):
-    /// per FT row the last step of a stale row adam_ft_w replays, or !0.
+    /// per FT row (last step, tag t) of a stale row adam_ft_w replays at step t + 1.
     cul: DBuf<u32>,
     /// NNUE_CUDA_PROF: active rows, catch-up rows and replayed steps summed.
     lazy_stats: [u64; 3],
@@ -615,9 +615,10 @@ impl GpuTrainer {
             },
             cul: {
                 let fuse = lazy && std::env::var_os("NNUE_CUDA_NO_CUFUSE").is_none() && !matches!(std::env::var("NNUE_CUDA_ADAM").as_deref(), Ok("ft" | "r" | "s"));
-                let d = DBuf::new(if fuse { rows } else { 0 });
+                // (last step, step tag) per row; tags start at !0 (no step).
+                let d = DBuf::new(if fuse { 2 * rows } else { 0 });
                 if fuse {
-                    ck(unsafe { cuMemsetD8_v2(d.ptr, 0xff, rows * 4) }, "memset");
+                    ck(unsafe { cuMemsetD8_v2(d.ptr, 0xff, rows * 8) }, "memset");
                 }
                 d
             },

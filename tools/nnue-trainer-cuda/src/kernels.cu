@@ -1291,8 +1291,8 @@ __device__ __forceinline__ bool replay(const AdamC *hist, int cap, const AdamC &
 // every warp its buckets' W steps. Same sums, orders and adam1 calls as
 // adam_ft_impl. Fused catch-up (`cul`, NNUE_CUDA_NO_CUFUSE unset):
 // adam_catchup wrote only the merged row of a stale row this batch updates
-// and left cul[row] = its last step; the replay runs here again (same
-// bits), so W, m and v are read and written once.
+// and left cul[row] = (its last step, t); the replay runs here again (same
+// bits), so W, m and v are read and written once per batch.
 #define AWB 8
 extern "C" __global__ void __launch_bounds__(256) adam_ft_w(AdamC c, float *__restrict__ pw, float *__restrict__ mw,
                                                           float *__restrict__ vw, float *__restrict__ pf,
@@ -1341,16 +1341,17 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_w(AdamC c, float *__re
         float decay = (active && !active[row]) ? 1.0f : c.decay;
         float pp = pw[ix], mm = mw[ix], vv = vw[ix];
         if (cul) {
-            uint32_t l = cul[row];
-            if (l != 0xffffffffu) {
+            // cul[row] = (last step, step tag): a stale row of this batch
+            // when the tag is t (no reset: every column tile reads it).
+            uint2 lt = ((const uint2 *)cul)[row];
+            uint32_t l = lt.x;
+            if (lt.y == (uint32_t)t) {
                 replay(hist, cap, ct, t, (int)l, pp, mm, vv, fac, gz, one);
                 // adam_catchup's projection against F_t (the stored W).
                 if (fac && ct.ftc < CLIP) {
                     float fv = fos[lane];
                     pp = fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) - fv;
                 }
-                __syncwarp();
-                if (lane == 0) cul[row] = 0xffffffffu;
             }
         }
         adam1(c, decay, pp, mm, vv, gs[b][lane], fac ? CLIP : c.ftc);
@@ -1404,7 +1405,7 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
     // Fused (adam_ft_w): a row this batch updates keeps its stored W, m, v;
     // adam_ft_w replays it again from cul[r] = l.
     if (cul && act[r]) {
-        if (blockIdx.x == 0 && threadIdx.x == 0) cul[r] = (uint32_t)l;
+        if (blockIdx.x == 0 && threadIdx.x == 0) ((uint2 *)cul)[r] = make_uint2((uint32_t)l, (uint32_t)t);
         return;
     }
     if (mv) {
