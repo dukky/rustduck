@@ -11,8 +11,10 @@ const DEFAULT_MOVES_TO_GO: u64 = 20;
 /// Upper bound on a GUI-sent `movestogo` (repeating controls such as 40/15).
 const MAX_MOVES_TO_GO: u64 = 80;
 // The hard limit (checked mid-iteration) is this multiple of the soft target.
+#[allow(dead_code)]
 const HARD_LIMIT_FACTOR: u64 = 3;
 // Soft-target scale in percent by how many iterations the best move has held.
+#[allow(dead_code)]
 const STABILITY_SCALE: [u64; 5] = [150, 120, 100, 85, 70];
 // A score drop of more than tunables::score_drop_margin() cp since the last
 // iteration scales the soft target by tunables::score_drop_extend_pct() percent.
@@ -1296,7 +1298,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             if let Some(soft) = soft_ms {
-                let scale = STABILITY_SCALE[stable_iterations.min(STABILITY_SCALE.len() - 1)];
+                let scale = match stable_iterations {
+                    0 => crate::tunables::tm_stab0(),
+                    1 => crate::tunables::tm_stab1(),
+                    2 => crate::tunables::tm_stab2(),
+                    3 => crate::tunables::tm_stab3(),
+                    _ => crate::tunables::tm_stab4(),
+                } as u64;
                 let mut target = soft * scale / 100;
                 if d >= 4 && best_score < prev_score - crate::tunables::score_drop_margin() {
                     target = target * crate::tunables::score_drop_extend_pct() as u64 / 100;
@@ -1499,7 +1507,7 @@ fn clock_limits(
     let mtg = movestogo.map_or(DEFAULT_MOVES_TO_GO, |m| m.clamp(1, MAX_MOVES_TO_GO));
     let cap = if mtg == 1 { usable * 4 / 5 } else { usable / 2 };
     let soft = ((usable / mtg + inc) * base_pct / 100).min(cap).max(1);
-    let hard = (soft * HARD_LIMIT_FACTOR).min(usable * 4 / 5).max(soft);
+    let hard = (soft * crate::tunables::tm_hard_pct() as u64 / 100).min(usable * 4 / 5).max(soft);
     let Some((opp_time, opp_inc)) = opponent_clock else {
         return (soft, hard);
     };

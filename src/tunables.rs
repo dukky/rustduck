@@ -148,6 +148,15 @@ tunables! {
     // iteration scales the soft target by ScoreDropExtendPct / 100.
     score_drop_margin, "ScoreDropMargin", 40, 10, 150;
     score_drop_extend_pct, "ScoreDropExtendPct", 125, 100, 250;
+    // Time management: soft-target scale in percent by how many iterations the
+    // best move has held (search.rs STABILITY_SCALE), and the hard limit as a
+    // percentage of the soft target (HARD_LIMIT_FACTOR * 100).
+    tm_stab0, "TmStab0", 150, 80, 250;
+    tm_stab1, "TmStab1", 120, 60, 220;
+    tm_stab2, "TmStab2", 100, 50, 200;
+    tm_stab3, "TmStab3", 85, 40, 180;
+    tm_stab4, "TmStab4", 70, 30, 160;
+    tm_hard_pct, "TmHardPct", 300, 150, 600;
     // Correction history (search.rs CorrectionHistory): entry bound, bonus = residual * depth / div,
     // weights out of 1024 per table.
     corr_limit, "CorrLimit", 1107, 256, 4096;
