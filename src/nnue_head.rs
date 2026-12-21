@@ -652,6 +652,10 @@ pub(crate) mod kernels {
         nnz: &mut [u16; NNZ_BUF],
         n: usize,
     ) -> (i64, usize) {
+        if T::PAIR != 0 {
+            // An x86 layout; never picked here (tests only).
+            return scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n);
+        }
         // Fixed row counts, so the row loops unroll.
         match (adds.len(), subs.len()) {
             (1, 1) => update_pw_n::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
@@ -1040,7 +1044,8 @@ pub(crate) mod kernels {
         }
         match pw512() {
             // SAFETY: pw512() checked AVX-512F/BW (and VNNI for flavour 2).
-            1 | 2 if HALF % 64 == 0 => unsafe {
+            // (Paired rows are laid out for the 256-bit kernels.)
+            1 | 2 if HALF % 64 == 0 && T::PAIR == 0 => unsafe {
                 macro_rules! go512 {
                     ($f:ident) => {
                         match (adds.len(), subs.len()) {
@@ -1211,6 +1216,14 @@ pub(crate) mod kernels {
                     (*$r as *const T as *const i16)
                 };
             }
+            // Store the new lanes, and return them clamped to 0..=255.
+            macro_rules! store {
+                ($v:expr, $o:expr) => {{
+                    let v = $v;
+                    _mm256_storeu_si256(out.as_mut_ptr().add($o) as *mut __m256i, v);
+                    _mm256_min_epi16(_mm256_max_epi16(v, lo), hi)
+                }};
+            }
             macro_rules! delta {
                 ($o:expr) => {{
                     let o: usize = $o;
@@ -1225,16 +1238,28 @@ pub(crate) mod kernels {
                             v = _mm256_sub_epi16(v, ld!(row!(s).add(o)));
                         }
                     }
-
-                    _mm256_storeu_si256(out.as_mut_ptr().add(o) as *mut __m256i, v);
-                    _mm256_min_epi16(_mm256_max_epi16(v, lo), hi)
+                    store!(v, o)
+                }};
+            }
+            // Lanes o..o + 32, updated, stored and clamped.
+            macro_rules! delta2 {
+                ($o:expr) => {{
+                    let o: usize = $o;
+                    if T::PAIR == 32 {
+                        let d = super::super::ftp::x86::pairs256(&adds[..NA], &subs[..NS], o);
+                        let v0 = _mm256_add_epi16(ld!(src.as_ptr().add(o)), d[0]);
+                        let v1 = _mm256_add_epi16(ld!(src.as_ptr().add(o + 16)), d[1]);
+                        (store!(v0, o), store!(v1, o + 16))
+                    } else {
+                        (delta!(o), delta!(o + 16))
+                    }
                 }};
             }
             let mut sum = [_mm256_setzero_si256(); 4];
             let mut bv = _mm_set1_epi16(base as i16);
             for i in (0..HALF).step_by(32) {
-                let (a0, a1) = (delta!(i), delta!(i + 16));
-                let (b0, b1) = (delta!(i + HALF), delta!(i + HALF + 16));
+                let (a0, a1) = delta2!(i);
+                let (b0, b1) = delta2!(i + HALF);
                 if DOT {
                     // c in [0, 255], |w| <= 127: c * w fits i16, madd sums two exact i32 products.
                     for (k, (c, o)) in [(a0, i), (a1, i + 16), (b0, i + HALF), (b1, i + HALF + 16)].into_iter().enumerate() {
