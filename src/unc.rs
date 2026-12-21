@@ -51,15 +51,20 @@ pub(crate) fn cheap_u(board: &Board, raw: i32) -> f32 {
     UNC_CHEAP[c]
 }
 
-/// Margin scale for mode (1 head, 2 cheap) with exponent `k` / 1024.
-pub(crate) fn scale(mode: i32, board: &Board, raw: i32, k: i32) -> f32 {
+/// Margin scales (RFP exponent `k_rfp`, futility exponent `k_fut`, both / 1024) for mode
+/// (1 head, 2 cheap); u is computed once.
+pub(crate) fn scales(mode: i32, board: &Board, raw: i32, k_rfp: i32, k_fut: i32) -> (f32, f32) {
     let (u, med) = match mode {
         1 => (head_u(board, raw), UNC_HEAD_MEDIAN),
         _ => (cheap_u(board, raw), UNC_CHEAP_MEDIAN),
     };
-    // sqrt for the default K = 512 (correctly rounded everywhere, so benches match across
-    // platforms); powf otherwise (research only).
     let r = u / med;
+    (pow_k(r, k_rfp), pow_k(r, k_fut))
+}
+
+/// sqrt for the default K = 512 (correctly rounded everywhere, so benches match across
+/// platforms); powf otherwise (research only).
+fn pow_k(r: f32, k: i32) -> f32 {
     let s = match k {
         512 => r.sqrt(),
         1024 => r,
@@ -67,4 +72,3 @@ pub(crate) fn scale(mode: i32, board: &Board, raw: i32, k: i32) -> f32 {
     };
     s.clamp(0.5, 2.0)
 }
-

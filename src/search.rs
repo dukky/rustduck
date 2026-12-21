@@ -1913,10 +1913,7 @@ fn negamax_body(
     let mut unc_get = |board: &Board| -> (f32, f32) {
         *unc_u.get_or_insert_with(|| {
             let raw = raw_static_eval.unwrap_or(0);
-            (
-                crate::unc::scale(unc_mode, board, raw, crate::tunables::unc_rfp_k()),
-                crate::unc::scale(unc_mode, board, raw, crate::tunables::unc_fut_k()),
-            )
+            crate::unc::scales(unc_mode, board, raw, crate::tunables::unc_rfp_k(), crate::tunables::unc_fut_k())
         })
     };
 
