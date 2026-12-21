@@ -1040,7 +1040,7 @@ pub(crate) mod kernels {
         }
         match pw512() {
             // SAFETY: pw512() checked AVX-512F/BW (and VNNI for flavour 2).
-            1 | 2 if HALF % 64 == 0 => unsafe {
+            1 | 2 if HALF % 64 == 0 && T::PAIR != 32 => unsafe {
                 macro_rules! go512 {
                     ($f:ident) => {
                         match (adds.len(), subs.len()) {
@@ -1060,6 +1060,10 @@ pub(crate) mod kernels {
                 }
             },
             _ => {}
+        }
+        if T::PAIR == 64 {
+            // Laid out for the 512-bit kernels, which are off (tests only).
+            return scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n);
         }
         // SAFETY: AVX2 is available.
         unsafe {
@@ -1211,6 +1215,14 @@ pub(crate) mod kernels {
                     (*$r as *const T as *const i16)
                 };
             }
+            // Store the new lanes, and return them clamped to 0..=255.
+            macro_rules! store {
+                ($v:expr, $o:expr) => {{
+                    let v = $v;
+                    _mm256_storeu_si256(out.as_mut_ptr().add($o) as *mut __m256i, v);
+                    _mm256_min_epi16(_mm256_max_epi16(v, lo), hi)
+                }};
+            }
             macro_rules! delta {
                 ($o:expr) => {{
                     let o: usize = $o;
@@ -1225,16 +1237,28 @@ pub(crate) mod kernels {
                             v = _mm256_sub_epi16(v, ld!(row!(s).add(o)));
                         }
                     }
-
-                    _mm256_storeu_si256(out.as_mut_ptr().add(o) as *mut __m256i, v);
-                    _mm256_min_epi16(_mm256_max_epi16(v, lo), hi)
+                    store!(v, o)
+                }};
+            }
+            // Lanes o..o + 32, updated, stored and clamped.
+            macro_rules! delta2 {
+                ($o:expr) => {{
+                    let o: usize = $o;
+                    if T::PAIR == 32 {
+                        let d = super::super::ftp::x86::pairs256(&adds[..NA], &subs[..NS], o);
+                        let v0 = _mm256_add_epi16(ld!(src.as_ptr().add(o)), d[0]);
+                        let v1 = _mm256_add_epi16(ld!(src.as_ptr().add(o + 16)), d[1]);
+                        (store!(v0, o), store!(v1, o + 16))
+                    } else {
+                        (delta!(o), delta!(o + 16))
+                    }
                 }};
             }
             let mut sum = [_mm256_setzero_si256(); 4];
             let mut bv = _mm_set1_epi16(base as i16);
             for i in (0..HALF).step_by(32) {
-                let (a0, a1) = (delta!(i), delta!(i + 16));
-                let (b0, b1) = (delta!(i + HALF), delta!(i + HALF + 16));
+                let (a0, a1) = delta2!(i);
+                let (b0, b1) = delta2!(i + HALF);
                 if DOT {
                     // c in [0, 255], |w| <= 127: c * w fits i16, madd sums two exact i32 products.
                     for (k, (c, o)) in [(a0, i), (a1, i + 16), (b0, i + HALF), (b1, i + HALF + 16)].into_iter().enumerate() {
@@ -1299,7 +1323,8 @@ pub(crate) mod kernels {
                     let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
                     let ld = |p: *const i16| _mm512_loadu_si512(p as *const __m512i);
                     let row = |r: &T| r as *const T as *const i16;
-                    let mut delta = |o: usize| {
+                    let clamp = |v| _mm512_min_epi16(_mm512_max_epi16(v, lo), hi);
+                    let delta = |o: usize| {
                         let mut v = ld(src.as_ptr().add(o));
                         if T::NARROW {
                             v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
@@ -1311,9 +1336,19 @@ pub(crate) mod kernels {
                                 v = _mm512_sub_epi16(v, ld(row(s).add(o)));
                             }
                         }
-
-                        _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
-                        _mm512_min_epi16(_mm512_max_epi16(v, lo), hi)
+                        v
+                    };
+                    // Lanes o..o + 64, updated, stored and clamped.
+                    let mut delta2 = |o: usize| {
+                        let [v0, v1] = if T::PAIR == 64 {
+                            let d = super::super::ftp::x86::pairs512(&adds[..NA], &subs[..NS], o);
+                            [_mm512_add_epi16(ld(src.as_ptr().add(o)), d[0]), _mm512_add_epi16(ld(src.as_ptr().add(o + 32)), d[1])]
+                        } else {
+                            [delta(o), delta(o + 32)]
+                        };
+                        _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v0);
+                        _mm512_storeu_si512(out.as_mut_ptr().add(o + 32) as *mut __m512i, v1);
+                        (clamp(v0), clamp(v1))
                     };
                     // packus interleaves its two sources per 128-bit lane (8
                     // bytes each): qwords x0.0 x1.0 x0.1 x1.1 ... This order
@@ -1328,8 +1363,8 @@ pub(crate) mod kernels {
                         _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
                     );
                     for i in (0..HALF).step_by(64) {
-                        let (a0, a1) = (delta(i), delta(i + 32));
-                        let (b0, b1) = (delta(i + HALF), delta(i + HALF + 32));
+                        let (a0, a1) = delta2(i);
+                        let (b0, b1) = delta2(i + HALF);
                         if DOT {
                             // c in [0, 255], |w| <= 127: c * w fits i16, madd
                             // sums two exact i32 products; each i32 lane sums
