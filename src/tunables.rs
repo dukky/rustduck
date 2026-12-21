@@ -18,6 +18,7 @@ macro_rules! tunables {
         mod imp {
             $(
                 #[inline(always)]
+                #[allow(dead_code)]
                 pub(crate) fn $name() -> i32 {
                     $default
                 }
@@ -181,6 +182,20 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+    // Adaptive LMR (ideas program E1): a feedback loop on how often reduced quiet
+    // searches fail high, relative to main's rate at the same depth (search.rs
+    // adapt_lmr_offset). Index 100% = main's rates; quiet LMR gets
+    // (target - index) * gain / 1024 in 1/1024 ply, index and target in 1/1024,
+    // averaged over ~2^AdaptLmrShift reduced quiets, capped at +-AdaptLmrMax1024.
+    // Gain 0 = off.
+    adapt_lmr_gain, "AdaptLmrGain", 0, 0, 4096;
+    adapt_lmr_target_pct, "AdaptLmrTargetPct", 100, 25, 400;
+    adapt_lmr_shift, "AdaptLmrShift", 12, 6, 16;
+    adapt_lmr_max_1024, "AdaptLmrMax1024", 768, 0, 3072;
+    // Tune build only: print per-depth-bucket LMR statistics after each search.
+    lmr_stat_print, "LmrStatPrint", 0, 0, 1;
+    // Tune build only: re-search every Nth reduced quiet fail-low at full depth to count misses (0 = off).
+    lmr_verify_every, "LmrVerifyEvery", 0, 0, 1000000;
 }
 
 #[cfg(test)]
