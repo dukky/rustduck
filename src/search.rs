@@ -1991,11 +1991,21 @@ fn negamax_body(
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
         let probcut_beta = beta + crate::tunables::probcut_margin();
-        let tt_says_no = tt_entry
-            .map(|e| {
-                e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
-            })
-            .unwrap_or(false);
+        let mut tt_says_no = false;
+        if let Some(entry) = tt_entry.filter(|e| e.depth as i32 >= depth - PROBCUT_REDUCTION) {
+            let score = score_from_tt(entry.score, ply);
+            // A tactical lower bound from a search at the verification depth
+            // can already clear the ProbCut window. Reuse it without searching
+            // the capture again, and return only the threshold it clears.
+            if score >= probcut_beta
+                && score < syzygy::TB_WIN - MAX_PLY as i32
+                && matches!(entry.bound, Bound::Lower | Bound::Exact)
+                && entry.best.is_some_and(|mv| is_capture_move(board, mv))
+            {
+                return probcut_beta;
+            }
+            tt_says_no = score < probcut_beta;
+        }
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             let see_threshold = probcut_beta - se;
             let mut picker = MovePicker::new(
