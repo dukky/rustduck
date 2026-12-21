@@ -231,6 +231,22 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
     raw * (p.rule50_div - clock) / p.rule50_div
 }
 
+/// Margin multiplier in 1/256 from a node's reliability level and raw eval:
+/// `exp(k * (p - mean))` clamped to [1/2, 2], where p predicts
+/// ln(1 + |deeper score - static eval|). 256 (no change) when k = 0.
+#[inline]
+fn unc_scale(level: u8, raw: i32) -> i32 {
+    use crate::nnue::head::{UNC_CE, UNC_CE2, UNC_LO, UNC_MEAN, UNC_ON, UNC_STEP};
+    let k = crate::tunables::unc_k_100();
+    if !UNC_ON || k == 0 {
+        return 256;
+    }
+    let e = (raw.abs().min(3000)) as f32 / 100.0;
+    let p = UNC_LO + level as f32 * UNC_STEP + UNC_CE * e + UNC_CE2 * e * e;
+    let f = (k as f32 / 100.0 * (p - UNC_MEAN)).exp().clamp(0.5, 2.0);
+    (f * 256.0) as i32
+}
+
 /// Folds a finished negamax node into the correction history, when its
 /// result says something about the static eval's error (see above).
 #[allow(clippy::too_many_arguments)]
@@ -1882,15 +1898,19 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
-    let raw_static_eval = if in_check {
-        None
+    let (raw_static_eval, unc_lv) = if in_check {
+        (None, crate::nnue::head::UNC_NEUTRAL)
     } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
+        match tt_entry.and_then(|entry| entry.static_eval()) {
+            Some(e) => (Some(e), engine.eval_cache.level(key).unwrap_or(crate::nnue::head::UNC_NEUTRAL)),
+            None => {
+                let (e, lv) = engine.eval_cache.eval_level(board, key);
+                (Some(e), lv)
+            }
+        }
     };
+    // Margin scale (1/256) from the eval-reliability prediction.
+    let unc_scale = raw_static_eval.map_or(256, |raw| unc_scale(unc_lv, raw));
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
@@ -1932,6 +1952,7 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
+            margin = margin * unc_scale / 256;
             if se - margin >= beta {
                 return se;
             }
@@ -2282,7 +2303,7 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
+                se + (crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2) * unc_scale / 256 + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));

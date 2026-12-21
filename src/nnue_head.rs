@@ -66,6 +66,50 @@ const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
 /// L1 neurons that feed L2.
 const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
+/// Eval-reliability head (`docs/archive/eval-reliability-blind-2026-12-21.md`):
+/// a linear readout of the hidden activations, fitted (main net frozen) to
+/// predict ln(1 + |depth-8 search score - static eval|) (search units).
+/// Each forward leaves it in `LAST_UNC` for the eval cache to pick up.
+#[path = "unc_weights.rs"]
+mod unc_weights;
+pub(crate) use unc_weights::UNC_ON;
+use unc_weights::{UNC_B, UNC_W};
+
+thread_local! {
+    pub(crate) static LAST_UNC: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+pub(crate) use unc_weights::{UNC_CE, UNC_CE2, UNC_LO, UNC_MEAN, UNC_STEP};
+/// Level stored when there is no prediction (HCE, TT eval without a cached level).
+pub(crate) const UNC_NEUTRAL: u8 = {
+    let l = (UNC_MEAN - UNC_LO) / UNC_STEP + 0.5;
+    if l < 0.0 { 0 } else if l > 31.0 { 31 } else { l as u8 }
+};
+
+/// Prediction -> 5-bit level (`UNC_LO + level * UNC_STEP`).
+#[inline(always)]
+pub(crate) fn unc_level(p: f32) -> u8 {
+    ((p - UNC_LO) / UNC_STEP + 0.5).clamp(0.0, 31.0) as u8
+}
+
+/// `UNC_B[b] + UNC_W . (a1, a2)` in a fixed order (eight lane sums, then a
+/// fixed tree), so every target computes the same value bit for bit.
+#[inline(always)]
+fn unc_dot(b: usize, a1: &[f32; H1], a2: &[f32; H2]) -> f32 {
+    let mut s = [0.0f32; 8];
+    for r in 0..H1 / 8 {
+        for j in 0..8 {
+            s[j] += UNC_W[8 * r + j] * a1[8 * r + j];
+        }
+    }
+    for r in 0..H2 / 8 {
+        for j in 0..8 {
+            s[j] += UNC_W[H1 + 8 * r + j] * a2[8 * r + j];
+        }
+    }
+    ((s[0] + s[4]) + (s[2] + s[6])) + ((s[1] + s[5]) + (s[3] + s[7])) + UNC_B[b]
+}
+
 /// Storage position of L1 input byte `i` (and of its W1 column). On x86
 /// the AVX2 kernels store `packus` output without the lane-fixing
 /// permute, so within every 32 bytes the 4-byte chunks sit in the order
@@ -301,9 +345,19 @@ impl HeadNet {
                 z2
             };
             let mut t = [zero; H2 / 8];
+            let mut a2 = [0.0f32; H2];
             for r in 0..H2 / 8 {
                 let c = _mm256_min_ps(_mm256_max_ps(z2[r], zero), one);
-                t[r] = _mm256_mul_ps(_mm256_loadu_ps(self.w3[b].as_ptr().add(8 * r)), _mm256_mul_ps(c, c));
+                let a = _mm256_mul_ps(c, c);
+                _mm256_storeu_ps(a2.as_mut_ptr().add(8 * r), a);
+                t[r] = _mm256_mul_ps(_mm256_loadu_ps(self.w3[b].as_ptr().add(8 * r)), a);
+            }
+            if UNC_ON {
+                let mut a1 = [0.0f32; H1];
+                for (q, v) in u.iter().enumerate() {
+                    _mm256_storeu_ps(a1.as_mut_ptr().add(8 * q), *v);
+                }
+                LAST_UNC.with(|x| x.set(unc_dot(b, &a1, &a2)));
             }
             // The scalar tree: t[m] += t[m + w] for w = 16, 8 (whole
             // vectors), then 4, 2, 1 inside the first vector.
@@ -347,9 +401,15 @@ impl HeadNet {
                 }
             }
             let mut t = [vdupq_n_f32(0.0); H2 / 4];
+            let mut a2 = [0.0f32; H2];
             for r in 0..H2 / 4 {
                 let c = vminq_f32(vmaxq_f32(z2[r], zero), one);
-                t[r] = vmulq_f32(vld1q_f32(self.w3[b].as_ptr().add(4 * r)), vmulq_f32(c, c));
+                let a = vmulq_f32(c, c);
+                vst1q_f32(a2.as_mut_ptr().add(4 * r), a);
+                t[r] = vmulq_f32(vld1q_f32(self.w3[b].as_ptr().add(4 * r)), a);
+            }
+            if UNC_ON {
+                LAST_UNC.with(|x| x.set(unc_dot(b, &u, &a2)));
             }
             // The scalar tree: t[m] += t[m + w] for w = 16, 8, 4 (whole
             // vectors), then 2 and 1 inside the first vector.
@@ -390,9 +450,19 @@ impl HeadNet {
             }
         }
         let mut t = [0.0f32; H2];
+        let mut a2 = [0.0f32; H2];
         for m in 0..H2 {
             let c = z2[m].clamp(0.0, 1.0);
-            t[m] = self.w3[b][m] * (c * c);
+            a2[m] = c * c;
+            t[m] = self.w3[b][m] * a2[m];
+        }
+        if UNC_ON {
+            let mut a1 = [0.0f32; H1];
+            for k in 0..H1 {
+                let c = z[k].clamp(0.0, 1.0);
+                a1[k] = c * c;
+            }
+            LAST_UNC.with(|x| x.set(unc_dot(b, &a1, &a2)));
         }
         // Fixed pairwise tree (vectorises; same result everywhere).
         let mut w = H2 / 2;

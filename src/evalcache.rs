@@ -22,6 +22,11 @@ struct Entry(u64);
 const _: () = assert!(Entry::EMPTY.0 == 0);
 
 const VALID: u64 = 1 << 63;
+/// Eval-reliability level (`crate::nnue::head::unc_level`) in the 5 bits
+/// between the tag and VALID.
+const LEVEL_SHIFT: u32 = 58;
+const LEVEL_MASK: u64 = 0x1F << LEVEL_SHIFT;
+const _: () = assert!(16 + (64 - EVAL_CACHE_BITS) <= LEVEL_SHIFT && LEVEL_SHIFT + 5 == 63);
 const _: () = assert!(64 - EVAL_CACHE_BITS + 16 + 1 <= 64);
 
 impl Entry {
@@ -34,7 +39,12 @@ impl Entry {
 
     #[inline(always)]
     fn get(self, key: u64) -> Option<i32> {
-        (self.0 & !0xFFFF == Self::tag(key)).then_some(self.0 as u16 as i16 as i32)
+        (self.0 & !(0xFFFF | LEVEL_MASK) == Self::tag(key)).then_some(self.0 as u16 as i16 as i32)
+    }
+
+    #[inline(always)]
+    fn level(self) -> u8 {
+        ((self.0 & LEVEL_MASK) >> LEVEL_SHIFT) as u8
     }
 }
 
@@ -79,9 +89,39 @@ impl EvalCache {
         let _ = ptr;
     }
 
+    /// The reliability level stored with `key`'s eval, if cached.
+    #[inline]
+    pub(crate) fn level(&self, key: u64) -> Option<u8> {
+        let e = self.entries[key as usize & EVAL_CACHE_MASK];
+        e.get(key).map(|_| e.level())
+    }
+
+    /// `eval` plus the position's reliability level (neutral without the head).
+    #[inline]
+    pub(crate) fn eval_level(&mut self, board: &Board, key: u64) -> (i32, u8) {
+        use crate::nnue::head::{unc_level, LAST_UNC, UNC_NEUTRAL, UNC_ON};
+        let slot = &mut self.entries[key as usize & EVAL_CACHE_MASK];
+        if let Some(eval) = slot.get(key) {
+            return (eval, slot.level());
+        }
+        let (eval, lv) = if board.nnue.is_some() {
+            let e = eval_for_side(board);
+            (e, if UNC_ON { unc_level(LAST_UNC.with(|x| x.get())) } else { UNC_NEUTRAL })
+        } else {
+            (eval_for_side_cached(board, &mut self.pawns), UNC_NEUTRAL)
+        };
+        if let Ok(e) = i16::try_from(eval) {
+            *slot = Entry(Entry::tag(key) | ((lv as u64) << LEVEL_SHIFT) | e as u16 as u64);
+        }
+        (eval, lv)
+    }
+
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
+        if crate::nnue::head::UNC_ON {
+            return self.eval_level(board, key).0;
+        }
         // NNUE evals are a pure function of piece placement and side to move
         // too, so they are memoised the same way (the cache is cleared
         // whenever the evaluator changes). The search consumes side-to-move
