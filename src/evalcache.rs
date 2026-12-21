@@ -22,6 +22,30 @@ struct Entry(u64);
 const _: () = assert!(Entry::EMPTY.0 == 0);
 
 const VALID: u64 = 1 << 63;
+/// Bits 58..60: the NNUE sensitivity class + 1 (`sens_class`), 0 for HCE.
+const CLASS_SHIFT: u32 = 64 - EVAL_CACHE_BITS + 16;
+const CLASS_MASK: u64 = 3 << CLASS_SHIFT;
+const _: () = assert!(CLASS_SHIFT + 2 <= 63);
+
+/// Sensitivity class of an NNUE eval: 0 = low (eval trusted more),
+/// 1 = normal, 2 = high (trusted less). `g` = `nnue::head::last_sens()`,
+/// `eval` the side-to-move eval in engine units. The signal grows with
+/// |eval|, so it is divided by its typical value at that |eval| (median
+/// fit on val-g19, net cp = 2 x engine units) and the ratio thresholded
+/// at its 20th / 80th percentiles there.
+#[inline(always)]
+pub(crate) fn classify(g: f32, eval: i32) -> u8 {
+    let e_net = (2 * eval).unsigned_abs() as f32;
+    let typical = 0.45 + 0.65 * (e_net / 100.0).ln_1p();
+    let rel = g / typical;
+    if rel < crate::tunables::sens_lo() as f32 / 100.0 {
+        0
+    } else if rel > crate::tunables::sens_hi() as f32 / 100.0 {
+        2
+    } else {
+        1
+    }
+}
 const _: () = assert!(64 - EVAL_CACHE_BITS + 16 + 1 <= 64);
 
 impl Entry {
@@ -34,7 +58,13 @@ impl Entry {
 
     #[inline(always)]
     fn get(self, key: u64) -> Option<i32> {
-        (self.0 & !0xFFFF == Self::tag(key)).then_some(self.0 as u16 as i16 as i32)
+        (self.0 & !0xFFFF & !CLASS_MASK == Self::tag(key)).then_some(self.0 as u16 as i16 as i32)
+    }
+
+    /// The stored sensitivity class (0 = none stored).
+    #[inline(always)]
+    fn class(self) -> u8 {
+        ((self.0 & CLASS_MASK) >> CLASS_SHIFT) as u8
     }
 }
 
@@ -95,9 +125,21 @@ impl EvalCache {
         } else {
             eval_for_side_cached(board, &mut self.pawns)
         };
+        let cls = if board.nnue.is_some() { classify(crate::nnue::head::last_sens(), eval) as u64 + 1 } else { 0 };
         if let Ok(e) = i16::try_from(eval) {
-            *slot = Entry(Entry::tag(key) | e as u16 as u64);
+            *slot = Entry(Entry::tag(key) | cls << CLASS_SHIFT | e as u16 as u64);
         }
         eval
+    }
+
+    /// The sensitivity class (0 low, 1 normal, 2 high) stored with `key`'s
+    /// eval, or 1 when the slot holds another position or an HCE eval.
+    #[inline(always)]
+    pub(crate) fn sens_class(&self, key: u64) -> u8 {
+        let e = self.entries[key as usize & EVAL_CACHE_MASK];
+        match e.get(key).map(|_| e.class()) {
+            Some(c) if c > 0 => c - 1,
+            _ => 1,
+        }
     }
 }

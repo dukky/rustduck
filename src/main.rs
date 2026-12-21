@@ -9,6 +9,7 @@ mod eval_params;
 mod hugemem;
 mod movegen;
 mod nnue;
+mod nnprobe;
 mod psqt;
 mod search;
 mod syzygy;
@@ -1443,6 +1444,10 @@ fn uci_main() {
         }
         if cmd.starts_with("selftest") {
             handle_selftest(cmd, &mut board);
+            continue;
+        }
+        if cmd.starts_with("nnprobe ") {
+            nnprobe::handle_nnprobe(cmd);
             continue;
         }
         if cmd.starts_with("datagen ") {

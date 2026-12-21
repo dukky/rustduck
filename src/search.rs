@@ -1907,6 +1907,21 @@ fn negamax_body(
 
     let params = engine.search_params;
 
+    // NNUE eval sensitivity (evalcache.rs classify): the eval-trust margins
+    // (razor, RFP, futility) scale by this percentage, wider where the net's
+    // output sits on steep unsaturated neurons, narrower where it is flat.
+    let sens_pct = if static_eval.is_some()
+        && (crate::tunables::sens_low_pct() != 100 || crate::tunables::sens_high_pct() != 100)
+    {
+        match engine.eval_cache.sens_class(key) {
+            0 => crate::tunables::sens_low_pct(),
+            2 => crate::tunables::sens_high_pct(),
+            _ => 100,
+        }
+    } else {
+        100
+    };
+
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
@@ -1914,6 +1929,7 @@ fn negamax_body(
             } else {
                 crate::tunables::razor_margin_d2()
             };
+            let margin = margin * sens_pct / 100;
             if se + margin <= alpha {
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
@@ -1932,6 +1948,7 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
+            margin = margin * sens_pct / 100;
             if se - margin >= beta {
                 return se;
             }
@@ -2282,7 +2299,7 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
+                se + (crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2) * sens_pct / 100 + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));

@@ -3698,3 +3698,70 @@ mod tests {
         );
     }
 }
+
+/// Offline forward-pass diagnostics (`nnprobe`): the eval split into its
+/// parts plus internal activation statistics. Not used by search.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NnDiag {
+    pub(crate) eval: i32,
+    pub(crate) lin_cp: f64,
+    pub(crate) lin_us_cp: f64,
+    pub(crate) lin_them_cp: f64,
+    pub(crate) head_cp: f64,
+    /// Full evals with the neighbouring output buckets (None at the ends).
+    pub(crate) eval_lo: Option<i32>,
+    pub(crate) eval_hi: Option<i32>,
+    pub(crate) acc_zero: [u32; 2],
+    pub(crate) acc_sat: [u32; 2],
+    pub(crate) head: head::HeadDiag,
+    /// The search-path signal (`head::last_sens`) after a normal evaluation.
+    pub(crate) sens: f32,
+}
+
+pub(crate) fn diag(net: &Network, board: &Board) -> NnDiag {
+    let acc = Accumulator::refresh_with::<Active>(net, board);
+    let stm = board.side_to_move;
+    let pieces = board.bb.occ_all().count_ones();
+    let (us, them) = match stm {
+        Color::White => (&acc.v[0], &acc.v[1]),
+        Color::Black => (&acc.v[1], &acc.v[0]),
+    };
+    let b = bucket(pieces);
+    let hn = net.head.as_ref().expect("HEAD net");
+    let k = SCALE as f64 / (QA as f64 * QB as f64);
+    let (w_us, w_them) = net.out_w[b * 2 * H..(b + 1) * 2 * H].split_at(H);
+    let s_us = simd::screlu_dot_wide(us, w_us.try_into().unwrap());
+    let s_them = simd::screlu_dot_wide(them, w_them.try_into().unwrap());
+    let mut d = NnDiag::default();
+    d.lin_us_cp = s_us as f64 / QA as f64 * k;
+    d.lin_them_cp = s_them as f64 / QA as f64 * k;
+    d.lin_cp = ((s_us + s_them) / QA as i64 + net.out_b[b] as i64) as f64 * k;
+    d.head = hn.diag(b, us, them);
+    d.head_cp = d.head.out as f64 * SCALE as f64;
+    d.eval = head::finish(net.out_b[b], s_us + s_them, d.head.out, EVAL_LIMIT);
+    // The diag head sums L3 in another order: equal to within rounding.
+    let e2 = evaluate_acc(net, &acc, stm, pieces);
+    debug_assert!((d.eval - e2).abs() <= 1);
+    d.eval = e2;
+    d.sens = head::last_sens();
+    let full = |bb: usize| {
+        let sum = output_sum(net, bb, us, them);
+        head::finish(net.out_b[bb], sum, hn.forward(bb, us, them), EVAL_LIMIT)
+    };
+    if b > 0 {
+        d.eval_lo = Some(full(b - 1));
+    }
+    if b + 1 < BUCKETS {
+        d.eval_hi = Some(full(b + 1));
+    }
+    for p in 0..2 {
+        for &v in acc.v[p].iter() {
+            if v <= 0 {
+                d.acc_zero[p] += 1;
+            } else if v >= QA as i16 {
+                d.acc_sat[p] += 1;
+            }
+        }
+    }
+    d
+}

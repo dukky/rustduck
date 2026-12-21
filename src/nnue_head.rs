@@ -105,6 +105,27 @@ impl Scratch {
 }
 
 thread_local! {
+    /// Eval-sensitivity signal of this thread's last head evaluation:
+    /// `sum |w3[m]| * clamp(z2[m], 0, 1)` over L2 neurons below saturation
+    /// (half the output's L1-norm gradient w.r.t. the unsaturated L2
+    /// pre-activations). High = the output sits on steep, unsaturated
+    /// neurons, where the eval is measured to be less reliable
+    /// (docs/archive/nnue-confidence-2026-12-21.md).
+    pub(crate) static SENS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+#[inline(always)]
+fn set_sens(g: f32) {
+    SENS.with(|c| c.set(g));
+}
+
+/// The signal of this thread's last head evaluation.
+#[inline(always)]
+pub(crate) fn last_sens() -> f32 {
+    SENS.with(|c| c.get())
+}
+
+thread_local! {
     // Boxed: `Input` needs 64-byte alignment, which macOS thread-local
     // storage does not honour (a debug build panicked on the misaligned
     // deref); the heap allocation does.
@@ -119,6 +140,8 @@ pub(crate) struct HeadNet {
     w2: [[[f32; H2]; H1]; BUCKETS],
     b2: [[f32; H2]; BUCKETS],
     w3: [[f32; H2]; BUCKETS],
+    /// |w3|, for the eval-sensitivity signal (`SENS`).
+    aw3: [[f32; H2]; BUCKETS],
     b3: [f32; BUCKETS],
     /// The file words, for `to_bytes`.
     raw: Vec<i16>,
@@ -134,6 +157,7 @@ impl HeadNet {
             w2: [[[0.0; H2]; H1]; BUCKETS],
             b2: [[0.0; H2]; BUCKETS],
             w3: [[0.0; H2]; BUCKETS],
+            aw3: [[0.0; H2]; BUCKETS],
             b3: [0.0; BUCKETS],
             raw: Vec::new(),
         };
@@ -163,6 +187,7 @@ impl HeadNet {
             }
             for m in 0..H2 {
                 h.w3[b][m] = f(it.next().unwrap());
+                h.aw3[b][m] = h.w3[b][m].abs();
             }
             h.b3[b] = f(it.next().unwrap());
             debug_assert!(it.next().is_none());
@@ -187,6 +212,50 @@ impl HeadNet {
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
             self.l1_rest(b, &s.x.0, &s.nnz[..n])
         })
+    }
+
+    /// Offline diagnostics (`nnprobe`): the head output plus internal
+    /// activation statistics, scalar reference path.
+    pub(crate) fn diag(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> HeadDiag {
+        let mut x = Input([0; N_IN]);
+        let mut nnz = [0u16; NNZ_BUF];
+        let n_us = scalar::activate(us, &mut x.0[..HALF], 0, &mut nnz, 0);
+        let n = scalar::activate(them, &mut x.0[HALF..], HALF / 4, &mut nnz, n_us);
+        let z1 = scalar::l1(self, b, &x.0, &nnz[..n]);
+        let mut d = HeadDiag { nnz_us: n_us as u32, nnz_them: (n - n_us) as u32, ..Default::default() };
+        d.xsum = x.0.iter().map(|&v| v as u32).sum();
+        let mut z = [0.0f32; H1];
+        for k in 0..H1 {
+            z[k] = z1[k] as f32 * (1.0 / Z1_DIV) + self.b1[b][k];
+            if z[k] <= 0.0 { d.l1_dead += 1 } else if z[k] >= 1.0 { d.l1_sat += 1 } else { d.l1_lin += 1 }
+            d.l1_margin += z[k].abs().min((z[k] - 1.0).abs()).min(0.25);
+        }
+        let w2 = &self.w2[b];
+        let mut z2 = self.b2[b];
+        for k in 0..KA {
+            let c = z[k].clamp(0.0, 1.0);
+            let u = c * c;
+            for m in 0..H2 {
+                z2[m] += w2[k][m] * u;
+            }
+        }
+        let (mut pos, mut neg) = (0.0f32, 0.0f32);
+        let mut t = [0.0f32; H2];
+        for m in 0..H2 {
+            if z2[m] <= 0.0 { d.l2_dead += 1 } else if z2[m] >= 1.0 { d.l2_sat += 1 } else { d.l2_lin += 1 }
+            let c = z2[m].clamp(0.0, 1.0);
+            t[m] = self.w3[b][m] * (c * c);
+            if t[m] > 0.0 { pos += t[m] } else { neg -= t[m] }
+            // Local slope magnitude of the output w.r.t. z2[m] (0 outside the linear region).
+            if z2[m] > 0.0 && z2[m] < 1.0 { d.grad2 += (self.w3[b][m] * 2.0 * z2[m]).abs() }
+        }
+        d.l3_pos = pos;
+        d.l3_neg = neg;
+        let mut out = self.b3[b];
+        for m in 0..H2 { out += t[m]; }
+        if SKIP { out += z[H1 - 1]; }
+        d.out = out;
+        d
     }
 
     /// `forward` on an input already in `s` (the fused update's output).
@@ -301,10 +370,16 @@ impl HeadNet {
                 z2
             };
             let mut t = [zero; H2 / 8];
+            let mut gv = zero;
             for r in 0..H2 / 8 {
                 let c = _mm256_min_ps(_mm256_max_ps(z2[r], zero), one);
                 t[r] = _mm256_mul_ps(_mm256_loadu_ps(self.w3[b].as_ptr().add(8 * r)), _mm256_mul_ps(c, c));
+                let lin = _mm256_and_ps(c, _mm256_cmp_ps::<_CMP_LT_OQ>(z2[r], one));
+                gv = _mm256_add_ps(gv, _mm256_mul_ps(_mm256_loadu_ps(self.aw3[b].as_ptr().add(8 * r)), lin));
             }
+            let gq = _mm_add_ps(_mm256_castps256_ps128(gv), _mm256_extractf128_ps::<1>(gv));
+            let gh = _mm_add_ps(gq, _mm_movehl_ps(gq, gq));
+            set_sens(_mm_cvtss_f32(gh) + _mm_cvtss_f32(_mm_shuffle_ps::<1>(gh, gh)));
             // The scalar tree: t[m] += t[m + w] for w = 16, 8 (whole
             // vectors), then 4, 2, 1 inside the first vector.
             let v = _mm256_add_ps(_mm256_add_ps(t[0], t[2]), _mm256_add_ps(t[1], t[3]));
@@ -347,10 +422,14 @@ impl HeadNet {
                 }
             }
             let mut t = [vdupq_n_f32(0.0); H2 / 4];
+            let mut gv = vdupq_n_f32(0.0);
             for r in 0..H2 / 4 {
                 let c = vminq_f32(vmaxq_f32(z2[r], zero), one);
                 t[r] = vmulq_f32(vld1q_f32(self.w3[b].as_ptr().add(4 * r)), vmulq_f32(c, c));
+                let lin = vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(c), vcltq_f32(z2[r], one)));
+                gv = vaddq_f32(gv, vmulq_f32(vld1q_f32(self.aw3[b].as_ptr().add(4 * r)), lin));
             }
+            set_sens(vaddvq_f32(gv));
             // The scalar tree: t[m] += t[m + w] for w = 16, 8, 4 (whole
             // vectors), then 2 and 1 inside the first vector.
             for r in 0..4 {
@@ -390,10 +469,15 @@ impl HeadNet {
             }
         }
         let mut t = [0.0f32; H2];
+        let mut g = 0.0f32;
         for m in 0..H2 {
             let c = z2[m].clamp(0.0, 1.0);
             t[m] = self.w3[b][m] * (c * c);
+            if z2[m] < 1.0 {
+                g += self.aw3[b][m] * c;
+            }
         }
+        set_sens(g);
         // Fixed pairwise tree (vectorises; same result everywhere).
         let mut w = H2 / 2;
         while w > 0 {
@@ -408,6 +492,25 @@ impl HeadNet {
         }
         out
     }
+}
+
+/// Head activation statistics (`HeadNet::diag`).
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct HeadDiag {
+    pub(crate) out: f32,
+    pub(crate) nnz_us: u32,
+    pub(crate) nnz_them: u32,
+    pub(crate) xsum: u32,
+    pub(crate) l1_dead: u32,
+    pub(crate) l1_lin: u32,
+    pub(crate) l1_sat: u32,
+    pub(crate) l1_margin: f32,
+    pub(crate) l2_dead: u32,
+    pub(crate) l2_lin: u32,
+    pub(crate) l2_sat: u32,
+    pub(crate) l3_pos: f32,
+    pub(crate) l3_neg: f32,
+    pub(crate) grad2: f32,
 }
 
 /// The nonzero-chunk index list, with room for an 8-index store past the end.
@@ -1740,7 +1843,11 @@ mod tests {
             let them = random_acc(&mut r, [0, 50, 90, 100][(t / 4) % 4]);
             let b = t % BUCKETS;
             let q = head.forward(b, &us, &them);
+            let g = last_sens();
             assert_eq!(q.to_bits(), head.forward_scalar(b, &us, &them).to_bits(), "case {t}");
+            // The SIMD sensitivity sum matches the scalar one up to summation order.
+            let gs = last_sens();
+            assert!((g - gs).abs() <= 1e-4 * (1.0 + gs.abs()), "sens case {t}: {g} vs {gs}");
             let f = float_head(&head.raw, b, &us, &them);
             let d = (q as f64 - f).abs() * SCALE as f64;
             worst = worst.max(d);

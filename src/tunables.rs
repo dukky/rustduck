@@ -181,6 +181,14 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+    // NNUE eval sensitivity (nnue_head.rs SENS, evalcache.rs classify): class thresholds on the
+    // head signal x100, and the eval-trust margins (razor, RFP, futility) in % for the low and
+    // high classes. 100/100 = off. Thresholds on the signal relative to its typical value at
+    // that |eval| (evalcache.rs classify).
+    sens_lo, "SensLo", 63, 0, 1000;
+    sens_hi, "SensHi", 144, 0, 2000;
+    sens_low_pct, "SensLowPct", 100, 50, 150;
+    sens_high_pct, "SensHighPct", 100, 50, 200;
 }
 
 #[cfg(test)]
