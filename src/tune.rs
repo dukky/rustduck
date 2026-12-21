@@ -303,11 +303,15 @@ pub(crate) fn handle_extract(cmd: &str) {
 }
 
 /// Fastchess ladder PGNs annotate each live move with elapsed seconds.
-/// Reconstruct clocks for symmetric sudden-death + increment games.
+/// Reconstruct clocks for symmetric sudden-death or repeating time controls.
 #[cfg(feature = "tmlog")]
 fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
     let tag = |name: &str| game.tags.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
     let control = tag("TimeControl")?;
+    let (period, control) = match control.split_once('/') {
+        Some((moves, control)) => (moves.parse::<u32>().ok()?, control),
+        None => (0, control),
+    };
     let (base, increment) = control.split_once('+').unwrap_or((control, "0"));
     let millis = |s: &str| {
         let seconds = s.parse::<f64>().ok()?;
@@ -315,7 +319,15 @@ fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
             .then_some((1000.0 * seconds).round() as u64)
     };
     let increment = millis(increment)?;
-    let mut clock = [millis(base)?; 2];
+    let base = millis(base)?;
+    let mut clock = [base + increment; 2];
+    let mut moves_left = [period; 2];
+    let is_rustduck = |side| {
+        let player = tag(if side == 0 { "White" } else { "Black" }).unwrap_or("");
+        player.eq_ignore_ascii_case("rustduck")
+            || player.eq_ignore_ascii_case("rustduck-dev")
+            || player.eq_ignore_ascii_case("rustduck-base")
+    };
     let fen = tag("FEN");
     let mut board = Board::new();
     if let Some(fen) = fen {
@@ -351,21 +363,30 @@ fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
         } else {
             let clock_note = annotation.split(',').next()?;
             let elapsed = millis(clock_note.split_whitespace().last()?.strip_suffix('s')?)?;
-            let opening = opening.get_or_insert_with(|| moves.join(" "));
+            let opening = opening.get_or_insert_with(|| {
+                board_to_fen(&board).split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+            });
             seen_live_move = true;
             if moves.len() >= 20
-                && tag(if side == 0 { "White" } else { "Black" }) == Some("rustduck")
+                && is_rustduck(side)
                 && clock[side] > 0
                 && clock[1 - side] > 0
             {
                 let start = fen.map_or_else(|| "startpos".to_string(), |fen| format!("fen {fen}"));
                 positions.push(format!(
-                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     opening, clock[side], clock[1 - side], increment, moves.len(),
                     board_to_fen(&board), format_args!("{start} moves {}", moves.join(" ")),
+                    moves_left[side],
                 ));
             }
-            clock[side] = clock[side].saturating_sub(elapsed).saturating_add(increment);
+            if moves_left[side] == 1 {
+                moves_left[side] = period;
+                clock[side] += base;
+            } else {
+                moves_left[side] = moves_left[side].saturating_sub(1);
+            }
+            clock[side] = clock[side].saturating_sub(elapsed) + increment;
         }
         moves.push(crate::movegen::move_to_uci(mv));
         board.make_move(mv);
@@ -845,9 +866,9 @@ mod tests {
         let rows = timed_pgn_positions(game).unwrap();
         assert_eq!(rows.len(), 2);
         let columns: Vec<_> = rows[0].split('\t').collect();
-        assert_eq!(&columns[1..5], &["120000", "120000", "1000", "20"]);
+        assert_eq!(&columns[1..5], &["121000", "121000", "1000", "20"]);
         let columns: Vec<_> = rows[1].split('\t').collect();
-        assert_eq!(&columns[1..5], &["117500", "115750", "1000", "22"]);
+        assert_eq!(&columns[1..5], &["118500", "116750", "1000", "22"]);
         assert!(columns[6].ends_with("e2e4 e7e5"));
 
         let black_pgn = pgn.replace("[White \"rustduck\"]", "[White \"other\"]")
@@ -855,7 +876,13 @@ mod tests {
         let rows = timed_pgn_positions(&parse_pgn(&black_pgn)[0]).unwrap();
         assert_eq!(rows.len(), 1);
         let columns: Vec<_> = rows[0].split('\t').collect();
-        assert_eq!(&columns[1..5], &["120000", "117500", "1000", "21"]);
+        assert_eq!(&columns[1..5], &["121000", "118500", "1000", "21"]);
+
+        let repeating = pgn.replace("120+1", "1/60").replace("[White \"rustduck\"]", "[White \"Rustduck-dev\"]");
+        let rows = timed_pgn_positions(&parse_pgn(&repeating)[0]).unwrap();
+        let columns: Vec<_> = rows[1].split('\t').collect();
+        assert_eq!(&columns[1..5], &["116500", "114750", "0", "22"]);
+        assert_eq!(columns[7], "1");
 
         let missing = pgn.replace("e5 {0.2/8 5.25s}", "e5 {no timing}");
         assert!(timed_pgn_positions(&parse_pgn(&missing)[0]).is_none());

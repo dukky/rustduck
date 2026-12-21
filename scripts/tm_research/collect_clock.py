@@ -72,7 +72,7 @@ def main():
             send(engine, "isready")
             list(read_until(engine, "readyok"))
             for game in selected:
-                opening, own, opponent, increment, ply, fen, position = rng.choice(games[game])
+                opening, own, opponent, increment, ply, fen, position, moves_to_go = rng.choice(games[game])
                 iterations = search(engine, position, 4 * args.nodes)
                 candidates = {
                     it["move"] for it in iterations if it["nodes"] >= args.nodes // 8
@@ -88,7 +88,7 @@ def main():
                 output.write(json.dumps({
                     "game": game, "opening": opening, "own_ms": int(own),
                     "opponent_ms": int(opponent), "inc_ms": int(increment),
-                    "ply": int(ply), "fen": fen, "budget": args.nodes,
+                    "ply": int(ply), "fen": fen, "budget": args.nodes, "moves_to_go": int(moves_to_go),
                     "iterations": iterations, "reference_scores": references,
                 }) + "\n")
                 output.flush()

@@ -14,8 +14,9 @@ def utility(score):
 
 
 def gap(trace):
-    own = trace["own_ms"] + 20 * trace["inc_ms"]
-    opponent = trace["opponent_ms"] + 20 * trace["inc_ms"]
+    horizon = trace.get("moves_to_go", 0) or 20
+    own = trace["own_ms"] + horizon * trace["inc_ms"]
+    opponent = trace["opponent_ms"] + horizon * trace["inc_ms"]
     return (own - opponent) / max(1, own + opponent)
 
 
@@ -139,44 +140,72 @@ def loss_interval(turns, losses, baseline):
 
 
 
+def load_turns(path, target_kind):
+    with path.open() as source:
+        traces = [json.loads(line) for line in source]
+    turns = [(trace, decisions(trace, target_kind)) for trace in traces]
+    return [(trace, rows) for trace, rows in turns if len(rows) >= 2], len(traces)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("traces", type=Path)
+    parser.add_argument("--test-traces", type=Path, help="independent test corpus; shared openings are excluded from training")
+    parser.add_argument("--match-test-spend", action="store_true",
+                        help="budget-only sensitivity check using test inputs to match mean spend")
     parser.add_argument("--target", choices=("gain", "loss", "change"), default="gain",
                         help="one-iteration gain, stopping loss, or eventual best-move change")
     args = parser.parse_args()
-    with args.traces.open() as source:
-        traces = [json.loads(line) for line in source]
-    turns = [(trace, decisions(trace, args.target)) for trace in traces]
-    turns = [(trace, rows) for trace, rows in turns if len(rows) >= 2]
+    turns, trace_count = load_turns(args.traces, args.target)
+    if args.test_traces:
+        test, test_count = load_turns(args.test_traces, args.target)
+        test_openings = {trace["opening"] for trace, _ in test}
+        before = len(turns)
+        turns = [(trace, rows) for trace, rows in turns if trace["opening"] not in test_openings]
+        print(f"external test usable {len(test)}/{test_count}; "
+              f"removed {before - len(turns)} overlapping training positions")
+    else:
+        test = []
+        test_openings = set()
+
     openings = sorted({trace["opening"] for trace, _ in turns})
     if len(openings) < 5:
-        parser.error("need at least five distinct openings with usable traces")
+        parser.error("need at least five distinct training openings with usable traces")
     random.Random(7).shuffle(openings)
     reserve = max(1, len(openings) // 5)
-    test_openings = set(openings[:reserve])
-    calibration_openings = set(openings[reserve:2 * reserve])
-    test = [turn for turn in turns if turn[0]["opening"] in test_openings]
+    if args.test_traces:
+        calibration_openings = set(openings[:reserve])
+    else:
+        test_openings = set(openings[:reserve])
+        calibration_openings = set(openings[reserve:2 * reserve])
+        test = [turn for turn in turns if turn[0]["opening"] in test_openings]
+    if not test:
+        parser.error("no usable test positions")
     calibration = [turn for turn in turns if turn[0]["opening"] in calibration_openings]
     train = [turn for turn in turns if turn[0]["opening"] not in test_openings | calibration_openings]
     print(f"prediction target: {args.target}")
-    print(f"usable positions {len(turns)}/{len(traces)}, openings {len(openings)}; "
+    print(f"source usable positions {len(turns)}/{trace_count}, openings {len(openings)}; "
           f"train/calibration/test {len(train)}/{len(calibration)}/{len(test)}")
     print(f"positions with multiple reference moves {sum(len(t['reference_scores']) > 1 for t, _ in turns)}")
     divergence = [100 * abs(0.25 * gap(trace)) for trace, _ in test]
     print(f"held-out clock rule absolute soft shift: median {statistics.median(divergence):.2f}%, "
           f"max {max(divergence):.2f}% before caps")
-    print("policy                         cal.scale  test spend/T  test loss  label RMSE    loss delta 95%          changed")
+    print("policy                            scale  test spend/T  test loss  label RMSE    loss delta 95%          changed")
     def no_change(trace, row):
         return 1.0
 
-    target_cost, _ = replay(calibration, 1, no_change)
+    budget_set = test if args.match_test_spend else calibration
+    scale_source = "test" if args.match_test_spend else "cal"
+    target_cost, _ = replay(budget_set, 1, no_change)
+    print(f"budget scale selected on {scale_source} spend only")
     control_losses = [replay_position(trace, rows, 1, no_change)[1] for trace, rows in test]
 
     def report(name, factor, error=None, tune=True):
+        evaluated = {id(row): factor(trace, row) for trace, rows in budget_set + test for row in rows}
+        factor = lambda _, row: evaluated[id(row)]
         scale = min(
-            (0.60 + i * 0.02 for i in range(36)),
-            key=lambda value: abs(replay(calibration, value, factor)[0] - target_cost),
+            (0.60 + i * 0.01 for i in range(71)),
+            key=lambda value: abs(replay(budget_set, value, factor)[0] - target_cost),
         ) if tune else 1.0
         outcomes = [replay_position(trace, rows, scale, factor) for trace, rows in test]
         costs, losses = zip(*outcomes)
