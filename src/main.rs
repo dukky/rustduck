@@ -1465,6 +1465,12 @@ fn uci_main() {
             syzygy::handle_tbprobe(&mut board, &engine);
             continue;
         }
+        #[cfg(feature = "nnue-census")]
+        if cmd == "nnuecensus" {
+            crate::nnue::print_census();
+            flush_stdout();
+            continue;
+        }
         if cmd.starts_with("bench") {
             handle_bench(cmd, &mut board, &mut engine);
             continue;

@@ -1240,6 +1240,36 @@ impl Slot {
     };
 }
 
+#[cfg(feature = "nnue-census")]
+#[derive(Clone, Copy, Default, Debug)]
+struct Census {
+    evals: u64,
+    updates: u64,
+    pending: [u64; 8],
+    intermediate: u64,
+    same_context_pairs: u64,
+    reused_pairs: u64,
+}
+
+#[cfg(feature = "nnue-census")]
+thread_local! {
+    static CENSUS: Cell<Census> = Cell::new(Census::default());
+}
+
+#[cfg(feature = "nnue-census")]
+fn count(update: impl FnOnce(&mut Census)) {
+    CENSUS.with(|cell| {
+        let mut counters = cell.get();
+        update(&mut counters);
+        cell.set(counters);
+    });
+}
+
+#[cfg(feature = "nnue-census")]
+pub(crate) fn print_census() {
+    CENSUS.with(|cell| println!("info string nnue census {:?}", cell.get()));
+}
+
 /// Per-board NNUE state: the net and one accumulator per ply, for king
 /// layout `L` (the active one unless a test picks another).
 ///
@@ -1260,6 +1290,10 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// (and cache-resident) instead of one per 6 KB accumulator.
     accs: RefCell<Vec<Accumulator>>,
     computed: Cell<usize>,
+    // Marks same-context intermediates until the first later evaluation
+    // that uses one as either its result or its update base after undo.
+    #[cfg(feature = "nnue-census")]
+    census_intermediate: RefCell<Vec<bool>>,
     top: usize,
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
@@ -1292,6 +1326,8 @@ impl<L: Layout> NnueState<L> {
             stack: RefCell::new(v),
             accs: RefCell::new(a),
             computed: Cell::new(0),
+            #[cfg(feature = "nnue-census")]
+            census_intermediate: RefCell::new(vec![false]),
             top: 0,
             cache: RefCell::new(cache),
             _layout: PhantomData,
@@ -1304,6 +1340,8 @@ impl<L: Layout> NnueState<L> {
     pub(crate) fn refresh(&mut self, board: &Board) {
         self.top = 0;
         self.computed.set(0);
+        #[cfg(feature = "nnue-census")]
+        { self.census_intermediate.get_mut()[0] = false; }
         let stack = self.stack.get_mut();
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
@@ -1327,6 +1365,8 @@ impl<L: Layout> NnueState<L> {
         if self.top == stack.len() {
             stack.push(Slot { delta, ..Slot::EMPTY });
             self.accs.get_mut().push(Accumulator::ZERO);
+            #[cfg(feature = "nnue-census")]
+            self.census_intermediate.get_mut().push(false);
         } else {
             stack[self.top].delta = delta;
         }
@@ -1447,6 +1487,20 @@ impl<L: Layout> NnueState<L> {
         let mut accs = self.accs.borrow_mut();
         let net = &*self.net;
         while k < target {
+            #[cfg(feature = "nnue-census")]
+            {
+                let ply = k + 1;
+                let intermediate = ply < self.top;
+                let same_context = intermediate
+                    && !stack[ply].refresh.into_iter().any(|refresh| refresh)
+                    && !stack[ply + 1].refresh.into_iter().any(|refresh| refresh);
+                self.census_intermediate.borrow_mut()[ply] = same_context;
+                count(|c| {
+                    c.updates += 1;
+                    c.intermediate += u64::from(intermediate);
+                    c.same_context_pairs += u64::from(same_context);
+                });
+            }
             let (lo, hi) = accs.split_at_mut(k + 1);
             apply_delta::<L>(net, &lo[k], &mut Dst { m: &stack[k + 1], acc: &mut hi[0] }, &self.cache);
             k += 1;
@@ -1459,11 +1513,27 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
+        #[cfg(feature = "nnue-census")]
+        {
+            let computed = self.computed.get();
+            let pending = self.top - computed;
+            let reused = std::mem::take(&mut self.census_intermediate.borrow_mut()[computed]);
+            count(|c| {
+                c.evals += 1;
+                c.pending[pending.min(7)] += 1;
+                c.reused_pairs += u64::from(reused);
+            });
+        }
         if self.computed.get() < self.top && net.small_out {
             // Bring all but the last pending ply up to date, then update
             // both perspectives for that ply and take their output sums in
             // the same pass over the lanes.
             self.materialise_to(self.top - 1);
+            #[cfg(feature = "nnue-census")]
+            {
+                self.census_intermediate.borrow_mut()[self.top] = false;
+                count(|c| c.updates += 1);
+            }
             let k = self.top - 1;
             let b = bucket(pieces);
             let stack = self.stack.borrow();
