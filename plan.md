@@ -451,6 +451,12 @@ management. A direction to look into later, not a queued experiment.
    when the opponent's effective time is low. Test on STC/LTC SPRT; the effect is mostly at no-increment
    controls (40/15) and small at 12+8.
 
+   **Learned allocation started (21 Dec).** Timed ladders supply reconstructed pre-move clocks;
+   an 800-position CPU screen compared the three targets. Stopping loss showed 12.3% lower held-out
+   move loss on two positions at slightly higher node spend. The opponent clock and tiny net gave the
+   same move loss as the linear own-clock model. Repeat stopping loss when a timed sample with larger
+   clock gaps and independent openings is available. [Protocol and results](docs/archive/tm-clock-2026-12-21.md).
+
    **Extension: opponent modelling (owner, 20 Dec) — possible, only after (a)-(c).** The clock is the
    narrow slice of a wider idea: use observable features of the opponent — their clock and time-use
    rate, repetition/shuffling and draw-seeking, opening lines, and (where public match data says so)

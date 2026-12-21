@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Compare linear and eight-unit time management models on held-out openings."""
+
+import argparse
+import json
+import math
+import random
+import statistics
+from pathlib import Path
+
+
+def utility(score):
+    return (1 + math.tanh(score / 400)) / 2
+
+
+def gap(trace):
+    own = trace["own_ms"] + 20 * trace["inc_ms"]
+    opponent = trace["opponent_ms"] + 20 * trace["inc_ms"]
+    return (own - opponent) / max(1, own + opponent)
+
+
+def decisions(trace, target_kind):
+    steps = trace["iterations"]
+    values = {move: utility(score) for move, score in trace["reference_scores"].items()}
+    if not values:
+        return []
+    best = max(values.values())
+    budget = trace["budget"]
+    phase = sum(c.lower() in "nbrq" for c in trace["fen"].split()[0])
+    result = []
+    for i, step in enumerate(steps):
+        if step["move"] not in values or step["nodes"] < budget / 8:
+            continue
+        previous = steps[i - 1] if i else step
+        relative_nodes = step["nodes"] / budget
+        shrink = [1.5, 1.2, 1.0, 0.85, 0.70][min(step["stable"], 4)]
+        if step["depth"] >= 4 and step["score"] < previous["score"] - 40:
+            shrink *= 1.25
+        if step["depth"] >= 8:
+            shrink *= max(0, 175 - step["share"] // 10) * 75 // 100 / 100
+        score = step["score"]
+        value = values[step["move"]]
+        gain = None
+        if i + 1 < len(steps) and steps[i + 1]["move"] in values:
+            gain = values[steps[i + 1]["move"]] - value
+        if target_kind == "gain":
+            target = gain
+        elif target_kind == "loss":
+            target = best - value
+        else:
+            target = float(step["move"] != steps[-1]["move"])
+        features = [
+            math.log(relative_nodes), step["depth"], min(8, step["stable"]),
+            math.tanh(score / 400), math.tanh((score - previous["score"]) / 400),
+            step["share"] / 1000, step["runner_up"] / 1000, phase, trace["ply"],
+            math.log(step["nodes"] / max(1, previous["nodes"])),
+            math.log1p(trace["own_ms"]), math.log1p(trace["inc_ms"]),
+        ]
+        clock_features = [math.log1p(trace["opponent_ms"]), gap(trace)]
+        result.append((features, clock_features, target, relative_nodes, best - value, shrink))
+    return result
+
+
+def fit(examples, hidden, seed):
+    """Standardized linear fit or one tanh layer with a linear output, plain SGD."""
+    rng = random.Random(seed)
+    columns = list(zip(*(features for features, _ in examples)))
+    mean = [statistics.mean(column) for column in columns]
+    scale = [max(1e-6, statistics.pstdev(column)) for column in columns]
+    target_scale = max(1e-6, statistics.pstdev(target for _, target in examples))
+
+    def standardize(features):
+        return [max(-5, min(5, (x - m) / s)) for x, m, s in zip(features, mean, scale)] + [1.0]
+
+    rows = [(standardize(x), y / target_scale) for x, y in examples]
+    width = len(rows[0][0])
+    inner = [[rng.uniform(-0.2, 0.2) for _ in range(width)] for _ in range(hidden)]
+    weights = [0.0] * (hidden + 1 if hidden else width)
+
+    def activate(x):
+        if not hidden:
+            return x
+        return [math.tanh(sum(w * a for w, a in zip(unit, x))) for unit in inner] + [1.0]
+
+    for epoch in range(20):
+        rng.shuffle(rows)
+        rate = 0.006 / (1 + epoch / 5)
+        for x, target in rows:
+            active = activate(x)
+            error = sum(w * a for w, a in zip(weights, active)) - target
+            error = max(-10, min(10, error))
+            for j, unit in enumerate(inner):
+                delta = error * weights[j] * (1 - active[j] ** 2)
+                for k, item in enumerate(x):
+                    unit[k] -= rate * (delta * item + 0.003 * unit[k])
+            for j, item in enumerate(active):
+                weights[j] -= rate * (error * item + 0.003 * weights[j])
+
+    def predict(features):
+        return sum(w * a for w, a in zip(weights, activate(standardize(features))))
+
+    return predict, target_scale
+
+
+def replay_position(trace, rows, scale, target_factor):
+    """Replay soft stopping at completed depths with a nominal 3x hard budget."""
+    last_loss = rows[0][4]
+    hard = 3 * scale
+    spend = hard
+    for row in rows:
+        _, _, _, used, current_loss, shrink = row
+        if used > hard:
+            break
+        last_loss = current_loss
+        if used >= scale * shrink * target_factor(trace, row):
+            spend = used
+            break
+    return spend, last_loss
+
+
+def replay(turns, scale, target_factor):
+    outcomes = [replay_position(trace, rows, scale, target_factor) for trace, rows in turns]
+    cost, loss = zip(*outcomes)
+    return statistics.mean(cost), statistics.mean(loss)
+
+
+def loss_interval(turns, losses, baseline):
+    groups = {}
+    for (trace, _), loss, control in zip(turns, losses, baseline):
+        groups.setdefault(trace["opening"], []).append(loss - control)
+    aggregates = [(sum(group), len(group)) for group in groups.values()]
+    rng = random.Random(19)
+    estimates = []
+    for _ in range(1000):
+        total, count = zip(*rng.choices(aggregates, k=len(aggregates)))
+        estimates.append(sum(total) / sum(count))
+    estimates.sort()
+    return estimates[25], estimates[974]
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("traces", type=Path)
+    parser.add_argument("--target", choices=("gain", "loss", "change"), default="gain",
+                        help="one-iteration gain, stopping loss, or eventual best-move change")
+    args = parser.parse_args()
+    with args.traces.open() as source:
+        traces = [json.loads(line) for line in source]
+    turns = [(trace, decisions(trace, args.target)) for trace in traces]
+    turns = [(trace, rows) for trace, rows in turns if len(rows) >= 2]
+    openings = sorted({trace["opening"] for trace, _ in turns})
+    if len(openings) < 5:
+        parser.error("need at least five distinct openings with usable traces")
+    random.Random(7).shuffle(openings)
+    reserve = max(1, len(openings) // 5)
+    test_openings = set(openings[:reserve])
+    calibration_openings = set(openings[reserve:2 * reserve])
+    test = [turn for turn in turns if turn[0]["opening"] in test_openings]
+    calibration = [turn for turn in turns if turn[0]["opening"] in calibration_openings]
+    train = [turn for turn in turns if turn[0]["opening"] not in test_openings | calibration_openings]
+    print(f"prediction target: {args.target}")
+    print(f"usable positions {len(turns)}/{len(traces)}, openings {len(openings)}; "
+          f"train/calibration/test {len(train)}/{len(calibration)}/{len(test)}")
+    print(f"positions with multiple reference moves {sum(len(t['reference_scores']) > 1 for t, _ in turns)}")
+    divergence = [100 * abs(0.25 * gap(trace)) for trace, _ in test]
+    print(f"held-out clock rule absolute soft shift: median {statistics.median(divergence):.2f}%, "
+          f"max {max(divergence):.2f}% before caps")
+    print("policy                         cal.scale  test spend/T  test loss  label RMSE    loss delta 95%          changed")
+    def no_change(trace, row):
+        return 1.0
+
+    target_cost, _ = replay(calibration, 1, no_change)
+    control_losses = [replay_position(trace, rows, 1, no_change)[1] for trace, rows in test]
+
+    def report(name, factor, error=None, tune=True):
+        scale = min(
+            (0.60 + i * 0.02 for i in range(36)),
+            key=lambda value: abs(replay(calibration, value, factor)[0] - target_cost),
+        ) if tune else 1.0
+        outcomes = [replay_position(trace, rows, scale, factor) for trace, rows in test]
+        costs, losses = zip(*outcomes)
+        cost, loss = statistics.mean(costs), statistics.mean(losses)
+        rmse = f"{error:.6f}" if error is not None else "-"
+        lo, hi = loss_interval(test, losses, control_losses)
+        changed = sum(abs(loss - old) > 1e-9 for loss, old in zip(losses, control_losses))
+        print(f"{name:<30} {scale:9.2f} {cost:13.3f} {loss:10.6f}  {rmse:>8}   "
+              f"[{lo:+.6f}, {hi:+.6f}]  {changed:7}")
+
+    zero_rmse = math.sqrt(statistics.mean(row[2] ** 2 for _, rows in test for row in rows if row[2] is not None))
+    report("current rule", lambda *_: 1.0, zero_rmse, tune=False)
+    report("clock rule (25%)", lambda trace, _: 1 + 0.25 * gap(trace))
+    for hidden in (0, 8):
+        for use_clock in (False, True):
+            def inputs(row):
+                return row[0] + row[1] if use_clock else row[0]
+
+            training = [(inputs(row), row[2]) for _, rows in train for row in rows if row[2] is not None]
+            held_out = [(inputs(row), row[2]) for _, rows in test for row in rows if row[2] is not None]
+            predict, scale = fit(training, hidden, seed=7)
+            error = math.sqrt(statistics.mean((scale * predict(x) - target) ** 2 for x, target in held_out))
+            # Center the extension around the training prior so the models
+            # allocate a similar mean budget before calibration.
+            center = statistics.mean(target for _, target in training) / scale
+            name = f"{'tiny net' if hidden else 'linear'} {'+ clock' if use_clock else 'own clock only'}"
+            report(name, lambda _, row: 1 + 0.3 * math.tanh(predict(inputs(row)) - center), error)
+
+
+if __name__ == "__main__":
+    main()

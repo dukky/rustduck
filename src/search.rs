@@ -1283,6 +1283,16 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 print_info(d, best_score, nodes, elapsed, best_move);
                 reported_nodes = nodes;
             }
+            #[cfg(feature = "tmlog")]
+            if let Some(m) = best_move {
+                let root_share = |mv| search.root_nodes[root_node_index(mv)] * 1000 / search.nodes.max(1);
+                let runner_up = root_moves.iter().copied().filter(|&mv| mv != m)
+                    .map(root_share).max().unwrap_or(0);
+                println!(
+                    "info string tmlog {} {} {} {} {} {} {}",
+                    d, nodes, move_to_uci(m), best_score, stable_iterations, root_share(m), runner_up,
+                );
+            }
             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
                 break;
             }

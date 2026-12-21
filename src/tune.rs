@@ -302,6 +302,107 @@ pub(crate) fn handle_extract(cmd: &str) {
     );
 }
 
+/// Fastchess ladder PGNs annotate each live move with elapsed seconds.
+/// Reconstruct clocks for symmetric sudden-death + increment games.
+#[cfg(feature = "tmlog")]
+fn timed_pgn_positions(game: &PgnGame) -> Option<Vec<String>> {
+    let tag = |name: &str| game.tags.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+    let control = tag("TimeControl")?;
+    let (base, increment) = control.split_once('+').unwrap_or((control, "0"));
+    let millis = |s: &str| {
+        let seconds = s.parse::<f64>().ok()?;
+        (seconds.is_finite() && (0.0..=86_400.0).contains(&seconds))
+            .then_some((1000.0 * seconds).round() as u64)
+    };
+    let increment = millis(increment)?;
+    let mut clock = [millis(base)?; 2];
+    let fen = tag("FEN");
+    let mut board = Board::new();
+    if let Some(fen) = fen {
+        board.set_fen(fen);
+    } else {
+        board.set_startpos();
+    }
+    let mut moves = Vec::new();
+    let mut legal = Vec::new();
+    let mut opening = None;
+    let mut positions = Vec::new();
+    let mut seen_live_move = false;
+
+    // Each eligible fastchess move has exactly one comment. Reject formats
+    // without a full timing history instead of inventing a clock after a gap.
+    let mut parts = game.movetext.split('}').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            if !movetext_tokens(part).is_empty() {
+                return None;
+            }
+            break;
+        }
+        let (text, annotation) = part.split_once('{')?;
+        let tokens = movetext_tokens(text);
+        let [san] = tokens.as_slice() else { return None };
+        let mv = parse_san(&mut board, san, &mut legal)?;
+        let side = usize::from(board.side_to_move == Color::Black);
+        if annotation.trim() == "book" {
+            if seen_live_move {
+                return None;
+            }
+        } else {
+            let clock_note = annotation.split(',').next()?;
+            let elapsed = millis(clock_note.split_whitespace().last()?.strip_suffix('s')?)?;
+            let opening = opening.get_or_insert_with(|| moves.join(" "));
+            seen_live_move = true;
+            if moves.len() >= 20
+                && tag(if side == 0 { "White" } else { "Black" }) == Some("rustduck")
+                && clock[side] > 0
+                && clock[1 - side] > 0
+            {
+                let start = fen.map_or_else(|| "startpos".to_string(), |fen| format!("fen {fen}"));
+                positions.push(format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    opening, clock[side], clock[1 - side], increment, moves.len(),
+                    board_to_fen(&board), format_args!("{start} moves {}", moves.join(" ")),
+                ));
+            }
+            clock[side] = clock[side].saturating_sub(elapsed).saturating_add(increment);
+        }
+        moves.push(crate::movegen::move_to_uci(mv));
+        board.make_move(mv);
+    }
+    Some(positions)
+}
+
+#[cfg(feature = "tmlog")]
+pub(crate) fn handle_tmextract(cmd: &str) {
+    let Some((out, pgn)) = cmd.strip_prefix("tmextract ").and_then(|args| args.split_once(' ')) else {
+        println!("info string usage: tmextract <output.tsv> <games.pgn>");
+        return;
+    };
+    let result = (|| -> std::io::Result<_> {
+        let text = fs::read_to_string(pgn)?;
+        let mut out = std::io::BufWriter::new(fs::File::create(out)?);
+        let (mut games, mut skipped, mut positions) = (0, 0, 0);
+        for (id, game) in parse_pgn(&text).into_iter().enumerate() {
+            let Some(rows) = timed_pgn_positions(&game) else {
+                skipped += 1;
+                continue;
+            };
+            games += 1;
+            positions += rows.len();
+            for row in rows {
+                writeln!(out, "{id}\t{row}")?;
+            }
+        }
+        out.flush()?;
+        Ok((games, skipped, positions))
+    })();
+    match result {
+        Ok((games, skipped, positions)) => println!("info string tmextract games {games} skipped {skipped} positions {positions}"),
+        Err(err) => println!("info string tmextract error: {err}"),
+    }
+}
+
 // ---------------------------------------------------------------- tune
 
 // Parameter vector layout: PSQT mg, PSQT eg, linear eval_params mg, linear eval_params eg.
@@ -722,6 +823,43 @@ pub(crate) fn handle_tune(cmd: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "tmlog")]
+    #[test]
+    fn timed_pgn_uses_both_clocks_before_the_move() {
+        let pgn = r#"
+[Event "Timed"]
+[White "rustduck"]
+[Black "other"]
+[Result "1/2-1/2"]
+[TimeControl "120+1"]
+
+1. Nf3 {book} Nf6 {book} 2. Ng1 {book} Ng8 {book}
+3. Nf3 {book} Nf6 {book} 4. Ng1 {book} Ng8 {book}
+5. Nf3 {book} Nf6 {book} 6. Ng1 {book} Ng8 {book}
+7. Nf3 {book} Nf6 {book} 8. Ng1 {book} Ng8 {book}
+9. Nf3 {book} Nf6 {book} 10. Ng1 {book} Ng8 {book}
+11. e4 {0.1/8 3.500s} e5 {0.2/8 5.25s} 12. Nf3 {0.3/10 2s, Draw by adjudication} 1/2-1/2
+"#;
+        let game = &parse_pgn(pgn)[0];
+        let rows = timed_pgn_positions(game).unwrap();
+        assert_eq!(rows.len(), 2);
+        let columns: Vec<_> = rows[0].split('\t').collect();
+        assert_eq!(&columns[1..5], &["120000", "120000", "1000", "20"]);
+        let columns: Vec<_> = rows[1].split('\t').collect();
+        assert_eq!(&columns[1..5], &["117500", "115750", "1000", "22"]);
+        assert!(columns[6].ends_with("e2e4 e7e5"));
+
+        let black_pgn = pgn.replace("[White \"rustduck\"]", "[White \"other\"]")
+            .replace("[Black \"other\"]", "[Black \"rustduck\"]");
+        let rows = timed_pgn_positions(&parse_pgn(&black_pgn)[0]).unwrap();
+        assert_eq!(rows.len(), 1);
+        let columns: Vec<_> = rows[0].split('\t').collect();
+        assert_eq!(&columns[1..5], &["120000", "117500", "1000", "21"]);
+
+        let missing = pgn.replace("e5 {0.2/8 5.25s}", "e5 {no timing}");
+        assert!(timed_pgn_positions(&parse_pgn(&missing)[0]).is_none());
+    }
 
     #[test]
     fn format_eval_params_round_trips_current_file() {

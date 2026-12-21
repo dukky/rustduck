@@ -1445,6 +1445,11 @@ fn uci_main() {
             datagen::handle_datagen(cmd);
             continue;
         }
+        #[cfg(feature = "tmlog")]
+        if cmd.starts_with("tmextract ") {
+            tune::handle_tmextract(cmd);
+            continue;
+        }
         if cmd.starts_with("extract ") {
             tune::handle_extract(cmd);
             continue;
