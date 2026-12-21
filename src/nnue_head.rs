@@ -870,7 +870,13 @@ pub(crate) mod kernels {
     pub(crate) fn activate(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
         if avx2() {
             // SAFETY: AVX2 is available.
-            unsafe { activate_avx2(acc, out, base, nnz, n) }
+            unsafe {
+                if n == NNZ_BUF {
+                    activate_avx2::<true>(acc, out, base, nnz, n)
+                } else {
+                    activate_avx2::<false>(acc, out, base, nnz, n)
+                }
+            }
         } else {
             scalar::activate(acc, out, base, nnz, n)
         }
@@ -997,7 +1003,7 @@ pub(crate) mod kernels {
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn activate_avx2(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
+    unsafe fn activate_avx2<const MASK: bool>(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
         assert!(out.len() == HALF && HALF % 32 == 0);
         // SAFETY: HALF % 32 == 0, all loads/stores in bounds.
         unsafe {
@@ -1012,7 +1018,7 @@ pub(crate) mod kernels {
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(out.as_mut_ptr().add(i) as *mut __m256i, v);
                 let zero = zero_mask(v);
-                if n == NNZ_BUF {
+                if MASK {
                     // This phase overwrites a byte for each aligned group of eight chunks.
                     nnz.as_mut_ptr().cast::<u8>().add(base / 8 + i / 32).write(!(zero as u8));
                 } else {
@@ -1119,7 +1125,13 @@ pub(crate) mod kernels {
                 n: usize,
             ) -> (i64, usize) {
                 // SAFETY: the features of flavour $v are enabled.
-                unsafe { update_pw_body::<DOT, NA, NS, $v, T>(out, src, adds, subs, w, x, base, nnz, n) }
+                unsafe {
+                    if n == NNZ_BUF {
+                        update_pw_body::<DOT, NA, NS, $v, T, true>(out, src, adds, subs, w, x, base, nnz, n)
+                    } else {
+                        update_pw_body::<DOT, NA, NS, $v, T, false>(out, src, adds, subs, w, x, base, nnz, n)
+                    }
+                }
             }
         };
     }
@@ -1202,7 +1214,7 @@ pub(crate) mod kernels {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
+    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow, const MASK: bool>(
         out: &mut [i16; H],
         src: &[i16; H],
         adds: &[&T],
@@ -1270,7 +1282,7 @@ pub(crate) mod kernels {
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(x.as_mut_ptr().add(i) as *mut __m256i, v);
                 let zero = zero_mask(v);
-                if n == NNZ_BUF {
+                if MASK {
                     // This phase overwrites a byte for each aligned group of eight chunks.
                     nnz.as_mut_ptr().cast::<u8>().add(base / 8 + i / 32).write(!(zero as u8));
                 } else {
