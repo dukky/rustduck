@@ -1479,6 +1479,28 @@ impl<L: Layout> NnueState<L> {
         let d = slot.delta;
         for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
             if L::REFRESH && slot.refresh[pi] {
+                // A refresh reads the finny entry and the rows of the pieces
+                // that differ from its position: start loading both now.
+                let k = slot.ctx[pi];
+                let cache = self.cache.borrow();
+                let e = &cache[pi * 2 * L::KB + k.slot()];
+                prefetch_row(&e.acc);
+                let mut left = REFRESH_PF_ROWS;
+                for c in 0..2 {
+                    for t in 0..6 {
+                        let mut x = slot.bb[c][t] ^ e.bb[c][t];
+                        while x != 0 && left > 0 {
+                            let f = feature_ck(persp, c, t, x.trailing_zeros() as u8, k);
+                            match net.ft_kind() {
+                                ROW_I8 | ROW_I8X4 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
+                                ROW_I10 => prefetch_row(I10::get(net, f)),
+                                _ => prefetch_row(net.row(f)),
+                            }
+                            x &= x - 1;
+                            left -= 1;
+                        }
+                    }
+                }
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
@@ -1728,6 +1750,8 @@ const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 64 } else { 32
 /// tail lines saved.
 const PREFETCH_LANES: usize = PF_LINES * PREFETCH_STRIDE;
 const PF_LINES: usize = 8;
+/// Most feature rows `prefetch_pending` starts loading for one refresh.
+const REFRESH_PF_ROWS: usize = 16;
 
 /// Hint the CPU to start loading a feature row. No architectural effect.
 #[inline(always)]
