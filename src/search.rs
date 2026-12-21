@@ -871,8 +871,10 @@ impl MovePicker {
                 if captures_only && see_score < 0 {
                     continue;
                 }
+                // Capture history orders the winning captures in every picker,
+                // qsearch and ProbCut included (it is only updated by negamax).
                 let score = capture_stage_score_from_see(board, mv, see_score)
-                    + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
+                    + capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div();
                 let e = (mv, score);
                 let b = &mut picker.bufs;
                 push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
