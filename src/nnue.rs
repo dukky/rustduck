@@ -1708,6 +1708,29 @@ pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces:
     finish(net, b, output_sum(net, b, us, them))
 }
 
+/// Diagnostics (`uncdump`): for the side to move, the output bucket, the
+/// linear output in trainer units, the head's hidden activations and output,
+/// and the number of nonzero pairwise inputs. Recomputes from scratch.
+pub(crate) fn head_hidden(net: &Network, board: &Board) -> Option<(usize, f32, [f32; head::H1], [f32; head::H2], f32)> {
+    let acc = Accumulator::refresh_with::<Active>(net, board);
+    let (us, them) = match board.side_to_move {
+        Color::White => (&acc.v[0], &acc.v[1]),
+        Color::Black => (&acc.v[1], &acc.v[0]),
+    };
+    let b = bucket(board.bb.occ_all().count_ones());
+    let h = net.head.as_ref()?;
+    let sum = output_sum(net, b, us, them);
+    let lin = (sum / QA as i64 + net.out_b[b] as i64) as f32 / (QA * QB) as f32;
+    let (a1, a2, out) = h.hidden(b, us, them);
+    Some((b, lin, a1, a2, out))
+}
+
+impl NnueState {
+    pub(crate) fn net(&self) -> &Network {
+        &self.net
+    }
+}
+
 /// `HEAD`: `finish` plus the deeper head on the accumulators (the one hook
 /// into `src/nnue_head.rs`).
 #[inline(always)]

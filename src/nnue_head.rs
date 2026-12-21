@@ -209,6 +209,33 @@ impl HeadNet {
         }
     }
 
+    /// Diagnostics (`uncdump`): the head's hidden activations for bucket
+    /// `b`, scalar path: clamp(z1)^2 (H1), clamp(z2)^2 (H2), and the output.
+    pub(crate) fn hidden(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> ([f32; H1], [f32; H2], f32) {
+        let mut x = Input([0; N_IN]);
+        let mut nnz = [0u16; NNZ_BUF];
+        let n = scalar::activate(us, &mut x.0[..HALF], 0, &mut nnz, 0);
+        let n = scalar::activate(them, &mut x.0[HALF..], HALF / 4, &mut nnz, n);
+        let z1 = scalar::l1(self, b, &x.0, &nnz[..n]);
+        let mut a1 = [0.0f32; H1];
+        let mut z2 = self.b2[b];
+        for k in 0..H1 {
+            let c = (z1[k] as f32 * (1.0 / Z1_DIV) + self.b1[b][k]).clamp(0.0, 1.0);
+            a1[k] = c * c;
+        }
+        for k in 0..KA {
+            for m in 0..H2 {
+                z2[m] += self.w2[b][k][m] * a1[k];
+            }
+        }
+        let mut a2 = [0.0f32; H2];
+        for m in 0..H2 {
+            let c = z2[m].clamp(0.0, 1.0);
+            a2[m] = c * c;
+        }
+        (a1, a2, self.rest(b, &z1))
+    }
+
     /// Scalar twin of `forward` (tests).
     #[cfg(test)]
     fn forward_scalar(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> f32 {

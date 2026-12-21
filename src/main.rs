@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod uncdump;
 mod emit;
 mod eval;
 mod evalcache;
@@ -1443,6 +1444,14 @@ fn uci_main() {
         }
         if cmd.starts_with("selftest") {
             handle_selftest(cmd, &mut board);
+            continue;
+        }
+        if cmd.starts_with("uncsample ") {
+            uncdump::handle_uncsample(cmd);
+            continue;
+        }
+        if cmd.starts_with("uncdump ") {
+            uncdump::handle_uncdump(cmd);
             continue;
         }
         if cmd.starts_with("datagen ") {

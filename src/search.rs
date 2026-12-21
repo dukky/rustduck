@@ -362,6 +362,12 @@ thread_local! {
     pub(crate) static LAST_SEARCH_SCORE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
     pub(crate) static LAST_SEARCH_DEPTH: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
     pub(crate) static SOFT_NODE_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+    /// Root score of each completed iteration (`uncdump` diagnostics).
+    /// `uncsample` diagnostics: record every N-th non-PV node with a static
+    /// eval at depth <= RFP_MAX_DEPTH (0 = off) as "FEN | depth | 0.5".
+    pub(crate) static SAMPLE_EVERY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub(crate) static SAMPLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static DEPTH_SCORES: std::cell::Cell<[i32; 32]> = const { std::cell::Cell::new([i32::MIN; 32]) };
 }
 
 pub(crate) struct Search {
@@ -1282,6 +1288,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             completed_depth = d;
+            if (d as usize) < 32 && QUIET_SEARCH.with(|q| q.get()) {
+                DEPTH_SCORES.with(|s| {
+                    let mut a = s.get();
+                    a[d as usize] = best_score;
+                    s.set(a);
+                });
+            }
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
             }
@@ -1897,6 +1910,11 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    let every = SAMPLE_EVERY.with(|s| s.get());
+    if every != 0 && static_eval.is_some() && beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && ply > 0 && search.nodes % every == 0 {
+        let fen = crate::datagen::board_to_fen(board);
+        SAMPLES.with(|v| v.borrow_mut().push(format!("{} | {} | 0.5", fen, depth)));
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
