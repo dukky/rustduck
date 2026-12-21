@@ -3140,22 +3140,29 @@ fn see(board: &Board, mv: Move) -> i32 {
         .map(|p| piece_value(p) - piece_value(PieceType::Pawn))
         .unwrap_or(0);
 
-    let mut gain = [0i32; 32];
-    let mut depth = 0usize;
-    gain[0] = captured_value + promo_delta;
-
     let pc = &board.bb.pieces;
     let t = mv.to() as usize;
+    let us = color_index(board.side_to_move);
+    let mut side = board.side_to_move.opposite();
+    let them = color_index(side);
     let diag_sliders = pc[0][2] | pc[0][4] | pc[1][2] | pc[1][4];
     let ortho_sliders = pc[0][3] | pc[0][4] | pc[1][3] | pc[1][4];
-    let mut attackers = (PAWN_ATTACKERS[0][t] & pc[0][0])
-        | (PAWN_ATTACKERS[1][t] & pc[1][0])
-        | (KNIGHT_ATTACKS[t] & (pc[0][1] | pc[1][1]))
+    let piece_attackers = (KNIGHT_ATTACKS[t] & (pc[0][1] | pc[1][1]))
         | (KING_ATTACKS[t] & (pc[0][5] | pc[1][5]))
         | (bishop_attacks(t, occ) & diag_sliders)
         | (rook_attacks(t, occ) & ortho_sliders);
+    let enemy_pawns = PAWN_ATTACKERS[them][t] & pc[them][0];
+    let initial_gain = captured_value + promo_delta;
+    // With no first recapture, the swap list and our own pawn attackers
+    // are unnecessary. Use post-move occupancy to catch opened slider rays.
+    if (piece_attackers | enemy_pawns) & occ & board.bb.occ[them] == 0 {
+        return initial_gain;
+    }
 
-    let mut side = board.side_to_move.opposite();
+    let mut attackers = piece_attackers | enemy_pawns | (PAWN_ATTACKERS[us][t] & pc[us][0]);
+    let mut gain = [0i32; 32];
+    let mut depth = 0usize;
+    gain[0] = initial_gain;
     let mut occupant_value = piece_value(placed_kind);
 
     loop {
