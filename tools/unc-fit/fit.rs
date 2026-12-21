@@ -1,7 +1,7 @@
 // Offline gate for ideas-a1: fit uncertainty predictors on the first half of a uncdump file,
-// score them on the second half. Usage: fit <file.f32> [ncol=73]
+// Build: rustc --edition 2021 -O fit.rs. Score them on the second half. Usage: fit <file.f32> [max |eval|]
 use std::io::Read;
-const NC: usize = 73;
+const NC: usize = 75;
 const H1: usize = 32;
 const H2: usize = 32;
 fn sig(x: f64) -> f64 { 1.0 / (1.0 + (-x / 400.0).exp()) }
@@ -87,7 +87,7 @@ fn main() {
             cp: (label - eval).abs().min(2000.0),
             eval, pieces: r[3] as f64, bucket: r[4] as usize, sep: r[5] as f64, oep: r[6] as f64,
             mat: r[7] as f64, chk: r[8] as f64,
-            h: r[9..9 + H1 + H2].iter().map(|&x| x as f64).collect(),
+            h: r[11..11 + H1 + H2].iter().map(|&x| x as f64).collect(),
         });
     }
     let n = rows.len();
@@ -134,6 +134,35 @@ fn main() {
     let cellpred = |r: &Row| { let c = cell(r); (cs[c] + 20.0 * gm) / (cn[c] + 20.0) };
     let pc: Vec<f64> = te.iter().map(cellpred).collect();
     report("cheap cells (6 feats)", &pc);
+    // additive control: ridge on one-hot bins of the same cheap features (24 pieces bins max)
+    let addf = |r: &Row| -> Vec<f64> {
+        let mut f = vec![0.0; 1 + 8 + 16 + 4 + 4 + 5 + 1];
+        f[0] = 1.0;
+        let e = r.eval.abs();
+        f[1 + [50.0, 100.0, 200.0, 350.0, 600.0, 1000.0, 2000.0].iter().filter(|&&x| e >= x).count()] = 1.0;
+        f[9 + ((r.pieces as usize).saturating_sub(2) / 2).min(15)] = 1.0;
+        f[25 + (r.sep as usize).min(3)] = 1.0;
+        f[29 + (r.oep as usize).min(3)] = 1.0;
+        let g = (r.mat * ms - r.eval).abs();
+        f[33 + [50.0, 150.0, 300.0, 600.0].iter().filter(|&&x| g >= x).count()] = 1.0;
+        f[38] = r.chk;
+        f
+    };
+    let pa: Vec<f64> = {
+        let d = 39;
+        let (mut a, mut y) = (vec![0.0; d * d], vec![0.0; d]);
+        for r in tr { let f = addf(r); for i in 0..d { if f[i] != 0.0 { y[i] += f[i] * r.t; for j in 0..d { a[i * d + j] += f[i] * f[j]; } } } }
+        let w = solve(a, y, d, 1.0);
+        te.iter().map(|r| addf(r).iter().zip(&w).map(|(a, b)| a * b).sum()).collect()
+    };
+    report("cheap additive (6 feats)", &pa);
+    let blockdiff = |p: &[f64], q: &[f64], what: &str| {
+        let nb = 20; let bl = p.len() / nb;
+        let v: Vec<f64> = (0..nb).map(|b| { let r = b * bl..(b + 1) * bl; auc(&p[r.clone()], &pos[r.clone()]) - auc(&q[r.clone()], &pos[r]) }).collect();
+        let m = v.iter().sum::<f64>() / nb as f64;
+        let sd = (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (nb - 1) as f64).sqrt();
+        println!("   AUC_large diff {what}: {:+.4} +- {:.4}", m, 1.96 * sd / (nb as f64).sqrt());
+    };
     // head ridge readouts per bucket
     let feats_head = |r: &Row, which: u8| -> Vec<f64> {
         let mut f = vec![1.0];
@@ -163,6 +192,8 @@ fn main() {
         }
         let p: Vec<f64> = te.iter().map(|r| { let f = feats_head(r, which); f.iter().zip(&ws[r.bucket]).map(|(a, b)| a * b).sum() }).collect();
         report(name, &p);
+        blockdiff(&p, &pa, "vs additive");
+        blockdiff(&p, &pc, "vs 6-feature cells");
         if which == 1 {
             // combined: cells x head quintile like the Nov study
             let mut sorted = p.clone(); sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
