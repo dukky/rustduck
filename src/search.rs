@@ -1920,6 +1920,7 @@ fn negamax_body(
         depth -= 1;
     }
 
+    let mut null_refuted = false;
     if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
@@ -1976,6 +1977,7 @@ fn negamax_body(
                 // with beta instead.
                 return if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
             }
+            null_refuted = score <= beta - piece_value(PieceType::Pawn);
         }
     }
 
@@ -2376,6 +2378,12 @@ fn negamax_body(
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
                     r += params.lmr_cut_node * crate::tunables::LMR_ONE;
+                    // A strongly refuted pass can expose an immediate threat.
+                    // Keep one more ply for the early quiet replies that may
+                    // address it, within the usual cut-node reduction bonus.
+                    if null_refuted && depth >= 6 && idx < 8 && !gives_check {
+                        r -= params.lmr_cut_node.min(1) * crate::tunables::LMR_ONE;
+                    }
                 }
                 if pv_node {
                     r -= params.lmr_pv_node * crate::tunables::LMR_ONE;
