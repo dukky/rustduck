@@ -88,6 +88,57 @@ pub(crate) const fn slot(i: usize) -> usize {
 #[derive(Clone)]
 struct W1Bucket([i8; CHUNKS * H1 * 4]);
 
+/// Largest |w0| + |w1| over the two weights of a `maddubs` lane for which two
+/// lanes add up in i16: 2 * 127 * 129 = 32766.
+#[cfg(target_arch = "x86_64")]
+const PAIR16_MAX: i32 = 129;
+/// Most split chunks per bucket worth it (each costs one dense chunk).
+#[cfg(target_arch = "x86_64")]
+const PAIR16_FIX: usize = 16;
+
+/// W1 of one bucket for the AVX2 kernel that adds two chunks' `maddubs`
+/// results in i16 before widening them once: `w` has every `maddubs` lane
+/// within `PAIR16_MAX`, and the few chunks of the net that are not are
+/// split, W1 = w + fix, with the remainder in `fix` (chunk, weights).
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone)]
+struct W1Pair16 {
+    w: Box<W1Bucket>,
+    fix: Vec<(usize, W1Row)>,
+}
+
+#[cfg(target_arch = "x86_64")]
+#[repr(C, align(64))]
+#[derive(Clone)]
+struct W1Row([i8; H1 * 4]);
+
+#[cfg(target_arch = "x86_64")]
+impl W1Pair16 {
+    /// `None` when more than `PAIR16_FIX` chunks would need a split.
+    fn new(w1: &W1Bucket) -> Option<Self> {
+        let mut w = Box::new(w1.clone());
+        let mut fix = Vec::new();
+        for (c, row) in w.0.chunks_exact_mut(H1 * 4).enumerate() {
+            let mut rest = [0i8; H1 * 4];
+            for (p, r) in row.chunks_exact_mut(2).zip(rest.chunks_exact_mut(2)) {
+                if (p[0] as i32).abs() + (p[1] as i32).abs() > PAIR16_MAX {
+                    // |w| <= 127, so both remainders are within 63.
+                    let keep = [p[0].clamp(-64, 64), p[1].clamp(-64, 64)];
+                    (r[0], r[1]) = (p[0] - keep[0], p[1] - keep[1]);
+                    p.copy_from_slice(&keep);
+                }
+            }
+            if rest.iter().any(|&r| r != 0) {
+                if fix.len() == PAIR16_FIX {
+                    return None;
+                }
+                fix.push((c, W1Row(rest)));
+            }
+        }
+        Some(Self { w, fix })
+    }
+}
+
 #[repr(C, align(64))]
 pub(crate) struct Input(pub(crate) [u8; N_IN]);
 
@@ -114,6 +165,10 @@ thread_local! {
 #[derive(Clone)]
 pub(crate) struct HeadNet {
     w1: Vec<W1Bucket>,
+    /// Per bucket, W1 for the paired AVX2 kernel (empty where another L1
+    /// kernel runs, `None` for buckets it does not suit).
+    #[cfg(target_arch = "x86_64")]
+    w1p: Vec<Option<W1Pair16>>,
     b1: [[f32; H1]; BUCKETS],
     /// Transposed, `w2[b][k][m]` = W2[m][k], so L2 is 16 broadcast-multiply-adds.
     w2: [[[f32; H2]; H1]; BUCKETS],
@@ -130,6 +185,8 @@ impl HeadNet {
         assert_eq!(raw.len(), HEAD_WORDS);
         let mut h = Self {
             w1: vec![W1Bucket([0; CHUNKS * H1 * 4]); BUCKETS],
+            #[cfg(target_arch = "x86_64")]
+            w1p: Vec::new(),
             b1: [[0.0; H1]; BUCKETS],
             w2: [[[0.0; H2]; H1]; BUCKETS],
             b2: [[0.0; H2]; BUCKETS],
@@ -168,6 +225,10 @@ impl HeadNet {
             debug_assert!(it.next().is_none());
         }
         h.raw = raw;
+        #[cfg(target_arch = "x86_64")]
+        if cfg!(test) || kernels::l1_plain_avx2() {
+            h.w1p = h.w1.iter().map(W1Pair16::new).collect();
+        }
         h
     }
 
@@ -861,6 +922,11 @@ pub(crate) mod kernels {
         })
     }
 
+    /// Whether `l1_rest` runs the AVX2 `maddubs` kernel (no VNNI).
+    pub(crate) fn l1_plain_avx2() -> bool {
+        avx2() && pw512() != 2 && vnni() == 0
+    }
+
     #[inline(always)]
     pub(crate) fn activate(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
         if avx2() {
@@ -911,7 +977,13 @@ pub(crate) mod kernels {
     #[target_feature(enable = "avx2")]
     unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
         // SAFETY: AVX2 is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<0>(&net.w1[b].0, x, nnz)) }
+        unsafe {
+            let z1 = match net.w1p.get(b) {
+                Some(Some(p)) => l1_avx2_pair16(p, x, nnz),
+                _ => l1_avx2::<0>(&net.w1[b].0, x, nnz),
+            };
+            net.rest_avx2_v::<false>(b, z1)
+        }
     }
 
     #[target_feature(enable = "avx2,avxvnni")]
@@ -1847,6 +1919,56 @@ pub(crate) mod kernels {
         }
     }
 
+    /// `l1_avx2::<0>` with two chunks' `maddubs` lanes added in i16 (they fit,
+    /// see `W1Pair16`) before the one `madd` that widens them: three
+    /// multiplier uops per two chunks and vector instead of four. Then the
+    /// remainders of the split chunks. i32 sums of the same products: exact.
+    #[inline(always)]
+    unsafe fn l1_avx2_pair16(p: &W1Pair16, x: &[u8; N_IN], nnz: &[u16]) -> [__m256i; NV] {
+        // SAFETY: every chunk index is < CHUNKS, so all loads are in bounds;
+        // callers enable AVX2.
+        unsafe {
+            let one = _mm256_set1_epi16(1);
+            let mut a = [_mm256_setzero_si256(); NV];
+            let xp = x.as_ptr() as *const i32;
+            let wp = p.w.0.as_ptr() as *const __m256i;
+            let mut i = 0;
+            while i + 1 < nnz.len() {
+                let (c0, c1) = (*nnz.get_unchecked(i) as usize, *nnz.get_unchecked(i + 1) as usize);
+                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
+                let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
+                for (q, a) in a.iter_mut().enumerate() {
+                    let s0 = _mm256_maddubs_epi16(x0, _mm256_load_si256(wp.add(NV * c0 + q)));
+                    let s1 = _mm256_maddubs_epi16(x1, _mm256_load_si256(wp.add(NV * c1 + q)));
+                    *a = _mm256_add_epi32(*a, _mm256_madd_epi16(_mm256_add_epi16(s0, s1), one));
+                }
+                i += 2;
+            }
+            if i < nnz.len() {
+                let c0 = *nnz.get_unchecked(i) as usize;
+                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
+                for (q, a) in a.iter_mut().enumerate() {
+                    *a = dp0(*a, x0, _mm256_load_si256(wp.add(NV * c0 + q)));
+                }
+            }
+            for (c, r) in &p.fix {
+                let x0 = _mm256_set1_epi32(xp.add(*c).read_unaligned());
+                let rp = r.0.as_ptr() as *const __m256i;
+                for (q, a) in a.iter_mut().enumerate() {
+                    *a = dp0(*a, x0, _mm256_load_si256(rp.add(q)));
+                }
+            }
+            a
+        }
+    }
+
+    #[cfg(test)]
+    #[target_feature(enable = "avx2")]
+    unsafe fn l1_pair16(p: &W1Pair16, x: &[u8; N_IN], nnz: &[u16]) -> [i32; H1] {
+        // SAFETY: AVX2 is enabled.
+        unsafe { store_z1(l1_avx2_pair16(p, x, nnz)) }
+    }
+
     /// Every fused-update flavour this machine can run, as
     /// (out, x, sum, nonzero list) (tests).
     #[cfg(test)]
@@ -1907,6 +2029,9 @@ pub(crate) mod kernels {
             // SAFETY: as in `l1`.
             unsafe {
                 v.push(l1_v0(w, x, nnz));
+                if let Some(p) = &net.w1p[b] {
+                    v.push(l1_pair16(p, x, nnz));
+                }
                 if is_x86_feature_detected!("avxvnni") {
                     v.push(l1_v1(w, x, nnz));
                 }
@@ -2212,6 +2337,38 @@ mod tests {
             let n = scalar::activate(&them, &mut x.0[HALF..], HALF / 4, &mut nnz, n);
             let all = kernels::l1_all(&head, t % BUCKETS, &x.0, &nnz[..n]);
             assert!(all.iter().all(|z| *z == all[0]), "case {t}: {} flavours disagree", all.len());
+        }
+    }
+
+    /// The paired AVX2 L1 at its i16 limit: every input 127, `maddubs`
+    /// lanes at |w0| + |w1| = 129 of one sign, and chunks of +-127 split.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn l1_pair16_limits() {
+        let words = |big: usize| {
+            let mut raw = vec![0i16; HEAD_WORDS];
+            for b in 0..BUCKETS {
+                for k in 0..H1 {
+                    let sign = if k % 2 == 0 { 1 } else { -1 };
+                    for i in 0..N_IN {
+                        let w = if i / 4 < big { 127 } else { [64, 65][i % 2] };
+                        raw[b * BUCKET_WORDS + k * N_IN + i] = sign * w * 128;
+                    }
+                }
+            }
+            HeadNet::from_words(raw)
+        };
+        let x = Input([127; N_IN]);
+        for n in [CHUNKS, CHUNKS - 1, 1] {
+            let nnz: Vec<u16> = (0..n as u16).collect();
+            for (big, paired) in [(0, true), (PAIR16_FIX, true), (PAIR16_FIX + 1, false)] {
+                let head = words(big);
+                assert!(head.w1p.iter().all(|p| p.is_some() == paired), "{big}");
+                let mut x = Input(x.0);
+                x.0[n * 4..].fill(0);
+                let all = kernels::l1_all(&head, 1, &x.0, &nnz);
+                assert!(all.iter().all(|z| *z == all[0]), "{n} chunks, {big} split");
+            }
         }
     }
 
