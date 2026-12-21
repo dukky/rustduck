@@ -756,7 +756,10 @@ fn push_either(v0: &mut Vec<(Move, i32)>, v1: &mut Vec<(Move, i32)>, to0: bool, 
 }
 
 thread_local! {
-    static PICKER_BUF_POOL: std::cell::RefCell<Vec<PickerBufs>> =
+    /// Boxed, so taking and returning a set moves one pointer. Moving the
+    /// seven `Vec` headers themselves reads back, with wide loads, lengths
+    /// that were just written one by one, which stalls on the store buffer.
+    static PICKER_BUF_POOL: std::cell::RefCell<Vec<Box<PickerBufs>>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -772,10 +775,8 @@ enum Stage {
 struct MovePicker {
     tt_move: Option<Move>,
     tt_yielded: bool,
-    bufs: PickerBufs,
-    // Includes discarded captures. Qsearch still stores its fail-low TT
-    // bound when every generated move lost material.
-    generated: usize,
+    /// Always initialised; taken only by `drop`, which returns it to the pool.
+    bufs: std::mem::ManuallyDrop<Box<PickerBufs>>,
     /// Opponent attack mask the quiet history was read with (see `history_threats`).
     threats: u64,
     /// What `score_quiets` needs, from the node's start.
@@ -790,15 +791,16 @@ struct MovePicker {
 
 impl Drop for MovePicker {
     fn drop(&mut self) {
-        if self.generated == 0 {
-            return;
-        }
-        let bufs = std::mem::take(&mut self.bufs);
+        // SAFETY: `bufs` is initialised by `new`, taken only here, and not
+        // used after `drop` (its `ManuallyDrop` glue does nothing).
+        let bufs = unsafe { std::mem::ManuallyDrop::take(&mut self.bufs) };
         PICKER_BUF_POOL.with(|pool| pool.borrow_mut().push(bufs));
     }
 }
 
 impl MovePicker {
+    /// `None` when no move was generated. A picker whose captures were all
+    /// discarded is still `Some`: qsearch then stores its fail-low TT bound.
     fn new(
         board: &mut Board,
         engine: &EngineState,
@@ -809,22 +811,10 @@ impl MovePicker {
         pawn_slot: Option<usize>,
         captures_only: bool,
         move_buf: &mut Vec<Move>,
-    ) -> Self {
+    ) -> Option<Self> {
         board.generate_legal_moves(captures_only, move_buf);
         if move_buf.is_empty() {
-            return Self {
-                tt_move: None,
-                tt_yielded: true,
-                bufs: PickerBufs::default(),
-                generated: 0,
-                threats: 0,
-                maps: ThreatMaps::default(),
-                threatened: 0,
-                killers: [None, None],
-                counter_move: None,
-                prev_move: None,
-                pawn_slot: None,
-            };
+            return None;
         }
         let mut bufs = PICKER_BUF_POOL
             .with(|pool| pool.borrow_mut().pop())
@@ -845,8 +835,7 @@ impl MovePicker {
         let mut picker = Self {
             tt_move: None,
             tt_yielded: false,
-            bufs,
-            generated: move_buf.len(),
+            bufs: std::mem::ManuallyDrop::new(bufs),
             threats,
             maps,
             threatened,
@@ -874,7 +863,7 @@ impl MovePicker {
                 let score = capture_stage_score_from_see(board, mv, see_score)
                     + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
                 let e = (mv, score);
-                let b = &mut picker.bufs;
+                let b = &mut **picker.bufs;
                 push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
                 continue;
             }
@@ -882,7 +871,7 @@ impl MovePicker {
             picker.bufs.unscored_quiets.push(mv);
         }
 
-        picker
+        Some(picker)
     }
 
     /// Score the quiet moves with the history as it is now (after the
@@ -895,7 +884,7 @@ impl MovePicker {
         let (killers, counter_move, pawn_slot) = (self.killers, self.counter_move, self.pawn_slot);
         let side_hist = &engine.history[color_index(side)];
         let cont_row = cont_row(board, self.prev_move).map(|r| &engine.continuation_history[r]);
-        let b = &mut self.bufs;
+        let b = &mut **self.bufs;
         for mv in b.unscored_quiets.iter().copied() {
             let (tf, tt) = threat_slot(threats, mv);
             let h = side_hist[tf][tt][mv.from() as usize][mv.to() as usize] as i32;
@@ -925,10 +914,6 @@ impl MovePicker {
             let priority = is_k0 | is_k1 | is_counter | (h > 0) | (ch > 0);
             push_either(&mut b.priority_quiets, &mut b.quiets, priority, (mv, score + esc), (mv, score.max(h) + esc));
         }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.generated == 0
     }
 
     fn next(&mut self, board: &Board, engine: &EngineState) -> Option<(Move, Stage)> {
@@ -2036,7 +2021,7 @@ fn negamax_body(
                 true,
                 &mut search.move_buf,
             );
-            while let Some((mv, _)) = picker.next(board, engine) {
+            while let Some((mv, _)) = picker.as_mut().and_then(|p| p.next(board, engine)) {
                 if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
@@ -2098,7 +2083,7 @@ fn negamax_body(
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
-    let mut picker = MovePicker::new(
+    let Some(mut picker) = MovePicker::new(
         board,
         engine,
         tt_move,
@@ -2108,13 +2093,12 @@ fn negamax_body(
         pawn_slot,
         false,
         &mut search.move_buf,
-    );
-    if picker.is_empty() {
+    ) else {
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
         return 0;
-    }
+    };
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -2718,7 +2702,7 @@ fn quiescence(
         }
     }
 
-    let mut picker = MovePicker::new(
+    let Some(mut picker) = MovePicker::new(
         board,
         engine,
         tt_move,
@@ -2728,13 +2712,12 @@ fn quiescence(
         None,
         !in_check,
         &mut search.move_buf,
-    );
-    if picker.is_empty() {
+    ) else {
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
         return best;
-    }
+    };
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
@@ -3903,12 +3886,12 @@ mod tests {
                 board, &engine, tt, None, None, &[None, None],
                 None, captures_only, &mut buf,
             );
-            let mut captures = pick(&mut board, None, true);
-            assert!(!captures.is_empty()); // keep qsearch's TT store
+            // `Some` even though every capture is discarded: keeps qsearch's TT store.
+            let mut captures = pick(&mut board, None, true).unwrap();
             assert!(captures.next(&board, &engine).is_none());
-            let mut tt = pick(&mut board, Some(sacrifice), true);
+            let mut tt = pick(&mut board, Some(sacrifice), true).unwrap();
             assert!(matches!(tt.next(&board, &engine), Some((m, Stage::Tt)) if m == sacrifice));
-            let mut all = pick(&mut board, None, false);
+            let mut all = pick(&mut board, None, false).unwrap();
             assert!(std::iter::from_fn(|| all.next(&board, &engine)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
         }).unwrap().join().unwrap();
     }
