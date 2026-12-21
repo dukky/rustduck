@@ -1367,29 +1367,35 @@ fn aspiration_search(
 ) -> (i32, Option<Move>, bool) {
     let mut alpha = -INF;
     let mut beta = INF;
+    let window = crate::tunables::aspiration_window();
     // `prev_score > -INF`: a Lazy SMP helper whose first iteration starts at
     // depth >= 4 (the main thread already passed depth 3) has no score yet;
     // a window around -INF would take ~16k trivial fail-high re-searches,
     // 60 cp at a time, to climb back to real scores.
     if d >= 4 && prev_score > -INF {
-        alpha = prev_score - crate::tunables::aspiration_window();
-        beta = prev_score + crate::tunables::aspiration_window();
+        alpha = prev_score - window;
+        beta = prev_score + window;
     }
     // Widening step per fail; it grows by AspirationWidenGrowthPct % per fail
     // (default 0: linear widening, the original rule).
-    let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
+    let mut widen = window * crate::tunables::aspiration_widen_mul();
     loop {
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
         if !result.2 || d < 4 {
             return result;
         }
+        // A fail-soft score beyond the edge can justify a wider retry.
+        // Cap the jump at twice the normal step because a deeper search
+        // with a different window can land on a different score.
         if result.0 <= alpha {
-            alpha = (alpha - widen).max(-INF);
+            let step = (alpha - result.0 + window).clamp(widen, 2 * widen);
+            alpha = (alpha - step).max(-INF);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
         }
         if result.0 >= beta {
-            beta = (beta + widen).min(INF);
+            let step = (result.0 - beta + window).clamp(widen, 2 * widen);
+            beta = (beta + step).min(INF);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
         }
