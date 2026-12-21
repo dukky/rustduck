@@ -6,7 +6,10 @@
 # 1. builds an instrumented binary (-Cprofile-generate) in target/pgo-gen,
 # 2. runs a training workload on it: `bench` at the default and a deeper
 #    depth, a short single-threaded `datagen` (the CI datagen hot path) and a
-#    1 s `go movetime`,
+#    1 s `go movetime`. On x86-64 it runs once per SIMD path (AVX-512 + VNNI,
+#    AVX-512, AVX2): a kernel the workload never reaches counts as cold and is
+#    compiled for size, so a runner without AVX-512 would slow the binary down
+#    for CPUs that have it. PGO_REQUIRE_AVX512=1 fails on such a runner,
 # 3. merges the raw profiles with the toolchain's llvm-profdata,
 # 4. rebuilds with -Cprofile-use in target/pgo-use and copies the binary to
 #    the output path. target/release is never touched.
@@ -74,9 +77,21 @@ RUSTFLAGS="$BASE_FLAGS -Cprofile-generate=$NATIVE_PROF_DIR" \
 GEN=target/pgo-gen/$SUBDIR/rustduck$EXE
 
 echo "build-pgo: [2/4] training workload" >&2
-printf 'bench\nbench %s\nquit\n' "$BENCH_DEPTH" | "$GEN" | grep 'Nodes searched' >&2
-echo "datagen $NATIVE_PROF_DIR/datagen.txt $DG_GAMES 5000 1 7 0" | "$GEN" 2>&1 | grep 'datagen done' >&2
-printf 'uci\nisready\nposition startpos\ngo movetime 1000\nquit\n' | "$GEN" | grep bestmove >&2
+workload() {  # [VAR=value ...]: one pass with these environment settings
+  printf 'bench\nbench %s\nquit\n' "$BENCH_DEPTH" | env "$@" "$GEN" | grep -E 'Nodes searched|SIMD' >&2
+  echo "datagen $NATIVE_PROF_DIR/datagen.txt $DG_GAMES 5000 1 7 0" | env "$@" "$GEN" 2>&1 | grep 'datagen done' >&2
+  printf 'uci\nisready\nposition startpos\ngo movetime 1000\nquit\n' | env "$@" "$GEN" | grep bestmove >&2
+}
+simd=$(printf 'bench\nquit\n' | "$GEN" | tr -d '\r' | sed -n 's/^NNUE SIMD *: *//p')
+if [ "$simd" != avx512 ] && [ "${PGO_REQUIRE_AVX512:-0}" = 1 ]; then
+  echo "build-pgo: this machine runs the '$simd' path, not avx512: its profile would mark the AVX-512 kernels cold" >&2
+  exit 1
+fi
+workload PGO_PASS=default
+if [ "$simd" = avx512 ]; then
+  workload RUSTDUCK_NO_VNNI=1
+  workload RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1
+fi
 
 echo "build-pgo: [3/4] merging profiles" >&2
 "$PROFDATA" merge -o "$PROF_DIR/merged.profdata" "$PROF_DIR"/*.profraw
