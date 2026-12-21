@@ -2128,12 +2128,24 @@ fn negamax_body(
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
                     search.excluded[ply] = Some(mv);
+                    #[cfg(feature = "probe-quiets")]
+                    let verification_start = search.nodes;
+                    #[cfg(feature = "probe-quiets")]
+                    crate::probe::begin_verification();
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
-                    let s = negamax(
+                    let verify_depth = (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32;
+                    #[cfg(feature = "probe-quiets")]
+                    let extra_offset = crate::probe::singular_offset(depth, pv_node);
+                    #[cfg(feature = "probe-quiets")]
+                    let probe_depth = verify_depth - extra_offset / 2;
+                    #[cfg(not(feature = "probe-quiets"))]
+                    let probe_depth = verify_depth;
+                    #[allow(unused_mut)]
+                    let mut s = negamax(
                         board,
-                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
+                        probe_depth,
                         singular_beta - 1,
                         singular_beta,
                         ply,
@@ -2146,7 +2158,19 @@ fn negamax_body(
                         Some(in_check),
                         cut_node,
                     );
+                    #[cfg(feature = "probe-quiets")]
+                    if extra_offset > 0 && crate::probe::confirm_extension() && s < singular_beta && !search.stop {
+                        s = negamax(
+                            board, verify_depth, singular_beta - 1, singular_beta, ply,
+                            search, engine, rep_stack, key, prev_move, false, Some(in_check), cut_node,
+                        );
+                    }
                     search.excluded[ply] = None;
+                    #[cfg(feature = "probe-quiets")]
+                    crate::probe::end_verification(
+                        depth, pv_node, !search.stop && s < singular_beta,
+                        search.nodes - verification_start,
+                    );
                     if search.stop {
                         return 0;
                     }
@@ -2317,6 +2341,12 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        #[cfg(feature = "probe-quiets")]
+        let extended = if extension > 0 {
+            crate::probe::begin_extension().map(|token| (token, search.nodes))
+        } else {
+            None
+        };
 
         let mut score;
         if idx == 0 {
@@ -2431,9 +2461,25 @@ fn negamax_body(
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
+            #[cfg(feature = "probe-quiets")]
+            let mut probe = None;
+            #[cfg(feature = "probe-quiets")]
+            if reduced && quiet && (6..=12).contains(&depth) && reduced_depth >= 2 && !search.stop {
+                let failed_cut = cut_node && idx >= 4 && best < alpha - 150;
+                probe = crate::probe::select(failed_cut)
+                    .map(|(ordinal, delta)| (ordinal, delta, search.nodes, failed_cut));
+            }
+            #[cfg(feature = "probe-quiets")]
+            let probe_depth = probe.and_then(|(_, delta, _, _)| delta).map_or(reduced_depth, |delta| match delta {
+                2 => depth, // one beyond the normal verification depth
+                _ => reduced_depth + delta,
+            });
+            #[cfg(not(feature = "probe-quiets"))]
+            let probe_depth = reduced_depth;
+
             score = -negamax(
                 board,
-                reduced_depth,
+                probe_depth,
                 -alpha - 1,
                 -alpha,
                 ply + 1,
@@ -2444,8 +2490,22 @@ fn negamax_body(
                 Some(mv),
                 true,
                 Some(gives_check),
-                reduced || !cut_node,
+                probe_depth < depth - 1 || !cut_node,
             );
+
+            #[cfg(feature = "probe-quiets")]
+            if let Some((ordinal, delta, start, failed_cut)) = probe {
+                let work = search.nodes - start;
+                if delta.is_none() && !search.stop && (work >= 16 || score >= alpha - 32) {
+                    println!("probe_priority {ordinal}");
+                }
+                if delta.is_some() {
+                    println!("probe_row {key:x} {child_key:x} {start} {ply} {depth} {} {reduction} {alpha} {beta} {best} {quiet_history} {quiet_continuation} {} {} {} {} {} {score} {} {}",
+                        idx + 1, move_to_uci(mv), cut_node as u8, pv_node as u8,
+                        failed_cut as u8, gives_check as u8, work, search.stop as u8);
+                    search.stop = true;
+                }
+            }
 
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
@@ -2484,6 +2544,10 @@ fn negamax_body(
             }
         }
 
+        #[cfg(feature = "probe-quiets")]
+        if let Some((token, start)) = extended {
+            crate::probe::end_extension(token, search.nodes - start);
+        }
         rep_stack.pop();
         board.undo_move(mv, undo);
 

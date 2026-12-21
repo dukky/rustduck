@@ -10,6 +10,8 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod psqt;
+#[cfg(feature = "probe-quiets")]
+mod probe;
 mod search;
 mod syzygy;
 mod tt;
@@ -1403,6 +1405,27 @@ fn uci_main() {
             flush_stdout();
             continue;
         }
+        #[cfg(feature = "probe-quiets")]
+        if let Some(args) = cmd.strip_prefix("probe ") {
+            probe::configure(args);
+            continue;
+        }
+        #[cfg(feature = "probe-quiets")]
+        if let Some(args) = cmd.strip_prefix("probe_singular_start") {
+            let mode = match args.trim() {
+                "shallow" => probe::SingularMode::Shallow,
+                "confirm" => probe::SingularMode::ConfirmExtension,
+                _ => probe::SingularMode::Original,
+            };
+            probe::start_singular(mode);
+            continue;
+        }
+        #[cfg(feature = "probe-quiets")]
+        if cmd == "probe_singular_report" {
+            probe::report_singular();
+            flush_stdout();
+            continue;
+        }
         if cmd == "ucinewgame" {
             board.set_startpos();
             engine.clear_for_new_game();
@@ -1420,6 +1443,8 @@ fn uci_main() {
             go_seq += 1;
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
             let best = handle_go(cmd, &mut board, &mut engine);
+            #[cfg(feature = "probe-quiets")]
+            probe::report();
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
