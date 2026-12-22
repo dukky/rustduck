@@ -1,4 +1,4 @@
-# Reduced quiets at a fork, 22 December 2026
+# Reduced quiets at a fork, 22 December 2026 (closed: calibration failed)
 
 ## Rules fixed before the data
 
@@ -23,3 +23,27 @@
   damage = min(|difference in root score|, 50 cp). Node costs come from the first run. Calibration passes if late-8 or
   late-4 does more root damage per node saved than a uniform extra ply, with the 95% interval of the ratio above 1.
   There is no third weighting: if this fails, the measurement is reported as blind.
+
+## Result: the calibration failed, closed
+
+Costs from 387 games (131,541 sampled reductions), damage from 9,044 other games (62,976 confirmed replies). Ratio =
+root damage per node saved (or won per node spent), against a uniform one-ply change in the same direction.
+
+| Policy | Known result | All games | Held out |
+| --- | --- | --- | --- |
+| late-8, two plies more | -15.9 Elo | 0.43 [0.37, 0.51] | 0.36 [0.25, 0.52] |
+| late-4, two plies more | -15.6 Elo | 0.43 [0.36, 0.50] | 0.41 [0.26, 0.58] |
+| undo the cut-node term, one ply less | term is on main | 1.72 [1.49, 2.01] | 1.48 [1.17, 1.84] |
+| undo the child-eval term, one ply more | term is on main | 1.14 [1.01, 1.29] | 1.07 [0.84, 1.42] |
+
+The rule asked for a late-8 or late-4 ratio above 1. Both are far below it, so the replays rate two known losers as the
+*best* trades on the list, and would argue for removing a term main keeps. `cut-fail` saved almost no nodes in the sample
+(16 events), so its ratio means nothing.
+
+**Blind spot.** Replaying one reduction at a time, scored by root change per node, cannot see why these policies lose.
+Untested guesses: a policy acts on every node of a line at once, so its misses compound; and its effect on later
+iterations, histories and the TT is cut off at the end of the root iteration. Do not nominate or rank reduction changes
+from this kind of data; games decide. No signal search or reallocation test was run, because the rule stopped it.
+
+Limits: 500k-node searches, Hash 32, our own search as the judge, no games played. The late-8 and late-4 results were
+measured on the 18 Dec engine; the replays apply those rules to today's main.
