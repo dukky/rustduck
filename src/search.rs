@@ -28,7 +28,6 @@ const NODE_TM_MIN_DEPTH: i32 = 8;
 // with no TT move search one ply less.
 // Reverse futility pruning applies up to this depth; beyond the tunable d1..d3
 // margins it grows by RFP_DEEP_STEP per ply, and shrinks by a quarter when improving.
-const RFP_MAX_DEPTH: i32 = 7;
 // Static-eval stack sentinel for nodes searched in check.
 const NO_EVAL: i32 = i32::MIN;
 
@@ -371,6 +370,8 @@ pub(crate) struct Search {
     deadline: Option<Instant>,
     pub(crate) stop: bool,
     stop_on_input_close: bool,
+    /// Best root move of an interrupted iteration, if it beat that window's alpha.
+    partial_best: Option<Move>,
     /// A score from a user-selected root subset is not a full-position bound.
     restricted_root: bool,
     pub(crate) killers: [[Option<Move>; 2]; MAX_PLY],
@@ -423,6 +424,7 @@ impl Search {
             stop: false,
             stop_on_input_close: false,
             restricted_root: false,
+            partial_best: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
@@ -1282,6 +1284,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
+                // The first root move (the last iteration's best) is searched
+                // first, so a move that beat alpha before the stop beat it at
+                // this depth: play it even though the iteration is unfinished.
+                if crate::tunables::partial_iter() != 0 && search.partial_best.is_some() {
+                    best_move = search.partial_best;
+                }
                 break;
             }
 
@@ -1404,6 +1412,7 @@ fn aspiration_search(
     // Widening step per fail; it grows by AspirationWidenGrowthPct % per fail
     // (default 0: linear widening, the original rule).
     let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
+    search.partial_best = None;
     loop {
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
         if !result.2 || d < 4 {
@@ -1415,6 +1424,8 @@ fn aspiration_search(
             continue;
         }
         if result.0 >= beta {
+            // Still the best move if the re-search is interrupted.
+            search.partial_best = result.1;
             beta = (beta + widen).min(INF);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
             continue;
@@ -1577,6 +1588,9 @@ fn search_root(
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {
         if search.should_stop() {
+            if best_score > alpha_orig {
+                search.partial_best = best_move;
+            }
             return (best_score, best_move, false);
         }
 
@@ -1668,6 +1682,9 @@ fn search_root(
         search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
 
         if search.stop {
+            if best_score > alpha_orig {
+                search.partial_best = best_move;
+            }
             return (best_score, best_move, false);
         }
 
@@ -1939,7 +1956,7 @@ fn negamax_body(
 
         if excluded.is_none()
             && beta - alpha <= 1
-            && depth <= RFP_MAX_DEPTH
+            && depth <= crate::tunables::rfp_max_depth()
             && beta.abs() < MATE_SCORE - 1000
         {
             let mut margin = match depth {
@@ -2235,6 +2252,10 @@ fn negamax_body(
                     }
                     if s < singular_beta {
                         extension = 1;
+                        let dm = crate::tunables::se_double_margin();
+                        if dm > 0 && !pv_node && s < singular_beta - dm {
+                            extension = 2;
+                        }
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
@@ -2394,7 +2415,8 @@ fn negamax_body(
             && !see_ge(
                 board,
                 mv,
-                -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
+                -crate::tunables::see_capture_margin() * depth - (capture_history_score(engine, side, board, mv) - crate::tunables::capture_history_see_centre())
+                        / crate::tunables::capture_history_see_div(),
             )
         {
             continue;
@@ -2474,6 +2496,7 @@ fn negamax_body(
                     r += crate::tunables::lmr_all_node_slope_1024()
                         * (depth - crate::tunables::lmr_all_node_min_depth()).max(0);
                 }
+                r += crate::tunables::lmr_deep_slope_1024() * (depth - crate::tunables::lmr_deep_min_depth()).max(0);
                 // Positions that were on the PV earlier reduce less
                 // (TtPvLmr1024, 0 = off).
                 if tt_pv && !pv_node {

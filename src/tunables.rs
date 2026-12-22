@@ -166,6 +166,22 @@ tunables! {
     capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
     capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;
 
+    // Play the best move of an interrupted iteration if it beat alpha (0 = the last
+    // completed iteration's move).
+    partial_iter, "PartialIter", 1, 0, 1;
+
+    // Double extension: +1 more ply when the verification fails this many cp below the
+    // singular beta at a non-PV node (0 = off).
+    se_double_margin, "SeDoubleMargin", 0, 0, 200;
+    // Reverse futility up to this depth.
+    rfp_max_depth, "RfpMaxDepth", 7, 3, 14;
+    // LMR: extra 1/1024 ply per ply of depth above LmrDeepMinDepth, every node type.
+    lmr_deep_slope_1024, "LmrDeepSlope1024", 0, 0, 512;
+    lmr_deep_min_depth, "LmrDeepMinDepth", 8, 4, 16;
+    // Capture-history malus when a quiet or other move cuts is unchanged; capture-history
+    // SEE shift is centred by this value (1/64 history units, 0 = old rule).
+    capture_history_see_centre, "CaptureHistorySeeCentre", 0, 0, 16384;
+
     // ---- History coupling (search-coupling programme step 1, second half): the quiet
     // prunes and LMR read h = main + continuation quiet history (each within +-16384).
     // Coefficients per 16384 history units (one table's bound). Prune terms: 0 = off (the
