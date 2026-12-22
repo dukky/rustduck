@@ -26,6 +26,10 @@ impl Mapping {
     pub(crate) fn as_ptr(&self) -> *const u8 {
         match *self {}
     }
+
+    pub(crate) fn finish(&mut self) -> bool {
+        match *self {}
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -93,6 +97,8 @@ mod linux {
         len: usize,
         /// Kept open: this is how later processes find the copy.
         _file: File,
+        /// Held while a new copy is not on 2 MB pages yet (`finish`).
+        lock: Option<UnixListener>,
     }
 
     // SAFETY: the mapping is read-only and sealed; nobody can write to it.
@@ -105,8 +111,16 @@ mod linux {
             self.ptr
         }
 
-        /// Map `len` bytes (a multiple of 2 MB) of `file`; `None` unless all
-        /// of it is on 2 MB pages.
+        /// The last step, after the caller freed its own copy (a new file
+        /// needs as many 2 MB pages as that held, and they can be scarce):
+        /// `false` if the mapping is not on 2 MB pages. It is readable anyway.
+        pub(crate) fn finish(&mut self) -> bool {
+            let ok = self.lock.is_none() || collapse(self.ptr as *mut c_void, self.len);
+            self.lock = None;
+            ok
+        }
+
+        /// Map `len` bytes (a multiple of 2 MB) of `file`.
         fn new(file: File, len: usize) -> Option<Self> {
             // SAFETY: a fresh reservation, then a fixed mapping inside it.
             unsafe {
@@ -115,10 +129,8 @@ mod linux {
                     return None;
                 }
                 let ptr = (base as usize).next_multiple_of(HUGE) as *mut c_void;
-                let m = Self { base, ptr: ptr as *const u8, len, _file: file };
-                if mmap(ptr, len, PROT_READ, MAP_SHARED | MAP_FIXED, m._file.as_raw_fd(), 0) != ptr
-                    || !collapse(ptr, len)
-                {
+                let m = Self { base, ptr: ptr as *const u8, len, _file: file, lock: None };
+                if mmap(ptr, len, PROT_READ, MAP_SHARED | MAP_FIXED, m._file.as_raw_fd(), 0) != ptr {
                     return None;
                 }
                 Some(m)
@@ -160,7 +172,7 @@ mod linux {
                         .ok()
                         .filter(|f| sealed(f) && f.metadata().is_ok_and(|m| m.len() == bytes.len() as u64))
                         .and_then(|f| Mapping::new(f, bytes.len()))
-                        .filter(|m| m.holds(bytes));
+                        .filter(|m| m.holds(bytes) && collapse(m.ptr as *mut c_void, m.len));
                     if m.is_some() {
                         return m;
                     }
@@ -191,6 +203,7 @@ mod linux {
     }
 
     /// A shared copy of `bytes`, found or published; `None`: keep your own.
+    /// Free your own, then call `finish` on it.
     pub(crate) fn share(bytes: &[u8]) -> Option<Mapping> {
         if bytes.is_empty() || bytes.len() % HUGE != 0 || std::env::var_os("RUSTDUCK_NO_SHARE").is_some() {
             return None;
@@ -207,8 +220,12 @@ mod linux {
             if let Some(m) = find(&name, bytes) {
                 return Some(m);
             }
-            if let Ok(_lock) = UnixListener::bind_addr(&addr) {
-                return find(&name, bytes).or_else(|| publish(&name, bytes));
+            if let Ok(lock) = UnixListener::bind_addr(&addr) {
+                return find(&name, bytes).or_else(|| {
+                    let mut m = publish(&name, bytes)?;
+                    m.lock = Some(lock);
+                    Some(m)
+                });
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -222,10 +239,11 @@ mod linux {
         #[test]
         fn shared_copy_is_found_checked_and_released() {
             let mut a: Vec<u8> = (0..HUGE as u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
-            let Some(first) = share(&a) else {
+            let Some(mut first) = share(&a) else { return };
+            if !first.finish() {
                 eprintln!("no 2 MB shared pages here: private copies stay in use");
                 return;
-            };
+            }
             let second = share(&a).expect("second user");
             assert!(first.holds(&a) && second.holds(&a));
             assert_eq!(first._file.metadata().unwrap().len(), HUGE as u64);

@@ -95,18 +95,19 @@ impl<T> HugeBuf<T> {
 
     /// This buffer, moved to the copy shared by all engine processes when
     /// that works (`sharemem`), else unchanged. It is read-only from here on.
-    pub(crate) fn into_shared(self) -> Self {
+    pub(crate) fn into_shared(self) -> Self
+    where
+        T: Copy,
+    {
         // SAFETY: the buffer's own bytes, fully initialised by `zeroed`.
         let bytes = unsafe { std::slice::from_raw_parts(self.ptr.as_ptr() as *const u8, std::mem::size_of_val(&*self)) };
-        match crate::sharemem::share(bytes) {
-            Some(m) => Self {
-                ptr: NonNull::new(m.as_ptr() as *mut T).unwrap(),
-                len: self.len,
-                layout: self.layout,
-                owner: Owner::Shared(m),
-            },
-            None => self,
-        }
+        let Some(mut m) = crate::sharemem::share(bytes) else { return self };
+        let (len, layout) = (self.len, self.layout);
+        drop(self);
+        let on_large_pages = m.finish();
+        let ptr = NonNull::new(m.as_ptr() as *mut T).unwrap();
+        let shared = Self { ptr, len, layout, owner: Owner::Shared(m) };
+        if on_large_pages { shared } else { shared.clone() }
     }
 
     pub(crate) fn is_shared(&self) -> bool {
