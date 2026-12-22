@@ -90,7 +90,7 @@ cd ~/agent-runs/q4-full; nohup setsid python3 q4_full_run.py run --pin pin.json 
 
 `scripts/q4_full_after.sh`: exports the best QAT epoch with the finer output layer (`nnue-trainer outfit`), checks the engine against the trainer
 on 2,000 positions, writes the engine fixture, embeds the net with a newly fitted neuron order, runs all tests and pushes `nnue-q4-full`.
-It needs the engine side of the layout on main (`layouts-main`, d2995df8, in review). **Rehearsed on a server** from an existing
+It needs the engine side of the layout on main (merged 22 December). **Rehearsed on a server** from an existing
 net's weights read as q4: export, engine against trainer, fixture, refit, all tests, perft and bench pass (engine commit 70b0f337; the
 `--id10-layout` flag of d2995df8 was checked separately). It took 75 minutes there.
 
@@ -129,7 +129,7 @@ positions, 4% of the pool) is too little to matter and would spoil the compariso
 The finer output layer and the new neuron order are in the export already.
 
 **What waits meanwhile:** every other net arm and the nets for the MCTS engine, plus desktop cpus 4-7. The other eight cpus stay free
-for OpenBench or timing. **Must be merged first:** for the training nothing, only the review of `q4_full_run.py`; for the export and games `layouts-main`.
+for OpenBench or timing. **Must be merged first:** for the training nothing, only the review of `q4_full_run.py`; for the export and games `layouts-main`, merged on 22 December.
 
 **Stop early** (the script does this and keeps the checkpoint; the owner can overrule with `--past-stop`): 
 
