@@ -64,6 +64,11 @@ const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).
 const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+/// Shape study: independent sums (chains) of the second layer, multiply and
+/// add fused or not, and chunks in flight in the 512-bit first layer.
+const SPLIT: usize = super::envnum(option_env!("SHAPE_SPLIT"), 1);
+const FMA: bool = super::envnum(option_env!("SHAPE_FMA"), 0) == 1;
+const ACC: usize = super::envnum(option_env!("SHAPE_ACC"), 4);
 /// Shape study: count evals and nonzero chunks (`SHAPE_NNZ=1` builds only).
 pub(crate) const NNZ_STAT: bool = super::envnum(option_env!("SHAPE_NNZ"), 0) == 1;
 pub(crate) static NNZ_SUM: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
@@ -126,6 +131,14 @@ pub(crate) struct HeadNet {
     b3: [f32; BUCKETS],
     /// The file words, for `to_bytes`.
     raw: Vec<i16>,
+}
+
+/// Study builds only (always built with FMA enabled when `FMA` is set).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn fma256(a: std::arch::x86_64::__m256, b: std::arch::x86_64::__m256, c: std::arch::x86_64::__m256) -> std::arch::x86_64::__m256 {
+    std::arch::x86_64::_mm256_fmadd_ps(a, b, c)
 }
 
 impl HeadNet {
@@ -278,15 +291,28 @@ impl HeadNet {
             let z2: [__m256; H2 / 8] = if WIDE {
                 // Each lane keeps its original accumulation order. Only the
                 // output width changes. The caller enables AVX-512F.
-                let mut accum: [__m512; H2 / 16] = std::array::from_fn(|r| _mm512_loadu_ps(self.b2[b].as_ptr().add(16 * r)));
+                let mut acc = [[_mm512_setzero_ps(); H2 / 16]; SPLIT];
+                acc[0] = std::array::from_fn(|r| _mm512_loadu_ps(self.b2[b].as_ptr().add(16 * r)));
                 let inputs = u.as_ptr().cast::<f32>();
-                for k in 0..KA {
-                    let x = _mm512_set1_ps(*inputs.add(k));
-                    let weights = self.w2[b][k].as_ptr();
-                    for (r, z) in accum.iter_mut().enumerate() {
-                        *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(16 * r)), x));
+                for k in (0..KA).step_by(SPLIT) {
+                    for (s, accum) in acc.iter_mut().enumerate() {
+                        let x = _mm512_set1_ps(*inputs.add(k + s));
+                        let weights = self.w2[b][k + s].as_ptr();
+                        for (r, z) in accum.iter_mut().enumerate() {
+                            let w = _mm512_loadu_ps(weights.add(16 * r));
+                            *z = if FMA { _mm512_fmadd_ps(w, x, *z) } else { _mm512_add_ps(*z, _mm512_mul_ps(w, x)) };
+                        }
                     }
                 }
+                let accum: [__m512; H2 / 16] = std::array::from_fn(|r| {
+                    let mut z = _mm512_add_ps(acc[0][r], if SPLIT > 1 { acc[1 % SPLIT][r] } else { _mm512_setzero_ps() });
+                    if SPLIT == 1 {
+                        z = acc[0][r];
+                    } else if SPLIT == 4 {
+                        z = _mm512_add_ps(z, _mm512_add_ps(acc[2 % SPLIT][r], acc[3 % SPLIT][r]));
+                    }
+                    z
+                });
                 std::array::from_fn(|r| {
                     let z = accum[r / 2];
                     if r % 2 == 0 {
@@ -305,10 +331,18 @@ impl HeadNet {
                 for (r, z) in z2.iter_mut().enumerate() {
                     *z = _mm256_loadu_ps(self.b2[b].as_ptr().add(8 * r));
                 }
+                let mut odd = [zero; H2 / 8];
                 for k in 0..KA {
                     let uk = _mm256_set1_ps(*inputs.add(k));
-                    for (r, z) in z2.iter_mut().enumerate() {
-                        *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(w2[k].as_ptr().add(8 * r)), uk));
+                    let to = if SPLIT > 1 && k % 2 == 1 { &mut odd } else { &mut z2 };
+                    for (r, z) in to.iter_mut().enumerate() {
+                        let w = _mm256_loadu_ps(w2[k].as_ptr().add(8 * r));
+                        *z = if FMA { fma256(w, uk, *z) } else { _mm256_add_ps(*z, _mm256_mul_ps(w, uk)) };
+                    }
+                }
+                if SPLIT > 1 {
+                    for r in 0..H2 / 8 {
+                        z2[r] = _mm256_add_ps(z2[r], odd[r]);
                     }
                 }
                 z2
@@ -961,8 +995,8 @@ pub(crate) mod kernels {
         // SAFETY: every chunk index is < CHUNKS, so all loads are in bounds;
         // callers enable AVX512-VNNI (+F, BW; H1 = 24 also VL).
         unsafe {
-            let mut a = [[_mm512_setzero_si512(); NZ]; 4];
-            let mut o = [_mm256_setzero_si256(); 4];
+            let mut a = [[_mm512_setzero_si512(); NZ]; ACC];
+            let mut o = [_mm256_setzero_si256(); ACC];
             let xp = x.as_ptr() as *const i32;
             let wp = w.as_ptr();
             let mut i = 0;
@@ -979,15 +1013,21 @@ pub(crate) mod kernels {
                     }
                 }};
             }
-            while i + 3 < nnz.len() {
-                for k in 0..4 {
+            while i + ACC <= nnz.len() {
+                for k in 0..ACC {
                     chunk!(k, *nnz.get_unchecked(i + k));
                 }
-                i += 4;
+                i += ACC;
             }
             while i < nnz.len() {
                 chunk!(0, *nnz.get_unchecked(i));
                 i += 1;
+            }
+            for k in 4..ACC {
+                for q in 0..NZ {
+                    a[k % 4][q] = _mm512_add_epi32(a[k % 4][q], a[k][q]);
+                }
+                o[k % 4] = _mm256_add_epi32(o[k % 4], o[k]);
             }
             let s: [__m512i; NZ] =
                 std::array::from_fn(|q| _mm512_add_epi32(_mm512_add_epi32(a[0][q], a[1][q]), _mm512_add_epi32(a[2][q], a[3][q])));
