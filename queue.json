@@ -1,21 +1,17 @@
 {
   "pending": [
     {
+      "branch": "corr-stalemate-1222-r2",
+      "mode": "nonreg",
+      "front": true
+    },
+    {
       "branch": "stack-1222",
       "mode": "ltc",
       "passed_over": 1
     }
   ],
-  "current": {
-    "branch": "corr-stalemate-1222-r2",
-    "mode": "nonreg",
-    "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-    "sha": "c5e70bf2e40ce0914c34e680a40c7c505dcb59dd",
-    "base_sha": "5e7ff745c33dd8d28f2199795a123148d51d5060",
-    "started": "2026-12-22T19:38:09Z",
-    "bench": 132228,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
