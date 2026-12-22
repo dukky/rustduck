@@ -25,3 +25,7 @@ self-play + T80, WDL-skip 4, lambda 0.5, cosine rate). Group edges come from pos
 - *Is the proxy valid?* It must reproduce the known games at H1536: e2, e4 and s4 all better than plain `kb16m` and than
   `kb32m` (whose gain was 0) on val-g19, and all better than a random 4-way split. If not, no routing is chosen with it.
 - *Pass:* a learned table beats s4 by more than the largest seed gap seen, in both seeds, on val-g19 and val-t80-mar.
+
+Added 11:58, before their numbers: `lrn1` is the learned table; `q4` is the hand-set queen table of 21 Dec; same seeds,
+samples and batches as `s4`. The pass rule for (b) stands. For (a) with the shipped experts in place (`kb16m-s4@RULE`):
+two more seeds; a rule goes on only if its mean gain over three seeds is above zero by 2 standard errors of the three.
