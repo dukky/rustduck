@@ -1,8 +1,9 @@
 #!/bin/bash
 # Fixed-node self-play of one switch against the same binary with it off (agent job; one arm per shard).
 set -euo pipefail
-mapfile -t ARMS < scripts/diag/ideas2/arms.txt   # one per line: name,Opt=val,Opt=val
-NODES=${NODES:-100000}; C=${C:-4}; T=${T:-3000}; ROUNDS=${ROUNDS:-2000}
+# name,Opt=val,Opt=val. near1 is the control: trusting every bound one ply too shallow is just a reduction.
+ARMS=(near100,NearCutPlies=4,NearCutMargin=100 child8,ChildTtCutMinDepth=8 near1,NearCutPlies=1,NearCutMargin=0)
+NODES=${NODES:-100000}; C=${C:-4}; T=${T:-2400}; ROUNDS=${ROUNDS:-2000}
 A=${ARMS[$((SHARD % ${#ARMS[@]}))]}; name=${A%%,*}
 mkdir -p out e
 RUSTFLAGS="-C target-cpu=native" cargo build --release --features tune

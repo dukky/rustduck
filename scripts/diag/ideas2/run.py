@@ -1,7 +1,7 @@
 import subprocess,sys,os,gzip
 # run.py BIN OUT start end nodes [Opt=val ...]; env SHADOW passes through
 B,out,a,b,n=sys.argv[1:6]; opts=sys.argv[6:]
-L=open(os.path.dirname(os.path.abspath(__file__))+'/pos.txt').read().split('\n')[int(a):int(b)]
+L=open(os.path.dirname(os.path.abspath(__file__))+'/pos.fens').read().split('\n')[int(a):int(b)]
 p=subprocess.Popen([B],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
 def w(s): p.stdin.write(s+'\n'); p.stdin.flush()
 w('setoption name Hash value 256')
