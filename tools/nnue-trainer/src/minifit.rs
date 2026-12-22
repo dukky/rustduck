@@ -7,6 +7,8 @@
 //!
 //! `--arm`: a layout name (`kb16m`, `kb16m-e2`, `kb16m-e4`, `kb16m-s4`,
 //! `kb32m`), or `tab:FILE` (kb16m times the 900-digit expert table);
+//! `fine:FILE` (kb4m times a table of 16 groups, digits 0-f, for learning a
+//! table: prints every group's loss under every other group's rows);
 //! `@RULE` after it picks the output head by a `headfit` rule (8 heads).
 
 use crate::headfit::{block_stats, head_bwd, head_fwd, Feat, Mat, Off, Route};
@@ -64,11 +66,12 @@ impl Net {
         let (spec, rule) = full.split_once('@').unwrap_or((full, "count8"));
         let (heads, k) = Route::parse(rule, mats);
         assert!(k <= 8, "{full}: at most 8 heads");
-        let (kl, table) = match spec.strip_prefix("tab:") {
+        let fine = spec.strip_prefix("fine:");
+        let (kl, table) = match spec.strip_prefix("tab:").or(fine) {
             Some(f) => {
-                let t: Vec<u8> = std::fs::read(f).unwrap().into_iter().filter(|b| !b.is_ascii_whitespace()).map(|b| b - b'0').collect();
-                assert!(t.len() == SIDE_SIGS * SIDE_SIGS && t.iter().all(|&x| x < 4), "{f}");
-                (KingLayout::by_name("kb16m"), Some(t))
+                let t: Vec<u8> = std::fs::read(f).unwrap().into_iter().filter(|b| !b.is_ascii_whitespace()).map(|b| (b as char).to_digit(16).unwrap() as u8).collect();
+                assert!(t.len() == SIDE_SIGS * SIDE_SIGS && t.iter().all(|&x| x < if fine.is_some() { 16 } else { 4 }), "{f}");
+                (KingLayout::by_name(if fine.is_some() { "kb4m" } else { "kb16m" }), Some(t))
             }
             None => (KingLayout::by_name(spec), None),
         };
@@ -102,7 +105,7 @@ impl Net {
         let mut s = decode(r, 0.5, 8, false, self.kl);
         if let Some(t) = &self.table {
             for (f, sig) in s.f.iter_mut().zip(sigs(r)) {
-                f[..s.n].iter_mut().for_each(|x| *x += t[sig] as u16 * 16 * INPUTS as u16);
+                f[..s.n].iter_mut().for_each(|x| *x += t[sig] as u16 * (self.kl.king_kb() * INPUTS) as u16);
             }
         }
         Pos { f: s.f, n: s.n, head: self.heads.head(&Mat::of(r)), target: s.target }
@@ -220,6 +223,32 @@ impl Net {
     }
 }
 
+/// For learning a table: `[i][j]` = summed loss of the perspectives of
+/// group `i` when they read group `j`'s rows (the other perspective keeps
+/// its own), and the perspectives per group.
+fn cross(n: &Net, recs: &[Rec], o: &Off) -> (Vec<[f64; 16]>, [f64; 16]) {
+    let (mut t, mut cnt) = (vec![[0.0f64; 16]; 16], [0.0; 16]);
+    let span = (n.kl.king_kb() * INPUTS) as u16;
+    let mut acc = vec![0.0; 2 * o.h];
+    let mut ft = Feat { sq: vec![0.0; 2 * o.h], idx: vec![], val: vec![] };
+    for r in recs {
+        let mut p = n.pos(r);
+        for side in 0..2 {
+            let own = p.f[side];
+            let g = (own[0] / span) as usize;
+            cnt[g] += 1.0;
+            for e in 0..16 {
+                for i in 0..p.n {
+                    p.f[side][i] = own[i] % span + e as u16 * span;
+                }
+                t[g][e] += (sigmoid(n.forward(o, &p, &mut acc, &mut ft, &mut [0.0; H1 + H2])) - p.target).powi(2) as f64;
+            }
+            p.f[side] = own;
+        }
+    }
+    (t, cnt)
+}
+
 pub fn cmd_minifit(args: &[String]) {
     let (mut data, mut vals, mut arms) = (Vec::new(), Vec::new(), Vec::new());
     let (mut init, mut save, mut base, mut losses) = (None::<PathBuf>, None::<PathBuf>, "kb16m".to_string(), None::<PathBuf>);
@@ -291,6 +320,14 @@ pub fn cmd_minifit(args: &[String]) {
         if (s + 1) % k == 0 {
             let l: Vec<String> = nets.iter_mut().map(|n| format!("{} {:.6}", n.name, std::mem::take(&mut n.loss) / (k * batch as u64) as f64)).collect();
             println!("{:.0}s {}/{steps} lr {lr:.1e} train: {}", t0.elapsed().as_secs_f64(), s + 1, l.join(", "));
+        }
+    }
+    for n in nets.iter().filter(|n| n.name.starts_with("fine:")) {
+        // Fresh training positions (never a validation set).
+        stream.batch(&mut recs, 300_000);
+        let (t, cnt) = cross(n, &recs, &o);
+        for (row, c) in t.iter().zip(cnt) {
+            println!("cross {c} {}", row.map(|x| format!("{x:.4}")).join(" "));
         }
     }
     if let Some(f) = &save {
