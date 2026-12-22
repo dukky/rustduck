@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod poslabel;
 mod emit;
 mod eval;
 mod evalcache;
@@ -1452,6 +1453,10 @@ fn uci_main() {
         }
         if cmd.starts_with("selftest") {
             handle_selftest(cmd, &mut board);
+            continue;
+        }
+        if cmd.starts_with("poslabel") {
+            poslabel::handle_poslabel(cmd);
             continue;
         }
         if cmd.starts_with("datagen ") {

@@ -90,6 +90,7 @@ impl EvalCache {
         if let Some(eval) = slot.get(key) {
             return eval;
         }
+        crate::poslabel::tap(board);
         let eval = if board.nnue.is_some() {
             eval_for_side(board)
         } else {
