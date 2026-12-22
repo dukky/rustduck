@@ -2394,7 +2394,7 @@ mod fixture {
             let st = NnueState::<Active>::new(net.clone(), &board);
             if let Some(r) = rows.as_ref() {
                 super::with_scratch(|sc| {
-                    sc.off = crate::pawnrows::sum(r, board.bb.pieces[0][0], board.bb.pieces[1][0], board.side_to_move == Color::Black);
+                    sc.off = crate::pawnrows::sum(r, board.bb.pieces[0][0], board.bb.pieces[1][0], board.side_to_move == crate::Color::Black);
                     sc.has_off = true;
                 });
             }
