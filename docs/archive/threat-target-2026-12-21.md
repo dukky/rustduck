@@ -122,7 +122,7 @@ positions without learning the mask by itself, which suggests that it is not che
 
 `tools/nnue-trainer/src/threat_target.rs`, `tools/nnue-trainer-cuda`. Pairwise heads, default off. A linear head on the
 1,536 head inputs predicts the en-prise bit of every non-king piece, on one sample in four (that keeps the added
-GPU memory traffic to an estimated 2 ms per 17 ms batch; to be measured). The loss gains `W * mean per position of the summed
+cost to 18% of a batch). The loss gains `W * mean per position of the summed
 cross-entropy`. The label code comes from the threat-input branches.
 
 - The head sits after the net's parameters in the training vector and in checkpoints. Exports leave it out: same file
@@ -131,12 +131,17 @@ cross-entropy`. The label code comes from the threat-input branches.
 - **CPU, tested:** flag off gives byte-identical nets and checkpoints to `main` (aarch64 and x86-64); finite-difference
   check of the combined loss, including the part that reaches the transformer; batch trainer equals the reference bit for
   bit with the flag on; labels checked by hand; resume continues at the same loss. 40 unit tests pass.
-- **CUDA:** see the parity result below.
+- **CUDA, tested on the 1080 Ti (22 Dec 02:30-02:34 UTC):** flag off gives byte-identical nets and checkpoints to `main` at the
+  production shape (H1536, `--half`, 2 x 1.5M positions); two flag-on runs are byte-identical; CPU and GPU agree to all
+  printed digits (H512, 2 x 1M positions) on train loss, val loss and the mask's log loss, at weights 0.02 and 1. Cost at the
+  production shape: 16.7 -> 19.6-20.0 ms per batch (+18%).
+- **Not tested:** the effect of the mask at any training scale (at 3M positions it only adds noise), and `--threat-target`
+  together with `--ft-step` (the QAT stage; that stage would run without the flag).
 
 ## The 1/10 arm (fixed before it starts)
 
 Arm `tt-s1` = control `ctl-s1` (kb16m-s4, H1536, 6.83B samples, warm start `Hm1`, seed 1) plus `--threat-target 0.02`.
-Expected 2.4 GPU-hours (control 2.1). Seed 2 needs its own control: 4.5 hours more.
+Expected 2.5 GPU-hours (control 2.1; val-g19 0.019353, T80 March 0.023776). Seed 2 needs its own control: 4.6 hours more.
 
 **Why 0.02.** On 40,000 positions of the shipped net, with the linear probe as the head, the mask gradient at weight 1 is
 11 times the eval gradient on the head inputs (RMS per position). At 0.02 it is about 22%: large enough to steer the
