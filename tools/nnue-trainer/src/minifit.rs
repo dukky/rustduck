@@ -334,34 +334,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gradients_match_finite_differences() {
+    fn gradients_match_the_trainer() {
         let h = 32;
         let (sh, o) = (Shape { h, buckets: 8, kb: 1, hd: 2 }, Off::new(h));
-        let p0 = crate::init_params(sh, &mut Rng::new(5));
+        let mut p0 = crate::init_params(sh, &mut Rng::new(5));
+        p0[sh.ft_b()..sh.out_w()].fill(0.4);
         let mut start = p0[..sh.out_w()].to_vec();
-        start[sh.ft_b()..].fill(0.4);
         (0..8).for_each(|b| start.extend(o.import(&p0, sh, b)));
-        let mut n = Net::new("kb16m-s4", &start, h);
-        let r = crate::encode("r1bqk2r/pp3ppp/2n1pn2/3p4/1b1P4/2NB1N2/PP3PPP/R1BQK2R b KQkq - 0 1 | 30 | 0.5").unwrap();
-        let p = n.pos(&r);
-        let (mut acc, mut d) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
-        let mut ft = Feat { sq: vec![0.0; 2 * h], idx: vec![], val: vec![] };
-        n.train(&o, &p, &mut acc, &mut d, &mut ft);
-        let mut checked = 0;
-        for i in (0..h).map(|j| p.f[0][3] as usize * h + j) {
-            let mut e = |x: f32| {
-                let old = n.eff[i];
-                n.eff[i] = old + x;
-                let l = (sigmoid(n.forward(&o, &p, &mut acc, &mut ft, &mut [0.0; H1 + H2])) - p.target).powi(2);
-                n.eff[i] = old;
-                l as f64
+        let mut n = Net::new("m1", &start, h);
+        crate::NO_QAT.with(|c| c.set(true));
+        for fen in ["r1bqk2r/pp3ppp/2n1pn2/3p4/1b1P4/2NB1N2/PP3PPP/R1BQK2R b KQkq - 0 1 | 30 | 0.5", "8/5k2/8/3P4/8/2R3K1/8/5r2 w - - 0 1 | -80 | 1"] {
+            let r = crate::encode(fen).unwrap();
+            let p = n.pos(&r);
+            let (mut acc, mut d) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
+            let mut ft = Feat { sq: vec![0.0; 2 * h], idx: vec![], val: vec![] };
+            n.g.fill(0.0);
+            n.rg.fill(0.0);
+            n.train(&o, &p, &mut acc, &mut d, &mut ft);
+            let mut g = vec![0.0; sh.len()];
+            crate::train_sample(&p0, sh, &decode(&r, 0.5, 8, false, n.kl), &mut g, &mut acc, &mut d);
+            let close = |a: &[f32], b: &[f32], what: &str| {
+                let top = b.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                assert!(top > 0.0, "{what}: no gradient");
+                a.iter().zip(b).for_each(|(x, y)| assert!((x - y).abs() < 1e-4 * top + 1e-7, "{what}: {x} vs {y}"));
             };
-            let num = ((e(4e-3) - e(-4e-3)) / 8e-3) as f32;
-            if num.abs() > 1e-4 {
-                checked += 1;
-                assert!((num - n.g[i]).abs() < 0.1 * num.abs() + 2e-4, "{i}: {num} vs {}", n.g[i]);
-            }
+            close(&n.g, &g[..sh.ft_b()], "rows");
+            close(&n.rg[..h], &g[sh.ft_b()..sh.out_w()], "bias");
+            close(&n.rg[h + p.head * o.len..h + (p.head + 1) * o.len], &o.import(&g, sh, p.head), "head");
         }
-        assert!(checked > 4, "{checked}");
+        crate::NO_QAT.with(|c| c.set(false));
     }
 }
