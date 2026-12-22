@@ -657,6 +657,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     engine.clear_for_new_game();
     board.set_startpos();
 
+    println!("stats {:?}", crate::search::STATS.each_ref().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed)));
     println!("Total time (ms) : {}", ms);
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);

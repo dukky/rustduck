@@ -364,6 +364,8 @@ thread_local! {
     pub(crate) static SOFT_NODE_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
 }
 
+pub(crate) static STATS: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
+
 pub(crate) struct Search {
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
@@ -381,6 +383,9 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    etc: [u64; 4],
+    qs_root: usize,
+    qs_hist: [u64; 16],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -427,6 +432,9 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            etc: [0; 4],
+            qs_root: 0,
+            qs_hist: [0; 16],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1358,6 +1366,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    for i in 0..4 {
+        STATS[i].fetch_add(search.etc[i], Ordering::Relaxed);
+    }
+    for i in 0..16 {
+        STATS[4 + i].fetch_add(search.qs_hist[i], Ordering::Relaxed);
+    }
     // Include unfinished iterations and the helpers' final batches. A separate
     // line without depth keeps the completed-depth curve and PV intact.
     if engine.last_search_nodes != reported_nodes
@@ -2063,6 +2077,7 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+                search.qs_root = ply + 1;
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -2133,6 +2148,42 @@ fn negamax_body(
         return 0;
     };
 
+    let etc_from = crate::tunables::etc_min_depth();
+    if etc_from > 0 && depth >= etc_from && !pv_node && excluded.is_none() && !in_check
+        && beta.abs() < MATE_SCORE - 1000
+    {
+        // A child the table already refutes deeply enough proves this cut
+        // before any move is made.
+        search.etc[0] += 1;
+        let mut hint = None;
+        for &mv in search.move_buf.iter() {
+            engine.tt.prefetch(approx_child_hash(key, board, mv, &engine.zobrist));
+        }
+        for &mv in search.move_buf.iter() {
+            let child = approx_child_hash(key, board, mv, &engine.zobrist);
+            let Some(e) = engine.tt.probe(child) else { continue };
+            let score = -score_from_tt(e.score, ply + 1);
+            if score >= beta && matches!(e.bound, Bound::Upper | Bound::Exact) && score.abs() < MATE_SCORE - 1000
+                && !rep_stack.contains(&child)
+            {
+                if e.depth as i32 >= depth - 1 - crate::tunables::etc_slack() {
+                    search.etc[1] += 1;
+                    return score;
+                }
+                if e.depth as i32 >= 1 && hint.is_none_or(|(d, _)| e.depth > d) {
+                    hint = Some((e.depth, mv));
+                }
+            }
+        }
+        if let (Some((_, mv)), 1, None) = (hint, crate::tunables::etc_first(), picker.tt_move) {
+            search.etc[2] += 1;
+            let b = &mut **picker.bufs;
+            b.good_captures.retain(|e| e.0 != mv);
+            b.bad_captures.retain(|e| e.0 != mv);
+            b.unscored_quiets.retain(|m| *m != mv);
+            picker.tt_move = Some(mv);
+        }
+    }
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2705,7 +2756,11 @@ fn quiescence(
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
         search.nodes += 1;
+    } else {
+        search.qs_root = ply;
     }
+    let qs_ply = ply.saturating_sub(search.qs_root);
+    search.qs_hist[qs_ply.min(15)] += 1;
     if search.should_stop() {
         return 0;
     }
@@ -2799,6 +2854,10 @@ fn quiescence(
     };
 
     while let Some((mv, stage)) = picker.next(board, engine) {
+        let from = crate::tunables::qs_recapture_from();
+        if from > 0 && !in_check && qs_ply >= from as usize && prev_move.is_some_and(|p| p.to() != mv.to()) {
+            continue;
+        }
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;

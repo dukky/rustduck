@@ -132,6 +132,10 @@ tunables! {
     // hard-coded search literals, defaults = the old constants (bench-identical).
     // Pruning depth limits and offsets.
     // Move futility: value = static eval + FutilityBase + FutilityMarginD1 * depth / 2, up to this depth.
+    etc_min_depth, "EtcMinDepth", 0, 0, 30;
+    etc_slack, "EtcSlack", 0, 0, 6;
+    etc_first, "EtcFirst", 0, 0, 1;
+    qs_recapture_from, "QsRecaptureFrom", 0, 0, 30;
     futility_base, "FutilityBase", 0, -100, 200;
     futility_max_depth, "FutilityMaxDepth", 8, 3, 12;
     // Quiet / capture SEE prunes apply up to these depths.
