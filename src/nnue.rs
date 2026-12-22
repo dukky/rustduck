@@ -1843,13 +1843,13 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
 /// 128-byte lines).
 const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 64 } else { 32 };
 
-/// Lanes of a feature row `prefetch_row` touches: the first lines only.
-/// The update reads each row front to back, so the hardware stream
-/// prefetcher picks up the rest; issuing a prefetch for every line of every
-/// row (up to 8 rows x 32 lines per eval) cost more in load slots than the
-/// tail lines saved.
+/// Lanes of a feature row `prefetch_row` touches. On x86 as many lines as an
+/// 8-bit row has: the fused update reads a row as two streams, from its start
+/// and from its middle, so a prefetch of the first lines alone leaves the
+/// second one to demand misses. Elsewhere the first lines only; the hardware
+/// prefetcher picks up the rest.
 const PREFETCH_LANES: usize = PF_LINES * PREFETCH_STRIDE;
-const PF_LINES: usize = 8;
+const PF_LINES: usize = if cfg!(target_arch = "x86_64") { H / 64 } else { 8 };
 
 /// Hint the CPU to start loading a feature row. No architectural effect.
 #[inline(always)]
