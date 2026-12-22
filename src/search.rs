@@ -1795,6 +1795,7 @@ fn negamax(
         return 0;
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if ply >= MAX_PLY - 1 {
         return eval_for_side(board);
     }
@@ -1802,12 +1803,15 @@ fn negamax(
     if board.halfmove_clock >= 100 {
         return fifty_move_score(board, ply);
     }
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if is_repetition(rep_stack, key, board.halfmove_clock) {
         return 0;
     }
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if is_insufficient_material(board) {
         return insufficient_material_score(board, ply);
     }
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
         if beta <= 0 {
             return 0;
@@ -1823,6 +1827,7 @@ fn negamax(
         );
         return score.max(0);
     }
+    unsafe { std::arch::x86_64::_mm_lfence() };
     negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
@@ -1881,6 +1886,7 @@ fn negamax_body(
         search.se_ext[ply + 1] = search.se_ext[ply];
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if in_check {
         depth += 1;
     }
@@ -1899,6 +1905,7 @@ fn negamax_body(
 
     // Singular verification searches omit one move. Quiescence searches
     // the unrestricted node, so verification needs at least one full ply.
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let excluded = search.excluded[ply];
     if depth <= 0 {
         if excluded.is_none() {
@@ -1909,7 +1916,9 @@ fn negamax_body(
 
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let tt_entry = engine.tt.probe(key);
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
@@ -1930,6 +1939,7 @@ fn negamax_body(
         }
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     // Syzygy WDL probe (off unless SyzygyPath is set): only right after a
     // zeroing move, where the tables' 50-move semantics are exact, and not at
     // the root (root moves are filtered with DTZ instead).
@@ -1942,6 +1952,7 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let raw_static_eval = if in_check {
         None
     } else {
@@ -1951,13 +1962,17 @@ fn negamax_body(
                 .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
         )
     };
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
             se > search.static_evals[ply - 2]
@@ -1965,6 +1980,7 @@ fn negamax_body(
         _ => false,
     };
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let params = engine.search_params;
 
     if let Some(se) = static_eval {
@@ -1998,6 +2014,7 @@ fn negamax_body(
         }
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     // IIR: with no TT move the node is likely poorly ordered and unexplored, so
     // search it one ply shallower instead of paying for an IID pre-search. It sits
     // after futility/RFP so those prunes are decided on the node's true depth
@@ -2007,6 +2024,7 @@ fn negamax_body(
         depth -= 1;
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
@@ -2155,9 +2173,11 @@ fn negamax_body(
         }
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let Some(mut picker) = MovePicker::new(
         board,
         engine,
@@ -2175,8 +2195,10 @@ fn negamax_body(
         return 0;
     };
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let threats = picker.threats;
     let mut best = -INF;
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let mut best_move = None;
     let side = board.side_to_move;
     picker.bufs.quiets_tried.clear();
@@ -2199,6 +2221,7 @@ fn negamax_body(
     });
     futile_node &= node_futility <= alpha;
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -2224,16 +2247,20 @@ fn negamax_body(
         let Some((mv, stage)) = picker.next(board, engine) else {
             break;
         };
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if Some(mv) == excluded {
             continue;
         }
         // Start the child's TT/eval-cache loads before the pruning checks
         // and make_move; the exact-key prefetch below covers the rest.
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
+        unsafe { std::arch::x86_64::_mm_lfence() };
         engine.tt.prefetch(early);
         engine.eval_cache.prefetch(early);
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let mut extension = 0;
         // Singular path budget: at most one singular extension per
         // SePathPliesX4 / 4 plies from the root. Unbounded, a line of singular
@@ -2290,14 +2317,17 @@ fn negamax_body(
                 }
             }
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if ply + 1 < MAX_PLY {
             search.se_ext[ply + 1] = search.se_ext[ply].saturating_add(u8::from(extension > 0));
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let quiet = match stage {
             Stage::Tt => !is_tactical_move(board, mv),
             Stage::GoodCapture | Stage::BadCapture => false,
             Stage::PriorityQuiet | Stage::Quiet => true,
         };
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let quiet_history = if quiet {
             history_score(&engine.history, side, threats, mv)
         } else {
@@ -2310,6 +2340,7 @@ fn negamax_body(
         };
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let prune_exempt = quiet
             && (Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move);
         // History coupling (search-coupling programme): one quiet-history
@@ -2326,6 +2357,7 @@ fn negamax_body(
                 0
             };
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2361,6 +2393,7 @@ fn negamax_body(
             }
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         // Per-move futility: a late quiet that cannot raise static eval to
         // alpha, and does not give check, is uninteresting at a zero window.
         // Fail-soft: the pruned move is assumed to score up to the futility
@@ -2398,6 +2431,7 @@ fn negamax_body(
             }
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         // Quiet SEE pruning: skip late, unremarkable quiets that hang material
         // by more than a depth-scaled margin. Good history lets a quiet lose
         // more material before it is pruned, bad history less (SeeQuietHistMul
@@ -2420,6 +2454,7 @@ fn negamax_body(
             }
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         // A rook taking a knight or bishop (the exchange sacrifice) is kept
         // at depth 1: there it proves right more often than other losing
         // captures the SEE prune would drop.
@@ -2442,14 +2477,18 @@ fn negamax_body(
             continue;
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let undo = board.make_move(mv);
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2560,6 +2599,7 @@ fn negamax_body(
             } else {
                 0
             };
+            unsafe { std::arch::x86_64::_mm_lfence() };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -2616,13 +2656,16 @@ fn negamax_body(
             }
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         rep_stack.pop();
         board.undo_move(mv, undo);
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if search.stop {
             return 0;
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -2630,6 +2673,7 @@ fn negamax_body(
         if score > alpha {
             alpha = score;
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if alpha >= beta {
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
@@ -2682,6 +2726,7 @@ fn negamax_body(
             }
             return alpha;
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if quiet {
             picker.bufs.quiets_tried.push(mv);
         } else if is_capture_move(board, mv) {
@@ -2690,6 +2735,7 @@ fn negamax_body(
         idx += 1;
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -2707,6 +2753,7 @@ fn negamax_body(
     // failed low; as a TT move it cut 5-26% of the time against 83-93% for
     // fail-high moves (docs/search-diagnosis-2026-11-19.md). Store none, so
     // the slot keeps an older proven move or the next visit orders afresh.
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     engine
         .tt
@@ -2777,7 +2824,9 @@ fn quiescence(
     }
 
     let alpha_orig = alpha;
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let tt_entry = engine.tt.probe(key);
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
@@ -2794,8 +2843,11 @@ fn quiescence(
         }
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let mut best_move = None;
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let raw_static_eval = if in_check {
         None
     } else {
@@ -2806,12 +2858,14 @@ fn quiescence(
         )
     };
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let static_eval = raw_static_eval
         .map(|raw| scale_static_eval(board, raw, &engine.search_params))
         .map(|raw| tt_refine_eval(tt_entry, engine.corr.apply(&CorrIdx::new(board, prev_move), raw), ply));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
@@ -2823,6 +2877,7 @@ fn quiescence(
         }
     }
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     let Some(mut picker) = MovePicker::new(
         board,
         engine,
@@ -2840,29 +2895,38 @@ fn quiescence(
         return best;
     };
 
+    unsafe { std::arch::x86_64::_mm_lfence() };
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
+        unsafe { std::arch::x86_64::_mm_lfence() };
         engine.tt.prefetch(early);
         engine.eval_cache.prefetch(early);
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let undo = board.make_move(mv);
+        unsafe { std::arch::x86_64::_mm_lfence() };
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }
+        unsafe { std::arch::x86_64::_mm_lfence() };
         rep_stack.push(child_key);
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
+        unsafe { std::arch::x86_64::_mm_lfence() };
         rep_stack.pop();
         board.undo_move(mv, undo);
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if search.stop {
             return 0;
         }
 
+        unsafe { std::arch::x86_64::_mm_lfence() };
         if score >= beta {
             engine
                 .tt
