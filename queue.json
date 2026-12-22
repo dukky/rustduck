@@ -1,6 +1,11 @@
 {
   "pending": [
     {
+      "branch": "layout-refit-1222",
+      "mode": "speedup",
+      "front": true
+    },
+    {
       "branch": "stack-1222",
       "mode": "ltc",
       "passed_over": 1
