@@ -1,11 +1,6 @@
 {
   "pending": [
     {
-      "branch": "corr-stalemate-1222-r2",
-      "mode": "nonreg",
-      "front": true
-    },
-    {
       "branch": "stack-1222",
       "mode": "ltc",
       "passed_over": 1
