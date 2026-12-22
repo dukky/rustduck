@@ -111,7 +111,23 @@ pub struct KingLayout {
     /// two accumulators of one position can use different bands. See
     /// `side_band`.
     pub per_side: bool,
+    /// Routed layouts: the block of each (band, king square) from a table
+    /// instead of `band * king buckets + bucket`, so the bands can have
+    /// different king buckets. `buckets` and `experts` are then unused.
+    pub route: Option<&'static Route>,
 }
+
+/// Feature blocks by faced non-pawn material and king square. The tables
+/// (`ROUTE_*`) are the same text here and in `src/nnue.rs`; a test checks it.
+#[derive(PartialEq, Debug)]
+pub struct Route {
+    /// Band of each faced non-pawn material value (more counts as the last).
+    pub bands: [u8; ROUTE_NPM],
+    /// Block of each band and king square, laid out like `KingLayout::buckets`.
+    pub blocks: [[u8; 64]; ROUTE_BANDS],
+}
+pub const ROUTE_NPM: usize = 41;
+pub const ROUTE_BANDS: usize = 5;
 
 /// Non-pawn material values for the per-side bands, by piece kind (p n b r q k).
 pub const SIDE_NPM: [u8; 6] = [0, 3, 3, 5, 9, 0];
@@ -140,11 +156,77 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
     t
 }
 
+/// Five bands of the faced non-pawn material, 64 blocks as in `kb16m-s4`, king
+/// buckets by where kings are seen: 0-4 (16), 5-6 (15), 7-9 (13), 10-15 (11),
+/// 16+ (9: the back two ranks by file, one block for the rest).
+#[rustfmt::skip]
+const ROUTE_KB64_L5: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 1, 1, 2, 2, 2,
+        3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirrored([
+            16, 17, 18, 19,
+            20, 21, 22, 23,
+            24, 24, 25, 25,
+            26, 26, 27, 27,
+            28, 28, 29, 29,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+        ]),
+        mirrored([
+            31, 32, 33, 34,
+            35, 36, 37, 38,
+            39, 39, 40, 40,
+            41, 41, 42, 42,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+        ]),
+        mirrored([
+            44, 45, 46, 47,
+            48, 49, 50, 51,
+            52, 52, 53, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+    ],
+};
+
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 10] = [
-    KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false },
-    KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false },
+const LAYOUTS: [KingLayout; 11] = [
+    KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false, route: None },
+    KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: None },
     KingLayout {
         name: "kb4",
         buckets: [
@@ -158,7 +240,7 @@ const LAYOUTS: [KingLayout; 10] = [
             3, 3, 3, 3, 3, 3, 3, 3,
         ],
         mirror: false,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None,
     },
     KingLayout {
         name: "kb4m",
@@ -173,7 +255,7 @@ const LAYOUTS: [KingLayout; 10] = [
             3, 3, 3, 3,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None,
     },
     KingLayout {
         name: "kb8m",
@@ -188,7 +270,7 @@ const LAYOUTS: [KingLayout; 10] = [
             7, 7, 7, 7,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None,
     },
     // Sixteen buckets with mirroring (`kb16m`): kb8m refined where kings
     // spend their time. Back rank and second rank one bucket per file
@@ -210,7 +292,7 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None,
     },
     // kb16m repeated for four material bands by total piece count (2-9,
     // 10-17, 18-25, 26-32 pieces): 64 feature blocks, one band active.
@@ -227,7 +309,7 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 4, per_side: false,
+        experts: 4, per_side: false, route: None,
     },
     // kb16m with two material bands (2-17, 18-32 pieces): 32 blocks, the
     // same row count as kb32m, to separate material from king routing.
@@ -244,7 +326,7 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 2, per_side: false,
+        experts: 2, per_side: false, route: None,
     },
     // Thirty-two buckets with mirroring (`kb32m`): one per square of the
     // a-d half-board.
@@ -261,7 +343,7 @@ const LAYOUTS: [KingLayout; 10] = [
             28, 29, 30, 31,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None,
     },
     // kb16m repeated for four bands of the non-pawn material each
     // perspective faces (`side_band`): 64 blocks, one per perspective.
@@ -278,8 +360,10 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 4, per_side: true,
+        experts: 4, per_side: true, route: None,
     },
+    // Five faced-material bands with their own king buckets (`ROUTE_KB64_L5`).
+    KingLayout { name: "kb64-l5", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: Some(&ROUTE_KB64_L5) },
 ];
 
 impl KingLayout {
@@ -294,6 +378,9 @@ impl KingLayout {
     }
     /// Feature blocks of 768 rows: king buckets x material bands.
     pub fn kb(&self) -> usize {
+        if let Some(r) = self.route {
+            return *r.blocks.iter().flatten().max().unwrap() as usize + 1;
+        }
         self.king_kb() * self.experts as usize
     }
     /// King buckets alone (one band's blocks).
@@ -504,7 +591,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let flip = if mirror { 7u16 } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
     let mut ctx = [(0u16, 0u16); 2];
-    if kl.kb() > 1 || kl.mirror {
+    if kl.mirror || kl.kb() > 1 {
         let (mut occ, mut n) = (occ0, 0);
         let mut ksq = [0u16; 2]; // by colour: 0 = White
         let mut npm = [0usize; 2]; // non-pawn material by colour (per-side bands)
@@ -522,8 +609,15 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         for (i, persp_black) in [stm_black, !stm_black].into_iter().enumerate() {
             let k = ksq[persp_black as usize];
             let (base, flip) = kl.ctx(if persp_black { k ^ 56 } else { k });
+            let faced = npm[!persp_black as usize];
+            if let Some(r) = kl.route {
+                let b = r.bands[faced.min(ROUTE_NPM - 1)] as usize;
+                let rel = if persp_black { k ^ 56 } else { k };
+                ctx[i] = (r.blocks[b][rel as usize] as u16 * INPUTS as u16, flip);
+                continue;
+            }
             // Per-side: the band of the material this perspective faces.
-            let side = kl.side_band_base(npm[!persp_black as usize]);
+            let side = kl.side_band_base(faced);
             ctx[i] = (band + side + base, flip);
         }
     }
@@ -3285,6 +3379,38 @@ mod tests {
             };
             assert_eq!(nums, &want[..], "{name}");
             assert_eq!(body.contains("mirror: true"), l.mirror, "{name}");
+        }
+    }
+
+    #[test]
+    fn routed_layout_matches_engine_and_decode() {
+        // The table is the same source text in the engine.
+        let (ours, engine) = (include_str!("lib.rs"), include_str!("../../../src/nnue.rs"));
+        let table = |src: &str| {
+            let a = src.find("const ROUTE_KB64_L5: Route").unwrap();
+            src[a..a + src[a..].find("\n};").unwrap()].to_string()
+        };
+        assert_eq!(table(ours), table(engine));
+        let (kl, s4) = (KingLayout::by_name("kb64-l5"), KingLayout::by_name("kb16m-s4"));
+        assert_eq!((kl.kb(), kl.id(), s4.kb(), s4.id()), (64, 10, 64, 9));
+        // (fen, material the side to move faces, the other side faces, their king squares seen from their side).
+        for (fen, npm, ksq) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", [31, 31], [4, 4]),
+            ("4k3/r7/8/8/8/8/6K1/Q6R b - - 0 1", [14, 5], [4, 14]),
+            ("1nbqkbq1/8/8/8/3K4/8/8/RN6 w - - 0 1", [27, 8], [27, 4]),
+            ("8/5k2/8/8/8/2K5/8/6qq b - - 0 1", [0, 18], [13, 18]),
+        ] {
+            let rec = encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            for mirror in [false, true] {
+                let (a, b) = (decode(&rec, 0.0, 8, mirror, kl), decode(&rec, 0.0, 8, mirror, s4));
+                for p in 0..2 {
+                    let r = &ROUTE_KB64_L5;
+                    let block = r.blocks[r.bands[npm[p]] as usize][ksq[p]] as u16;
+                    for i in 0..a.n {
+                        assert_eq!(a.f[p][i], block * INPUTS as u16 + b.f[p][i] % INPUTS as u16, "{fen}");
+                    }
+                }
+            }
         }
     }
 
