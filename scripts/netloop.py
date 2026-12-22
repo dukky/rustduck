@@ -100,12 +100,12 @@ KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAY
                 "kb16m": ("LAYOUT_KB16M", 16), "kb32m": ("LAYOUT_KB32M", 32),
                 "kb16m-e2": ("LAYOUT_KB16M_E2", 32), "kb16m-e4": ("LAYOUT_KB16M_E4", 64),
                 "kb16m-s4": ("LAYOUT_KB16M_S4", 64), "kb64-l5": ("LAYOUT_KB64_L5", 64),
-                "kb16m-q4": ("LAYOUT_KB16M_Q4", 64)}
+                "kb16m-q4": ("LAYOUT_KB16M_Q4", 64), "kb64-a": ("LAYOUT_KB64_A", 64)}
 # The trainer's checkpoint header: magic, and layout ids in the order of its LAYOUTS table. None: retired ids
 # (RETIRED_IDS there); branches wrote 10 for kb64-l5, kb16m-q4 and kb16m-t4, and 11 for kb64-b4 and kb16m-q4.
 CKPT_MAGIC = b"RFNNT2\0\0"
 LAYOUT_IDS = ("none", "m1", "kb4", "kb4m", "kb8m", "kb16m", "kb16m-e4", "kb16m-e2", "kb32m", "kb16m-s4",
-              None, None, "kb64-l5", "kb16m-q4")
+              None, None, "kb64-l5", "kb16m-q4", "kb64-a")
 KING_LAYOUT_RE = r"^(pub\(crate\) const KING_LAYOUT: KingLayout = )(LAYOUT_\w+);"
 
 
