@@ -1,0 +1,15 @@
+PGO away from the desktop: rule, written 22 Dec 2026 17:05 UTC before any timing.
+Arms: plain (main, x86-64-v3), dup (same file), pgo (same source, scripts/build-pgo.sh of pgo-release-1222).
+Positions: the 120 unseen ones (diag/pgo/pos.txt), 100k nodes, Hash 16, new game each, one pinned cpu, node counts and best moves must match.
+Block: fresh copies of the binaries, 40 positions (index mod 3 = block mod 3), arms in random order per position; wall-clock time.
+Block value: median over positions of log(time per node / mean of plain and dup). Machine value: mean over blocks, t 95%.
+Paths: default for the CPU; on AVX-512 CPUs also RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1.
+A machine/path is VALID if |dup| + its half-interval < 1.0%.
+By CPU type and path: pool the machine values of valid shards (inverse variance; if two or more shards, the wider of that and the
+between-shard interval).
+Release type: a profile trained on every SIMD path (RELEASE-TYPE in the shard log). A shard whose CPU lacks a path trains only on what it
+has: its number is labelled OWN-PROFILE and counts only for the paths it trained.
+canada: plays the binaries of a RELEASE-TYPE shard; if there is none, of an AVX-512 shard, and the report says so.
+PASS (turn it on for releases): canada's upper bound < -1.0%, at least two CPU types measured on GitHub with upper bounds < -1.0% and one of
+them an AVX-512 path, and no valid CPU type/path with a lower bound above 0. Otherwise do not recommend it.
+One GitHub run; canada may be repeated once if INVALID.
