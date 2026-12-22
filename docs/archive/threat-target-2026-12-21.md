@@ -1,4 +1,7 @@
-# Threats as a training-only target: probe of the shipped net (21-22 Dec 2026)
+# Threats as a training-only target (21-22 Dec 2026)
+
+**Outcome: closed.** The mask can be learned exactly, blocked lines included, and is missing from the shipped net. But teaching it at
+1/10 scale made the eval loss 2.9% worse (one seed), many times more than the mask could return.
 
 Idea (section 4 of the [net review](net-review-2026-12-21.md)): threat inputs gave about +7 Elo at fixed nodes and
 nothing in timed play. Train the ordinary net with a temporary extra head that predicts the en-prise mask from the
@@ -163,6 +166,28 @@ A linear head on the unchanged shipped net reaches 0.25, so R2 well above that m
 **Expected gain, honestly:** about one chance in five of passing the loss gate in both seeds; if it does, +1 to +4 Elo,
 below what 2,000 games resolve (about +-8). The upper bound is the threat inputs' own +7 at fixed nodes.
 
+## Result of the arm (22 Dec 05:12 UTC): closed
+
+1080 Ti, 02:36:37-05:12 UTC, one seed, against `ctl-s1`. Same start loss (0.019898), data list, seed and schedule.
+
+| Loss | Control | `--threat-target 0.02` | Difference |
+|---|---|---|---|
+| val-g19 | 0.019353 | 0.019909 | **+0.000556 (2.9% worse)** |
+| val-t80-mar | 0.023776 | 0.024316 | +0.000540 |
+| val-g13, epochs 1 / 2 / 3 / 4 | 0.019277 / 0.018964 / 0.018743 / 0.018658 | 0.019711 / 0.019365 / 0.019127 / 0.019049 | +0.00043 / 0.00040 / 0.00038 / 0.00039 |
+| Train, epoch 4 | 0.016706 | 0.017195 | +0.00049 |
+
+Mask R2 on val after each epoch: 0.922, 0.937, 0.943, 0.944.
+
+**Reading, by the rule fixed above:** the net learned the mask (0.94, above 0.80) and lost eval quality. Close the idea; no seed 2,
+no games. The loss is about 18 times the seed gap (0.00003) and nearly twice the H1024-to-H1536 width gap at 1/30 (0.0003),
+while the most the mask could return is 0.00007. The train loss is worse too, so this is a competing objective or lost capacity, not
+overfitting. The two are not separated here.
+
+**Limits:** one seed and one weight. The stated reason for 0.02 (a gradient about 22% of the eval's) did not keep the cost small. A
+lower weight would cost less but also teach less: its cost would have to fall at least eight times faster than its benefit to break
+even. Not recommended. Reopen only with a design that adds the mask without taking width from the eval.
+
 ## The alternative: distilling the threat net into an ordinary H1536 net
 
 The nets exist. The threat net and its matched control (float and QAT exports, checkpoints) are on the desktop in
@@ -175,5 +200,5 @@ hours per 1/10 arm.
 It also needs two arms per seed, because any teacher smooths the labels: one taught by the threat net and one by its
 control net, or a gain could not be credited to threats. That is about 12 GPU-hours for two seeds, plus building. The
 teacher is only 0.4% better in loss than its control, so the signal is diluted through the eval, while the mask target
-states the same knowledge directly. The student pays the same width. Do it only if the mask arm learns the mask and
-gains, or if there is a separate reason to try distillation at equal width.
+states the same knowledge directly. The student pays the same width. The plan was to do it only if the mask arm
+gained. It did not, so do not do it for the sake of threats.
