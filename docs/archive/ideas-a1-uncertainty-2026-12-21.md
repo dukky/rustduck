@@ -76,8 +76,18 @@ All vs main a33c9423; intervals are 95%, from game pairs (pentanomial).
 | arm | test | games | Elo |
 |---|---|---|---|
 | head (05ba96af) | 36 | 3,000 | +0.7 [-5.8, +7.1] |
-| cheap cells (4050113e) | 43 | running | |
+| cheap cells (4050113e) | 43 | 2,544 of 3,000 (still running, 22 Dec 08:16 UTC) | +1.4 [-5.7, +8.4] |
+
+Head minus cheap: -0.7, 95% about +-10 (unpaired), so gate 2's "head must beat the cheap arm" is not
+met. To reach +5 at 3,000 games the cheap arm would need about +25 over its last 456 games (roughly
+2.8 standard errors away), so it is treated as missing the bar too.
 
 The head arm misses the bar for a timed test (lower bound > 0, or point >= +5 at >= 3,000 games).
 Fixed nodes also hides its ~5% NPS cost. One setting only (K = 512 on both margins): this does not
 exclude a small gain or a different setting.
+
+## Verdict (22 Dec)
+
+**Drop both arms; nothing to nominate.** The offline signal is real, but at this setting it gives no
+gain that 2,500-3,000 fixed-node games can see. Gains above about +7 to +8 are unlikely; small ones
+are not excluded. Offline AUC and the RFP simulation did not predict a game gain.
