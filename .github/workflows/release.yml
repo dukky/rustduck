@@ -47,9 +47,12 @@ jobs:
           # v3 against an A/A of -0.6..+0.6%, i.e. ~+0.75%: not worth a binary
           # that crashes on CPUs without AVX-512.
           - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v2, cpu: x86-64-v2, ext: .exe }
-          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe }
+          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: true }
           - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v2, cpu: x86-64-v2, ext: "" }
-          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v3, cpu: x86-64-v3, ext: "" }
+          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: true }
+          # pgo: profile-guided (scripts/build-pgo.sh, about 5% fewer cycles). It refuses to build
+          # on a runner whose CPU cannot run every SIMD path: re-run the failed job until it lands
+          # on one that can (Zen 5, Sapphire Rapids or later).
           # ARM: NEON (and dotprod where the CPU reports it) need no tiers.
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux,   tier: aarch64,   cpu: "",        ext: "" }
           - { runner: macos-latest,     target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "" }
@@ -88,6 +91,9 @@ jobs:
         env:
           CPU: ${{ matrix.cpu }}
           TARGET: ${{ matrix.target }}
+          NAME: ${{ steps.meta.outputs.name }}
+          EXT: ${{ matrix.ext }}
+          PGO: ${{ matrix.pgo }}
         run: |
           flags=""
           if [ -n "$CPU" ]; then flags="-C target-cpu=$CPU"; fi
@@ -96,6 +102,11 @@ jobs:
           if [[ "$TARGET" == *windows-msvc ]]; then flags="$flags -C link-arg=/STACK:8388608"; fi
           echo "RUSTFLAGS=$flags"
           RUSTFLAGS="$flags" cargo build --release --target "$TARGET"
+          if [ "$PGO" = true ]; then
+            out="target/$TARGET/release/$NAME$EXT"
+            cp "$out" "plain$EXT"   # bench and evalhash must equal the plain build's
+            RUSTFLAGS="$flags" PGO_TARGET="$TARGET" PGO_REQUIRE_ALL=1 PGO_REFERENCE="plain$EXT" scripts/build-pgo.sh "$out"
+          fi
 
       - name: Name binary
         id: bin
