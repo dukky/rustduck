@@ -1230,6 +1230,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     let hash = board_hash(board, &engine.zobrist);
     let tt_root_move = engine.tt.probe(hash).and_then(|e| e.best);
+    crate::sediag::begin();
     let mut rep_stack = if engine.position_history.last().copied() == Some(hash) {
         engine.position_history.clone()
     } else {
@@ -1376,6 +1377,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
+    crate::sediag::end(best_move.map(move_to_uci), best_score, completed_depth, engine.last_search_nodes);
     best_move.map(move_to_uci)
 }
 
@@ -1748,6 +1750,7 @@ fn negamax(
     cut_node: bool,
 ) -> i32 {
     search.nodes += 1;
+    count_node(search, ply);
     if search.should_stop() {
         return 0;
     }
@@ -2199,9 +2202,16 @@ fn negamax_body(
         // stops running down; singular verification and its extensions are
         // ~40% of the depth-16 tree. Over budget the node skips the
         // verification (so no multi-cut or negative extension either).
+        let mut ev: Option<(String, u64, i32, bool)> = None;
         let se_budget_ok =
-            i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
-        if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
+            i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() / 4 < 4 * ply as i32 + crate::tunables::se_budget_offset();
+        let se_cost = if pv_node { crate::tunables::se_cost_pv() } else if cut_node { crate::tunables::se_cost_cut() } else { crate::tunables::se_cost_all() };
+        let se_over = !se_budget_ok
+            && crate::tunables::se_over_mc() != 0
+            && !pv_node
+            && tt_entry.is_some_and(|e| score_from_tt(e.score, ply) >= beta);
+        if !se_budget_ok && stage == Stage::Tt && depth >= crate::tunables::se_min_depth() { crate::sediag::d().skipped_budget += 1; }
+        if stage == Stage::Tt && excluded.is_none() && (se_budget_ok || se_over) && depth >= crate::tunables::se_min_depth() {
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
                 if entry.best == Some(mv)
@@ -2209,14 +2219,29 @@ fn negamax_body(
                     && entry.depth as i32 >= depth - crate::tunables::se_tt_depth_slack()
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
+                    use crate::sediag::{self, Arm};
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    let sd = sediag::d();
+                    let outer = sd.on && sd.in_verify == 0;
+                    let desc = if outer {
+                        format!("d {} t {} slack {} bound {} se {} ply {} chk {} tac {} ttb {} hm {}", depth,
+                            if pv_node { 'P' } else if cut_node { 'C' } else { 'A' },
+                            entry.depth as i32 - depth, if entry.bound == Bound::Exact { 'E' } else { 'L' },
+                            search.se_ext[ply] / 4, ply, in_check as u8, is_tactical_move(board, mv) as u8,
+                            (tt_score - beta).clamp(-999, 999), board.halfmove_clock)
+                    } else { String::new() };
+                    let arm = if outer { sediag::maybe_fork(key, search.nodes, depth, &desc) } else { Arm::None };
+                    let nodes0 = search.nodes;
+                    let s = if arm == Arm::Skip { singular_beta } else {
+                    sd.in_verify += 1;
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
                     let s = negamax(
                         board,
-                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
+                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32 - (arm == Arm::Shallow) as i32
+                            - if pv_node { crate::tunables::se_shallow_pv() } else { crate::tunables::se_shallow_nw() },
                         singular_beta - 1,
                         singular_beta,
                         ply,
@@ -2230,11 +2255,27 @@ fn negamax_body(
                         cut_node,
                     );
                     search.excluded[ply] = None;
+                    sd.in_verify -= 1;
+                    s };
                     if search.stop {
                         return 0;
                     }
-                    if s < singular_beta {
-                        extension = 1;
+                    if outer {
+                        let out = if s < singular_beta { 'S' } else if singular_beta >= beta && beta - alpha <= 1 { 'M' }
+                            else if tt_score >= beta { 'N' } else { '0' };
+                        let e = format!("{desc} out {out} gap {} v {}", (singular_beta - s).clamp(-999, 999), search.nodes - nodes0);
+                        if out == 'M' && arm != Arm::Skip {
+                            if sd.child && arm == Arm::None {} else if arm == Arm::None { sediag::line(format!("E {e} c 0 r 0 n 0\n")); }
+                            else { sediag::local(format!("{out} v {} n {} r {}", search.nodes - nodes0, search.nodes - nodes0, singular_beta)); }
+                        } else {
+                            ev = Some((e, search.nodes, out as i32, arm != Arm::None));
+                        }
+                    }
+                    if arm == Arm::Skip {
+                    } else if s < singular_beta {
+                        let gap = if pv_node { crate::tunables::se_gap_pv() } else if cut_node { crate::tunables::se_gap_cut() } else { crate::tunables::se_gap_all() };
+                        extension = (arm != Arm::NoExt && !se_over && singular_beta - s > gap
+                            && depth <= crate::tunables::se_ext_max_depth()) as i32;
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
@@ -2249,7 +2290,7 @@ fn negamax_body(
             }
         }
         if ply + 1 < MAX_PLY {
-            search.se_ext[ply + 1] = search.se_ext[ply].saturating_add(u8::from(extension > 0));
+            search.se_ext[ply + 1] = search.se_ext[ply].saturating_add(if extension > 0 { se_cost as u8 } else { 0 });
         }
         let quiet = match stage {
             Stage::Tt => !is_tactical_move(board, mv),
@@ -2425,6 +2466,13 @@ fn negamax_body(
                 Some(gives_check),
                 !pv_node && !cut_node,
             );
+            if let Some((e, n0, out, forked)) = ev.take() {
+                if !search.stop {
+                    let c = search.nodes - n0;
+                    if forked { crate::sediag::local(format!("{} c {} r {} hi {}", out as u8 as char, c, score, (score >= beta) as u8)); }
+                    else if !crate::sediag::d().child { crate::sediag::line(format!("E {e} c {c} r {} n {n0}\n", (score >= beta) as u8)); }
+                }
+            }
         } else {
             let reduction = if quiet
                 && !in_check
@@ -2493,6 +2541,10 @@ fn negamax_body(
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
+                let r = if crate::sediag::d().random_pending && depth >= 7 && r >= 1 {
+                    crate::sediag::d().random_pending = false;
+                    r - 1
+                } else { r };
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
                 r.clamp(0, (depth - 2).max(0))
@@ -2689,6 +2741,17 @@ struct AfterNegamax {
     in_check: bool,
 }
 
+#[inline(always)]
+fn count_node(search: &Search, ply: usize) {
+    let d = crate::sediag::d();
+    if d.in_verify > 0 {
+        d.verify_nodes += 1;
+    } else {
+        // Quiescence plies keep the count of the last main-search ply, copied down here.
+        d.ext_nodes[(search.se_ext[ply.min(MAX_PLY - 1)] as usize / 4).min(15)] += 1;
+    }
+}
+
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -2702,9 +2765,13 @@ fn quiescence(
     // The move that led here (continuation correction history).
     prev_move: Option<Move>,
 ) -> i32 {
+    if ply + 1 < MAX_PLY {
+        search.se_ext[ply + 1] = search.se_ext[ply];
+    }
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
         search.nodes += 1;
+        count_node(search, ply);
     }
     if search.should_stop() {
         return 0;

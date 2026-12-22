@@ -77,6 +77,24 @@ tunables! {
     // Singular path budget: plies (x4) per singular extension on a root path
     // (8 = one per 2 plies, the 4 Dec se-cheap-v1 setting).
     se_path_plies_x4, "SePathPliesX4", 8, 4, 24;
+    // Diagnostic policy knobs (se-singular branch). Minimum fail-low gap in cp for the +1, by node type.
+    se_gap_pv, "SeGapPv", 0, 0, 2000;
+    se_gap_cut, "SeGapCut", 0, 0, 2000;
+    se_gap_all, "SeGapAll", 0, 0, 2000;
+    // What an extension costs the path budget, in quarters, by node type.
+    se_cost_pv, "SeCostPv", 4, 0, 16;
+    se_cost_cut, "SeCostCut", 4, 0, 16;
+    se_cost_all, "SeCostAll", 4, 0, 16;
+    // Over budget, still verify where the TT score beats beta, for the multi-cut and negative extension only.
+    se_over_mc, "SeOverMc", 0, 0, 1;
+    // Extra plies off the verification depth at null-window nodes / PV nodes.
+    se_shallow_nw, "SeShallowNw", 0, 0, 4;
+    se_shallow_pv, "SeShallowPv", 0, 0, 4;
+    // Two-stage verification: first at half the verification depth when 1.
+    // Extensions only at remaining depth <= this.
+    se_ext_max_depth, "SeExtMaxDepth", 99, 7, 99;
+    // Budget offset in quarter plies (shifts where the budget starts).
+    se_budget_offset, "SeBudgetOffset", 0, -64, 64;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
