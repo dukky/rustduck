@@ -1024,7 +1024,7 @@ fn fifty_move_score(board: &mut Board, ply: usize) -> i32 {
 }
 
 /// Positions with no winning play against any defence: K vs K, KN vs K,
-/// KB vs K, KNN vs K, and kings plus two bishops on one square colour.
+/// KB vs K, KNN vs K, and kings plus up to four bishops on one square colour.
 /// KNN vs K can still contain a mate on the board: score it with
 /// `insufficient_material_score`. The leading popcount check rejects nearly
 /// every node immediately.
@@ -1032,7 +1032,7 @@ fn fifty_move_score(board: &mut Board, ply: usize) -> i32 {
 pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     let bb = &board.bb;
     let all = bb.occ_all();
-    if all.count_ones() > 4 {
+    if all.count_ones() > 6 {
         return false;
     }
     let p = &bb.pieces;
@@ -3851,6 +3851,9 @@ mod tests {
         check("8/8/2n1k3/8/8/3K4/8/4n3 b - - 0 1", true); // K vs KNN
         check("8/8/4k3/8/8/3K4/8/2B1b3 w - - 0 1", true); // KB vs KB, c1 and e1 both dark
         check("8/8/4kb2/8/8/3K4/8/2B5 w - - 0 1", true); // c1 dark, f6 dark
+        check("8/8/4k3/8/3B4/3K4/8/2B1B3 w - - 0 1", true); // c1, d4, e1 all dark
+        check("8/8/4k3/8/4B3/3K4/8/2B1B3 w - - 0 1", false); // e4 light
+        check("8/8/4k3/8/8/3KNN2/3N4/8 w - - 0 1", false); // KNNN vs K
         // Not dead draws.
         check("8/8/4k3/8/8/3K4/8/2B2b2 w - - 0 1", false); // c1 dark vs f1 light: opposite bishops
         check("8/8/4k3/8/8/3KB3/4P3/8 w - - 0 1", false); // KBP vs K

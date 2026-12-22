@@ -1222,7 +1222,8 @@ pub(crate) fn filter_root_moves(tb: &Tablebases, board: &mut Board, moves: &mut 
                 _ if total == 100 => -999,
                 _ => -1000,
             };
-            Some((rank, d))
+            // Plies to the next zeroing move, counted from the root.
+            Some((rank, if zeroing { 1 } else { 1 + d }))
         })();
         board.undo_move(mv, undo);
         let Some((rank, d)) = res else { return false };
@@ -1329,6 +1330,19 @@ mod tests {
             assert!(crate::search::handle_go("go depth 1", &mut board, &mut engine).is_some());
             assert!(matches!(tb.entries[0].dtz.get(), Some(None)));
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn repeated_win_takes_the_immediate_zeroing_move() {
+        let Some(path) = test_tb_path() else { return };
+        let tb = Tablebases::open(&path);
+        let mut board = Board::new();
+        board.set_fen("7k/8/8/8/8/1r6/2K5/3Q4 w - - 4 1");
+        let mut moves = Vec::new();
+        board.generate_legal_moves(false, &mut moves);
+        assert!(filter_root_moves(&tb, &mut board, &mut moves, true));
+        let kept: Vec<String> = moves.iter().map(|&m| crate::movegen::move_to_uci(m)).collect();
+        assert_eq!(kept, ["c2b3"]);
     }
 
     #[test]

@@ -544,11 +544,20 @@ impl Board {
 
         self.eval_acc = self.recompute_eval_acc();
         self.bb = self.recompute_bb();
-        // Same rule as make_move: drop an en passant square no pawn can capture on.
+        // Same rule as make_move: drop an en passant square no pawn can capture
+        // on, and one that no double push can have left behind.
         let capturer = self.side_to_move;
         self.en_passant = self.en_passant.filter(|&ep| {
-            let pushed = if capturer == Color::White { ep.wrapping_sub(8) } else { ep + 8 };
-            pushed < 64 && self.ep_capturable(pushed, capturer)
+            let (rank, pushed, origin) = match capturer {
+                Color::White => (5, ep.wrapping_sub(8), ep.wrapping_add(8)),
+                Color::Black => (2, ep.wrapping_add(8), ep.wrapping_sub(8)),
+            };
+            ep / 8 == rank
+                && self.squares[ep as usize].is_none()
+                && self.squares[origin as usize].is_none()
+                && self.squares[pushed as usize]
+                    == Some(Piece { color: capturer.opposite(), kind: PieceType::Pawn })
+                && self.ep_capturable(pushed, capturer)
         });
         if let Some(mut st) = self.nnue.take() {
             st.refresh(self);
