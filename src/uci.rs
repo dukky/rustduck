@@ -304,10 +304,13 @@ pub(crate) fn handle_position(cmd: &str, board: &mut Board, engine: &mut EngineS
     if i < tokens.len() && tokens[i] == "moves" {
         i += 1;
         while i < tokens.len() {
-            if let Some(mv) = parse_uci_move(board, tokens[i]) {
-                let _ = board.make_move(mv);
-                engine.position_history.push(board_hash(board, &engine.zobrist));
-            }
+            // The rest of the list assumes this move was played: stop here.
+            let Some(mv) = parse_uci_move(board, tokens[i]) else {
+                println!("info string illegal move {}, ignoring the rest of the list", tokens[i]);
+                break;
+            };
+            let _ = board.make_move(mv);
+            engine.position_history.push(board_hash(board, &engine.zobrist));
             i += 1;
         }
     }
@@ -749,6 +752,35 @@ mod tests {
         assert!(engine.nnue_net.is_some());
         handle_setoption("setoption name EvalFile value none", &mut engine);
         assert!(engine.nnue_net.is_none());
+    }
+
+    #[test]
+    fn position_stops_at_an_illegal_move() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut engine = EngineState::new();
+            let mut board = Board::new();
+            handle_position("position startpos moves e2e4 e7e4 d2d4", &mut board, &mut engine);
+            let after_illegal = board_hash(&board, &engine.zobrist);
+            assert_eq!(engine.position_history.len(), 2);
+            handle_position("position startpos moves e2e4", &mut board, &mut engine);
+            assert_eq!(after_illegal, board_hash(&board, &engine.zobrist));
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn fen_drops_impossible_en_passant_squares() {
+        let mut board = Board::new();
+        let mut ep = |fen: &str| {
+            board.set_fen(fen);
+            board.en_passant
+        };
+        assert_eq!(ep("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"), Some(43));
+        assert_eq!(ep("4k3/8/8/8/3Pp3/8/8/4K3 b - d3 0 1"), Some(19));
+        assert_eq!(ep("4k3/8/8/4P3/8/8/8/4K3 w - d6 0 1"), None); // no pawn on d5
+        assert_eq!(ep("4k3/3p4/8/3pP3/8/8/8/4K3 w - d6 0 1"), None); // d7 occupied
+        assert_eq!(ep("4k3/8/3n4/3pP3/8/8/8/4K3 w - d6 0 1"), None); // d6 occupied
+        assert_eq!(ep("4k3/8/8/3nP3/8/8/8/4K3 w - d6 0 1"), None); // not a pawn
+        assert_eq!(ep("4k3/8/8/8/3Pp3/8/8/4K3 b - d6 0 1"), None); // wrong rank
     }
 
     #[test]
