@@ -1066,3 +1066,4 @@
 {"branch": "speed3-w1", "logged_at": "2026-12-22T21:02:07Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "414bfd73d47804b48d69d8a4e7eb394e24e25db4"}
 {"branch": "speed3-w2", "logged_at": "2026-12-22T21:15:27Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "84f5153fc6962160c8381ace6dbd14211f313e42"}
 {"branch": "speed3-w4", "logged_at": "2026-12-22T22:14:41Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "df4ea551a68f68faa80f1abde14f3f2268eb6956"}
+{"branch": "speed3-moves-pick", "logged_at": "2026-12-22T22:20:26Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "fbafb148b299ad59b9cb6674da89c089a96159f1"}
