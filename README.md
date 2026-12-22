@@ -94,11 +94,12 @@ usual default) or `[always]`.
 - **Threads:** Lazy SMP, up to 32 threads. In our self-play tests 4 threads measured about +80 Elo over 1
   thread (short time control); 8 or more threads work but have not been measured yet.
 - **Hash:** 1-2048 MB (default 256). Each search
-  thread also uses a 32 MB evaluation cache, and the embedded net takes about 40 MB.
+  thread also uses a 32 MB evaluation cache, and the embedded net takes about 76 MB (40 MB in 1.0).
 - **Which binary:** `x86-64-v3` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
   `x86-64-v2` for older ones. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
   there is no separate AVX-512 binary; `bench` prints the one in use (`NNUE SIMD`).
-- **Large pages:** not used on Windows yet. On Linux the engine asks for transparent huge pages.
+- **Large pages:** on Linux the engine asks for transparent huge pages. On Windows, versions after 1.0 use large
+  pages if your account has the "Lock pages in memory" right, and work without it.
 - **Tablebases:** Syzygy probing up to 5 pieces by default (`SyzygyProbeLimit` 5) once `SyzygyPath` is set;
   raise the limit for 6- and 7-piece tables (the prober was validated on 3-5-piece tables only).
 - **Check a download:** type `bench` in a console; the node count must match the release notes.
@@ -118,7 +119,7 @@ Silicon a plain `cargo build --release` is just as fast.
 
 ## Inside the engine
 
-- **Evaluation:** NNUE, (768 inputs x 16 mirrored king buckets -> 1536) x 2 -> pairwise head -> 8 output
+- **Evaluation:** NNUE, (768 inputs x 16 mirrored king buckets x 4 material bands -> 1536) x 2 -> pairwise head -> 8 output
   buckets, with AVX2, AVX-512/VNNI and NEON kernels chosen at startup. Details in [`docs/nnue.md`](docs/nnue.md).
 - **Training data:** Rustduck's own self-play games plus Leela Chess Zero test80 training data (used under
   the Open Database License; see [`CREDITS.md`](CREDITS.md)). The trainers (`tools/nnue-trainer*`) are part of

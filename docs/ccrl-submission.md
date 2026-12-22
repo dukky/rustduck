@@ -2,14 +2,10 @@
 
 What CCRL testers need from the engine (Rustduck; crate and binary
 `rustduck`, repository `dukky/rustduck`, formerly `dukky/rustfish`), how to cut a release that gives it to
-them, and what is left before submitting. Updated 12 Dec 2026.
+them, and what is left before the next one. Updated 22 Dec 2026.
 
-**Release plan (owner, 11 Dec):** the first public release is **Rustduck 1.0**,
-released at its current strength on Sunday 13 Dec 2026 (the earlier ~3700 gate
-is dropped). Release candidate (fill in at the freeze; the only placeholders in
-this file): commit `{{RC_SHA}}`, ladder **{{LADDER}}** (95% interval
-{{LADDER_CI}}; self-tested, CCRL Blitz scale, not an official CCRL rating),
-bench `{{BENCH}}`.
+Rustduck 1.0 shipped on 13 Dec 2026. The next release is 1.1: see "Release 1.1" below; its notes are
+drafted in [`release-notes-1.1.md`](release-notes-1.1.md).
 
 ## What testers need
 CCRL testers mostly run Windows GUIs (Cute Chess, Arena, Banksia) and download
@@ -56,7 +52,7 @@ binaries; few build from source. A submission should point them at one page:
 ### UCI options
 | Option | Type | Default | Notes for testers |
 |---|---|---|---|
-| `Hash` | spin 1-2048 | 64 | TT size in MB; testers set their standard size |
+| `Hash` | spin 1-2048 | 256 | TT size in MB; testers set their standard size |
 | `Threads` | spin 1-32 | 1 | |
 | `Clear Hash` | button | | |
 | `Move Overhead` | spin 0-5000 | 10 | ms kept back per move for GUI/network lag |
@@ -65,13 +61,14 @@ binaries; few build from source. A submission should point them at one page:
 | `BookFile` | string | empty | external book path |
 | `EvalFile` | string | empty | load a net file instead of the embedded one; leave empty |
 | `UseNNUE` | check | true | off = hand-crafted eval (much weaker); leave on |
+| `FtStore` | combo | auto | net storage format, for our own tests; leave at `auto` |
 | `SyzygyPath` | string | empty | Syzygy 3-4-5(-6-7) tablebase directory; optional |
 | `SyzygyProbeLimit` | spin 0-7 | 5 | max pieces to probe |
 
 Search and time-management tuning options (`FutilityMarginD1..D2`,
 `ReverseFutilityMarginD1..D3`, `Null*`, `Threat*`, `Lmp*`, `Lmr*`,
 `SeNegativeExtension`, `NodeTm*`, `Rule50Div` and the `src/tunables.rs`
-set) are **not listed** in release builds (3 Dec), so GUIs show only the 11
+set) are **not listed** in release builds (3 Dec), so GUIs show only the 12
 options above. `setoption` still accepts them in every build; SPSA builds
 (`cargo build --features tune`) list them.
 
@@ -112,21 +109,82 @@ options above. `setoption` still accepts them in every build; SPSA builds
   trade speed for knowledge, such as net size: check those per CPU model using
   the logged `runner-*.json`.
 
+## Release 1.1
+
+### Checklist
+Before the ladder:
+- [ ] The release build branch (`release-1.1-prep`) reviewed and merged. It touches a workflow: push over SSH.
+- [ ] A build chosen and written down in `plan.md`: full SHA, games, attempt number and pass rule (below).
+
+After a ladder that passes:
+1. Fill in `docs/release-notes-1.1.md`; re-read `git log v1.0..` for anything merged since it was drafted.
+2. One release commit, on top of the measured commit or a later one with the same engine (`src/`, `net/`): Cargo.toml and
+   Cargo.lock `1.1.0` (prints `Rustduck 1.1`; the workflow refuses a tag that does not match), README strength, the notes.
+   `bench` must not move.
+3. `cargo test --release`, and a dry run: `gh workflow run release.yml --ref main -f version=1.1-rc`.
+4. Owner, with the dry run's Windows v3 file: add it to a GUI, analyse and stop, play one game with a repeating
+   `movestogo` control (40/15) and one with 4 threads.
+5. Owner: tag, check the draft, paste the release notes above its build table, publish.
+6. Add the row to `docs/releases.json` (the dashboard reads it), set README and `plan.md` to 1.1, tell the CCRL testers
+   (owner).
+
+### The deciding ladder
+Registered 21 Dec: one CCRL ladder on a build chosen before the run, 1,500 games, Hash 256, the queue's 15 anchors;
+release if the 95% lower bound is at least 3700; no second run on the same build. The registration does not state the
+rest; we take the queue's settings: 120+1, clock scaled to the runner (`loaded`), Syzygy 3-4-5. The command (`--games` is
+per anchor, so 100 = 1,500 games):
+
+```bash
+python3 scripts/ci.py ladder --sha <full sha> --games 100
+```
+
+Chance to pass (lower bound >= 3700) by true rating on our scale. The interval includes the anchors' own rating errors;
+game noise is scaled from the 4,500-game ladder of 22 Dec (2.2 Elo). Time is estimated from what our ladders used (about
+0.025 job-hours a game, at most 18 jobs at once) on an otherwise idle queue; the 4,500-game one took 10 h beside other runs:
+
+| Games | Needs a measured | True 3700 | 3705 | 3710 | 3715 | Time |
+|---|---|---|---|---|---|---|
+| 1,500 | 3707.9 | 2% | 24% | 70% | 96% | about 2.5 h |
+| 3,000 | 3705.8 | 2% | 39% | 92% | >99% | about 5 h |
+| 4,500 | 3705.0 | 2% | 50% | 98% | >99% | about 7.5 h |
+
+Games needed for an 80% chance: about 14,100 if the true value is 3705, 2,000 at 3710 and 800 at 3715 (for 50%: 4,500,
+900 and 390).
+
+**Repeats (proposal, owner to decide).** Every extra look is another chance to pass by luck: on 19 Dec a 600-game run
+gave 3713 [3700, 3725], and 1,500 games on the same play that night gave 3695. So:
+- One attempt per build, its size fixed before it starts; no acting on a partial result, no adding games, no pooling
+  with other ladders. Other ladders on `main` stay progress checks and can never release.
+- A new attempt needs a new build whose merges since the last attempt are measured gains (paired delta or SPRTs), not a
+  ladder that came out high.
+- Attempt 1 uses the registered 95% interval (1.96 standard errors). Each repeat halves the accepted false-pass chance:
+  2.24 for attempt 2, 2.50 for attempt 3, 2.73 for attempt 4. However many attempts there are, the chance of releasing a
+  build that is really at or below 3700 stays under 5%. At 3,000 games this asks for only 0.9 Elo more on attempt 2 and
+  1.6 more on attempt 3.
+- Publish the ordinary 95% interval, the attempt number and every failed attempt.
+
+### Profile-guided v3 builds
+The v3 files are built with a profile (`scripts/build-pgo.sh`), which needs a runner that has every SIMD path. The
+workflow tries 8 Linux and 12 Windows runners. On 22 Dec 2 of 5 and 1 of 5 fitted; at those (rough) rates all tries fail
+about 2% and 7% of the time, and the plain v3 build ships instead, with a warning. `bench` and `evalhash` of the profiled
+file must equal the plain build's, or its job fails. If the draft says "plain, not PGO" for a file, delete the draft and
+use "Re-run all jobs" on the run, or accept the plain file (2-4% slower).
+
 ## Cutting a release
 1. Make sure `main` is green (CI) and the commit you want is on it.
-2. Tag it and push the tag:
+2. Tag it and push the tag (owner):
    ```bash
-   git tag v1.0
-   git push origin v1.0
+   git tag v1.1
+   git push origin v1.1
    ```
 3. The `Release` workflow builds the seven binaries and smoke-tests each:
    `uci` (CRLF input), `go depth 8`, `perfttest`, and `scripts/check_bench.py`
    (the `bench` count must equal the newest `Bench:` trailer). It then
-   **drafts** the GitHub release `v1.0` with the binaries, `SHA256SUMS` and
+   **drafts** the GitHub release `v1.1` with the binaries, `SHA256SUMS` and
    the bench counts in the notes. Nothing is published: review the draft on
    the releases page and press "Publish". If any build or smoke test fails,
    no draft is created. Fix it, delete the tag
-   (`git push --delete origin v1.0 && git tag -d v1.0`) and tag again.
+   (`git push --delete origin v1.1 && git tag -d v1.1`) and tag again.
 
 To test the workflow without a release, run it by hand from the Actions tab
 (or `gh workflow run release.yml --ref <branch>`; `-f version=...` sets the
@@ -134,58 +192,7 @@ file names, `-f measure_tiers=true` also times an x86-64-v4 build against v3
 on AVX-512 runners). In that mode it uploads the binaries as workflow
 artifacts only. It creates no release and no tag.
 
-## Status of the release checklist (12 Dec)
-
-Done:
-- **Licence:** Apache-2.0 (`LICENSE`, Cargo `license`), `CREDITS.md`, README
-  licence and AI-disclosure sections (27 Nov).
-- **Identity:** `Rustduck <version>` / `dukky` (27 Nov; short version 3 Dec).
-- **Binaries:** `release.yml`, seven builds, drafts only (27 Nov); ship
-  unsigned (owner), README covers SmartScreen/Gatekeeper.
-- **OwnBook** off by default; `stop` / `go infinite` implemented.
-- **Tuning options hidden** from GUIs (3 Dec).
-- **Rename** `rustfish` -> `rustduck`: crate, binary, scripts, CI and docs
-  merged 11 Dec; GitHub repository renamed to `dukky/rustduck`; machine paths
-  moved 12 Dec (`docs/rename-rustduck.md`). Still named rustfish: the Lichess
-  bot's Dokku app and account (owner decision).
-- **Provenance:** the TT and singular-extension values that matched a public
-  engine were replaced or re-measured in our own grids and SPSA; everything
-  merged up to 12 Dec is recorded in `docs/provenance-review.md`, which keeps
-  its open items (one value kept after measurement that still matches
-  Stockfish's, untuned literals, LTC checks pending) listed as open.
-- **Data notice:** the released net uses Lc0 T80 data; the ODbL Produced Work
-  notice is in `CREDITS.md`, the README and the release notes, which do not
-  say "from scratch".
-
-Before tagging 1.0:
-1. **Freeze** at the release candidate and run the release-candidate ladder on
-   that exact commit; fill in the placeholders above, in the README and in
-   `docs/release-notes-1.0.md`.
-2. **Version:** Cargo.toml `version = "1.0.0"` in the release commit (prints
-   `Rustduck 1.0`); tag `v1.0`.
-3. **Checks:** `cargo test` and the script tests; a `release.yml` dry run
-   (`gh workflow run release.yml --ref main -f version=1.0-rc`); a Windows GUI
-   check with the downloaded `.exe` (Cute Chess analysis = `go infinite` +
-   `stop`; owner, on the desktop); CCRL-style time controls (40/15 repeating
-   with `movestogo`) and a 4-thread game run (CCRL also has 4CPU lists).
-   One thread is the rated configuration.
-4. **Submit:** a post to the CCRL testers with the release link and bench
-   signature (owner).
-
-## Open items for the owner (historical, 10 Nov; all settled, see the status above)
-1. **Licence.** The repo has no `LICENSE` file. CCRL and most testers expect
-   an open-source licence before they distribute or list an engine (MIT or
-   GPL-3.0 are the usual choices). Add one before the first release.
-2. **Engine identity.** `id name Rustfish ZeroDep` / `id author pi+chatgpt`
-   (`src/main.rs`, the `uci` handler) is what appears on the rating list. Pick
-   the final name, author string and a version number (for example
-   `id name <name> 1.0`). CCRL lists engines by name plus version, and the
-   current string has no version. `Cargo.toml` is still `0.1.0`.
-3. ~~**OwnBook default.**~~ Done: off by default and advertised as
-   `default false` (`1b3d81d`).
-4. **Exposed tuning options.** The 22 search-tuning options show up in
-   every GUI's engine dialog. Consider hiding them in release builds or
-   removing them, so testers don't change them by accident.
-5. **stop / go infinite.** Already implemented on `main` (see above); nothing
-   to decide. Just check it once in a Windows GUI (Cute Chess "analyze" mode
-   uses `go infinite` + `stop`) with the downloaded `.exe`.
+## Settled for 1.0
+Licence (Apache-2.0), identity, unsigned binaries, hidden tuning options, `OwnBook` off, the rename, provenance
+review and the Lc0 data notice (`CREDITS.md`, README, release notes; never "from scratch"). Details are in this file's
+history before 22 Dec.

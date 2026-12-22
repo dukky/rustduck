@@ -229,7 +229,8 @@ def cmd_ladder(args):
     gh("workflow", "run", "ccrl-ladder.yml", "--ref", args.ref,
        "-f", f"games_per_anchor={args.games}", "-f", f"tc={args.tc}",
        *(["-f", "tb=true"] if args.tb else []),
-       "-f", f"max_parallel={FOREGROUND}",
+       "-f", f"max_parallel={FOREGROUND}", "-f", f"normalise={args.normalise}",
+       *(["-f", f"engine_ref={args.sha}"] if args.sha else []),
        # the queue's anchor set (elite anchors); the anchors.json default is the
        # old weak set, which we now score ~100% against
        *[a for k in ("anchors_file", "anchors") for a in ("-f", f"{k}={LADDER_ANCHORS[k]}")],
@@ -242,7 +243,9 @@ def cmd_ladder(args):
     res = download_json(run["databaseId"], "ccrl-ladder-results", "results.json")
     if res is None:
         sys.exit(f"\nladder finished without results: {run['url']}")
-    res.update(url=run["url"], sha=run["headSha"], tc=args.tc, logged_at=stamp)
+    res.update(url=run["url"], sha=args.sha or run["headSha"], tc=args.tc, logged_at=stamp)
+    if args.normalise != "off":
+        res["normalise"] = args.normalise
     if args.tb:
         res["tb"] = "syzygy-345"
     append_log("ladder-log.jsonl", res)
@@ -357,7 +360,11 @@ def main():
     lp.add_argument("--games", type=int, default=int(LADDER_ANCHORS["games_per_anchor"]),
                     help="games per anchor (default: the queue's)")
     lp.add_argument("--tc", default="120+1")
-    lp.add_argument("--tb", action="store_true", help="Syzygy 3-4-5 for rustduck and every anchor")
+    lp.add_argument("--sha", default="", help="engine commit to measure (default: the head of --ref)")
+    lp.add_argument("--normalise", choices=["off", "ccrl", "loaded"], default=LADDER_ANCHORS["normalise"],
+                    help="scale the clock to the runner's speed (default: the queue's)")
+    lp.add_argument("--tb", action=argparse.BooleanOptionalAction, default=LADDER_ANCHORS["tb"] == "true",
+                    help="Syzygy 3-4-5 for rustduck and every anchor (default: the queue's)")
     lp.set_defaults(func=cmd_ladder)
 
     dp = sub.add_parser("ladder-delta", help="paired delta between two builds on one seeded ladder")
