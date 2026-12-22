@@ -286,15 +286,15 @@ impl TransTable {
             }
         }
 
-        // Same position: overwrite unless the stored entry is from this search
-        // and clearly deeper (a slack of 4 plies), so fresh bounds and moves
-        // from later iterations are kept. Exact always wins. The slack of 4
+        // Same position: overwrite unless the stored entry is clearly deeper (a
+        // slack of 4 plies), so fresh bounds and moves from later iterations
+        // are kept. A deeper entry of an earlier search counts too: it is as
+        // valid as one from this search, and meeting it again makes it current. Exact always wins. The slack of 4
         // matches Stockfish's value; our own Elo grid measured 2 and 6 as no
         // better, so it stays. The age weight below (10) comes from that grid.
         // See docs/provenance-review.md items 2a-2c.
         let replace = !same_key
             || bound == Bound::Exact
-            || data_age(victim_data) != current_age
             || depth.clamp(0, 254) + 4 > data_depth(victim_data);
 
         if replace {
@@ -302,6 +302,11 @@ impl TransTable {
             let best = if same_key && best.is_none() { unpack_move(victim_data) } else { best };
             let pv = pv || (same_key && victim_data >> 63 != 0);
             let data = pack_data(depth, score, static_eval, bound, best, current_age, pv);
+            let slot = &bucket.slots[victim];
+            slot.data.store(data, Ordering::Relaxed);
+            slot.key.store(key ^ data, Ordering::Relaxed);
+        } else if data_age(victim_data) != current_age {
+            let data = (victim_data & !((AGE_MASK as u64) << 59)) | ((current_age as u64) << 59);
             let slot = &bucket.slots[victim];
             slot.data.store(data, Ordering::Relaxed);
             slot.key.store(key ^ data, Ordering::Relaxed);
@@ -482,6 +487,34 @@ pub(crate) fn score_from_tt(score: i32, ply: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeper_entry_of_an_earlier_search_survives_a_shallow_store() {
+        let mut tt = TransTable::new(1);
+        let (key, mask) = (0x1234_5678_9abc_def0u64, tt.inner.mask as u64);
+        tt.store(key, 12, 77, Some(5), Bound::Lower, None, true);
+        tt.new_search();
+        tt.store(key, 0, -30, Some(5), Bound::Upper, None, false);
+        let e = tt.probe(key).unwrap();
+        assert!((e.depth, e.score, e.pv) == (12, 77, true) && e.bound == Bound::Lower);
+        // Meeting it made it current: three searches on, with the bucket full
+        // of newer entries, a refreshed entry outlives one that was not.
+        let other = |i: u64| key ^ (i << 40);
+        assert_eq!(other(1) & mask, key & mask);
+        let old = other(1);
+        let mut tt = TransTable::new(1);
+        tt.store(key, 12, 77, None, Bound::Lower, None, false);
+        tt.store(old, 12, 77, None, Bound::Lower, None, false);
+        tt.new_search();
+        tt.store(key, 0, -30, None, Bound::Upper, None, false);
+        for i in 2..5 {
+            tt.store(other(i), 9, 0, None, Bound::Lower, None, false);
+        }
+        assert!(tt.probe(key).is_some() && tt.probe(old).is_none());
+        // Within the slack a new result still replaces it.
+        tt.store(key, 9, 1, None, Bound::Upper, None, false);
+        assert_eq!(tt.probe(key).unwrap().depth, 9);
+    }
 
     #[test]
     fn tt_mate_horizon_is_relative_to_the_position() {
