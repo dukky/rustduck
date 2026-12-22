@@ -331,7 +331,7 @@ impl BatchTrainer {
         let sb = sb.div_ceil(FB) * FB;
         let rows = sh.kb * INPUTS;
         let tiles = sh.h / TB;
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample::BLANK;
         assert!(sh.kb <= MAX_KB);
         BatchTrainer {
             sh,
@@ -491,7 +491,7 @@ impl BatchTrainer {
         assert_eq!(p.len(), self.sh.len() + self.fl);
         self.grad.resize(n, 0.0);
         self.loss.resize(n, 0.0);
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample::BLANK;
         self.samples.resize(n, blank);
         if !self.wt_ok {
             self.sync_weights(p);
@@ -943,7 +943,7 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
-            out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr);
+            out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt]);
         }
         let pred = sigmoid(out);
         let err = pred - s.target;
@@ -1053,7 +1053,7 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
             *gob.add(s.bucket) += g;
         }
         let scr = &*(a.hs.add(j * HS) as *const [f32; HS]);
-        head_small_grads(sh, s.bucket, g, scr, std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB);
+        head_small_grads(sh, s.bucket, g, scr, std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB, &s.t[..s.nt]);
         let acc = std::slice::from_raw_parts(a.acc.add(j * 2 * h), 2 * h);
         if w1_tile {
             let w1 = head_offs(sh, s.bucket)[0];
@@ -1127,7 +1127,7 @@ unsafe fn bwd_head_batch<V: Simd>(a: &BwdArgs) {
             if a.c == 0 {
                 *gob.add(s.bucket) += g;
             }
-            head_small_grads(sh, s.bucket, g, &*(a.hs.add(idx * HS) as *const [f32; HS]), std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB);
+            head_small_grads(sh, s.bucket, g, &*(a.hs.add(idx * HS) as *const [f32; HS]), std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB, &s.t[..s.nt]);
             for side in 0..2 {
                 let off = s.bucket * 2 * h + side * h + col;
                 let x0 = a.acc.add(idx * 2 * h + side * h + col);
