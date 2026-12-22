@@ -255,12 +255,17 @@ impl HeadNet {
             let (zero, one) = (_mm256_setzero_ps(), _mm256_set1_ps(1.0));
             let inv = _mm256_set1_ps(1.0 / Z1_DIV);
             let mut u = [zero; H1 / 8];
+            // The neurons with a nonzero output, about 19 of 32 in search. The
+            // others would add w * 0 to every sum: skipping them is exact.
+            let mut on = 0u32;
             for (q, u) in u.iter_mut().enumerate() {
                 let zi = z1[q];
                 let z = _mm256_add_ps(_mm256_mul_ps(_mm256_cvtepi32_ps(zi), inv), _mm256_loadu_ps(self.b1[b].as_ptr().add(8 * q)));
                 let c = _mm256_min_ps(_mm256_max_ps(z, zero), one);
                 *u = _mm256_mul_ps(c, c);
+                on |= (_mm256_movemask_ps(_mm256_cmp_ps::<_CMP_GT_OQ>(*u, zero)) as u32) << (8 * q);
             }
+            on &= u32::MAX >> (32 - KA);
             let z2: [__m256; H2 / 8] = if WIDE {
                 // Each lane keeps its original accumulation order. Only the
                 // output width changes. The caller enables AVX-512F.
@@ -269,9 +274,11 @@ impl HeadNet {
                     _mm512_loadu_ps(self.b2[b].as_ptr().add(16)),
                 ];
                 let inputs = u.as_ptr().cast::<f32>();
-                for k in 0..KA {
+                while on != 0 {
+                    let k = on.trailing_zeros() as usize;
+                    on &= on - 1;
                     let x = _mm512_set1_ps(*inputs.add(k));
-                    let weights = self.w2[b][k].as_ptr();
+                    let weights = self.w2[b].as_ptr().add(k).cast::<f32>();
                     for (r, z) in accum.iter_mut().enumerate() {
                         *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(16 * r)), x));
                     }
@@ -292,10 +299,12 @@ impl HeadNet {
                 for (r, z) in z2.iter_mut().enumerate() {
                     *z = _mm256_loadu_ps(self.b2[b].as_ptr().add(8 * r));
                 }
-                for k in 0..KA {
+                while on != 0 {
+                    let k = on.trailing_zeros() as usize;
+                    on &= on - 1;
                     let uk = _mm256_set1_ps(*inputs.add(k));
                     for (r, z) in z2.iter_mut().enumerate() {
-                        *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(w2[k].as_ptr().add(8 * r)), uk));
+                        *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(w2.as_ptr().add(k).cast::<f32>().add(8 * r)), uk));
                     }
                 }
                 z2
