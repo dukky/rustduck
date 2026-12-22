@@ -142,7 +142,7 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 10] = [
+const LAYOUTS: [KingLayout; 11] = [
     KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false },
     KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false },
     KingLayout {
@@ -280,7 +280,39 @@ const LAYOUTS: [KingLayout; 10] = [
         mirror: true,
         experts: 4, per_side: true,
     },
+    // kb16m repeated for four experts, chosen per perspective from both
+    // sides' pieces by `EXPERT_TABLE`: 64 blocks.
+    KingLayout {
+        name: "kb16m-t4",
+        buckets: mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirror: true,
+        experts: 4, per_side: true,
+    },
 ];
+
+/// One side's pieces: `min(minors, 4) * 6 + min(rooks, 2) * 2 + min(queens, 1)`
+/// (0..30), from its counts by kind (p n b r q k).
+#[inline]
+pub fn side_sig(n: &[u8; 8]) -> usize {
+    (n[1] + n[2]).min(4) as usize * 6 + n[3].min(2) as usize * 2 + n[4].min(1) as usize
+}
+
+/// `kb16m-t4`: the expert of a perspective, by `side_sig(faced) * 30 +
+/// side_sig(own)`. The engine embeds the same file (`src/nnue.rs`).
+pub static EXPERT_TABLE: std::sync::LazyLock<[u8; 900]> = std::sync::LazyLock::new(|| {
+    let t: Vec<u8> = include_str!("experts.tab").bytes().filter(|b| !b.is_ascii_whitespace()).map(|b| b - b'0').collect();
+    assert!(t.iter().all(|&b| b < 4), "experts.tab: digits 0-3 only");
+    t.try_into().expect("experts.tab: 900 digits")
+});
 
 impl KingLayout {
     fn by_name(name: &str) -> &'static KingLayout {
@@ -291,6 +323,11 @@ impl KingLayout {
     }
     fn id(&self) -> usize {
         LAYOUTS.iter().position(|l| l == self).unwrap()
+    }
+    /// Experts chosen by `EXPERT_TABLE`.
+    #[inline]
+    fn table(&self) -> bool {
+        self.per_side && self.name.ends_with("t4")
     }
     /// Feature blocks of 768 rows: king buckets x material bands.
     pub fn kb(&self) -> usize {
@@ -508,6 +545,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         let (mut occ, mut n) = (occ0, 0);
         let mut ksq = [0u16; 2]; // by colour: 0 = White
         let mut npm = [0usize; 2]; // non-pawn material by colour (per-side bands)
+        let mut cnt = [[0u8; 8]; 2]; // pieces by colour and kind (table experts)
         while occ != 0 {
             let sq = occ.trailing_zeros() as u16 ^ flip;
             occ &= occ - 1;
@@ -516,6 +554,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
                 ksq[(nib >> 3) as usize] = sq;
             }
             npm[(nib >> 3) as usize & 1] += SIDE_NPM[(nib & 7).min(5) as usize] as usize;
+            cnt[(nib >> 3) as usize & 1][(nib & 7) as usize] += 1;
             n += 1;
         }
         let band = kl.band_base(n);
@@ -523,7 +562,12 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             let k = ksq[persp_black as usize];
             let (base, flip) = kl.ctx(if persp_black { k ^ 56 } else { k });
             // Per-side: the band of the material this perspective faces.
-            let side = kl.side_band_base(npm[!persp_black as usize]);
+            let side = if kl.table() {
+                let e = EXPERT_TABLE[side_sig(&cnt[!persp_black as usize]) * 30 + side_sig(&cnt[persp_black as usize])];
+                (e as usize * kl.king_kb() * INPUTS) as u16
+            } else {
+                kl.side_band_base(npm[!persp_black as usize])
+            };
             ctx[i] = (band + side + base, flip);
         }
     }
@@ -3285,6 +3329,28 @@ mod tests {
             };
             assert_eq!(nums, &want[..], "{name}");
             assert_eq!(body.contains("mirror: true"), l.mirror, "{name}");
+        }
+    }
+
+    #[test]
+    fn table_experts_decode() {
+        let (t4, kb16m) = (KingLayout::by_name("kb16m-t4"), KingLayout::by_name("kb16m"));
+        let sig = |m: u8, r: u8, q: u8| side_sig(&[0, m, 0, r, q, 1, 0, 0]);
+        assert_eq!([sig(0, 0, 0), sig(1, 1, 0), sig(4, 2, 1), sig(9, 5, 3)], [0, 8, 29, 29]);
+        // (fen, own and faced signature of the side to move).
+        for (fen, own, faced) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", sig(4, 2, 1), sig(4, 2, 1)),
+            ("4k3/r7/8/8/8/8/8/Q3K2R b - - 0 1", sig(0, 1, 0), sig(0, 1, 1)),
+            ("1nbqkbq1/8/8/8/8/8/8/RN2K3 w - - 0 1", sig(1, 1, 0), sig(3, 0, 2)),
+        ] {
+            let rec = encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            for mirror in [false, true] {
+                let (a, p) = (decode(&rec, 0.0, 8, mirror, t4), decode(&rec, 0.0, 8, mirror, kb16m));
+                for (side, i) in [(0, faced * 30 + own), (1, own * 30 + faced)] {
+                    let off = EXPERT_TABLE[i] as u16 * (16 * INPUTS) as u16;
+                    assert!((0..a.n).all(|k| a.f[side][k] == p.f[side][k] + off), "{fen} side {side}");
+                }
+            }
         }
     }
 
