@@ -22,7 +22,7 @@ fi
 cat > mcts.sh <<X
 #!/bin/bash
 export MCTS_NET=$PWD/el/experiments/t80-bootstrap/nets/p1.mcn MCTS_VNET=$PWD/el/experiments/t80-bootstrap/nets/v1.mcn
-export MCTS_QMODE=1 MCTS_ROOTPUCT=1 MCTS_PAR=1 MCTS_INFLIGHT=\${1:-1}
+export MCTS_QMODE=1 MCTS_ROOTPUCT=1 MCTS_INFLIGHT=\${1:-1}
 exec $PWD/el/experiments/gumbel-search/target/release/mcts_uci
 X
 chmod +x mcts.sh
