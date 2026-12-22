@@ -143,7 +143,7 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 10] = [
+const LAYOUTS: [KingLayout; 11] = [
     KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false },
     KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false },
     KingLayout {
@@ -281,7 +281,44 @@ const LAYOUTS: [KingLayout; 10] = [
         mirror: true,
         experts: 4, per_side: true,
     },
+    // kb16m repeated for four experts, chosen per perspective by a table over
+    // material signatures (`--band-table`, `table_index`): 64 blocks.
+    KingLayout {
+        name: "kb16m-t4",
+        buckets: mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirror: true,
+        experts: 4, per_side: true,
+    },
 ];
+
+/// Signatures of one side's pieces: `min(minors, 4) * 6 + min(rooks, 2) * 2 + min(queens, 1)`.
+pub const SIDE_SIGS: usize = 30;
+
+/// Signature of one side from its piece counts by kind (p n b r q).
+#[inline]
+pub fn side_sig(n: &[u8; 5]) -> usize {
+    (n[1] + n[2]).min(4) as usize * 6 + n[3].min(2) as usize * 2 + n[4].min(1) as usize
+}
+
+/// `kb16m-t4`: the expert of a perspective, by `side_sig(faced) * 30 + side_sig(own)`.
+/// `--band-table FILE`: 900 digits 0-3 (white space ignored).
+pub static BAND_TABLE: std::sync::OnceLock<[u8; SIDE_SIGS * SIDE_SIGS]> = std::sync::OnceLock::new();
+
+fn load_band_table(path: &str) {
+    let s = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let v: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).map(|b| b.wrapping_sub(b'0')).collect();
+    assert!(v.len() == SIDE_SIGS * SIDE_SIGS && v.iter().all(|&b| b < 4), "{path}: want 900 digits 0-3");
+    BAND_TABLE.set(v.try_into().unwrap()).expect("--band-table given twice");
+}
 
 impl KingLayout {
     fn by_name(name: &str) -> &'static KingLayout {
@@ -292,6 +329,11 @@ impl KingLayout {
     }
     fn id(&self) -> usize {
         LAYOUTS.iter().position(|l| l == self).unwrap()
+    }
+    /// Experts chosen by `BAND_TABLE`.
+    #[inline]
+    fn id_is_table(&self) -> bool {
+        self.per_side && self.name.len() == 8 && self.name.ends_with("t4")
     }
     /// Feature blocks of 768 rows: king buckets x material bands.
     pub fn kb(&self) -> usize {
@@ -509,6 +551,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         let (mut occ, mut n) = (occ0, 0);
         let mut ksq = [0u16; 2]; // by colour: 0 = White
         let mut npm = [0usize; 2]; // non-pawn material by colour (per-side bands)
+        let mut cnt = [[0u8; 8]; 2]; // piece counts by colour and kind (table bands)
         while occ != 0 {
             let sq = occ.trailing_zeros() as u16 ^ flip;
             occ &= occ - 1;
@@ -517,6 +560,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
                 ksq[(nib >> 3) as usize] = sq;
             }
             npm[(nib >> 3) as usize & 1] += SIDE_NPM[(nib & 7).min(5) as usize] as usize;
+            cnt[(nib >> 3) as usize & 1][(nib & 7) as usize] += 1;
             n += 1;
         }
         let band = kl.band_base(n);
@@ -524,7 +568,13 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             let k = ksq[persp_black as usize];
             let (base, flip) = kl.ctx(if persp_black { k ^ 56 } else { k });
             // Per-side: the band of the material this perspective faces.
-            let side = kl.side_band_base(npm[!persp_black as usize]);
+            let side = if kl.id_is_table() {
+                let sig = |c: usize| side_sig(cnt[c][..5].try_into().unwrap());
+                let t = BAND_TABLE.get().expect("kb16m-t4 needs --band-table");
+                (t[sig(!persp_black as usize) * SIDE_SIGS + sig(persp_black as usize)] as usize * kl.king_kb() * INPUTS) as u16
+            } else {
+                kl.side_band_base(npm[!persp_black as usize])
+            };
             ctx[i] = (band + side + base, flip);
         }
     }
@@ -2955,6 +3005,10 @@ fn head_args(args: Vec<String>) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut it = args.into_iter().peekable();
     while let Some(a) = it.next() {
+        if a == "--band-table" {
+            load_band_table(&it.next().expect("missing value for --band-table"));
+            continue;
+        }
         if a != "--head" {
             out.push(a);
             continue;
