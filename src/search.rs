@@ -3644,6 +3644,44 @@ mod tests {
         }
     }
 
+    /// Searches `fen` as an expected all-node (null window far above any score,
+    /// so every move fails low) and returns the depth stored for each child.
+    fn child_depths(fen: &str, depth: i32) -> Vec<(String, i32)> {
+        let fen = fen.to_string();
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            let mut board = Board::new();
+            board.set_fen(&fen);
+            let mut engine = EngineState::new();
+            let mut search = Search::new(None);
+            let key = board_hash(&board, &engine.zobrist);
+            let score = negamax(
+                &mut board, depth, 5000, 5001, 1, &mut search, &mut engine,
+                &mut vec![key], key, None, false, None, false,
+            );
+            assert!(score <= 5000);
+            let mut legal = Vec::new();
+            board.generate_legal_moves(false, &mut legal);
+            legal.into_iter().map(|mv| {
+                let undo = board.make_move(mv);
+                let depth = engine.tt.probe(board_hash(&board, &engine.zobrist)).map_or(-1, |e| e.depth as i32);
+                board.undo_move(mv, undo);
+                (move_to_uci(mv), depth)
+            }).collect()
+        }).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn search_reduces_evasions_from_the_fourth_on() {
+        // Pawn check, six quiet king moves. White has only pawns, so the
+        // children are neither passed nor (at this depth) pruned statically.
+        let d = child_depths("8/8/8/4k3/3P4/4P3/8/K7 b - - 0 1", 10);
+        let mut depths: Vec<i32> = d.iter().map(|e| e.1).collect();
+        depths.sort();
+        // 10, + 1 for the check, - 1 for the move, and - 1 at each of the two
+        // nodes for having no hash move; the late three one ply less.
+        assert_eq!(depths, [7, 7, 7, 8, 8, 8]);
+    }
+
     #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();
