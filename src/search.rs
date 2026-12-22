@@ -1850,6 +1850,55 @@ fn shadow_on() -> bool {
 }
 
 /// Diagnostic (ideas2): records would-be cutoffs, never changes the search.
+/// Enhanced transposition cutoff (a published idea; Plaat et al., 1996): a
+/// move whose child already holds a deep enough upper bound proves the fail
+/// high without searching anything. `search.move_buf` holds the legal moves.
+#[allow(clippy::too_many_arguments)]
+fn child_tt_cutoff(
+    board: &mut Board,
+    depth: i32,
+    beta: i32,
+    ply: usize,
+    search: &Search,
+    engine: &EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+) -> Option<(Move, i32)> {
+    // Start all the loads first, so their cache misses overlap.
+    for &mv in &search.move_buf {
+        engine.tt.prefetch(approx_child_hash(key, board, mv, &engine.zobrist));
+    }
+    for &mv in &search.move_buf {
+        // Castling, en passant, promotions and moves that change castling
+        // rights have another key: they miss here, or fail the check below.
+        let child_key = approx_child_hash(key, board, mv, &engine.zobrist);
+        let Some(entry) = engine.tt.probe(child_key) else { continue };
+        let score = -score_from_tt(entry.score, ply + 1);
+        if i32::from(entry.depth) < depth - 1
+            || entry.bound == Bound::Lower
+            || score < beta
+            || score >= MATE_SCORE - 1000
+        {
+            continue;
+        }
+        let undo = board.make_move(mv);
+        // The table knows nothing of repetitions or the fifty-move clock: the
+        // child must not be a draw, nor (when we need more than one) able to
+        // repeat into one.
+        rep_stack.push(child_key);
+        let sound = child_hash(key, board, mv, undo, &engine.zobrist) == child_key
+            && board.halfmove_clock < 90
+            && !is_repetition(rep_stack, child_key, board.halfmove_clock)
+            && !(beta > 0 && upcoming_repetition(board, rep_stack, child_key, search));
+        rep_stack.pop();
+        board.undo_move(mv, undo);
+        if sound {
+            return Some((mv, score));
+        }
+    }
+    None
+}
+
 fn negamax_body(
     board: &mut Board,
     depth: i32,
@@ -2257,6 +2306,18 @@ fn negamax_inner(
         }
         return 0;
     };
+
+    if crate::tunables::child_tt_cut_min_depth() > 0
+        && depth >= crate::tunables::child_tt_cut_min_depth()
+        && beta - alpha <= 1
+        && excluded.is_none()
+        && beta.abs() < MATE_SCORE - 1000
+    {
+        if let Some((mv, score)) = child_tt_cutoff(board, depth, beta, ply, search, engine, rep_stack, key) {
+            engine.tt.store(key, depth, score_to_tt(score, ply), raw_static_eval, Bound::Lower, Some(mv), tt_pv);
+            return score;
+        }
+    }
 
     let threats = picker.threats;
     let mut best = -INF;
