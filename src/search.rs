@@ -311,6 +311,10 @@ impl Step {
 /// least squares on our own searches.
 const GAIN_W: [i32; 3] = [54, 38, 48];
 
+/// How far (cp) below alpha a move's predicted eval must be for its child to
+/// skip the feature-row prefetch: about LazyRfpMargin + the depth-1 margin.
+const LAZY_PREFETCH_SLACK: i32 = 90;
+
 /// Table fixed point: 1/16 cp.
 const GAIN_ONE: i32 = 16;
 
@@ -2546,8 +2550,15 @@ fn negamax_body(
         let undo = board.make_move(mv);
         search.steps[(ply + 1).min(MAX_PLY - 1)] = Step::new(mv, &undo);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
-            st.prefetch_pending();
+        // Skip the feature-row loads for a child whose predicted eval says it
+        // will be cut without running the net (a hint only).
+        let lazy_child = quiet
+            && !pv_node
+            && search.predict(&engine.gains, (ply + 1).min(MAX_PLY - 1)).is_some_and(|e| -e + LAZY_PREFETCH_SLACK <= alpha);
+        if !lazy_child {
+            if let Some(st) = board.nnue.as_deref() {
+                st.prefetch_pending();
+            }
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
