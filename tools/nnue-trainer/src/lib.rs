@@ -1251,6 +1251,96 @@ fn cmd_permute(args: &[String]) {
     println!("wrote {}", out.display());
 }
 
+/// The net params a file holds, factoriser folded: a trainer checkpoint
+/// (float; the optimizer state is not read) or an exported i16 net.
+fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<f32>, Shape) {
+    use std::io::Read;
+    let mut f = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut head = [0u8; 40];
+    f.read_exact(&mut head).unwrap();
+    if &head[..8] != CKPT_MAGIC {
+        return load_net(path, buckets, kl.kb());
+    }
+    let word = |i: usize| u64::from_le_bytes(head[8 + 8 * i..16 + 8 * i].try_into().unwrap());
+    let sh = Shape { h: word(0) as usize, buckets, kb: kl.kb(), hd: (word(1) >> 56) as usize };
+    let fac = Fac::new(sh, word(1) >> 40 & 1 == 1);
+    assert_eq!(word(1), ckpt_word1(sh, kl, fac), "{}: buckets, king layout or inputs differ", path.display());
+    let n = sh.len() + fac.fl;
+    assert_eq!(f.metadata().unwrap().len() as usize, 40 + 12 * n, "{}: size", path.display());
+    let mut bytes = vec![0u8; 4 * n];
+    f.read_exact(&mut bytes).unwrap();
+    let p: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+    if !fac.on() {
+        return (p, sh);
+    }
+    let mut out = vec![0.0; sh.len()];
+    merge_factor(&p, sh, fac, &mut out);
+    (out, sh)
+}
+
+/// `out += w * p`.
+fn add_scaled(out: &mut [f64], p: &[f32], w: f64) {
+    assert_eq!(out.len(), p.len(), "mix: the nets differ in shape");
+    for (o, &x) in out.iter_mut().zip(p) {
+        *o += w * x as f64;
+    }
+}
+
+/// `mix --net <file>:<weight>...`: the weighted mean of nets of one
+/// training chain (checkpoints or exported nets; weights are normalised),
+/// its loss as floats and as exported, and optionally the exported net.
+/// `--ft-step 4` puts the feature weights on the engine's i8x4 grid.
+/// Neuron order must agree: do not mix in a net changed by `permute`.
+fn cmd_mix(args: &[String]) {
+    let (mut nets, mut vals, mut out) = (Vec::<(PathBuf, f64)>::new(), Vec::<PathBuf>::new(), None::<PathBuf>);
+    let (mut buckets, mut kl, mut threads, mut step) = (1usize, NO_BUCKETS, threads_default(), 0.0f32);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("{a} needs a value")).as_str();
+        match a.as_str() {
+            "--net" => {
+                let (f, w) = v().rsplit_once(':').expect("--net <file>:<weight>");
+                nets.push((PathBuf::from(f), w.parse().unwrap()));
+            }
+            "--val" => vals.push(PathBuf::from(v())),
+            "--out" => out = Some(PathBuf::from(v())),
+            "--buckets" => buckets = v().parse().unwrap(),
+            "--king-buckets" => kl = KingLayout::by_name(v()),
+            "--threads" => threads = v().parse().unwrap(),
+            "--ft-step" => step = v().parse().unwrap(),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let total: f64 = nets.iter().map(|n| n.1).sum();
+    assert!(total > 0.0, "--net weights must have a positive sum");
+    let (mut sum, mut shape) = (Vec::<f64>::new(), None);
+    for (f, w) in &nets {
+        let (p, sh) = load_params(f, buckets, kl);
+        assert!(shape.is_none_or(|s| s == sh), "{}: shape differs", f.display());
+        if shape.is_none() {
+            sum = vec![0.0; p.len()];
+            shape = Some(sh);
+        }
+        add_scaled(&mut sum, &p, w / total);
+    }
+    let sh = shape.unwrap();
+    let p: Vec<f32> = sum.iter().map(|&x| x as f32).collect();
+    drop(sum);
+    FT_STEP.store((step / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let bytes = quantize(&p, sh);
+    let q = dequantize(&bytes, sh);
+    for v in &vals {
+        let recs = read_recs(v);
+        let (lf, _) = validate(&p, sh, kl, &recs, 0.5, threads);
+        let (lq, e) = validate(&q, sh, kl, &recs, 0.5, threads);
+        println!("{} n {} float-ft {lf:.7} exported {lq:.7} mean|eval| {e:.1}cp", v.file_name().unwrap().to_string_lossy(), recs.len());
+    }
+    if let Some(out) = out {
+        std::fs::write(&out, &bytes).unwrap();
+        println!("wrote {}", out.display());
+    }
+}
+
 /// `permute` for pairwise heads: pairs `(j, j + H/2)` move together,
 /// ordered by how often their engine input (`x > 0`) is nonzero, most
 /// active first, so active inputs share the engine's 4-byte chunks.
@@ -2990,6 +3080,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "eval" => cmd_eval(rest),
         "fen-eval" => cmd_fen_eval(rest),
         "permute" => cmd_permute(rest),
+        "mix" => cmd_mix(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
         "rescale" => cmd_rescale(rest),
@@ -3005,6 +3096,46 @@ pub fn cli(gpu: Option<&MakeBackend>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A net mixed with itself is the net, from an export and from a
+    /// factorised checkpoint; two nets give the mean.
+    #[test]
+    fn mix_of_a_net_with_itself_is_the_net() {
+        let dir = std::env::temp_dir().join(format!("nnue-mix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kl = KingLayout::by_name("kb16m-s4");
+        let sh = Shape { h: 8, buckets: 2, kb: kl.kb(), hd: 2 };
+        let mut rng = Rng::new(5);
+        let mut net = |n: usize| -> Vec<f32> { (0..n).map(|_| rng.uniform(0.9)).collect() };
+        let run = |nets: &[(&Path, f32)], out: &Path| {
+            let mut a: Vec<String> = ["--buckets", "2", "--king-buckets", "kb16m-s4", "--out", out.to_str().unwrap()].map(String::from).to_vec();
+            for (f, w) in nets {
+                a.extend(["--net".into(), format!("{}:{w}", f.display())]);
+            }
+            cmd_mix(&a);
+            std::fs::read(out).unwrap()
+        };
+        let (a, b, c, out) = (dir.join("a.bin"), dir.join("b.bin"), dir.join("c.ckpt"), dir.join("o.bin"));
+        let pa = quantize(&net(sh.len()), sh);
+        let pb = quantize(&net(sh.len()), sh);
+        std::fs::write(&a, &pa).unwrap();
+        std::fs::write(&b, &pb).unwrap();
+        assert_eq!(run(&[(&a, 1.0)], &out), pa);
+        assert_eq!(run(&[(&a, 0.3), (&a, 0.7)], &out), pa);
+        assert_eq!(run(&[(&a, 1.0), (&b, 0.0)], &out), pa);
+        let m = dequantize(&run(&[(&a, 1.0), (&b, 3.0)], &out), sh);
+        let (fa, fb) = (dequantize(&pa, sh), dequantize(&pb, sh));
+        for i in 0..sh.ft_b() {
+            assert!((m[i] - (0.25 * fa[i] + 0.75 * fb[i])).abs() <= 0.51 / QA, "{i}");
+        }
+        let fac = Fac::new(sh, true);
+        let t = net(sh.len() + fac.fl);
+        save_ckpt(&c, sh, kl, fac, &t, &Adam { m: vec![7.0; t.len()].into(), v: vec![7.0; t.len()].into(), step: 1 }, 1);
+        let mut folded = vec![0.0; sh.len()];
+        merge_factor(&t, sh, fac, &mut folded);
+        assert_eq!(run(&[(&c, 1.0), (&c, 1.0)], &out), quantize(&folded, sh));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn features_match_runtime_layout() {
