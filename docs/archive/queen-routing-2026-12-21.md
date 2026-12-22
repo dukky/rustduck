@@ -27,3 +27,8 @@ to equal shares as the material values allow.
 
 Boundaries of q4 from shares (every 4th val-g19 record, before any loss was looked at): no faced queen 0-6 / 8-22
 (27.3% / 27.8%), faced queen 9-26 / 28+ (21.6% / 23.3%).
+
+Amendment after the first plain-net run, before any shipped-net number: (1) C2 chose the largest ridge on its grid
+(3,000) for every split and lost to no correction, so the grid now runs to 1e6; (2) C1 uses the net's output capped at
++/-3 (1,200 cp), because a few won positions with near-zero slope blew up small groups. Splits, tests and drop rules
+are unchanged.
