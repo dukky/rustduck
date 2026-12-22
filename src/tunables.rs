@@ -106,6 +106,9 @@ tunables! {
     razor_margin_d2, "RazorMarginD2", 226, 0, 700;
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    // Fail-high reduction needs static eval >= beta + this. At 25 and more the counted
+    // reduction errors per saved node are below those of the average cut node.
+    fhr_margin, "FhrMargin", 25, 0, 400;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra

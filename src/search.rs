@@ -541,6 +541,14 @@ fn threatened_pieces(board: &Board, maps: &ThreatMaps, bonus: i32) -> u64 {
     ((p[1] | p[2]) & maps.pawn) | (p[3] & maps.minor) | (p[4] & maps.rook)
 }
 
+/// Fail-high reduction test: deeper than reverse futility reaches, static eval
+/// above beta by the margin, and no piece attacked by a lesser enemy piece.
+fn fail_high_reducible(board: &Board, depth: i32, above_beta: i32) -> bool {
+    depth > RFP_MAX_DEPTH
+        && above_beta >= crate::tunables::fhr_margin()
+        && threatened_pieces(board, &threat_maps(board, board.side_to_move.opposite()), 1) == 0
+}
+
 /// Ordering bonus for a quiet that takes a piece attacked by a lesser enemy
 /// piece to a square no lesser enemy piece attacks.
 #[inline(always)]
@@ -2050,6 +2058,30 @@ fn negamax_body(
             }
             if se - margin >= beta {
                 return se;
+            }
+        }
+    }
+
+    // Fail-high reduction (Feldmann): an expected cut node that is deeper than
+    // reverse futility reaches, clearly above beta and calm is searched one ply
+    // shallower, null move and main loop alike. Without a TT move the IIR ply
+    // below does the same, so the two never add up. The node is stored with the
+    // reduced depth, so a bound of that depth already answers it.
+    if cut_node
+        && tt_move.is_some()
+        && excluded.is_none()
+        && beta.abs() < syzygy::TB_WIN - MAX_PLY as i32
+        && static_eval.is_some_and(|se| fail_high_reducible(board, depth, se - beta))
+    {
+        depth -= 1;
+        if let Some(entry) = tt_entry {
+            let tt_score = score_from_tt(entry.score, ply);
+            if entry.depth as i32 >= depth
+                && entry.bound == Bound::Lower
+                && tt_score >= beta
+                && entry.mate_fits_clock(board.halfmove_clock)
+            {
+                return tt_score;
             }
         }
     }
@@ -4524,6 +4556,63 @@ mod tests {
                     key, None, true, None, false,
                 );
                 assert_eq!(via_negamax, score, "handoff lost the draw floor");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn fail_high_reduction_conditions() {
+        let margin = crate::tunables::fhr_margin();
+        let mut board = Board::new();
+        board.set_startpos();
+        assert!(fail_high_reducible(&board, RFP_MAX_DEPTH + 1, margin));
+        assert!(!fail_high_reducible(&board, RFP_MAX_DEPTH + 1, margin - 1));
+        assert!(!fail_high_reducible(&board, RFP_MAX_DEPTH, margin));
+        // A pawn attacks the knight; then only its own pawn does.
+        board.set_fen("4k3/8/8/3p4/4N3/8/8/4K3 w - - 0 1");
+        assert!(!fail_high_reducible(&board, RFP_MAX_DEPTH + 1, margin));
+        board.set_fen("4k3/8/8/8/4N3/3P4/8/4K3 w - - 0 1");
+        assert!(fail_high_reducible(&board, RFP_MAX_DEPTH + 1, margin));
+    }
+
+    /// The rule at its call site: which nodes it shortens (seen from a stored
+    /// bound one ply too shallow answering them at once) and the stored depth.
+    #[test]
+    fn fail_high_reduction_at_the_node() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                const SCORE: i32 = 300;
+                let depth = RFP_MAX_DEPTH + 1;
+                // Node with a lower bound of SCORE: (score, nodes, stored depth).
+                let run = |entry_depth: i32, above_beta: i32, width: i32, excluded: bool, cut_node: bool| {
+                    let mut engine = EngineState::new();
+                    let mut board = Board::new();
+                    board.set_startpos();
+                    let key = board_hash(&board, &engine.zobrist);
+                    let mv = parse_uci_move(&mut board, "g1f3").unwrap();
+                    engine.tt.store(key, entry_depth, score_to_tt(SCORE, 3), None, Bound::Lower, Some(mv), false);
+                    let mut search = Search::new(None);
+                    search.excluded[3] = excluded.then_some(mv);
+                    let beta = SCORE - above_beta;
+                    let score = negamax(
+                        &mut board, depth, beta - width, beta, 3, &mut search, &mut engine, &mut vec![key],
+                        key, None, false, None, cut_node,
+                    );
+                    (score, search.nodes, engine.tt.probe(key).unwrap().depth as i32)
+                };
+                let m = crate::tunables::fhr_margin();
+                assert_eq!(run(depth - 1, m, 1, false, true), (SCORE, 1, depth - 1));
+                assert!(run(depth - 2, m, 1, false, true).1 > 1, "bound two plies short");
+                assert!(run(depth - 1, m - 1, 1, false, true).1 > 1, "below the margin");
+                assert!(run(depth - 1, m, 2, false, false).1 > 1, "PV node");
+                assert!(run(depth - 1, m, 1, false, false).1 > 1, "expected all node");
+                assert!(run(depth - 1, m, 1, true, true).1 > 1, "singular verification");
+                // The stored depth is the depth searched.
+                assert_eq!(run(1, m, 1, false, true).2, depth - 1);
+                assert_eq!(run(1, m - 1, 1, false, true).2, depth);
             })
             .unwrap()
             .join()
