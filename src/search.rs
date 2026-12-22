@@ -1888,6 +1888,24 @@ fn negamax_body(
         }
     }
 
+    // ProbCut on the node's own table entry: a lower bound from a search up to
+    // NearCutPlies too shallow stands if it clears beta by NearCutMargin. The
+    // margin is given back in the score. Nothing is stored, so the real search
+    // happens once the entry has fallen further behind.
+    if crate::tunables::near_cut_plies() > 0 && excluded.is_none() && !pv_node && beta.abs() < MATE_SCORE - 1000 {
+        if let Some(entry) = tt_entry {
+            let score = score_from_tt(entry.score, ply) - crate::tunables::near_cut_margin();
+            if entry.bound != Bound::Upper
+                && entry.depth >= 1
+                && entry.depth as i32 >= depth - crate::tunables::near_cut_plies()
+                && score >= beta
+                && score < MATE_SCORE - 2000
+            {
+                return score;
+            }
+        }
+    }
+
     // Syzygy WDL probe (off unless SyzygyPath is set): only right after a
     // zeroing move, where the tables' 50-move semantics are exact, and not at
     // the root (root moves are filtered with DTZ instead).
@@ -4171,6 +4189,36 @@ mod tests {
                     key, None, true, None, false,
                 );
                 assert_eq!(via_negamax, score, "handoff lost the draw floor");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The near cutoff needs the margin and an entry at most NearCutPlies behind.
+    #[test]
+    fn near_table_cutoff_needs_margin_and_depth() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let (plies, margin) = (crate::tunables::near_cut_plies(), crate::tunables::near_cut_margin());
+                assert!(plies > 0);
+                let nodes = |behind: i32, over: i32| {
+                    let mut engine = EngineState::new();
+                    let mut board = Board::new();
+                    board.set_startpos();
+                    let key = board_hash(&board, &engine.zobrist);
+                    engine.tt.store(key, 8 - behind, 300 + over, None, Bound::Lower, None, false);
+                    let mut search = Search::new(None);
+                    let mut rep_stack = vec![key];
+                    let score = negamax(
+                        &mut board, 8, 299, 300, 1, &mut search, &mut engine, &mut rep_stack, key, None, true, None, true,
+                    );
+                    (search.nodes, score)
+                };
+                assert_eq!(nodes(plies, margin + 7), (1, 307));
+                assert!(nodes(plies, margin - 1).0 > 1);
+                assert!(nodes(plies + 1, margin + 7).0 > 1);
             })
             .unwrap()
             .join()

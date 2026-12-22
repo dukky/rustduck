@@ -77,6 +77,10 @@ tunables! {
     // Singular path budget: plies (x4) per singular extension on a root path
     // (8 = one per 2 plies, the 4 Dec se-cheap-v1 setting).
     se_path_plies_x4, "SePathPliesX4", 8, 4, 24;
+    // Cutoff on a table lower bound up to NearCutPlies too shallow that beats beta by
+    // NearCutMargin (null-window nodes). NearCutPlies = 0: off.
+    near_cut_plies, "NearCutPlies", 4, 0, 8;
+    near_cut_margin, "NearCutMargin", 100, 0, 500;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
