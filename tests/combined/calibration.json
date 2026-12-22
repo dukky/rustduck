@@ -1,4 +1,4 @@
-{"name": "calibration-1222", "kind": "calibration", "sha": "SHA", "bench": 121535, "games_per_test": 1000,
+{"name": "calibration-1222", "kind": "calibration", "sha": "0face66153161e08f361eb4b4cd026fa2fd2f5a6", "bench": 121535, "games_per_test": 1000,
  "changes": [
   {"name": "cut-fail on", "on": "SwCutFail=1", "off": "SwCutFail=0", "earlier": [-11.3, 8.7],
    "source": "queue LTC, 1,512 games, 21 Dec"},
