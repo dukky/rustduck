@@ -2062,6 +2062,24 @@ fn negamax_inner(
         }
     }
 
+    // ProbCut on the node's own table entry: a lower bound from a search up to
+    // NearCutPlies too shallow stands if it clears beta by NearCutMargin. The
+    // margin is given back in the score. Nothing is stored, so the real search
+    // happens once the entry has fallen further behind.
+    if crate::tunables::near_cut_plies() > 0 && excluded.is_none() && !pv_node && beta.abs() < MATE_SCORE - 1000 {
+        if let Some(entry) = tt_entry {
+            let score = score_from_tt(entry.score, ply) - crate::tunables::near_cut_margin();
+            if entry.bound != Bound::Upper
+                && entry.depth >= 1
+                && entry.depth as i32 >= depth - crate::tunables::near_cut_plies()
+                && score >= beta
+                && score < MATE_SCORE - 2000
+            {
+                return score;
+            }
+        }
+    }
+
     // Syzygy WDL probe (off unless SyzygyPath is set): only right after a
     // zeroing move, where the tables' 50-move semantics are exact, and not at
     // the root (root moves are filtered with DTZ instead).
