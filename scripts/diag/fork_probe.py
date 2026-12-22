@@ -15,6 +15,7 @@ ap.add_argument("--count", type=int, default=100)
 ap.add_argument("--nodes", type=int, default=500000)
 ap.add_argument("--rate", type=int, default=5000)
 ap.add_argument("--control", type=int, default=3000)
+ap.add_argument("--events", type=int, default=0)
 ap.add_argument("--hash", type=int, default=32)
 a = ap.parse_args()
 book = [" ".join(l.split()[:4]) + " 0 1" for l in open(a.book) if l.strip()]
@@ -59,7 +60,7 @@ for g in range(a.first, a.first + a.count):
         moves.append(mv)
     moves = moves[:-1] if moves else moves
     pos += " moves " + " ".join(moves) if moves else ""
-    e.send(f"ucinewgame\nforkprobe {a.rate} {g + 1} {a.control}")
+    e.send(f"ucinewgame\nforkprobe {a.rate} {g + 1} {a.control} {a.events}")
     mv, depth, sc = e.go(pos, a.nodes)
     e.send("quit")
     e.p.wait()

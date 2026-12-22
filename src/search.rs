@@ -2569,11 +2569,27 @@ fn negamax_body(
                         gives_check as u8, improving as u8, prune_exempt as u8,
                         excluded.is_some() as u8, move_to_uci(mv), search.nodes,
                     ));
+                    // Reference: full depth, then one ply beyond it.
+                    let truth = crate::forkprobe::in_child(|| {
+                        search.unlimited();
+                        let start = search.nodes;
+                        let s0 = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine,
+                            rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                        let n0 = search.nodes - start;
+                        let s1 = -negamax(board, depth, -alpha - 1, -alpha, ply + 1, search, engine,
+                            rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                        crate::forkprobe::row(&format!("T {id} {s0} {s1} {n0} {}\n", search.nodes - start));
+                        i32::from(s0 > alpha && s1 > alpha)
+                    });
+                    let events = crate::forkprobe::events_only();
+                    let control = events && crate::forkprobe::wants_control();
+                    let run_arms = !events || truth == 1 || control;
                     // Arms: the move handled with one ply less, as is, one and two plies more reduction.
                     let mut base_low = true;
-                    for delta in [0, -1, 1, 2] {
+                    let mut changed = [false; 3];
+                    for delta in [0i32, -1, 1, 2] {
                         let r2 = (reduction + delta).clamp(0, (depth - 2).max(0));
-                        if r2 != reduction + delta {
+                        if r2 != reduction + delta || !run_arms {
                             continue;
                         }
                         let code = crate::forkprobe::in_child(|| {
@@ -2591,21 +2607,29 @@ fn negamax_body(
                         });
                         if delta == 0 {
                             base_low = code == 0;
+                        } else {
+                            changed[(delta + 1) as usize / 2 + usize::from(delta == 2)] = (code == 0) != base_low;
                         }
                     }
-                    // Reference: full depth, then one ply beyond it.
-                    let truth = crate::forkprobe::in_child(|| {
-                        search.unlimited();
-                        let start = search.nodes;
-                        let s0 = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine,
-                            rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
-                        let n0 = search.nodes - start;
-                        let s1 = -negamax(board, depth, -alpha - 1, -alpha, ply + 1, search, engine,
-                            rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
-                        crate::forkprobe::row(&format!("T {id} {s0} {s1} {n0} {}\n", search.nodes - start));
-                        i32::from(s0 > alpha && s1 > alpha)
-                    });
-                    if base_low && (truth == 1 || crate::forkprobe::wants_control()) {
+                    if events {
+                        // Impact arm = delta + 2; 2 is the unchanged search.
+                        let todo = [(-1, changed[0]), (1, changed[1]), (2, changed[2])];
+                        if todo.iter().any(|t| t.1 || (control && t.0 < 2)) {
+                            let mut child = crate::forkprobe::impact_child(id, 2, ply);
+                            for (delta, ch) in todo {
+                                let r2 = reduction + delta;
+                                if !child && (ch || (control && delta < 2)) && r2 == r2.clamp(0, (depth - 2).max(0))
+                                    && crate::forkprobe::impact_child(id, (delta + 2) as u8, ply)
+                                {
+                                    reduction = r2;
+                                    child = true;
+                                }
+                            }
+                            if child {
+                                search.unlimited();
+                            }
+                        }
+                    } else if base_low && (truth == 1 || crate::forkprobe::wants_control()) {
                         if crate::forkprobe::impact_child(id, 0, ply) {
                             search.unlimited();
                         } else if crate::forkprobe::impact_child(id, 1, ply) {

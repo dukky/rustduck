@@ -23,12 +23,14 @@ struct State {
     eligible: u64,
     /// Impact runs for non-events, per million samples.
     control: u64,
+    /// Only confirmed replies get arms, and changed arms run on to the root.
+    events: bool,
     /// In an impact child: which arm it is, the sample id and the lowest ply returned from.
     impact: Option<(u64, u8, usize)>,
 }
 
 thread_local! {
-    static ST: Cell<State> = const { Cell::new(State { rate: 0, rng: 1, next: 0, eligible: 0, control: 0, impact: None }) };
+    static ST: Cell<State> = const { Cell::new(State { rate: 0, rng: 1, next: 0, eligible: 0, control: 0, events: false, impact: None }) };
 }
 
 static OUT: OnceLock<File> = OnceLock::new();
@@ -44,7 +46,7 @@ fn emit(line: &str) {
 /// `forkprobe <rate per million> <seed> <control per million>`
 pub(crate) fn configure(args: &str) {
     let v: Vec<u64> = args.split_whitespace().map(|x| x.parse().unwrap()).collect();
-    ST.set(State { rate: v[0], rng: v[1].wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, control: v[2], next: ST.get().next, ..State::default() });
+    ST.set(State { rate: v[0], rng: v[1].wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, control: v[2], events: v.get(3) == Some(&1), next: ST.get().next, ..State::default() });
 }
 
 pub(crate) fn report() {
@@ -74,6 +76,10 @@ pub(crate) fn sample(thin: u64) -> Option<u64> {
     }
     ST.set(s);
     hit.then_some(s.next)
+}
+
+pub(crate) fn events_only() -> bool {
+    ST.get().events
 }
 
 pub(crate) fn row(line: &str) {
