@@ -630,6 +630,29 @@ pub(crate) const BENCH_FENS: [&str; 13] = [
 /// Fixed-depth search over BENCH_FENS with fresh state per position, one
 /// thread, and a fixed hash size, so the node total is a signature of search
 /// behavior: CI rejects a commit whose total changes without a `Bench:` line.
+/// Diagnostic: `labelfens FILE n1,n2,..`: static eval and fresh searches of n nodes, side to move cp.
+pub(crate) fn handle_labelfens(cmd: &str, board: &mut Board, engine: &mut EngineState) {
+    let a: Vec<&str> = cmd.split_whitespace().collect();
+    let nodes: Vec<u64> = a[2].split(',').map(|n| n.parse().unwrap()).collect();
+    engine.own_book = false;
+    crate::search::QUIET_SEARCH.with(|q| q.set(true));
+    for fen in std::fs::read_to_string(a[1]).unwrap().lines() {
+        let mut out = String::new();
+        for (i, n) in nodes.iter().enumerate() {
+            engine.clear_for_new_game();
+            handle_position(&format!("position fen {fen}"), board, engine);
+            if i == 0 {
+                board.attach_nnue(engine.nnue_net.clone());
+                out = format!("L {}", eval::eval_for_side(board));
+                board.attach_nnue(None);
+            }
+            handle_go(&format!("go nodes {n}"), board, engine);
+            out += &format!(" {}", crate::search::LAST_SEARCH_SCORE.with(|s| s.get()));
+        }
+        println!("{out} | {fen}");
+    }
+}
+
 pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineState) {
     let depth = cmd
         .split_whitespace()

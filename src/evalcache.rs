@@ -90,6 +90,7 @@ impl EvalCache {
         if let Some(eval) = slot.get(key) {
             return eval;
         }
+        dump_eval(board);
         let eval = if board.nnue.is_some() {
             eval_for_side(board)
         } else {
@@ -99,5 +100,16 @@ impl EvalCache {
             *slot = Entry(Entry::tag(key) | e as u16 as u64);
         }
         eval
+    }
+}
+
+/// Diagnostic: with DUMPEVAL=n, print every n-th evaluated position (stderr).
+fn dump_eval(board: &Board) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    static N: AtomicU64 = AtomicU64::new(0);
+    let every = *EVERY.get_or_init(|| std::env::var("DUMPEVAL").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    if every > 0 && N.fetch_add(1, Ordering::Relaxed) % every == every / 2 {
+        eprintln!("{}", crate::tune::board_to_fen(board));
     }
 }

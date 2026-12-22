@@ -29,7 +29,7 @@ use movegen::{generate_pseudo_moves, is_square_attacked_occ};
 use movegen::{generate_legal_moves_fused, in_bounds, is_square_attacked, piece_attacks, move_to_uci, parse_square, parse_uci_move};
 use search::{build_lmr_table, handle_go};
 use tt::{approx_child_hash, board_hash, child_hash, null_move_hash, score_from_tt, score_to_tt, Bound, TransTable, Zobrist};
-use uci::{flush_stdout, handle_bench, handle_divide, handle_evalhash, spawn_input_reader, handle_perft, handle_perft_test, handle_position, handle_selftest, handle_setoption};
+use uci::{flush_stdout, handle_bench, handle_labelfens, handle_divide, handle_evalhash, spawn_input_reader, handle_perft, handle_perft_test, handle_position, handle_selftest, handle_setoption};
 
 const MATE_SCORE: i32 = 30_000;
 const INF: i32 = 1_000_000;
@@ -1463,6 +1463,10 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        if cmd.starts_with("labelfens") {
+            handle_labelfens(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("bench") {

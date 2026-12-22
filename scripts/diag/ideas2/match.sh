@@ -16,7 +16,7 @@ opts=(); IFS=, read -ra kv <<< "${A#*,}"; for x in "${kv[@]}"; do opts+=("option
 timeout -s INT "$T" e/fc -engine cmd=e/rd name=cand "${opts[@]}" -engine cmd=e/rd name=main \
   -each proto=uci nodes="$NODES" tc=inf option.Hash=64 option.OwnBook=false \
   -openings file=e/UHO_Lichess_4852_v1.epd format=epd order=random -srand $((7100 + SHARD)) \
-  -rounds "$ROUNDS" -games 2 -repeat -concurrency "$C" -recover -ratinginterval 100 \
+  -rounds "$ROUNDS" -games 2 -repeat -concurrency "$C" -recover -ratinginterval ${RI:-10} \
   -draw movenumber=34 movecount=8 score=10 -resign movecount=3 score=600 > "out/$name-$SHARD.log" 2>&1 || true
 grep -E "Elo|Ptnml|Games:|loses on|illegal|disconnect" "out/$name-$SHARD.log" | tail -6 | sed "s/^/$name /"
 grep -q Ptnml "out/$name-$SHARD.log"
