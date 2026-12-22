@@ -2373,7 +2373,15 @@ fn negamax_body(
             } else {
                 0
             };
-            if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin)) {
+            // Nothing can take a piece that moves between two squares the
+            // opponent does not attack (a line opened by the move would have
+            // attacked `from`), so its exchange is worth at least 0. An
+            // empty map means the node did not compute one.
+            let threshold = -(crate::tunables::see_quiet_margin() * depth * depth + history_margin);
+            let attacked = picker.maps.all;
+            let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
+            debug_assert!(!safe || see_ge(board, mv, threshold));
+            if !safe && !see_ge(board, mv, threshold) {
                 continue;
             }
         }
