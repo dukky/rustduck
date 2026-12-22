@@ -1043,11 +1043,78 @@ pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     let minors = knights | bishops;
     match minors.count_ones() {
         0 | 1 => true,
+        _ if bishops == 0 && (p[0][1] == 0 || p[1][1] == 0) => { corr::hit(11); !corr::on(16) }
         _ => knights == 0 && (bishops & DARK_SQUARES == 0 || bishops & !DARK_SQUARES == 0),
     }
 }
 
+/// Exact value of two knights against a bare king: mate now, mate in one, or a draw.
+#[cold]
+#[inline(never)]
+pub(crate) fn knnk_score(board: &mut Board, ply: usize) -> i32 {
+    let k = [board.bb.pieces[0][1].count_ones(), board.bb.pieces[1][1].count_ones()];
+    if k[0].max(k[1]) != 2 { return 0; }
+    let mut moves = Vec::with_capacity(32);
+    board.generate_legal_moves(false, &mut moves);
+    if moves.is_empty() {
+        return if board.is_in_check(board.side_to_move) { -MATE_SCORE + ply as i32 } else { 0 };
+    }
+    if k[color_index(board.side_to_move)] == 0 { return 0; }
+    let mut replies = Vec::with_capacity(8);
+    for mv in moves {
+        let undo = board.make_move(mv);
+        let mated = board.is_in_check(board.side_to_move) && { board.generate_legal_moves(false, &mut replies); replies.is_empty() };
+        board.undo_move(mv, undo);
+        if mated { corr::hit(22); return MATE_SCORE - ply as i32 - 1; }
+    }
+    0
+}
+
+pub(crate) mod corr {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::OnceLock;
+    pub static C: [AtomicU64; 24] = [const { AtomicU64::new(0) }; 24];
+    pub const N: [&str; 24] = ["neg", "qs", "rep_calls_hit_old", "rep_pre_diff", "rep_null_diff", "up_hit_old", "up_pre_diff",
+        "up_excl_diff", "tt_hit", "tt_mate_diff", "tt_mate_cut_diff", "knn", "stm_cut_calls", "stm_cut_hit", "stm_end_calls", "stm_end_hit", "stm_full_gen", "mate_unused", "stm_nopiece_calls", "stm_nopiece_hit", "verify", "verify_mate", "knnk_mate", ""];
+    #[inline] pub fn hit(i: usize) { C[i].fetch_add(1, Relaxed); }
+    pub fn on(bit: u32) -> bool {
+        static F: OnceLock<u32> = OnceLock::new();
+        F.get_or_init(|| std::env::var("CORR").ok().and_then(|v| v.parse().ok()).unwrap_or(63)) & bit != 0
+    }
+    pub fn report() {
+        let v: Vec<String> = N.iter().enumerate().filter(|(_, n)| !n.is_empty()).map(|(i, n)| format!("{n}={}", C[i].swap(0, Relaxed))).collect();
+        println!("info string corr {}", v.join(" "));
+    }
+}
+
+/// main's test before the fix: one earlier occurrence, null moves ignored.
+fn old_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) -> Option<usize> {
+    let last = rep_stack.len().saturating_sub(1);
+    if rep_stack.len() < 3 || halfmove_clock < 4 { return None; }
+    (2..=(halfmove_clock as usize + 1).min(last)).step_by(2).find(|b| rep_stack[last - b] == key)
+}
+
 pub(crate) fn is_repetition(
+    rep_stack: &[u64], key: u64, halfmove_clock: u32, ply: usize, null_idx: usize,
+) -> bool {
+    let Some(back) = old_repetition(rep_stack, key, halfmove_clock) else { return false };
+    corr::hit(2);
+    let last = rep_stack.len() - 1;
+    if back > last - null_idx {
+        corr::hit(4);
+        if corr::on(2) { return false; }
+    }
+    let bound = if corr::on(2) { null_idx } else { 0 };
+    let limit = (halfmove_clock as usize).min(last - bound);
+    if back > ply && !crate::cycle::counts_as_draw(rep_stack, back, limit, ply) {
+        corr::hit(3);
+        if corr::on(1) { return false; }
+    }
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_repetition_fixed(
     rep_stack: &[u64], key: u64, halfmove_clock: u32, ply: usize, null_idx: usize,
 ) -> bool {
     let last = rep_stack.len().saturating_sub(1);
@@ -1069,7 +1136,13 @@ fn upcoming_repetition(
     board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize, excluded: Option<Move>,
 ) -> bool {
     let max_back = rep_stack.len() - 1 - search.null_idx;
-    crate::cycle::upcoming_repetition(board, rep_stack, key, max_back, ply, excluded)
+    let f = |ply, ex| crate::cycle::upcoming_repetition(board, rep_stack, key, max_back, ply, ex);
+    if !f(usize::MAX, None) { return false; }
+    corr::hit(5);
+    if !f(ply, None) { corr::hit(6); }
+    if excluded.is_some() && !f(usize::MAX, excluded) { corr::hit(7); }
+    if corr::on(64) && ply <= 2 { return f(ply, if corr::on(4) { excluded } else { None }); }
+    f(if corr::on(1) { ply } else { usize::MAX }, if corr::on(4) { excluded } else { None })
 }
 
 pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) -> Option<String> {
@@ -1714,6 +1787,16 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+fn excluded_none(search: &Search, ply: usize) -> bool { search.excluded[ply].is_none() }
+
+/// The only earlier occurrence is one game position before the root.
+fn pre_root_twofold(rep_stack: &[u64], key: u64, clock: u32, ply: usize) -> bool {
+    let last = rep_stack.len() - 1;
+    let limit = (clock as usize).min(last);
+    let mut hits = (4..=limit).step_by(2).filter(|b| rep_stack[last - b] == key);
+    hits.next().is_some_and(|b| b > ply) && hits.next().is_none()
+}
+
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -1745,9 +1828,15 @@ fn negamax(
         return fifty_move_score(board, ply);
     }
     if is_repetition(rep_stack, key, board.halfmove_clock, ply, search.null_idx) {
+        if corr::on(64) && (1..=2).contains(&ply) && excluded_none(search, ply) && pre_root_twofold(rep_stack, key, board.halfmove_clock, ply) {
+            corr::hit(20);
+            let s = negamax_body(board, depth.min(3), alpha, beta, ply, search, engine, rep_stack, key, prev_move, false, known_in_check, cut_node);
+            if s.abs() >= MATE_SCORE - 1000 && !(s > 0 && s <= alpha) { corr::hit(21); return s; }
+        }
         return 0;
     }
     if is_insufficient_material(board) {
+        if corr::on(128) { return knnk_score(board, ply); }
         return 0;
     }
     if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply, search.excluded[ply]) {
@@ -1856,7 +1945,12 @@ fn negamax_body(
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
     // A move remains useful for ordering even when its mate needs proof.
     let tt_move = tt_entry.and_then(|entry| entry.best);
-    let tt_entry = tt_entry.filter(|entry| entry.mate_fits_clock(board.halfmove_clock));
+    let tt_entry = tt_entry.filter(|entry| {
+        corr::hit(8);
+        if entry.mate_fits_clock(board.halfmove_clock) { return true; }
+        corr::hit(9);
+        !corr::on(8)
+    });
     if let Some(entry) = tt_entry {
         // A moveless entry means this node will take the IIR ply below, so
         // its search would be exactly as deep as an entry one ply shallower.
@@ -2698,6 +2792,10 @@ static SAFE_PUSH_FROM: [u64; 64] = {
 #[inline]
 fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
     let us = board.side_to_move;
+    let own = &board.bb.pieces[color_index(us)];
+    let bare = own[1] | own[2] | own[3] | own[4] == 0;
+    if bare { corr::hit(18); }
+    if corr::on(256) && !bare { return false; }
     if let Some(king) = board.king_square(us) {
         let vacant = !board.bb.occ_all();
         let sources = if us == Color::White { vacant >> 8 } else { vacant << 8 };
@@ -2714,6 +2812,7 @@ fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
             }
         }
     }
+    corr::hit(16);
     board.generate_legal_moves(false, moves);
     moves.is_empty()
 }
@@ -2750,6 +2849,7 @@ fn quiescence(
         }
         // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
         if ply > 0 && is_insufficient_material(board) {
+            if corr::on(128) { return knnk_score(board, ply); }
             return 0;
         }
         // Fail-soft floor: a forced draw is available when the repetition check
@@ -2766,7 +2866,12 @@ fn quiescence(
     let alpha_orig = alpha;
     let tt_entry = engine.tt.probe(key);
     let tt_move = tt_entry.and_then(|entry| entry.best);
-    let tt_entry = tt_entry.filter(|entry| entry.mate_fits_clock(board.halfmove_clock));
+    let tt_entry = tt_entry.filter(|entry| {
+        corr::hit(8);
+        if entry.mate_fits_clock(board.halfmove_clock) { return true; }
+        corr::hit(9);
+        !corr::on(8)
+    });
     if let Some(entry) = tt_entry {
         if entry.depth >= 0 {
             // `.max(floor)`: an available repetition draw bounds the node
@@ -2802,8 +2907,10 @@ fn quiescence(
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
+            corr::hit(12);
             if stalemated(board, &mut search.move_buf) {
-                return 0;
+                corr::hit(13); let o = &board.bb.pieces[color_index(board.side_to_move)]; if o[1]|o[2]|o[3]|o[4] == 0 { corr::hit(19); }
+                if (corr::on(32) || corr::on(256)) { return 0; }
             }
             return stand_pat;
         }
@@ -2829,8 +2936,10 @@ fn quiescence(
         }
         // A generated capture or promotion already proves the position has
         // a legal move, even when SEE discards every candidate.
+        corr::hit(14);
         if stalemated(board, &mut search.move_buf) {
-            return 0;
+            corr::hit(15); let o = &board.bb.pieces[color_index(board.side_to_move)]; if o[1]|o[2]|o[3]|o[4] == 0 { corr::hit(19); }
+            if (corr::on(32) || corr::on(256)) { return 0; }
         }
         return best;
     };
