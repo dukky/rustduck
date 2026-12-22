@@ -11,6 +11,7 @@ mod movegen;
 mod nnue;
 mod psqt;
 mod search;
+mod sharemem;
 mod syzygy;
 mod tt;
 mod tune;

@@ -24,8 +24,16 @@ pub(crate) struct HugeBuf<T> {
     ptr: NonNull<T>,
     len: usize,
     layout: Layout,
-    /// Allocated with `VirtualAlloc(MEM_LARGE_PAGES)` (Windows), not the heap.
-    large: bool,
+    owner: Owner,
+}
+
+/// What `ptr` points into, for `Drop`.
+enum Owner {
+    Heap,
+    /// `VirtualAlloc(MEM_LARGE_PAGES)` (Windows).
+    Large,
+    /// One read-only copy for all engine processes; unmapped with this.
+    Shared(#[allow(dead_code)] crate::sharemem::Mapping),
 }
 
 /// Large-page state of the latest buffer of 2 MB or more: 0 none yet,
@@ -67,7 +75,7 @@ impl<T> HugeBuf<T> {
         if bytes >= HUGE {
             if let Some(p) = large_alloc(bytes) {
                 // Zero-filled by the OS.
-                return Self { ptr: NonNull::new(p as *mut T).unwrap(), len, layout, large: true };
+                return Self { ptr: NonNull::new(p as *mut T).unwrap(), len, layout, owner: Owner::Large };
             }
         }
         // SAFETY: `layout` has nonzero size.
@@ -82,7 +90,27 @@ impl<T> HugeBuf<T> {
         }
         // SAFETY: `p` is valid for `bytes` writes.
         unsafe { std::ptr::write_bytes(p, 0, bytes) };
-        Self { ptr: NonNull::new(p as *mut T).unwrap(), len, layout, large: false }
+        Self { ptr: NonNull::new(p as *mut T).unwrap(), len, layout, owner: Owner::Heap }
+    }
+
+    /// This buffer, moved to the copy shared by all engine processes when
+    /// that works (`sharemem`), else unchanged. It is read-only from here on.
+    pub(crate) fn into_shared(self) -> Self {
+        // SAFETY: the buffer's own bytes, fully initialised by `zeroed`.
+        let bytes = unsafe { std::slice::from_raw_parts(self.ptr.as_ptr() as *const u8, std::mem::size_of_val(&*self)) };
+        match crate::sharemem::share(bytes) {
+            Some(m) => Self {
+                ptr: NonNull::new(m.as_ptr() as *mut T).unwrap(),
+                len: self.len,
+                layout: self.layout,
+                owner: Owner::Shared(m),
+            },
+            None => self,
+        }
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        matches!(self.owner, Owner::Shared(_))
     }
 }
 
@@ -102,10 +130,10 @@ impl<T> Drop for HugeBuf<T> {
         // first (no-op for the plain-data types used here).
         unsafe {
             std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(self.ptr.as_ptr(), self.len));
-            if self.large {
-                large_free(self.ptr.as_ptr() as *mut u8);
-            } else {
-                dealloc(self.ptr.as_ptr() as *mut u8, self.layout);
+            match self.owner {
+                Owner::Heap => dealloc(self.ptr.as_ptr() as *mut u8, self.layout),
+                Owner::Large => large_free(self.ptr.as_ptr() as *mut u8),
+                Owner::Shared(_) => {}
             }
         }
     }
@@ -123,7 +151,9 @@ impl<T> std::ops::Deref for HugeBuf<T> {
 impl<T> std::ops::DerefMut for HugeBuf<T> {
     #[inline(always)]
     fn deref_mut(&mut self) -> &mut [T] {
-        // SAFETY: as in `deref`, and `&mut self` is exclusive.
+        debug_assert!(!self.is_shared());
+        // SAFETY: as in `deref`, and `&mut self` is exclusive. (A shared
+        // buffer is never written: `into_shared` is the last step of a load.)
         unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }
 }

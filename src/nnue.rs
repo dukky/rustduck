@@ -539,6 +539,7 @@ impl I8Rows {
 
     /// The rows' bytes, row-major (`rows * stride`).
     fn bytes_mut(&mut self) -> &mut [i8] {
+        assert!(!self.lines.is_shared());
         // SAFETY: rows * stride bytes were allocated.
         unsafe { std::slice::from_raw_parts_mut(self.lines.as_mut_ptr() as *mut i8, self.rows * self.stride) }
     }
@@ -930,6 +931,7 @@ impl Network {
                 if kind == ROW_PAIR32 {
                     ft8.pair(32);
                 }
+                ft8.lines = ft8.lines.into_shared();
                 let mut net = Self::from_parts_kb(AlignedI16::new(&[]), kb, ft_b, out_w, out_b);
                 (net.ft8, net.ft_kind, net.auto) = (ft8, kind, kind);
                 net
