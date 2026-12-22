@@ -995,14 +995,13 @@ fn take_best_scored(moves: &mut Vec<(Move, i32)>) -> Option<Move> {
         return None;
     }
 
-    let mut best_idx = 0usize;
-    let mut best_score = moves[0].1;
-    for (idx, &(_, score)) in moves.iter().enumerate().skip(1) {
-        if score > best_score {
-            best_score = score;
-            best_idx = idx;
-        }
+    // Score above, inverted index below: the maximum is the first of the best
+    // scores, found without a branch per move.
+    let mut best = i64::MIN;
+    for (idx, &(_, score)) in moves.iter().enumerate() {
+        best = best.max((score as i64) << 32 | (u32::MAX - idx as u32) as i64);
     }
+    let best_idx = (u32::MAX - best as u32) as usize;
     Some(moves.swap_remove(best_idx).0)
 }
 
