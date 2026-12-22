@@ -366,7 +366,7 @@ pub(crate) const LAYOUT_KB32M: KingLayout = KingLayout {
 
 /// The layout the engine runs. Switching it changes the net format (KB
 /// blocks of 768 feature rows): embed a net trained with the same layout.
-pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M_S4;
+pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M_Q4;
 
 /// Datagen label scale, in 1/1024: multiplies this net's search scores (net
 /// units) so training labels sit on one fixed scale across nets. Reference:
