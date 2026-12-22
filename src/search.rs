@@ -1023,10 +1023,11 @@ fn fifty_move_score(board: &mut Board, ply: usize) -> i32 {
     0
 }
 
-/// True for positions no sequence of legal moves can (sensibly) win:
-/// K vs K, KN vs K, KB vs K, KNN vs K, and kings plus any bishops that all
-/// stand on one square colour (covers KB vs KB same-coloured). Pure bitboard
-/// work; the leading popcount check rejects nearly every node immediately.
+/// Positions with no winning play against any defence: K vs K, KN vs K,
+/// KB vs K, KNN vs K, and kings plus two bishops on one square colour.
+/// KNN vs K can still contain a mate on the board: score it with
+/// `insufficient_material_score`. The leading popcount check rejects nearly
+/// every node immediately.
 #[inline]
 pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     let bb = &board.bb;
@@ -1058,6 +1059,45 @@ pub(crate) fn is_insufficient_material(board: &Board) -> bool {
     }
 }
 
+/// Exact score of a position `is_insufficient_material` accepts. Two knights
+/// cannot force mate, but the bare king may already be mated or have walked
+/// into mate in one. Every other KNN vs K position is a draw.
+#[cold]
+#[inline(never)]
+fn insufficient_material_score(board: &mut Board, ply: usize) -> i32 {
+    if (board.bb.pieces[0][1] | board.bb.pieces[1][1]).count_ones() == 2 {
+        two_knights_score(board, ply)
+    } else {
+        0
+    }
+}
+
+fn two_knights_score(board: &mut Board, ply: usize) -> i32 {
+    let stm = board.side_to_move;
+    let mut moves = Vec::with_capacity(32);
+    board.generate_legal_moves(false, &mut moves);
+    if moves.is_empty() {
+        return if board.is_in_check(stm) { -MATE_SCORE + ply as i32 } else { 0 };
+    }
+    if board.bb.pieces[color_index(stm)][1] == 0 {
+        return 0;
+    }
+    let mut replies = Vec::with_capacity(8);
+    for mv in moves {
+        let undo = board.make_move(mv);
+        let mut mate = board.is_in_check(board.side_to_move);
+        if mate {
+            board.generate_legal_moves(false, &mut replies);
+            mate = replies.is_empty();
+        }
+        board.undo_move(mv, undo);
+        if mate {
+            return MATE_SCORE - ply as i32 - 1;
+        }
+    }
+    0
+}
+
 pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) -> bool {
     if rep_stack.len() < 3 || halfmove_clock < 4 {
         return false;
@@ -1082,9 +1122,11 @@ pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) ->
 /// `is_repetition` would score as a draw (see `cycle.rs`). The scan stops at
 /// the last null move on the path.
 #[inline]
-fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search) -> bool {
+fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize) -> bool {
     let max_back = rep_stack.len() - 1 - search.null_idx;
     crate::cycle::upcoming_repetition(board, rep_stack, key, max_back)
+        && search.excluded[ply]
+            .is_none_or(|mv| crate::cycle::upcoming_repetition_except(board, rep_stack, key, max_back, mv))
 }
 
 pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) -> Option<String> {
@@ -1763,9 +1805,9 @@ fn negamax(
         return 0;
     }
     if is_insufficient_material(board) {
-        return 0;
+        return insufficient_material_score(board, ply);
     }
-    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search) {
+    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
         if beta <= 0 {
             return 0;
         }
@@ -1870,7 +1912,6 @@ fn negamax_body(
     let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
-
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
@@ -1880,9 +1921,9 @@ fn negamax_body(
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact => return tt_score,
-                Bound::Lower if tt_score >= beta => return tt_score,
-                Bound::Upper if tt_score <= alpha => return tt_score,
+                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
                 _ => {}
             }
         }
@@ -2721,11 +2762,11 @@ fn quiescence(
         }
         // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
         if ply > 0 && is_insufficient_material(board) {
-            return 0;
+            return insufficient_material_score(board, ply);
         }
         // Fail-soft floor: a forced draw is available when the repetition check
         // raised alpha to 0, so the node never scores below it.
-        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search) {
+        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
             alpha = 0;
             floor = 0;
             if alpha >= beta {
@@ -2744,9 +2785,9 @@ fn quiescence(
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact => return tt_score.max(floor),
-                Bound::Lower if tt_score >= beta => return tt_score.max(floor),
-                Bound::Upper if tt_score <= alpha => return tt_score.max(floor),
+                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
+                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
+                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
                 _ => {}
             }
         }
@@ -3702,6 +3743,95 @@ mod tests {
                 }
             }
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn warm_mate_does_not_survive_a_shorter_fifty_move_horizon() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut engine = EngineState::new();
+                engine.set_hash(1);
+                let mut board = Board::new();
+                let mut search = |clock, depth| {
+                    handle_position(
+                        &format!("position fen k7/8/2K5/2Q5/8/8/8/8 b - - {clock} 2"),
+                        &mut board, &mut engine,
+                    );
+                    handle_go(&format!("go depth {depth}"), &mut board, &mut engine);
+                    LAST_SEARCH_SCORE.with(|s| s.get())
+                };
+                assert!(search(0, 4) <= -MATE_SCORE + 1000);
+                assert!(search(98, 1).abs() < MATE_SCORE - 1000);
+                assert_eq!(search(98, 2), 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn two_knights_mate_or_draw() {
+        let score = |fen: &str| {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            assert!(is_insufficient_material(&board));
+            insufficient_material_score(&mut board, 3)
+        };
+        assert_eq!(score("5N1k/5K2/8/4N3/8/8/8/8 w - - 0 1"), MATE_SCORE - 4); // Ng6#
+        assert_eq!(score("5N1k/5K2/6N1/8/8/8/8/8 b - - 1 1"), -MATE_SCORE + 3);
+        assert_eq!(score("7k/5K2/8/5N2/8/8/8/7N b - - 0 1"), 0);
+        assert_eq!(score("8/8/4k3/8/8/3KNN2/8/8 w - - 0 1"), 0);
+        assert_eq!(score("8/8/4k3/8/8/3KN3/8/8 w - - 0 1"), 0);
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut board = Board::new();
+            let mut engine = EngineState::new();
+            handle_position("position fen 5N1k/5K2/8/4N3/8/8/8/8 w - - 0 1", &mut board, &mut engine);
+            assert_eq!(handle_go("go depth 1", &mut board, &mut engine).as_deref(), Some("e5g6"));
+            assert_eq!(LAST_SEARCH_SCORE.with(|s| s.get()), MATE_SCORE - 1);
+        }).unwrap().join().unwrap();
+    }
+
+    /// Exhaustive (up to symmetry): with the bare king to move and not yet
+    /// mated, some legal reply always avoids mate in one, so scoring KNN vs K
+    /// one move deep is exact.
+    #[test]
+    #[ignore]
+    fn bare_king_always_escapes_two_knights() {
+        let mut board = Board::new();
+        let (mut moves, mut checked) = (Vec::new(), 0u32);
+        for bk in [0u8, 1, 2, 3, 9, 10, 11, 18, 19, 27] {
+            for wk in 0..64u8 {
+                for n1 in 0..64u8 {
+                    for n2 in n1 + 1..64u8 {
+                        if wk == bk || [bk, wk].contains(&n1) || [bk, wk].contains(&n2) {
+                            continue;
+                        }
+                        if (wk / 8).abs_diff(bk / 8).max((wk % 8).abs_diff(bk % 8)) < 2 {
+                            continue;
+                        }
+                        let mut grid = [b'1'; 64];
+                        for (sq, c) in [(bk, b'k'), (wk, b'K'), (n1, b'N'), (n2, b'N')] {
+                            grid[sq as usize] = c;
+                        }
+                        let rows: Vec<&str> =
+                            (0..8).rev().map(|r| std::str::from_utf8(&grid[r * 8..r * 8 + 8]).unwrap()).collect();
+                        board.set_fen(&format!("{} b - - 0 1", rows.join("/")));
+                        board.generate_legal_moves(false, &mut moves);
+                        let safe = moves.is_empty()
+                            || moves.iter().any(|&mv| {
+                                let undo = board.make_move(mv);
+                                let score = insufficient_material_score(&mut board, 0);
+                                board.undo_move(mv, undo);
+                                score == 0
+                            });
+                        assert!(safe, "bk {bk} wk {wk} knights {n1} {n2}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000_000);
     }
 
     #[test]

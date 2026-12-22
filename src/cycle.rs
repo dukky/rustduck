@@ -193,6 +193,21 @@ impl CycleTable {
 /// `is_repetition`, a single earlier occurrence counts, whether it lies in the
 /// search tree or in the game before the root.
 pub(crate) fn upcoming_repetition(board: &Board, history: &[u64], key: u64, max_back: usize) -> bool {
+    scan(board, history, key, max_back, None)
+}
+
+/// `upcoming_repetition` by a move other than `excluded`: a move excluded by
+/// singular verification cannot supply the draw.
+#[cold]
+#[inline(never)]
+pub(crate) fn upcoming_repetition_except(
+    board: &Board, history: &[u64], key: u64, max_back: usize, excluded: Move,
+) -> bool {
+    scan(board, history, key, max_back, Some(excluded))
+}
+
+#[inline(always)]
+fn scan(board: &Board, history: &[u64], key: u64, max_back: usize, excluded: Option<Move>) -> bool {
     let len = history.len();
     if len == 0 {
         return false;
@@ -230,7 +245,9 @@ pub(crate) fn upcoming_repetition(board: &Board, history: &[u64], key: u64, max_
                         4 => bishop_attacks(from, occ) | rook_attacks(from, occ),
                         _ => to_bit,
                     };
-                    if reach & to_bit != 0 {
+                    if reach & to_bit != 0
+                        && !excluded.is_some_and(|mv| mv.from() as usize == from && (1u64 << mv.to()) == to_bit)
+                    {
                         return true;
                     }
                 }
@@ -321,6 +338,25 @@ mod tests {
             }
         }
         (legal_hit, pseudo_hit)
+    }
+
+    #[test]
+    fn excluded_move_cannot_close_the_cycle() {
+        let zobrist = Zobrist::new();
+        let mut board = Board::new();
+        board.set_startpos();
+        let mut history = vec![board_hash(&board, &zobrist)];
+        for uci in ["g1f3", "g8f6", "f3g1"] {
+            let mv = parse_uci_move(&mut board, uci).unwrap();
+            board.make_move(mv);
+            history.push(board_hash(&board, &zobrist));
+        }
+        let key = *history.last().unwrap();
+        let repeat = parse_uci_move(&mut board, "f6g8").unwrap();
+        let other = parse_uci_move(&mut board, "f6h5").unwrap();
+        assert!(upcoming_repetition(&board, &history, key, 3));
+        assert!(upcoming_repetition_except(&board, &history, key, 3, other));
+        assert!(!upcoming_repetition_except(&board, &history, key, 3, repeat));
     }
 
     #[test]
