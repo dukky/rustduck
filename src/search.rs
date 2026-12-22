@@ -253,7 +253,7 @@ fn update_correction(
     }
     let cap = best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv));
     match bound { Bound::Lower => { a("o4c lower: capture best",cap as i64); if !cap {a("o4d lower: informative",(best>corr_eval) as i64);} } Bound::Upper => { a("o4e upper: capture best",cap as i64); if !cap {a("o4f upper: informative",(best<corr_eval) as i64);} } _=>{} }
-    if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
+    if (bound != Bound::Upper || std::env::var_os("VCORR").is_none()) && best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
         return;
     }
     match bound {
@@ -2111,6 +2111,7 @@ fn negamax_body(
             .unwrap_or(false);
         if tt_entry.is_some_and(|e|e.depth as i32>=depth-3) { a("p8a probcut tt_says_no",tt_says_no as i64); if tt_says_no { a("p8b ...from a Lower bound",tt_entry.is_some_and(|e|e.bound==Bound::Lower) as i64);} }
         a("p8c static_eval<beta-?",(static_eval.unwrap_or(0)>=beta) as i64);
+        let low=tt_says_no && tt_entry.is_some_and(|e|e.bound==Bound::Lower); let tt_says_no = tt_says_no && !(low && std::env::var_os("VPC").is_some()); 
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             let see_threshold = probcut_beta - se;
             let mut picker = MovePicker::new(
@@ -2169,6 +2170,7 @@ fn negamax_body(
                 }
                 a("p8d probcut try cuts",(score>=probcut_beta) as i64);
                 if score >= probcut_beta {
+                     if low { a("y6 probcut node with Lower entry cuts",1); a("y6b its tt score>=beta",(score_from_tt(tt_entry.unwrap().score,ply)>=beta) as i64); }
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2184,6 +2186,7 @@ fn negamax_body(
         }
     }
 
+    if !in_check && excluded.is_none() && beta-alpha<=1 && depth>=5 { if let Some(e)=tt_entry { if e.bound==Bound::Lower && e.depth as i32>=depth-3 { a("y7 Lower-entry node reaches move loop; score>=beta",(score_from_tt(e.score,ply)>=beta) as i64); } } }
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
@@ -2481,7 +2484,7 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
-        let mut score;
+        let mut score; let mut reduction_dbg=0; let mut alpha_dbg=0;
         if idx == 0 {
             score = -negamax(
                 board,
@@ -2595,6 +2598,8 @@ fn negamax_body(
             } else {
                 0
             };
+            let mut fl=0; if quiet && !in_check && !gives_check && depth>=params.lmr_min_depth && idx>=params.lmr_min_move_index { let raw=engine.eval_cache.eval(board, child_key); let c=engine.corr.apply(&CorrIdx::new(board,Some(mv)), scale_static_eval(board, raw, &engine.search_params)); let th=alpha-13; fl = 1 + (-raw>th) as i32 + 2*(-c>th) as i32; }
+            reduction_dbg=fl; alpha_dbg=alpha;
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -2651,6 +2656,7 @@ fn negamax_body(
             }
         }
 
+        if idx>0 && !search.stop && reduction_dbg>0 { a(["","y1 neither: move beats alpha","y2 raw only","y3 corrected only","y4 both"][reduction_dbg as usize],(score>alpha_dbg) as i64); }
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -2668,6 +2674,7 @@ fn negamax_body(
         if alpha >= beta {
             let bonus = history_bonus(depth);
             if let Some(e)=picker.bufs.aud.iter().find(|e|e.0==mv).copied() { if stage!=Stage::Tt { let ra=picker.bufs.aud.iter().filter(|x|x.1>e.1).count() as i64; let rs=picker.bufs.aud.iter().filter(|x|x.2>e.2).count() as i64; a("q1d cut quiet rank now",ra); a("q1e cut quiet rank by sum",rs);
+              if !e.1.0 { let f=|x:&&(Move,(bool,i32),i32)| !x.1.0; a("q1h nonprio cut: rank by h",picker.bufs.aud.iter().filter(f).filter(|x|x.1>e.1).count() as i64); a("q1i nonprio cut: rank by h+ch",picker.bufs.aud.iter().filter(f).filter(|x|x.2>e.2).count() as i64); } else { let f=|x:&&(Move,(bool,i32),i32)| x.1.0; a("q1j prio cut: rank",picker.bufs.aud.iter().filter(f).filter(|x|x.1>e.1).count() as i64);}
               let b=e.1.0; a(if b {"q1f cut from priority"} else {"q1g cut from nonprio"},1); } }
             if stage==Stage::GoodCapture && picker.bufs.audc.len()>1 { let k=&picker.bufs.audc; let e=k.iter().find(|e|e.0==mv).copied().unwrap(); for (n,w) in [("c2d cut cap rank now",1),("c2e cut cap rank x64",64),("c2f cut cap rank x512",512),("c2g rank x4096",4096)] { a(n,k.iter().filter(|x|x.1 as i64+w*x.2 as i64>e.1 as i64+w*e.2 as i64).count() as i64);} }
             if quiet { a("k12 killer write in verification",excluded.is_some() as i64); }

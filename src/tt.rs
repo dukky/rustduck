@@ -297,6 +297,7 @@ impl TransTable {
             || data_age(victim_data) != current_age
             || depth.clamp(0, 254) + 4 > data_depth(victim_data);
 
+        if same_key { crate::search::a("h13c old-age entry 4+ deeper overwritten",(data_age(victim_data)!=current_age && depth+4<=data_depth(victim_data)) as i64); if data_age(victim_data)!=current_age && depth+4<=data_depth(victim_data) {crate::search::a("h13d depth lost",(data_depth(victim_data)-depth) as i64);} }
         if same_key { crate::search::a("h13 exact d0 over entry 5+ deeper",(bound==Bound::Exact && depth+4<=data_depth(victim_data)) as i64); crate::search::a("h13b rejected store",(!replace) as i64); }
         if replace {
             // Keep the old best move when the new search found none.
