@@ -187,18 +187,22 @@ thread_local! {
     static SCRATCH: Box<std::cell::UnsafeCell<Scratch>> = Box::new(std::cell::UnsafeCell::new(Scratch::new()));
 }
 
+/// The f32 tables come first and every row of them is a whole number of
+/// cache lines, so no vector load of a row straddles two lines (in a plain
+/// struct every 512-bit load did, and half of the 256-bit ones).
+#[repr(C, align(64))]
 #[derive(Clone)]
 pub(crate) struct HeadNet {
-    w1: Vec<W1Bucket>,
-    /// Per bucket, on CPUs whose L1 kernel is `l1_avx2::<0>` (else empty).
-    #[cfg(target_arch = "x86_64")]
-    merged: Vec<Option<Merged>>,
     b1: [[f32; H1]; BUCKETS],
     /// Transposed, `w2[b][k][m]` = W2[m][k], so L2 is 16 broadcast-multiply-adds.
     w2: [[[f32; H2]; H1]; BUCKETS],
     b2: [[f32; H2]; BUCKETS],
     w3: [[f32; H2]; BUCKETS],
     b3: [f32; BUCKETS],
+    w1: Vec<W1Bucket>,
+    /// Per bucket, on CPUs whose L1 kernel is `l1_avx2::<0>` (else empty).
+    #[cfg(target_arch = "x86_64")]
+    merged: Vec<Option<Merged>>,
     /// The file words, for `to_bytes`.
     raw: Vec<i16>,
 }
@@ -354,12 +358,14 @@ impl HeadNet {
                     _mm512_loadu_ps(self.b2[b].as_ptr().add(16)),
                 ];
                 let inputs = u.as_ptr().cast::<f32>();
-                for k in 0..KA {
+                let weights = self.w2[b].as_ptr().cast::<f32>();
+                let mut k = 0;
+                while k < KA {
                     let x = _mm512_set1_ps(*inputs.add(k));
-                    let weights = self.w2[b][k].as_ptr();
                     for (r, z) in accum.iter_mut().enumerate() {
-                        *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(16 * r)), x));
+                        *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(H2 * k + 16 * r)), x));
                     }
+                    k += 1;
                 }
                 [
                     _mm512_castps512_ps256(accum[0]),
@@ -372,16 +378,20 @@ impl HeadNet {
                 // lane (as the wide branch does), instead of first building
                 // 32 shuffled copies on the stack.
                 let inputs = u.as_ptr().cast::<f32>();
-                let w2 = &self.w2[b];
+                let weights = self.w2[b].as_ptr().cast::<f32>();
                 let mut z2 = [zero; H2 / 8];
                 for (r, z) in z2.iter_mut().enumerate() {
                     *z = _mm256_loadu_ps(self.b2[b].as_ptr().add(8 * r));
                 }
-                for k in 0..KA {
+                // A plain counter: `for k in 0..KA` was compiled to ten
+                // scalar instructions of loop control per two steps.
+                let mut k = 0;
+                while k < KA {
                     let uk = _mm256_set1_ps(*inputs.add(k));
                     for (r, z) in z2.iter_mut().enumerate() {
-                        *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(w2[k].as_ptr().add(8 * r)), uk));
+                        *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(weights.add(H2 * k + 8 * r)), uk));
                     }
+                    k += 1;
                 }
                 z2
             };
