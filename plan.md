@@ -39,8 +39,29 @@ make layout refitting routine, and bring forward the timed MCTS tactical probe. 
 | MCTS tactical probe next | **Adopted**: fix the time overrun, review, then a timed match, ahead of other new MCTS work. Batch and thread jobs already running finish. |
 | MCTS threads: equal total simulations first | **Adopted**, after the memory-growth fix. |
 | MCTS mixing rule by position type | **Later**, after the equal-weight comparison (question 8); judged by games only. |
-| Rustduck root challengers | **Pilot complete** ([run 51103178951](https://github.com/dukky/engine-learning/actions/runs/51103178951), 80 ms/move, 16 games each). Runner-up vs plain Rustduck 1–15–0. p1b vs runner-up 1–13–2. MCTS nominee vs runner-up 0–14–2. Reciprocal Rustduck verification vs MCTS alone 11–5–0. **Direct match** ([run 51120835555](https://github.com/dukky/engine-learning/actions/runs/51120835555), same clock) reciprocal hybrid vs plain Rustduck 0–21–11, score 32.8% [23.1%, 42.5%], both using `1bca86a7`. No time or illegal-move losses. **Model first running** ([run 51121836837](https://github.com/dukky/engine-learning/actions/runs/51121836837)), p1b alone, top four verified, and top four plus a shallow Rustduck nominee, at 30 and 80 ms/move vs plain Rustduck. |
+| Rustduck root challengers | **Pilot complete** ([run 51103178951](https://github.com/dukky/engine-learning/actions/runs/51103178951), 80 ms/move, 16 games each). Runner-up vs plain Rustduck 1–15–0. p1b vs runner-up 1–13–2. MCTS nominee vs runner-up 0–14–2. Reciprocal Rustduck verification vs MCTS alone 11–5–0. **Direct match** ([run 51120835555](https://github.com/dukky/engine-learning/actions/runs/51120835555), same clock) reciprocal hybrid vs plain Rustduck 0–21–11, score 32.8% [23.1%, 42.5%], both using `1bca86a7`. **Model-first pilot** ([run 51121836837](https://github.com/dukky/engine-learning/actions/runs/51121836837), 30/80 ms pooled, 16 games per arm vs Rustduck): p1b 0–0–16, top four verified to depth 8 0–1–15, top four plus shallow Rustduck nominee 0–2–14. No time or illegal losses. Reopen by measuring shortlist coverage and keeping the candidate set fixed while letting verification use the full clock. |
 | Look for a 20% cheaper evaluation | **Not as a search for narrower nets**: `sp-shape` found none likely to pay at equal time. The open part is the layers after the transformer (12-16% of cycles): a cheaper head such as H1 = 16 is unmeasured; time it on CPU first. |
+
+**Handoff to the MCTS coordinator.** Treat the external Rustduck verifier as
+an MCTS-side candidate. It improved on the pilot's MCTS control (11–5–0),
+then lost to full-budget Rustduck (0–21–11). Plan a paired match against the
+current MCTS build at its usual clock, charging the verification to the same
+clock, with the current configuration as the control. Keep this distinct
+from the native tactical probe, which mixes shallow alpha-beta scores into
+MCTS. The Rustduck-side challengers did not earn a follow-up strength test.
+The p1b model-first pilot leaves shortlist coverage and full-budget
+verification open.
+
+The code, CI settings and results are committed in the separate
+`dukky/engine-learning` repository. The three experiment branches are
+[`rustduck-root-hybrids`](https://github.com/dukky/engine-learning/tree/rustduck-root-hybrids)
+(original pilot and UCI adapter),
+[`rustduck-root-hybrids-direct`](https://github.com/dukky/engine-learning/tree/rustduck-root-hybrids-direct)
+(direct match), and
+[`rustduck-p1b-shortlist`](https://github.com/dukky/engine-learning/tree/rustduck-p1b-shortlist)
+(model-first modes and [combined experiment notes](https://github.com/dukky/engine-learning/blob/rustduck-p1b-shortlist/experiments/t80-bootstrap/ROOT-HYBRIDS.md)).
+All three branch tips are published. None of the experiments changed the
+Rustduck engine.
 
 ### Coordinator handoff, 22 Dec (Codex and Sol)
 
