@@ -366,6 +366,7 @@ thread_local! {
 
 pub(crate) struct Search {
     pub(crate) nodes: u64,
+    pub(crate) dg: Box<crate::treegrow::Diag>,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
     deadline: Option<Instant>,
@@ -418,6 +419,7 @@ impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
+            dg: crate::treegrow::Diag::new(),
             node_limit: u64::MAX,
             deadline,
             stop: false,
@@ -1300,6 +1302,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             completed_depth = d;
+            search.dg.print(d);
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
             }
@@ -1405,7 +1408,9 @@ fn aspiration_search(
     // (default 0: linear widening, the original rule).
     let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
     loop {
+        let n0 = search.nodes;
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
+        if result.2 && d >= 4 && (result.0 <= alpha || result.0 >= beta) { search.dg.asp_fail += search.nodes - n0; }
         if !result.2 || d < 4 {
             return result;
         }
@@ -1587,6 +1592,7 @@ fn search_root(
 
         let mut score;
         if idx == 0 {
+search.dg.next = crate::treegrow::FIRST;
             score = -negamax(
                 board,
                 depth - 1,
@@ -1608,6 +1614,7 @@ fn search_root(
             } else {
                 0
             };
+search.dg.next = if reduction > 0 { crate::treegrow::REDUCED } else { crate::treegrow::LATE };
             score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -1628,6 +1635,7 @@ fn search_root(
             if reduction > 0 && score > alpha && !search.stop {
                 // The reduced search says this move might beat alpha; verify it
                 // at full depth before accepting the score.
+search.dg.next = crate::treegrow::RE_ZW;
                 score = -negamax(
                     board,
                     depth - 1,
@@ -1645,6 +1653,7 @@ fn search_root(
                 );
             }
             if score > alpha && score < beta && !search.stop {
+search.dg.next = crate::treegrow::RE_PV;
                 score = -negamax(
                     board,
                     depth - 1,
@@ -1730,6 +1739,29 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
 }
 
 fn negamax(
+    board: &mut Board,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    prev_move: Option<Move>,
+    allow_null: bool,
+    known_in_check: Option<bool>,
+    // Expected cut node: a null-window node whose parent expects it to fail
+    // high (alternates on null-window chains; never true at PV nodes).
+    cut_node: bool,
+) -> i32 {
+    let saved = search.dg.enter(false, beta - alpha > 1, cut_node, depth);
+    let r = negamax_in(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+    search.dg.leave(saved);
+    r
+}
+
+fn negamax_in(
     board: &mut Board,
     depth: i32,
     alpha: i32,
@@ -1840,6 +1872,7 @@ fn negamax_body(
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
         depth += 1;
+        search.dg.mask |= crate::treegrow::CHECK_BIT;
     }
 
     let mate_low = -MATE_SCORE + ply as i32;
@@ -1867,10 +1900,36 @@ fn negamax_body(
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
     let tt_entry = engine.tt.probe(key);
+    // 0 none, 1 lower/exact >= beta, 2 upper/exact < beta (any depth), 3 other
+    let dg_tt: u8 = match &tt_entry {
+        None => 0,
+        Some(e) => {
+            let v = score_from_tt(e.score, ply);
+            match e.bound {
+                Bound::Lower | Bound::Exact if v >= beta => 1,
+                Bound::Upper | Bound::Exact if v < beta => 2,
+                _ => 3,
+            }
+        }
+    };
     let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
 
+    if excluded.is_none() {
+        let st = match &tt_entry {
+            None => 0,
+            Some(e) => {
+                let iir = e.best.is_none() && depth >= crate::tunables::iir_min_depth();
+                if (e.depth as i32) < if iir { depth - 1 } else { depth } { 1 } else {
+                    let v = score_from_tt(e.score, ply);
+                    let c = !pv_node && match e.bound { Bound::Exact => true, Bound::Lower => v >= beta, Bound::Upper => v <= alpha };
+                    if c { 3 } else { 2 }
+                }
+            }
+        };
+        search.dg.tt[depth.clamp(0, 31) as usize][st] += 1;
+    }
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
@@ -1989,6 +2048,8 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+let dg_n0 = search.nodes;
+search.dg.next = crate::treegrow::NULL;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2012,6 +2073,7 @@ fn negamax_body(
             board.fullmove_number = old_fullmove;
             board.side_to_move = old_side;
 
+            search.dg.spec(crate::treegrow::NULL, key, depth, (score >= beta) as u8, cut_node, static_eval.unwrap_or(0) - beta, dg_tt, search.nodes - dg_n0);
             if search.stop {
                 return 0;
             }
@@ -2042,6 +2104,7 @@ fn negamax_body(
             })
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
+            let dg_n0 = search.nodes;
             let see_threshold = probcut_beta - se;
             let mut picker = MovePicker::new(
                 board,
@@ -2063,6 +2126,7 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+search.dg.next = crate::treegrow::PROBCUT;
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -2076,6 +2140,7 @@ fn negamax_body(
                     Some(mv),
                 );
                 if score >= probcut_beta && !search.stop {
+search.dg.next = crate::treegrow::PROBCUT;
                     score = -negamax(
                         board,
                         depth - 1 - PROBCUT_REDUCTION,
@@ -2098,6 +2163,7 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    search.dg.spec(crate::treegrow::PROBCUT, key, depth, 1, cut_node, se - beta, dg_tt, search.nodes - dg_n0);
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2110,6 +2176,7 @@ fn negamax_body(
                     return score;
                 }
             }
+            if search.nodes > dg_n0 { search.dg.spec(crate::treegrow::PROBCUT, key, depth, 0, cut_node, se - beta, dg_tt, search.nodes - dg_n0); }
         }
     }
 
@@ -2214,6 +2281,8 @@ fn negamax_body(
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
+let dg_n0 = search.nodes;
+search.dg.next = crate::treegrow::VERIF;
                     let s = negamax(
                         board,
                         (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
@@ -2233,6 +2302,7 @@ fn negamax_body(
                     if search.stop {
                         return 0;
                     }
+                    search.dg.spec(crate::treegrow::VERIF, key, depth, if s < singular_beta { 1 } else if singular_beta >= beta && beta - alpha <= 1 { 2 } else if tt_score >= beta { 3 } else { 0 }, cut_node, tt_score - beta, dg_tt, search.nodes - dg_n0);
                     if s < singular_beta {
                         extension = 1;
                     } else if singular_beta >= beta && beta - alpha <= 1 {
@@ -2410,6 +2480,7 @@ fn negamax_body(
 
         let mut score;
         if idx == 0 {
+search.dg.next = if extension > 0 { crate::treegrow::FIRST_EXT } else { crate::treegrow::FIRST };
             score = -negamax(
                 board,
                 depth - 1 + extension,
@@ -2521,6 +2592,7 @@ fn negamax_body(
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
+search.dg.next = if reduced { crate::treegrow::REDUCED } else { crate::treegrow::LATE };
             score = -negamax(
                 board,
                 reduced_depth,
@@ -2538,6 +2610,7 @@ fn negamax_body(
             );
 
             if reduced && score > alpha && !search.stop {
+search.dg.next = crate::treegrow::RE_ZW;
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2556,6 +2629,7 @@ fn negamax_body(
             }
 
             if score > alpha && score < beta && !search.stop {
+search.dg.next = crate::treegrow::RE_PV;
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2690,6 +2764,29 @@ struct AfterNegamax {
 }
 
 fn quiescence(
+    board: &mut Board,
+    alpha: i32,
+    beta: i32,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    ply: usize,
+    handoff: Option<AfterNegamax>,
+    // The move that led here (continuation correction history).
+    prev_move: Option<Move>,
+) -> i32 {
+    if handoff.is_some() {
+        search.dg.handoff += 1;
+        return quiescence_in(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    }
+    let saved = search.dg.enter(true, false, false, 0);
+    let r = quiescence_in(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    search.dg.leave(saved);
+    r
+}
+
+fn quiescence_in(
     board: &mut Board,
     mut alpha: i32,
     beta: i32,

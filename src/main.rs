@@ -12,6 +12,7 @@ mod nnue;
 mod psqt;
 mod search;
 mod syzygy;
+mod treegrow;
 mod tt;
 mod tune;
 mod tunables;
