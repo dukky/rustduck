@@ -643,6 +643,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
 
     let start = Instant::now();
     let mut total_nodes = 0u64;
+    crate::tape::start(depth as usize);
     for fen in BENCH_FENS {
         engine.clear_for_new_game();
         handle_position(&format!("position fen {}", fen), board, engine);
@@ -650,6 +651,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
         total_nodes += engine.last_search_nodes;
     }
     let ms = (start.elapsed().as_millis() as u64).max(1);
+    crate::tape::stop();
 
     engine.own_book = saved_book;
     engine.threads = saved_threads;
