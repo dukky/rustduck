@@ -156,6 +156,10 @@ tunables! {
     corr_weight_nonpawn, "CorrWeightNonPawn", 50, 0, 256;
     corr_weight_minor, "CorrWeightMinor", 47, 0, 256;
     corr_weight_cont, "CorrWeightCont", 42, 0, 256;
+    // Last two moves together. A least-squares fit of the eval error on this entry and the
+    // one-move entry (bench at depth 14 and 16) asks for weights 120-137 and 77-79; the
+    // one-move weight in use is a little over half its fitted value, and so is this one.
+    corr_weight_pair, "CorrWeightPair", 64, 0, 256;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
     capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
     capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;

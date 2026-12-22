@@ -40,7 +40,12 @@ const NO_EVAL: i32 = i32::MIN;
 //   - pawn structure (CK_PAWN),
 //   - non-pawn pieces (N, B, R, Q, K) of white, and of black (CK_NONPAWN),
 //   - knights + bishops + kings of both colours (CK_MINOR),
-//   - continuation: the previous move's piece and to-square.
+//   - continuation: the previous move's piece and to-square,
+//   - pair: the last two moves together, the side to move's own and the reply
+//     (one table; the moved pieces' colours already say who is to move). What
+//     a reply says about the eval error depends on what it replies to: a
+//     recapture and the same piece going to the same square unprovoked share
+//     a continuation entry, but not a pair entry.
 //
 // Keys: hashed from the bitboards at the node (`CorrIdx::new`), not kept in
 // make/undo. Each (colour, kind) bitboard is folded and multiplied by its own
@@ -71,6 +76,9 @@ const NO_EVAL: i32 = i32::MIN;
 pub(crate) const CORR_BITS: u32 = 14;
 pub(crate) const CORR_SIZE: usize = 1 << CORR_BITS;
 const CORR_WEIGHT_SHIFT: u32 = 10;
+// Last-two-moves table: 32k entries, 64 KB.
+const CORR_PAIR_BITS: u32 = 15;
+const CORR_PAIR_SIZE: usize = 1 << CORR_PAIR_BITS;
 const CK_PAWN: usize = 0;
 const CK_NONPAWN: [usize; 2] = [1, 2];
 const CK_MINOR: usize = 3;
@@ -78,7 +86,7 @@ const CK_COUNT: usize = 4;
 // Weights out of 2^CORR_WEIGHT_SHIFT, by CK_* slot: pawn, non-pawn white,
 // non-pawn black, minor; then continuation. Conservative: a table can
 // move the eval by at most weight * CorrLimit / 2^CORR_WEIGHT_SHIFT cp.
-// Defaults 64, 56, 56, 40 and continuation 40 (tunables CorrWeight*).
+// Then the last two moves together. Defaults in tunables CorrWeight*.
 #[inline(always)]
 fn corr_weights() -> [i32; CK_COUNT] {
     let np = crate::tunables::corr_weight_nonpawn();
@@ -136,16 +144,32 @@ pub(crate) struct CorrIdx {
     slots: [u16; CK_COUNT],
     /// piece_index(moved piece) * 64 + to of the move that led here.
     cont: Option<u16>,
+    /// Slot of the last two moves together (`corr_pair_slot`).
+    pair: Option<u16>,
+}
+
+/// piece_index(moved piece) * 64 + to of the move that led to `board`.
+#[inline(always)]
+fn moved_to(board: &Board, prev_move: Option<Move>) -> Option<u16> {
+    let mv = prev_move?;
+    let piece = board.squares[mv.to() as usize]?;
+    Some((crate::tt::piece_index(piece) * 64 + mv.to() as usize) as u16)
+}
+
+/// Slot for the side to move's own previous move followed by the reply. The
+/// product of the pair's number (below 768 * 768) with an odd constant (2^32
+/// over the golden ratio) spreads neighbouring pairs over the table.
+#[inline(always)]
+fn corr_pair_slot(own: u16, reply: u16) -> u16 {
+    ((own as u32 * 768 + reply as u32).wrapping_mul(0x9E37_79B9) >> (32 - CORR_PAIR_BITS)) as u16
 }
 
 impl CorrIdx {
+    /// `cont`: `moved_to` of the move that led here; `own`: that of the move before it.
     #[inline]
-    fn new(board: &Board, prev_move: Option<Move>) -> Self {
+    fn new(board: &Board, cont: Option<u16>, own: Option<u16>) -> Self {
         let keys = corr_keys(&board.bb);
-        let cont = prev_move.and_then(|mv| {
-            let piece = board.squares[mv.to() as usize]?;
-            Some((crate::tt::piece_index(piece) * 64 + mv.to() as usize) as u16)
-        });
+        let pair = own.zip(cont).map(|(o, r)| corr_pair_slot(o, r));
         Self {
             stm: color_index(board.side_to_move),
             slots: [
@@ -155,6 +179,7 @@ impl CorrIdx {
                 (keys[3] >> (64 - CORR_BITS)) as u16,
             ],
             cont,
+            pair,
         }
     }
 }
@@ -165,16 +190,19 @@ pub(crate) struct CorrectionHistory {
     tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
     /// [side to move][piece_index(moved piece) * 64 + to]
     cont: [[i16; 12 * 64]; 2],
+    /// [corr_pair_slot]; the moved pieces' colours already say who is to move.
+    pair: [i16; CORR_PAIR_SIZE],
 }
 
 impl CorrectionHistory {
     pub(crate) fn new_boxed() -> Box<Self> {
-        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2] })
+        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2], pair: [0; CORR_PAIR_SIZE] })
     }
 
     pub(crate) fn clear(&mut self) {
         self.tables.as_flattened_mut().as_flattened_mut().fill(0);
         self.cont.as_flattened_mut().fill(0);
+        self.pair.fill(0);
     }
 
     /// Correction in centipawns for the side to move.
@@ -188,6 +216,9 @@ impl CorrectionHistory {
         }
         if let Some(i) = idx.cont {
             sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
+        }
+        if let Some(i) = idx.pair {
+            sum += crate::tunables::corr_weight_pair() * self.pair[i as usize] as i32;
         }
         sum >> CORR_WEIGHT_SHIFT
     }
@@ -214,6 +245,9 @@ impl CorrectionHistory {
         }
         if let Some(i) = idx.cont {
             gravity(&mut self.cont[idx.stm][i as usize], bonus);
+        }
+        if let Some(i) = idx.pair {
+            gravity(&mut self.pair[i as usize], bonus);
         }
     }
 }
@@ -377,6 +411,9 @@ pub(crate) struct Search {
     /// Singular extensions taken on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
+    /// `moved_to` of the move that led to each ply (None at the root and after
+    /// a null move), for the last-two-moves correction.
+    line: [Option<u16>; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
@@ -424,6 +461,7 @@ impl Search {
             stop_on_input_close: false,
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
+            line: [None; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
@@ -433,6 +471,18 @@ impl Search {
             smp: None,
             flushed_nodes: 0,
         }
+    }
+
+    /// Records the move that led to `ply`; returns it and the one before it.
+    /// Quiescence can pass the ply arrays, where there is no earlier move.
+    #[inline]
+    fn enter_line(&mut self, board: &Board, prev_move: Option<Move>, ply: usize) -> (Option<u16>, Option<u16>) {
+        let moved = moved_to(board, prev_move);
+        if let Some(slot) = self.line.get_mut(ply) {
+            *slot = moved;
+        }
+        let own = ply.checked_sub(1).and_then(|p| self.line.get(p).copied().flatten());
+        (moved, own)
     }
 
     /// Add the nodes searched since the last flush to the shared total.
@@ -1598,7 +1648,7 @@ fn search_root(
         let raw = root_entry
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
-        let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
+        let corr = engine.corr.apply(&CorrIdx::new(board, None, None), scale_static_eval(board, raw, &engine.search_params));
         tt_refine_eval(root_entry, corr, 0)
     };
     order_moves(
@@ -1907,6 +1957,8 @@ fn negamax_body(
         depth = 1;
     }
 
+    // Written in check too: the children read it as their own previous move.
+    let (moved, own_moved) = search.enter_line(board, prev_move, ply);
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
     let tt_entry = engine.tt.probe(key);
@@ -1951,7 +2003,7 @@ fn negamax_body(
                 .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
         )
     };
-    let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
+    let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, moved, own_moved));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -2795,6 +2847,7 @@ fn quiescence(
     }
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    let (moved, own_moved) = search.enter_line(board, prev_move, ply);
     let mut best_move = None;
     let raw_static_eval = if in_check {
         None
@@ -2808,7 +2861,7 @@ fn quiescence(
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .map(|raw| scale_static_eval(board, raw, &engine.search_params))
-        .map(|raw| tt_refine_eval(tt_entry, engine.corr.apply(&CorrIdx::new(board, prev_move), raw), ply));
+        .map(|raw| tt_refine_eval(tt_entry, engine.corr.apply(&CorrIdx::new(board, moved, own_moved), raw), ply));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3616,6 +3669,54 @@ mod tests {
 
     /// Each correction key depends on exactly its slice of the position.
     #[test]
+    fn pair_correction_follows_the_last_two_moves() {
+        let mut search = Search::new(None);
+        let mut board = Board::new();
+        // Plays `moves` from the start position, recording each ply as the
+        // search does; None is a null move. Returns the last ply's index.
+        let mut walk = |moves: &[Option<&str>]| {
+            board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+            let mut idx = CorrIdx::new(&board, None, None);
+            for (i, uci) in moves.iter().enumerate() {
+                let mv = uci.map(|u| parse_uci_move(&mut board, u).expect("legal move"));
+                match mv {
+                    Some(mv) => drop(board.make_move(mv)),
+                    None => board.side_to_move = board.side_to_move.opposite(),
+                }
+                let (cont, own) = search.enter_line(&board, mv, i + 1);
+                idx = CorrIdx::new(&board, cont, own);
+            }
+            idx
+        };
+        let base = walk(&[Some("e2e4"), Some("e7e5")]);
+        let other_own = walk(&[Some("d2d4"), Some("e7e5")]);
+        let longer = walk(&[Some("g1f3"), Some("a7a6"), Some("e2e4"), Some("e7e5")]);
+        assert!(base.pair.is_some());
+        assert_eq!(base.cont, other_own.cont);
+        assert_ne!(base.pair, other_own.pair);
+        assert_eq!(base.pair, longer.pair);
+        // One move, or a null move in between, is no pair.
+        assert_eq!(walk(&[Some("e2e4")]).pair, None);
+        assert_eq!(walk(&[Some("e2e4"), None]).pair, None);
+        assert_eq!(walk(&[Some("e2e4"), None, Some("d2d4")]).pair, None);
+
+        // An update moves the eval through the pair entry, for that pair only.
+        let mut corr = CorrectionHistory::new_boxed();
+        corr.update(&base, 8, 200);
+        let with = corr.correction(&base);
+        let mut no_pair = base;
+        no_pair.pair = None;
+        assert!(with > corr.correction(&no_pair));
+        assert_eq!(corr.pair[other_own.pair.unwrap() as usize], 0);
+        corr.clear();
+        assert_eq!(corr.correction(&base), 0);
+
+        // Quiescence can run past the ply arrays.
+        search.enter_line(&board, None, MAX_PLY);
+        search.enter_line(&board, None, MAX_PLY + 40);
+    }
+
+    #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();
         board.set_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
@@ -3688,7 +3789,7 @@ mod tests {
                     let keys = corr_keys(&board.bb);
                     assert_eq!(keys, corr_keys(&board.recompute_bb()), "after {mv:?} from {fen}");
                     let pawns = (board.bb.pieces[0][0], board.bb.pieces[1][0]);
-                    pawn_structs.insert(pawns, CorrIdx::new(&board, Some(mv)).slots[CK_PAWN]);
+                    pawn_structs.insert(pawns, CorrIdx::new(&board, moved_to(&board, Some(mv)), None).slots[CK_PAWN]);
                     line.push((mv, undo, before));
                 }
                 while let Some((mv, undo, before)) = line.pop() {
