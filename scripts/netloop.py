@@ -49,7 +49,7 @@ EPOCH_RE = re.compile(
     r"^epoch (\d+) lr (\S+) train (\S+) val (\S+) \(quantized (\S+)\)(?: mean\|eval\| (\S+)cp)?",
     re.MULTILINE)
 HEADER_RE = re.compile(r"^train H=(\d+) buckets=(\d+) .*?epochs=(\d+) x (\d+)", re.MULTILINE)
-KB_RE = re.compile(r"^train H=\d+ buckets=\d+ king-buckets=(\w+)", re.MULTILINE)
+KB_RE = re.compile(r"^train H=\d+ buckets=\d+ king-buckets=([\w-]+)", re.MULTILINE)
 START_RE = re.compile(r"^start val loss (\S+)", re.MULTILINE)
 BEST_SCALE_RE = re.compile(r"^best scale x(\S+): loss (\S+) mean\|eval\| (\S+)cp", re.MULTILINE)
 
@@ -100,6 +100,9 @@ KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAY
                 "kb16m": ("LAYOUT_KB16M", 16), "kb32m": ("LAYOUT_KB32M", 32),
                 "kb16m-e2": ("LAYOUT_KB16M_E2", 32), "kb16m-e4": ("LAYOUT_KB16M_E4", 64),
                 "kb16m-s4": ("LAYOUT_KB16M_S4", 64), "kb64-l5": ("LAYOUT_KB64_L5", 64)}
+# The trainer's checkpoint header: magic, and layout ids in the order of its LAYOUTS table.
+CKPT_MAGIC = b"RFNNT2\0\0"
+LAYOUT_IDS = ("none", "m1", "kb4", "kb4m", "kb8m", "kb16m", "kb16m-e4", "kb16m-e2", "kb32m", "kb16m-s4", "kb64-l5")
 KING_LAYOUT_RE = r"^(pub\(crate\) const KING_LAYOUT: KingLayout = )(LAYOUT_\w+);"
 
 
@@ -138,6 +141,34 @@ def parse_log(text):
                             "quant": float(m.group(5)),
                             "eval": float(m.group(6)) if m.group(6) else None})
     return out
+
+
+def net_layout(net):
+    """King layout a net file was trained with, or None if unknown. The file itself
+    does not say; the trainer's checkpoint or log beside it (same stem) does."""
+    net = Path(net).expanduser()
+    stem = net.with_name(re.sub(r"(\.e\d+)?\.bin$", "", net.name))
+    ckpt = Path(f"{stem}.ckpt")
+    if ckpt.is_file():
+        with open(ckpt, "rb") as f:
+            head = f.read(24)
+        if len(head) == 24 and head[:8] == CKPT_MAGIC:
+            i = head[20]  # word 1 (little-endian): output buckets | layout id << 32 | ...
+            return LAYOUT_IDS[i] if i < len(LAYOUT_IDS) else None
+    log = Path(f"{stem}.log")
+    if log.is_file():
+        text = log.read_text(errors="replace")
+        if HEADER_RE.search(text):
+            return parse_log(text)["king_buckets"] or "none"
+    return None
+
+
+def check_layout(net, want):
+    """Refuse a net of the same block count but another king layout: its rows
+    would load without an error and mean something else (kb16m-s4 / kb64-l5)."""
+    have = net_layout(net)
+    if have in KING_LAYOUTS and have != want and KING_LAYOUTS[have][1] == KING_LAYOUTS[want][1] > 1:
+        die(f"{net} was trained with king layout {have}, not {want}: same size, different rows")
 
 
 def summary_text(name, p):
@@ -254,6 +285,9 @@ def cmd_train(args, extra):
     cmd = [train_binary(args), "train", "--data", pool, "--val", val, "--out", out,
            "--hidden", args.hidden, "--buckets", args.buckets, "--epochs", args.epochs]
     if args.init:
+        layouts = [b for a, b in zip(extra, extra[1:]) if a == "--king-buckets"]
+        if layouts and layouts[-1] in KING_LAYOUTS:  # the last one counts, as in the trainer
+            check_layout(args.init, layouts[-1])
         cmd += ["--init", Path(args.init).expanduser()]
     cmd += extra
     cmd = [str(c) for c in cmd]
@@ -341,6 +375,7 @@ def cmd_embed(args):
     net = Path(args.net).expanduser()
     if not net.exists():
         die(f"missing net {net}")
+    check_layout(net, args.king_buckets)
     layout_const, kb = KING_LAYOUTS[args.king_buckets]
     want = net_bytes(args.hidden, args.buckets, kb, args.head)
     if args.head and net.stat().st_size == net_bytes(args.hidden, args.buckets, kb, True, h1=32):
@@ -394,7 +429,7 @@ def cmd_embed(args):
                 ref = wt / "net/base-ref.bin"
                 shutil.copyfile(wt / "net/nnue.bin", ref)
                 ref_b = base_b or 1
-                ref_layout = base_layout[len("LAYOUT_"):].lower()
+                ref_layout = next(n for n, (c, _) in KING_LAYOUTS.items() if c == base_layout)
             else:
                 ref = Path(args.match_scale).expanduser()
                 ref_b = args.match_ref_buckets or args.buckets

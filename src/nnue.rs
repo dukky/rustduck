@@ -3754,12 +3754,8 @@ mod tests {
     /// One ply that refreshes both perspectives, for every row kind: with
     /// per-side bands only a capturing promotion that moves both sides'
     /// material over a band edge does, too rare for random games to reach.
-    #[test]
-    fn promotion_capture_refreshes_both_perspectives() {
-        if !(Active::EXPERTS > 1 && Active::PER_SIDE || Active::ROUTED) {
-            return;
-        }
-        let base = times4(Network::random_kb(47, 31, 100, KB));
+    fn promotion_capture_refreshes_both_for<L: Layout>() {
+        let base = times4(Network::random_kb(47, 31, 100, L::KB));
         for kind in [ROW_I16, ROW_I8, ROW_I8X4, ROW_PAIR32, ROW_I10] {
             let net = Arc::new(base.with_ft_kind(kind).unwrap());
             for (fen, promo) in [
@@ -3768,7 +3764,7 @@ mod tests {
             ] {
                 let mut board = Board::new();
                 board.set_fen(fen);
-                let mut st = NnueState::<Active>::new(net.clone(), &board);
+                let mut st = NnueState::<L>::new(net.clone(), &board);
                 // Twice: from empty finny entries, then from filled ones.
                 for _ in 0..2 {
                     let mv = crate::movegen::parse_uci_move(&mut board, promo).unwrap();
@@ -3776,7 +3772,7 @@ mod tests {
                     let undo = board.make_move(mv);
                     let top = st.top;
                     assert_eq!(st.stack.get_mut()[top].refresh, [true; 2], "{fen}");
-                    let full = Accumulator::refresh_with::<Active>(&net, &board);
+                    let full = Accumulator::refresh_with::<L>(&net, &board);
                     let (stm, n) = (board.side_to_move, board.bb.occ_all().count_ones());
                     assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "{} rows, {fen}", ft_kind_name(kind));
                     assert!(st.current().v == full.v, "{} rows, {fen}", ft_kind_name(kind));
@@ -3785,6 +3781,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn promotion_capture_refreshes_both_perspectives() {
+        promotion_capture_refreshes_both_for::<Kb16mS4>();
+        promotion_capture_refreshes_both_for::<Kb64L5>();
     }
 
     #[test]

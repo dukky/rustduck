@@ -47,7 +47,7 @@ KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAY
                 "kb4m": ("LAYOUT_KB4M", 4), "kb8m": ("LAYOUT_KB8M", 8),
                 "kb16m": ("LAYOUT_KB16M", 16), "kb32m": ("LAYOUT_KB32M", 32),
                 "kb16m-e2": ("LAYOUT_KB16M_E2", 32), "kb16m-e4": ("LAYOUT_KB16M_E4", 64),
-                "kb16m-s4": ("LAYOUT_KB16M_S4", 64)}
+                "kb16m-s4": ("LAYOUT_KB16M_S4", 64), "kb64-l5": ("LAYOUT_KB64_L5", 64)}
 REC = 32
 
 
