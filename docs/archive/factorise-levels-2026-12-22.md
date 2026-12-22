@@ -97,7 +97,8 @@ probe on the shipped net leaves little noise for sharing to remove at full scale
 `--levels-lr F,K,M,W` multiplies each level's learning rate (default 1,1,1,1, bit-identical).
 
 **Rule for the multipliers, written before any measurement.** Real shape (H1536, kb16m-s4, pairwise head, batch 16384) on the CPU
-trainer (fp32), the same batches for every version, constant rate, 200 batches, steps 101-200 measured. Three points: start `Hm1.bin` at 2e-4
+trainer (fp32), the same batches for every version, constant rate, 100 batches, steps 51-100 measured
+(cut from 200 after a timing run took 9 s a batch; no size was read). Data: `pool8`, L1013 and T80 April cuts, 36% T80 as in the arm's mix. Three points: start `Hm1.bin` at 2e-4
 (early); start `ctl-s1.bin` at 1e-4 (middle) and at 1e-5 (late), moments from zero for both versions. For FT row r, d_r = mean squared one-step change of
 its folded weights and n_r = its occurrences in the measured batches. Size R = sqrt(sum n_r d_r / sum n_r): what the accumulators see.
 
@@ -108,4 +109,4 @@ its folded weights and n_r = its occurrences in the measured batches. Size R = s
    share of batches they occur in (under 1%, 1-10%, 10-50%, 50-99%, over 99%) that holds at least 1% of occurrences.
 3. If 2 fails: F = W = a, K = M = b with b/a = 0.5, then 0.25, a matched as in 1; take the first that passes. If none does, no arm.
 
-Not part of the choice, but reported: the net change over the 100 steps, blocks, and the control with a second seed. Losses are not looked at.
+Not part of the choice, but reported: the net change over the 50 steps, blocks, and the control with a second seed. Losses are not looked at.
