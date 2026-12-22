@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.os }}-${{ matrix.tier }}
+    name: ${{ matrix.os }}-${{ matrix.tier }}${{ matrix.pgo && format('-pgo-{0}', matrix.pgo) || '' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -47,17 +47,29 @@ jobs:
           # v3 against an A/A of -0.6..+0.6%, i.e. ~+0.75%: not worth a binary
           # that crashes on CPUs without AVX-512.
           - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v2, cpu: x86-64-v2, ext: .exe }
-          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: true }
+          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe }
           - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v2, cpu: x86-64-v2, ext: "" }
-          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: true }
-          # pgo: profile-guided (scripts/build-pgo.sh, about 3% less time per node). It refuses to build
-          # on a runner whose CPU cannot run every SIMD path: re-run the failed job until it lands
-          # on one that can (Zen 5, Sapphire Rapids or later).
+          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v3, cpu: x86-64-v3, ext: "" }
           # ARM: NEON (and dotprod where the CPU reports it) need no tiers.
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux,   tier: aarch64,   cpu: "",        ext: "" }
           - { runner: macos-latest,     target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "" }
           # Intel Macs: every Mac that runs a supported macOS has AVX2.
           - { runner: macos-15-intel,   target: x86_64-apple-darwin,       os: macos,   tier: x86-64,    cpu: x86-64-v3, ext: "" }
+          # Profile-guided v3 builds (scripts/build-pgo.sh, about 3% less time per node). They need a
+          # runner whose CPU can run every SIMD path (6 of 12 could on 22 Dec 2026), hence several
+          # tries: the others skip, and `collect` ships the first one built, else the plain v3.
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 1 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 2 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 3 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 4 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 5 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 1 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 2 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 3 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 4 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 5 }
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1   # pinned, so a release can be rebuilt; the runners' stable on 22 Dec 2026
     defaults:
       run:
         shell: bash
@@ -66,10 +78,26 @@ jobs:
         with:
           fetch-depth: 0   # check_bench.py reads the newest Bench: trailer
 
-      - name: Install target
-        run: rustup target add ${{ matrix.target }}
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
+            --component llvm-tools --target ${{ matrix.target }}
+          rustc -Vv
+
+      - name: CPU check (PGO tries)
+        id: cpu
+        if: matrix.pgo
+        run: |
+          rc=0; PGO_PROBE=1 PGO_REQUIRE_ALL=1 scripts/build-pgo.sh || rc=$?
+          if [ $rc = 3 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### ${{ matrix.os }} PGO try ${{ matrix.pgo }}: skipped, the CPU lacks a SIMD path" >> "$GITHUB_STEP_SUMMARY"
+          elif [ $rc != 0 ]; then
+            exit $rc
+          fi
 
       - name: Name and version
+        if: steps.cpu.outputs.skip != 'true'
         id: meta
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -88,12 +116,14 @@ jobs:
           echo "$name $version"
 
       - name: Build
+        if: steps.cpu.outputs.skip != 'true'
         env:
           CPU: ${{ matrix.cpu }}
           TARGET: ${{ matrix.target }}
           NAME: ${{ steps.meta.outputs.name }}
           EXT: ${{ matrix.ext }}
           PGO: ${{ matrix.pgo }}
+          MSYS2_ENV_CONV_EXCL: RUSTFLAGS   # Git Bash would turn /STACK:n into a path
         run: |
           flags=""
           if [ -n "$CPU" ]; then flags="-C target-cpu=$CPU"; fi
@@ -102,13 +132,14 @@ jobs:
           if [[ "$TARGET" == *windows-msvc ]]; then flags="$flags -C link-arg=/STACK:8388608"; fi
           echo "RUSTFLAGS=$flags"
           RUSTFLAGS="$flags" cargo build --release --target "$TARGET"
-          if [ "$PGO" = true ]; then
+          if [ -n "$PGO" ]; then
             out="target/$TARGET/release/$NAME$EXT"
             cp "$out" "plain$EXT"   # bench and evalhash must equal the plain build's
             RUSTFLAGS="$flags" PGO_TARGET="$TARGET" PGO_REQUIRE_ALL=1 PGO_REFERENCE="plain$EXT" scripts/build-pgo.sh "$out"
           fi
 
       - name: Name binary
+        if: steps.cpu.outputs.skip != 'true'
         id: bin
         env:
           NAME: ${{ steps.meta.outputs.name }}
@@ -125,6 +156,7 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
 
       - name: CPU
+        if: steps.cpu.outputs.skip != 'true'
         run: |
           case "$RUNNER_OS" in
             Linux) lscpu | grep 'Model name'; grep -o -w -E 'avx2|avx512bw|avx512_vnni|avx_vnni|asimddp' /proc/cpuinfo | sort -u | tr '\n' ' '; echo ;;
@@ -133,6 +165,7 @@ jobs:
           esac
 
       - name: UCI smoke
+        if: steps.cpu.outputs.skip != 'true'
         env:
           BIN: ${{ steps.bin.outputs.file }}
         run: |
@@ -143,6 +176,7 @@ jobs:
           grep -qE '^bestmove [a-h][1-8][a-h][1-8]' <<<"$out"
 
       - name: Perft
+        if: steps.cpu.outputs.skip != 'true'
         env:
           BIN: ${{ steps.bin.outputs.file }}
         run: |
@@ -151,6 +185,7 @@ jobs:
           grep -qE 'perfttest summary ([0-9]+)/\1 passed' <<<"$out"
 
       - name: Bench (must equal the Bench trailer)
+        if: steps.cpu.outputs.skip != 'true'
         env:
           BIN: ${{ steps.bin.outputs.file }}
           BASE: ${{ steps.bin.outputs.base }}
@@ -165,9 +200,47 @@ jobs:
           echo "### $BASE: bench $nodes nodes, $nps nps, SIMD $simd" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
+        if: steps.cpu.outputs.skip != 'true'
         with:
-          name: ${{ steps.bin.outputs.base }}
+          name: ${{ matrix.pgo && format('pgo-{0}-{1}', matrix.os, matrix.pgo) || steps.bin.outputs.base }}
           path: dist/
+          if-no-files-found: error
+
+  # The files to ship: every plain build, with each v3 replaced by the first PGO
+  # try that built (same file name, its own bench line). None built: plain.
+  collect:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all
+      - name: Choose the v3 builds
+        run: |
+          mkdir out
+          for d in all/*/; do
+            case "$d" in all/pgo-*) ;; *) cp "$d"* out/ ;; esac
+          done
+          for os in linux windows; do
+            f=$(basename out/*-"$os"-x86-64-v3*.bench.md .bench.md)
+            test -f "out/$f"
+            pgo=""
+            for d in all/pgo-"$os"-*/; do [ -d "$d" ] && { pgo=$d; break; }; done
+            if [ -n "$pgo" ]; then
+              test -f "$pgo$f" && test -f "$pgo$f.bench.md"
+              cp "$pgo$f" "$pgo$f.bench.md" out/
+              echo "- \`$f\`: profile-guided build ($(basename "$pgo"))."
+            else
+              echo "::warning::$f: no runner could train every SIMD path, shipping the plain build" >&2
+              echo "- \`$f\`: plain, not PGO."
+            fi
+          done > out/pgo-notes.md
+          cat out/pgo-notes.md | tee -a "$GITHUB_STEP_SUMMARY"
+          (cd out && sha256sum *)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: out/
           if-no-files-found: error
 
   # Should an x86-64-v4 (AVX-512 at compile time) build ship next to v3? Both
@@ -224,7 +297,7 @@ jobs:
           EOF
 
   release:
-    needs: build
+    needs: collect
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -234,8 +307,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: release-files
           path: artifacts
-          merge-multiple: true
 
       - name: Draft release (not published)
         env:
@@ -258,8 +331,10 @@ jobs:
             echo "| Binary | Nodes | NPS (CI runner) | SIMD |"
             echo "|---|---|---|---|"
             cat artifacts/*.bench.md | sort
+            echo
+            cat artifacts/pgo-notes.md
           } > notes.md
           cat notes.md
-          rm artifacts/*.bench.md
+          rm artifacts/*.bench.md artifacts/pgo-notes.md
           (cd artifacts && sha256sum * > SHA256SUMS)
           gh release create "$TAG" artifacts/* --draft --title "$name $TAG" --notes-file notes.md --verify-tag

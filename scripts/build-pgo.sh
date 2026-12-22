@@ -6,12 +6,14 @@
 # 1. builds an instrumented binary (-Cprofile-generate) in target/pgo-gen,
 # 2. runs a training workload on it: `bench` at the default and a deeper
 #    depth, a short single-threaded `datagen` (the CI datagen hot path) and a
-#    1 s `go movetime`. On x86-64 it runs once per SIMD path (list below): a
+#    `go nodes` search (nothing timed, so the same compiler gives the same
+#    profile). On x86-64 it runs once per SIMD path (list below): a
 #    kernel the workload never reaches counts as cold and is compiled for size,
 #    which would slow the binary down on CPUs that use it. No path can run on a
-#    CPU without its instructions, so PGO_REQUIRE_ALL=1 (releases) refuses to
-#    build unless this CPU has them all (Zen 5, Sapphire Rapids and later) and
-#    the profile shows that each path's kernels ran,
+#    CPU without its instructions, so PGO_REQUIRE_ALL=1 (releases) exits with
+#    status 3 unless this CPU has them all (Zen 5, Sapphire Rapids and later),
+#    and with 1 if the profile shows that some path's kernels never ran.
+#    PGO_PROBE=1 only does the CPU check,
 # 3. merges the raw profiles with the toolchain's llvm-profdata,
 # 4. rebuilds with -Cprofile-use in target/pgo-use and copies the binary to
 #    the output path. target/release is never touched.
@@ -50,26 +52,9 @@ if [ -n "${PGO_TARGET:-}" ]; then CARGO_ARGS+=(--target "$PGO_TARGET"); SUBDIR="
 EXE=""
 NATIVE_PROF_DIR=$PROF_DIR   # the profile dir as rustc and the engine see it
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) EXE=.exe; NATIVE_PROF_DIR=$(cygpath -m "$PROF_DIR") ;;
+  MINGW*|MSYS*|CYGWIN*) EXE=.exe; NATIVE_PROF_DIR=$(cygpath -m "$PROF_DIR")
+    export MSYS2_ENV_CONV_EXCL=RUSTFLAGS ;;   # flags such as /STACK:n are not paths
 esac
-
-find_profdata() {
-  local sysroot p
-  sysroot=$(rustc --print sysroot)
-  for p in "$sysroot"/lib/rustlib/*/bin/llvm-profdata$EXE; do
-    if [ -x "$p" ]; then echo "$p"; return 0; fi
-  done
-  return 1
-}
-
-PROFDATA=$(find_profdata || true)
-if [ -z "$PROFDATA" ]; then
-  echo "build-pgo: installing llvm-tools-preview" >&2
-  rustup component add llvm-tools-preview >&2
-  PROFDATA=$(find_profdata) || { echo "build-pgo: llvm-profdata not found" >&2; exit 1; }
-fi
-
-t0=$(date +%s)
 
 # x86 features some SIMD path needs and this CPU lacks ("not-x86" elsewhere).
 PROBE=$(mktemp -d)
@@ -88,9 +73,28 @@ EOF
 missing=$("$PROBE/probe$EXE")
 rm -rf "$PROBE"
 if [ "${PGO_REQUIRE_ALL:-0}" = 1 ] && [ -n "$missing" ] && [ "$missing" != not-x86 ]; then
-  echo "build-pgo: refusing: this CPU lacks $missing; the kernels that need them would be compiled as cold code. Re-run on another machine." >&2
-  exit 1
+  echo "build-pgo: refusing: this CPU lacks $missing; the kernels that need them would be compiled as cold code." >&2
+  exit 3
 fi
+if [ "${PGO_PROBE:-0}" = 1 ]; then exit 0; fi
+
+find_profdata() {
+  local sysroot p
+  sysroot=$(rustc --print sysroot)
+  for p in "$sysroot"/lib/rustlib/*/bin/llvm-profdata$EXE; do
+    if [ -x "$p" ]; then echo "$p"; return 0; fi
+  done
+  return 1
+}
+
+PROFDATA=$(find_profdata || true)
+if [ -z "$PROFDATA" ]; then
+  echo "build-pgo: installing llvm-tools-preview" >&2
+  rustup component add llvm-tools-preview >&2
+  PROFDATA=$(find_profdata) || { echo "build-pgo: llvm-profdata not found" >&2; exit 1; }
+fi
+
+t0=$(date +%s)
 rm -rf "$PROF_DIR"
 mkdir -p "$PROF_DIR"
 
@@ -99,23 +103,27 @@ RUSTFLAGS="$BASE_FLAGS -Cprofile-generate=$NATIVE_PROF_DIR" \
   cargo build "${CARGO_ARGS[@]}" --target-dir target/pgo-gen
 GEN=target/pgo-gen/$SUBDIR/rustduck$EXE
 
+# The settings of each pass; the finished binary is checked with the same ones.
+case "$missing" in
+  not-x86) PASSES=(PGO_PASS=default) ;;
+  *avx512f*|*avx512bw*) PASSES=(PGO_PASS=default RUSTDUCK_NO_VNNI=1) ;;
+  *) PASSES=(
+    "RUSTDUCK_PW512=1"                          # Zen 5
+    "RUSTDUCK_PW512=0"                          # Sapphire Rapids
+    "RUSTDUCK_PW512=0 RUSTDUCK_NO_AVXVNNI=1"    # Ice Lake, Zen 4
+    "RUSTDUCK_PW512=0 RUSTDUCK_NO_VNNI=1"       # Skylake-X
+    "RUSTDUCK_NO_AVX512=1"                      # Alder Lake
+    "RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1"   # Haswell to Zen 3
+  ) ;;
+esac
+
 echo "build-pgo: [2/4] training workload" >&2
 workload() {  # [VAR=value ...]: one pass with these environment settings
   printf 'bench\nbench %s\nquit\n' "$BENCH_DEPTH" | env "$@" "$GEN" | grep -E 'Nodes searched|SIMD' >&2
   echo "datagen $NATIVE_PROF_DIR/datagen.txt $DG_GAMES 5000 1 7 0" | env "$@" "$GEN" 2>&1 | grep 'datagen done' >&2
-  printf 'uci\nisready\nposition startpos\ngo movetime 1000\nquit\n' | env "$@" "$GEN" | grep bestmove >&2
+  printf 'uci\nisready\nposition startpos\ngo nodes 500000\nquit\n' | env "$@" "$GEN" | grep bestmove >&2
 }
-case "$missing" in
-  not-x86) workload PGO_PASS=default ;;
-  *avx512f*|*avx512bw*) workload PGO_PASS=default; workload RUSTDUCK_NO_VNNI=1 ;;
-  *)
-    workload RUSTDUCK_PW512=1                             # Zen 5
-    workload RUSTDUCK_PW512=0                             # Sapphire Rapids
-    workload RUSTDUCK_PW512=0 RUSTDUCK_NO_AVXVNNI=1       # Ice Lake, Zen 4
-    workload RUSTDUCK_PW512=0 RUSTDUCK_NO_VNNI=1          # Skylake-X
-    workload RUSTDUCK_NO_AVX512=1                         # Alder Lake
-    workload RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1 ;;   # Haswell to Zen 3
-esac
+for p in "${PASSES[@]}"; do workload $p; done
 
 echo "build-pgo: [3/4] merging profiles" >&2
 "$PROFDATA" merge -o "$PROF_DIR/merged.profdata" "$PROF_DIR"/*.profraw
@@ -137,19 +145,27 @@ cp "target/pgo-use/$SUBDIR/rustduck$EXE" "$OUT"
 if [ "${PGO_KEEP:-0}" != 1 ]; then rm -rf target/pgo-gen "$PROF_DIR"/*.profraw "$PROF_DIR/datagen.txt"; fi
 
 if [ "${PGO_SKIP_CHECK:-0}" != 1 ]; then
-  signature() {
-    printf 'bench\nquit\n' | "$1" | awk '/Nodes searched/ {printf "bench %s", $4}'
-    printf 'evalhash\nquit\n' | "$1" | awk -F': *' '/hash/ {printf " evalhash %s", $2}'
-  }
-  s=$(signature "$OUT")
-  echo "build-pgo: PGO $s" >&2
-  if [ -n "${PGO_REFERENCE:-}" ]; then
-    r=$(signature "$PGO_REFERENCE")
-    if [ "$s" != "$r" ]; then
-      echo "build-pgo: MISMATCH vs plain build $PGO_REFERENCE: $r" >&2
-      exit 1
+  signature() {  # binary [VAR=value ...]: bench nodes and eval hashes on that path
+    local bin=$1 out; shift
+    out=$(printf 'bench\nevalhash\nquit\n' | env "$@" "$bin" | tr -d '\r' |
+      awk -F' *: *' '/^Nodes searched/ {printf "bench %s", $2} /^(NNUE )?[Ee]val hash/ {printf " %s", $2}')
+    if ! grep -qE '^bench [0-9]+ [0-9a-f]{16} [0-9a-f]{16}$' <<<"$out"; then
+      echo "build-pgo: no bench/evalhash from $bin ($*): '$out'" >&2
+      return 1
     fi
-    echo "build-pgo: identical to plain build $PGO_REFERENCE" >&2
-  fi
+    echo "$out"
+  }
+  for p in "${PASSES[@]}"; do
+    s=$(signature "$OUT" $p)
+    echo "build-pgo: PGO $s ($p)" >&2
+    if [ -n "${PGO_REFERENCE:-}" ]; then
+      r=$(signature "$PGO_REFERENCE" $p)
+      if [ "$s" != "$r" ]; then
+        echo "build-pgo: MISMATCH vs plain build $PGO_REFERENCE: $r" >&2
+        exit 1
+      fi
+    fi
+  done
+  if [ -n "${PGO_REFERENCE:-}" ]; then echo "build-pgo: identical to plain build $PGO_REFERENCE on ${#PASSES[@]} path(s)" >&2; fi
 fi
 echo "build-pgo: done in $(( $(date +%s) - t0 ))s -> $OUT" >&2
