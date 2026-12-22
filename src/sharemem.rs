@@ -67,15 +67,18 @@ mod linux {
     }
 
     /// Put the whole mapping on 2 MB pages. A free one can be missing for a
-    /// moment on a busy machine (ENOMEM, EAGAIN); parts already done stay done.
+    /// moment on a busy machine; parts already done stay done.
     fn collapse(ptr: *mut c_void, len: usize) -> bool {
-        for i in 0..8 {
-            // SAFETY: a live mapping of `len` bytes; the call only changes paging.
+        for i in 0..6 {
+            // Fault each part in first: the call fails (EINVAL) on an address
+            // range that has no page table yet.
+            for at in (0..len).step_by(HUGE) {
+                // SAFETY: inside the live, readable mapping.
+                unsafe { std::ptr::read_volatile((ptr as *const u8).add(at)) };
+            }
+            // SAFETY: a live mapping of `len` bytes; only its paging changes.
             if unsafe { madvise(ptr, len, MADV_COLLAPSE) } == 0 {
                 return true;
-            }
-            if std::io::Error::last_os_error().raw_os_error() == Some(22) {
-                return false; // EINVAL: this kernel cannot do it
             }
             std::thread::sleep(Duration::from_millis(1 << i));
         }
