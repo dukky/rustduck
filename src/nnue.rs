@@ -1125,6 +1125,16 @@ impl Network {
         net
     }
 
+    /// Start of the feature rows and the bytes from one to the next.
+    #[inline(always)]
+    fn row_layout(&self) -> (*const u8, usize) {
+        if self.ft_kind == ROW_I16 {
+            (self.ft_w.as_ptr() as *const u8, 2 * H)
+        } else {
+            (self.ft8.lines.as_ptr() as *const u8, self.ft8.stride)
+        }
+    }
+
     #[inline(always)]
     fn row(&self, f: usize) -> &[i16; H] {
         self.ft_w[f * H..(f + 1) * H].try_into().unwrap()
@@ -1325,75 +1335,72 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     Some(sum)
 }
 
-/// Feature changes of one move: at most two additions and two removals
-/// (castling: king + rook; capture-promotion: pawn + victim removed).
+/// Feature changes of one move, packed: per perspective four u16 feature
+/// offsets (`feature` without its king context) in one u64, lane 0 added,
+/// lanes 1 and 2 removed, lane 3 added. `n` counts the lanes in use: 2 for a
+/// plain move, 3 with a capture (also a promotion), 4 for castling (king and
+/// rook). Whole words are written and read back, so the reads that follow a
+/// move at once can be forwarded from the store buffer.
 #[derive(Clone, Copy, Default)]
 struct Delta {
-    add: [(u8, Option<Piece>); 2],
-    sub: [(u8, Option<Piece>); 2],
-    n_add: usize,
-    n_sub: usize,
+    feats: [u64; 2],
+    n: usize,
 }
 
 impl Delta {
-    const EMPTY: Self = Self { add: [(0, None); 2], sub: [(0, None); 2], n_add: 0, n_sub: 0 };
+    const EMPTY: Self = Self { feats: [0; 2], n: 0 };
 
-    fn add(&mut self, sq: u8, p: Piece) {
-        self.add[self.n_add] = (sq, Some(p));
-        self.n_add += 1;
+    /// Both perspectives' offsets of piece `p` on `sq`, in lane `lane`.
+    #[inline(always)]
+    fn lane(p: Piece, sq: u8, lane: u32) -> [u64; 2] {
+        let (side, kind) = (p.color as u64 * 384, p.kind as u64 * 64);
+        [(side + kind + sq as u64) << (16 * lane), (384 - side + kind + (sq ^ 56) as u64) << (16 * lane)]
     }
-    fn sub(&mut self, sq: u8, p: Piece) {
-        self.sub[self.n_sub] = (sq, Some(p));
-        self.n_sub += 1;
+
+    /// Lane `i` for perspective `pi` in king context `k`: a feature row.
+    #[inline(always)]
+    fn row(&self, pi: usize, i: usize, k: KingCtx) -> usize {
+        // `base` is a multiple of 8 and `flip` below 8.
+        k.base + ((self.feats[pi] >> (16 * i) & 0xffff) as usize ^ k.flip as usize)
     }
 }
 
-/// Writes `mv`'s feature delta into `d`, in place. A delta built on the stack
-/// and then copied is read back with one wide load right after its narrow
-/// field writes, which the CPU cannot forward from its store buffer: the load
-/// waits until those stores have reached the cache.
+/// The feature changes of `mv` on `board` (before it is made).
 #[inline(always)]
-fn move_delta(board: &Board, mv: Move, d: &mut Delta) {
-    d.n_add = 0;
-    d.n_sub = 0;
+fn move_delta(board: &Board, mv: Move) -> Delta {
     let moving = board.squares[mv.from() as usize].expect("nnue: no piece on from square");
     let mut placed = moving;
     if let Some(promo) = mv.promotion() {
         placed.kind = promo;
     }
-    d.sub(mv.from(), moving);
-    d.add(mv.to(), placed);
-    if mv.is_en_passant() {
-        let cap_sq = if moving.color == Color::White { mv.to() - 8 } else { mv.to() + 8 };
-        if let Some(cp) = board.squares[cap_sq as usize] {
-            d.sub(cap_sq, cp);
-        }
-    } else if let Some(cp) = board.squares[mv.to() as usize] {
-        d.sub(mv.to(), cp);
-    }
-    if mv.is_castle() {
-        let rook_shift = match mv.to() {
-            6 => Some((7u8, 5u8)),
-            2 => Some((0, 3)),
-            62 => Some((63, 61)),
-            58 => Some((56, 59)),
-            _ => None,
+    let (to, from) = (Delta::lane(placed, mv.to(), 0), Delta::lane(moving, mv.from(), 1));
+    let mut d = Delta { feats: [to[0] | from[0], to[1] | from[1]], n: 2 };
+    let cap_sq = if mv.is_en_passant() { mv.to() ^ 8 } else { mv.to() };
+    if let Some(cp) = board.squares[cap_sq as usize] {
+        let cap = Delta::lane(cp, cap_sq, 2);
+        d = Delta { feats: [d.feats[0] | cap[0], d.feats[1] | cap[1]], n: 3 };
+    } else if mv.is_castle() {
+        let (rook_from, rook_to) = match mv.to() {
+            6 => (7u8, 5u8),
+            2 => (0, 3),
+            62 => (63, 61),
+            _ => (56, 59),
         };
-        if let Some((rf, rt)) = rook_shift {
-            let rook = Piece { color: moving.color, kind: PieceType::Rook };
-            d.sub(rf, rook);
-            d.add(rt, rook);
-        }
+        let rook = Piece { color: moving.color, kind: PieceType::Rook };
+        let (off, on) = (Delta::lane(rook, rook_from, 2), Delta::lane(rook, rook_to, 3));
+        d = Delta { feats: [d.feats[0] | off[0] | on[0], d.feats[1] | off[1] | on[1]], n: 4 };
     }
+    d
 }
 
-/// Piece bitboards after `d` is applied to `board`, written in place (see
-/// `move_delta`).
+/// Piece bitboards after `d` is applied to `board`, written in place.
 fn bb_after(board: &Board, d: &Delta, bb: &mut PieceBBs) {
     *bb = board.bb.pieces;
-    for &(sq, p) in d.sub[..d.n_sub].iter().chain(d.add[..d.n_add].iter()) {
-        let p = p.unwrap();
-        bb[p.color as usize][p.kind as usize] ^= 1u64 << sq;
+    let flat = bb.as_flattened_mut();
+    for i in 0..d.n {
+        // White's offsets are `piece_index * 64 + sq`.
+        let x = (d.feats[0] >> (16 * i) & 0xffff) as usize;
+        flat[x >> 6] ^= 1u64 << (x & 63);
     }
 }
 
@@ -1508,62 +1515,51 @@ impl<L: Layout> NnueState<L> {
         }
         let (below, above) = stack.split_at_mut(self.top);
         let slot = &mut above[0];
-        move_delta(board, mv, &mut slot.delta);
+        slot.delta = move_delta(board, mv);
         if L::REFRESH {
             let delta = &slot.delta;
-            let prev = below[self.top - 1].ctx;
-            slot.ctx = prev;
+            slot.ctx = below[self.top - 1].ctx;
             slot.refresh = [false; 2];
-            let moving = delta.sub[0].1.unwrap();
-            // Material experts: a capture can move the position into another
-            // band, which changes both perspectives' feature blocks.
-            let band = if L::EXPERTS > 1 && L::PER_SIDE {
+            let moving = board.squares[mv.from() as usize].expect("nnue: no piece on from square");
+            let span = L::BAND_SPAN;
+            if L::EXPERTS > 1 && L::PER_SIDE {
                 // Per-side experts: a perspective's band follows the
                 // non-pawn material it faces, which changes on a capture of
                 // the opponent's piece or the opponent's promotion; only
                 // that perspective is refreshed.
-                let mut d = [0i32; 2];
-                for &(_, p) in delta.add[..delta.n_add].iter() {
-                    let p = p.unwrap();
-                    d[p.color as usize] += side_npm_value(p.kind) as i32;
-                }
-                for &(_, p) in delta.sub[..delta.n_sub].iter() {
-                    let p = p.unwrap();
-                    d[p.color as usize] -= side_npm_value(p.kind) as i32;
-                }
-                let mut band = [prev[0].base / L::BAND_SPAN * L::BAND_SPAN, prev[1].base / L::BAND_SPAN * L::BAND_SPAN];
-                for (pi, faced) in [(0, Color::Black), (1, Color::White)] {
-                    if d[faced as usize] == 0 {
+                let taken = board.squares[mv.to() as usize].map_or(0, |p| side_npm_value(p.kind) as i32);
+                let gained = mv.promotion().map_or(0, |k| side_npm_value(k) as i32);
+                for (persp, change) in [(moving.color, -taken), (moving.color.opposite(), gained)] {
+                    if change == 0 {
                         continue;
                     }
-                    let after = (side_npm(&board.bb.pieces, faced) as i32 + d[faced as usize]) as u32;
-                    let b = side_band_base::<L>(after);
-                    if b != band[pi] {
-                        band[pi] = b;
-                        slot.ctx[pi] = KingCtx { base: b + prev[pi].base % L::BAND_SPAN, ..prev[pi] };
+                    let after = (side_npm(&board.bb.pieces, persp.opposite()) as i32 + change) as u32;
+                    let pi = persp as usize;
+                    let base = side_band_base::<L>(after) + slot.ctx[pi].base % span;
+                    if base != slot.ctx[pi].base {
+                        slot.ctx[pi].base = base;
                         slot.refresh[pi] = true;
                         bb_after(board, delta, &mut slot.bb);
                     }
                 }
-                band
             } else if L::EXPERTS > 1 {
-                let after = board.bb.occ_all().count_ones() + delta.n_add as u32 - delta.n_sub as u32;
+                // Material experts by piece count: a capture can move the
+                // position into another band, which changes both
+                // perspectives' feature blocks.
+                let after = board.bb.occ_all().count_ones() - (delta.n == 3) as u32;
                 let band = band_base::<L>(after);
-                if band != prev[0].base / L::BAND_SPAN * L::BAND_SPAN {
-                    for (pi, k) in prev.iter().enumerate() {
-                        slot.ctx[pi] = KingCtx { base: band + k.base % L::BAND_SPAN, ..*k };
-                        slot.refresh[pi] = true;
+                if band != slot.ctx[0].base / span * span {
+                    for k in slot.ctx.iter_mut() {
+                        k.base = band + k.base % span;
                     }
+                    slot.refresh = [true; 2];
                     bb_after(board, delta, &mut slot.bb);
                 }
-                [band; 2]
-            } else {
-                [0; 2]
-            };
+            }
             if moving.kind == PieceType::King {
                 let pi = moving.color as usize;
                 let k = king_ctx::<L>(moving.color, mv.to());
-                let k = KingCtx { base: k.base + band[pi], ..k };
+                let k = KingCtx { base: k.base + slot.ctx[pi].base / span * span, ..k };
                 if k != slot.ctx[pi] {
                     slot.ctx[pi] = k;
                     slot.refresh[pi] = true;
@@ -1582,20 +1578,15 @@ impl<L: Layout> NnueState<L> {
         }
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
-        let net = &*self.net;
+        let (rows, stride) = self.net.row_layout();
         let d = &slot.delta;
-        for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+        for pi in 0..2 {
             if L::REFRESH && slot.refresh[pi] {
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
-            for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
-                let f = feature(persp, p.unwrap(), sq, k);
-                match net.ft_kind() {
-                    ROW_I8 | ROW_I8X4 | ROW_PAIR32 => prefetch_row(<[i8; H] as FtRow>::get(net, f)),
-                    ROW_I10 => prefetch_row(I10::get(net, f)),
-                    _ => prefetch_row(net.row(f)),
-                }
+            for i in 0..d.n {
+                prefetch_row(rows.wrapping_add(d.row(pi, i, k) * stride));
             }
         }
     }
@@ -1806,9 +1797,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             }
             continue;
         }
-        let f = |e: (u8, Option<Piece>)| R::get(net, feature(persp, e.1.unwrap(), e.0, k));
-        let a0 = f(d.add[0]);
-        let s0 = f(d.sub[0]);
+        let f = |lane: usize| R::get(net, d.row(pi, lane, k));
+        let (a0, s0) = (f(0), f(1));
         let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
@@ -1829,48 +1819,42 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
                 0
             }
         };
-        sum += match (d.n_add, d.n_sub) {
-            (1, 1) => run(o, &[a0], &[s0]),
-            (1, 2) => run(o, &[a0], &[s0, f(d.sub[1])]),
-            (2, 2) => run(o, &[a0, f(d.add[1])], &[s0, f(d.sub[1])]),
-            _ => unreachable!(),
+        sum += match d.n {
+            2 => run(o, &[a0], &[s0]),
+            3 => run(o, &[a0], &[s0, f(2)]),
+            _ => run(o, &[a0, f(3)], &[s0, f(2)]),
         };
     }
     sum
 }
 
-/// Cache-line stride of `prefetch_row`, in i16 lanes (Apple cores have
+/// Cache-line stride of `prefetch_row`, in bytes (Apple cores have
 /// 128-byte lines).
-const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 64 } else { 32 };
+const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 128 } else { 64 };
 
-/// Lanes of a feature row `prefetch_row` touches: the first lines only.
+/// Bytes of a feature row `prefetch_row` touches: the first lines only.
 /// The update reads each row front to back, so the hardware stream
 /// prefetcher picks up the rest; issuing a prefetch for every line of every
 /// row (up to 8 rows x 32 lines per eval) cost more in load slots than the
 /// tail lines saved.
-const PREFETCH_LANES: usize = PF_LINES * PREFETCH_STRIDE;
+const PREFETCH_BYTES: usize = PF_LINES * PREFETCH_STRIDE;
 const PF_LINES: usize = 8;
+const _: () = assert!(PREFETCH_BYTES <= H);
 
-/// Hint the CPU to start loading a feature row. No architectural effect.
+/// Hint the CPU to start loading the feature row at `p`. No architectural effect.
 #[inline(always)]
-fn prefetch_row<R: FtRow>(row: &R) {
-    // The same lines for i16 rows; for i8 rows the same number of lines
-    // from their start (capped at the row), at the same byte stride.
-    let p = row as *const R as *const u8;
-    let unit = std::mem::size_of::<i16>();
-    let row_lanes = std::mem::size_of::<R>() / unit;
-    let p = p as *const i16;
-    let mut i = 0;
-    while i < PREFETCH_LANES.min(row_lanes) {
-        // SAFETY: prefetches are hints that never fault or write memory, and
-        // p + i stays inside the row.
+fn prefetch_row(p: *const u8) {
+    for i in (0..PREFETCH_BYTES).step_by(PREFETCH_STRIDE) {
+        let line = p.wrapping_add(i);
+        // SAFETY: prefetches are hints that never fault or write memory.
         unsafe {
             #[cfg(target_arch = "aarch64")]
-            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p.add(i), options(nostack, readonly, preserves_flags));
+            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) line, options(nostack, readonly, preserves_flags));
             #[cfg(target_arch = "x86_64")]
-            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.add(i) as *const i8);
+            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(line as *const i8);
         }
-        i += PREFETCH_STRIDE;
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        let _ = line;
     }
 }
 
