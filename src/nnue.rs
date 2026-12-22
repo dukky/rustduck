@@ -1321,6 +1321,16 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<i64> {
     let (adds, na, subs, ns) = diff_rows::<R>(net, persp, k, bb, &e.bb);
     let (adds, subs) = (&adds[..na], &subs[..ns]);
+    // The pass below reads all rows side by side (six on average, up to a
+    // dozen streams), too many for the hardware prefetcher, and nothing has
+    // asked for them before: request every line now, so the misses overlap.
+    for r in adds.iter().chain(subs) {
+        let p = *r as *const R as *const i8;
+        for i in (0..std::mem::size_of::<R>()).step_by(64) {
+            // SAFETY: a prefetch is a hint that never faults or writes memory.
+            unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.wrapping_add(i)) };
+        }
+    }
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
