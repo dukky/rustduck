@@ -9,19 +9,10 @@
       "mode": "nonreg"
     }
   ],
-  "current": {
-    "branch": "nnue-out-scale",
-    "mode": "nonreg",
-    "test_id": "q-nnue-out-scale-1222-1809",
-    "sha": "d11d0559f8ff69daf1077f1c338864f130483a5e",
-    "base_sha": "06c2957da3be00478b46d3c07776c5c71ef8a82f",
-    "started": "2026-12-22T18:09:27Z",
-    "bench": 132228,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
-  "merges_since_check": 1,
-  "merges_since_ladder": 1,
+  "merges_since_check": 2,
+  "merges_since_ladder": 2,
   "next_seed": 589,
   "consecutive_bursts": 0,
   "identical_merges": [
