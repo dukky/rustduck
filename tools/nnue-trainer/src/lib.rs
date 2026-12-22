@@ -22,6 +22,15 @@
 //! net); `--init` from a one-bucket net sets `F` = its rows, `W = 0`, so
 //! the start is exactly that net (mirrored layouts: only for an m1 net).
 //!
+//! `--factorise-levels` (with `--factorise`, layouts with material bands):
+//! two more shared levels between `F` and the blocks. Block `b` = (king
+//! bucket k, band m) trains `W[b] + F + K[k] + M[m]`: `K` has 768 rows per
+//! king bucket (shared by the bands), `M` 768 rows per band (shared by the
+//! king buckets), stored after `F`; each gets the sum of its blocks'
+//! gradients and its own AdamW moments. All start at 0 except as `F` / `W`
+//! do without the flag, so every start is the same net. Folded at export
+//! like `F`: the net file and the engine do not change.
+//!
 //! `--ft-clip c` (default: CLIP = 1.98, unchanged): every exported FT
 //! weight is kept in +-c, so `c = 127/QA` gives an FT that the engine can
 //! store as i8 (`FtStore=i8`); FT biases and the rest stay as before.
@@ -652,6 +661,19 @@ fn clip_ft(p: &mut [f32], sh: Shape, fac: Fac) {
         return;
     }
     let (n, ftb) = (sh.len(), sh.ft_b());
+    if fac.kings > 0 {
+        for x in &mut p[n..] {
+            *x = x.clamp(-c, c);
+        }
+        let (w, f) = p.split_at_mut(n);
+        for (b, wb) in w[..ftb].chunks_mut(fac.fl).enumerate() {
+            for (i, x) in wb.iter_mut().enumerate() {
+                let y = fac.shared(f, b, i);
+                *x = (*x + y).clamp(-c, c) - y;
+            }
+        }
+        return;
+    }
     if !fac.on() {
         for x in &mut p[..ftb] {
             *x = x.clamp(-c, c);
@@ -826,14 +848,41 @@ impl Shape {
 
 /// Factoriser bookkeeping: the training vector is the net's `sh.len()`
 /// params followed by `fl` floats of `F` (`fl = 0` without `--factorise`).
+/// `--factorise-levels`: then `kings` blocks `K` and `bands` blocks `M` of
+/// `fl` floats each (`kings = 0`: off).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Fac {
     fl: usize,
+    kings: usize,
+    bands: usize,
+}
+
+/// Shared blocks of feature block `b` in `--factorise-levels`: `F`, its king
+/// bucket's `K` and its band's `M` (blocks are band-major: band * kings + king).
+#[inline(always)]
+pub fn level_blocks(b: usize, kings: usize) -> [usize; 3] {
+    [0, 1 + b % kings, 1 + kings + b / kings]
 }
 
 impl Fac {
     fn new(sh: Shape, on: bool) -> Self {
-        Fac { fl: if on { INPUTS * sh.h } else { 0 } }
+        Fac { fl: if on { INPUTS * sh.h } else { 0 }, kings: 0, bands: 0 }
+    }
+    /// `--factorise-levels` with `kings` king buckets per band.
+    fn levels(sh: Shape, kings: usize) -> Self {
+        assert!(kings > 0 && sh.kb % kings == 0 && sh.kb > kings);
+        Fac { kings, bands: sh.kb / kings, ..Fac::new(sh, true) }
+    }
+    /// Floats after the net's params in the training vector.
+    fn total(&self) -> usize {
+        self.fl * (self.on() as usize + self.kings + self.bands)
+    }
+    /// Element `i` of block `b`'s shared part, `(F + K) + M` (every backend
+    /// adds in this order), from the shared blocks `f`.
+    #[inline(always)]
+    fn shared(&self, f: &[f32], b: usize, i: usize) -> f32 {
+        let [g, k, m] = level_blocks(b, self.kings);
+        f[g * self.fl + i] + f[k * self.fl + i] + f[m * self.fl + i]
     }
     fn on(&self) -> bool {
         self.fl > 0
@@ -844,13 +893,19 @@ impl Fac {
 /// = `clamp(W[kb][f] + F[f % 768], +-ft_clip)`, everything else copied.
 fn merge_factor(p: &[f32], sh: Shape, fac: Fac, out: &mut [f32]) {
     let n = sh.len();
-    let (w, f) = (&p[..sh.ft_b()], &p[n..n + fac.fl]);
+    let (w, f) = (&p[..sh.ft_b()], &p[n..n + fac.total()]);
     let c = ft_clip();
     std::thread::scope(|sc| {
         let (ow, rest) = out.split_at_mut(sh.ft_b());
         rest.copy_from_slice(&p[sh.ft_b()..n]);
-        for (wb, ob) in w.chunks(fac.fl).zip(ow.chunks_mut(fac.fl)) {
+        for (b, (wb, ob)) in w.chunks(fac.fl).zip(ow.chunks_mut(fac.fl)).enumerate() {
             sc.spawn(move || {
+                if fac.kings > 0 {
+                    for (i, (o, &a)) in ob.iter_mut().zip(wb).enumerate() {
+                        *o = ft_fq((a + fac.shared(f, b, i)).clamp(-c, c));
+                    }
+                    return;
+                }
                 for ((o, &a), &b) in ob.iter_mut().zip(wb).zip(f) {
                     *o = ft_fq((a + b).clamp(-c, c));
                 }
@@ -1706,6 +1761,7 @@ struct StepCtx<'a> {
 fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32, inv_batch: f32, threads: usize, cx: &StepCtx) {
     opt.step += 1;
     let (n, fl, h, kb, ft_b, active) = (cx.sh.len(), cx.fac.fl, cx.sh.h, cx.sh.kb, cx.sh.ft_b(), cx.active);
+    let kings = cx.fac.kings;
     let (b1, b2, eps) = (0.9f32, 0.999f32, 1e-8f32);
     let c1 = 1.0 - b1.powi(opt.step.min(1 << 20) as i32);
     let c2 = 1.0 - b2.powi(opt.step.min(1 << 20) as i32);
@@ -1722,9 +1778,10 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
                             g += gr[gi];
                         }
                     } else {
-                        // Factoriser row element: every bucket's gradient for it.
-                        let k = gi - n;
-                        for b in 0..kb {
+                        // Factoriser row element: every bucket's gradient for it
+                        // (levels: every block that shares it).
+                        let (l, k) = ((gi - n) / fl, (gi - n) % fl);
+                        for b in (0..kb).filter(|&b| l == 0 || level_blocks(b, kings).contains(&l)) {
                             for gr in grads {
                                 g += gr[b * fl + k];
                             }
@@ -1736,6 +1793,12 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
                     let upd = (mc[i] / c1) / ((vc[i] / c2).sqrt() + eps);
                     let decay = match active {
                         Some(a) if gi < ft_b && a[gi / h] == 0 => 1.0,
+                        // K / M rows: active if any of their blocks' rows is.
+                        Some(a) if gi >= n + fl && fl > 0 => {
+                            let (l, f) = ((gi - n) / fl, (gi - n) % fl / h);
+                            let on = (0..kb).any(|b| level_blocks(b, kings).contains(&l) && a[b * INPUTS + f] != 0);
+                            if on { 1.0 - lr * wd } else { 1.0 }
+                        }
                         _ => 1.0 - lr * wd,
                     };
                     let x = pc[i] * decay - lr * upd;
@@ -1751,7 +1814,8 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
 /// factoriser, `p`, `m` and `v` are the training vector (net params + F).
 fn ckpt_word1(sh: Shape, kl: &KingLayout, fac: Fac) -> u64 {
     // Bit 48 is the threat id on threat-inputs-v2; the head takes bit 56.
-    sh.buckets as u64 | (kl.id() as u64) << 32 | (fac.on() as u64) << 40 | (sh.hd as u64) << 56
+    // Bit 41: --factorise-levels (the training vector also holds K and M).
+    sh.buckets as u64 | (kl.id() as u64) << 32 | (fac.on() as u64) << 40 | ((fac.kings > 0) as u64) << 41 | (sh.hd as u64) << 56
 }
 
 fn save_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac, p: &[f32], opt: &Adam, seen: u64) {
@@ -1778,7 +1842,7 @@ fn load_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac) -> (Vec<f32>, Ad
         "checkpoint shape (H, buckets | king layout id << 32 | factorise << 40) differs"
     );
     let floats: Vec<f32> = bytes[40..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
-    let n = sh.len() + fac.fl;
+    let n = sh.len() + fac.total();
     assert_eq!(floats.len(), 3 * n);
     (floats[..n].to_vec(), Adam { m: floats[n..2 * n].to_vec().into(), v: floats[2 * n..].to_vec().into(), step: word(2) }, word(3))
 }
@@ -2397,7 +2461,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut init, mut resume, mut ckpt) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let (mut exact, mut sub_batch, mut max_batches) = (false, 0usize, u64::MAX);
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
-    let mut half = false;
+    let (mut half, mut levels) = (false, false);
     // Recipe options (off by default = the old behaviour, bit for bit).
     let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
@@ -2432,6 +2496,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--sub-batch" => sub_batch = v().parse().unwrap(),
             "--max-batches" => max_batches = v().parse().unwrap(),
             "--factorise" | "--factorize" => factorise = true,
+            "--factorise-levels" => levels = true,
             "--wd-active-only" => wd_active = Some(true),
             "--no-wd-active-only" => wd_active = Some(false),
             "--keep-best" => keep_best = true,
@@ -2459,7 +2524,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     assert!(!data.is_empty(), "--data required");
     sh.kb = kl.kb();
     assert!(!factorise || sh.kb > 1, "--factorise needs a king-bucket layout with KB > 1");
-    let fac = Fac::new(sh, factorise);
+    assert!(!levels || (factorise && kl.experts > 1), "--factorise-levels needs --factorise and a layout with material bands");
+    let fac = if levels { Fac::levels(sh, kl.king_kb()) } else { Fac::new(sh, factorise) };
     let wd_active = wd_active.unwrap_or(sh.kb > 1);
     let streaming = shuffle_buffer.is_some() || stride > 1 || stream::wanted(&data);
     let sources = if streaming { stream::open_sources(&data) } else { Vec::new() };
@@ -2481,7 +2547,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         (Some(r), _) => load_ckpt(r, sh, kl, fac),
         (None, Some(i)) => {
             let p = if fac.on() {
-                load_init_factor(i, sh, &mut rng)
+                let mut p = load_init_factor(i, sh, &mut rng);
+                p.resize(sh.len() + fac.total(), 0.0); // K = M = 0
+                p
             } else {
                 let (mut p, s) = load_init(i, sh.buckets, sh.kb);
                 if sh.hd > 0 && s.hd == 0 {
@@ -2496,7 +2564,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             (p.into_iter().map(|x| x.clamp(-CLIP, CLIP)).collect(), Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 }, 0)
         }
         (None, None) => {
-            let p = if fac.on() { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+            let mut p = if fac.on() { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+            p.resize(sh.len() + fac.total(), 0.0); // K = M = 0
             let n = p.len();
             (p, Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 }, 0)
         }
@@ -2530,6 +2599,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if fac.on() {
         kb_note += " factorised";
     }
+    if fac.kings > 0 {
+        kb_note += &format!(" levels (global + {} king + {} band)", fac.kings, fac.bands);
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--factorise-levels: NNUE_PAIR is not supported");
+    }
     if wd_active {
         kb_note += " wd-active-only";
     }
@@ -2556,10 +2629,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // far; the start net (epoch 0: the --init / --resume net) competes too.
     let mut best = keep_best.then(|| (ql0, seen / epoch_size, q0));
 
-    let cfg = BackendCfg { sh, fl: fac.fl, wd_active, exact, sub_batch, batch, half };
+    let cfg = BackendCfg { sh, fl: fac.fl, kings: fac.kings, wd_active, exact, sub_batch, batch, half };
     let mut bt: Box<dyn Backend> = match gpu {
         Some(mk) => mk(&cfg),
-        None => Box::new(batch::BatchTrainer::with_half(sh, sub_batch, exact, fac.fl, wd_active, half)),
+        None => Box::new(batch::BatchTrainer::with_half(sh, sub_batch, exact, fac.fl, wd_active, half).with_levels(fac.kings)),
     };
     println!("{}", bt.describe());
     // Loader thread: feed + shuffle + the per-batch mirror flags (the same
@@ -2916,6 +2989,9 @@ pub trait Backend {
 pub struct BackendCfg {
     pub sh: Shape,
     pub fl: usize,
+    /// `--factorise-levels`: king buckets per band (0 = off); `K` and `M`
+    /// follow `F` in the training vector (`level_blocks`).
+    pub kings: usize,
     pub wd_active: bool,
     pub exact: bool,
     pub sub_batch: usize,
@@ -3002,6 +3078,8 @@ pub fn cli(gpu: Option<&MakeBackend>) {
     }
 }
 
+#[cfg(test)]
+mod levels_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3535,7 +3613,7 @@ mod tests {
     }
 
     /// Every SIMD implementation this CPU can run.
-    fn isas() -> Vec<simd::Isa> {
+    pub(super) fn isas() -> Vec<simd::Isa> {
         let mut v = vec![simd::Isa::Portable];
         #[cfg(target_arch = "x86_64")]
         {
@@ -3552,7 +3630,7 @@ mod tests {
     }
 
     /// `n` records cycling through a few positions with varied scores/results.
-    fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
+    pub(super) fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
         let mut fens = RESCALE_FENS.to_vec();
         fens.push("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
         fens.push("8/8/8/4k3/8/8/2K5/8 w - - 0 1");
@@ -3572,7 +3650,7 @@ mod tests {
     /// merged net, one thread), its active-row flags and `adam_step`: the
     /// reference for `batch.rs`. `p` is the training vector (net + F).
     #[allow(clippy::too_many_arguments)]
-    fn reference_step(
+    pub(super) fn reference_step(
         p: &[f32],
         sh: Shape,
         kl: &KingLayout,

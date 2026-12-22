@@ -201,6 +201,20 @@ king on file x (unflipped) and on file 7-x (flipped), so one row would have
 to equal the source rows of square s and s ^ 7 at once. It starts as that
 net read with mirroring (`eval --king-buckets m1` gives its loss).
 
+#### More shared levels (`--factorise-levels`, experiment, off by default)
+
+With `--factorise` and a layout with material bands (`kb16m-s4`, `-e4`,
+`-e2`), block b = (king bucket k, band m) trains `W[b] + (F + K[k]) + M[m]`:
+K is shared by the bands, M by the king buckets (kb16m-s4: 21 shared blocks
+instead of 1). K and M start at 0, get the sum of their blocks' gradients
+and their own AdamW moments, and fold away at export. Both `--init` forms start
+exactly at the given net. `--ft-clip` keeps the exported sum in the box;
+checkpoints store F, K, M after the net (header word 1 bit 41), so
+`--resume` needs the same flags. Not supported with `NNUE_PAIR`.
+AdamW normalises each level's step, so a weight whose levels agree in
+sign can move up to 4 lr per step (2 lr with `--factorise` alone): part of any
+difference to the flat factoriser may be an effective learning rate effect.
+
 ### Warm start from a plain net (`--init`), and `--keep-best`
 
 `--init plain.bin` (a one-bucket net) starts a king-bucket run exactly at

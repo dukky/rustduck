@@ -131,6 +131,15 @@ different start val loss (the start loss is computed by the shared CPU
 code, so it must agree exactly; the first epoch's train loss comes from
 the GPU forward).
 
+## `--factorise-levels`: checks
+
+`adam_ft_l` replaces `adam_ft_r`, and `adam_catchup` adds the K and M rows.
+Before a run counts: (1) flag off, nets and checkpoints byte-identical to the
+previous build; (2) flag on, reruns byte-identical, with the lazy update and
+with `NNUE_CUDA_NO_LAZY=1` equal (without `--ft-clip`); (3) flag on, epoch
+losses within ~1e-5 of the CPU trainer's; (4) a CPU checkpoint resumes on
+the GPU; (5) `NNUE_CUDA_PROF=1` ms/batch of `adam_ft` and `catchup`.
+
 ## Kernels (per batch)
 
 1. `forward`: a block per sample (bucket-pair order), H/2 threads, float4

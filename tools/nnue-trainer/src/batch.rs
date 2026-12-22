@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, ft_clip, ft_l1, head_backward, level_blocks, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -57,6 +57,8 @@ const ADAM_SPLIT: usize = 8;
 const NACC: usize = 3;
 /// Largest king-bucket count (one bucket per square).
 const MAX_KB: usize = 64;
+/// Largest number of shared blocks (`--factorise-levels`: 1 + kings + bands).
+const MAX_LV: usize = 40;
 
 /// Writes FT-copy line `w` (`TB` floats) at element `idx` of the copy:
 /// f32, or with `half` packed fp16 (round to nearest even).
@@ -303,6 +305,10 @@ pub struct BatchTrainer {
     /// the net's params in the training vector, 0 without it. The forward
     /// pass then reads the merged rows `clamp(W + F)` from `wt`.
     fl: usize,
+    /// `--factorise-levels`: king buckets per band (0 = off), and the number
+    /// of shared blocks of `fl` floats (F, K, M; 1 with F alone, 0 without).
+    kings: usize,
+    shared: usize,
     /// `--wd-active-only`: per FT row, the last batch (`gen`) it occurred
     /// in (empty if off).
     active: Vec<AtomicU32>,
@@ -355,6 +361,8 @@ impl BatchTrainer {
             grad: Vec::new(),
             loss: Vec::new(),
             fl,
+            kings: 0,
+            shared: (fl > 0) as usize,
             active: if wd_active { (0..rows).map(|_| AtomicU32::new(0)).collect() } else { Vec::new() },
             gen: 0,
             ftp: ABuf::new(0),
@@ -362,6 +370,16 @@ impl BatchTrainer {
             ftv: ABuf::new(0),
             ft_live: false,
         }
+    }
+
+    /// `--factorise-levels` with `kings` king buckets per band (0 = off).
+    pub fn with_levels(mut self, kings: usize) -> Self {
+        if kings > 0 {
+            assert!(self.fl > 0 && self.sh.kb > kings && self.sh.kb % kings == 0);
+            (self.kings, self.shared) = (kings, 1 + kings + self.sh.kb / kings);
+            assert!(self.shared <= MAX_LV);
+        }
+        self
     }
 
     pub fn sub_batch(&self) -> usize {
@@ -410,6 +428,7 @@ impl BatchTrainer {
                 n: self.sh.len(),
                 fl: self.fl,
                 kb: self.sh.kb,
+                kings: self.kings,
                 active: std::ptr::null(),
                 gen: 0,
                 half: false,
@@ -420,7 +439,7 @@ impl BatchTrainer {
     }
 
     fn ft_rows(&self) -> usize {
-        self.rows + if self.fl > 0 { INPUTS } else { 0 }
+        self.rows + self.shared * INPUTS
     }
 
     /// Index in `p` (and the moments) of FT-state row `r`, column `j`.
@@ -462,6 +481,12 @@ impl BatchTrainer {
         self.wt_ok = false;
     }
 
+    /// After `export`: lets `batch` run on the trainer's own forward weights.
+    #[cfg(test)]
+    pub fn forget_ft_state(&mut self) {
+        self.ft_live = false;
+    }
+
     /// Writes the FT state of `step` back to `p` and `opt` (call before
     /// reading `p`'s FT, e.g. to validate or checkpoint). `step` can go on.
     pub fn export(&mut self, p: &mut [f32], opt: &mut Adam) {
@@ -488,7 +513,7 @@ impl BatchTrainer {
         self.gen += 1;
         let gen = self.gen;
         assert_eq!(mirror.len(), n);
-        assert_eq!(p.len(), self.sh.len() + self.fl);
+        assert_eq!(p.len(), self.sh.len() + self.shared * self.fl);
         self.grad.resize(n, 0.0);
         self.loss.resize(n, 0.0);
         let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
@@ -521,7 +546,7 @@ impl BatchTrainer {
         let sb_len = |k: usize| sb.min(n - k * sb);
         let ftr = self.ft_rows();
         let ft = [self.ftp.ptr(), self.ftm.ptr(), self.ftv.ptr()];
-        let (fl, kb) = (self.fl > 0, sh.kb);
+        let (fl, kb, kings) = (self.fl > 0, sh.kb, self.kings);
         let act = APtr(if active.is_empty() { std::ptr::null() } else { active.as_ptr() });
         let decode_one = |r: usize, s: &mut Sample| {
             *s = decode(&recs[r], lambda, sh.buckets, mirror[r], kl);
@@ -625,6 +650,7 @@ impl BatchTrainer {
                         r1: ft_lines * (part + 1) / ADAM_SPLIT,
                         fl,
                         kb,
+                        kings,
                         active: act.get(),
                         gen,
                         half,
@@ -703,7 +729,10 @@ impl BatchTrainer {
         for r in 0..rows {
             for j in 0..h {
                 let mut x = p[r * h + j];
-                if self.fl > 0 {
+                if self.kings > 0 {
+                    let [g, k, m] = level_blocks(r / INPUTS, self.kings).map(|l| p[n + (l * INPUTS + r % INPUTS) * h + j]);
+                    x = (x + (g + k + m)).clamp(-ftc, ftc);
+                } else if self.fl > 0 {
                     x = (x + p[n + (r % INPUTS) * h + j]).clamp(-ftc, ftc);
                 }
                 let at = (j / tf * rows + r) * tf + j % tf;
@@ -733,9 +762,9 @@ impl BatchTrainer {
         let gft = self.gft.ptr();
         let grest = self.grest.ptr();
         let n = self.sh.len();
-        assert_eq!(p.len(), n + self.fl);
+        assert_eq!(p.len(), n + self.shared * self.fl);
         let rest = n - ftb;
-        let (fl, kb) = (self.fl, self.sh.kb);
+        let (fl, kb, kings) = (self.fl, self.sh.kb, self.kings);
         // With the factoriser a unit takes features (all buckets' rows of
         // each, plus its F row); without it, plain FT rows.
         let units_rows = if fl > 0 { INPUTS } else { rows };
@@ -747,11 +776,11 @@ impl BatchTrainer {
             let a = if u < ft_units {
                 let (f0, f1) = (u * AB, ((u + 1) * AB).min(units_rows));
                 let (p, m, v, g, wt, active) = (pp.get(), mp.get(), vp.get(), gft.get(), wt.get(), active.get());
-                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0, f1, flat: 0, n, fl, kb, active, gen, half }
+                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0, f1, flat: 0, n, fl, kb, kings, active, gen, half }
             } else {
                 let (p, m, v) = (pp.get().add(ftb), mp.get().add(ftb), vp.get().add(ftb));
                 let (g, wt, active) = (grest.get(), wt.get(), std::ptr::null());
-                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0: 0, f1: 0, flat: rest, n, fl, kb, active, gen: 0, half }
+                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0: 0, f1: 0, flat: rest, n, fl, kb, kings, active, gen: 0, half }
             };
             adam_dispatch(isa, &c, &a);
         });
@@ -1244,6 +1273,7 @@ struct AdamArgs {
     n: usize,
     fl: usize,
     kb: usize,
+    kings: usize,
     active: *const AtomicU32,
     /// The batch whose rows count as active.
     gen: u32,
@@ -1280,6 +1310,7 @@ struct TileAdamArgs {
     r1: usize,
     fl: bool,
     kb: usize,
+    kings: usize,
     active: *const AtomicU32,
     gen: u32,
     half: bool,
@@ -1298,6 +1329,12 @@ unsafe fn tile_adam<V: Simd>(c: &AdamC, a: &TileAdamArgs) {
         for r in a.r0..a.r1 {
             let w = line(r, decay(r), a.g.add(r * TB), c.ftc);
             put_wt::<V>(a.wt, a.half, wt_at(r), &w);
+        }
+    } else if a.kings > 0 {
+        for f in a.r0..a.r1 {
+            levels_line::<V>(c, a.kb, a.kings, a.p.add(f * TB), a.m.add(f * TB), a.v.add(f * TB), a.g.add(f * TB), INPUTS * TB, a.rows * TB, INPUTS * TB, |b| decay(b * INPUTS + f), |b, w| {
+                put_wt::<V>(a.wt, a.half, wt_at(b * INPUTS + f), w)
+            });
         }
     } else {
         for f in a.r0..a.r1 {
@@ -1322,6 +1359,51 @@ unsafe fn tile_adam<V: Simd>(c: &AdamC, a: &TileAdamArgs) {
         }
     }
     V::fence();
+}
+
+/// `--factorise-levels`: AdamW of one feature's line in every block. First
+/// the shared rows (F, then K and M: the sums of their blocks' gradients, in
+/// block order), then each block's W, then the merged rows (`put`). `p`, `m`,
+/// `v`, `g` point at the line in block 0; blocks are `bs` floats apart
+/// (`gs` in the gradient), the shared rows start `s0` floats on, `bs` apart.
+/// A K / M row decays iff one of its blocks' rows does (`decay(b) != 1`).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn levels_line<V: Simd>(
+    c: &AdamC, kb: usize, kings: usize, p: *mut f32, m: *mut f32, v: *mut f32, g: *mut f32, bs: usize, s0: usize, gs: usize,
+    decay: impl Fn(usize) -> f32, put: impl Fn(usize, &[f32; TB]),
+) {
+    let n = 1 + kings + kb / kings;
+    let mut s = [[0.0f32; TB]; MAX_LV];
+    let mut d = [1.0f32; MAX_LV];
+    d[0] = c.decay;
+    for b in 0..kb {
+        let gb = g.add(b * gs);
+        for (i, l) in level_blocks(b, kings).into_iter().enumerate() {
+            for (k, x) in s[l].iter_mut().enumerate() {
+                *x += *gb.add(k);
+            }
+            if i > 0 && decay(b) != 1.0 {
+                d[l] = c.decay;
+            }
+        }
+    }
+    for l in 0..n {
+        let at = s0 + l * bs;
+        s[l] = adam_line::<V>(c, d[l], c.ftc, p.add(at), m.add(at), v.add(at), s[l].as_mut_ptr());
+    }
+    for b in 0..kb {
+        let at = b * bs;
+        let wp = adam_line::<V>(c, decay(b), CLIP, p.add(at), m.add(at), v.add(at), g.add(b * gs));
+        let [f, k, m] = level_blocks(b, kings);
+        let (mut fp, mut w) = ([0.0f32; TB], [0.0f32; TB]);
+        for i in 0..TB {
+            fp[i] = s[f][i] + s[k][i] + s[m][i];
+            w[i] = (wp[i] + fp[i]).clamp(-c.ftc, c.ftc);
+        }
+        project_w(c, p.add(at), &w, &fp);
+        put(b, &w);
+    }
 }
 
 /// `--ft-clip` with the factoriser: `W = merged - F` (`merged` already in
@@ -1423,9 +1505,19 @@ unsafe fn adam_rows<V: Simd>(c: &AdamC, a: &AdamArgs) {
         return;
     }
     for f in a.f0..a.f1 {
-        let mut decay = [0.0f32; 8];
+        let mut decay = [0.0f32; MAX_KB];
         for (b, d) in decay[..a.kb].iter_mut().enumerate() {
             *d = row_decay(b * INPUTS + f);
+        }
+        if a.kings > 0 {
+            for t in 0..a.tiles {
+                let i = f * a.h + t * TB;
+                let g = a.g.add((t * a.rows + f) * TB);
+                levels_line::<V>(c, a.kb, a.kings, a.p.add(i), a.m.add(i), a.v.add(i), g, a.fl, a.n, INPUTS * TB, |b| decay[b], |b, w| {
+                    put_wt::<V>(a.wt, a.half, wt_at(b * INPUTS + f, t * TB), w)
+                });
+            }
+            continue;
         }
         for t in 0..a.tiles {
             // F first, from every bucket's gradient (bucket order, as v2),

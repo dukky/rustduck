@@ -9,7 +9,7 @@
 
 use nnue_trainer::batch::{par_units, BatchTrainer, Pool};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use nnue_trainer::{decode, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS};
+use nnue_trainer::{decode, level_blocks, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS};
 use std::ffi::{c_void, CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -370,6 +370,7 @@ struct Kernels {
     adam_ft: Handle,
     adam_ft_s: Handle,
     adam_ft_r: Handle,
+    adam_ft_l: Handle,
     adam_catchup: Handle,
     backward_head_w1: Handle,
     backward_head_small: Handle,
@@ -379,6 +380,9 @@ struct Kernels {
 struct GpuTrainer {
     sh: Shape,
     fl: usize,
+    /// `--factorise-levels`: king buckets per band (0 = off); pf / mf / vf
+    /// then hold F, the K blocks and the M blocks.
+    kings: usize,
     wd_active: bool,
     device: String,
     k: Kernels,
@@ -512,6 +516,7 @@ impl GpuTrainer {
             adam_ft: get("adam_ft"),
             adam_ft_s: get("adam_ft_s"),
             adam_ft_r: get("adam_ft_r"),
+            adam_ft_l: get("adam_ft_l"),
             adam_catchup: get("adam_catchup"),
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
@@ -522,6 +527,7 @@ impl GpuTrainer {
         let chunks = b.div_ceil(CH);
         let prest_stride = sh.buckets * 2 * h + 2 * h + sh.buckets;
         let nf = INPUTS * h;
+        let nshared = if cfg.kings > 0 { 1 + cfg.kings + sh.kb / cfg.kings } else { 1 };
         let grouped = sh.hd >= 2 && h % 512 == 0 && std::env::var_os("NNUE_CUDA_NO_HG").is_none();
         let hch = std::env::var("NNUE_CUDA_HEAD_CH").ok().and_then(|v| v.parse().ok()).unwrap_or(CH);
         assert!(hch >= CH && hch % CH == 0, "NNUE_CUDA_HEAD_CH must be a multiple of {CH}");
@@ -550,6 +556,7 @@ impl GpuTrainer {
         GpuTrainer {
             sh,
             fl: cfg.fl,
+            kings: cfg.kings,
             wd_active: cfg.wd_active,
             device,
             k,
@@ -557,9 +564,9 @@ impl GpuTrainer {
             pw: DBuf::new(rows * h),
             mw: DBuf::new(rows * h),
             vw: DBuf::new(rows * h),
-            pf: DBuf::new(if cfg.fl > 0 { nf } else { 0 }),
-            mf: DBuf::new(if cfg.fl > 0 { nf } else { 0 }),
-            vf: DBuf::new(if cfg.fl > 0 { nf } else { 0 }),
+            pf: DBuf::new(if cfg.fl > 0 { nshared * nf } else { 0 }),
+            mf: DBuf::new(if cfg.fl > 0 { nshared * nf } else { 0 }),
+            vf: DBuf::new(if cfg.fl > 0 { nshared * nf } else { 0 }),
             pr: DBuf::new(nrest),
             mr: DBuf::new(nrest),
             vr: DBuf::new(nrest),
@@ -632,8 +639,12 @@ impl GpuTrainer {
             }
         }
         let (h, ftc) = (self.sh.h, nnue_trainer::ft_clip());
+        let (nf, kings) = (INPUTS * h, self.kings);
         let wt: Vec<f32> = (0..ftb)
-            .map(|i| if self.fl > 0 { (p[i] + p[n + (i / h % INPUTS) * h + i % h]).clamp(-ftc, ftc) } else { p[i] })
+            .map(|i| if kings > 0 {
+                let [g, k, m] = level_blocks(i / nf, kings).map(|l| p[n + l * nf + i % nf]);
+                (p[i] + (g + k + m)).clamp(-ftc, ftc)
+            } else if self.fl > 0 { (p[i] + p[n + (i / h % INPUTS) * h + i % h]).clamp(-ftc, ftc) } else { p[i] })
             .map(nnue_trainer::ft_fq)
             .collect();
         self.wt.up(&wt);
@@ -660,7 +671,7 @@ impl GpuTrainer {
         let args = [
             P(self.hist.ptr), I(self.hist.n as i32), C(self.prev_c), I(t as i32), P(list), I(n as i32),
             P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }),
-            I(h as i32), I((self.fl > 0) as i32), F(0.0), F(1.0),
+            I(h as i32), I((self.fl > 0) as i32), F(0.0), F(1.0), I(self.kings as i32),
         ];
         launch(self.k.adam_catchup, ((h / bs) as u32, n.max(1) as u32), bs as u32, st, &args);
     }
@@ -1019,13 +1030,18 @@ impl Backend for GpuTrainer {
             _ if kb <= 32 && std::env::var_os("NNUE_CUDA_NO_ADAMS").is_none() => (k.adam_ft_s, (kb * 256 * 4) as u32),
             _ => (k.adam_ft_r, 0),
         };
+        // --factorise-levels: its own kernel (same arguments, `kings` for `fac`).
+        let (adam, ash, fac) = match self.kings {
+            0 => (adam, ash, (self.fl > 0) as i32),
+            q => (k.adam_ft_l, ((1 + q + kb / q) * 256 * 4) as u32, q as i32),
+        };
         launch_sh(
             adam,
             ((INPUTS * h).div_ceil(256) as u32, 1),
             256,
             ash,
             st,
-            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I((self.fl > 0) as i32), I(self.lazy as i32)],
+            &[C(c), P(self.pw.ptr), P(self.mw.ptr), P(self.vw.ptr), P(self.pf.ptr), P(self.mf.ptr), P(self.vf.ptr), P(self.wt.ptr), P(if self.half { self.wth.ptr } else { 0 }), P(self.part.ptr), P(sl.ilo.ptr), P(act), I(hi), I(kb as i32), I(fac), I(self.lazy as i32)],
         );
         mark(11);
         // Join: adam_flat needs the rest / head gradients.

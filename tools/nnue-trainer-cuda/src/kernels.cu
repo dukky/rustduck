@@ -1236,6 +1236,73 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_r(AdamC c, float *pw, 
     adam_ft_impl<0>(c, pw, mw, vw, pf, mf, vf, wt, wth, part, ilo, active, H, kb, fac, e, nullptr, lazy);
 }
 
+// --factorise-levels: adam_ft with three shared rows per block b = m * kings
+// + k: F, K[k] and M[m] (lib.rs `level_blocks`), stored in pf / mf / vf as
+// F, the K blocks, the M blocks. The shared rows are dense: AdamW with the sum
+// of their blocks' gradients (block order); K / M decay iff one of their
+// blocks' rows is active. Then each block's W (summed again, as adam_ft_r)
+// and the merged rows clamp(W + ((F + K) + M)): CPU batch.rs `levels_line`.
+// Dynamic shared: (1 + kings + bands) * 256 floats, a column per thread.
+extern "C" __global__ void __launch_bounds__(256) adam_ft_l(AdamC c, float *__restrict__ pw, float *__restrict__ mw,
+                                                          float *__restrict__ vw, float *__restrict__ pf,
+                                                          float *__restrict__ mf, float *__restrict__ vf,
+                                                          float *__restrict__ wt, __half *__restrict__ wth,
+                                                          const float *__restrict__ part, const int *__restrict__ ilo,
+                                                          const uint8_t *__restrict__ active, int H, int kb, int kings,
+                                                          int lazy) {
+    extern __shared__ float lvs[];
+    size_t e = (size_t)blockIdx.x * 256 + threadIdx.x, nf = (size_t)INPUTS * H;
+    if (e >= nf) return;
+    float *s = lvs + threadIdx.x;
+    int f = e / H, bands = kb / kings, n = 1 + kings + bands;
+    auto on = [&](int b) { return !active || active[b * INPUTS + f]; };
+    auto bsum = [&](int b) {
+        float x = 0.0f;
+        if (!lazy || on(b))
+            for (int i = ilo[b]; i < ilo[b + 1]; i++) x += part[(size_t)i * nf + e];
+        return x;
+    };
+    for (int l = 0; l < n; l++) s[l * 256] = 0.0f;
+    uint64_t live = 1;  // shared rows that decay
+    for (int m = 0; m < bands; m++)
+        for (int k = 0; k < kings; k++) {
+            int b = m * kings + k;
+            float g = bsum(b);
+            s[0] += g;
+            s[(1 + k) * 256] += g;
+            s[(1 + kings + m) * 256] += g;
+            if (on(b)) live |= 1ull << (1 + k) | 1ull << (1 + kings + m);
+        }
+    for (int l = 0; l < n; l++) {
+        size_t i = l * nf + e;
+        float pp = pf[i], mm = mf[i], vv = vf[i];
+        adam1(c, (live >> l & 1) ? c.decay : 1.0f, pp, mm, vv, s[l * 256], c.ftc);
+        pf[i] = pp;
+        mf[i] = mm;
+        vf[i] = vv;
+        s[l * 256] = pp;
+    }
+    for (int m = 0; m < bands; m++)
+        for (int k = 0; k < kings; k++) {
+            int b = m * kings + k;
+            if (lazy && !on(b)) continue;  // adam_catchup, as in adam_ft_impl
+            size_t i = b * nf + e;
+            float pp = pw[i], mm = mw[i], vv = vw[i];
+            adam1(c, on(b) ? c.decay : 1.0f, pp, mm, vv, bsum(b), CLIP);
+            float fp = s[0] + s[(1 + k) * 256] + s[(1 + kings + m) * 256];
+            float w = fminf(fmaxf(pp + fp, -c.ftc), c.ftc);
+            if (c.ftc < CLIP) pp = w - fp;
+            w = ft_fq(w, c.fts);
+            pw[i] = pp;
+            mw[i] = mm;
+            vw[i] = vv;
+            if (wth)
+                wth[i] = __float2half_rn(w);
+            else
+                wt[i] = w;
+        }
+}
+
 // Lazy AdamW of the FT rows, exact (own design; the idea of skipping rows
 // without a gradient is the standard "lazy/sparse Adam"). adam_ft skips the
 // rows a batch did not touch; this kernel replays their skipped steps when
@@ -1253,7 +1320,7 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_r(AdamC c, float *pw, 
 extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int cap, AdamC ct, int t,
                                                              const uint32_t *list, int n, float *pw, float *mw,
                                                              float *vw, const float *pf, float *wt, __half *wth, int H,
-                                                             int fac, float gz, float one) {
+                                                             int fac, float gz, float one, int kings) {
     if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) hist[t % cap] = ct;
     if ((int)blockIdx.y >= n) return;
     int r = list[2 * blockIdx.y], l = list[2 * blockIdx.y + 1];
@@ -1286,6 +1353,11 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
         vw[i] = vv;
     }
     float fv = fac ? pf[(size_t)(r % INPUTS) * H + col] : 0.0f;
+    if (kings) {  // --factorise-levels: (F + K) + M
+        int b = r / INPUTS, f = r % INPUTS;
+        fv += pf[((size_t)(1 + b % kings) * INPUTS + f) * H + col];
+        fv += pf[((size_t)(1 + kings + b / kings) * INPUTS + f) * H + col];
+    }
     float w = fac ? fminf(fmaxf(pp + fv, -ct.ftc), ct.ftc) : pp;
     if (fac && ct.ftc < CLIP) pp = w - fv;
     w = ft_fq(w, ct.fts);
