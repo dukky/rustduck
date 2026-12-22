@@ -3,9 +3,10 @@
 # Shard 0: all tests, the CPU gate with both NNUEs, simulations per second at 1, 2 and 4 threads (a look, not a measurement).
 # Shard 1: race detector over the tests of the shared tree and over real searches with 2, 4 and 12 threads.
 # Shard 2: legality, simulation counts and memory over long games at 2, 4 and 12 threads; clock games against an anchor.
+# Shards 3-5: the same for branch threads-speed.
 # QUICK=1: a few minutes of everything (to try the script).
 set -eo pipefail
-R=$PWD; S=${SHARD:-0}; H=$R/scripts/diag/mcts-smp; mkdir -p out work; cd work; W=$PWD
+R=$PWD; S=${SHARD:-0}; [ $S -lt 3 ] || { S=$((S - 3)); BRANCH=threads-speed; }; H=$R/scripts/diag/mcts-smp; mkdir -p out work; cd work; W=$PWD
 q() { [ -n "$QUICK" ] && echo "$1" || echo "$2"; }
 export CARGO_TERM_COLOR=never RUSTFLAGS="-C target-cpu=x86-64-v3"
 [ -d el ] || git clone -q --branch ${BRANCH:-threads-lead} https://github.com/dukky/engine-learning el
