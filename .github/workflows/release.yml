@@ -56,18 +56,28 @@ jobs:
           # Intel Macs: every Mac that runs a supported macOS has AVX2.
           - { runner: macos-15-intel,   target: x86_64-apple-darwin,       os: macos,   tier: x86-64,    cpu: x86-64-v3, ext: "" }
           # Profile-guided v3 builds (scripts/build-pgo.sh, about 3% less time per node). They need a
-          # runner whose CPU can run every SIMD path (6 of 12 could on 22 Dec 2026), hence several
+          # runner whose CPU can run every SIMD path (22 Dec 2026: 2 of 5 Linux and 1 of 5 Windows tries), hence many
           # tries: the others skip, and `collect` ships the first one built, else the plain v3.
           - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 1 }
           - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 2 }
           - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 3 }
           - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 4 }
           - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 5 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 6 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 7 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 8 }
           - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 1 }
           - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 2 }
           - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 3 }
           - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 4 }
           - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 5 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 6 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 7 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 8 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 9 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 10 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 11 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 12 }
     env:
       RUSTUP_TOOLCHAIN: 1.100.1   # pinned, so a release can be rebuilt; the runners' stable on 22 Dec 2026
     defaults:
@@ -106,6 +116,8 @@ jobs:
           cargo_ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             version="${GITHUB_REF_NAME#v}"
+            # The UCI name comes from Cargo.toml: v1.1 needs version = "1.1.0" there.
+            [ "${cargo_ver%.0}" = "$version" ] || { echo "::error::tag v$version, but Cargo.toml says $cargo_ver"; exit 1; }
           elif [ -n "$INPUT_VERSION" ]; then
             version="$INPUT_VERSION"
           else
