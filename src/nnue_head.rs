@@ -205,6 +205,11 @@ impl HeadNet {
         {
             use std::arch::x86_64::*;
             let w = self.w1[b].0.as_ptr();
+            let w2 = self.w2[b].as_ptr().cast::<i8>();
+            for i in 0..H1 * H2 / 16 {
+                // SAFETY: a hint.
+                unsafe { _mm_prefetch::<_MM_HINT_T0>(w2.wrapping_add(64 * i)) };
+            }
             for &c in &s.nnz[..s.n] {
                 // SAFETY: prefetches are hints that never fault (and every
                 // listed chunk is < CHUNKS).
