@@ -3,7 +3,7 @@
 //! Recheck sparsity on net updates. Any bijection preserves the integer
 //! sums, but the profitable groupings depend on which pairs activate together.
 
-pub(super) const ORDER: [usize; 768] = [
+pub(crate) const ORDER: [usize; 768] = [
     722, 380, 190, 108, 731, 121, 127, 491, 479, 305, 736, 531, 206, 462, 38, 39, 683, 348, 241, 685,
     427, 1, 212, 349, 9, 663, 143, 139, 14, 171, 174, 133, 284, 25, 197, 302, 148, 215, 364, 689,
     713, 162, 12, 499, 735, 592, 542, 401, 155, 595, 488, 645, 274, 681, 581, 187, 57, 588, 707, 458,

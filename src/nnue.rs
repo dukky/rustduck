@@ -860,7 +860,7 @@ pub(crate) struct Network {
 }
 
 #[path = "nnue_layout.rs"]
-mod layout;
+pub(crate) mod layout;
 
 impl Network {
     /// Only the built-in net uses the calibrated order. External files

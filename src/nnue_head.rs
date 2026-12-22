@@ -104,6 +104,73 @@ impl Scratch {
     }
 }
 
+/// DIAG ONLY: L1 input statistics and activity dumps (RUSTDUCK_DUMP=file, every RUSTDUCK_EVERY evals).
+pub(crate) mod diag {
+    use super::*;
+    use std::io::Write;
+    pub(crate) struct D {
+        n: u64, nnz: u64, act: u64, same: u64, z2dead: u64,
+        ch: [u64; 3], old: [Vec<([u8; N_IN], usize, u64)>; 1], every: u64, f: Option<std::io::BufWriter<std::fs::File>>,
+        cur: u64, hist: [u64; 33],
+    }
+    pub(crate) static mut S: Option<D> = None;
+    #[allow(static_mut_refs)]
+    pub(super) fn eval(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) {
+        // Single-threaded diagnostics.
+        let d = unsafe { S.get_or_insert_with(|| D { n: 0, nnz: 0, act: 0, same: 0, z2dead: 0, ch: [0; 3], old: [vec![([0; N_IN], 99, 0); 4]], hist: [0; 33],
+            every: crate::env_var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(97),
+            f: crate::env_var("DUMP").ok().map(|p| std::io::BufWriter::new(std::fs::File::create(p).unwrap())), cur: 99 }) };
+        d.n += 1;
+        d.nnz += nnz.len() as u64;
+        d.same += (d.cur == b as u64) as u64;
+        d.cur = b as u64;
+        let z = super::kernels::l1(net, b, x, nnz);
+        let a = (0..H1).filter(|&k| z[k] as f32 * (1.0 / Z1_DIV) + net.b1[b][k] > 0.0).count();
+        d.act += a as u64;
+        d.hist[a] += 1;
+        // Changed chunks against the last evals: 0 = previous eval, 1 = best of the last 4 in the same bucket,
+        // 2 = the same against the best, counting two products per changed chunk (new and old both nonzero).
+        let diff = |o: &[u8; N_IN]| {
+            let (mut c, mut w) = (0u64, 0u64);
+            for i in 0..CHUNKS {
+                let (p, q) = (&x[4 * i..4 * i + 4], &o[4 * i..4 * i + 4]);
+                if p != q { c += 1; w += (p != [0; 4]) as u64 + (q != [0; 4]) as u64; }
+            }
+            (c, w)
+        };
+        let prev = d.old[0].iter().max_by_key(|e| e.2).unwrap();
+        d.ch[0] += diff(&prev.0).0;
+        let best = d.old[0].iter().filter(|e| e.1 == b).map(|e| diff(&e.0)).min_by_key(|e| e.1).unwrap_or((384, 384));
+        d.ch[1] += best.0;
+        d.ch[2] += best.1;
+        let slot_ = (d.n % 4) as usize;
+        d.old[0][slot_] = (*x, b, d.n);
+        if d.n % d.every == 0 {
+            if let Some(f) = &mut d.f {
+                // One record per perspective: bucket byte, then 768 activity bits by ORIGINAL pair number.
+                let ord = &crate::nnue::layout::ORDER;
+                for p in 0..2 {
+                    let mut m = [0u8; HALF / 8];
+                    for i in 0..HALF {
+                        if x[p * HALF + slot(i)] != 0 { m[ord[i] / 8] |= 1 << (ord[i] % 8); }
+                    }
+                    f.write_all(&m).unwrap();
+                }
+            }
+        }
+    }
+    #[allow(static_mut_refs)]
+    pub(crate) fn report() {
+        if let Some(d) = unsafe { S.as_mut() } {
+            let n = d.n as f64;
+            println!("DIAG evals {} nnz {:.2}/384 active-L1 {:.2}/32 same-bucket {:.3} changed-vs-prev {:.1} best-of-4 changed {:.1} products {:.1}",
+                d.n, d.nnz as f64 / n, d.act as f64 / n, d.same as f64 / n, d.ch[0] as f64 / n, d.ch[1] as f64 / n, d.ch[2] as f64 / n);
+            println!("DIAG active hist {:?}", d.hist);
+            if let Some(f) = &mut d.f { f.flush().unwrap(); }
+        }
+    }
+}
+
 thread_local! {
     // Boxed: `Input` needs 64-byte alignment, which macOS thread-local
     // storage does not honour (a debug build panicked on the misaligned
@@ -200,6 +267,7 @@ impl HeadNet {
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
     fn l1_rest(&self, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+        diag::eval(self, b, x, nnz);
         #[cfg(target_arch = "x86_64")]
         return kernels::l1_rest(self, b, x, nnz);
         #[cfg(not(target_arch = "x86_64"))]

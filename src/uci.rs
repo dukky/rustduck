@@ -56,6 +56,7 @@ pub(crate) fn spawn_input_reader() -> mpsc::Receiver<String> {
                 GO_ISSUED.fetch_add(1, Ordering::SeqCst);
             }
             let quit = cmd == "quit";
+            if quit { crate::nnue::head::diag::report(); }
             if tx.send(line).is_err() {
                 break;
             }
