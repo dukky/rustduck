@@ -181,6 +181,17 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+
+    // Move-effect futility (search.rs): skip a late quiet whose reduced child depth is at most
+    // EffectMaxDepth (0 = off) when static eval + learned eval change of the move + EffectMargin +
+    // EffectMarginStep per child ply past 1 is not above alpha. EffectRate = learning-rate divisor.
+    effect_max_depth, "EffectMaxDepth", 0, 0, 16;
+    effect_margin, "EffectMargin", 75, -200, 400;
+    effect_margin_step, "EffectMarginStep", 10, 0, 100;
+    effect_weight_pct, "EffectWeightPct", 100, 0, 200;
+    // Quiet ordering: history units per cp of the learned eval change (0 = off).
+    effect_order_mul, "EffectOrderMul", 0, 0, 256;
+    effect_rate, "EffectRate", 16, 2, 64;
 }
 
 #[cfg(test)]

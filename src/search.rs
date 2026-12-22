@@ -379,6 +379,9 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    /// Corrected static eval per ply, before the TT refinement (NO_EVAL when in
+    /// check or not evaluated): what the move-effect table learns from.
+    corr_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -425,6 +428,7 @@ impl Search {
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            corr_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -635,6 +639,42 @@ fn apply_pawn_history_delta(engine: &mut EngineState, board: &Board, slot: Optio
     if let (Some(s), Some(p)) = (slot, board.squares[mv.from() as usize]) {
         apply_gravity(&mut engine.pawn_history[s][crate::tt::piece_index(p)][mv.to() as usize], delta);
     }
+}
+
+/// Predicted change of our static eval (cp) from playing quiet `mv`: the mean
+/// change seen for this piece, destination and attacked state of its squares,
+/// plus the mean change after the opponent's last move (its threats cost
+/// every quiet that ignores them about the same).
+#[inline(always)]
+fn move_effect(engine: &EngineState, side: Color, threats: u64, prev_row: usize, kind: usize, mv: Move) -> i32 {
+    let (tf, tt) = threat_slot(threats, mv);
+    let e = &engine.move_effect;
+    (e.quiet[color_index(side)][kind][tf][tt][mv.to() as usize] as i32 + e.reply[prev_row] as i32) / 16
+}
+
+/// Moves both means towards the shared residual of an observed `change` (cp).
+#[inline(always)]
+fn learn_move_effect(engine: &mut EngineState, side: Color, threats: u64, prev_row: usize, kind: usize, mv: Move, change: i32) {
+    let (tf, tt) = threat_slot(threats, mv);
+    let e = &mut engine.move_effect;
+    let q = &mut e.quiet[color_index(side)][kind][tf][tt][mv.to() as usize];
+    let r = &mut e.reply[prev_row];
+    let step = (change.clamp(-400, 400) * 16 - *q as i32 - *r as i32) / crate::tunables::effect_rate();
+    *q = (*q as i32 + step).clamp(-12_800, 12_800) as i16;
+    *r = (*r as i32 + step).clamp(-12_800, 12_800) as i16;
+}
+
+/// Learned static-eval changes of quiet moves, 1/16 cp (see `move_effect`).
+#[derive(Clone)]
+pub(crate) struct MoveEffect {
+    /// [side][kind][from attacked][to attacked][to]
+    quiet: [[[[[i16; 64]; 2]; 2]; 6]; 2],
+    /// [previous move's piece * 64 + to]; the last slot is "none".
+    reply: [i16; 12 * 64 + 1],
+}
+
+impl MoveEffect {
+    pub(crate) const ZERO: Self = Self { quiet: [[[[[0; 64]; 2]; 2]; 6]; 2], reply: [0; 12 * 64 + 1] };
 }
 
 fn apply_history_delta(engine: &mut EngineState, side: Color, threats: u64, mv: Move, delta: i32) {
@@ -893,6 +933,10 @@ impl MovePicker {
             let is_k1 = Some(mv) == killers[1];
             let is_counter = Some(mv) == counter_move;
             let mut score = h + ch;
+            if crate::tunables::effect_order_mul() != 0 {
+                let e = engine.move_effect.quiet[color_index(side)][mover_kind(board, mv)][tf][tt][mv.to() as usize] as i32;
+                score += e * crate::tunables::effect_order_mul() / 16;
+            }
             if pawn_slot.is_some() {
                 score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
             }
@@ -1915,6 +1959,7 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    search.corr_evals[ply] = corr_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2134,6 +2179,7 @@ fn negamax_body(
     };
 
     let threats = picker.threats;
+    let prev_row = cont_row(board, prev_move).unwrap_or(12 * 64);
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -2356,6 +2402,49 @@ fn negamax_body(
             }
         }
 
+        // Move-effect futility. A late quiet goes to a shallow reduced search
+        // whose first act is reverse futility: evaluate, compare, return. In
+        // 30M nodes of 500k-node searches (22 Dec census) 38% of all nodes were
+        // such children at depth 1, 92% of them ended at that first test and 1.9%
+        // beat alpha. Predict that eval instead of computing it: our static
+        // eval plus the learned mean eval change of this move (piece, from, to),
+        // and skip the move if that misses alpha by a margin.
+        if quiet
+            && !prune_exempt
+            && !in_check
+            && beta - alpha <= 1
+            && idx >= params.lmr_min_move_index
+            && depth >= params.lmr_min_depth
+            && crate::tunables::effect_max_depth() > 0
+            && best > -(MATE_SCORE - 1000)
+        {
+            if let Some(se) = static_eval {
+                let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
+                let m = idx.min(LMR_MAX_MOVES - 1);
+                let mut r = engine.lmr_table[d][m] * crate::tunables::LMR_ONE
+                    - crate::tunables::lmr_hist_offset_1024()
+                    - coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT
+                    + if cut_node { params.lmr_cut_node * crate::tunables::LMR_ONE } else { 0 }
+                    - if tt_pv { crate::tunables::tt_pv_lmr_1024() } else { 0 }
+                    + if improving { 0 } else { crate::tunables::lmr_not_improving_1024() };
+                if depth >= params.lmr_extra_depth && idx >= params.lmr_extra_move_index {
+                    r += crate::tunables::lmr_extra_1024();
+                }
+                let child_depth = (depth - 1 - (r + 512).div_euclid(crate::tunables::LMR_ONE)).clamp(1, depth - 1);
+                if child_depth <= crate::tunables::effect_max_depth() {
+                    let effect = move_effect(engine, side, threats, prev_row, mover_kind(board, mv), mv);
+                    let value = se
+                        + effect * crate::tunables::effect_weight_pct() / 100
+                        + crate::tunables::effect_margin()
+                        + crate::tunables::effect_margin_step() * (child_depth - 1);
+                    if value <= alpha && !check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv) {
+                        best = best.max(value);
+                        continue;
+                    }
+                }
+            }
+        }
+
         // Quiet SEE pruning: skip late, unremarkable quiets that hang material
         // by more than a depth-scaled margin. Good history lets a quiet lose
         // more material before it is pruned, bad history less (SeeQuietHistMul
@@ -2407,6 +2496,9 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        if ply + 1 < MAX_PLY {
+            search.corr_evals[ply + 1] = NO_EVAL;
+        }
 
         let mut score;
         if idx == 0 {
@@ -2579,6 +2671,13 @@ fn negamax_body(
 
         if search.stop {
             return 0;
+        }
+
+        // Learn what the move did to the static eval (1/16 cp, running mean).
+        if quiet && ply + 1 < MAX_PLY && search.corr_evals[ply + 1] != NO_EVAL {
+            if let Some(ce) = corr_eval {
+                learn_move_effect(engine, side, threats, prev_row, mover_kind(board, mv), mv, -search.corr_evals[ply + 1] - ce);
+            }
         }
 
         if score > best {

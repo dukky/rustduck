@@ -1061,6 +1061,8 @@ struct EngineState {
     counter_moves: CounterMoveTable,
     continuation_history: ContinuationHistoryTable,
     capture_history: CaptureHistoryTable,
+    /// Learned static-eval changes of quiet moves (move-effect futility).
+    move_effect: search::MoveEffect,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
     pawn_history: Box<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
     corr: Box<search::CorrectionHistory>,
@@ -1139,6 +1141,7 @@ impl EngineState {
             counter_moves: [[[None; 64]; 64]; 2],
             continuation_history: [[[0; 64]; 6]; 768],
             capture_history: [[[[0; 6]; 64]; 6]; 2],
+            move_effect: search::MoveEffect::ZERO,
             pawn_history: Box::new([[[0; 64]; 12]; search::PAWN_HIST_SLOTS]),
             corr: search::CorrectionHistory::new_boxed(),
             search_params: SearchParams::default(),
@@ -1207,6 +1210,7 @@ impl EngineState {
         self.continuation_history = [[[0; 64]; 6]; 768];
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
+        self.move_effect = search::MoveEffect::ZERO;
         self.corr.clear();
         self.searches_since_decay = 0;
     }
@@ -1271,6 +1275,7 @@ impl EngineState {
             counter_moves: self.counter_moves,
             continuation_history: self.continuation_history,
             capture_history: self.capture_history,
+            move_effect: self.move_effect.clone(),
             pawn_history: self.pawn_history.clone(),
             corr: self.corr.clone(),
             search_params: self.search_params,
