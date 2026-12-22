@@ -385,6 +385,8 @@ pub(crate) struct Search {
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
     root_nodes: Vec<u64>,
+    /// Clock searches only: what the soft stop decides from, set before each iteration.
+    soft_clock: Option<SoftClock>,
     /// rep_stack index of the position after the most recent null move on
     /// the current path (0 when there is none); repetition lookahead must
     /// not reach behind it.
@@ -429,6 +431,7 @@ impl Search {
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
+            soft_clock: None,
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
@@ -1322,6 +1325,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 break;
             }
 
+            search.soft_clock = soft_ms.map(|soft_ms| SoftClock { start, soft_ms, best_move, score: best_score, stable_iterations });
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
@@ -1357,21 +1361,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             if let Some(soft) = soft_ms {
-                let scale = STABILITY_SCALE[stable_iterations.min(STABILITY_SCALE.len() - 1)];
-                let mut target = soft * scale / 100;
-                if d >= 4 && best_score < prev_score - crate::tunables::score_drop_margin() {
-                    target = target * crate::tunables::score_drop_extend_pct() as u64 / 100;
-                }
                 // Node fractions are the main thread's own: it searches the
                 // whole tree whatever the helpers do.
-                if d >= NODE_TM_MIN_DEPTH && search.nodes > 0 {
-                    if let Some(m) = best_move {
-                        let params = &engine.search_params;
-                        let frac = search.root_nodes[root_node_index(m)] * 100 / search.nodes;
-                        let pct = params.node_tm_base.saturating_sub(frac) * params.node_tm_scale / 100;
-                        target = target * pct / 100;
-                    }
-                }
+                let best_node_pct = best_move
+                    .filter(|_| search.nodes > 0)
+                    .map(|m| search.root_nodes[root_node_index(m)] * 100 / search.nodes);
+                let target =
+                    soft_target(soft, d, stable_iterations, best_score, prev_score, best_node_pct, &engine.search_params);
                 if elapsed >= target {
                     break;
                 }
@@ -1534,6 +1530,62 @@ fn helper_search(
 
 fn root_node_index(mv: Move) -> usize {
     mv.from() as usize * 64 + mv.to() as usize
+}
+
+/// The inputs of the soft stop that are fixed while an iteration runs.
+#[derive(Copy, Clone)]
+struct SoftClock {
+    start: Instant,
+    soft_ms: u64,
+    /// The last iteration's best move and score, and how many iterations in a
+    /// row that move has been best.
+    best_move: Option<Move>,
+    score: i32,
+    stable_iterations: usize,
+}
+
+/// Time target in ms once an iteration at depth `d` ended with `score`:
+/// shorter the longer the best move has held and the more of the nodes went
+/// into it (`best_node_pct`), longer after a score drop.
+fn soft_target(
+    soft_ms: u64,
+    d: i32,
+    stable_iterations: usize,
+    score: i32,
+    prev_score: i32,
+    best_node_pct: Option<u64>,
+    params: &SearchParams,
+) -> u64 {
+    let mut target = soft_ms * STABILITY_SCALE[stable_iterations.min(STABILITY_SCALE.len() - 1)] / 100;
+    if d >= 4 && score < prev_score - crate::tunables::score_drop_margin() {
+        target = target * crate::tunables::score_drop_extend_pct() as u64 / 100;
+    }
+    if d >= NODE_TM_MIN_DEPTH {
+        if let Some(pct) = best_node_pct {
+            target = target * (params.node_tm_base.saturating_sub(pct) * params.node_tm_scale / 100) / 100;
+        }
+    }
+    target
+}
+
+/// Whether the iteration at depth `d` can end before its remaining root moves:
+/// the last iteration's best move is best again with an exact `score`, and the
+/// target that would end the search after this iteration has already passed.
+/// The moves left could only matter by overtaking it.
+fn root_move_settles(
+    clock: &SoftClock,
+    d: i32,
+    elapsed_ms: u64,
+    best_move: Option<Move>,
+    score: i32,
+    best_node_pct: u64,
+    params: &SearchParams,
+) -> bool {
+    d >= NODE_TM_MIN_DEPTH
+        && best_move.is_some()
+        && best_move == clock.best_move
+        && elapsed_ms
+            >= soft_target(clock.soft_ms, d, clock.stable_iterations + 1, score, clock.score, Some(best_node_pct), params)
 }
 
 /// Soft target and hard limit in ms for a clock search. The soft target is
@@ -1723,6 +1775,25 @@ fn search_root(
         }
         if alpha >= beta {
             break;
+        }
+        if let (Some(clock), Some(best)) = (&search.soft_clock, best_move) {
+            let pct = search.root_nodes[root_node_index(best)] * 100 / search.nodes.max(1);
+            if best_score > alpha_orig
+                && idx + 1 < root_moves.len()
+                && root_move_settles(
+                    clock,
+                    depth,
+                    clock.start.elapsed().as_millis() as u64,
+                    best_move,
+                    best_score,
+                    pct,
+                    &engine.search_params,
+                )
+            {
+                // Not stored: with moves left out the score is no exact bound.
+                // The caller's own check then ends the search.
+                return (best_score, best_move, true);
+            }
         }
     }
 
@@ -3615,6 +3686,25 @@ mod tests {
     }
 
     /// Each correction key depends on exactly its slice of the position.
+    #[test]
+    fn root_iteration_ends_early_only_when_the_stop_is_already_decided() {
+        let p = SearchParams::default();
+        let (a, b) = (Some(Move::new(12, 28, None, false, false)), Some(Move::new(11, 27, None, false, false)));
+        let clock = SoftClock { start: Instant::now(), soft_ms: 1000, best_move: a, score: 20, stable_iterations: 1 };
+        let target = soft_target(1000, 12, 2, 20, 20, Some(60), &p);
+        assert!(target > 0);
+        let settles = |d, ms, mv, score, pct| root_move_settles(&clock, d, ms, mv, score, pct, &p);
+        assert!(settles(12, target, a, 20, 60));
+        assert!(!settles(12, target - 1, a, 20, 60));
+        // A new best move, a score drop, or a small node share keeps searching.
+        assert!(!settles(12, target, b, 20, 60));
+        assert!(!settles(12, target, None, 20, 60));
+        assert!(!settles(12, target, a, 20 - crate::tunables::score_drop_margin() - 1, 60));
+        assert!(!settles(12, target, a, 20, 30));
+        // Shallow iterations always finish.
+        assert!(!settles(NODE_TM_MIN_DEPTH - 1, 1_000_000, a, 20, 60));
+    }
+
     #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();
