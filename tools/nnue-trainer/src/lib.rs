@@ -72,6 +72,7 @@
 //! `target = lambda * wdl + (1 - lambda) * sigmoid(score_cp / SCALE)`.
 
 pub mod batch;
+mod round;
 pub mod packed;
 mod simd;
 pub mod stream;
@@ -3081,6 +3082,9 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "fen-eval" => cmd_fen_eval(rest),
         "permute" => cmd_permute(rest),
         "mix" => cmd_mix(rest),
+        "sample" => round::cmd_sample(rest),
+        "round" => round::cmd_round(rest),
+        "assemble" => round::cmd_assemble(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
         "rescale" => cmd_rescale(rest),
