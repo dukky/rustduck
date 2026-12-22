@@ -1071,3 +1071,4 @@
 {"branch": "corr-stalemate-1222-r2", "elo": -1.03, "elo_ci95": [-3.6, 1.55], "games": 15554, "llr": 4.267, "logged_at": "2026-12-22T22:33:58Z", "mode": "nonreg", "outcome": "requeued", "reason": "main moved during test (replay conflict)", "sha": "c5e70bf2e40ce0914c34e680a40c7c505dcb59dd", "test_id": "q-corr-stalemate-1222-r2-1222-1938", "verdict": "H1"}
 {"branch": "corr-stalemate-1222-r2", "logged_at": "2026-12-22T22:34:02Z", "mode": "nonreg", "outcome": "needs-human", "reason": "rebase conflict"}
 {"branch": "stack-1222", "logged_at": "2026-12-22T22:34:06Z", "mode": "ltc", "outcome": "needs-human", "reason": "rebase conflict"}
+{"branch": "corr-stalemate-1222-r3", "logged_at": "2026-12-22T22:43:36Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "4130d70b4c475d37d977faf475bb4be9d159e2e8"}
