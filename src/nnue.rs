@@ -345,6 +345,95 @@ const ROUTE_Q4_QUEEN: Route = kb16m_pair(28, 32);
 #[allow(dead_code)]
 pub(crate) const LAYOUT_KB16M_Q4: KingLayout =
     KingLayout { route: Some(&ROUTE_Q4_NO_QUEEN), queen_route: Some(&ROUTE_Q4_QUEEN), ..LAYOUT_KB16M };
+/// `kb64-a`, 64 blocks by faced non-pawn material: no faced queen 0-4 (16 king
+/// buckets), 5-7 (15), 8+ (15); a faced queen 9-27 (9), 28+ (9). King buckets
+/// from 2M perspectives of training games: neighbouring blocks merged, least
+/// used first. Rows of bands that do not exist are zero and never looked up.
+#[allow(dead_code)]
+#[rustfmt::skip]
+const ROUTE_A_NO_QUEEN: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 1, 1, 1, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  2,
+             0,  3,  4,  5,
+             6,  7,  8,  9,
+             6, 10, 11, 12,
+             6, 10, 13, 13,
+             6, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirrored([
+            16, 17, 18, 18,
+            16, 19, 20, 21,
+            22, 23, 24, 25,
+            22, 26, 26, 27,
+            22, 28, 28, 27,
+            29, 29, 29, 29,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+        ]),
+        mirrored([
+            31, 32, 33, 34,
+            35, 36, 37, 38,
+            39, 40, 41, 42,
+            43, 43, 44, 44,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+        ]),
+        [0; 64],
+        [0; 64],
+    ],
+};
+#[allow(dead_code)]
+#[rustfmt::skip]
+const ROUTE_A_QUEEN: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1,
+    ],
+    blocks: [
+        mirrored([
+            46, 47, 48, 49,
+            50, 51, 52, 52,
+            53, 53, 53, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+        [0; 64],
+        [0; 64],
+        [0; 64],
+    ],
+};
+/// The `ROUTE_A_*` layout; `tools/nnue-trainer --king-buckets kb64-a`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB64_A: KingLayout =
+    KingLayout { route: Some(&ROUTE_A_NO_QUEEN), queen_route: Some(&ROUTE_A_QUEEN), ..LAYOUT_KB16M };
 /// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
 #[allow(dead_code)]
 #[rustfmt::skip]
@@ -3575,6 +3664,7 @@ mod tests {
     layout!(Kb16mS4, LAYOUT_KB16M_S4);
     layout!(Kb64L5, LAYOUT_KB64_L5);
     layout!(Kb16mQ4, LAYOUT_KB16M_Q4);
+    layout!(Kb64A, LAYOUT_KB64_A);
 
     #[test]
     fn per_side_bands() {
@@ -3676,6 +3766,33 @@ mod tests {
     fn queen_routed_incremental_matches_refresh() {
         // Counted: moves that give a perspective its first faced queen or take the last.
         captures_match_refresh::<Kb16mQ4>(|k| k.base / INPUTS / 32);
+    }
+
+    #[test]
+    fn kb64_a_incremental_matches_refresh() {
+        captures_match_refresh::<Kb64A>(|k| A_FIRST.iter().filter(|&&f| k.base / INPUTS >= f).count());
+    }
+
+    /// First block of each band of `kb64-a`.
+    const A_FIRST: [usize; 5] = [0, 16, 31, 46, 55];
+
+    #[test]
+    fn kb64_a_layout() {
+        assert_eq!((Kb64A::KB, Kb64A::ROUTED, Kb64A::QUEEN), (64, true, true));
+        let mut seen = [false; 64];
+        for (npm, queens, band) in [(0, 0, 0), (4, 0, 0), (5, 0, 1), (7, 0, 1), (8, 0, 2), (50, 0, 2), (9, 1, 3), (27, 1, 3), (28, 1, 4), (103, 9, 4)] {
+            let end = A_FIRST.get(band + 1).map_or(64, |&f| f);
+            for s in 0..64 {
+                let k = routed_ctx::<Kb64A>(Color::White, s, npm + queens * QUEEN_UNIT);
+                let block = k.base / INPUTS;
+                assert!((A_FIRST[band]..end).contains(&block), "{npm} {queens} {s}: {block}");
+                assert_eq!(k.flip, if s & 7 >= 4 { 7 } else { 0 });
+                assert_eq!(routed_ctx::<Kb64A>(Color::White, s ^ 7, npm + queens * QUEEN_UNIT).base, k.base);
+                assert_eq!(routed_ctx::<Kb64A>(Color::Black, s ^ 56, npm + queens * QUEEN_UNIT), k);
+                seen[block] = true;
+            }
+        }
+        assert_eq!(seen, [true; 64]);
     }
 
     #[test]
@@ -3983,6 +4100,7 @@ mod tests {
         promotion_capture_refreshes_both_for::<Kb16mS4>();
         promotion_capture_refreshes_both_for::<Kb64L5>();
         promotion_capture_refreshes_both_for::<Kb16mQ4>();
+        promotion_capture_refreshes_both_for::<Kb64A>();
     }
 
     #[test]
@@ -4004,6 +4122,8 @@ mod tests {
         incremental_matches_refresh_for::<Kb64L5>(17);
         incremental_matches_refresh_for::<Kb16mQ4>(18);
         incremental_matches_refresh_for::<Kb16mQ4>(19);
+        incremental_matches_refresh_for::<Kb64A>(20);
+        incremental_matches_refresh_for::<Kb64A>(21);
     }
 
     /// `FtStore`: i8 rows decode to the exact weights, incremental updates
