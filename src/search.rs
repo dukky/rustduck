@@ -377,7 +377,7 @@ pub(crate) struct Search {
     /// A score from a user-selected root subset is not a full-position bound.
     restricted_root: bool,
     pub(crate) killers: [[Option<Move>; 2]; MAX_PLY],
-    /// Singular extensions taken on the path from the root to each ply (the
+    /// Plies of singular extension on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
