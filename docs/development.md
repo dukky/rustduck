@@ -101,8 +101,9 @@ done
 `scripts/pgo-compare.sh <base> <candidate>` does this properly (bench and
 `evalhash` identity check, alternating order, bench NPS and datagen games/s
 means). `scripts/build-pgo.sh` makes a profile-guided build in
-`target/release-pgo/` (same moves; ~5% faster on the M3, no measurable gain
-on GitHub's x86 runners, so CI builds stay plain; see plan.md).
+`target/release-pgo/` (same moves; 2-4% less time per node on six x86 CPU types,
+22 Dec 2026, ~5% on the M3). The x86-64-v3 release builds use it; CI and match
+builds stay plain.
 
 ### 3. Optional disaster check (laptop, a few minutes)
 Only to catch crashes, illegal moves or an obviously broken idea before
