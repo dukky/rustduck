@@ -1829,6 +1829,13 @@ fn negamax(
     )
 }
 
+/// Whether `mv` gives check but loses material by SEE. A BadCapture is
+/// already known to lose some.
+#[inline]
+fn is_losing_check(board: &Board, ci: &CheckInfo, mv: Move, stage: Stage) -> bool {
+    ci.gives_check(board, mv) && (stage == Stage::BadCapture || !see_ge(board, mv, 0))
+}
+
 /// negamax after the draw and repetition checks.
 /// Score a tablebase WDL result; wins/losses sit below mate scores.
 fn tb_score(wdl: i32, ply: usize) -> (i32, Bound) {
@@ -2442,6 +2449,12 @@ fn negamax_body(
             continue;
         }
 
+        // A check that loses material does not earn the ply its child adds for
+        // being in check: take it off here. The first move keeps it.
+        let losing_check = idx > 0
+            && (quiet || stage == Stage::BadCapture)
+            && is_losing_check(board, check_info.get_or_insert_with(|| CheckInfo::new(board)), mv, stage);
+
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2561,7 +2574,8 @@ fn negamax_body(
                 0
             };
             let reduced = reduction > 0;
-            let reduced_depth = (depth - 1 - reduction).max(0);
+            let full_depth = depth - 1 - i32::from(losing_check);
+            let reduced_depth = if reduced { (full_depth - reduction).max(0) } else { full_depth };
 
             score = -negamax(
                 board,
@@ -2582,7 +2596,7 @@ fn negamax_body(
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
-                    depth - 1,
+                    full_depth,
                     -alpha - 1,
                     -alpha,
                     ply + 1,
@@ -2600,7 +2614,7 @@ fn negamax_body(
             if score > alpha && score < beta && !search.stop {
                 score = -negamax(
                     board,
-                    depth - 1,
+                    full_depth,
                     -beta,
                     -alpha,
                     ply + 1,
@@ -3615,6 +3629,28 @@ mod tests {
     }
 
     /// Each correction key depends on exactly its slice of the position.
+    #[test]
+    fn losing_checks_are_told_from_safe_ones() {
+        // (fen, move, stage, losing check)
+        for (fen, uci, stage, want) in [
+            // Rook check on an empty, unattacked square, and one the king takes.
+            ("6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", "e1e8", Stage::Quiet, false),
+            ("4k3/R7/8/8/8/8/8/6K1 w - - 0 1", "a7e7", Stage::Quiet, true),
+            // The same square, defended by a bishop.
+            ("4k3/R7/8/8/1B6/8/8/6K1 w - - 0 1", "a7e7", Stage::Quiet, false),
+            // Queen takes a defended pawn, with and without check.
+            ("6k1/7p/8/8/8/3Q4/8/6K1 w - - 0 1", "d3h7", Stage::BadCapture, true),
+            ("6k1/p7/1p6/8/8/8/1Q6/K7 w - - 0 1", "b2b6", Stage::BadCapture, false),
+            // A hanging quiet move that gives no check.
+            ("6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", "e1e2", Stage::Quiet, false),
+        ] {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let mv = parse_uci_move(&mut board, uci).expect("legal move");
+            assert_eq!(is_losing_check(&board, &CheckInfo::new(&board), mv, stage), want, "{uci} in {fen}");
+        }
+    }
+
     #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();
