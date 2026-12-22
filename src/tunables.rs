@@ -85,7 +85,7 @@ tunables! {
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 91, 40, 200;
     // Eval-reliability margin scaling: RFP and futility margins times
-    // exp(k * (p - mean)), p = predicted ln(1 + |search - static|); k in 1/100.
+    // exp(k * (p - mean)), p = predicted ln(1 + |depth 8 - depth 1|); k in 1/100.
     unc_k_100, "UncK100", 50, 0, 150;
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 30, 10, 100;

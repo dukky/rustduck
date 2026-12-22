@@ -233,7 +233,7 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
 
 /// Margin multiplier in 1/256 from a node's reliability level and raw eval:
 /// `exp(k * (p - mean))` clamped to [1/2, 2], where p predicts
-/// ln(1 + |deeper score - static eval|). 256 (no change) when k = 0.
+/// ln(1 + |depth-8 score - depth-1 score|). 256 (no change) when k = 0.
 #[inline]
 fn unc_scale(level: u8, raw: i32) -> i32 {
     use crate::nnue::head::{UNC_CE, UNC_CE2, UNC_LO, UNC_MEAN, UNC_ON, UNC_STEP};

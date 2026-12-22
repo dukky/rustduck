@@ -68,7 +68,7 @@ const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
 /// Eval-reliability head (`docs/archive/eval-reliability-blind-2026-12-21.md`):
 /// a linear readout of the hidden activations, fitted (main net frozen) to
-/// predict ln(1 + |depth-8 search score - static eval|) (search units).
+/// predict ln(1 + |depth-8 score - depth-1 score|) (search units).
 /// Each forward leaves it in `LAST_UNC` for the eval cache to pick up.
 #[path = "unc_weights.rs"]
 mod unc_weights;
