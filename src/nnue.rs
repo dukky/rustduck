@@ -1571,12 +1571,14 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
+        // Before the rest of `make_move`, so the rows have longer to arrive.
+        self.prefetch_pending();
     }
 
     /// Start loading the feature rows the pending update of the current
     /// ply will read (when it is the only pending one). A pure hint.
     #[inline]
-    pub(crate) fn prefetch_pending(&self) {
+    fn prefetch_pending(&self) {
         if self.computed.get() + 1 != self.top {
             return;
         }
