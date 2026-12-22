@@ -74,6 +74,31 @@ pub(crate) struct KingLayout {
     /// non-pawn material it faces (the opponent's), `side_band`, instead of
     /// one band by total piece count.
     pub(crate) per_side: bool,
+    /// Routed layouts: the block of each (band, king square) from a table
+    /// instead of `band * king buckets + bucket`, so the bands can have
+    /// different king buckets. `buckets` and `experts` are then unused.
+    pub(crate) route: Option<&'static Route>,
+    /// Routed layouts split by a faced queen: the table for perspectives that
+    /// face at least one, `route` then serves those that face none.
+    pub(crate) queen_route: Option<&'static Route>,
+}
+
+/// Feature blocks by faced non-pawn material and king square.
+#[derive(PartialEq, Eq, Debug)]
+pub(crate) struct Route {
+    /// Band of each faced non-pawn material value (more counts as the last).
+    pub(crate) bands: [u8; ROUTE_NPM],
+    /// Block of each band and king square, laid out like `KingLayout::buckets`.
+    pub(crate) blocks: [[u8; 64]; ROUTE_BANDS],
+}
+pub(crate) const ROUTE_NPM: usize = 41;
+pub(crate) const ROUTE_BANDS: usize = 5;
+
+impl Route {
+    #[inline(always)]
+    fn block(&self, npm: u32, ksq_rel: u8) -> usize {
+        self.blocks[self.bands[(npm as usize).min(ROUTE_NPM - 1)] as usize][ksq_rel as usize] as usize
+    }
 }
 
 /// Rank-major half-board (files a-d, rank 1 first) -> left-right symmetric table.
@@ -91,10 +116,10 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// One bucket, no mirroring: the original 768-input net.
 #[allow(dead_code)]
-pub(crate) const LAYOUT_NONE: KingLayout = KingLayout { buckets: [0; 64], mirror: false, experts: 1, per_side: false };
+pub(crate) const LAYOUT_NONE: KingLayout = KingLayout { buckets: [0; 64], mirror: false, experts: 1, per_side: false, route: None, queen_route: None };
 /// One bucket with horizontal mirroring (`m1`).
 #[allow(dead_code)]
-pub(crate) const LAYOUT_M1: KingLayout = KingLayout { buckets: [0; 64], mirror: true, experts: 1, per_side: false };
+pub(crate) const LAYOUT_M1: KingLayout = KingLayout { buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: None, queen_route: None };
 /// Four buckets, no mirroring (`kb4`): back rank queenside / kingside,
 /// second rank, everything further up.
 #[allow(dead_code)]
@@ -113,6 +138,8 @@ pub(crate) const LAYOUT_KB4: KingLayout = KingLayout {
     mirror: false,
     experts: 1,
     per_side: false,
+    route: None,
+    queen_route: None,
 };
 /// Four buckets with mirroring (`kb4m`): back rank a-b / c-d, second rank, rest.
 #[allow(dead_code)]
@@ -131,6 +158,8 @@ pub(crate) const LAYOUT_KB4M: KingLayout = KingLayout {
     mirror: true,
     experts: 1,
     per_side: false,
+    route: None,
+    queen_route: None,
 };
 /// Eight buckets with mirroring (`kb8m`), the common half-board layout:
 /// every back-rank file on its own, second rank in pairs, ranks 3-4, 5-8.
@@ -150,6 +179,8 @@ pub(crate) const LAYOUT_KB8M: KingLayout = KingLayout {
     mirror: true,
     experts: 1,
     per_side: false,
+    route: None,
+    queen_route: None,
 };
 
 /// Sixteen buckets with mirroring (`kb16m`): kb8m refined where kings
@@ -171,6 +202,8 @@ pub(crate) const LAYOUT_KB16M: KingLayout = KingLayout {
     mirror: true,
     experts: 1,
     per_side: false,
+    route: None,
+    queen_route: None,
 };
 
 /// `kb16m` repeated for four material bands by total piece count (2-9,
@@ -218,6 +251,100 @@ pub(crate) const SIDE_BAND_EDGES: [u32; 3] = [7, 16, 28];
 pub(crate) fn side_band(npm: u32) -> usize {
     (npm >= SIDE_BAND_EDGES[0]) as usize + (npm >= SIDE_BAND_EDGES[1]) as usize + (npm >= SIDE_BAND_EDGES[2]) as usize
 }
+/// Five bands of the faced non-pawn material, 64 blocks as in `kb16m-s4`, king
+/// buckets by where kings are seen: 0-4 (16), 5-6 (15), 7-9 (13), 10-15 (11),
+/// 16+ (9: the back two ranks by file, one block for the rest).
+#[allow(dead_code)]
+#[rustfmt::skip]
+const ROUTE_KB64_L5: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 1, 1, 2, 2, 2,
+        3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirrored([
+            16, 17, 18, 19,
+            20, 21, 22, 23,
+            24, 24, 25, 25,
+            26, 26, 27, 27,
+            28, 28, 29, 29,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+        ]),
+        mirrored([
+            31, 32, 33, 34,
+            35, 36, 37, 38,
+            39, 39, 40, 40,
+            41, 41, 42, 42,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+        ]),
+        mirrored([
+            44, 45, 46, 47,
+            48, 49, 50, 51,
+            52, 52, 53, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+    ],
+};
+/// The `ROUTE_KB64_L5` layout; `tools/nnue-trainer --king-buckets kb64-l5`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB64_L5: KingLayout = KingLayout { route: Some(&ROUTE_KB64_L5), ..LAYOUT_KB16M };
+const KB16M_BUCKETS: [u8; 64] = LAYOUT_KB16M.buckets;
+/// Two bands split at `edge`, each with the `kb16m` king buckets, from block `first` on.
+const fn kb16m_pair(edge: usize, first: u8) -> Route {
+    let mut r = Route { bands: [0; ROUTE_NPM], blocks: [[0; 64]; ROUTE_BANDS] };
+    let mut n = 0;
+    while n < ROUTE_NPM {
+        r.bands[n] = (n >= edge) as u8;
+        n += 1;
+    }
+    let mut i = 0;
+    while i < ROUTE_BANDS * 64 {
+        // Rows past the second are never looked up; they repeat it.
+        r.blocks[i / 64][i % 64] = first + if i >= 64 { 16 } else { 0 } + KB16M_BUCKETS[i % 64];
+        i += 1;
+    }
+    r
+}
+const ROUTE_Q4_NO_QUEEN: Route = kb16m_pair(8, 0);
+const ROUTE_Q4_QUEEN: Route = kb16m_pair(28, 32);
+/// Four bands by the faced non-pawn material, queens included: no faced queen
+/// 0-7 / 8+, a faced queen 9-27 / 28+. `tools/nnue-trainer --king-buckets
+/// kb16m-q4`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB16M_Q4: KingLayout =
+    KingLayout { route: Some(&ROUTE_Q4_NO_QUEEN), queen_route: Some(&ROUTE_Q4_QUEEN), ..LAYOUT_KB16M };
 /// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
 #[allow(dead_code)]
 #[rustfmt::skip]
@@ -235,6 +362,8 @@ pub(crate) const LAYOUT_KB32M: KingLayout = KingLayout {
     mirror: true,
     experts: 1,
     per_side: false,
+    route: None,
+    queen_route: None,
 };
 
 /// The layout the engine runs. Switching it changes the net format (KB
@@ -257,7 +386,25 @@ pub(crate) const LABEL_SCALE_1024: i32 = 1024;
 
 /// Feature blocks of 768 rows: king buckets x material bands.
 pub(crate) const fn layout_buckets(l: &KingLayout) -> usize {
-    layout_king_buckets(l) * l.experts as usize
+    match l.route {
+        None => layout_king_buckets(l) * l.experts as usize,
+        Some(r) => {
+            let mut m = 0;
+            let mut i = 0;
+            while i < 64 * ROUTE_BANDS {
+                if r.blocks[i / 64][i % 64] as usize > m {
+                    m = r.blocks[i / 64][i % 64] as usize;
+                }
+                if let Some(q) = l.queen_route {
+                    if q.blocks[i / 64][i % 64] as usize > m {
+                        m = q.blocks[i / 64][i % 64] as usize;
+                    }
+                }
+                i += 1;
+            }
+            m + 1
+        }
+    }
 }
 
 /// King buckets alone (one material band's blocks).
@@ -287,6 +434,10 @@ pub(crate) trait Layout: Clone {
     const BAND_SPAN: usize = layout_king_buckets(&Self::L) * INPUTS;
     /// Bands chosen per perspective by the material it faces.
     const PER_SIDE: bool = Self::L.per_side;
+    /// Blocks from a (faced material, king square) table.
+    const ROUTED: bool = Self::L.route.is_some();
+    /// The faced queens choose the table (`queen_route`).
+    const QUEEN: bool = Self::L.queen_route.is_some();
 }
 
 /// Feature offset of the material band of a position with `pieces` pieces.
@@ -432,10 +583,37 @@ pub(crate) fn king_ctx<L: Layout>(persp: Color, ksq: u8) -> KingCtx {
     KingCtx { base: L::L.buckets[s as usize] as usize * INPUTS, flip }
 }
 
+/// Added per queen to the faced material of `QUEEN` layouts, so one sum
+/// carries the material (at most 107) and the queen count.
+const QUEEN_UNIT: u32 = 256;
+
+/// What the block of a perspective facing `color` depends on besides its king.
+#[inline(always)]
+fn faced_npm<L: Layout>(bb: &PieceBBs, color: Color) -> u32 {
+    let queens = if L::QUEEN { bb[color as usize][PieceType::Queen as usize].count_ones() } else { 0 };
+    side_npm(bb, color) + QUEEN_UNIT * queens
+}
+
+/// King context of a routed layout: `ksq` is the perspective's own king,
+/// `npm` the non-pawn material it faces (`faced_npm`).
+#[inline(always)]
+fn routed_ctx<L: Layout>(persp: Color, ksq: u8, npm: u32) -> KingCtx {
+    let s = if persp == Color::White { ksq } else { ksq ^ 56 };
+    let base = match (L::L.route, L::L.queen_route) {
+        (_, Some(q)) if npm >= QUEEN_UNIT => q.block(npm % QUEEN_UNIT, s) * INPUTS,
+        (Some(r), _) => r.block(npm, s) * INPUTS,
+        _ => 0,
+    };
+    KingCtx { base, flip: if L::L.mirror && s & 7 >= 4 { 7 } else { 0 } }
+}
+
 #[inline(always)]
 fn board_ctx<L: Layout>(board: &Board, persp: Color) -> KingCtx {
     if !L::REFRESH {
         return KingCtx::ZERO;
+    }
+    if L::ROUTED {
+        return routed_ctx::<L>(persp, board.king_square(persp).unwrap_or(0), faced_npm::<L>(&board.bb.pieces, persp.opposite()));
     }
     let k = king_ctx::<L>(persp, board.king_square(persp).unwrap_or(0));
     let band = if L::EXPERTS > 1 && L::PER_SIDE {
@@ -1405,6 +1583,16 @@ fn bb_after(board: &Board, d: &Delta, bb: &mut PieceBBs) {
     }
 }
 
+/// Change of each colour's non-pawn material by `mv` on `board` (before it is made).
+#[inline(always)]
+fn npm_change<L: Layout>(board: &Board, mv: Move, mover: Color) -> [i32; 2] {
+    let value = |kind| (side_npm_value(kind) + if L::QUEEN && kind == PieceType::Queen { QUEEN_UNIT } else { 0 }) as i32;
+    let mut d = [0i32; 2];
+    d[mover as usize] = mv.promotion().map_or(0, value);
+    d[mover.opposite() as usize] = -board.squares[mv.to() as usize].map_or(0, |p| value(p.kind));
+    d
+}
+
 /// One ply of the accumulator stack: the move's feature delta from the
 /// entry below (its accumulator lives in `NnueState::accs`). With king
 /// buckets (`L::REFRESH`) also each perspective's king context after the
@@ -1522,6 +1710,28 @@ impl<L: Layout> NnueState<L> {
             slot.ctx = below[self.top - 1].ctx;
             slot.refresh = [false; 2];
             let moving = board.squares[mv.from() as usize].expect("nnue: no piece on from square");
+            if L::ROUTED {
+                // Own king moved, or the material this perspective faces
+                // changed: look its block up again.
+                let d = npm_change::<L>(board, mv, moving.color);
+                let king = moving.kind == PieceType::King;
+                for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                    let faced = persp.opposite();
+                    let own_king = king && moving.color == persp;
+                    if d[faced as usize] == 0 && !own_king {
+                        continue;
+                    }
+                    let ksq = if own_king { mv.to() } else { board.king_square(persp).unwrap_or(0) };
+                    let npm = (faced_npm::<L>(&board.bb.pieces, faced) as i32 + d[faced as usize]) as u32;
+                    let k = routed_ctx::<L>(persp, ksq, npm);
+                    if k != slot.ctx[pi] {
+                        slot.ctx[pi] = k;
+                        slot.refresh[pi] = true;
+                        bb_after(board, delta, &mut slot.bb);
+                    }
+                }
+                return;
+            }
             let span = L::BAND_SPAN;
             if L::EXPERTS > 1 && L::PER_SIDE {
                 // Per-side experts: a perspective's band follows the
@@ -3273,6 +3483,8 @@ mod tests {
     layout!(Kb16mE2, LAYOUT_KB16M_E2);
     layout!(Kb32m, LAYOUT_KB32M);
     layout!(Kb16mS4, LAYOUT_KB16M_S4);
+    layout!(Kb64L5, LAYOUT_KB64_L5);
+    layout!(Kb16mQ4, LAYOUT_KB16M_Q4);
 
     #[test]
     fn per_side_bands() {
@@ -3299,9 +3511,8 @@ mod tests {
     /// Per-side bands under captures and promotions: games from material-rich
     /// positions where captures are preferred, so faced material crosses every
     /// band edge in both directions (promotions raise it again).
-    #[test]
-    fn per_side_incremental_matches_refresh() {
-        let net = Arc::new(Network::random_kb(77, 64, 100, Kb16mS4::KB));
+    fn captures_match_refresh<L: Layout>(refresh_ctx: impl Fn(KingCtx) -> usize) {
+        let net = Arc::new(Network::random_kb(77, 64, 100, L::KB));
         let mut next = rng(4242);
         let mut legal = Vec::new();
         let mut crossings = [0usize; 2];
@@ -3314,7 +3525,7 @@ mod tests {
         for game in 0..200 {
             let mut board = Board::new();
             board.set_fen(fens[game % fens.len()]);
-            let mut st = NnueState::<Kb16mS4>::new(net.clone(), &board);
+            let mut st = NnueState::<L>::new(net.clone(), &board);
             let mut history = Vec::new();
             for _ in 0..100 {
                 board.generate_legal_moves(false, &mut legal);
@@ -3331,18 +3542,18 @@ mod tests {
                 } else {
                     legal[(next() as usize) % legal.len()]
                 };
-                let before = [board_ctx::<Kb16mS4>(&board, Color::White), board_ctx::<Kb16mS4>(&board, Color::Black)];
+                let before = [board_ctx::<L>(&board, Color::White), board_ctx::<L>(&board, Color::Black)];
                 st.push_move(&board, mv);
                 let undo = board.make_move(mv);
                 history.push((mv, undo));
                 for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
-                    let after = board_ctx::<Kb16mS4>(&board, persp);
-                    if after.base / Kb16mS4::BAND_SPAN != before[pi].base / Kb16mS4::BAND_SPAN {
+                    let after = board_ctx::<L>(&board, persp);
+                    if refresh_ctx(after) != refresh_ctx(before[pi]) {
                         crossings[pi] += 1;
                     }
                 }
                 if next() % 2 == 0 {
-                    let full = Accumulator::refresh_with::<Kb16mS4>(&net, &board);
+                    let full = Accumulator::refresh_with::<L>(&net, &board);
                     let (stm, n) = (board.side_to_move, board.bb.occ_all().count_ones());
                     assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "after {}", move_to_uci(mv));
                     assert!(st.current().v == full.v, "after {}", move_to_uci(mv));
@@ -3352,12 +3563,95 @@ mod tests {
                 board.undo_move(mv, undo);
                 st.pop();
                 if next() % 4 == 0 {
-                    let full = Accumulator::refresh_with::<Kb16mS4>(&net, &board);
+                    let full = Accumulator::refresh_with::<L>(&net, &board);
                     assert!(st.current().v == full.v, "undo {}", move_to_uci(mv));
                 }
             }
         }
         assert!(crossings[0] > 100 && crossings[1] > 100, "{crossings:?}");
+    }
+
+    #[test]
+    fn per_side_incremental_matches_refresh() {
+        captures_match_refresh::<Kb16mS4>(|k| k.base / Kb16mS4::BAND_SPAN);
+    }
+
+    #[test]
+    fn routed_incremental_matches_refresh() {
+        let band = |k: KingCtx| ROUTE_KB64_L5.blocks.iter().position(|b| b.contains(&((k.base / INPUTS) as u8))).unwrap();
+        captures_match_refresh::<Kb64L5>(band);
+    }
+
+    #[test]
+    fn queen_routed_incremental_matches_refresh() {
+        // Counted: moves that give a perspective its first faced queen or take the last.
+        captures_match_refresh::<Kb16mQ4>(|k| k.base / INPUTS / 32);
+    }
+
+    #[test]
+    fn queen_routed_layout() {
+        assert_eq!((Kb16mQ4::KB, Kb16mQ4::ROUTED, Kb16mQ4::QUEEN, Kb64L5::QUEEN), (64, true, true, false));
+        for persp in [Color::White, Color::Black] {
+            for ksq in 0..64 {
+                let k = king_ctx::<Kb16m>(persp, ksq);
+                for npm in 0..=107 {
+                    let ctx = |band: usize| KingCtx { base: k.base + band * 16 * INPUTS, ..k };
+                    assert_eq!(routed_ctx::<Kb16mQ4>(persp, ksq, npm), ctx((npm >= 8) as usize));
+                    for queens in 1..=9 {
+                        let v = npm + queens * QUEEN_UNIT;
+                        assert_eq!(routed_ctx::<Kb16mQ4>(persp, ksq, v), ctx(2 + (npm >= 28) as usize));
+                    }
+                }
+            }
+        }
+        // (fen, band of White's perspective, Black's): each faces the other side's pieces.
+        for (fen, bw, bb) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 3, 3),
+            ("4k3/r7/8/8/8/8/8/Q3K2R b - - 0 1", 0, 2),
+            ("1nbqkbq1/8/8/8/8/8/8/RN2K3 w - - 0 1", 2, 1),
+            ("qqqqkqqq/qq6/8/8/8/8/8/R3K3 w - - 0 1", 3, 0),
+        ] {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            for (persp, band) in [(Color::White, bw), (Color::Black, bb)] {
+                let k = king_ctx::<Kb16m>(persp, board.king_square(persp).unwrap());
+                assert_eq!(board_ctx::<Kb16mQ4>(&board, persp).base, band * 16 * INPUTS + k.base, "{fen}");
+            }
+        }
+    }
+
+    #[test]
+    fn routed_layout() {
+        assert_eq!((Kb64L5::KB, Kb64L5::ROUTED, Kb16mS4::ROUTED), (64, true, false));
+        let r = &ROUTE_KB64_L5;
+        // Every block belongs to one band; tables are left-right symmetric.
+        let mut owner = [usize::MAX; 64];
+        for (b, t) in r.blocks.iter().enumerate() {
+            for s in 0..64 {
+                assert_eq!(t[s], t[s ^ 7]);
+                let o = &mut owner[t[s] as usize];
+                assert!(*o == usize::MAX || *o == b);
+                *o = b;
+            }
+        }
+        assert!(owner.iter().all(|&b| b < ROUTE_BANDS));
+        // (fen, material White faces, Black faces).
+        for (fen, fw, fb) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 31, 31),
+            ("4k3/r7/8/8/8/8/6K1/Q6R b - - 0 1", 5, 14),
+            ("1nbqkbq1/8/8/8/3K4/8/8/RN6 w - - 0 1", 27, 8),
+            ("8/5k2/8/8/8/2K5/8/6qq b - - 0 1", 18, 0),
+        ] {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            for (persp, npm) in [(Color::White, fw), (Color::Black, fb)] {
+                let ksq = board.king_square(persp).unwrap();
+                let rel = if persp == Color::White { ksq } else { ksq ^ 56 };
+                let block = r.blocks[r.bands[npm] as usize][rel as usize] as usize;
+                let flip = king_ctx::<Kb16m>(persp, ksq).flip;
+                assert_eq!(board_ctx::<Kb64L5>(&board, persp), KingCtx { base: block * INPUTS, flip }, "{fen}");
+            }
+        }
     }
 
     #[test]
@@ -3565,12 +3859,8 @@ mod tests {
     /// One ply that refreshes both perspectives, for every row kind: with
     /// per-side bands only a capturing promotion that moves both sides'
     /// material over a band edge does, too rare for random games to reach.
-    #[test]
-    fn promotion_capture_refreshes_both_perspectives() {
-        if !(Active::EXPERTS > 1 && Active::PER_SIDE) {
-            return;
-        }
-        let base = times4(Network::random_kb(47, 31, 100, KB));
+    fn promotion_capture_refreshes_both_for<L: Layout>() {
+        let base = times4(Network::random_kb(47, 31, 100, L::KB));
         for kind in [ROW_I16, ROW_I8, ROW_I8X4, ROW_PAIR32, ROW_I10] {
             let net = Arc::new(base.with_ft_kind(kind).unwrap());
             for (fen, promo) in [
@@ -3579,7 +3869,7 @@ mod tests {
             ] {
                 let mut board = Board::new();
                 board.set_fen(fen);
-                let mut st = NnueState::<Active>::new(net.clone(), &board);
+                let mut st = NnueState::<L>::new(net.clone(), &board);
                 // Twice: from empty finny entries, then from filled ones.
                 for _ in 0..2 {
                     let mv = crate::movegen::parse_uci_move(&mut board, promo).unwrap();
@@ -3587,7 +3877,7 @@ mod tests {
                     let undo = board.make_move(mv);
                     let top = st.top;
                     assert_eq!(st.stack.get_mut()[top].refresh, [true; 2], "{fen}");
-                    let full = Accumulator::refresh_with::<Active>(&net, &board);
+                    let full = Accumulator::refresh_with::<L>(&net, &board);
                     let (stm, n) = (board.side_to_move, board.bb.occ_all().count_ones());
                     assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "{} rows, {fen}", ft_kind_name(kind));
                     assert!(st.current().v == full.v, "{} rows, {fen}", ft_kind_name(kind));
@@ -3596,6 +3886,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn promotion_capture_refreshes_both_perspectives() {
+        promotion_capture_refreshes_both_for::<Kb16mS4>();
+        promotion_capture_refreshes_both_for::<Kb64L5>();
+        promotion_capture_refreshes_both_for::<Kb16mQ4>();
     }
 
     #[test]
@@ -3613,6 +3910,10 @@ mod tests {
         incremental_matches_refresh_for::<Kb32m>(13);
         incremental_matches_refresh_for::<Kb16mS4>(14);
         incremental_matches_refresh_for::<Kb16mS4>(15);
+        incremental_matches_refresh_for::<Kb64L5>(16);
+        incremental_matches_refresh_for::<Kb64L5>(17);
+        incremental_matches_refresh_for::<Kb16mQ4>(18);
+        incremental_matches_refresh_for::<Kb16mQ4>(19);
     }
 
     /// `FtStore`: i8 rows decode to the exact weights, incremental updates

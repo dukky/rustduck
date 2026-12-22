@@ -8,7 +8,7 @@ use std::io::Write as _;
 
 /// The net params a file holds, factoriser folded: a trainer checkpoint
 /// (float; the optimizer state is not read) or an exported i16 net.
-fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<f32>, Shape) {
+pub(crate) fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<f32>, Shape) {
     use std::io::Read;
     let mut f = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut head = [0u8; 40];
@@ -19,11 +19,20 @@ fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<f32>, Shape
     let word = |i: usize| u64::from_le_bytes(head[8 + 8 * i..16 + 8 * i].try_into().unwrap());
     let sh = Shape { h: word(0) as usize, buckets, kb: kl.kb(), hd: (word(1) >> 56) as usize };
     let fac = Fac::new(sh, word(1) >> 40 & 1 == 1);
-    assert_eq!(word(1), ckpt_word1(sh, kl, fac), "{}: buckets, king layout or inputs differ", path.display());
     let n = sh.len() + fac.fl;
     let len = f.metadata().unwrap().len() as usize;
     // 4 bytes per parameter: a checkpoint cut to its weights (no Adam state).
     assert!(len == 40 + 12 * n || len == 40 + 4 * n, "{}: size", path.display());
+    // Trained rows: Adam's second moments, or the weights where they were cut.
+    let rows = 40 + if len == 40 + 12 * n { 8 * n } else { 0 };
+    let trained = |row: usize| {
+        let mut b = vec![0u8; 4 * sh.h];
+        packed::read_at(&f, &mut b, (rows + 4 * row * sh.h) as u64).unwrap();
+        b.iter().any(|&x| x != 0)
+    };
+    if let Err(e) = ckpt_header_fits(word(1), sh, kl, fac, trained) {
+        panic!("{}: checkpoint does not match: {e}", path.display());
+    }
     let mut bytes = vec![0u8; 4 * n];
     f.read_exact(&mut bytes).unwrap();
     let p: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();

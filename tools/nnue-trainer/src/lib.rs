@@ -112,10 +112,41 @@ pub struct KingLayout {
     /// two accumulators of one position can use different bands. See
     /// `side_band`.
     pub per_side: bool,
+    /// Routed layouts: the block of each (band, king square) from a table
+    /// instead of `band * king buckets + bucket`, so the bands can have
+    /// different king buckets. `buckets` and `experts` are then unused.
+    pub route: Option<&'static Route>,
+    /// Routed layouts split by a faced queen: the table for perspectives that
+    /// face at least one, `route` then serves those that face none.
+    pub queen_route: Option<&'static Route>,
+}
+
+/// Feature blocks by faced non-pawn material and king square. The tables
+/// (`ROUTE_*`) are the same text here and in `src/nnue.rs`; a test checks it.
+#[derive(PartialEq, Debug)]
+pub struct Route {
+    /// Band of each faced non-pawn material value (more counts as the last).
+    pub bands: [u8; ROUTE_NPM],
+    /// Block of each band and king square, laid out like `KingLayout::buckets`.
+    pub blocks: [[u8; 64]; ROUTE_BANDS],
+}
+pub const ROUTE_NPM: usize = 41;
+pub const ROUTE_BANDS: usize = 5;
+
+impl Route {
+    #[inline]
+    fn block(&self, npm: usize, ksq_rel: u16) -> u8 {
+        self.blocks[self.bands[npm.min(ROUTE_NPM - 1)] as usize][ksq_rel as usize]
+    }
 }
 
 /// Non-pawn material values for the per-side bands, by piece kind (p n b r q k).
 pub const SIDE_NPM: [u8; 6] = [0, 3, 3, 5, 9, 0];
+/// Added per queen in `FACED`, so one sum carries the material (at most 107)
+/// and the queen count.
+const QUEEN_UNIT: usize = 256;
+/// `SIDE_NPM` plus `QUEEN_UNIT` for a queen.
+const FACED: [u16; 6] = [0, 3, 3, 5, 9 + QUEEN_UNIT as u16, 0];
 /// Lower edges of bands 1..3 of the faced non-pawn material (N = B = 3,
 /// R = 5, Q = 9; 31 = full set). Chosen from our data (17 Dec, val-g19 and
 /// val-t80-mar, per-side samples): 0-6 ~23%, 7-15 ~26%, 16-27 ~21%,
@@ -141,11 +172,113 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
     t
 }
 
-/// Index = layout id stored in checkpoints (0 = `none`, the original net).
+/// Five bands of the faced non-pawn material, 64 blocks as in `kb16m-s4`, king
+/// buckets by where kings are seen: 0-4 (16), 5-6 (15), 7-9 (13), 10-15 (11),
+/// 16+ (9: the back two ranks by file, one block for the rest).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 10] = [
-    KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false },
-    KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false },
+const ROUTE_KB64_L5: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 1, 1, 2, 2, 2,
+        3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirrored([
+            16, 17, 18, 19,
+            20, 21, 22, 23,
+            24, 24, 25, 25,
+            26, 26, 27, 27,
+            28, 28, 29, 29,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+        ]),
+        mirrored([
+            31, 32, 33, 34,
+            35, 36, 37, 38,
+            39, 39, 40, 40,
+            41, 41, 42, 42,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+            43, 43, 43, 43,
+        ]),
+        mirrored([
+            44, 45, 46, 47,
+            48, 49, 50, 51,
+            52, 52, 53, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+    ],
+};
+
+#[rustfmt::skip]
+const KB16M_BUCKETS: [u8; 64] = mirrored([
+     0,  1,  2,  3,
+     4,  5,  6,  7,
+     8,  8,  9,  9,
+    10, 10, 11, 11,
+    12, 12, 13, 13,
+    14, 14, 14, 14,
+    15, 15, 15, 15,
+    15, 15, 15, 15,
+]);
+/// Two bands split at `edge`, each with the `kb16m` king buckets, from block `first` on.
+const fn kb16m_pair(edge: usize, first: u8) -> Route {
+    let mut r = Route { bands: [0; ROUTE_NPM], blocks: [[0; 64]; ROUTE_BANDS] };
+    let mut n = 0;
+    while n < ROUTE_NPM {
+        r.bands[n] = (n >= edge) as u8;
+        n += 1;
+    }
+    let mut i = 0;
+    while i < ROUTE_BANDS * 64 {
+        // Rows past the second are never looked up; they repeat it.
+        r.blocks[i / 64][i % 64] = first + if i >= 64 { 16 } else { 0 } + KB16M_BUCKETS[i % 64];
+        i += 1;
+    }
+    r
+}
+const ROUTE_Q4_NO_QUEEN: Route = kb16m_pair(8, 0);
+const ROUTE_Q4_QUEEN: Route = kb16m_pair(28, 32);
+
+/// Checkpoint layout ids no layout has any more. 10 was written for both
+/// `kb64-l5` (branch nets-kbband) and `kb16m-q4` (nets-queen-bands), see
+/// `ckpt_header_fits`; 11 for `kb64-b4` (nets-kbband-b4, not supported here).
+const RETIRED_IDS: std::ops::Range<usize> = 10..12;
+
+/// In the order of the layout ids stored in checkpoints (0 = `none`, the
+/// original net), `RETIRED_IDS` left out.
+#[rustfmt::skip]
+const LAYOUTS: [KingLayout; 12] = [
+    KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false, route: None, queen_route: None },
+    KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: None, queen_route: None },
     KingLayout {
         name: "kb4",
         buckets: [
@@ -159,7 +292,7 @@ const LAYOUTS: [KingLayout; 10] = [
             3, 3, 3, 3, 3, 3, 3, 3,
         ],
         mirror: false,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None, queen_route: None,
     },
     KingLayout {
         name: "kb4m",
@@ -174,7 +307,7 @@ const LAYOUTS: [KingLayout; 10] = [
             3, 3, 3, 3,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None, queen_route: None,
     },
     KingLayout {
         name: "kb8m",
@@ -189,7 +322,7 @@ const LAYOUTS: [KingLayout; 10] = [
             7, 7, 7, 7,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None, queen_route: None,
     },
     // Sixteen buckets with mirroring (`kb16m`): kb8m refined where kings
     // spend their time. Back rank and second rank one bucket per file
@@ -211,7 +344,7 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None, queen_route: None,
     },
     // kb16m repeated for four material bands by total piece count (2-9,
     // 10-17, 18-25, 26-32 pieces): 64 feature blocks, one band active.
@@ -228,7 +361,7 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 4, per_side: false,
+        experts: 4, per_side: false, route: None, queen_route: None,
     },
     // kb16m with two material bands (2-17, 18-32 pieces): 32 blocks, the
     // same row count as kb32m, to separate material from king routing.
@@ -245,7 +378,7 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 2, per_side: false,
+        experts: 2, per_side: false, route: None, queen_route: None,
     },
     // Thirty-two buckets with mirroring (`kb32m`): one per square of the
     // a-d half-board.
@@ -262,7 +395,7 @@ const LAYOUTS: [KingLayout; 10] = [
             28, 29, 30, 31,
         ]),
         mirror: true,
-        experts: 1, per_side: false,
+        experts: 1, per_side: false, route: None, queen_route: None,
     },
     // kb16m repeated for four bands of the non-pawn material each
     // perspective faces (`side_band`): 64 blocks, one per perspective.
@@ -279,7 +412,15 @@ const LAYOUTS: [KingLayout; 10] = [
             15, 15, 15, 15,
         ]),
         mirror: true,
-        experts: 4, per_side: true,
+        experts: 4, per_side: true, route: None, queen_route: None,
+    },
+    // Five faced-material bands with their own king buckets (`ROUTE_KB64_L5`).
+    KingLayout { name: "kb64-l5", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: Some(&ROUTE_KB64_L5), queen_route: None },
+    // Four faced-material bands of kb16m, two of them for perspectives that
+    // face a queen (`ROUTE_Q4_*`).
+    KingLayout {
+        name: "kb16m-q4", buckets: [0; 64], mirror: true, experts: 1, per_side: false,
+        route: Some(&ROUTE_Q4_NO_QUEEN), queen_route: Some(&ROUTE_Q4_QUEEN),
     },
 ];
 
@@ -291,10 +432,15 @@ impl KingLayout {
         })
     }
     fn id(&self) -> usize {
-        LAYOUTS.iter().position(|l| l == self).unwrap()
+        let i = LAYOUTS.iter().position(|l| l == self).unwrap();
+        if i < RETIRED_IDS.start { i } else { i + RETIRED_IDS.len() }
     }
     /// Feature blocks of 768 rows: king buckets x material bands.
     pub fn kb(&self) -> usize {
+        if self.route.is_some() {
+            let tables = [self.route, self.queen_route].into_iter().flatten();
+            return *tables.flat_map(|r| r.blocks.iter().flatten()).max().unwrap() as usize + 1;
+        }
         self.king_kb() * self.experts as usize
     }
     /// King buckets alone (one band's blocks).
@@ -318,6 +464,15 @@ impl KingLayout {
             return 0;
         }
         (side_band(npm) * self.king_kb() * INPUTS) as u16
+    }
+    /// Block of a routed layout for a king on `ksq_rel` that faces `faced`
+    /// (a sum of `FACED`); None for the other layouts.
+    #[inline]
+    fn routed(&self, ksq_rel: u16, faced: usize) -> Option<u8> {
+        match self.queen_route {
+            Some(q) if faced >= QUEEN_UNIT => Some(q.block(faced % QUEEN_UNIT, ksq_rel)),
+            _ => Some(self.route?.block(faced % QUEEN_UNIT, ksq_rel)),
+        }
     }
     /// Feature offset and square xor for a perspective whose own king is on
     /// `ksq_rel` (already in the perspective's orientation).
@@ -505,10 +660,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let flip = if mirror { 7u16 } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
     let mut ctx = [(0u16, 0u16); 2];
-    if kl.kb() > 1 || kl.mirror {
+    if kl.mirror || kl.kb() > 1 {
         let (mut occ, mut n) = (occ0, 0);
         let mut ksq = [0u16; 2]; // by colour: 0 = White
-        let mut npm = [0usize; 2]; // non-pawn material by colour (per-side bands)
+        let mut npm = [0usize; 2]; // non-pawn material by colour (`FACED`; per-side bands)
         while occ != 0 {
             let sq = occ.trailing_zeros() as u16 ^ flip;
             occ &= occ - 1;
@@ -516,15 +671,21 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             if nib & 7 == 5 {
                 ksq[(nib >> 3) as usize] = sq;
             }
-            npm[(nib >> 3) as usize & 1] += SIDE_NPM[(nib & 7).min(5) as usize] as usize;
+            npm[(nib >> 3) as usize & 1] += FACED[(nib & 7).min(5) as usize] as usize;
             n += 1;
         }
         let band = kl.band_base(n);
         for (i, persp_black) in [stm_black, !stm_black].into_iter().enumerate() {
             let k = ksq[persp_black as usize];
-            let (base, flip) = kl.ctx(if persp_black { k ^ 56 } else { k });
+            let rel = if persp_black { k ^ 56 } else { k };
+            let (base, flip) = kl.ctx(rel);
+            let faced = npm[!persp_black as usize];
+            if let Some(b) = kl.routed(rel, faced) {
+                ctx[i] = (b as u16 * INPUTS as u16, flip);
+                continue;
+            }
             // Per-side: the band of the material this perspective faces.
-            let side = kl.side_band_base(npm[!persp_black as usize]);
+            let side = kl.side_band_base(faced % QUEEN_UNIT);
             ctx[i] = (band + side + base, flip);
         }
     }
@@ -1771,18 +1932,58 @@ fn save_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac, p: &[f32], opt: 
     }
 }
 
+/// Whether a checkpoint header's word 1 is what this shape and layout write.
+/// Id 10 was given to two layouts of the same size on two branches. Which one
+/// wrote a file shows in its weights: a block's rows for the own king are
+/// trained only on the squares the layout sends to that block. `trained(row)`
+/// tells whether an input row was ever trained.
+fn ckpt_header_fits(word1: u64, sh: Shape, kl: &KingLayout, fac: Fac, trained: impl Fn(usize) -> bool) -> Result<(), String> {
+    if word1 == ckpt_word1(sh, kl, fac) {
+        return Ok(());
+    }
+    let id = (word1 >> 32 & 0xFF) as usize;
+    if word1 & !(0xFF << 32) != ckpt_word1(sh, NO_BUCKETS, fac) {
+        return Err(format!("output buckets, factoriser or head differ (header {word1:#x})"));
+    }
+    if id != 10 {
+        let name = LAYOUTS.iter().find(|l| l.id() == id).map_or("a layout this trainer does not have", |l| l.name);
+        return Err(format!("king layout id {id} ({name}), not {}", kl.name));
+    }
+    let two = ["kb64-l5", "kb16m-q4"].map(KingLayout::by_name);
+    let mut fits = [true; 2];
+    let mut any = false;
+    for row in (0..sh.kb).flat_map(|b| (0..64).map(move |s| (b, s))) {
+        let (b, s) = row;
+        // Own king: piece kind 5 of the perspective's own colour.
+        if b >= 64 || !trained(b * INPUTS + 5 * 64 + s) {
+            continue;
+        }
+        any = true;
+        for (ok, l) in fits.iter_mut().zip(two) {
+            // The row's square is already mirrored to files a-d.
+            *ok &= l.ctx(s as u16).1 == 0 && [0, QUEEN_UNIT].iter().any(|q| (0..ROUTE_NPM).any(|m| l.routed(s as u16, m + q) == Some(b as u8)));
+        }
+    }
+    match (any, fits) {
+        (true, [true, false]) if kl == two[0] => Ok(()),
+        (true, [false, true]) if kl == two[1] => Ok(()),
+        (true, [true, false]) => Err(format!("king layout kb64-l5 by its weights (old id 10), not {}", kl.name)),
+        (true, [false, true]) => Err(format!("king layout kb16m-q4 by its weights (old id 10), not {}", kl.name)),
+        _ => Err("king layout id 10 was written for both kb64-l5 and kb16m-q4, and the weights do not show which".into()),
+    }
+}
+
 fn load_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac) -> (Vec<f32>, Adam, u64) {
     let bytes = std::fs::read(path).unwrap();
     assert_eq!(&bytes[..8], CKPT_MAGIC, "not a v2 checkpoint");
     let word = |i: usize| u64::from_le_bytes(bytes[8 + 8 * i..16 + 8 * i].try_into().unwrap());
-    let got = (word(0) as usize, word(1));
-    assert_eq!(
-        got,
-        (sh.h, ckpt_word1(sh, kl, fac)),
-        "checkpoint shape (H, buckets | king layout id << 32 | factorise << 40) differs"
-    );
+    assert_eq!(word(0) as usize, sh.h, "{}: checkpoint H differs", path.display());
     let floats: Vec<f32> = bytes[40..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
     let n = sh.len() + fac.fl;
+    let trained = |row: usize| floats.get(2 * n + row * sh.h..2 * n + (row + 1) * sh.h).is_some_and(|v| v.iter().any(|&x| x != 0.0));
+    if let Err(e) = ckpt_header_fits(word(1), sh, kl, fac, trained) {
+        panic!("{}: checkpoint does not match: {e}", path.display());
+    }
     assert_eq!(floats.len(), 3 * n);
     (floats[..n].to_vec(), Adam { m: floats[n..2 * n].to_vec().into(), v: floats[2 * n..].to_vec().into(), step: word(2) }, word(3))
 }
@@ -3292,6 +3493,131 @@ mod tests {
             assert_eq!(nums, &want[..], "{name}");
             assert_eq!(body.contains("mirror: true"), l.mirror, "{name}");
         }
+    }
+
+    #[test]
+    fn routed_layout_matches_engine_and_decode() {
+        // The tables are the same source text in the engine.
+        let (ours, engine) = (include_str!("lib.rs"), include_str!("../../../src/nnue.rs"));
+        let same = |from: &str, to: &str| {
+            let cut = |src: &str| {
+                let a = src.find(from).unwrap();
+                src[a..a + src[a..].find(to).unwrap()].to_string()
+            };
+            assert_eq!(cut(ours), cut(engine));
+        };
+        same("const ROUTE_KB64_L5: Route", "\n};");
+        same("const fn kb16m_pair(", "\n}\n");
+        same("const ROUTE_Q4_NO_QUEEN: Route", "\n");
+        same("const ROUTE_Q4_QUEEN: Route", "\n");
+        assert_eq!(KB16M_BUCKETS, KingLayout::by_name("kb16m").buckets);
+        assert!(engine.contains("LAYOUT_KB64_L5: KingLayout = KingLayout { route: Some(&ROUTE_KB64_L5), ..LAYOUT_KB16M };"));
+        assert!(engine.contains("KingLayout { route: Some(&ROUTE_Q4_NO_QUEEN), queen_route: Some(&ROUTE_Q4_QUEEN), ..LAYOUT_KB16M };"));
+        let (kl, s4) = (KingLayout::by_name("kb64-l5"), KingLayout::by_name("kb16m-s4"));
+        assert_eq!((kl.kb(), kl.id(), s4.kb(), s4.id()), (64, 12, 64, 9));
+        // (fen, material the side to move faces, the other side faces, their king squares seen from their side).
+        for (fen, npm, ksq) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", [31, 31], [4, 4]),
+            ("4k3/r7/8/8/8/8/6K1/Q6R b - - 0 1", [14, 5], [4, 14]),
+            ("1nbqkbq1/8/8/8/3K4/8/8/RN6 w - - 0 1", [27, 8], [27, 4]),
+            ("8/5k2/8/8/8/2K5/8/6qq b - - 0 1", [0, 18], [13, 18]),
+        ] {
+            let rec = encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            for mirror in [false, true] {
+                let (a, b) = (decode(&rec, 0.0, 8, mirror, kl), decode(&rec, 0.0, 8, mirror, s4));
+                for p in 0..2 {
+                    let r = &ROUTE_KB64_L5;
+                    let block = r.blocks[r.bands[npm[p]] as usize][ksq[p]] as u16;
+                    for i in 0..a.n {
+                        assert_eq!(a.f[p][i], block * INPUTS as u16 + b.f[p][i] % INPUTS as u16, "{fen}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn queen_bands_decode() {
+        let (q4, kb16m) = (KingLayout::by_name("kb16m-q4"), KingLayout::by_name("kb16m"));
+        assert_eq!((q4.kb(), q4.mirror, q4.id()), (64, true, 13));
+        for (npm, queens, band) in [(0, 0, 0), (7, 0, 0), (8, 0, 1), (26, 0, 1), (9, 1, 2), (27, 1, 2), (28, 1, 3), (31, 1, 3), (103, 9, 3)] {
+            for s in 0..64u16 {
+                assert_eq!(q4.routed(s, npm + queens * QUEEN_UNIT), Some(band * 16 + kb16m.buckets[s as usize]));
+            }
+        }
+        // (fen, band of the side to move's perspective, band of the other).
+        for (fen, b0, b1) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 3, 3),
+            ("4k3/r7/8/8/8/8/8/Q3K2R b - - 0 1", 2, 0),
+            ("1nbqkbq1/8/8/8/8/8/8/RN2K3 w - - 0 1", 2, 1),
+            ("qqqqkqqq/qq6/8/8/8/8/8/R3K3 w - - 0 1", 3, 0),
+        ] {
+            let rec = encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            for mirror in [false, true] {
+                let (a, p) = (decode(&rec, 0.0, 8, mirror, q4), decode(&rec, 0.0, 8, mirror, kb16m));
+                for (side, band) in [(0, b0), (1, b1)] {
+                    assert!((0..a.n).all(|i| a.f[side][i] == p.f[side][i] + band * (16 * INPUTS) as u16), "{fen} side {side}");
+                }
+            }
+        }
+    }
+
+    /// Checkpoints with the layout id two branches shared (10): read as the
+    /// layout that wrote them, refused as the other or when it cannot be told.
+    #[test]
+    fn shared_layout_id_is_told_apart() {
+        let (l5, q4, s4) = (KingLayout::by_name("kb64-l5"), KingLayout::by_name("kb16m-q4"), KingLayout::by_name("kb16m-s4"));
+        let sh = Shape { h: 2, buckets: 8, kb: 64, hd: 0 };
+        let fac = Fac::new(sh, true);
+        let n = sh.len() + fac.fl;
+        let dir = std::env::temp_dir().join(format!("nnue-layout-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Own-king rows the layout trains, for the first `kings` squares of files
+        // a-d; of a single king only the block both layouts have in common.
+        let write = |kl: &KingLayout, kings: usize, id: u64, cut: bool| {
+            let (mut p, mut opt) = (vec![0.0f32; n], Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 3 });
+            for s in (0..64u16).filter(|s| s & 7 < 4).take(kings) {
+                for faced in (0..ROUTE_NPM).flat_map(|m| [m, m + QUEEN_UNIT]).take(if kings == 1 { 1 } else { 99 }) {
+                    let i = (kl.routed(s, faced).unwrap() as usize * INPUTS + 320 + s as usize) * sh.h;
+                    p[i] = 0.5;
+                    opt.v[i] = 0.25;
+                }
+            }
+            let path = dir.join("t.ckpt");
+            save_ckpt(&path, sh, kl, fac, &p, &opt, 77);
+            let mut bytes = std::fs::read(&path).unwrap();
+            assert_eq!(bytes[20] as usize, kl.id());
+            bytes[20] = id as u8;
+            bytes.truncate(if cut { 40 + 4 * n } else { bytes.len() });
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let refusal = |f: &dyn Fn()| {
+            let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
+            e.downcast_ref::<String>().unwrap().clone()
+        };
+        for (own, other) in [(l5, q4), (q4, l5)] {
+            let path = write(own, 32, 10, false);
+            assert_eq!(load_ckpt(&path, sh, own, fac).2, 77);
+            for wrong in [other, s4] {
+                assert!(refusal(&|| drop(load_ckpt(&path, sh, wrong, fac))).contains(&format!("king layout {} by its weights", own.name)));
+            }
+            for cut in [false, true] {
+                let path = write(own, 32, 10, cut);
+                outfit::load_params(&path, 8, own);
+                assert!(refusal(&|| drop(outfit::load_params(&path, 8, other))).contains(own.name));
+            }
+            for kings in [0, 1] {
+                let path = write(own, kings, 10, false);
+                assert!(refusal(&|| drop(load_ckpt(&path, sh, own, fac))).contains("do not show which"));
+            }
+            // A new checkpoint, and one of the third layout that had an id of its own.
+            load_ckpt(&write(own, 32, own.id() as u64, false), sh, own, fac);
+            assert!(refusal(&|| drop(load_ckpt(&write(own, 32, 11, false), sh, own, fac))).contains("king layout id 11"));
+        }
+        let path = dir.join("t.ckpt");
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

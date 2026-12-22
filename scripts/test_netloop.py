@@ -199,6 +199,72 @@ wrote a.bin (6308880 bytes)
 """
 
 
+class Layouts(unittest.TestCase):
+    def header(self, layout):
+        return f"train H=1536 buckets=8 king-buckets={layout} (KB=64) factorised params=42 epochs=4 x 1707750000\n"
+
+    def test_parse_log_keeps_hyphenated_names(self):
+        for name in ("kb64-l5", "kb16m-s4", "kb8m"):
+            self.assertEqual(nl.parse_log(self.header(name))["king_buckets"], name)
+
+    def test_tables_agree(self):
+        spec = importlib.util.spec_from_file_location("head_check", os.path.join(HERE, "head_check.py"))
+        hc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hc)
+        self.assertEqual(hc.KING_LAYOUTS, nl.KING_LAYOUTS)
+        root = Path(HERE).parent
+        engine = (root / "src/nnue.rs").read_text()
+        for const, _ in nl.KING_LAYOUTS.values():
+            self.assertIn(f"const {const}: KingLayout", engine)
+        trainer = (root / "tools/nnue-trainer/src/lib.rs").read_text()
+        table = trainer[trainer.index("const LAYOUTS: ["):trainer.index("impl KingLayout")]
+        self.assertEqual(nl.re.findall(r'name: "([^"]+)"', table), [n for n in nl.LAYOUT_IDS if n])
+        self.assertIn("const RETIRED_IDS: std::ops::Range<usize> = 10..12;", trainer)
+        self.assertEqual([i for i, n in enumerate(nl.LAYOUT_IDS) if not n], [10, 11])
+        self.assertIn('CKPT_MAGIC: &[u8; 8] = b"RFNNT2\\0\\0"', trainer)
+
+    def test_shared_checkpoint_id(self):
+        h, n = 2, 64 * 768 * 2 + 50
+        with tempfile.TemporaryDirectory() as t:
+            net = Path(t) / "a.bin"
+            for i, squares, want in ((10, [0], "kb64-l5"), (10, [48, 59], "kb16m-q4"), (10, [], None), (10, [0, 48], None), (11, [0], None)):
+                v = [0.0] * n
+                for sq in squares:
+                    v[(31 * 768 + 320 + sq) * h + 1] = 0.5
+                head = nl.CKPT_MAGIC + struct.pack("<QQQQ", h, 8 | i << 32 | 1 << 40 | 2 << 56, 5, 9)
+                (Path(t) / "a.ckpt").write_bytes(head + struct.pack(f"<{3 * n}f", *[1.0] * (2 * n), *v))
+                if want:
+                    self.assertEqual(nl.net_layout(net), want)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "do not show which" if i == 10 else "kb64-b4"):
+                        nl.net_layout(net)
+
+    def test_other_layout_is_refused_where_known(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "log.log").write_text(self.header("kb16m-s4"))
+            (t / "one.log").write_text("train H=1536 buckets=8 king-buckets=m1 (KB=1) params=42 epochs=4 x 17\n")
+            word1 = 8 | nl.LAYOUT_IDS.index("kb64-l5") << 32 | 1 << 40 | 2 << 56
+            (t / "ck.ckpt").write_bytes(nl.CKPT_MAGIC + struct.pack("<QQQQ", 1536, word1, 5, 9))
+            self.assertEqual([nl.net_layout(t / f) for f in ("log.bin", "log.e3.bin", "ck.bin", "one.bin", "x.bin")],
+                             ["kb16m-s4", "kb16m-s4", "kb64-l5", "m1", None])
+            for net, bad, good in (("log.bin", "kb64-l5", "kb16m-s4"), ("ck.bin", "kb16m-s4", "kb64-l5")):
+                nl.check_layout(t / net, good)
+                with self.assertRaisesRegex(SystemExit, "different rows"):
+                    nl.check_layout(t / net, bad)
+            for net in ("one.bin", "x.bin"):  # a one-bucket start, and an unknown net
+                nl.check_layout(t / net, "kb64-l5")
+            # Through `train --init`: stops before the trainer starts.
+            for f in ("pool.bin", "val.bin"):
+                (t / f).write_bytes(b"")
+            args = argparse.Namespace(data_dir=str(t), pool="pool.bin", val=str(t / "val.bin"), name="new", force=False,
+                                      hidden=1536, buckets=8, epochs=1, init=str(t / "log.bin"))
+            with mock.patch.object(nl, "train_binary", return_value="trainer"), \
+                    mock.patch.object(nl.subprocess, "Popen", side_effect=AssertionError("started")), \
+                    self.assertRaisesRegex(SystemExit, "different rows"):
+                nl.cmd_train(args, ["--king-buckets", "kb64-l5"])
+
+
 class Rows(unittest.TestCase):
     def test_parse_and_row(self):
         p = nl.parse_log(LOG)
