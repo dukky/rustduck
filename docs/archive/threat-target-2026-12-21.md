@@ -69,7 +69,7 @@ Net: the shipped net (`net/nnue.bin`; the dump reproduces its recorded val-g19 l
 | Raw pieces, 512 hidden | half A | 0.976 | 0.0485 | 0.55 | 0.920 | 0.31 |
 | **Shipped net, linear** | half A | 0.912 | 0.0810 | **0.25** | 0.894 | 0.10 |
 | **Shipped net, 512 hidden** | half A | 0.945 | 0.0665 | **0.39** | 0.917 | 0.19 |
-| **Shipped net, 512 hidden** | 4M training positions | 0.96 | - | **0.48** | 0.934 | 0.30 |
+| **Shipped net, 512 hidden** | 4M training positions | 0.963 | 0.0572 | **0.47** | 0.934 | 0.30 |
 | Transformer-shaped, H512, trained on the mask | half A | 0.975 | 0.0504 | 0.53 | 0.918 | 0.31 |
 | same | 4M | 0.992 | 0.0312 | 0.71 | 0.956 | 0.52 |
 | same, H256 | 20M | 0.998 | 0.0167 | 0.85 | 0.989 | 0.75 |
@@ -85,7 +85,7 @@ reference: P 0.36 / 0.998, N 0.49 / 0.998, B 0.42 / 0.998, R 0.41 / 0.999, Q 0.3
 - On half A alone the reference reached only R2 0.53-0.55, below the 0.60 bar: 0.5M positions were too few. The verdict
   uses the training-pool fits.
 
-**Verdict, step 1: learnable but missing** (reference 0.998, shipped net 0.48).
+**Verdict, step 1: learnable but missing** (reference 0.998, shipped net 0.47).
 
 ### Step 2: is the mask worth anything?
 
