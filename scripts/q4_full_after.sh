@@ -2,11 +2,11 @@
 # After q4_full_run.py: export with the finer output layer, check against the trainer, embed with a fitted neuron order.
 # Ends with a pushed branch nnue-q4-full; plays nothing and queues nothing. Laptop, or a server with SLOT=~/agents/slot.sh; one thread, about 1 hour.
 # Needs layouts-main (the kb16m-q4 engine) on main.   usage: q4_full_after.sh <main checkout>
-# NO_PUSH=1: files already in W (done.json, net.bin, net.raw, fit.bin, val-g13.bin, val-g19.bin), nothing is pushed:
+# NO_PUSH=1: files already in W (done.json, net.bin, net.wts, fit.bin, val-g13.bin, val-g19.bin), nothing is pushed:
 # a server run (then push nnue-$NAME by hand) or a rehearsal (with NAME and BASE).
 # commit-check: value: the only way from the trained net to its games; ~1 h of laptop CPU; no cheaper alternative
 set -euo pipefail
-REPO=$(cd "$1" && pwd); W=${W:-$HOME/rustduck-data/q4-full}; BASE=${BASE:-origin/main}; SSH=$HOME/rustduck-data/dssh; L=${SLOT:-$HOME/agent-runs/lap.sh}
+REPO=$(cd "$1" && pwd); W=${W:-$HOME/rustduck-data/q4-full}; BASE=${BASE:-origin/main}; ROUTE=${ROUTE:-remap}; SSH=$HOME/rustduck-data/dssh; L=${SLOT:-$HOME/agent-runs/lap.sh}
 KB=kb16m-q4; NAME=${NAME:-q4-full}; mkdir -p "$W"; cd "$W"
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 sha() { python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
@@ -16,20 +16,11 @@ fetch() { # <remote file> <local file>: copied whole or not at all
   $SSH "cat $1" > "$2.part"; [ "$(sha "$2.part")" = "$want" ] || { say "copy of $1 is damaged"; exit 1; }; mv "$2.part" "$2"; }
 
 if [ -z "${NO_PUSH:-}" ]; then
-  $SSH 'cat ~/agent-runs/q4-full/done.json' > done.json
+  $SSH "cat ~/agent-runs/q4-full/$ROUTE/done.json" > done.json
   net=$(python3 -c 'import json;print(json.load(open("done.json"))["net"])')
-  fetch "$net" net.bin; fetch "${net%.bin}.wts" net.raw
+  fetch "$net" net.bin; fetch "${net%.bin}.wts" net.wts
 fi
 [ "$(sha net.bin)" = "$(python3 -c 'import json;print(json.load(open("done.json"))["sha256"])')" ]
-# The run's trainer calls kb16m-q4 layout 10, the trainer on main 13 (10 was used twice). Main's trainer tells the two
-# apart by rows that stayed 0; rows that began as another net's never are 0, so the number is changed here.
-python3 - <<'P'
-b = bytearray(open("net.raw", "rb").read())
-assert (b[:8], len(b), b[20]) == (b"RFNNT2\0\0", 40 + 2 * 151851552, 10), "not the weights of a kb16m-q4 net"
-b[20] = 13
-open("net.wts", "wb").write(b)
-P
-
 git -C "$REPO" fetch -q origin
 git -C "$REPO" grep -q LAYOUT_KB16M_Q4 "$BASE" -- src/nnue.rs || { say "$BASE has no kb16m-q4 layout yet"; exit 1; }
 [ -d wt ] || git -C "$REPO" worktree add -q -B $NAME-fixture "$W/wt" "$BASE"
@@ -40,7 +31,8 @@ T=$W/trainer-target/release/nnue-trainer; unset CARGO_TARGET_DIR
 # 200,000 training positions per output bucket (the rarest holds 8% of them); val sets only report.
 [ -s fit.bin ] || { $SSH 'cd ~/agent-runs/q4-full; [ -s fit.bin ] || ~/agent-runs/cpu.sh tgt/release/nnue-trainer sample --list ~/agent-runs/gpu1221/mix-files.txt --n 3000000 --seed 78 --out fit.bin' ; fetch '~/agent-runs/q4-full/fit.bin' fit.bin; }
 for v in val-g13 val-g19; do [ -s $v.bin ] || fetch "~/rustduck-data/$v.bin" $v.bin; done
-[ -s fine.bin ] || { $L "$T" outfit --net net.wts --data fit.bin --king-buckets $KB --threads 1 --val val-g13.bin --val val-g19.bin --out fine.part.bin > outfit.log; mv fine.part.bin fine.bin; }
+# The run's trainer writes layout number 10, which two layouts have used: the flag says which one this is.
+[ -s fine.bin ] || { $L "$T" outfit --net net.wts --id10-layout $KB --data fit.bin --king-buckets $KB --threads 1 --val val-g13.bin --val val-g19.bin --out fine.part.bin > outfit.log; mv fine.part.bin fine.bin; }
 grep -E '^(float|plain export|fitted export)' outfit.log
 python3 - <<'P'
 import re

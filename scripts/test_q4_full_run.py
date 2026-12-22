@@ -50,8 +50,8 @@ class Run(unittest.TestCase):
         self.q = q = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(q)
         t = Path(self.tmp.name).resolve()
-        q.AGENTS, q.DATA, q.RUN = t, t / "data", t / "q4-full"
-        for d in (q.RUN, q.DATA / "t80", t / "src"):
+        q.AGENTS, q.DATA, q.ROOT = t, t / "data", t / "q4-full"
+        for d in (q.ROOT, q.DATA / "t80", t / "src"):
             d.mkdir(parents=True)
         q.SUB, q.BATCH, q.PARAMS, q.FACTORISER, q.NET_BYTES, q.FT_WEIGHTS = 1000, 16, 64, 8, 128, 32
         q.TRAIN_CPUS, q.STALL, q.POLL, q.MIN_FREE = [], 2, 0.005, 0

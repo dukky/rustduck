@@ -28,7 +28,8 @@ import time
 
 HOME = Path.home()
 AGENTS, DATA = HOME / "agent-runs", HOME / "rustduck-data"
-RUN = AGENTS / "q4-full"
+ROOT = AGENTS / "q4-full"
+RUN = ROOT              # ROOT/<route> once the pin is read
 LAYOUT, LAYOUT_ID = "kb16m-q4", 10
 HIDDEN, BATCH = 1536, 16384
 N = 8541655304          # one epoch of the shipped recipe
@@ -59,7 +60,7 @@ PATHS = {
     "val-g19": DATA / "val-g19.bin",
     "val-t80-mar": DATA / "t80/val-t80-mar.bin",
     "init-full": DATA / "block2/Hm1.bin",
-    "init-remap": RUN / "remap.bin",
+    "init-remap": ROOT / "remap.bin",
 }
 D = Decimal
 # ref: the shipped net's quantised val-g13 loss after each quarter-epoch count listed.
@@ -69,10 +70,10 @@ STAGES = {
     "main": {"epochs": 32, "lr": "2e-4", "seed": 1, "extra": ["--factorise"], "limit": D("0.0205"),
              "ref": {4: D("0.019009"), 8: D("0.018905"), 12: D("0.018818"), 16: D("0.018712"),
                      20: D("0.018569"), 24: D("0.018473"), 28: D("0.018432"), 32: D("0.018433")},
-             "stop": {8: D("0.000050"), 16: D("0.000000"), 32: D("0.000000")}},
+             "stop": {8: D("0.000050"), 16: D("0.000000"), 32: D("0.000010")}},
     "cont": {"epochs": 16, "lr": "5e-5", "seed": 3, "extra": [], "limit": D("0.0200"),
              "ref": {4: D("0.018489"), 8: D("0.018465"), 12: D("0.018425"), 16: D("0.018415")},
-             "stop": {8: D("0.000030"), 16: D("0.000000")}},
+             "stop": {4: D("0.000100"), 8: D("0.000030"), 16: D("0.000010")}},
     "qat": {"epochs": 3, "lr": "1e-5", "seed": 4, "extra": ["--ft-step", "4", "--keep-best"], "limit": D("0.0195"),
             "ref": {1: D("0.018430"), 2: D("0.018428"), 3: D("0.018408")}, "stop": {}},
 }
@@ -401,8 +402,12 @@ def evaluate(pin, net):
 
 
 def run(args):
+    global RUN
     raw = args.pin.read_bytes()
     need(hashlib.sha256(raw).hexdigest() == args.pin_sha256, "the pin is not the reviewed one")
+    pin = json.loads(raw)
+    RUN = ROOT / pin["route"]
+    RUN.mkdir(exist_ok=True)
     with (AGENTS / "nets-gpu.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -415,7 +420,6 @@ def run(args):
             watts, _ = gpu_state()
             need(watts <= WATTS or args.power_ok,
                  f"the card's limit is {watts:.0f} W (a reboot resets it). The owner sets 150 W on Windows; then run this again")
-            pin = json.loads(raw)
             need(make_pin(pin["route"]) == pin, "an input or this script changed since the review")
             stored = RUN / "pin.json"
             need(not stored.exists() or stored.read_bytes() == raw, f"{RUN} holds a run with another pin")
@@ -453,7 +457,8 @@ def main():
             print(json.dumps(make_pin(args.route), indent=1, sort_keys=True))
             return 0
         if args.cmd == "status":
-            print("".join((RUN / "summary.log").read_text().splitlines(True)[-12:]), end="")
+            newest = max(ROOT.glob("*/summary.log"), key=lambda p: p.stat().st_mtime)
+            print("".join(newest.read_text().splitlines(True)[-12:]), end="")
             return 0
         return run(args)
     except Stop as e:
