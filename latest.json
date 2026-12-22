@@ -1,260 +1,64 @@
 {
-  "status": "H1",
-  "llr": 4.267,
+  "status": "continue",
+  "llr": -1.178,
   "llr_bounds": [
     -2.944,
     2.944
   ],
-  "elo0": -5.0,
-  "elo1": 0.0,
+  "elo0": 0.0,
+  "elo1": 5.0,
   "ptnml": [
-    40,
-    1587,
-    4574,
-    1531,
-    45
+    0,
+    24,
+    29,
+    7,
+    0
   ],
-  "pairs": 7777,
-  "games": 15554,
-  "elo": -1.03,
+  "pairs": 60,
+  "games": 120,
+  "elo": -49.55,
   "elo_ci95": [
-    -3.6,
-    1.55
+    -79.63,
+    -20.2
   ],
-  "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-  "candidate": "corr-stalemate-1222-r2",
-  "base": "5e7ff74",
-  "candidate_sha": "c5e70bf2e40ce0914c34e680a40c7c505dcb59dd",
-  "base_sha": "5e7ff745c33dd8d28f2199795a123148d51d5060",
-  "tc": "10+0.1",
-  "wave": 8,
-  "final": true,
-  "shard_logs": 18,
-  "updated_at": "2026-12-22T22:32:02+00:00",
+  "test_id": "q-stack-1222-r2-1222-2309",
+  "candidate": "stack-1222-r2",
+  "base": "380eb8c",
+  "candidate_sha": "351cbe6361e9b2c2ddb596e874a39f6b51f31e18",
+  "base_sha": "380eb8c9e6ff6f74e1d07c1ef43fd837b1ec8bde",
+  "tc": "60+0.6",
+  "wave": 1,
+  "final": false,
+  "shard_logs": 5,
+  "updated_at": "2026-12-22T23:53:09+00:00",
   "history": [
     {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
+      "test_id": "q-stack-1222-r2-1222-2309",
       "wave": 1,
-      "games": 578,
-      "llr": 0.905,
+      "games": 120,
+      "llr": -1.178,
       "llr_bounds": [
         -2.944,
         2.944
       ],
-      "elo": 4.81,
+      "elo": -49.55,
       "elo_ci95": [
-        -7.65,
-        17.28
+        -79.63,
+        -20.2
       ],
       "ptnml": [
         0,
-        51,
-        180,
-        57,
-        1
+        24,
+        29,
+        7,
+        0
       ],
       "status": "continue",
       "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T19:46:47+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 2,
-      "games": 1730,
-      "llr": 2.426,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 5.02,
-      "elo_ci95": [
-        -2.7,
-        12.74
-      ],
-      "ptnml": [
-        2,
-        169,
-        501,
-        188,
-        5
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T19:58:20+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 3,
-      "games": 4034,
-      "llr": 0.264,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -2.15,
-      "elo_ci95": [
-        -7.18,
-        2.87
-      ],
-      "ptnml": [
-        6,
-        426,
-        1183,
-        391,
-        11
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T20:18:47+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 4,
-      "games": 6338,
-      "llr": 1.705,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.1,
-      "elo_ci95": [
-        -5.07,
-        2.88
-      ],
-      "ptnml": [
-        9,
-        652,
-        1874,
-        618,
-        16
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T20:40:07+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 5,
-      "games": 8642,
-      "llr": -0.248,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -2.65,
-      "elo_ci95": [
-        -6.1,
-        0.79
-      ],
-      "ptnml": [
-        21,
-        905,
-        2537,
-        835,
-        23
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T20:59:46+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 6,
-      "games": 10946,
-      "llr": 1.604,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.71,
-      "elo_ci95": [
-        -4.78,
-        1.35
-      ],
-      "ptnml": [
-        28,
-        1129,
-        3215,
-        1071,
-        30
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T21:30:20+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 7,
-      "games": 13250,
-      "llr": 2.679,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.42,
-      "elo_ci95": [
-        -4.2,
-        1.37
-      ],
-      "ptnml": [
-        33,
-        1360,
-        3899,
-        1294,
-        39
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T22:00:23+00:00"
-    },
-    {
-      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
-      "wave": 8,
-      "games": 15554,
-      "llr": 4.267,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.03,
-      "elo_ci95": [
-        -3.6,
-        1.55
-      ],
-      "ptnml": [
-        40,
-        1587,
-        4574,
-        1531,
-        45
-      ],
-      "status": "H1",
-      "final": true,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-22T22:32:02+00:00"
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-22T23:53:09+00:00"
     }
   ]
 }
