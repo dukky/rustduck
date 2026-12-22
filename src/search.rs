@@ -26,6 +26,9 @@ const STABILITY_SCALE: [u64; 5] = [150, 120, 100, 85, 70];
 const NODE_TM_MIN_DEPTH: i32 = 8;
 // Internal iterative reduction: nodes at least tunables::iir_min_depth() deep
 // with no TT move search one ply less.
+// Null-move cutoffs are verified from this depth, where the check costs ~0.8% of all nodes
+// (~2.7% from depth 7). A zugzwang below it is caught once the search is that much deeper.
+const NMP_VERIFY_MIN_DEPTH: i32 = 10;
 // Reverse futility pruning applies up to this depth; beyond the tunable d1..d3
 // margins it grows by RFP_DEEP_STEP per ply, and shrinks by a quarter when improving.
 const RFP_MAX_DEPTH: i32 = 7;
@@ -389,6 +392,11 @@ pub(crate) struct Search {
     /// the current path (0 when there is none); repetition lookahead must
     /// not reach behind it.
     null_idx: usize,
+    /// Per colour: a null-move verification of that side is running, so it may not pass.
+    no_null: [bool; 2],
+    /// Set just before that verification starts: its own node skips reverse
+    /// futility, which trusts the static eval that zugzwang makes wrong.
+    verifying_null: bool,
     /// Lazy SMP state shared with the other threads of this `go` (None when
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
@@ -430,6 +438,8 @@ impl Search {
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
+            no_null: [false; 2],
+            verifying_null: false,
             smp: None,
             flushed_nodes: 0,
         }
@@ -1832,6 +1842,7 @@ fn negamax_body(
     known_in_check: Option<bool>,
     cut_node: bool,
 ) -> i32 {
+    let verifying_null = std::mem::take(&mut search.verifying_null);
     // Children searched before the move loop (null move, ProbCut) inherit the
     // path's singular count; the move loop sets it per move.
     if ply + 1 < MAX_PLY {
@@ -1940,6 +1951,7 @@ fn negamax_body(
         if excluded.is_none()
             && beta - alpha <= 1
             && depth <= RFP_MAX_DEPTH
+            && !verifying_null
             && beta.abs() < MATE_SCORE - 1000
         {
             let mut margin = match depth {
@@ -1969,7 +1981,7 @@ fn negamax_body(
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
-        if has_non_pawn && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
+        if has_non_pawn && !search.no_null[side_c] && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
             let old_fullmove = board.fullmove_number;
@@ -2019,7 +2031,43 @@ fn negamax_body(
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
-                return if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
+                let score = if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
+                if depth < NMP_VERIFY_MIN_DEPTH {
+                    return score;
+                }
+                // Verified null move: passing may beat beta only because every real
+                // move spoils the position (zugzwang). Search this node's own moves
+                // to the null search's depth, same side, same window, and let this
+                // side pass nowhere below. Failing high confirms the cutoff;
+                // otherwise the pass proved nothing and the node is searched in full.
+                search.no_null[side_c] = true;
+                search.verifying_null = true;
+                let verified = negamax(
+                    board,
+                    depth - 1 - reduction,
+                    beta - 1,
+                    beta,
+                    ply,
+                    search,
+                    engine,
+                    rep_stack,
+                    key,
+                    prev_move,
+                    false,
+                    Some(in_check),
+                    cut_node,
+                );
+                search.no_null[side_c] = false;
+                if search.stop {
+                    return 0;
+                }
+                if verified >= beta {
+                    return score;
+                }
+                // The verification's move loop overwrote what ProbCut inherits.
+                if ply + 1 < MAX_PLY {
+                    search.se_ext[ply + 1] = search.se_ext[ply];
+                }
             }
         }
     }
