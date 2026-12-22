@@ -1267,7 +1267,9 @@ fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<f32>, Shape
     let fac = Fac::new(sh, word(1) >> 40 & 1 == 1);
     assert_eq!(word(1), ckpt_word1(sh, kl, fac), "{}: buckets, king layout or inputs differ", path.display());
     let n = sh.len() + fac.fl;
-    assert_eq!(f.metadata().unwrap().len() as usize, 40 + 12 * n, "{}: size", path.display());
+    let len = f.metadata().unwrap().len() as usize;
+    // 4 bytes per parameter: a checkpoint cut to its weights (no Adam state).
+    assert!(len == 40 + 12 * n || len == 40 + 4 * n, "{}: size", path.display());
     let mut bytes = vec![0u8; 4 * n];
     f.read_exact(&mut bytes).unwrap();
     let p: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
