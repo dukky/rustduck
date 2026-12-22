@@ -77,6 +77,10 @@ tunables! {
     // Singular path budget: plies (x4) per singular extension on a root path
     // (8 = one per 2 plies, the 4 Dec se-cheap-v1 setting).
     se_path_plies_x4, "SePathPliesX4", 8, 4, 24;
+    // Double singular extension at non-PV nodes when the alternatives score more than this
+    // below the singular beta; the maximum = off. 48 is about the median gap of non-PV
+    // singular moves (16.6k of them, 40 positions at depth 15), so half of them get two plies.
+    se_double_margin, "SeDoubleMargin", 48, 0, 100000;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
