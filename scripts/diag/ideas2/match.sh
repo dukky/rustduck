@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fixed-node self-play of one switch against the same binary with it off (agent job; one arm per shard).
 set -euo pipefail
-ARMS=(${ARMS:-"$(cat scripts/diag/ideas2/arms.txt)"})   # each: name,Opt=val,Opt=val
+mapfile -t ARMS < scripts/diag/ideas2/arms.txt   # one per line: name,Opt=val,Opt=val
 NODES=${NODES:-100000}; C=${C:-4}; T=${T:-3000}; ROUNDS=${ROUNDS:-2000}
 A=${ARMS[$((SHARD % ${#ARMS[@]}))]}; name=${A%%,*}
 mkdir -p out e
