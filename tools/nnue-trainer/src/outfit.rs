@@ -8,7 +8,7 @@ use std::io::Write as _;
 
 /// The net params a file holds, factoriser folded: a trainer checkpoint
 /// (float; the optimizer state is not read) or an exported i16 net.
-pub(crate) fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<f32>, Shape) {
+pub(crate) fn load_params(path: &Path, buckets: usize, kl: &KingLayout, id10: Option<&str>) -> (Vec<f32>, Shape) {
     use std::io::Read;
     let mut f = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut head = [0u8; 40];
@@ -24,13 +24,14 @@ pub(crate) fn load_params(path: &Path, buckets: usize, kl: &KingLayout) -> (Vec<
     // 4 bytes per parameter: a checkpoint cut to its weights (no Adam state).
     assert!(len == 40 + 12 * n || len == 40 + 4 * n, "{}: size", path.display());
     // Trained rows: Adam's second moments, or the weights where they were cut.
-    let rows = 40 + if len == 40 + 12 * n { 8 * n } else { 0 };
+    let moments = len == 40 + 12 * n;
+    let rows = 40 + if moments { 8 * n } else { 0 };
     let trained = |row: usize| {
         let mut b = vec![0u8; 4 * sh.h];
         packed::read_at(&f, &mut b, (rows + 4 * row * sh.h) as u64).unwrap();
         b.iter().any(|&x| x != 0)
     };
-    if let Err(e) = ckpt_header_fits(word(1), sh, kl, fac, trained) {
+    if let Err(e) = ckpt_header_fits(word(1), sh, kl, fac, id10, moments, trained) {
         panic!("{}: checkpoint does not match: {e}", path.display());
     }
     let mut bytes = vec![0u8; 4 * n];
@@ -176,6 +177,7 @@ pub fn cmd_outfit(args: &[String]) {
     let (mut net, mut data, mut out, mut vals) = (PathBuf::new(), PathBuf::new(), None, Vec::new());
     let (mut kl, mut threads, mut cap, mut kicks) = (NO_BUCKETS, 1usize, 200_000usize, 50_000usize);
     let mut scales = vec![0u32, 1, 2];
+    let mut id10: Option<String> = None; // see ckpt_header_fits
     for a in args.chunks_exact(2) {
         match a[0].as_str() {
             "--net" => net = a[1].clone().into(),
@@ -183,6 +185,7 @@ pub fn cmd_outfit(args: &[String]) {
             "--out" => out = Some(a[1].clone()),
             "--val" => vals.push(PathBuf::from(&a[1])),
             "--king-buckets" => kl = KingLayout::by_name(&a[1]),
+            "--id10-layout" => id10 = Some(a[1].clone()),
             "--threads" => threads = a[1].parse().unwrap(),
             "--cap" => cap = a[1].parse().unwrap(),
             "--kicks" => kicks = a[1].parse().unwrap(),
@@ -190,7 +193,7 @@ pub fn cmd_outfit(args: &[String]) {
             o => panic!("unknown option {o}"),
         }
     }
-    let (mut p, sh) = load_params(&net, 8, kl);
+    let (mut p, sh) = load_params(&net, 8, kl, id10.as_deref());
     let h = sh.h;
     FT_STEP.store((4.0 / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let sets: Vec<Vec<Rec>> = vals.iter().map(|v| read_recs(v)).collect();

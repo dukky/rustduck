@@ -268,9 +268,10 @@ const fn kb16m_pair(edge: usize, first: u8) -> Route {
 const ROUTE_Q4_NO_QUEEN: Route = kb16m_pair(8, 0);
 const ROUTE_Q4_QUEEN: Route = kb16m_pair(28, 32);
 
-/// Checkpoint layout ids no layout has any more. 10 was written for both
-/// `kb64-l5` (branch nets-kbband) and `kb16m-q4` (nets-queen-bands), see
-/// `ckpt_header_fits`; 11 for `kb64-b4` (nets-kbband-b4, not supported here).
+/// Checkpoint layout ids no layout has any more; branches gave them out twice.
+/// 10: `kb64-l5` (branch nets-kbband), `kb16m-q4` (nets-queen-bands) and
+/// `kb16m-t4` (nets-expert-table, not here), see `ckpt_header_fits`. 11:
+/// `kb64-b4` (nets-kbband-b4, not here) and `kb16m-q4` (q4-remap-test).
 const RETIRED_IDS: std::ops::Range<usize> = 10..12;
 
 /// In the order of the layout ids stored in checkpoints (0 = `none`, the
@@ -1933,11 +1934,13 @@ fn save_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac, p: &[f32], opt: 
 }
 
 /// Whether a checkpoint header's word 1 is what this shape and layout write.
-/// Id 10 was given to two layouts of the same size on two branches. Which one
-/// wrote a file shows in its weights: a block's rows for the own king are
-/// trained only on the squares the layout sends to that block. `trained(row)`
-/// tells whether an input row was ever trained.
-fn ckpt_header_fits(word1: u64, sh: Shape, kl: &KingLayout, fac: Fac, trained: impl Fn(usize) -> bool) -> Result<(), String> {
+/// Id 10 had three users, and nothing in a file tells `kb16m-q4` from
+/// `kb16m-t4`, so the user must name the layout: `id10` (`--id10-layout`).
+/// The weights can still refuse that name: a block's rows for the own king are
+/// trained only on squares the layout sends there. `trained(row)` tells whether
+/// an input row was ever trained; `moments` whether it knows that from Adam's
+/// state (a net another one was started from has no zero rows).
+fn ckpt_header_fits(word1: u64, sh: Shape, kl: &KingLayout, fac: Fac, id10: Option<&str>, moments: bool, trained: impl Fn(usize) -> bool) -> Result<(), String> {
     if word1 == ckpt_word1(sh, kl, fac) {
         return Ok(());
     }
@@ -1945,35 +1948,37 @@ fn ckpt_header_fits(word1: u64, sh: Shape, kl: &KingLayout, fac: Fac, trained: i
     if word1 & !(0xFF << 32) != ckpt_word1(sh, NO_BUCKETS, fac) {
         return Err(format!("output buckets, factoriser or head differ (header {word1:#x})"));
     }
+    if id == 11 {
+        return Err("king layout id 11 was written for kb64-b4 (branch nets-kbband-b4) and for kb16m-q4 (q4-remap-test); neither is read here".into());
+    }
     if id != 10 {
         let name = LAYOUTS.iter().find(|l| l.id() == id).map_or("a layout this trainer does not have", |l| l.name);
         return Err(format!("king layout id {id} ({name}), not {}", kl.name));
     }
-    let two = ["kb64-l5", "kb16m-q4"].map(KingLayout::by_name);
-    let mut fits = [true; 2];
-    let mut any = false;
-    for row in (0..sh.kb).flat_map(|b| (0..64).map(move |s| (b, s))) {
-        let (b, s) = row;
-        // Own king: piece kind 5 of the perspective's own colour.
-        if b >= 64 || !trained(b * INPUTS + 5 * 64 + s) {
-            continue;
-        }
-        any = true;
-        for (ok, l) in fits.iter_mut().zip(two) {
-            // The row's square is already mirrored to files a-d.
-            *ok &= l.ctx(s as u16).1 == 0 && [0, QUEEN_UNIT].iter().any(|q| (0..ROUTE_NPM).any(|m| l.routed(s as u16, m + q) == Some(b as u8)));
-        }
+    let users = "king layout id 10 was written for kb64-l5, kb16m-q4 and kb16m-t4";
+    match id10 {
+        None => return Err(format!("{users}, and the file does not say which: name it with --id10-layout")),
+        Some(n) if !["kb64-l5", "kb16m-q4"].contains(&n) => return Err(format!("{users}; --id10-layout {n} is not one this trainer reads")),
+        Some(n) if n != kl.name => return Err(format!("--id10-layout {n}, but --king-buckets {}", kl.name)),
+        Some(_) => {}
     }
-    match (any, fits) {
-        (true, [true, false]) if kl == two[0] => Ok(()),
-        (true, [false, true]) if kl == two[1] => Ok(()),
-        (true, [true, false]) => Err(format!("king layout kb64-l5 by its weights (old id 10), not {}", kl.name)),
-        (true, [false, true]) => Err(format!("king layout kb16m-q4 by its weights (old id 10), not {}", kl.name)),
-        _ => Err("king layout id 10 was written for both kb64-l5 and kb16m-q4, and the weights do not show which".into()),
+    // (block, square) of the trained own-king rows: piece kind 5 of the perspective's own colour.
+    let rows: Vec<(usize, u16)> = (0..sh.kb).flat_map(|b| (0..64).map(move |s| (b, s))).filter(|&(b, s)| trained(b * INPUTS + 5 * 64 + s as usize)).collect();
+    if !moments && rows.iter().filter(|r| r.1 & 7 < 4).count() == sh.kb * 32 {
+        println!("id 10: no zero king rows (weights of a net started from another), so the weights cannot confirm {}", kl.name);
+        return Ok(());
+    }
+    // The row's square is already mirrored to files a-d.
+    let fits = |&(b, s): &(usize, u16)| {
+        kl.ctx(s).1 == 0 && [0, QUEEN_UNIT].iter().any(|q| (0..ROUTE_NPM).any(|m| kl.routed(s, m + q) == Some(b as u8)))
+    };
+    match rows.iter().find(|r| !fits(r)) {
+        None => Ok(()),
+        Some((b, s)) => Err(format!("--id10-layout {} is wrong: block {b} was trained with the king on square {s}, where that layout never uses it", kl.name)),
     }
 }
 
-fn load_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac) -> (Vec<f32>, Adam, u64) {
+fn load_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac, id10: Option<&str>) -> (Vec<f32>, Adam, u64) {
     let bytes = std::fs::read(path).unwrap();
     assert_eq!(&bytes[..8], CKPT_MAGIC, "not a v2 checkpoint");
     let word = |i: usize| u64::from_le_bytes(bytes[8 + 8 * i..16 + 8 * i].try_into().unwrap());
@@ -1981,7 +1986,7 @@ fn load_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac) -> (Vec<f32>, Ad
     let floats: Vec<f32> = bytes[40..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
     let n = sh.len() + fac.fl;
     let trained = |row: usize| floats.get(2 * n + row * sh.h..2 * n + (row + 1) * sh.h).is_some_and(|v| v.iter().any(|&x| x != 0.0));
-    if let Err(e) = ckpt_header_fits(word(1), sh, kl, fac, trained) {
+    if let Err(e) = ckpt_header_fits(word(1), sh, kl, fac, id10, true, trained) {
         panic!("{}: checkpoint does not match: {e}", path.display());
     }
     assert_eq!(floats.len(), 3 * n);
@@ -2600,6 +2605,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut batch, mut lr, mut lr_end, mut wd, mut lambda) = (16384usize, 1e-3f32, 1e-5f32, 0.0f32, 0.5f32);
     let (mut threads, mut seed, mut mirror) = (threads_default(), 1u64, false);
     let (mut init, mut resume, mut ckpt) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
+    let mut id10: Option<String> = None; // see ckpt_header_fits
     let (mut exact, mut sub_batch, mut max_batches) = (false, 0usize, u64::MAX);
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
     let mut half = false;
@@ -2632,6 +2638,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--mirror" => mirror = true,
             "--init" => init = Some(PathBuf::from(v())),
             "--resume" => resume = Some(PathBuf::from(v())),
+            "--id10-layout" => id10 = Some(v()),
             "--checkpoint" => ckpt = Some(PathBuf::from(v())),
             "--exact" => exact = true,
             "--sub-batch" => sub_batch = v().parse().unwrap(),
@@ -2683,7 +2690,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         warn_mirrored_init(i, sh, kl);
     }
     let (mut p, mut opt, mut seen) = match (&resume, &init) {
-        (Some(r), _) => load_ckpt(r, sh, kl, fac),
+        (Some(r), _) => load_ckpt(r, sh, kl, fac, id10.as_deref()),
         (None, Some(i)) => {
             let p = if fac.on() {
                 load_init_factor(i, sh, &mut rng)
@@ -3418,7 +3425,7 @@ mod tests {
         let path = dir.join("t.ckpt");
         let opt = Adam { m: pf.clone().into(), v: pf.clone().into(), step: 9 };
         save_ckpt(&path, sh, kl, fac, &pf, &opt, 1234);
-        let (p2, o2, seen) = load_ckpt(&path, sh, kl, fac);
+        let (p2, o2, seen) = load_ckpt(&path, sh, kl, fac, None);
         assert_eq!((p2, o2.step, seen), (pf, 9, 1234));
 
         // `--init` from a one-bucket net file: merged net == that net (dequantized)
@@ -3562,32 +3569,34 @@ mod tests {
         }
     }
 
-    /// Checkpoints with the layout id two branches shared (10): read as the
-    /// layout that wrote them, refused as the other or when it cannot be told.
+    /// Checkpoints with layout id 10, which three layouts wrote: read only when
+    /// the user names the layout, and refused when the weights contradict that.
     #[test]
-    fn shared_layout_id_is_told_apart() {
+    fn shared_layout_id_needs_its_name() {
         let (l5, q4, s4) = (KingLayout::by_name("kb64-l5"), KingLayout::by_name("kb16m-q4"), KingLayout::by_name("kb16m-s4"));
+        // `kb16m-t4` (branch nets-expert-table): four experts of kb16m, the last two for a faced queen, so its king rows are q4's.
+        let t4 = KingLayout { name: "kb16m-t4", buckets: KB16M_BUCKETS, mirror: true, experts: 4, per_side: true, route: None, queen_route: None };
         let sh = Shape { h: 2, buckets: 8, kb: 64, hd: 0 };
         let fac = Fac::new(sh, true);
         let n = sh.len() + fac.fl;
         let dir = std::env::temp_dir().join(format!("nnue-layout-id-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Own-king rows the layout trains, for the first `kings` squares of files
-        // a-d; of a single king only the block both layouts have in common.
-        let write = |kl: &KingLayout, kings: usize, id: u64, cut: bool| {
-            let (mut p, mut opt) = (vec![0.0f32; n], Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 3 });
-            for s in (0..64u16).filter(|s| s & 7 < 4).take(kings) {
-                for faced in (0..ROUTE_NPM).flat_map(|m| [m, m + QUEEN_UNIT]).take(if kings == 1 { 1 } else { 99 }) {
-                    let i = (kl.routed(s, faced).unwrap() as usize * INPUTS + 320 + s as usize) * sh.h;
+        // `warm`: weights of a net started from another one, no zero rows.
+        let write = |kl: &KingLayout, id: u8, cut: bool, warm: bool| {
+            let (mut p, mut opt) = (vec![if warm { 0.1f32 } else { 0.0 }; n], Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 3 });
+            for s in (0..64u16).filter(|s| s & 7 < 4) {
+                for x in 0..4 * 2 * QUEEN_UNIT {
+                    let (e, faced) = (x / (2 * QUEEN_UNIT), x % (2 * QUEEN_UNIT));
+                    let block = kl.routed(s, faced).unwrap_or(e as u8 * 16 + kl.buckets[s as usize]);
+                    let i = (block as usize * INPUTS + 320 + s as usize) * sh.h;
                     p[i] = 0.5;
                     opt.v[i] = 0.25;
                 }
             }
             let path = dir.join("t.ckpt");
-            save_ckpt(&path, sh, kl, fac, &p, &opt, 77);
+            save_ckpt(&path, sh, s4, fac, &p, &opt, 77);
             let mut bytes = std::fs::read(&path).unwrap();
-            assert_eq!(bytes[20] as usize, kl.id());
-            bytes[20] = id as u8;
+            bytes[20] = id;
             bytes.truncate(if cut { 40 + 4 * n } else { bytes.len() });
             std::fs::write(&path, bytes).unwrap();
             path
@@ -3596,27 +3605,45 @@ mod tests {
             let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
             e.downcast_ref::<String>().unwrap().clone()
         };
+        // Both readers: a full checkpoint for `train --resume`, that or bare weights for `outfit`.
+        let refused = |path: &Path, kl: &KingLayout, id10: Option<&str>, cut: bool, why: &str| {
+            let e = refusal(&|| drop(outfit::load_params(path, 8, kl, id10)));
+            assert!(e.contains(why), "{e}");
+            if !cut {
+                let e = refusal(&|| drop(load_ckpt(path, sh, kl, fac, id10)));
+                assert!(e.contains(why), "{e}");
+            }
+        };
         for (own, other) in [(l5, q4), (q4, l5)] {
-            let path = write(own, 32, 10, false);
-            assert_eq!(load_ckpt(&path, sh, own, fac).2, 77);
-            for wrong in [other, s4] {
-                assert!(refusal(&|| drop(load_ckpt(&path, sh, wrong, fac))).contains(&format!("king layout {} by its weights", own.name)));
+            for (cut, warm) in [(false, false), (true, false), (false, true), (true, true)] {
+                let path = write(own, 10, cut, warm);
+                outfit::load_params(&path, 8, own, Some(own.name));
+                if !cut {
+                    assert_eq!(load_ckpt(&path, sh, own, fac, Some(own.name)).2, 77);
+                }
+                for kl in [own, other, s4] {
+                    refused(&path, kl, None, cut, "name it with --id10-layout");
+                }
+                refused(&path, other, Some(own.name), cut, "but --king-buckets");
+                refused(&path, s4, Some("kb16m-s4"), cut, "not one this trainer reads");
+                if !(cut && warm) {
+                    refused(&path, other, Some(other.name), cut, "where that layout never uses it");
+                }
             }
-            for cut in [false, true] {
-                let path = write(own, 32, 10, cut);
-                outfit::load_params(&path, 8, own);
-                assert!(refusal(&|| drop(outfit::load_params(&path, 8, other))).contains(own.name));
+            // Its own id needs no flag.
+            load_ckpt(&write(own, own.id() as u8, false, false), sh, own, fac, None);
+            for id10 in [None, Some(own.name)] {
+                refused(&write(own, 11, false, false), own, id10, false, "for kb64-b4 (branch nets-kbband-b4) and for kb16m-q4 (q4-remap-test)");
             }
-            for kings in [0, 1] {
-                let path = write(own, kings, 10, false);
-                assert!(refusal(&|| drop(load_ckpt(&path, sh, own, fac))).contains("do not show which"));
-            }
-            // A new checkpoint, and one of the third layout that had an id of its own.
-            load_ckpt(&write(own, 32, own.id() as u64, false), sh, own, fac);
-            assert!(refusal(&|| drop(load_ckpt(&write(own, 32, 11, false), sh, own, fac))).contains("king layout id 11"));
         }
-        let path = dir.join("t.ckpt");
-        std::fs::remove_file(path).unwrap();
+        for cut in [false, true] {
+            let path = write(&t4, 10, cut, false);
+            refused(&path, q4, None, cut, "name it with --id10-layout");
+            refused(&path, q4, Some("kb16m-t4"), cut, "not one this trainer reads");
+            refused(&path, l5, Some("kb64-l5"), cut, "where that layout never uses it");
+        }
+        refused(&write(s4, 9, false, false), q4, Some("kb16m-q4"), false, "king layout id 9 (kb16m-s4)");
+        std::fs::remove_file(dir.join("t.ckpt")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
 

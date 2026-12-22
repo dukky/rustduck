@@ -102,7 +102,7 @@ KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAY
                 "kb16m-s4": ("LAYOUT_KB16M_S4", 64), "kb64-l5": ("LAYOUT_KB64_L5", 64),
                 "kb16m-q4": ("LAYOUT_KB16M_Q4", 64)}
 # The trainer's checkpoint header: magic, and layout ids in the order of its LAYOUTS table. None: retired ids
-# (RETIRED_IDS there); 10 was written for both kb64-l5 and kb16m-q4 on two branches, 11 for kb64-b4 on a third.
+# (RETIRED_IDS there); branches wrote 10 for kb64-l5, kb16m-q4 and kb16m-t4, and 11 for kb64-b4 and kb16m-q4.
 CKPT_MAGIC = b"RFNNT2\0\0"
 LAYOUT_IDS = ("none", "m1", "kb4", "kb4m", "kb8m", "kb16m", "kb16m-e4", "kb16m-e2", "kb32m", "kb16m-s4",
               None, None, "kb64-l5", "kb16m-q4")
@@ -146,23 +146,33 @@ def parse_log(text):
     return out
 
 
-def shared_id_layout(f, h):
-    """Which of kb64-l5 and kb16m-q4 wrote the open checkpoint `f` with layout id 10, or None. In block 31 the own
-    king is trained on a1 only in kb64-l5 and on the last two ranks only in kb16m-q4 (the trainer checks all blocks)."""
+ID10_LAYOUTS = ("kb64-l5", "kb16m-q4")  # the ones --id10-layout may name; kb16m-t4 is not on main
+
+
+def id10_layout_fits(f, h, name):
+    """Whether the open checkpoint `f` with layout id 10 can be of layout `name`. In block 31 the own king is trained
+    on a1 only in kb64-l5 and on the last two ranks only in kb16m-q4 and kb16m-t4, which look the same (the trainer
+    checks all blocks)."""
     f.seek(0, os.SEEK_END)
     n3 = (f.tell() - 40) // 4  # weights and both Adam moments; the second one is zero in untrained rows
     def trained(sq):
         f.seek(40 + 4 * (n3 // 3 * 2 + (31 * INPUTS + 5 * 64 + sq) * h))
         return any(f.read(4 * h))
-    a1, far = trained(0), any(trained(r * 8 + c) for r in (6, 7) for c in range(4))
-    return {(True, False): "kb64-l5", (False, True): "kb16m-q4"}.get((a1, far))
+    return not (any(trained(r * 8 + c) for r in (6, 7) for c in range(4)) if name == "kb64-l5" else trained(0))
 
 
-def net_layout(net):
+def net_layout(net, id10=None):
     """King layout a net file was trained with, or None if unknown. The file itself
-    does not say; the trainer's checkpoint or log beside it (same stem) does."""
+    does not say; the trainer's checkpoint or log beside it (same stem) does.
+    `id10`: the user's word (--id10-layout) for a checkpoint with the shared id 10."""
     net = Path(net).expanduser()
     stem = net.with_name(re.sub(r"(\.e\d+)?\.bin$", "", net.name))
+    logged = None
+    log = Path(f"{stem}.log")
+    if log.is_file():
+        text = log.read_text(errors="replace")
+        if HEADER_RE.search(text):
+            logged = parse_log(text)["king_buckets"] or "none"
     ckpt = Path(f"{stem}.ckpt")
     if ckpt.is_file():
         with open(ckpt, "rb") as f:
@@ -170,26 +180,27 @@ def net_layout(net):
             if len(head) == 24 and head[:8] == CKPT_MAGIC:
                 i = head[20]  # word 1 (little-endian): output buckets | layout id << 32 | ...
                 if i == 10:
-                    have = shared_id_layout(f, int.from_bytes(head[8:16], "little"))
-                    return have or die(f"{ckpt}: layout id 10 was written for both kb64-l5 and kb16m-q4, and the "
-                                       "weights do not show which")
+                    if id10 is None:
+                        die(f"{ckpt}: king layout id 10 was written for kb64-l5, kb16m-q4 and kb16m-t4, and the file "
+                            "does not say which: name it with --id10-layout")
+                    if id10 not in ID10_LAYOUTS or logged not in (None, id10) or \
+                            not id10_layout_fits(f, int.from_bytes(head[8:16], "little"), id10):
+                        die(f"{ckpt}: --id10-layout {id10} does not fit this checkpoint"
+                            + (f" (its log says {logged})" if logged else ""))
+                    return id10
                 if i == 11:
-                    die(f"{ckpt}: king layout kb64-b4 (id 11) is not supported here")
-                return LAYOUT_IDS[i] if i < len(LAYOUT_IDS) else None
-    log = Path(f"{stem}.log")
-    if log.is_file():
-        text = log.read_text(errors="replace")
-        if HEADER_RE.search(text):
-            return parse_log(text)["king_buckets"] or "none"
-    return None
+                    die(f"{ckpt}: king layout id 11 was written for kb64-b4 (branch nets-kbband-b4) and for kb16m-q4 "
+                        "(q4-remap-test); neither is read here")
+                return LAYOUT_IDS[i] if i < len(LAYOUT_IDS) else f"id {i}"
+    return logged
 
 
-def check_layout(net, want):
-    """Refuse a net of the same block count but another king layout: its rows
-    would load without an error and mean something else (kb16m-s4 / kb64-l5)."""
-    have = net_layout(net)
-    if have in KING_LAYOUTS and have != want and KING_LAYOUTS[have][1] == KING_LAYOUTS[want][1] > 1:
-        die(f"{net} was trained with king layout {have}, not {want}: same size, different rows")
+def check_layout(net, want, id10=None):
+    """Refuse a net of another king layout, known here or not: with the same block count its rows would load
+    without an error and mean something else. A one-block net is no such risk (it may start any layout)."""
+    have = net_layout(net, id10)
+    if have not in (None, want) and KING_LAYOUTS.get(have, ("", 0))[1] != 1:
+        die(f"{net} was trained with king layout {have}, not {want}: different rows")
 
 
 def summary_text(name, p):
@@ -308,9 +319,11 @@ def cmd_train(args, extra):
     if args.init:
         layouts = [b for a, b in zip(extra, extra[1:]) if a == "--king-buckets"]
         if layouts and layouts[-1] in KING_LAYOUTS:  # the last one counts, as in the trainer
-            check_layout(args.init, layouts[-1])
+            check_layout(args.init, layouts[-1], getattr(args, "id10_layout", None))
         cmd += ["--init", Path(args.init).expanduser()]
     cmd += extra
+    if getattr(args, "id10_layout", None):  # also for a `--resume` among the trainer's own flags
+        cmd += ["--id10-layout", args.id10_layout]
     cmd = [str(c) for c in cmd]
     print("+", " ".join(cmd), flush=True)
     with open(log, "w") as lf:
@@ -439,7 +452,7 @@ def cmd_embed(args):
     net = Path(args.net).expanduser()
     if not net.exists():
         die(f"missing net {net}")
-    check_layout(net, args.king_buckets)
+    check_layout(net, args.king_buckets, getattr(args, "id10_layout", None))
     layout_const, kb = KING_LAYOUTS[args.king_buckets]
     want = net_bytes(args.hidden, args.buckets, kb, args.head)
     if args.head and net.stat().st_size == net_bytes(args.hidden, args.buckets, kb, True, h1=32):
@@ -1522,6 +1535,8 @@ def main():
     p.add_argument("--buckets", type=int, required=True)
     p.add_argument("--epochs", type=int, required=True)
     p.add_argument("--init", help="start from an existing i16 net")
+    p.add_argument("--id10-layout", choices=ID10_LAYOUTS,
+                   help="layout of the checkpoint beside the net, if it has the shared layout id 10")
     p.add_argument("--force", action="store_true", help="overwrite an existing <name>.bin")
     p.add_argument("--backend", default="cpu", choices=["cpu", "cuda"],
                    help="cuda: train with tools/nnue-trainer-cuda (same flags and log); default cpu")
@@ -1530,6 +1545,8 @@ def main():
     p = common(sub.add_parser("embed", help="commit a net on branch nnue-<name>, bench, push"))
     p.add_argument("--name", required=True)
     p.add_argument("--net", required=True)
+    p.add_argument("--id10-layout", choices=ID10_LAYOUTS,
+                   help="layout of the checkpoint beside the net, if it has the shared layout id 10")
     p.add_argument("--base", default="origin/main")
     p.add_argument("--hidden", type=int, required=True)
     p.add_argument("--buckets", type=int, required=True)

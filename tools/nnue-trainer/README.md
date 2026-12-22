@@ -175,7 +175,17 @@ engine's `KING_LAYOUT` (`src/nnue.rs`) to the matching `LAYOUT_*` constant
 when embedding (`scripts/netloop.py embed --king-buckets <layout>` does that). `--init` from a one-bucket net copies its 768 rows into
 every bucket (start loss equals the one-bucket net's for unmirrored
 layouts). Checkpoints store the layout id in the high half of the buckets
-header word, so one-bucket checkpoints are unchanged. The `--mirror` data
+header word, so one-bucket checkpoints are unchanged. Ids 10 and 11 are
+retired: on side branches of 21-22 December 2026, 10 was written for `kb64-l5`,
+`kb16m-q4` and `kb16m-t4`, and 11 for `kb64-b4` and `kb16m-q4`. A checkpoint with
+id 10 is read (`train --resume`, `outfit`) only with `--id10-layout kb64-l5` or
+`--id10-layout kb16m-q4` beside the same `--king-buckets`: `kb16m-q4` for
+`q4-s1`, `q4-s2` and the full-size queen-routing run, `kb64-l5` for `l5-s1` and
+`l5-s2`. The king rows that were trained are checked against that name, but
+cannot tell `kb16m-q4` from `kb16m-t4`: know where the file came from. New files
+have id 12 (`kb64-l5`) or 13 (`kb16m-q4`). Net files hold no id and need no flag
+in the trainer; `netloop.py train --init` and `embed` ask for `--id10-layout` when
+such a checkpoint lies beside the net. The `--mirror` data
 augmentation still applies (to the board, before buckets are chosen).
 
 ### Factoriser (`--factorise`, KB > 1 only)

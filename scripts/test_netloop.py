@@ -225,19 +225,65 @@ class Layouts(unittest.TestCase):
 
     def test_shared_checkpoint_id(self):
         h, n = 2, 64 * 768 * 2 + 50
+        l5, q4 = [0], [48, 59]  # king squares trained in block 31; kb16m-t4 has the same rows as kb16m-q4
         with tempfile.TemporaryDirectory() as t:
-            net = Path(t) / "a.bin"
-            for i, squares, want in ((10, [0], "kb64-l5"), (10, [48, 59], "kb16m-q4"), (10, [], None), (10, [0, 48], None), (11, [0], None)):
+            net, log = Path(t) / "a.bin", Path(t) / "a.log"
+            def write(i, squares, logged=None):
                 v = [0.0] * n
                 for sq in squares:
                     v[(31 * 768 + 320 + sq) * h + 1] = 0.5
                 head = nl.CKPT_MAGIC + struct.pack("<QQQQ", h, 8 | i << 32 | 1 << 40 | 2 << 56, 5, 9)
                 (Path(t) / "a.ckpt").write_bytes(head + struct.pack(f"<{3 * n}f", *[1.0] * (2 * n), *v))
-                if want:
-                    self.assertEqual(nl.net_layout(net), want)
-                else:
-                    with self.assertRaisesRegex(SystemExit, "do not show which" if i == 10 else "kb64-b4"):
-                        nl.net_layout(net)
+                log.write_text(self.header(logged) if logged else "")
+            def refused(why, want, id10=None):
+                with self.assertRaisesRegex(SystemExit, why):
+                    nl.check_layout(net, want, id10)
+            for squares, own, other in ((l5, "kb64-l5", "kb16m-q4"), (q4, "kb16m-q4", "kb64-l5")):
+                for logged in (None, own):
+                    write(10, squares, logged)
+                    self.assertEqual(nl.net_layout(net, own), own)
+                    nl.check_layout(net, own, own)
+                    for want in (own, other, "kb16m-s4"):
+                        refused("name it with --id10-layout", want)
+                    refused("different rows", other, own)
+                    refused("does not fit", other, other)
+                write(11, squares)
+                for id10 in (None, own):
+                    refused("kb64-b4 .* and for kb16m-q4", own, id10)
+            # A kb16m-t4 file: only its origin or its log can tell it from kb16m-q4.
+            write(10, q4, "kb16m-t4")
+            refused("name it with --id10-layout", "kb16m-q4")
+            refused("its log says kb16m-t4", "kb16m-q4", "kb16m-q4")
+            refused("does not fit", "kb64-l5", "kb64-l5")
+            write(10, q4)
+            refused("name it with --id10-layout", "kb16m-q4")
+
+    def test_layouts_not_on_main_are_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            for name in ("kb16m-t4", "kb64-b4", "kb8m"):
+                (Path(t) / "a.log").write_text(self.header(name))
+                for want in ("kb16m-q4", "kb64-l5", "kb16m-s4"):
+                    with self.assertRaisesRegex(SystemExit, f"king layout {name}, not {want}"):
+                        nl.check_layout(Path(t) / "a.bin", want)
+
+    def test_id10_flag_reaches_the_checks_and_the_trainer(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            for f in ("pool.bin", "val.bin", "a.bin"):
+                (t / f).write_bytes(b"")
+            for argv in (["train", "--pool", "pool.bin", "--name", "x", "--hidden", "2", "--buckets", "8", "--epochs", "1",
+                          "--init", str(t / "a.bin"), "--id10-layout", "kb16m-q4", "--king-buckets", "kb16m-q4", "--val", str(t / "val.bin")],
+                         ["embed", "--name", "x", "--net", str(t / "a.bin"), "--hidden", "2", "--buckets", "8",
+                          "--id10-layout", "kb16m-q4", "--king-buckets", "kb16m-q4", "--allow-incomplete-record"]):
+                seen = []
+                def check(net, want, id10=None):
+                    seen.append((want, id10))
+                    raise SystemExit("checked")
+                with mock.patch.object(sys, "argv", ["netloop.py", *argv, "--data-dir", str(t)]), \
+                        mock.patch.object(nl, "check_layout", check), mock.patch.object(nl, "train_binary", return_value="trainer"), \
+                        self.assertRaisesRegex(SystemExit, "checked"):
+                    nl.main()
+                self.assertEqual(seen, [("kb16m-q4", "kb16m-q4")])
 
     def test_other_layout_is_refused_where_known(self):
         with tempfile.TemporaryDirectory() as t:
