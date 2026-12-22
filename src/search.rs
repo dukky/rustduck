@@ -1532,6 +1532,13 @@ fn helper_search(
     search.flush_nodes();
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What the LMR child-eval term compared with alpha: (child's side to
+    /// move, scaled raw eval, raw eval, the compared value).
+    static LMR_CHILD_EVALS: std::cell::RefCell<Vec<(Color, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn root_node_index(mv: Move) -> usize {
     mv.from() as usize * 64 + mv.to() as usize
 }
@@ -2527,11 +2534,21 @@ fn negamax_body(
                 }
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
-                // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
-                    r -= crate::tunables::lmr_child_eval_1024();
+                // Scaled and corrected as the child itself will do it: alpha
+                // comes from such evals, the raw net value does not.
+                if !gives_check {
+                    let raw = engine.eval_cache.eval(board, child_key);
+                    let own_eval = -engine.corr.apply(
+                        &CorrIdx::new(board, Some(mv)),
+                        scale_static_eval(board, raw, &engine.search_params),
+                    );
+                    #[cfg(test)]
+                    LMR_CHILD_EVALS.with(|l| {
+                        l.borrow_mut().push((board.side_to_move, scale_static_eval(board, raw, &engine.search_params), raw, own_eval))
+                    });
+                    if own_eval > alpha - crate::tunables::lmr_child_eval_margin() {
+                        r -= crate::tunables::lmr_child_eval_1024();
+                    }
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
@@ -4125,6 +4142,50 @@ mod tests {
             // Quiescence reaches these plies through long runs of checks.
             for ply in [3, MAX_PLY - 1, MAX_PLY, MAX_PLY + 40] {
                 assert!(upcoming_repetition(&board, &stack, key, &search, ply), "ply {ply}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn lmr_child_eval_is_scaled_and_corrected_for_the_child() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            QUIET_SEARCH.with(|q| q.set(true));
+            let limit = crate::tunables::corr_limit() as i16;
+            let slices: i32 = corr_weights().iter().sum();
+            // Fill White's position tables, then White's previous-move table;
+            // Black's stay empty.
+            for (weight, cont) in [(slices, false), (crate::tunables::corr_weight_cont(), true)] {
+                let mut engine = EngineState::new();
+                let mut board = Board::new();
+                // Clock 40: the scaled eval differs from the raw one.
+                board.set_fen("r1bq1rk1/p4ppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 40 30");
+                if cont {
+                    engine.corr.cont[0].fill(limit);
+                } else {
+                    engine.corr.tables[0].iter_mut().for_each(|t| t.fill(limit));
+                }
+                let full = weight * limit as i32 >> CORR_WEIGHT_SHIFT;
+                LMR_CHILD_EVALS.with(|l| l.borrow_mut().clear());
+                handle_go("go depth 6", &mut board, &mut engine).unwrap();
+                let seen = LMR_CHILD_EVALS.with(|l| l.take());
+                assert!(seen.iter().any(|&(_, scaled, raw, _)| (scaled - raw).abs() > 5), "scaling must matter here");
+                // The search itself moves some entries: judge by the median.
+                let median = |side: Color| {
+                    let mut c: Vec<i32> =
+                        seen.iter().filter(|e| e.0 == side).map(|&(_, scaled, _, own)| -own - scaled).collect();
+                    assert!(c.len() > 100, "{} samples", c.len());
+                    c.sort_unstable();
+                    c[c.len() / 2]
+                };
+                let (white, black) = (median(Color::White), median(Color::Black));
+                assert!(white > full / 2 && white <= full + 10, "White to move: {white}, table {full}");
+                assert!(black.abs() <= full / 4, "Black to move: {black}, table {full}");
+                // Black's tables are near empty, so the 50-move scaling shows.
+                let far = |f: fn(&(Color, i32, i32, i32)) -> i32| -> i32 {
+                    seen.iter().filter(|e| e.0 == Color::Black).map(|e| (-e.3 - f(e)).abs()).sum()
+                };
+                let (from_scaled, from_raw) = (far(|e| e.1), far(|e| e.2));
+                assert!(from_scaled < from_raw, "distance from scaled {from_scaled}, from raw {from_raw}");
             }
         }).unwrap().join().unwrap();
     }
