@@ -385,6 +385,7 @@ pub(crate) struct Search {
     excluded: [Option<Move>; MAX_PLY],
     etc: [u64; 4],
     qs_root: usize,
+    shadow: Vec<Option<(i32, i32, bool, [i32; 12], u64)>>,
     qs_hist: [u64; 16],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
@@ -434,6 +435,7 @@ impl Search {
             se_ext: [0; MAX_PLY],
             etc: [0; 4],
             qs_root: 0,
+            shadow: vec![None; MAX_PLY],
             qs_hist: [0; 16],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
@@ -1794,10 +1796,19 @@ fn negamax(
         );
         return score.max(0);
     }
-    negamax_body(
+    let score = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
-    )
+    );
+    if search.excluded[ply].is_none() {
+        if let Some((d, b, cut, r, n0)) = search.shadow[ply].take() {
+            if !search.stop {
+                let high = score >= b;
+                println!("SH {d} {} {} {} {}", cut as u8, high as u8, search.nodes - n0, r.map(|x| if x == i32::MIN { "-".into() } else { x.to_string() }).join(" "));
+            }
+        }
+    }
+    score
 }
 
 /// negamax after the draw and repetition checks.
@@ -1868,6 +1879,7 @@ fn negamax_body(
         return alpha;
     }
 
+    if search.excluded[ply].is_none() { search.shadow[ply] = None; }
     // Singular verification searches omit one move. Quiescence searches
     // the unrestricted node, so verification needs at least one full ply.
     let excluded = search.excluded[ply];
@@ -2148,41 +2160,26 @@ fn negamax_body(
         return 0;
     };
 
-    let etc_from = crate::tunables::etc_min_depth();
-    if etc_from > 0 && depth >= etc_from && !pv_node && excluded.is_none() && !in_check
-        && beta.abs() < MATE_SCORE - 1000
-    {
-        // A child the table already refutes deeply enough proves this cut
-        // before any move is made.
-        search.etc[0] += 1;
-        let mut hint = None;
-        for &mv in search.move_buf.iter() {
-            engine.tt.prefetch(approx_child_hash(key, board, mv, &engine.zobrist));
-        }
+    if depth >= 3 && !pv_node && excluded.is_none() && !in_check && beta.abs() < MATE_SCORE - 1000 {
+        // Shadow only: best (score - beta) a child entry offers per depth shortfall.
+        let mut r = [i32::MIN; 12];
         for &mv in search.move_buf.iter() {
             let child = approx_child_hash(key, board, mv, &engine.zobrist);
             let Some(e) = engine.tt.probe(child) else { continue };
             let score = -score_from_tt(e.score, ply + 1);
-            if score >= beta && matches!(e.bound, Bound::Upper | Bound::Exact) && score.abs() < MATE_SCORE - 1000
-                && !rep_stack.contains(&child)
-            {
-                if e.depth as i32 >= depth - 1 - crate::tunables::etc_slack() {
-                    search.etc[1] += 1;
-                    return score;
-                }
-                if e.depth as i32 >= 1 && hint.is_none_or(|(d, _)| e.depth > d) {
-                    hint = Some((e.depth, mv));
-                }
+            if matches!(e.bound, Bound::Upper | Bound::Exact) && score.abs() < MATE_SCORE - 1000 && !rep_stack.contains(&child) {
+                let short = (depth - 1 - e.depth as i32).max(0) as usize;
+                if short < 6 { for k in short..6 { r[k] = r[k].max(score - beta); } }
             }
         }
-        if let (Some((_, mv)), 1, None) = (hint, crate::tunables::etc_first(), picker.tt_move) {
-            search.etc[2] += 1;
-            let b = &mut **picker.bufs;
-            b.good_captures.retain(|e| e.0 != mv);
-            b.bad_captures.retain(|e| e.0 != mv);
-            b.unscored_quiets.retain(|m| *m != mv);
-            picker.tt_move = Some(mv);
+        if let Some(e) = tt_entry {
+            let score = score_from_tt(e.score, ply);
+            if matches!(e.bound, Bound::Lower | Bound::Exact) && score.abs() < MATE_SCORE - 1000 {
+                let short = (depth - e.depth as i32).max(0) as usize;
+                for k in short..6 { r[6 + k] = score - beta; }
+            }
         }
+        search.shadow[ply] = Some((depth, beta, cut_node, r, search.nodes));
     }
     let threats = picker.threats;
     let mut best = -INF;
