@@ -130,6 +130,17 @@ pub fn side_band(npm: usize) -> usize {
     SIDE_BAND_EDGES.iter().filter(|&&e| npm >= e as usize).count()
 }
 
+/// `kb16m-q4`: lower edges of the upper band without / with a faced queen.
+/// From position shares (val-g19, every 4th record, 21 Dec): 0-7 27%, 8+ 28%
+/// without a queen, 9-27 22%, 28+ 23% with one.
+pub const QUEEN_BAND_EDGES: [u8; 2] = [8, 28];
+
+/// Band (0..4) of a perspective facing `npm` non-pawn material, queens included.
+#[inline]
+pub fn queen_band(npm: usize, queen: bool) -> usize {
+    2 * queen as usize + (npm >= QUEEN_BAND_EDGES[queen as usize] as usize) as usize
+}
+
 /// Rank-major half-board (files a-d, rank 1 first) -> left-right symmetric table.
 const fn mirrored(half: [u8; 32]) -> [u8; 64] {
     let mut t = [0u8; 64];
@@ -145,7 +156,7 @@ const fn mirrored(half: [u8; 32]) -> [u8; 64] {
 
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 11] = [
+const LAYOUTS: [KingLayout; 12] = [
     KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false },
     KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false },
     KingLayout {
@@ -300,6 +311,23 @@ const LAYOUTS: [KingLayout; 11] = [
         mirror: true,
         experts: 4, per_side: true,
     },
+    // kb16m-s4 with two bands for perspectives that face no queen and two
+    // for those that do (`queen_band`).
+    KingLayout {
+        name: "kb16m-q4",
+        buckets: mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  8,  9,  9,
+            10, 10, 11, 11,
+            12, 12, 13, 13,
+            14, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirror: true,
+        experts: 4, per_side: true,
+    },
 ];
 
 /// Signatures of one side's pieces: `min(minors, 4) * 6 + min(rooks, 2) * 2 + min(queens, 1)`.
@@ -354,14 +382,19 @@ impl KingLayout {
         let band = (pieces.saturating_sub(2) * self.experts as usize / 32).min(self.experts as usize - 1);
         (band * self.king_kb() * INPUTS) as u16
     }
-    /// Feature offset of the band of a perspective facing `npm` non-pawn
-    /// material (per-side layouts only; 0 otherwise).
+    /// Two of the four bands for perspectives that face a queen (`queen_band`).
     #[inline]
-    pub fn side_band_base(&self, npm: usize) -> u16 {
+    fn queen_bands(&self) -> bool {
+        self.per_side && self.name.ends_with("q4")
+    }
+    /// Feature offset of the band of a perspective facing `npm` non-pawn
+    /// material, with or without a queen (per-side layouts only; 0 otherwise).
+    #[inline]
+    pub fn side_band_base(&self, npm: usize, queen: bool) -> u16 {
         if !self.per_side {
             return 0;
         }
-        (side_band(npm) * self.king_kb() * INPUTS) as u16
+        (if self.queen_bands() { queen_band(npm, queen) } else { side_band(npm) } * self.king_kb() * INPUTS) as u16
     }
     /// Feature offset and square xor for a perspective whose own king is on
     /// `ksq_rel` (already in the perspective's orientation).
@@ -554,6 +587,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         let mut ksq = [0u16; 2]; // by colour: 0 = White
         let mut npm = [0usize; 2]; // non-pawn material by colour (per-side bands)
         let mut cnt = [[0u8; 8]; 2]; // piece counts by colour and kind (table bands)
+        let mut queen = [false; 2];
         while occ != 0 {
             let sq = occ.trailing_zeros() as u16 ^ flip;
             occ &= occ - 1;
@@ -563,6 +597,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             }
             npm[(nib >> 3) as usize & 1] += SIDE_NPM[(nib & 7).min(5) as usize] as usize;
             cnt[(nib >> 3) as usize & 1][(nib & 7) as usize] += 1;
+            queen[(nib >> 3) as usize & 1] |= nib & 7 == 4;
             n += 1;
         }
         let band = kl.band_base(n);
@@ -575,7 +610,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
                 let t = BAND_TABLE.get().expect("kb16m-t4 needs --band-table");
                 (t[sig(!persp_black as usize) * SIDE_SIGS + sig(persp_black as usize)] as usize * kl.king_kb() * INPUTS) as u16
             } else {
-                kl.side_band_base(npm[!persp_black as usize])
+                kl.side_band_base(npm[!persp_black as usize], queen[!persp_black as usize])
             };
             ctx[i] = (band + side + base, flip);
         }
@@ -3314,12 +3349,17 @@ mod tests {
         let s4 = KingLayout::by_name("kb16m-s4");
         assert_eq!((s4.kb(), s4.king_kb(), s4.buckets, s4.mirror, s4.id()), (64, 16, kb16m.buckets, true, 9));
         assert_eq!([0, 6, 7, 15, 16, 27, 28, 31, 40].map(side_band), [0, 0, 1, 1, 2, 2, 3, 3, 3]);
-        assert_eq!([0, 7, 16, 28].map(|m| s4.side_band_base(m)), [0, block, 2 * block, 3 * block]);
-        assert_eq!((s4.band_base(32), e4.side_band_base(31)), (0, 0));
+        assert_eq!([0, 7, 16, 28].map(|m| s4.side_band_base(m, m >= 9)), [0, block, 2 * block, 3 * block]);
+        assert_eq!((s4.band_base(32), e4.side_band_base(31, true)), (0, 0));
         // The engine's per-side band edges and values must be identical.
         assert!(src.contains(&format!("SIDE_BAND_EDGES: [u32; 3] = {SIDE_BAND_EDGES:?};")));
         assert!(src.contains("PieceType::Knight | PieceType::Bishop => 3,") && src.contains("PieceType::Rook => 5,") && src.contains("PieceType::Queen => 9,"));
         assert_eq!(SIDE_NPM, [0, 3, 3, 5, 9, 0]);
+        // Queen bands: the same edges and layout in the engine.
+        let q4 = KingLayout::by_name("kb16m-q4");
+        assert_eq!((q4.kb(), q4.king_kb(), q4.buckets, q4.mirror, q4.id()), (64, 16, kb16m.buckets, true, 10));
+        assert!(src.contains(&format!("QUEEN_BAND_EDGES: [u32; 2] = {QUEEN_BAND_EDGES:?};")));
+        assert!(src.contains("LAYOUT_KB16M_Q4: KingLayout = KingLayout { queen: true, ..LAYOUT_KB16M_S4 };"));
         assert!(src.contains("LAYOUT_KB16M_S4: KingLayout = KingLayout { experts: 4, per_side: true, ..LAYOUT_KB16M };"));
         assert_eq!(&kb16m.buckets[..24], &[0, 1, 2, 3, 3, 2, 1, 0, 4, 5, 6, 7, 7, 6, 5, 4, 8, 8, 9, 9, 9, 9, 8, 8]);
         assert!((0..16).all(|b| kb16m.buckets.contains(&b)));
@@ -3345,6 +3385,28 @@ mod tests {
             };
             assert_eq!(nums, &want[..], "{name}");
             assert_eq!(body.contains("mirror: true"), l.mirror, "{name}");
+        }
+    }
+
+    #[test]
+    fn queen_bands_decode() {
+        let (q4, kb16m) = (KingLayout::by_name("kb16m-q4"), KingLayout::by_name("kb16m"));
+        assert_eq!([0, 7, 8, 26].map(|m| queen_band(m, false)), [0, 0, 1, 1]);
+        assert_eq!([9, 27, 28, 31].map(|m| queen_band(m, true)), [2, 2, 3, 3]);
+        // (fen, band of the side to move's perspective, band of the other).
+        for (fen, b0, b1) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 3, 3),
+            ("4k3/r7/8/8/8/8/8/Q3K2R b - - 0 1", 2, 0),
+            ("1nbqkbq1/8/8/8/8/8/8/RN2K3 w - - 0 1", 2, 1),
+            ("qqqqkqqq/qq6/8/8/8/8/8/R3K3 w - - 0 1", 3, 0),
+        ] {
+            let rec = encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            for mirror in [false, true] {
+                let (a, p) = (decode(&rec, 0.0, 8, mirror, q4), decode(&rec, 0.0, 8, mirror, kb16m));
+                for (side, band) in [(0, b0), (1, b1)] {
+                    assert!((0..a.n).all(|i| a.f[side][i] == p.f[side][i] + band * (16 * INPUTS) as u16), "{fen} side {side}");
+                }
+            }
         }
     }
 

@@ -39,6 +39,10 @@ struct Net {
     fv: Vec<f32>,
     /// Rows that have had a gradient (the others stay at `F`).
     live: Vec<bool>,
+    /// No factoriser: `F` stays 0 (second stage).
+    plain: bool,
+    /// Factor on the learning rate; 0 = not trained.
+    mul: f32,
     /// FT bias, then the heads.
     r: Vec<f32>,
     rg: Vec<f32>,
@@ -99,7 +103,22 @@ impl Net {
             rv: z(r.len()),
             r,
             loss: 0.0,
+            plain: false,
+            mul: 1.0,
         }
+    }
+    /// A new net with the rows `rows` and the bias and heads of `self`, no
+    /// factoriser, fresh optimizer: how a full-size continuation starts.
+    fn next(&self, name: &str, layout: &str, rows: Vec<f32>, h: usize, mul: f32) -> Net {
+        let mut start = vec![0.0; INPUTS * h];
+        start.extend_from_slice(&self.r);
+        let mut n = Net::new(layout, &start, h, &[]);
+        assert_eq!(rows.len(), n.w.len());
+        (n.name, n.plain, n.mul) = (name.to_string(), true, mul);
+        n.eff.copy_from_slice(&rows);
+        n.w = rows;
+        n.live.fill(true);
+        n
     }
     fn pos(&self, r: &Rec) -> Pos {
         let mut s = decode(r, 0.5, 8, false, self.kl);
@@ -189,7 +208,7 @@ impl Net {
         // One feature at a time: F from the summed gradient, then the blocks.
         let mut sum = vec![0.0f32; h];
         for x in 0..INPUTS {
-            if self.blocks > 1 {
+            if self.blocks > 1 && !self.plain {
                 sum.fill(0.0);
                 for b in 0..self.blocks {
                     let i = b * INPUTS + x;
@@ -249,11 +268,34 @@ fn cross(n: &Net, recs: &[Rec], o: &Off) -> (Vec<[f64; 16]>, [f64; 16]) {
     (t, cnt)
 }
 
+/// The routes to a full-size kb16m-q4 net, after a first stage of `kb16m-s4`
+/// and `kb16m-q4`: the shipped net's continuation, q4's own, and q4 from the
+/// s4 net's rows (`remap`), at the same and at twice and four times the rate.
+fn second_stage(nets: &mut Vec<Net>, stream: &mut crate::stream::Stream, h: usize) {
+    let find = |n: &str| nets.iter().position(|x| x.name == n).unwrap();
+    let (s4, q4) = (find("kb16m-s4"), find("kb16m-q4"));
+    let mut recs = Vec::new();
+    stream.batch(&mut recs, 1_000_000);
+    let (a, b) = (KingLayout::by_name("kb16m-s4"), KingLayout::by_name("kb16m-q4"));
+    let rows = crate::remap::remap_rows(&nets[s4].eff, h, a, b, &recs);
+    let new = vec![
+        nets[s4].next("ship", "kb16m-s4", nets[s4].eff.clone(), h, 1.0),
+        nets[q4].next("q4-full", "kb16m-q4", nets[q4].eff.clone(), h, 1.0),
+        nets[s4].next("remap", "kb16m-q4", rows.clone(), h, 1.0),
+        nets[s4].next("remap-x2", "kb16m-q4", rows.clone(), h, 2.0),
+        nets[s4].next("remap-x4", "kb16m-q4", rows.clone(), h, 4.0),
+        nets[s4].next("remap-start", "kb16m-q4", rows, h, 0.0),
+    ];
+    nets.iter_mut().for_each(|n| n.mul = 0.0);
+    nets.extend(new);
+}
+
 pub fn cmd_minifit(args: &[String]) {
     let (mut data, mut vals, mut arms) = (Vec::new(), Vec::new(), Vec::new());
     let (mut init, mut save, mut base, mut losses) = (None::<PathBuf>, None::<PathBuf>, "kb16m".to_string(), None::<PathBuf>);
     let (mut h, mut samples, mut lr, mut lr_end, mut batch, mut seed) = (128usize, 80_000_000u64, 1e-3f32, 1e-6f32, 16384usize, 1u64);
     let (mut buffer, mut stride, mut val_n) = (1usize << 22, 4u64, usize::MAX);
+    let (mut second, mut lr2) = (0u64, 1.25e-4f32);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -273,6 +315,8 @@ pub fn cmd_minifit(args: &[String]) {
             "--seed" => seed = v.parse().unwrap(),
             "--buffer" => buffer = v.parse().unwrap(),
             "--stride" => stride = v.parse().unwrap(),
+            "--second" => second = v.parse().unwrap(),
+            "--lr2" => lr2 = v.parse().unwrap(),
             "--val-n" => val_n = v.parse().unwrap(),
             _ => panic!("unknown option {a}"),
         }
@@ -300,8 +344,13 @@ pub fn cmd_minifit(args: &[String]) {
     let (mut acc, mut d) = (vec![0.0f32; 2 * h], vec![0.0f32; 2 * h]);
     let mut ft = Feat { sq: vec![0.0; 2 * h], idx: vec![], val: vec![] };
     let (mut tmp, mut recs) = (Vec::new(), Vec::<Rec>::new());
-    let steps = samples.div_ceil(batch as u64);
     let t0 = std::time::Instant::now();
+    for stage in 0..1 + (second > 0) as usize {
+    let steps = [samples, second][stage].div_ceil(batch as u64);
+    let lr = [lr, lr2][stage];
+    if stage == 1 {
+        second_stage(&mut nets, &mut stream, h);
+    }
     for s in 0..steps {
         recs.clear();
         while recs.len() < batch {
@@ -309,18 +358,19 @@ pub fn cmd_minifit(args: &[String]) {
             recs.extend(tmp.iter().filter(|r| (skip.next_u64() >> 40) as f32 / (1u64 << 24) as f32 >= wdl_skip_prob(r, 4.0)));
         }
         let lr = lr_end + 0.5 * (lr - lr_end) * (1.0 + (std::f64::consts::PI * s as f64 / steps as f64).cos() as f32);
-        for n in nets.iter_mut() {
+        for n in nets.iter_mut().filter(|n| n.mul > 0.0) {
             for r in &recs {
                 let p = n.pos(r);
                 n.train(&o, &p, &mut acc, &mut d, &mut ft);
             }
-            n.step(s as i32 + 1, lr, 1.0 / batch as f32, h);
+            n.step(s as i32 + 1, lr * n.mul, 1.0 / batch as f32, h);
         }
         let k = (steps / 10).max(1);
         if (s + 1) % k == 0 {
-            let l: Vec<String> = nets.iter_mut().map(|n| format!("{} {:.6}", n.name, std::mem::take(&mut n.loss) / (k * batch as u64) as f64)).collect();
+            let l: Vec<String> = nets.iter_mut().filter(|n| n.mul > 0.0).map(|n| format!("{} {:.6}", n.name, std::mem::take(&mut n.loss) / (k * batch as u64) as f64)).collect();
             println!("{:.0}s {}/{steps} lr {lr:.1e} train: {}", t0.elapsed().as_secs_f64(), s + 1, l.join(", "));
         }
+    }
     }
     for n in nets.iter().filter(|n| n.name.starts_with("fine:")) {
         // Fresh training positions (never a validation set).

@@ -1,0 +1,11 @@
+# Can a full-size q4 net start from the shipped net's rows? Small-net test (22 Dec 2026)
+
+Small nets (hidden 128, `minifit`), which ranked e2, e4, s4 and q4 as the big nets did. Two stages in the full-size proportions:
+stage 1 `kb16m-s4` and `kb16m-q4` from a one-bucket net (180M positions, factoriser, lr 5e-4); stage 2 (90M more, no
+factoriser, lr 1.25e-4) for: `ship` = s4 continued (how the shipped net was made), `q4-full` = q4 continued (all from the
+start, 32 GPU hours at full size), `remap` = q4 from the stage-1 s4 rows (12 GPU hours), also at 2x and 4x the rate.
+
+Rules, fixed before any number (22:25 UTC):
+- Valid if `q4-full` beats `ship` by more than 2 standard errors on val-g19 and val-t80-mar, in both seeds.
+- The remap route is recommended if one rate, the same in both seeds, beats `ship` by more than 2 standard errors on both
+  sets in both seeds and keeps at least half of `q4-full`'s mean gain. Otherwise only the full route is worth a big run.
