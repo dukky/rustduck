@@ -230,14 +230,18 @@ impl TransTable {
     }
 
     pub(crate) fn probe(&self, key: u64) -> Option<TTEntry> {
-        for slot in self.bucket(key).slots.iter() {
+        // Which slot holds the key is random, so all four are compared and
+        // only hit or miss is a branch. The first match wins, and the data
+        // word that was checked is the one that is used (other threads write).
+        let mut found = 0;
+        for slot in self.bucket(key).slots.iter().rev() {
             let data = slot.data.load(Ordering::Relaxed);
             let check = slot.key.load(Ordering::Relaxed);
-            if check ^ data == key && data_depth(data) >= 0 {
-                return Some(unpack_data(data));
-            }
+            let hit = (check ^ data == key) & (data_depth(data) >= 0);
+            found = if hit { data } else { found };
         }
-        None
+        // A used slot has a non-zero depth field, so its data is not 0.
+        (found != 0).then(|| unpack_data(found))
     }
 
     pub(crate) fn store(

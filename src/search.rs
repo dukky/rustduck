@@ -977,8 +977,9 @@ impl MovePicker {
 /// and destination captures. Recompute only for other board changes.
 #[inline(always)]
 fn prefetched_child_key(early: u64, key: u64, board: &Board, mv: Move, undo: Undo, engine: &EngineState) -> u64 {
-    if mv.is_castle() || mv.is_en_passant() || mv.promotion().is_some()
-        || board.en_passant.is_some() || board.castling != undo.castling
+    // Combined without branches: together they are rare, one by one less so.
+    if mv.is_castle() | mv.is_en_passant() | mv.promotion().is_some()
+        | board.en_passant.is_some() | (board.castling != undo.castling)
     {
         let exact = child_hash(key, board, mv, undo, &engine.zobrist);
         engine.tt.prefetch(exact);
