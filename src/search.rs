@@ -1108,7 +1108,7 @@ pub(crate) fn is_repetition(
     let limit = (halfmove_clock as usize).min(last - bound);
     if back > ply && !crate::cycle::counts_as_draw(rep_stack, back, limit, ply) {
         corr::hit(3);
-        if corr::on(1) { return false; }
+        if corr::on(1) || (ply == 1 && corr::on(2048)) || (ply >= 2 && corr::on(4096)) { return false; }
     }
     true
 }
@@ -1142,7 +1142,7 @@ fn upcoming_repetition(
     if !f(ply, None) { corr::hit(6); }
     if excluded.is_some() && !f(usize::MAX, excluded) { corr::hit(7); }
     if corr::on(64) && ply <= 2 { return f(ply, if corr::on(4) { excluded } else { None }); }
-    f(if corr::on(1) { ply } else { usize::MAX }, if corr::on(4) { excluded } else { None })
+    f(if corr::on(1) || corr::on(4096) { ply } else { usize::MAX }, if corr::on(4) { excluded } else { None })
 }
 
 pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) -> Option<String> {
@@ -1828,7 +1828,7 @@ fn negamax(
         return fifty_move_score(board, ply);
     }
     if is_repetition(rep_stack, key, board.halfmove_clock, ply, search.null_idx) {
-        if corr::on(64) && (1..=2).contains(&ply) && excluded_none(search, ply) && pre_root_twofold(rep_stack, key, board.halfmove_clock, ply) {
+        if (corr::on(64) || corr::on(512)) && (1..=2).contains(&ply) && excluded_none(search, ply) && pre_root_twofold(rep_stack, key, board.halfmove_clock, ply) {
             corr::hit(20);
             let s = negamax_body(board, depth.min(3), alpha, beta, ply, search, engine, rep_stack, key, prev_move, false, known_in_check, cut_node);
             if s.abs() >= MATE_SCORE - 1000 && !(s > 0 && s <= alpha) { corr::hit(21); return s; }
@@ -1985,7 +1985,8 @@ fn negamax_body(
         Some(
             tt_entry
                 .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
+                .unwrap_or_else(|| engine.eval_cache.eval(board, key))
+                .wrapping_add((corr::on(1024) && key % 512 == 7) as i32 * 8),
         )
     };
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
@@ -2894,7 +2895,8 @@ fn quiescence(
         Some(
             tt_entry
                 .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
+                .unwrap_or_else(|| engine.eval_cache.eval(board, key))
+                .wrapping_add((corr::on(1024) && key % 512 == 7) as i32 * 8),
         )
     };
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
