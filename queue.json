@@ -1,18 +1,9 @@
 {
   "pending": [],
-  "current": {
-    "branch": "corr-free-1222",
-    "mode": "nonreg",
-    "test_id": "q-corr-free-1222-1222-1217",
-    "sha": "8b6c8acafac81a7eadfdc585f61f6f2b20c9a3f4",
-    "base_sha": "8e5060af71724f0099b453d87d67f389702b3922",
-    "started": "2026-12-22T12:17:21Z",
-    "bench": 121535,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
-  "merges_since_check": 0,
-  "merges_since_ladder": 0,
+  "merges_since_check": 1,
+  "merges_since_ladder": 1,
   "next_seed": 583,
   "consecutive_bursts": 0,
   "identical_merges": [
