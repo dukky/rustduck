@@ -15,3 +15,9 @@ Added 21:45 UTC, before any number: a third route, going on from the 1/10 net `q
 
 Changed 21:55 UTC, before any loss on a val set: the server is 4x slower than planned, so stage 1 is 60M positions and stage 2 30M (6M
 for the short route), and `remap` runs at 1x and 4x only.
+
+## Result (23:15 UTC)
+
+Gain over `ship` x1e-6, +- one standard error, seeds 1 / 2. val-g19: `q4-full` +86 +-21 / +73 +-20, `remap` +58 +-16 / +49 +-16, `remap-x4` -74 / -106.
+val-t80-mar: `q4-full` +58 +-12 / +53 +-12, `remap` +34 +-9 / +28 +-10, `remap-x4` -76 / -52. The test is valid and `remap` passes. `short` (seed 1) is 758
+and 340 behind `ship`. **Limit:** here the remapped start beats the s4 net it came from; at full size it is 0.00034 worse on val-g19.
