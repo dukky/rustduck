@@ -54,6 +54,7 @@ fn sets(p: u64, e: u64) -> [u64; KINDS] {
     [passed, isolated, doubled, backward, p & beside(p), protected, passed & beside(fill(passed)), p & e >> 8]
 }
 
+#[cfg(test)]
 /// Calls `f` with every active feature of pawns `w`, `b` (0-based).
 #[inline(always)]
 pub(crate) fn each(w: u64, b: u64, stm_black: bool, mut f: impl FnMut(usize)) {
@@ -79,13 +80,49 @@ pub(crate) fn each(w: u64, b: u64, stm_black: bool, mut f: impl FnMut(usize)) {
 
 pub(crate) type Rows = Vec<[i32; H1]>;
 
-static ROWS: AtomicPtr<Rows> = AtomicPtr::new(std::ptr::null_mut());
+/// The rows and their sums over everything one pawn can be at once, so a
+/// cache miss adds one line per pawn and three for the files.
+pub(crate) struct Tables {
+    /// `(rel * 64 + sq) * 256 + set of kinds`.
+    pawn: Vec<Line>,
+    /// `kind * 256 + set of files`.
+    file: Vec<Line>,
+    #[cfg(test)]
+    rows: Rows,
+}
+
+impl Tables {
+    fn new(rows: Rows) -> Self {
+        let add = |t: &mut Vec<Line>, i: usize, bit: usize, r: &[i32; H1]| {
+            // Entry i without its lowest bit is already summed.
+            let mut l = t[i & !(1 << bit)].clone();
+            for (x, y) in l.0.iter_mut().zip(r) {
+                *x = x.wrapping_add(*y as i16);
+            }
+            t[i] = l;
+        };
+        let mut pawn = vec![Line([0; H1]); 128 * 256];
+        let mut file = vec![Line([0; H1]); 3 * 256];
+        for m in 1..256usize {
+            let k = m.trailing_zeros() as usize;
+            for p in 0..128 {
+                add(&mut pawn, p * 256 + m, k, &rows[k * 128 + p]);
+            }
+            for j in 0..3 {
+                add(&mut file, j * 256 + m, k, &rows[KINDS * 128 + j * 8 + k]);
+            }
+        }
+        Tables { pawn, file, #[cfg(test)] rows }
+    }
+}
+
+static ROWS: AtomicPtr<Tables> = AtomicPtr::new(std::ptr::null_mut());
 /// Raised by `install`, so caches filled with other rows are dropped.
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// The loaded rows, if any.
 #[inline(always)]
-pub(crate) fn rows() -> Option<&'static Rows> {
+pub(crate) fn rows() -> Option<&'static Tables> {
     let p = ROWS.load(Ordering::Acquire);
     // SAFETY: set only by `install`, from a leaked Box that is never freed.
     if p.is_null() { None } else { Some(unsafe { &*p }) }
@@ -94,7 +131,7 @@ pub(crate) fn rows() -> Option<&'static Rows> {
 /// Replace the rows (None = off). Old rows are leaked on purpose: a search
 /// thread may still hold a reference, and loads are rare.
 pub(crate) fn install(rows: Option<Rows>) {
-    let p = rows.map(|r| Box::into_raw(Box::new(r))).unwrap_or(std::ptr::null_mut());
+    let p = rows.map(|r| Box::into_raw(Box::new(Tables::new(r)))).unwrap_or(std::ptr::null_mut());
     ROWS.store(p, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::Release);
 }
@@ -117,7 +154,8 @@ pub(crate) fn load(spec: &str) -> Result<Rows, String> {
     Ok(out)
 }
 
-/// The z1 offset of a pawn structure: the sum of its features' rows.
+/// The z1 offset of a pawn structure: the sum of its features' rows (tests).
+#[cfg(test)]
 pub(crate) fn sum(rows: &Rows, w: u64, b: u64, stm_black: bool) -> [i32; H1] {
     let mut o = [0i32; H1];
     each(w, b, stm_black, |f| {
@@ -130,53 +168,87 @@ pub(crate) fn sum(rows: &Rows, w: u64, b: u64, stm_black: bool) -> [i32; H1] {
 
 const CACHE_BITS: u32 = 12;
 
+/// i16 sums, one line each, apart from their tags (a hit is a 64-bit match).
 #[repr(C, align(64))]
 #[derive(Clone)]
-struct Entry {
-    off: [i32; H1],
-    /// White pawns (bit 0 = Black to move) and black pawns: a hit is exact.
-    /// `!0` never occurs.
-    key: [u64; 2],
-}
+struct Line([i16; H1]);
 
 struct Cache {
     generation: u32,
-    e: Vec<Entry>,
+    tags: Vec<u64>,
+    e: Vec<Line>,
 }
 
 thread_local! {
-    static CACHE: std::cell::RefCell<Cache> = const { std::cell::RefCell::new(Cache { generation: 0, e: Vec::new() }) };
+    static CACHE: std::cell::UnsafeCell<Cache> = const { std::cell::UnsafeCell::new(Cache { generation: 0, tags: Vec::new(), e: Vec::new() }) };
+}
+
+/// Tag and slot: every pawn of both sides reaches the slot bits (the top of
+/// a second multiply).
+#[inline(always)]
+fn slot(w: u64, b: u64, stm_black: bool) -> (u64, usize) {
+    let h = (w | stm_black as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(32);
+    (h, ((h ^ h >> 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - CACHE_BITS)) as usize)
 }
 
 /// `sum`, through this thread's cache.
 #[inline(always)]
-pub(crate) fn offset(rows: &Rows, w: u64, b: u64, stm_black: bool, off: &mut [i32; H1]) {
-    CACHE.with_borrow_mut(|c| {
-        let g = GENERATION.load(Ordering::Acquire);
+pub(crate) fn offset(rows: &Tables, w: u64, b: u64, stm_black: bool, off: &mut [i32; H1]) {
+    CACHE.with(|c| {
+        // SAFETY: the only borrow of this thread's cache; nothing here re-enters.
+        let c = unsafe { &mut *c.get() };
+        let g = GENERATION.load(Ordering::Relaxed);
         if c.generation != g {
-            c.generation = g;
-            c.e = vec![Entry { off: [0; H1], key: [!0; 2] }; 1 << CACHE_BITS];
+            reset(c, g);
         }
-        let key = [w | stm_black as u64, b];
-        let h = (key[0] ^ b.rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let e = &mut c.e[(h >> (64 - CACHE_BITS)) as usize];
-        if e.key != key {
+        let (h, i) = slot(w, b, stm_black);
+        // SAFETY: `i` is below the tables' length, 1 << CACHE_BITS (`reset`).
+        let (tag, e) = unsafe { (c.tags.get_unchecked_mut(i), c.e.get_unchecked_mut(i)) };
+        if *tag != h {
+            *tag = h;
             fill_entry(e, rows, w, b, stm_black);
         }
-        *off = e.off;
-        count(w, b, stm_black);
+        for k in 0..H1 {
+            off[k] = e.0[k] as i32;
+        }
     })
 }
 
 #[cold]
 #[inline(never)]
-fn fill_entry(e: &mut Entry, rows: &Rows, w: u64, b: u64, stm_black: bool) {
-    e.off = sum(rows, w, b, stm_black);
-    e.key = [w | stm_black as u64, b];
+fn reset(c: &mut Cache, g: u32) {
+    c.generation = g;
+    c.tags = vec![!0; 1 << CACHE_BITS];
+    c.e = vec![Line([0; H1]); 1 << CACHE_BITS];
 }
 
-#[inline(always)]
-fn count(_w: u64, _b: u64, _s: bool) {}
+#[inline(never)]
+fn fill_entry(e: &mut Line, t: &Tables, w: u64, b: u64, stm_black: bool) {
+    let (own, opp) = if stm_black { (b.swap_bytes(), w.swap_bytes()) } else { (w, b) };
+    let (so, se) = (sets(own, opp), sets(opp.swap_bytes(), own.swap_bytes()).map(u64::swap_bytes));
+    let (fo, fe) = (!fill(own) as u8, !fill(opp) as u8);
+    let mut o = [0i16; H1];
+    let mut add = |l: &Line| {
+        for (x, y) in o.iter_mut().zip(&l.0) {
+            *x = x.wrapping_add(*y);
+        }
+    };
+    add(&t.file[fo as usize]);
+    add(&t.file[256 + fe as usize]);
+    add(&t.file[512 + (fo & fe) as usize]);
+    for (rel, s, mut x) in [(0, &so, own), (1, &se, opp)] {
+        while x != 0 {
+            let q = x.trailing_zeros() as usize;
+            x &= x - 1;
+            let mut m = 0;
+            for k in 0..KINDS {
+                m |= ((s[k] >> q & 1) as usize) << k;
+            }
+            add(&t.pawn[(rel * 64 + q) * 256 + m]);
+        }
+    }
+    e.0 = o;
+}
 
 #[cfg(test)]
 mod tests {
@@ -196,20 +268,45 @@ mod tests {
         assert_eq!(v, want);
     }
 
+    /// Structures that differ by one or two pawn moves spread over the slots.
+    #[test]
+    fn near_structures_spread_over_the_slots() {
+        for (w0, b0) in [(0xFF00u64, 0x00FF_0000_0000_0000u64), (0x0810_E600, 0x00E3_1408_0000_0000)] {
+            let mut seen = std::collections::HashSet::new();
+            let mut n = 0;
+            for f in 0..64 {
+                for g in 0..64 {
+                    let (w, b) = (w0 ^ 1 << f, b0 ^ 1 << g);
+                    for s in [false, true] {
+                        if w & 0xFF == 0 {
+                            seen.insert(slot(w, b, s).1);
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            // Random placement of n keys fills 1 - exp(-n / slots) of the slots.
+            let slots = (1 << CACHE_BITS) as f64;
+            let want = slots * (1.0 - (-(n as f64) / slots).exp());
+            assert!(seen.len() as f64 > 0.93 * want, "{} slots of an expected {want:.0}", seen.len());
+        }
+    }
+
     #[test]
     fn cache_returns_the_plain_sum_and_drops_old_rows() {
-        let rows = |k: i32| -> Rows { (0..FEATURES as i32).map(|f| std::array::from_fn(|j| k * f + j as i32)).collect() };
+        let rows = |k: i32| -> Rows { (0..FEATURES as i32).map(|f| std::array::from_fn(|j| k * (f % 100) + j as i32)).collect() };
         let mut x = 7u64;
         for k in [1, 3] {
-            let r = rows(k);
+            let t = Tables::new(rows(k));
             GENERATION.fetch_add(1, Ordering::Release);
             for i in 0..20_000 {
                 x = x.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
                 let y = x.rotate_left(23);
-                let (w, b) = ((y % 97) << 8 | (y % 11) << 24, (y % 89) << 40);
+                let z = y & x.rotate_left(41) & 0x00FF_FFFF_FFFF_FF00;
+                let (w, b) = (z & x.rotate_left(7), z & !x.rotate_left(7));
                 let mut off = [0; H1];
-                offset(&r, w, b, i % 2 == 0, &mut off);
-                assert_eq!(off, sum(&r, w, b, i % 2 == 0));
+                offset(&t, w, b, i % 2 == 0, &mut off);
+                assert_eq!(off, sum(&t.rows, w, b, i % 2 == 0).map(|x| x as i16 as i32));
             }
         }
     }
