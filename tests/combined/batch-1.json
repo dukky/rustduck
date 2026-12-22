@@ -1,4 +1,4 @@
-{"name": "batch-1", "kind": "batch", "sha": "SHA", "bench": 121535, "games_per_test": {"1": 2000, "2": 2000, "hold": 2000}, "suspect": [0, 1],
+{"name": "batch-1", "kind": "batch", "sha": "7a7b91700c9c24910f0c08174bd3eae53d28fd7e", "bench": 121535, "games_per_test": {"1": 2000, "2": 2000, "hold": 2000}, "suspect": [0, 1],
  "changes": [
   {"name": "adaptive LMR", "on": "SwAdaptLmr=1", "off": "SwAdaptLmr=0", "main": 0, "earlier": [2.3, 6.1],
    "source": "OpenBench test 37, 200k nodes, 3,232 games"},
