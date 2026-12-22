@@ -349,4 +349,14 @@ jobs:
           cat notes.md
           rm artifacts/*.bench.md artifacts/pgo-notes.md
           (cd artifacts && sha256sum * > SHA256SUMS)
+          # A second run for the same tag, or a tag moved since this run started, must not make a release.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')   # drafts too
+          if grep -qxF -- "$TAG" <<<"$tags"; then
+            echo "::error::a release or draft for $TAG exists: delete it first"; exit 1
+          fi
+          # The last line is the commit, also for an annotated tag (^{}).
+          at=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)
+          if [ "$at" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG is at '$at' on GitHub, but this run built $GITHUB_SHA"; exit 1
+          fi
           gh release create "$TAG" artifacts/* --draft --title "$name $TAG" --notes-file notes.md --verify-tag
