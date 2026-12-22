@@ -854,6 +854,9 @@ impl MovePicker {
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
             if is_tactical_move(board, mv) {
+                if dup(32) {
+                    std::hint::black_box(see(std::hint::black_box(board), mv));
+                }
                 let see_score = see(board, mv);
                 // Both capture-only callers discard the entire losing stage.
                 // TT moves above still use the caller's own SEE threshold.
@@ -961,6 +964,12 @@ impl MovePicker {
             return Some((mv, Stage::GoodCapture));
         }
         if !self.bufs.unscored_quiets.is_empty() {
+            if dup(4) {
+                self.score_quiets(board, engine);
+                std::hint::black_box(&mut self.bufs);
+                self.bufs.priority_quiets.clear();
+                self.bufs.quiets.clear();
+            }
             self.score_quiets(board, engine);
             self.bufs.unscored_quiets.clear();
         }
@@ -2116,6 +2125,11 @@ fn negamax_body(
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
+    if dup(1) {
+        std::hint::black_box(MovePicker::new(
+            board, engine, tt_move, counter_move, prev_move, &killers, pawn_slot, false, &mut search.move_buf,
+        ));
+    }
     let Some(mut picker) = MovePicker::new(
         board,
         engine,
@@ -2400,6 +2414,11 @@ fn negamax_body(
             continue;
         }
 
+        if dup(8) {
+            let undo = board.make_move(mv);
+            std::hint::black_box(&undo);
+            board.undo_move(mv, undo);
+        }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2685,6 +2704,14 @@ pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
 
 /// Only for a same-position handoff. Negamax has tested terminal draws
 /// and wraps the result in the upcoming-repetition floor when necessary.
+/// Diagnostic: each bit makes one piece of work run twice (same tree), so
+/// its marginal cost can be read off cycles per node.
+pub(crate) static DUP: AtomicU64 = AtomicU64::new(0);
+#[inline(always)]
+fn dup(bit: u64) -> bool {
+    DUP.load(Ordering::Relaxed) & bit != 0
+}
+
 struct AfterNegamax {
     in_check: bool,
 }
@@ -2735,6 +2762,10 @@ fn quiescence(
     }
 
     let alpha_orig = alpha;
+    if dup(16) {
+        std::hint::black_box(engine.tt.probe(key));
+        std::hint::black_box(engine.corr.apply(&CorrIdx::new(board, prev_move), std::hint::black_box(10)));
+    }
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
@@ -2781,6 +2812,11 @@ fn quiescence(
         }
     }
 
+    if dup(2) {
+        std::hint::black_box(MovePicker::new(
+            board, engine, tt_move, None, None, &[None, None], None, !in_check, &mut search.move_buf,
+        ));
+    }
     let Some(mut picker) = MovePicker::new(
         board,
         engine,
@@ -2807,6 +2843,11 @@ fn quiescence(
         engine.tt.prefetch(early);
         engine.eval_cache.prefetch(early);
 
+        if dup(8) {
+            let undo = board.make_move(mv);
+            std::hint::black_box(&undo);
+            board.undo_move(mv, undo);
+        }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {

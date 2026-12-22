@@ -233,6 +233,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
     if let Ok(v) = value.trim().parse::<i32>() {
         match n.as_str() {
             "senegativeextension" => engine.search_params.se_negative_extension = v.clamp(0, 3),
+            "dup" => crate::search::DUP.store(v as u64, std::sync::atomic::Ordering::Relaxed),
             "futilitymargind1" => engine.search_params.futility_margin_d1 = v.clamp(0, 500),
             "lmrcutnode" => engine.search_params.lmr_cut_node = v.clamp(0, 4),
             "lmrpvnode" => engine.search_params.lmr_pv_node = v.clamp(0, 4),
