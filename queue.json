@@ -1,14 +1,13 @@
 {
   "pending": [
     {
-      "branch": "layout-refit-1222",
-      "mode": "speedup",
-      "front": true
-    },
-    {
       "branch": "stack-1222",
       "mode": "ltc",
       "passed_over": 1
+    },
+    {
+      "branch": "speed3-w1",
+      "mode": "speedup"
     }
   ],
   "current": {
@@ -176,6 +175,8 @@
     "f2e38ed512d29160b01a0d87a5bd99896e97cb76",
     "dcf77d849543f336c7a7928f647243134fd9b32f",
     "bf3f62371dcb5e961e309f96729d7bdb2d8bb667",
-    "367053ee56c3854a5252a25eb6be9f4ad097f85d"
+    "367053ee56c3854a5252a25eb6be9f4ad097f85d",
+    "9579f0b5ceeecd84f0256f2e4b631c4da24f797c",
+    "e03ecc6ade0d2c11961d9e54bf42027fc314d06a"
   ]
 }
