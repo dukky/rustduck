@@ -180,6 +180,8 @@ tunables! {
     // to match that step on average (see search.rs). LmrHistContinuous = 0 restores the old step.
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
+    lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+
     // Lazy evaluation (search.rs `EvalGain`): margins (cp) by which the eval predicted from the
     // parent must clear reverse futility, stand pat, and (either way) the LMR child-eval bar for
     // the net to be skipped; the extra for captures. 1000 = off.
@@ -187,7 +189,6 @@ tunables! {
     lazy_stand_pat_margin, "LazyStandPatMargin", 50, -100, 1000;
     lazy_lmr_margin, "LazyLmrMargin", 50, 0, 1000;
     lazy_capture_extra, "LazyCaptureExtra", 1000, 0, 1000;
-    lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
 }
 
 #[cfg(test)]

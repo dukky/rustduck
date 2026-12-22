@@ -3675,6 +3675,37 @@ mod tests {
     use std::thread;
 
     #[test]
+    fn eval_gain_predicts_a_repeated_move() {
+        let mut gains = EvalGain::new_boxed();
+        let mut search = Search::new(None);
+        let step = Step { kind: 1, cap: 0, to_rel: 21, side: 0, from_to: 6 * 64 + 21, known: true };
+        // Unknown until the parent has an eval; never for an unknown step.
+        search.steps[1] = step;
+        assert_eq!(search.predict(&gains, 1), None);
+        search.raw_evals[0] = 100;
+        assert_eq!(search.predict(&gains, 1), Some(-100));
+        // A move that always gains 80 cp: the prediction converges on it.
+        for _ in 0..400 {
+            search.gain_rest[0] = (0, 0);
+            search.note_eval(&mut gains, 1, -180);
+        }
+        let p = search.predict(&gains, 1).unwrap();
+        assert!((-180..=-160).contains(&p), "{p}");
+        // The table entries stay in i16 whatever they are fed.
+        for raw in [-30000, 30000] {
+            for _ in 0..2000 {
+                search.note_eval(&mut gains, 1, raw);
+            }
+            assert!(gains.get(step).0.abs() <= 600 * GAIN_ONE);
+        }
+        // A side in check has no eval, and a null move no step.
+        search.note_eval(&mut gains, 1, NO_EVAL);
+        assert_eq!(search.raw_evals[1], NO_EVAL);
+        search.steps[1] = Step::default();
+        assert_eq!(search.predict(&gains, 1), None);
+    }
+
+    #[test]
     fn clock_limits_honour_movestogo() {
         // 40/15 at the start: a fortieth of the clock, not a twentieth.
         let (soft, hard) = clock_limits(900_000, 0, Some(40), 10, 100, None, 0);
