@@ -90,11 +90,13 @@ impl EvalCache {
         if let Some(eval) = slot.get(key) {
             return eval;
         }
+        crate::prof::net_in();
         let eval = if board.nnue.is_some() {
             eval_for_side(board)
         } else {
             eval_for_side_cached(board, &mut self.pawns)
         };
+        crate::prof::net_out();
         if let Ok(e) = i16::try_from(eval) {
             *slot = Entry(Entry::tag(key) | e as u16 as u64);
         }

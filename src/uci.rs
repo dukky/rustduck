@@ -657,6 +657,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     engine.clear_for_new_game();
     board.set_startpos();
 
+    crate::prof::report();
     println!("Total time (ms) : {}", ms);
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);

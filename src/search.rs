@@ -1,4 +1,5 @@
 use super::*;
+use crate::prof;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1730,6 +1731,17 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
 }
 
 fn negamax(
+    board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usize, search: &mut Search, engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>, key: u64, prev_move: Option<Move>, allow_null: bool, known_in_check: Option<bool>, cut_node: bool,
+) -> i32 {
+    prof::enter();
+    prof::kind(if beta - alpha > 1 { 8 } else { match depth + (known_in_check == Some(true)) as i32 { i32::MIN..=0 => 0, 1 => 3, 2 => 4, 3 => 5, 4..=6 => 6, _ => 7 } });
+    let s = negamax_in(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+    prof::leave();
+    s
+}
+
+fn negamax_in(
     board: &mut Board,
     depth: i32,
     alpha: i32,
@@ -1748,6 +1760,7 @@ fn negamax(
     cut_node: bool,
 ) -> i32 {
     search.nodes += 1;
+    prof::exit(0);
     if search.should_stop() {
         return 0;
     }
@@ -1864,8 +1877,10 @@ fn negamax_body(
         depth = 1;
     }
 
+    prof::exit(1);
     let alpha_orig = alpha;
     let pv_node = beta - alpha > 1;
+    prof::ph(prof::TTP);
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
@@ -1900,6 +1915,8 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+    prof::ph(prof::EVC);
+    prof::exit(2);
     let raw_static_eval = if in_check {
         None
     } else {
@@ -1909,6 +1926,7 @@ fn negamax_body(
                 .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
         )
     };
+    prof::ph(prof::CORR);
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
@@ -1923,6 +1941,7 @@ fn negamax_body(
         _ => false,
     };
 
+    prof::ph(prof::PRE);
     let params = engine.search_params;
 
     if let Some(se) = static_eval {
@@ -1933,6 +1952,7 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
+                prof::kind(2);
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
         }
@@ -1989,6 +2009,7 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            prof::exit(9);
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2035,6 +2056,7 @@ fn negamax_body(
         && depth >= crate::tunables::probcut_min_depth()
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
+        prof::exit(10);
         let probcut_beta = beta + crate::tunables::probcut_margin();
         let tt_says_no = tt_entry
             .map(|e| {
@@ -2113,6 +2135,8 @@ fn negamax_body(
         }
     }
 
+    prof::ph(prof::GEN);
+    prof::exit(3);
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
@@ -2133,6 +2157,7 @@ fn negamax_body(
         return 0;
     };
 
+    prof::ph(prof::NEXT);
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2158,6 +2183,7 @@ fn negamax_body(
     futile_node &= node_futility <= alpha;
 
     loop {
+        prof::ph(prof::NEXT);
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -2185,6 +2211,8 @@ fn negamax_body(
         if Some(mv) == excluded {
             continue;
         }
+        prof::ph(prof::PRUNE);
+        prof::exit(11);
         // Start the child's TT/eval-cache loads before the pruning checks
         // and make_move; the exact-key prefetch below covers the rest.
         let early = approx_child_hash(key, board, mv, &engine.zobrist);
@@ -2400,13 +2428,17 @@ fn negamax_body(
             continue;
         }
 
+        prof::ph(prof::MAKE);
+        prof::made();
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        prof::ph(prof::CHK);
         let gives_check = board.is_in_check(board.side_to_move);
+        prof::ph(prof::LMR);
 
         let mut score;
         if idx == 0 {
@@ -2574,6 +2606,7 @@ fn negamax_body(
             }
         }
 
+        prof::ph(prof::UNDO);
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -2589,6 +2622,8 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            prof::ph(prof::TAIL);
+            prof::exit(if idx == 0 { 4 } else { 5 });
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2648,6 +2683,8 @@ fn negamax_body(
         idx += 1;
     }
 
+    prof::ph(prof::TAIL);
+    prof::exit(if idx == 0 { 6 } else if best <= alpha_orig { 7 } else { 8 });
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -2690,6 +2727,20 @@ struct AfterNegamax {
 }
 
 fn quiescence(
+    board: &mut Board, alpha: i32, beta: i32, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>,
+    key: u64, ply: usize, handoff: Option<AfterNegamax>, prev_move: Option<Move>,
+) -> i32 {
+    if handoff.is_some() {
+        prof::ph(prof::ENTRY);
+        return quiescence_in(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    }
+    prof::enter();
+    let s = quiescence_in(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    prof::leave();
+    s
+}
+
+fn quiescence_in(
     board: &mut Board,
     mut alpha: i32,
     beta: i32,
@@ -2710,6 +2761,7 @@ fn quiescence(
         return 0;
     }
 
+    prof::exit(0);
     let mut floor = -INF;
     if handoff.is_none() {
         if board.halfmove_clock >= 100 {
@@ -2735,6 +2787,8 @@ fn quiescence(
     }
 
     let alpha_orig = alpha;
+    prof::ph(prof::TTP);
+    prof::exit(1);
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
@@ -2752,7 +2806,11 @@ fn quiescence(
         }
     }
 
+    prof::ph(prof::CHK);
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    if in_check { prof::kind(1); }
+    prof::ph(prof::EVC);
+    prof::exit(2);
     let mut best_move = None;
     let raw_static_eval = if in_check {
         None
@@ -2764,6 +2822,7 @@ fn quiescence(
         )
     };
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
+    prof::ph(prof::CORR);
     let static_eval = raw_static_eval
         .map(|raw| scale_static_eval(board, raw, &engine.search_params))
         .map(|raw| tt_refine_eval(tt_entry, engine.corr.apply(&CorrIdx::new(board, prev_move), raw), ply));
@@ -2781,6 +2840,8 @@ fn quiescence(
         }
     }
 
+    prof::ph(prof::GEN);
+    prof::exit(3);
     let Some(mut picker) = MovePicker::new(
         board,
         engine,
@@ -2798,7 +2859,11 @@ fn quiescence(
         return best;
     };
 
-    while let Some((mv, stage)) = picker.next(board, engine) {
+    let mut made = 0;
+    loop {
+        prof::ph(prof::NEXT);
+        let Some((mv, stage)) = picker.next(board, engine) else { break };
+        prof::ph(prof::PRUNE);
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
@@ -2807,6 +2872,9 @@ fn quiescence(
         engine.tt.prefetch(early);
         engine.eval_cache.prefetch(early);
 
+        prof::ph(prof::MAKE);
+        prof::made();
+        made += 1;
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2814,6 +2882,7 @@ fn quiescence(
         }
         rep_stack.push(child_key);
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
+        prof::ph(prof::UNDO);
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -2822,6 +2891,8 @@ fn quiescence(
         }
 
         if score >= beta {
+            prof::ph(prof::TAIL);
+            prof::exit(if made == 1 { 4 } else { 5 });
             engine
                 .tt
                 .store(
@@ -2844,6 +2915,8 @@ fn quiescence(
 
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
+    prof::ph(prof::TAIL);
+    prof::exit(if made == 0 { 6 } else if best <= alpha_orig { 7 } else { 8 });
     let best = if best == -INF { alpha } else { best };
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine

@@ -10,6 +10,7 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod psqt;
+mod prof;
 mod search;
 mod syzygy;
 mod tt;
