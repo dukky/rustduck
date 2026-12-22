@@ -38,7 +38,7 @@ match() {
 export -f match; export S R
 RD="cmd=$R/target/release/rustduck"; M="cmd=$PWD/mcts.sh"
 ADJ="-draw movenumber=40 movecount=8 score=10 -resign movecount=3 score=600"
-xargs -P ${PROCS:-4} -I{} bash -c 'match {}' <<X
+xargs -d '\n' -P ${PROCS:-4} -I{} bash -c 'match {}' <<X
 rd-8x ${G6:-26} 3000 "$RD nodes=800000" "$RD nodes=100000" "$ADJ"
 mcts-fly12-64k ${G5:-24} 5000 "$M args=12 nodes=64000" "$M args=1 nodes=64000" ""
 mcts-fly12-16k ${G1:-34} 1000 "$M args=12 nodes=16000" "$M args=1 nodes=16000" ""
