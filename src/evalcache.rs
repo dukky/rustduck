@@ -6,7 +6,7 @@
 //! stored and compared, so this never changes search behavior beyond the
 //! zobrist-collision risk the TT already carries.
 
-use crate::eval::{eval_for_side, eval_for_side_cached, PawnTable};
+use crate::eval::{eval_for_side_cached, nnue_for_side, PawnTable};
 use crate::Board;
 
 const EVAL_CACHE_BITS: u32 = 22;
@@ -80,23 +80,28 @@ impl EvalCache {
     }
 
     /// `key` must be the zobrist key of `board` (as maintained by search).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
+        match self.entries[key as usize & EVAL_CACHE_MASK].get(key) {
+            Some(eval) => eval,
+            None => self.miss(board, key),
+        }
+    }
+
+    /// Evaluate and store. Out of line, so a hit runs without the
+    /// evaluator's stack frame and register saves.
+    #[inline(never)]
+    fn miss(&mut self, board: &Board, key: u64) -> i32 {
         // NNUE evals are a pure function of piece placement and side to move
         // too, so they are memoised the same way (the cache is cleared
         // whenever the evaluator changes). The search consumes side-to-move
-        // evals: `eval_for_side` is that wrapper for both evaluators.
-        let slot = &mut self.entries[key as usize & EVAL_CACHE_MASK];
-        if let Some(eval) = slot.get(key) {
-            return eval;
-        }
-        let eval = if board.nnue.is_some() {
-            eval_for_side(board)
-        } else {
-            eval_for_side_cached(board, &mut self.pawns)
+        // evals, which is what the net gives.
+        let eval = match &board.nnue {
+            Some(st) => nnue_for_side(board, st),
+            None => eval_for_side_cached(board, &mut self.pawns),
         };
         if let Ok(e) = i16::try_from(eval) {
-            *slot = Entry(Entry::tag(key) | e as u16 as u64);
+            self.entries[key as usize & EVAL_CACHE_MASK] = Entry(Entry::tag(key) | e as u16 as u64);
         }
         eval
     }

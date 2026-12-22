@@ -1107,9 +1107,15 @@ fn mobility_side<T: Tracer>(
 /// multiplies search scores back by it so training targets stay in net units.
 pub(crate) const NNUE_EVAL_DIV: i32 = 2;
 
+/// The net's eval for the side to move, in engine units (`st` = `board.nnue`).
+#[inline(always)]
+pub(crate) fn nnue_for_side(board: &Board, st: &crate::nnue::NnueState) -> i32 {
+    st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV
+}
+
 pub(crate) fn evaluate(board: &Board) -> i32 {
     if let Some(st) = board.nnue.as_ref() {
-        let s = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV;
+        let s = nnue_for_side(board, st);
         return if board.side_to_move == Color::White { s } else { -s };
     }
     evaluate_impl(board, &mut NoTrace, None)

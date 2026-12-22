@@ -1703,12 +1703,27 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
 ) -> i64 {
     match net.ft_kind() {
-        ROW_I16 => apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act),
+        ROW_I16 => apply_delta_i16::<L, EVAL>(net, src, dst, cache, stm, b, act),
         ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
         ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act),
         ROW_PAIR32 => apply_delta_pair::<L, EVAL>(net, src, dst, cache, stm, b, act),
         _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
     }
+}
+
+/// The i16-row instance (nets without narrow rows only), out of line like
+/// `apply_delta_i8`: inlined, it gave every eval its large stack frame.
+#[inline(never)]
+fn apply_delta_i16<L: Layout, const EVAL: bool>(
+    net: &Network,
+    src: &Accumulator,
+    dst: &mut Dst,
+    cache: &RefCell<Vec<CacheEntry>>,
+    stm: Color,
+    b: usize,
+    act: Option<&mut head::Scratch>,
+) -> i64 {
+    apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act)
 }
 
 /// The i10-row instance, out of line like `apply_delta_i8`.
@@ -1753,8 +1768,7 @@ fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
     apply_delta_t::<L, EVAL, I8x4>(net, src, dst, cache, stm, b, act)
 }
 
-/// The i8-row instance, out of line so the i16 path's inlined code stays
-/// as before.
+/// The i8-row instance, out of line: one of five, and only one is used.
 #[inline(never)]
 fn apply_delta_i8<L: Layout, const EVAL: bool>(
     net: &Network,
@@ -1898,6 +1912,7 @@ pub(crate) fn bucket(pieces: u32) -> usize {
     }
 }
 
+#[inline(never)]
 pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces: u32) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
