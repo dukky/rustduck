@@ -3822,6 +3822,13 @@ mod tests {
                 board.set_fen(fen);
                 assert_eq!(stalemated(&mut board, &mut Vec::new()), expected, "{fen}");
             }
+            // The call before a quiet stand-pat cutoff, not only the detector.
+            board.set_fen("k7/2Q5/2K5/8/8/8/8/8 b - - 0 1");
+            let key = board_hash(&board, &engine.zobrist);
+            let score = quiescence(
+                &mut board, -20_001, -20_000, &mut Search::new(None), &mut engine, &mut vec![key], key, 3, None, None,
+            );
+            assert_eq!(score, 0);
         }).unwrap().join().unwrap();
     }
 
