@@ -6,9 +6,10 @@
 //! cosine rate, WDL-skip 4, lambda 0.5; no fake quantisation.
 //!
 //! `--arm`: a layout name (`kb16m`, `kb16m-e2`, `kb16m-e4`, `kb16m-s4`,
-//! `kb32m`), or `tab:FILE` (kb16m times the 900-digit expert table).
+//! `kb32m`), or `tab:FILE` (kb16m times the 900-digit expert table);
+//! `@RULE` after it picks the output head by a `headfit` rule (8 heads).
 
-use crate::headfit::{block_stats, head_bwd, head_fwd, Feat, Off};
+use crate::headfit::{block_stats, head_bwd, head_fwd, Feat, Mat, Off, Route};
 use crate::{decode, read_recs, sigmoid, wdl_skip_prob, KingLayout, Rec, Rng, Shape, CLIP, H1, H2, INPUTS, SIDE_SIGS};
 use std::path::PathBuf;
 
@@ -23,6 +24,7 @@ struct Net {
     name: String,
     kl: &'static KingLayout,
     table: Option<Vec<u8>>,
+    heads: Route,
     blocks: usize,
     /// Per-block rows `W`, shared rows `F`, their sum, and Adam state.
     w: Vec<f32>,
@@ -58,7 +60,10 @@ fn adam(p: &mut f32, m: &mut f32, v: &mut f32, g: f32, lr: f32, c1: f32, c2: f32
 }
 
 impl Net {
-    fn new(spec: &str, start: &[f32], h: usize) -> Net {
+    fn new(full: &str, start: &[f32], h: usize, mats: &[Mat]) -> Net {
+        let (spec, rule) = full.split_once('@').unwrap_or((full, "count8"));
+        let (heads, k) = Route::parse(rule, mats);
+        assert!(k <= 8, "{full}: at most 8 heads");
         let (kl, table) = match spec.strip_prefix("tab:") {
             Some(f) => {
                 let t: Vec<u8> = std::fs::read(f).unwrap().into_iter().filter(|b| !b.is_ascii_whitespace()).map(|b| b - b'0').collect();
@@ -72,7 +77,8 @@ impl Net {
         let r = start[nf..].to_vec();
         let z = |n: usize| vec![0.0f32; n];
         Net {
-            name: spec.rsplit('/').next().unwrap().to_string(),
+            name: full.rsplit('/').next().unwrap().to_string(),
+            heads,
             kl,
             table,
             blocks,
@@ -99,7 +105,7 @@ impl Net {
                 f[..s.n].iter_mut().for_each(|x| *x += t[sig] as u16 * 16 * INPUTS as u16);
             }
         }
-        Pos { f: s.f, n: s.n, head: s.bucket, target: s.target }
+        Pos { f: s.f, n: s.n, head: self.heads.head(&Mat::of(r)), target: s.target }
     }
     fn forward(&self, o: &Off, p: &Pos, acc: &mut [f32], ft: &mut Feat, z: &mut [f32; H1 + H2]) -> f32 {
         let h = o.h;
@@ -255,8 +261,12 @@ pub fn cmd_minifit(args: &[String]) {
         }
     };
     assert_eq!(start.len(), INPUTS * h + h + 8 * o.len, "--init has another shape");
-    let mut nets: Vec<Net> = arms.iter().map(|a| Net::new(a, &start, h)).collect();
     let mut stream = crate::stream::Stream::with_stride(crate::stream::open_sources(&data), buffer, 0, seed, stride);
+    // Training positions for the quantiles of head rules.
+    let mut mats = Vec::new();
+    stream.batch(&mut mats, 500_000);
+    let mats: Vec<Mat> = mats.iter().map(Mat::of).collect();
+    let mut nets: Vec<Net> = arms.iter().map(|a| Net::new(a, &start, h, &mats)).collect();
     let mut skip = Rng::new(seed ^ 0x5EED);
     let (mut acc, mut d) = (vec![0.0f32; 2 * h], vec![0.0f32; 2 * h]);
     let mut ft = Feat { sq: vec![0.0; 2 * h], idx: vec![], val: vec![] };
@@ -310,7 +320,7 @@ pub fn cmd_minifit(args: &[String]) {
             let (l, _) = block_stats(e);
             let d: Vec<f32> = err[ctl].iter().zip(e).map(|(c, x)| c - x).collect();
             let (g, se) = block_stats(&d);
-            println!("  {:<12} {:>2} blocks loss {l:.6} gain {:+7.1} +- {:.1}", n.name, n.blocks, g * 1e6, se * 1e6);
+            println!("  {:<24} {:>2} blocks loss {l:.6} gain {:+7.1} +- {:.1}", n.name, n.blocks, g * 1e6, se * 1e6);
         }
         // Per-signature loss sums of every net (for learning a table).
         if let Some(f) = &losses {
@@ -341,7 +351,7 @@ mod tests {
         p0[sh.ft_b()..sh.out_w()].fill(0.4);
         let mut start = p0[..sh.out_w()].to_vec();
         (0..8).for_each(|b| start.extend(o.import(&p0, sh, b)));
-        let mut n = Net::new("m1", &start, h);
+        let mut n = Net::new("m1", &start, h, &[]);
         crate::NO_QAT.with(|c| c.set(true));
         for fen in ["r1bqk2r/pp3ppp/2n1pn2/3p4/1b1P4/2NB1N2/PP3PPP/R1BQK2R b KQkq - 0 1 | 30 | 0.5", "8/5k2/8/3P4/8/2R3K1/8/5r2 w - - 0 1 | -80 | 1"] {
             let r = crate::encode(fen).unwrap();

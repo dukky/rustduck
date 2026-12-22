@@ -78,7 +78,7 @@ impl Mat {
     }
 }
 
-enum Route {
+pub(crate) enum Route {
     One,
     Count8,
     Rand(usize),
@@ -86,7 +86,7 @@ enum Route {
 }
 
 impl Route {
-    fn parse(spec: &str, mats: &[Mat]) -> (Route, usize) {
+    pub fn parse(spec: &str, mats: &[Mat]) -> (Route, usize) {
         match spec {
             "one" => return (Route::One, 1),
             "count8" => return (Route::Count8, 8),
@@ -143,7 +143,7 @@ impl Route {
         (Route::Tree(splits, edges), groups)
     }
     #[inline]
-    fn head(&self, m: &Mat) -> usize {
+    pub fn head(&self, m: &Mat) -> usize {
         match self {
             Route::One => 0,
             Route::Count8 => crate::out_bucket(m.count() as usize, 8),
