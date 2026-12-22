@@ -1817,6 +1817,55 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
     None
 }
 
+/// Enhanced transposition cutoff (a published idea; Plaat et al., 1996): a
+/// move whose child already holds a deep enough upper bound proves the fail
+/// high without searching anything. `search.move_buf` holds the legal moves.
+#[allow(clippy::too_many_arguments)]
+fn child_tt_cutoff(
+    board: &mut Board,
+    depth: i32,
+    beta: i32,
+    ply: usize,
+    search: &Search,
+    engine: &EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+) -> Option<(Move, i32)> {
+    // Start all the loads first, so their cache misses overlap.
+    for &mv in &search.move_buf {
+        engine.tt.prefetch(approx_child_hash(key, board, mv, &engine.zobrist));
+    }
+    for &mv in &search.move_buf {
+        // Castling, en passant, promotions and moves that change castling
+        // rights have another key: they miss here, or fail the check below.
+        let child_key = approx_child_hash(key, board, mv, &engine.zobrist);
+        let Some(entry) = engine.tt.probe(child_key) else { continue };
+        let score = -score_from_tt(entry.score, ply + 1);
+        if i32::from(entry.depth) < depth - 1
+            || entry.bound == Bound::Lower
+            || score < beta
+            || score >= MATE_SCORE - 1000
+        {
+            continue;
+        }
+        let undo = board.make_move(mv);
+        // The table knows nothing of repetitions or the fifty-move clock: the
+        // child must not be a draw, nor (when we need more than one) able to
+        // repeat into one.
+        rep_stack.push(child_key);
+        let sound = child_hash(key, board, mv, undo, &engine.zobrist) == child_key
+            && board.halfmove_clock < 90
+            && !is_repetition(rep_stack, child_key, board.halfmove_clock)
+            && !(beta > 0 && upcoming_repetition(board, rep_stack, child_key, search));
+        rep_stack.pop();
+        board.undo_move(mv, undo);
+        if sound {
+            return Some((mv, score));
+        }
+    }
+    None
+}
+
 fn negamax_body(
     board: &mut Board,
     mut depth: i32,
@@ -2132,6 +2181,18 @@ fn negamax_body(
         }
         return 0;
     };
+
+    if crate::tunables::child_tt_cut_min_depth() > 0
+        && depth >= crate::tunables::child_tt_cut_min_depth()
+        && beta - alpha <= 1
+        && excluded.is_none()
+        && beta.abs() < MATE_SCORE - 1000
+    {
+        if let Some((mv, score)) = child_tt_cutoff(board, depth, beta, ply, search, engine, rep_stack, key) {
+            engine.tt.store(key, depth, score_to_tt(score, ply), raw_static_eval, Bound::Lower, Some(mv), tt_pv);
+            return score;
+        }
+    }
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -4171,6 +4232,51 @@ mod tests {
                     key, None, true, None, false,
                 );
                 assert_eq!(via_negamax, score, "handoff lost the draw floor");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The child cutoff needs a deep enough upper bound, and must not fire
+    /// when the child is a repetition or can be repeated into one.
+    #[test]
+    fn child_table_cutoff_needs_depth_and_no_draw() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut engine = EngineState::new();
+                let mut board = Board::new();
+                board.set_startpos();
+                let mut rep_stack = vec![board_hash(&board, &engine.zobrist)];
+                for m in ["g1f3", "b8c6", "f3g1"] {
+                    let mv = parse_uci_move(&mut board, m).unwrap();
+                    board.make_move(mv);
+                    rep_stack.push(board_hash(&board, &engine.zobrist));
+                }
+                let key = *rep_stack.last().unwrap();
+                let mut search = Search::new(None);
+                board.generate_legal_moves(false, &mut search.move_buf);
+                let child = |board: &mut Board, engine: &EngineState, m: &str| {
+                    let mv = parse_uci_move(board, m).unwrap();
+                    let undo = board.make_move(mv);
+                    let k = child_hash(key, board, mv, undo, &engine.zobrist);
+                    board.undo_move(mv, undo);
+                    (mv, k)
+                };
+                let (good, good_key) = child(&mut board, &engine, "e7e6");
+                let (_, rep_key) = child(&mut board, &engine, "c6b8");
+                // Nb8 repeats the start position: a draw whatever the table says.
+                engine.tt.store(rep_key, 20, -300, None, Bound::Upper, None, false);
+                assert!(child_tt_cutoff(&mut board, 9, 50, 3, &search, &engine, &mut rep_stack, key).is_none());
+                engine.tt.store(good_key, 7, -200, None, Bound::Upper, None, false);
+                assert!(child_tt_cutoff(&mut board, 9, 50, 3, &search, &engine, &mut rep_stack, key).is_none(), "too shallow");
+                engine.tt.store(good_key, 8, -200, None, Bound::Lower, None, false);
+                assert!(child_tt_cutoff(&mut board, 9, 50, 3, &search, &engine, &mut rep_stack, key).is_none(), "wrong bound");
+                engine.tt.store(good_key, 12, -200, None, Bound::Upper, None, false);
+                assert_eq!(child_tt_cutoff(&mut board, 9, 50, 3, &search, &engine, &mut rep_stack, key), Some((good, 200)));
+                assert_eq!(rep_stack.last(), Some(&key));
+                assert_eq!(board_hash(&board, &engine.zobrist), key);
             })
             .unwrap()
             .join()
