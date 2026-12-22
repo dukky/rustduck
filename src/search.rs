@@ -3705,6 +3705,48 @@ mod tests {
         assert!(!settles(NODE_TM_MIN_DEPTH - 1, 1_000_000, a, 20, 60));
     }
 
+    /// Root moves searched by one iteration at depth 9, after eight without a
+    /// clock, when the best move is `best` (None: the true one) in `SoftClock`.
+    fn root_moves_searched(soft_ms: Option<u64>, best: Option<&str>) -> usize {
+        let best = best.map(str::to_string);
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            let mut board = Board::new();
+            board.set_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+            let mut engine = EngineState::new();
+            let mut search = Search::new(None);
+            let key = board_hash(&board, &engine.zobrist);
+            let mut moves = Vec::new();
+            board.generate_legal_moves(false, &mut moves);
+            let mut last = (0, None, true);
+            for d in 1..=8 {
+                last = search_root(&mut board, d, -INF, INF, key, &mut search, &mut engine, &mut moves, &mut vec![key]);
+            }
+            let best_move = match best {
+                Some(uci) => parse_uci_move(&mut board, &uci),
+                None => last.1,
+            };
+            search.soft_clock = soft_ms.map(|soft_ms| SoftClock {
+                start: Instant::now(), soft_ms, best_move, score: last.0, stable_iterations: 3,
+            });
+            let before = search.root_nodes.clone();
+            let (_, mv, completed) =
+                search_root(&mut board, 9, -INF, INF, key, &mut search, &mut engine, &mut moves, &mut vec![key]);
+            assert!(completed && mv.is_some());
+            search.root_nodes.iter().zip(&before).filter(|(a, b)| a > b).count()
+        }).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn root_search_skips_the_remaining_moves_once_settled() {
+        let all = root_moves_searched(None, None);
+        assert_eq!(all, 27);
+        // Target 0 ms: passed at once, so the first move settles it.
+        assert_eq!(root_moves_searched(Some(0), None), 1);
+        // Target far away, or another move was best before: everything is searched.
+        assert_eq!(root_moves_searched(Some(1 << 40), None), all);
+        assert_eq!(root_moves_searched(Some(0), Some("a2a3")), all);
+    }
+
     #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();
