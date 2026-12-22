@@ -51,5 +51,10 @@ Tree size is essentially unchanged (EBF within +-1.5%); the controller moves red
 spending reductions where they miss less.
 
 ## Games
-See the ideas-program report (OpenBench test 37: `ideas-e1-continue-g1024` f8f5d493, bench 120629, vs main
-a33c9423, N=200000, Hash 256, UHO).
+
+OpenBench test 37: `ideas-e1-continue-g1024` f8f5d493 (gain 1024, shift 12, cap 768; bench 120629) vs main
+a33c9423, N=200000, Hash 256, 1 thread, UHO: **+2.3 [-3.8, +8.3], 3,232 games**, ptnml [6, 372, 842, 387, 9].
+Ended before its 6,000-game cap (marked finished in the database without a log event; not by this agent).
+
+Verdict: inconclusive. It misses the bar set in advance for a timed test (at >= 3,000 games, lower bound > 0 or
+point >= +5), so it is not a CI candidate. Untested in games: gain 2048, shift 14, any timed control.
