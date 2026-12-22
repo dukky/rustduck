@@ -464,3 +464,163 @@ pub fn cmd_assemble(args: &[String]) {
         std::fs::write(&o, &bytes).unwrap();
     }
 }
+
+/// `outfit --net <ref> --base <net.bin> --data <sample> --cap N --val f... --out net.bin`:
+/// the linear output's integers refitted per output bucket, so that the
+/// exported net `base` reproduces the reference's output: least squares over
+/// training positions, weighted by `(d prediction / d output)^2`, solved by
+/// coordinate descent over the integers from the plain rounding. Nothing
+/// else changes. The labels are not used.
+pub fn cmd_outfit(args: &[String]) {
+    let (mut net, mut base, mut data, mut out) = (PathBuf::new(), None, PathBuf::new(), None);
+    let (mut kl, mut threads, mut cap, mut lam, mut vals) = (NO_BUCKETS, 1usize, 200_000usize, 0.0f64, Vec::new());
+    for a in args.chunks_exact(2) {
+        match a[0].as_str() {
+            "--net" => net = a[1].clone().into(),
+            "--base" => base = Some(PathBuf::from(&a[1])),
+            "--data" => data = a[1].clone().into(),
+            "--out" => out = Some(a[1].clone()),
+            "--val" => vals.push(PathBuf::from(&a[1])),
+            "--king-buckets" => kl = KingLayout::by_name(&a[1]),
+            "--threads" => threads = a[1].parse().unwrap(),
+            "--cap" => cap = a[1].parse().unwrap(),
+            "--lam" => lam = a[1].parse().unwrap(),
+            o => panic!("unknown option {o}"),
+        }
+    }
+    let (p, sh) = load_params(&net, 8, kl);
+    let h = sh.h;
+    FT_STEP.store((4.0 / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let mut bytes = base.map_or_else(|| quantize(&p, sh), |b| std::fs::read(b).unwrap());
+    let q = dequantize(&bytes, sh);
+    let sets: Vec<Vec<Rec>> = vals.iter().map(|v| read_recs(v)).collect();
+    let report = |name: &str, q: &[f32]| {
+        for (v, r) in vals.iter().zip(&sets) {
+            println!("{name} {} {:.7}", v.file_name().unwrap().to_string_lossy(), loss(q, sh, kl, r, threads));
+        }
+    };
+    report("float", &p);
+    report("base", &q);
+    let (tp, tq) = (all_w1t(&p, sh), all_w1t(&q, sh));
+    let recs = read_recs(&data);
+    let m = 2 * h + 1; // the weights and the bias
+    const B: usize = 256;
+    for b in 0..sh.buckets {
+        let t0 = std::time::Instant::now();
+        let mine: Vec<Sample> = recs
+            .iter()
+            .filter(|r| out_bucket(u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize, sh.buckets) == b)
+            .take(cap)
+            .map(|r| decode(r, 0.5, sh.buckets, false, kl))
+            .collect();
+        let ow = &q[sh.out_w() + b * 2 * h..][..2 * h];
+        // Gram matrix (upper) and right-hand side in units of one weight step.
+        let part = |ss: &[Sample]| {
+            let (mut gram, mut rhs, mut rr) = (vec![0.0f32; m * m], vec![0.0f64; m], 0.0f64);
+            let (mut acc, mut aq) = (vec![0.0f32; 2 * h], vec![0.0f32; 2 * h]);
+            let mut x = vec![0.0f32; m * B]; // column major
+            for blk in ss.chunks(B) {
+                x.fill(0.0);
+                for (n, s) in blk.iter().enumerate() {
+                    let o = forward_acc(&p, sh, s, &mut acc, &tp[b]);
+                    let oq = forward_acc(&q, sh, s, &mut aq, &tq[b]);
+                    let pr = sigmoid(o);
+                    let w = pr * (1.0 - pr);
+                    // Output error left to correct (positive: base too low).
+                    let e = (w * (o - oq)) as f64;
+                    rr += e * e;
+                    for i in 0..2 * h {
+                        let c = aq[i].clamp(0.0, 1.0);
+                        let v = w * c * c / QB;
+                        x[i * B + n] = v;
+                        rhs[i] += e * v as f64;
+                    }
+                    let v = w / QB; // the bias in the same unit; rounded at the end
+                    x[2 * h * B + n] = v;
+                    rhs[2 * h] += e * v as f64;
+                }
+                for i in 0..m {
+                    let xi: &[f32; B] = x[i * B..(i + 1) * B].try_into().unwrap();
+                    if xi.iter().all(|&v| v == 0.0) {
+                        continue;
+                    }
+                    for j in i..m {
+                        let xj: &[f32; B] = x[j * B..(j + 1) * B].try_into().unwrap();
+                        let mut l = [0.0f32; 16];
+                        for r in 0..B / 16 {
+                            for z in 0..16 {
+                                l[z] += xi[r * 16 + z] * xj[r * 16 + z];
+                            }
+                        }
+                        gram[i * m + j] += l.iter().sum::<f32>();
+                    }
+                }
+            }
+            (gram, rhs, rr)
+        };
+        let parts: Vec<_> = std::thread::scope(|sc| {
+            let hs: Vec<_> = mine.chunks(mine.len().div_ceil(threads)).map(|c| sc.spawn(|| part(c))).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let ns = mine.len() as f64;
+        let mut gram = vec![0.0f64; m * m];
+        let (mut g, mut rr) = (vec![0.0f64; m], 0.0);
+        for (a, r, e) in &parts {
+            gram.iter_mut().zip(a).for_each(|(x, &y)| *x += y as f64 / ns);
+            g.iter_mut().zip(r).for_each(|(x, y)| *x -= y / ns);
+            rr += e / ns;
+        }
+        for i in 0..m {
+            for j in 0..i {
+                gram[i * m + j] = gram[j * m + i];
+            }
+        }
+        // Minimise d'Gd + 2 g'd over integer moves d (the bias: real);
+        // `grad` = Gd + g.
+        let w0: Vec<i32> = ow.iter().map(|&w| (w * QB).round() as i32).collect();
+        let (mut d, mut grad, mut obj, mut sweeps) = (vec![0.0f64; m], g.clone(), rr, 0);
+        loop {
+            let start = obj;
+            for i in 0..m {
+                let hii = gram[i * m + i] + lam;
+                if hii <= 0.0 {
+                    continue;
+                }
+                let gi = grad[i] + lam * d[i];
+                let mut t = -gi / hii;
+                if i < 2 * h {
+                    t = (w0[i] as f64 + d[i] + t.round()).clamp(-127.0, 127.0) - w0[i] as f64 - d[i];
+                }
+                let gain = 2.0 * t * gi + t * t * hii;
+                if t == 0.0 || gain >= 0.0 {
+                    continue;
+                }
+                obj += gain;
+                d[i] += t;
+                grad.iter_mut().zip(&gram[i * m..(i + 1) * m]).for_each(|(x, y)| *x += t * y);
+            }
+            sweeps += 1;
+            if start - obj < 1e-4 * start || sweeps == 200 {
+                break;
+            }
+        }
+        for i in 0..2 * h {
+            let at = (sh.out_w() + b * 2 * h + i) * 2;
+            bytes[at..at + 2].copy_from_slice(&((w0[i] + d[i] as i32) as i16).to_le_bytes());
+        }
+        let at = (sh.out_b() + b) * 2;
+        let ob = i16::from_le_bytes([bytes[at], bytes[at + 1]]) as f64 + d[2 * h] / QB as f64 * (QA * QB) as f64;
+        bytes[at..at + 2].copy_from_slice(&(ob.round() as i16).to_le_bytes());
+        let moved = d[..2 * h].iter().filter(|x| **x != 0.0).count();
+        let big = d[..2 * h].iter().map(|x| x.abs()).fold(0.0, f64::max);
+        println!(
+            "bucket {b} samples {ns} sq prediction error {rr:.3e} -> {obj:.3e} moved {moved} max move {big} bias {:.2} sweeps {sweeps} {:.0}s",
+            d[2 * h],
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    report("fitted", &dequantize(&bytes, sh));
+    if let Some(o) = out {
+        std::fs::write(&o, &bytes).unwrap();
+    }
+}

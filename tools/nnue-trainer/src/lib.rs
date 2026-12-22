@@ -3087,6 +3087,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "sample" => round::cmd_sample(rest),
         "round" => round::cmd_round(rest),
         "assemble" => round::cmd_assemble(rest),
+        "outfit" => round::cmd_outfit(rest),
         "pair-order" => cmd_pair_order(rest),
         "scalecheck" => cmd_scalecheck(rest),
         "rescale" => cmd_rescale(rest),
