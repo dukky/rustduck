@@ -106,6 +106,13 @@ tunables! {
     razor_margin_d2, "RazorMarginD2", 226, 0, 700;
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    // Null moves that failed at this position before: 0 try again as usual,
+    // 1 skip, 2 try NullMemoReduction plies shallower.
+    null_memo, "NullMemo", 0, 0, 2;
+    null_memo_reduction, "NullMemoReduction", 2, 0, 6;
+    // Screening controls: random one-ply cuts / random null-move skips, per 1024.
+    rand_cut, "RandCut", 0, 0, 1024;
+    rand_null, "RandNull", 0, 0, 1024;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra
@@ -191,4 +198,11 @@ mod tests {
             assert!(lo <= d && d <= hi, "{name}");
         }
     }
+}
+
+/// Reproducible coin for the screening controls (0..1024).
+#[cfg(feature = "tune")]
+pub(crate) fn rand1024(n: u64) -> i32 {
+    let mut s = n;
+    (crate::tt::splitmix64(&mut s) >> 54) as i32
 }
