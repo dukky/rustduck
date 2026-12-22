@@ -36,7 +36,22 @@ use std::sync::Arc;
 use crate::{Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
-pub(crate) const H: usize = 1536;
+pub(crate) const H: usize = envnum(option_env!("SHAPE_H"), 1536);
+/// Shape study only: a build-time number from the environment.
+pub(crate) const fn envnum(s: Option<&str>, default: usize) -> usize {
+    match s {
+        None => default,
+        Some(s) => {
+            let (b, mut i, mut n) = (s.as_bytes(), 0, 0);
+            while i < b.len() {
+                n = n * 10 + (b[i] - b'0') as usize;
+                i += 1;
+            }
+            n
+        }
+    }
+}
+pub(crate) const EXPERTS_N: usize = envnum(option_env!("SHAPE_E"), 4);
 pub(crate) const QA: i32 = 255;
 pub(crate) const QB: i32 = 64;
 pub(crate) const SCALE: i32 = 400;
@@ -48,7 +63,7 @@ pub(crate) const BUCKETS: usize = 8;
 /// `nnue_head.rs`, added to the linear output; with `head::SKIP`,
 /// `--head pairwise-skip` nets without a linear output). `false` reads the
 /// older single-layer format.
-pub(crate) const HEAD: bool = true;
+pub(crate) const HEAD: bool = envnum(option_env!("SHAPE_HEAD"), 1) == 1;
 
 #[path = "nnue_head.rs"]
 pub(crate) mod head;
@@ -185,7 +200,7 @@ pub(crate) const LAYOUT_KB16M_E2: KingLayout = KingLayout { experts: 2, ..LAYOUT
 /// faces (`side_band`): 64 blocks, and the two perspectives of a position can
 /// sit in different bands. `tools/nnue-trainer --king-buckets kb16m-s4`.
 #[allow(dead_code)]
-pub(crate) const LAYOUT_KB16M_S4: KingLayout = KingLayout { experts: 4, per_side: true, ..LAYOUT_KB16M };
+pub(crate) const LAYOUT_KB16M_S4: KingLayout = KingLayout { experts: EXPERTS_N as u8, per_side: true, ..LAYOUT_KB16M };
 
 /// Non-pawn material of one side for the per-side bands (N = B = 3, R = 5,
 /// Q = 9); matches `SIDE_NPM` in `tools/nnue-trainer`.
@@ -210,12 +225,25 @@ fn side_npm(bb: &PieceBBs, color: Color) -> u32 {
 
 /// Lower edges of per-side bands 1..3 (faced non-pawn material); matches
 /// `SIDE_BAND_EDGES` in `tools/nnue-trainer`.
-pub(crate) const SIDE_BAND_EDGES: [u32; 3] = [7, 16, 28];
+pub(crate) const SIDE_BAND_EDGES: [u32; 7] = match EXPERTS_N {
+    1 => [99; 7],
+    2 => [16, 99, 99, 99, 99, 99, 99],
+    4 => [7, 16, 28, 99, 99, 99, 99],
+    6 => [5, 10, 16, 22, 28, 99, 99],
+    8 => [4, 8, 12, 16, 20, 25, 30],
+    _ => panic!(),
+};
 
 /// Band (0..4) of a perspective facing `npm` non-pawn material.
 #[inline(always)]
 pub(crate) fn side_band(npm: u32) -> usize {
-    (npm >= SIDE_BAND_EDGES[0]) as usize + (npm >= SIDE_BAND_EDGES[1]) as usize + (npm >= SIDE_BAND_EDGES[2]) as usize
+    let mut b = 0;
+    let mut i = 0;
+    while i + 1 < EXPERTS_N {
+        b += (npm >= SIDE_BAND_EDGES[i]) as usize;
+        i += 1;
+    }
+    b
 }
 /// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
 #[allow(dead_code)]
@@ -866,7 +894,7 @@ impl Network {
     /// Only the built-in net uses the calibrated order. External files
     /// and trainer round trips retain their original order.
     pub(crate) fn embedded() -> Self {
-        Self::decode(crate::EMBEDDED_NET_FILE, KB, HEAD && H == 2 * layout::ORDER.len())
+        Self::decode(crate::EMBEDDED_NET_FILE, KB, HEAD && option_env!("SHAPE_NET").is_none() && H == 2 * layout::ORDER.len())
             .expect("embedded NNUE net")
     }
 
@@ -1479,6 +1507,34 @@ impl<L: Layout> NnueState<L> {
     pub(crate) fn current(&self) -> Accumulator {
         self.materialise();
         self.accs.borrow()[self.top]
+    }
+
+    /// Shape study: add this position's per-pair activity to `s` (HALF rows of
+    /// [n, P(x>0) count, sum lin, sum lin^2, sum |dz1|^2]), engine pair order.
+    pub(crate) fn pair_stats(&self, stm: Color, pieces: u32, s: &mut [[f64; 5]]) {
+        self.materialise();
+        let accs = self.accs.borrow();
+        let (net, acc, b) = (&*self.net, &accs[self.top], bucket(pieces));
+        let hd = net.head.as_ref().unwrap();
+        let half = H / 2;
+        for p in 0..half {
+            let (mut lin, mut on, mut dz) = (0f64, 0f64, 0f64);
+            for (side, v) in [&acc.v[stm as usize], &acc.v[1 - stm as usize]].into_iter().enumerate() {
+                let c = |i: usize| (v[i] as i32).clamp(0, QA);
+                for i in [p, p + half] {
+                    lin += (c(i) * c(i)) as f64 * net.out_w[b * 2 * H + side * H + i] as f64;
+                }
+                let x = (c(p) * c(p + half) + 256) >> 9;
+                if x > 0 {
+                    on += 1.0;
+                    dz += (x * x) as f64 * hd.col_norm2(b, side * half + p);
+                }
+            }
+            lin *= SCALE as f64 / (QA as f64 * QA as f64 * QB as f64);
+            for (t, v) in s[p].iter_mut().zip([1.0, on, lin, lin * lin, dz]) {
+                *t += v;
+            }
+        }
     }
 
     /// Called by `make_move` before the board changes.

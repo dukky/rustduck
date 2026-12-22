@@ -9,6 +9,7 @@ mod eval_params;
 mod hugemem;
 mod movegen;
 mod nnue;
+mod tape;
 mod psqt;
 mod search;
 mod syzygy;
@@ -1110,6 +1111,9 @@ struct EngineState {
 /// don't restate them here, they change with every generation.
 /// The file as committed: plain i16 or the compact 8-bit form
 /// (`nnue::unpack_i8`); `EMBEDDED_NET` is always the plain i16 bytes.
+#[cfg(shape_net)]
+pub(crate) const EMBEDDED_NET_FILE: &[u8] = include_bytes!(env!("SHAPE_NET"));
+#[cfg(not(shape_net))]
 pub(crate) const EMBEDDED_NET_FILE: &[u8] = include_bytes!("../net/nnue.bin");
 
 /// The embedded net as plain little-endian i16 bytes (unpacked once if the

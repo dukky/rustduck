@@ -1,0 +1,5 @@
+RULE (written 22 Dec ~17:10 UTC, before any timing)
+Control "same": the shipped net rebuilt through mknet (identical shape); "dup": byte copy of it. Tree fixed by eval tape.
+An idea goes on only if the mean cycles/node change is <= -3.0% on BOTH AVX-512 and AVX2 and the 95% interval's upper end is < -1.5% on both.
+Run valid only if |dup| + interval <= 1.5% ; otherwise repeat once with more rounds.
+Then an arm is proposed only if expected net Elo at equal time > 0: gain = 83 (76-90) * log2(cycle ratio) minus loss from stored results.

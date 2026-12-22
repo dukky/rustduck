@@ -40,13 +40,14 @@ use super::{FtRow, BUCKETS, H, QA, QB, SCALE};
 
 /// Nets from `--head pairwise-skip` (no linear output; L1 neuron 15 is
 /// the skip). Must match the net: the file sizes are the same.
-pub(crate) const SKIP: bool = false;
+pub(crate) const SKIP: bool = super::envnum(option_env!("SHAPE_SKIP"), 0) == 1;
 
 /// L1 width: 16 (every net so far) or 32 (`nnue-trainer --features h1-32`
 /// nets; a different file size). Every kernel handles both.
-pub(crate) const H1: usize = 32;
-pub(crate) const H2: usize = 32;
-const _: () = assert!(H1 == 16 || H1 == 32);
+pub(crate) const H1: usize = super::envnum(option_env!("SHAPE_H1"), 32);
+pub(crate) const H2: usize = super::envnum(option_env!("SHAPE_H2"), 32);
+const _: () = assert!(H1 == 16 || H1 == 24 || H1 == 32);
+const _: () = assert!(H2 == 16 || H2 == 32);
 /// i32 vectors of 8 L1 sums (x86 kernels).
 #[allow(dead_code)]
 const NV: usize = H1 / 8;
@@ -63,6 +64,9 @@ const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).
 const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+/// Shape study: count evals and nonzero chunks (`SHAPE_NNZ=1` builds only).
+pub(crate) const NNZ_STAT: bool = super::envnum(option_env!("SHAPE_NNZ"), 0) == 1;
+pub(crate) static NNZ_SUM: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 /// L1 neurons that feed L2.
 const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
@@ -171,6 +175,12 @@ impl HeadNet {
         h
     }
 
+    /// Sum over L1 neurons of (weight / Z1_DIV)^2 for input `i` (shape study).
+    pub(crate) fn col_norm2(&self, b: usize, i: usize) -> f64 {
+        let p = slot(i);
+        (0..H1).map(|k| (self.w1[b].0[(p / 4) * H1 * 4 + k * 4 + p % 4] as f64 / Z1_DIV as f64).powi(2)).sum()
+    }
+
     #[allow(dead_code)] // to_bytes (tests)
     pub(crate) fn words(&self) -> &[i16] {
         &self.raw
@@ -200,6 +210,10 @@ impl HeadNet {
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
     fn l1_rest(&self, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+        if NNZ_STAT {
+            NNZ_SUM[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            NNZ_SUM[1].fetch_add(nnz.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         #[cfg(target_arch = "x86_64")]
         return kernels::l1_rest(self, b, x, nnz);
         #[cfg(not(target_arch = "x86_64"))]
@@ -264,10 +278,7 @@ impl HeadNet {
             let z2: [__m256; H2 / 8] = if WIDE {
                 // Each lane keeps its original accumulation order. Only the
                 // output width changes. The caller enables AVX-512F.
-                let mut accum = [
-                    _mm512_loadu_ps(self.b2[b].as_ptr()),
-                    _mm512_loadu_ps(self.b2[b].as_ptr().add(16)),
-                ];
+                let mut accum: [__m512; H2 / 16] = std::array::from_fn(|r| _mm512_loadu_ps(self.b2[b].as_ptr().add(16 * r)));
                 let inputs = u.as_ptr().cast::<f32>();
                 for k in 0..KA {
                     let x = _mm512_set1_ps(*inputs.add(k));
@@ -276,12 +287,14 @@ impl HeadNet {
                         *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(16 * r)), x));
                     }
                 }
-                [
-                    _mm512_castps512_ps256(accum[0]),
-                    _mm256_castsi256_ps(_mm512_extracti64x4_epi64::<1>(_mm512_castps_si512(accum[0]))),
-                    _mm512_castps512_ps256(accum[1]),
-                    _mm256_castsi256_ps(_mm512_extracti64x4_epi64::<1>(_mm512_castps_si512(accum[1]))),
-                ]
+                std::array::from_fn(|r| {
+                    let z = accum[r / 2];
+                    if r % 2 == 0 {
+                        _mm512_castps512_ps256(z)
+                    } else {
+                        _mm256_castsi256_ps(_mm512_extracti64x4_epi64::<1>(_mm512_castps_si512(z)))
+                    }
+                })
             } else {
                 // Broadcast each squared activation directly from its stored
                 // lane (as the wide branch does), instead of first building
@@ -307,7 +320,11 @@ impl HeadNet {
             }
             // The scalar tree: t[m] += t[m + w] for w = 16, 8 (whole
             // vectors), then 4, 2, 1 inside the first vector.
-            let v = _mm256_add_ps(_mm256_add_ps(t[0], t[2]), _mm256_add_ps(t[1], t[3]));
+            let v = if H2 == 32 {
+                _mm256_add_ps(_mm256_add_ps(t[0], t[2 % (H2 / 8)]), _mm256_add_ps(t[1], t[3 % (H2 / 8)]))
+            } else {
+                _mm256_add_ps(t[0], t[1])
+            };
             let q = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps::<1>(v));
             let h = _mm_add_ps(q, _mm_movehl_ps(q, q));
             let s = _mm_cvtss_f32(h) + _mm_cvtss_f32(_mm_shuffle_ps::<1>(h, h));
@@ -927,7 +944,7 @@ pub(crate) mod kernels {
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
     /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
-    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni,avx512vl")]
     unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
         unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
@@ -940,34 +957,44 @@ pub(crate) mod kernels {
     #[inline(always)]
     unsafe fn l1_avx512(w: &[i8; CHUNKS * H1 * 4], x: &[u8; N_IN], nnz: &[u16]) -> [__m256i; NV] {
         const NZ: usize = NV / 2;
+        const ODD: bool = NV % 2 == 1;
         // SAFETY: every chunk index is < CHUNKS, so all loads are in bounds;
-        // callers enable AVX512-VNNI (+F, BW).
+        // callers enable AVX512-VNNI (+F, BW; H1 = 24 also VL).
         unsafe {
             let mut a = [[_mm512_setzero_si512(); NZ]; 4];
+            let mut o = [_mm256_setzero_si256(); 4];
             let xp = x.as_ptr() as *const i32;
-            let wp = w.as_ptr() as *const __m512i;
+            let wp = w.as_ptr();
             let mut i = 0;
-            while i + 3 < nnz.len() {
-                for (k, ak) in a.iter_mut().enumerate() {
-                    let c = *nnz.get_unchecked(i + k) as usize;
+            macro_rules! chunk {
+                ($k:expr, $c:expr) => {{
+                    let c = $c as usize;
                     let xv = _mm512_set1_epi32(xp.add(c).read_unaligned());
-                    for (q, aq) in ak.iter_mut().enumerate() {
-                        *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
+                    let row = wp.add(H1 * 4 * c);
+                    for (q, aq) in a[$k].iter_mut().enumerate() {
+                        *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(row.add(64 * q) as *const __m512i));
                     }
+                    if ODD {
+                        o[$k] = dp2(o[$k], _mm512_castsi512_si256(xv), _mm256_load_si256(row.add(64 * NZ) as *const __m256i));
+                    }
+                }};
+            }
+            while i + 3 < nnz.len() {
+                for k in 0..4 {
+                    chunk!(k, *nnz.get_unchecked(i + k));
                 }
                 i += 4;
             }
             while i < nnz.len() {
-                let c = *nnz.get_unchecked(i) as usize;
-                let xv = _mm512_set1_epi32(xp.add(c).read_unaligned());
-                for (q, aq) in a[0].iter_mut().enumerate() {
-                    *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
-                }
+                chunk!(0, *nnz.get_unchecked(i));
                 i += 1;
             }
             let s: [__m512i; NZ] =
                 std::array::from_fn(|q| _mm512_add_epi32(_mm512_add_epi32(a[0][q], a[1][q]), _mm512_add_epi32(a[2][q], a[3][q])));
             std::array::from_fn(|q| {
+                if q == 2 * NZ {
+                    return _mm256_add_epi32(_mm256_add_epi32(o[0], o[1]), _mm256_add_epi32(o[2], o[3]));
+                }
                 let z = s[q / 2];
                 if q % 2 == 0 {
                     _mm512_castsi512_si256(z)
@@ -979,7 +1006,7 @@ pub(crate) mod kernels {
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
-    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni,avx512vl")]
     unsafe fn l1_v3(w: &[i8; CHUNKS * H1 * 4], x: &[u8; N_IN], nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
         unsafe { store_z1(l1_avx512(w, x, nnz)) }
