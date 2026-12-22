@@ -8,7 +8,7 @@ Fill in every `{{...}}` at the freeze, re-check "What is new" against `git log v
 
 | Release | Rustduck 1.1 |
 |---|---|
-| Strength | **{{RATING}}** (95% interval {{LOW}}-{{HIGH}}), self-tested on the CCRL Blitz scale, 1 thread; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) the same way |
+| Strength | **{{RATING}}** (95% interval {{LOW}}-{{HIGH}}), self-tested on the CCRL Blitz scale, 1 thread; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) in a smaller test (440 games, 11 opponents, 64 MB hash) |
 | Bench | `{{BENCH}}` nodes: every binary must print this for `bench` |
 | Code | tag `v1.1`; apart from the version number the engine is `{{SHA}}`, the commit the ladder measured |
 
@@ -40,6 +40,11 @@ Check a download:
 **Speed**
 - Much of the work went into doing the same calculations in less time: network updates, move generation, move
   sorting and memory layout, on AVX2, AVX-512 and ARM.
+- Against 1.0, plain builds of both search about 29% (AVX-512) and 26% (AVX2) more positions a second, although the
+  network is larger. This corrects for 1.0 counting some positions twice (see "For testers"). Measured on one Ryzen
+  9600X, the AVX2 figure with AVX-512 switched off.
+- Of that, the last round of work (evening of 22 December) took 7.7% (AVX-512) and 6.0% (AVX2) off the time per
+  position in profile-guided builds.
 - The two `x86-64-v3` files are built with profile-guided optimisation (2-4% less time per position on the six x86
   CPU types we tried). {{Confirm for both files in the workflow's build table, or say which one is a plain build.}}
 - Windows can use large memory pages if your account has the "Lock pages in memory" right. Without it nothing changes.
@@ -55,6 +60,8 @@ Check a download:
 - A FEN with an impossible en passant square is accepted without that square.
 - Two knights against a bare king, and bishops that all stand on one colour, are scored as draws (a mate already on
   the board is still found).
+- Stalemate is recognised at the end of a search line when the side to move has only its king and pawns left; 1.0
+  scored such positions as if the game went on.
 - Mates that would come too late for the fifty-move rule are no longer trusted from the hash table.
 - Tablebases: missing DTZ files are handled, `SyzygyProbeLimit` also applies at the root, and ties between equally
   good tablebase moves are resolved correctly after a repetition.
