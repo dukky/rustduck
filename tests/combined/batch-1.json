@@ -1,4 +1,4 @@
-{"name": "batch-1", "kind": "batch", "sha": "SHA", "bench": 121535, "games_per_test": {"1": 2000, "2": 2000},
+{"name": "batch-1", "kind": "batch", "sha": "e1500eef46e203387f249cbe86ccbabd8f4e58a9", "bench": 121535, "games_per_test": {"1": 2000, "2": 2000},
  "blocked": "play only after the calibration has passed and the coordinator has confirmed the four changes",
  "changes": [
   {"name": "adaptive LMR", "on": "SwAdaptLmr=1", "off": "SwAdaptLmr=0", "main": 0, "earlier": [-3.2, 8.3],
