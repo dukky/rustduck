@@ -43,7 +43,7 @@ frozen net. A control gets the same rows for every piece present, without the ma
 
 The trainer work (step 3) is done only if both steps pass.
 
-### Refinement of step 2 (22 Dec 00:35 UTC, before the 40M-position predictor and the refits were scored)
+### Refinement of step 2 (22 Dec 00:27 UTC, before the 40M-position predictor and the refits were scored)
 
 - Fitting rows on half of half B is too noisy to use (0.26M positions for 24k-48k weights; early stopping at epoch 0-3,
   no arm moved). Two stronger tests replace it: (i) the full-size threat net itself (`threat-net-ci`), trained with the
