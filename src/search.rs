@@ -2067,6 +2067,8 @@ fn negamax_body(
     // shallower, null move and main loop alike. Without a TT move the IIR ply
     // below does the same, so the two never add up. The node is stored with the
     // reduced depth, so a bound of that depth already answers it.
+    // Found through the Chess Programming Wiki, Fail-High Reductions; conditions
+    // and margin are ours. It can add to the negative singular extension.
     if cut_node
         && tt_move.is_some()
         && excluded.is_none()
