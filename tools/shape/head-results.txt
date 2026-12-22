@@ -1,0 +1,63 @@
+pooled a1+a3 avx512 dup 36 blocks -0.20 +-1.32
+pooled a1+a3 avx512 h16 36 blocks -4.71 +-1.21
+pooled a1+a3 avx512 b70 36 blocks -3.31 +-0.81
+pooled a1+a3 avx2 dup 36 blocks -0.77 +-0.96
+pooled a1+a3 avx2 h16 36 blocks -6.74 +-0.97
+pooled a1+a3 avx2 b70 36 blocks -4.71 +-0.81
+avx512: bench 121535, evalhash 1ccf2ef0d3778df2 / 2ffd395b3b3a74ea, path avx512
+
+avx512: 24 rounds, main 2136 cycles/node (faster half), other cpus busy 3.3
+build             mean    95%  block sd     fast      95% interval    instr
+dup             +0.08%  ±2.41     3.79%   -0.90%    [-4.04, +1.50]   +0.00%
+h16             -5.05%  ±2.00     3.14%   -5.76%    [-7.05, -4.34]   -2.25%
+h24             -1.09%  ±1.72     2.70%   -1.99%    [-3.55, +0.13]   +2.36%
+m16             -0.04%  ±1.14     1.80%   -0.63%    [-1.49, +0.55]   -0.90%
+b34             -0.79%  ±1.03     1.63%   -1.20%    [-2.05, -0.17]   -1.19%
+b70             -3.45%  ±1.38     2.18%   -3.61%    [-4.94, -1.83]   -2.30%
+avx2: bench 121535, evalhash 1ccf2ef0d3778df2 / 2ffd395b3b3a74ea, path avx2
+
+avx2: 24 rounds, main 2418 cycles/node (faster half), other cpus busy 3.0
+build             mean    95%  block sd     fast      95% interval    instr
+dup             -1.54%  ±1.65     2.60%   -1.40%    [-3.35, +0.42]   +0.00%
+h16             -7.08%  ±2.27     3.57%   -7.48%    [-9.60, -4.94]   -5.40%
+h24             -2.96%  ±1.38     2.17%   -2.50%    [-4.22, -0.78]   -2.27%
+m16             -1.00%  ±1.33     2.09%   -0.61%    [-1.82, +0.44]   -1.50%
+b34             -3.07%  ±2.36     3.71%   -2.42%    [-4.62, -0.37]   -2.70%
+b70             -4.82%  ±1.49     2.35%   -4.58%    [-6.20, -2.66]   -5.25%
+avx512: bench 121535, evalhash 1ccf2ef0d3778df2 / 2ffd395b3b3a74ea, path avx512
+
+avx512: 32 rounds, main 2103 cycles/node (faster half), other cpus busy 3.4
+build             mean    95%  block sd     fast      95% interval    instr
+dup             +0.35%  ±1.63     3.05%   +0.61%    [-0.88, +2.36]   -0.00%
+acc8            +0.48%  ±2.66     4.99%   +0.03%    [-1.21, +1.31]   +0.24%
+split2          +0.01%  ±2.17     4.07%   -0.36%    [-1.43, +0.62]   +0.05%
+split4          -1.18%  ±1.82     3.42%   -1.27%    [-3.19, +0.92]   +0.03%
+exact           -1.65%  ±1.59     2.99%   -0.32%    [-1.56, +0.89]   +0.27%
+split4fma       -1.03%  ±1.79     3.35%   -0.36%    [-1.54, +0.71]   -0.65%
+avx2: bench 121535, evalhash 1ccf2ef0d3778df2 / 2ffd395b3b3a74ea, path avx2
+
+avx2: 32 rounds, main 2274 cycles/node (faster half), other cpus busy 1.8
+build             mean    95%  block sd     fast      95% interval    instr
+dup             -0.18%  ±1.59     2.98%   -0.05%    [-1.70, +1.40]   -0.00%
+acc8            +0.29%  ±1.27     2.38%   +0.65%    [-0.59, +1.63]   +0.00%
+split2          +3.55%  ±1.46     2.74%   +3.51%    [+1.90, +4.65]   +5.16%
+split4          +4.30%  ±1.03     1.93%   +4.48%    [+3.01, +5.77]   +5.16%
+exact           +3.79%  ±1.45     2.72%   +4.45%    [+2.77, +6.04]   +5.16%
+split4fma       +4.01%  ±1.16     2.17%   +4.52%    [+2.95, +5.56]   +5.16%
+avx512: bench 121535, evalhash 1ccf2ef0d3778df2 / 2ffd395b3b3a74ea, path avx512
+
+avx512: 48 rounds, main 2054 cycles/node (faster half), other cpus busy 2.7
+build             mean    95%  block sd     fast      95% interval    instr
+dup             -0.34%  ±1.69     4.01%   +0.05%    [-1.87, +1.76]   -0.00%
+h16             -4.53%  ±1.61     3.82%   -4.45%    [-5.70, -3.07]   -2.25%
+b70             -3.24%  ±1.07     2.53%   -2.75%    [-3.84, -1.50]   -2.30%
+avx2: bench 121535, evalhash 1ccf2ef0d3778df2 / 2ffd395b3b3a74ea, path avx2
+
+avx2: 48 rounds, main 2455 cycles/node (faster half), other cpus busy 2.8
+build             mean    95%  block sd     fast      95% interval    instr
+dup             -0.38%  ±1.24     2.95%   -0.58%    [-1.50, +0.29]   +0.00%
+h16             -6.57%  ±1.06     2.52%   -6.75%    [-7.81, -5.78]   -5.40%
+b70             -4.66%  ±1.04     2.47%   -5.06%    [-6.09, -3.72]   -5.25%
+b0 info string nnz chunks per eval 73.99 over 3319431 evals
+b34 info string nnz chunks per eval 55.41 over 3319431 evals
+b70 info string nnz chunks per eval 38.31 over 3319431 evals
