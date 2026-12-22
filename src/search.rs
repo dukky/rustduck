@@ -2198,6 +2198,17 @@ fn negamax_body(
         se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2
     });
     futile_node &= node_futility <= alpha;
+    // Searched moves after which the move-count prune starts (no limit from
+    // depth 4). `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would
+    // also prune the first move, and a node with every move pruned returns
+    // -INF to its parent.
+    let lmp_limit = match depth {
+        ..=0 | 3 => params.lmp_limit_d3,
+        1 => params.lmp_limit_d1,
+        2 => params.lmp_limit_d2,
+        _ => usize::MAX,
+    }
+    .max(1);
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2210,13 +2221,7 @@ fn negamax_body(
                 picker.bufs.unscored_quiets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
-                let lmp_limit = match depth {
-                    1 => params.lmp_limit_d1,
-                    2 => params.lmp_limit_d2,
-                    3 => params.lmp_limit_d3,
-                    _ => usize::MAX,
-                };
-                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit {
                     best = best.max(node_futility);
                 }
             }
@@ -2311,7 +2316,11 @@ fn negamax_body(
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
         let prune_exempt = quiet
-            && (Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move);
+            & ((Some(mv) == killers[0]) | (Some(mv) == killers[1]) | (Some(mv) == counter_move));
+        // The quiet prunes below apply to this move, as far as the node and
+        // the kind of move decide. Their tests are combined without branches:
+        // each alone is hard to predict, the outcome much less so.
+        let quiet_prunable = quiet & !prune_exempt & !in_check & (beta - alpha <= 1);
         // History coupling (search-coupling programme): one quiet-history
         // signal, main + continuation history (each within +-HISTORY_MAX), for
         // the LMP, futility, quiet SEE and LMR terms below. The prune terms are
@@ -2329,72 +2338,50 @@ fn negamax_body(
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
-        if quiet
-            && !prune_exempt
-            && !in_check
-            && beta - alpha <= 1
-            && depth <= 3
-            && best > -(MATE_SCORE - 1000)
-        {
-            let mut limit = match depth {
-                1 => params.lmp_limit_d1,
-                2 => params.lmp_limit_d2,
-                _ => params.lmp_limit_d3,
-            };
-            // Good history lets a quiet through the move-count gate later, bad
-            // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
-            if crate::tunables::lmp_hist_mul_16() != 0 {
-                let shift = coupled_history * crate::tunables::lmp_hist_mul_16() / (16 * HIST_UNIT);
-                limit = (limit as i32 + shift).max(1) as usize;
+        let mut limit = lmp_limit;
+        // Good history lets a quiet through the move-count gate later, bad
+        // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
+        if crate::tunables::lmp_hist_mul_16() != 0 && depth <= 3 {
+            let shift = coupled_history * crate::tunables::lmp_hist_mul_16() / (16 * HIST_UNIT);
+            limit = (lmp_limit as i32 + shift).max(1) as usize;
+        }
+        if quiet_prunable & (idx >= limit) & (best > -(MATE_SCORE - 1000)) {
+            // The searched count and best score can only rise. With a
+            // fixed limit every remaining ordinary quiet will also fail.
+            // Killers and the counter move are in the priority bucket.
+            if crate::tunables::lmp_hist_mul_16() == 0 {
+                picker.bufs.quiets.clear();
             }
-            // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
-            // prune the first move, and a node with every move pruned returns
-            // -INF to its parent.
-            if idx >= limit.max(1) {
-                // The searched count and best score can only rise. With a
-                // fixed limit every remaining ordinary quiet will also fail.
-                // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
-                    picker.bufs.quiets.clear();
-                }
-                continue;
-            }
+            continue;
         }
 
         // Per-move futility: a late quiet that cannot raise static eval to
         // alpha, and does not give check, is uninteresting at a zero window.
         // Fail-soft: the pruned move is assumed to score up to the futility
         // value, so the node's upper bound (`best`) must not claim less.
-        if quiet
-            && !prune_exempt
-            && !in_check
-            && beta - alpha <= 1
-            && depth <= crate::tunables::futility_max_depth()
-            && idx > 0
+        // Good history widens the margin (harder to prune), bad history narrows it.
+        // FutilityHistMul cp per HIST_UNIT.
+        let futility_value = if crate::tunables::futility_hist_mul() != 0 {
+            node_futility.saturating_add(coupled_history * crate::tunables::futility_hist_mul() / HIST_UNIT)
+        } else {
+            node_futility
+        };
+        if quiet_prunable
+            & (depth <= crate::tunables::futility_max_depth())
+            & (idx > 0)
+            & (futility_value <= alpha)
         {
-            // Good history widens the margin (harder to prune), bad history narrows it.
-            // FutilityHistMul cp per HIST_UNIT.
-            let history_margin = if crate::tunables::futility_hist_mul() != 0 {
-                coupled_history * crate::tunables::futility_hist_mul() / HIST_UNIT
-            } else {
-                0
-            };
-            let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
-            });
-            if futility_value <= alpha {
-                let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
-                if !ci.gives_check(board, mv) {
-                    best = best.max(futility_value);
-                    if futile_node {
-                        futile_node = false;
-                        picker.retain_quiets(|mv| {
-                            let m = Some(mv);
-                            m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
-                        });
-                    }
-                    continue;
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            if !ci.gives_check(board, mv) {
+                best = best.max(futility_value);
+                if futile_node {
+                    futile_node = false;
+                    picker.retain_quiets(|mv| {
+                        let m = Some(mv);
+                        m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
+                    });
                 }
+                continue;
             }
         }
 
@@ -2402,13 +2389,10 @@ fn negamax_body(
         // by more than a depth-scaled margin. Good history lets a quiet lose
         // more material before it is pruned, bad history less (SeeQuietHistMul
         // cp per HIST_UNIT).
-        if quiet
-            && !prune_exempt
-            && !in_check
-            && beta - alpha <= 1
-            && idx > 0
-            && depth <= crate::tunables::see_quiet_max_depth()
-            && best > -(MATE_SCORE - 1000)
+        if quiet_prunable
+            & (idx > 0)
+            & (depth <= crate::tunables::see_quiet_max_depth())
+            & (best > -(MATE_SCORE - 1000))
         {
             let history_margin = if crate::tunables::see_quiet_hist_mul() != 0 {
                 coupled_history * crate::tunables::see_quiet_hist_mul() / HIST_UNIT
