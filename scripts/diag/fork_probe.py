@@ -4,7 +4,7 @@ Each root is a middlegame from its own UHO opening line (one root per game).
 Rows go to <out>.rows (see forkprobe.rs for the letters), roots to <out>.roots.
 Usage: fork_probe.py --engine BIN --out PREFIX --first 0 --count 100
 """
-import argparse, json, os, random, re, subprocess
+import argparse, json, os, random, re, subprocess, time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--engine", required=True)
@@ -16,8 +16,10 @@ ap.add_argument("--nodes", type=int, default=500000)
 ap.add_argument("--rate", type=int, default=5000)
 ap.add_argument("--control", type=int, default=3000)
 ap.add_argument("--events", type=int, default=0)
+ap.add_argument("--minutes", type=float, default=1e9)
 ap.add_argument("--hash", type=int, default=32)
 a = ap.parse_args()
+end = time.time() + a.minutes * 60
 book = [" ".join(l.split()[:4]) + " 0 1" for l in open(a.book) if l.strip()]
 random.Random(20261222).shuffle(book)
 
@@ -46,6 +48,8 @@ class Eng:
 
 
 for g in range(a.first, a.first + a.count):
+    if time.time() > end:
+        break
     rng = random.Random(g)
     rows = f"{a.out}.{g}.tmp"
     if os.path.exists(rows):
