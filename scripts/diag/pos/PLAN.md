@@ -40,3 +40,13 @@ canada's memory and time allow, and apply the same score. If that is too slow, i
 
 **For the reviewer:** `src/poslabel.rs` (sign, unit, filter, clearing between labels, `tap` changes nothing in the search), `split.py`
 (game boundaries), `score.py` (matching, bootstrap by game).
+
+## Second stage, added 22 Dec 18:00 UTC (before any (b) or (c) net exists)
+
+Lower search-position error is not yet shown to be worth Elo: L5 has 1.7% less of it than its control and plays level (-1.8 [-7.9, +4.3]).
+So passing the error rule above only earns games. **Arm (b) plays arm (c)**, seed against seed (b1-c1, b2-c2, b3-c3, equal shares), 4,000 games
+in all, 50,000 fixed nodes a move, UHO book, both colours per opening, one build per side of the same source, only the net differs.
+- The large run is justified only if the pooled pentanomial 95% interval is wholly above 0 AND at least two of the three seed pairs are above 0.
+- Otherwise the idea is parked, whatever the error says. No extension of the match.
+- Control for the harness: b1 against itself, 400 games, must be 0 within its interval.
+The small nets run in the engine with three constants changed (`H = 256`, `KING_LAYOUT = LAYOUT_NONE`, `HEAD = false`).
