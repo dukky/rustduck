@@ -9,7 +9,7 @@
 
 use nnue_trainer::batch::{par_units, BatchTrainer, Pool};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use nnue_trainer::{decode, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS};
+use nnue_trainer::{threat_target, decode, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS};
 use std::ffi::{c_void, CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -213,6 +213,16 @@ struct Slot {
     hact: HBuf<u8>,
     /// Lazy AdamW: (row, last update) pairs for adam_catchup.
     hcu: HBuf<u32>,
+    /// `--threat-target`: per labelled sample its pieces (32 slots) and
+    /// count; per feature its incidences (offsets, sample << 5 | slot).
+    htt: HBuf<u16>,
+    httn: HBuf<u8>,
+    htoff: HBuf<u32>,
+    htl: HBuf<u32>,
+    tt: DBuf<u16>,
+    ttn: DBuf<u8>,
+    toff: DBuf<u32>,
+    tl: DBuf<u32>,
     hloss: HBuf<f32>,
     ss: DBuf<GSample>,
     order: DBuf<u32>,
@@ -236,7 +246,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(b: usize, max_items: usize, max_ranges: usize, kb: usize, buckets: usize, rows: usize, hch: usize) -> Self {
+    fn new(b: usize, max_items: usize, max_ranges: usize, kb: usize, buckets: usize, rows: usize, hch: usize, nl: usize) -> Self {
         let chunks = b.div_ceil(CH);
         let (mut done, mut copied) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_EVENT_DISABLE_TIMING (2): cheaper events.
@@ -256,6 +266,14 @@ impl Slot {
             hgrp: HBuf::new(b / HG + buckets + 1),
             hact: HBuf::new(rows),
             hcu: HBuf::new(2 * rows),
+            htt: HBuf::new(nl * 32),
+            httn: HBuf::new(nl),
+            htoff: HBuf::new(if nl > 0 { threat_target::THREAT_FEATURES + 1 } else { 0 }),
+            htl: HBuf::new(nl * 32),
+            tt: DBuf::new(nl * 32),
+            ttn: DBuf::new(nl),
+            toff: DBuf::new(if nl > 0 { threat_target::THREAT_FEATURES + 1 } else { 0 }),
+            tl: DBuf::new(nl * 32),
             hloss: HBuf::new(b),
             ss: DBuf::new(b),
             order: DBuf::new(b),
@@ -374,6 +392,8 @@ struct Kernels {
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
+    threat_target_fb: Handle,
+    threat_target_grad: Handle,
 }
 
 struct GpuTrainer {
@@ -458,6 +478,8 @@ struct GpuTrainer {
     prev_c: AdamC,
     last_full: u64,
     cu_full: DBuf<u32>,
+    /// `--threat-target`: dLoss/dlogit per labelled piece (empty = off).
+    tdz: DBuf<f32>,
 }
 
 /// Lazy AdamW: steps of constants kept (kernels.cu `hist`); every row is
@@ -516,6 +538,8 @@ impl GpuTrainer {
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
+            threat_target_fb: get("threat_target_fb"),
+            threat_target_grad: get("threat_target_grad"),
         };
         let max_items = (2 * b).div_ceil(WI) + sh.kb;
         let max_ranges = (2 * b).div_ceil(R) + max_items;
@@ -523,6 +547,9 @@ impl GpuTrainer {
         let prest_stride = sh.buckets * 2 * h + 2 * h + sh.buckets;
         let nf = INPUTS * h;
         let grouped = sh.hd >= 2 && h % 512 == 0 && std::env::var_os("NNUE_CUDA_NO_HG").is_none();
+        // Labelled samples per batch (`--threat-target`; 0 = off).
+        let nl = if sh.tt_len() > 0 { b.div_ceil(threat_target::EVERY) } else { 0 };
+        assert!(nl == 0 || grouped, "nnue-trainer-cuda: --threat-target needs the grouped pairwise head (H % 512 == 0)");
         let hch = std::env::var("NNUE_CUDA_HEAD_CH").ok().and_then(|v| v.parse().ok()).unwrap_or(CH);
         assert!(hch >= CH && hch % CH == 0, "NNUE_CUDA_HEAD_CH must be a multiple of {CH}");
         if hch != CH && sh.hd > 0 {
@@ -581,7 +608,7 @@ impl GpuTrainer {
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
-            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch)],
+            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, nl), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, nl)],
             csr: DBuf::new(max_ranges * CSRW),
             slot: 0,
             pending: None,
@@ -596,6 +623,7 @@ impl GpuTrainer {
             cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
+            tdz: DBuf::new(nl * 32),
         }
     }
 
@@ -700,13 +728,24 @@ impl Backend for GpuTrainer {
         // for the batch after it).
         let sl = &mut self.slots[si];
         assert!(n <= sl.hs.n, "batch larger than --batch");
+        let tt_on = self.tdz.n > 0;
         {
             let hs = SyncPtr(sl.hs.ptr);
+            let (tp, tn) = (sl.htt.ptr as usize, sl.httn.ptr as usize);
             let act = &self.act;
             const DB: usize = 512;
             par_units(pool, n.div_ceil(DB), &|u| {
                 for i in u * DB..((u + 1) * DB).min(n) {
-                    let s = decode(&recs[i], lambda, sh.buckets, mirror[i], kl);
+                    let mut s = decode(&recs[i], lambda, sh.buckets, mirror[i], kl);
+                    if tt_on && i % threat_target::EVERY == 0 {
+                        threat_target::label(i, &recs[i], mirror[i], &mut s);
+                        let l = i / threat_target::EVERY;
+                        // SAFETY: every unit writes its own labelled samples.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(s.t.as_ptr(), (tp as *mut u16).add(l * 32), 32);
+                            *(tn as *mut u8).add(l) = s.nt as u8;
+                        }
+                    }
                     if wd_active {
                         for side in 0..2 {
                             for &f in &s.f[side][..s.n] {
@@ -721,6 +760,32 @@ impl Backend for GpuTrainer {
                     unsafe { *hs.get().add(i) = GSample { f: s.f, n: s.n as u8, bucket: s.bucket as u8, pad: 0, target: s.target } };
                 }
             });
+        }
+        // `--threat-target`: per feature its (sample, slot) incidences, in
+        // sample order (counting sort).
+        let nl = if tt_on { n.div_ceil(threat_target::EVERY) } else { 0 };
+        let mut ntl = 0;
+        if tt_on {
+            let (tt, ttn) = (&sl.htt.slice()[..nl * 32], &sl.httn.slice()[..nl]);
+            let (toff, tl) = (sl.htoff.slice(), sl.htl.slice());
+            toff.fill(0);
+            for l in 0..nl {
+                for &t in &tt[l * 32..l * 32 + ttn[l] as usize] {
+                    toff[threat_target::feat(t) + 1] += 1;
+                }
+            }
+            for f in 0..threat_target::THREAT_FEATURES {
+                toff[f + 1] += toff[f];
+            }
+            ntl = toff[threat_target::THREAT_FEATURES] as usize;
+            let mut at = toff.to_vec();
+            for l in 0..nl {
+                for (k, &t) in tt[l * 32..l * 32 + ttn[l] as usize].iter().enumerate() {
+                    let a = &mut at[threat_target::feat(t)];
+                    tl[*a as usize] = (l as u32) << 5 | k as u32;
+                    *a += 1;
+                }
+            }
         }
         let hs = &sl.hs.slice()[..n];
         let chunks = n.div_ceil(CH);
@@ -884,6 +949,12 @@ impl Backend for GpuTrainer {
         if ncu > 0 {
             sl.cu.up_async(&sl.hcu, 2 * ncu, cs);
         }
+        if tt_on {
+            sl.tt.up_async(&sl.htt, nl * 32, cs);
+            sl.ttn.up_async(&sl.httn, nl, cs);
+            sl.toff.up_async(&sl.htoff, threat_target::THREAT_FEATURES + 1, cs);
+            sl.tl.up_async(&sl.htl, ntl, cs);
+        }
         ck(unsafe { cuEventRecord(sl.copied, cs) }, "event record");
         ck(unsafe { cuStreamWaitEvent(st, sl.copied, 0) }, "wait event");
 
@@ -967,6 +1038,11 @@ impl Backend for GpuTrainer {
                 &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.wf.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1())],
             );
         }
+        let ttu = 4 * (sh.file_len() - sh.ft_b()) as u64;
+        if tt_on {
+            let g = threat_target::weight() * threat_target::EVERY as f32 * threat_target::LOGIT;
+            launch(k.threat_target_fb, (nl as u32, 1), 256, st, &[P(sl.tt.ptr), P(sl.ttn.ptr), P(self.hin8.ptr), P(self.acc.ptr), P(self.pr.ptr + ttu), P(self.dacc.ptr), P(self.tdz.ptr), I(hi), I(threat_target::EVERY as i32), F(g)]);
+        }
         mark(3);
         // Fork: the output-layer / head gradients (DRAM bound) on the side
         // stream while plan_csr + backward_ft run here.
@@ -1003,6 +1079,9 @@ impl Backend for GpuTrainer {
             mark(9);
             let nh = sh.buckets * sh.head_len();
             launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, s2, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(hchunks as i32), I(hd)]);
+        }
+        if tt_on {
+            launch(k.threat_target_grad, (h.div_ceil(256) as u32, threat_target::THREAT_FEATURES as u32), 256, s2, &[P(sl.toff.ptr), P(sl.tl.ptr), P(self.tdz.ptr), P(self.hin8.ptr), P(self.gr.ptr + ttu), I(hi), I(threat_target::EVERY as i32)]);
         }
         if sh.hd == 0 {
             mark(8);

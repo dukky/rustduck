@@ -1120,6 +1120,75 @@ extern "C" __global__ void reduce_head(const float *ph, float *grest, int H, int
     grest[H + buckets * 2 * H + buckets + i] = sm;
 }
 
+// ---------------------------------------------------------------- --threat-target
+//
+// nnue_trainer::threat_target: a temporary linear head on the pairwise head
+// inputs predicts, for every non-king piece of one sample in `every`, whether
+// it is en prise. Labelled sample i = batch sample i * every; its pieces are
+// tt[i * 32 ..] (feature | label << 15), ttn[i] of them. U [768][H] and the
+// biases [768] sit in `rest` at `off`. Grouped heads only (hin8).
+
+#define TT_N 768
+#define TT_LOGIT 4.0f
+// After head_forward_g: logits, dLoss/d(logit / LOGIT) into tdz[i * 32 ..], and
+// the head's dLoss/dx added into dacc (which backward_ft and backward_rest read).
+extern "C" __global__ void __launch_bounds__(256) threat_target_fb(const uint16_t *tt, const uint8_t *ttn,
+                                                                    const uint8_t *hin8, const float *acc,
+                                                                    const float *u, float *dacc, float *tdz, int H,
+                                                                    int every, float g) {
+    __shared__ float xs[2048], dz[32];
+    __shared__ int ft[32];
+    int i = blockIdx.x, t = threadIdx.x, lane = t & 31, warp = t >> 5;
+    const size_t j = (size_t)i * every;
+    const int nt = ttn[i], half = H / 2;
+    if (nt == 0) return;
+    for (int l = t; l < H; l += 256) xs[l] = (float)hin8[j * H + l] / PW_QX;
+    if (t < 32) ft[t] = tt[(size_t)i * 32 + t];
+    __syncthreads();
+    // Warp w: pieces w, w + 8, ...
+    for (int k = warp; k < nt; k += 8) {
+        const int f = ft[k] & 0x7fff;
+        const float *r = u + (size_t)f * H;
+        float z = 0.f;
+        for (int l = lane; l < H; l += 32) z += xs[l] * r[l];
+        for (int o = 16; o; o >>= 1) z += __shfl_down_sync(0xffffffff, z, o);
+        if (lane == 0) {
+            z = TT_LOGIT * (z + u[(size_t)TT_N * H + f]);
+            float d = g * (1.0f / (1.0f + expf(-z)) - (float)(ft[k] >> 15));
+            dz[k] = d;
+            tdz[(size_t)i * 32 + k] = d;
+        }
+    }
+    __syncthreads();
+    float *da = dacc + j * 2 * H;
+    const float *ac = acc + j * 2 * H;
+    for (int l = t; l < H; l += 256) {
+        float e = 0.f;
+        for (int k = 0; k < nt; k++) e += dz[k] * u[(size_t)(ft[k] & 0x7fff) * H + l];
+        const int side = l >= half, a = side * H + l - side * half, b = a + half;
+        const float xa = ac[a], xb = ac[b];
+        if (xa > 0.f && xa < 1.f) da[a] += e * fminf(fmaxf(xb, 0.f), 1.f);
+        if (xb > 0.f && xb < 1.f) da[b] += e * fminf(fmaxf(xa, 0.f), 1.f);
+    }
+}
+
+// Gradient of U and the biases: feature f sums over its incidences
+// tl[toff[f] .. toff[f + 1]] = labelled sample << 5 | slot, in sample order.
+// Grid (ceil(H / 256), 768), 256 threads: thread = one input of feature f.
+extern "C" __global__ void threat_target_grad(const uint32_t *toff, const uint32_t *tl, const float *tdz,
+                                              const uint8_t *hin8, float *gu, int H, int every) {
+    const int f = blockIdx.y, l = blockIdx.x * blockDim.x + threadIdx.x;
+    float s = 0.f, sb = 0.f;
+    for (uint32_t c = toff[f], e = toff[f + 1]; c < e; c++) {
+        const uint32_t v = tl[c];
+        const float d = tdz[v];
+        if (l < H) s += d * ((float)hin8[(size_t)(v >> 5) * every * H + l] / PW_QX);
+        if (l == 0) sb += d;
+    }
+    if (l < H) gu[(size_t)f * H + l] = s;
+    if (l == 0) gu[(size_t)TT_N * H + f] = sb;
+}
+
 // ---------------------------------------------------------------- AdamW
 
 __device__ __forceinline__ void adam1(const AdamC &c, float decay, float &p, float &m, float &v, float g, float clip) {

@@ -6,7 +6,147 @@
 //! or attacked by any enemy piece (king included) and defended by none (king
 //! included). Plain attack sets on the current occupancy (no x-rays, no pins).
 
+//!
+//! Training (`--threat-target W`, pairwise heads, default off): a linear head
+//! `z_f = LOGIT * (b_f + sum_i U[f][i] x_i)` on the pairwise head inputs x
+//! predicts, for the non-king pieces f on the board of one sample in `EVERY`,
+//! whether f is en prise. The training loss gains
+//! `W * mean over samples (sum over pieces of binary cross-entropy)`
+//! (labelled samples count `EVERY` times); its gradient reaches the feature
+//! transformer through x. Loss and val figures printed by `train` stay the
+//! eval loss. U and b sit after the net's params in the training vector and
+//! in checkpoints; exports never contain them, so the net file is unchanged.
+
 use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+pub const THREAT_FEATURES: usize = 768;
+/// One sample in `EVERY` (by its index in the batch) is labelled: the head
+/// costs 2-3 passes over `pieces x H` weights per labelled sample.
+pub const EVERY: usize = 4;
+/// Logit scale: the trainer's weight clip (+-1.98) then allows +-7.9.
+pub const LOGIT: f32 = 4.0;
+/// Start bias: the base rate of an en-prise piece (2.6%), `ln(p / (1 - p)) / LOGIT`.
+pub const BIAS_INIT: f32 = -0.905;
+
+static WEIGHT: AtomicU32 = AtomicU32::new(0);
+
+#[inline(always)]
+pub fn weight() -> f32 {
+    f32::from_bits(WEIGHT.load(Ordering::Relaxed))
+}
+
+#[inline(always)]
+pub fn on() -> bool {
+    weight() > 0.0
+}
+
+pub fn set_weight(w: f32) {
+    assert!(w >= 0.0 && w.is_finite(), "--threat-target must be >= 0");
+    WEIGHT.store(w.to_bits(), Ordering::Relaxed);
+}
+
+/// Feature of a label entry (`Sample::t`).
+#[inline(always)]
+pub fn feat(t: u16) -> usize {
+    (t & 0x7fff) as usize
+}
+
+/// Labels sample `i` of a batch, if it is one of the labelled ones.
+#[inline]
+pub fn label(i: usize, r: &Rec, mirror: bool, s: &mut Sample) {
+    if on() && i % EVERY == 0 {
+        label_all(r, mirror, s);
+    }
+}
+
+fn label_all(r: &Rec, mirror: bool, s: &mut Sample) {
+    let m = en_prise_mask(r);
+    let stm_black = r[27] == 1;
+    let (mut o, mut n) = (u64::from_le_bytes(r[..8].try_into().unwrap()), 0usize);
+    s.nt = 0;
+    while o != 0 && n < 32 {
+        let sq = o.trailing_zeros() as u16 ^ if mirror { 7 } else { 0 };
+        o &= o - 1;
+        let nib = r[8 + n / 2] >> (4 * (n & 1)) & 0xF;
+        let kind = (nib & 7) as u16;
+        if kind < 5 {
+            s.t[s.nt] = threat_feature((nib >> 3 == 1) == stm_black, kind, sq, stm_black) | ((m >> n & 1) as u16) << 15;
+            s.nt += 1;
+        }
+        n += 1;
+    }
+}
+
+/// Logits of the labelled pieces from the head inputs `x(i)`; `dz` gets
+/// dLoss/d(logit / LOGIT). Returns the pieces' summed cross-entropy.
+pub fn forward(p: &[f32], sh: Shape, s: &Sample, x: impl Fn(usize) -> f32, dz: &mut [f32; 32]) -> f32 {
+    let (h, t0) = (sh.h, sh.file_len());
+    let mut z = [0.0f32; 32];
+    for (z, &t) in z.iter_mut().zip(&s.t[..s.nt]) {
+        *z = p[t0 + THREAT_FEATURES * h + feat(t)];
+    }
+    for i in 0..h {
+        let xi = x(i);
+        if xi != 0.0 {
+            for (z, &t) in z.iter_mut().zip(&s.t[..s.nt]) {
+                *z += xi * p[t0 + feat(t) * h + i];
+            }
+        }
+    }
+    let g = weight() * EVERY as f32 * LOGIT;
+    let mut l = 0.0;
+    for ((z, d), &t) in z.iter().zip(dz.iter_mut()).zip(&s.t[..s.nt]) {
+        let (y, z) = ((t >> 15) as f32, LOGIT * z);
+        *d = g * (sigmoid(z) - y);
+        l += z.max(0.0) - z * y + (-z.abs()).exp().ln_1p();
+    }
+    l
+}
+
+/// `e` plus the head's dLoss/dx of head input `i`.
+#[inline(always)]
+pub fn add_dinput(p: &[f32], sh: Shape, s: &Sample, dz: &[f32; 32], i: usize, mut e: f32) -> f32 {
+    let t0 = sh.file_len();
+    for (&t, &d) in s.t[..s.nt].iter().zip(dz) {
+        e += d * p[t0 + feat(t) * sh.h + i];
+    }
+    e
+}
+
+/// The temporary head's fit on (at most 200k positions of) the validation
+/// set: log loss per piece, and against the constant base rate.
+pub fn report(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], threads: usize) -> String {
+    let val = &val[..val.len().min(200_000)];
+    if val.is_empty() {
+        return "threat-target: no validation set".into();
+    }
+    let parts: Vec<(f64, f64, f64)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = val
+            .chunks(val.len().div_ceil(threads))
+            .map(|part| {
+                sc.spawn(move || {
+                    let (mut acc, mut dz) = (vec![0.0f32; 2 * sh.h], [0.0f32; 32]);
+                    let (mut l, mut n, mut y) = (0.0f64, 0.0f64, 0.0f64);
+                    for r in part {
+                        let mut s = decode(r, 0.5, sh.buckets, false, kl);
+                        label_all(r, false, &mut s);
+                        super::forward(p, sh, &s, &mut acc);
+                        l += forward(p, sh, &s, |i| pw_at(&acc, sh.h, i), &mut dz) as f64;
+                        n += s.nt as f64;
+                        y += s.t[..s.nt].iter().filter(|&&t| t >> 15 == 1).count() as f64;
+                    }
+                    (l, n, y)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let (l, n, y) = parts.iter().fold((0.0, 0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
+    let (l, q) = (l / n, y / n);
+    let l0 = -(q * q.ln() + (1.0 - q) * (1.0 - q).ln());
+    format!("threat-target: val log loss {l:.5} per piece (constant rate {l0:.5}, R2 {:.3})", 1.0 - l / l0)
+}
 
 const fn leaper_table(d: [(i32, i32); 8]) -> [u64; 64] {
     let mut t = [0u64; 64];
@@ -219,7 +359,7 @@ pub fn cmd_probe_dump(args: &[String]) {
         last = s.n;
         if let Some((p, sh)) = &net {
             let sh = *sh;
-            let o = forward(p, sh, &s, &mut acc);
+            let o = super::forward(p, sh, &s, &mut acc);
             loss += ((sigmoid(o) - s.target) as f64).powi(2);
             let mut scr = [0.0f32; HS];
             let head = head_fwd_acc(p, sh, s.bucket, &acc, None, &mut scr);
@@ -260,5 +400,56 @@ pub fn cmd_probe_dump(args: &[String]) {
                 h.write_all(&x.to_le_bytes()).unwrap();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels() {
+        let kl = NO_BUCKETS;
+        let lab = |fen: &str, mirror: bool| {
+            let r = encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            let mut s = decode(&r, 0.0, 8, mirror, kl);
+            label_all(&r, mirror, &mut s);
+            (s.t[..s.nt].iter().filter(|&&t| t >> 15 == 1).map(|&t| feat(t)).collect::<Vec<_>>(), s.nt)
+        };
+        // White knight e5 hit by the pawn d6.
+        assert_eq!(lab("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1", false), (vec![64 + 36], 2));
+        assert_eq!(lab("4k3/8/3p4/4N3/8/8/8/4K3 b - - 0 1", false).0, [384 + 64 + (36 ^ 56)]);
+        assert_eq!(lab("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1", true).0, [64 + (36 ^ 7)]);
+        // Rook c3 hit by the knight d5; bishop e3, attacked by nothing, is not.
+        assert_eq!(lab("4k3/8/8/3n4/8/2R1B3/3P4/4K3 w - - 0 1", false).0, [192 + 18]);
+        // Rook a8 hits the undefended bishop a1 through empty squares; a pawn on a4 blocks it.
+        assert_eq!(lab("r3k3/8/8/8/8/8/8/B3K3 w - - 0 1", false).0, [128]);
+        assert_eq!(lab("r3k3/8/8/8/P7/8/8/B3K3 w - - 0 1", false).0, [24]);
+        // The line set marks exactly the pieces the line decides.
+        let ls = |fen: &str| line_set(&encode(&format!("{fen} | 0 | 0.5")).unwrap());
+        assert_eq!(ls("r3k3/8/8/8/8/8/8/B3K3 w - - 0 1"), 1);
+        assert_eq!(ls("r3k3/8/8/8/P7/8/8/B3K3 w - - 0 1") & 1, 1);
+        assert_eq!(ls("4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1"), 0);
+    }
+
+    /// The weight is process-wide, so its tests run in a child process.
+    #[test]
+    fn head_gradients_batch_and_export() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "threat_target::tests::child", "--ignored", "--test-threads", "1"])
+            .env("NNUE_TT_CHILD", "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && log.contains("1 passed"), "child failed:\n{log}");
+    }
+
+    #[test]
+    #[ignore = "run by head_gradients_batch_and_export in a child process"]
+    fn child() {
+        if std::env::var_os("NNUE_TT_CHILD").is_none() {
+            return;
+        }
+        super::super::tests::threat_target_child();
     }
 }

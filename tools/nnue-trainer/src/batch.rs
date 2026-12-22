@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{threat_target, decode, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -289,6 +289,9 @@ pub struct BatchTrainer {
     hsc: [ABuf; NACC],
     /// Pairwise heads: per accumulator slot, each sample's dLoss/dacc (2H).
     dac: [ABuf; NACC],
+    /// `--threat-target`: per accumulator slot, each sample's dLoss/dlogit
+    /// of its labelled pieces (32); empty without the flag.
+    tdz: [ABuf; NACC],
     /// `--head`: W1 of every output bucket transposed to `[2H][H1]` (rebuilt
     /// from `p` each batch; layout only, see `head_forward`).
     w1t: Vec<f32>,
@@ -331,7 +334,7 @@ impl BatchTrainer {
         let sb = sb.div_ceil(FB) * FB;
         let rows = sh.kb * INPUTS;
         let tiles = sh.h / TB;
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample::BLANK;
         assert!(sh.kb <= MAX_KB);
         BatchTrainer {
             sh,
@@ -349,6 +352,7 @@ impl BatchTrainer {
             acc: std::array::from_fn(|_| ABuf::new(sb * 2 * sh.h)),
             hsc: std::array::from_fn(|_| ABuf::new(if sh.hd > 0 { sb * HS } else { 0 })),
             dac: std::array::from_fn(|_| ABuf::new(if sh.pw() { sb * 2 * sh.h } else { 0 })),
+            tdz: std::array::from_fn(|_| ABuf::new(if sh.tt_len() > 0 { sb * 32 } else { 0 })),
             w1t: vec![0.0; sh.buckets * if sh.hd > 0 { sh.head_in() * H1 } else { 0 }],
             samples: vec![blank; sb],
             pairs: Vec::new(),
@@ -491,7 +495,7 @@ impl BatchTrainer {
         assert_eq!(p.len(), self.sh.len() + self.fl);
         self.grad.resize(n, 0.0);
         self.loss.resize(n, 0.0);
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample::BLANK;
         self.samples.resize(n, blank);
         if !self.wt_ok {
             self.sync_weights(p);
@@ -506,6 +510,7 @@ impl BatchTrainer {
         let accs: [Ptr; NACC] = std::array::from_fn(|i| self.acc[i].ptr());
         let hscs: [Ptr; NACC] = std::array::from_fn(|i| self.hsc[i].ptr());
         let dacs: [Ptr; NACC] = std::array::from_fn(|i| self.dac[i].ptr());
+        let tdzs: [Ptr; NACC] = std::array::from_fn(|i| self.tdz[i].ptr());
         if self.sh.hd > 0 {
             let n2 = self.sh.head_in();
             for b in 0..self.sh.buckets {
@@ -525,6 +530,7 @@ impl BatchTrainer {
         let act = APtr(if active.is_empty() { std::ptr::null() } else { active.as_ptr() });
         let decode_one = |r: usize, s: &mut Sample| {
             *s = decode(&recs[r], lambda, sh.buckets, mirror[r], kl);
+            threat_target::label(r, &recs[r], mirror[r], s);
             if !active.is_empty() {
                 // Store only if unset: every thread writing the same hot
                 // flags makes their lines bounce between cores.
@@ -638,7 +644,7 @@ impl BatchTrainer {
                     let len = sb_len(k);
                     let ss = std::slice::from_raw_parts(samples.get().add(k * sb), len);
                     let gr = std::slice::from_raw_parts(grad.get().add(k * sb), len);
-                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
+                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), tdz: tdzs[k % NACC].get(), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
                     bwd_dispatch(isa, &a);
                     tile_k[u].store(k + 1, Ordering::Release);
                     bwd_done[k].fetch_add(1, Ordering::AcqRel);
@@ -683,6 +689,7 @@ impl BatchTrainer {
                         loss: loss.get().add(base + s0),
                         hs: hscs[k % NACC].get().add(s0 * HS),
                         dacc: if sh.pw() { dacs[k % NACC].get().add(s0 * 2 * sh.h) } else { std::ptr::null_mut() },
+                        tdz: if sh.tt_len() > 0 { tdzs[k % NACC].get().add(s0 * 32) } else { std::ptr::null_mut() },
                         w1t,
                     };
                     out_dispatch(isa, exact, &a);
@@ -804,6 +811,8 @@ struct OutArgs<'a> {
     hs: *mut f32,
     /// Pairwise heads: the block's dLoss/dacc out (`ss.len() * 2H`).
     dacc: *mut f32,
+    /// `--threat-target`: the block's dLoss/dlogit out (`ss.len() * 32`).
+    tdz: *mut f32,
     w1t: &'a [f32],
 }
 
@@ -817,6 +826,8 @@ struct BwdArgs<'a> {
     hs: *const f32,
     /// Pairwise heads: the sub-batch's dLoss/dacc.
     dacc: *const f32,
+    /// `--threat-target`: the sub-batch's dLoss/dlogit.
+    tdz: *const f32,
     grad: &'a [f32],
     gft: *mut f32,
     grest: *mut f32,
@@ -963,6 +974,11 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             let dz = &scr[H1 + H2..2 * H1 + H2];
             let l1 = ft_l1();
             let d = a.dacc.add(j * 2 * h);
+            let mut tdz = [0.0f32; 32];
+            if s.nt > 0 {
+                threat_target::forward(a.p, sh, s, |i| pw_at(acc, h, i), &mut tdz);
+                std::ptr::copy_nonoverlapping(tdz.as_ptr(), a.tdz.add(j * 32), 32);
+            }
             for i in 0..2 * h {
                 let x = acc[i];
                 let c = x.clamp(0.0, 1.0);
@@ -970,6 +986,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                 let mut e = 0.0f32;
                 for k in 0..H1 {
                     e += dz[k] * t[pi * H1 + k];
+                }
+                if s.nt > 0 {
+                    e = threat_target::add_dinput(a.p, sh, s, &tdz, pi, e);
                 }
                 *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e + l1, acc[partner].clamp(0.0, 1.0));
             }
@@ -1055,6 +1074,20 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
         let scr = &*(a.hs.add(j * HS) as *const [f32; HS]);
         head_small_grads(sh, s.bucket, g, scr, std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB);
         let acc = std::slice::from_raw_parts(a.acc.add(j * 2 * h), 2 * h);
+        if s.nt > 0 {
+            // `--threat-target` head: weights by column tile, bias in tile 0.
+            let dz = std::slice::from_raw_parts(a.tdz.add(j * 32), s.nt);
+            let gt = a.grest.add(sh.file_len() - sh.ft_b());
+            for (&t, &d) in s.t[..s.nt].iter().zip(dz) {
+                let f = threat_target::feat(t);
+                if a.c == 0 {
+                    *gt.add(threat_target::THREAT_FEATURES * h + f) += d;
+                }
+                for i in (0..2 * w1_tile as usize).flat_map(|side| (0..TB).map(move |q| side * half + col + q)) {
+                    *gt.add(f * h + i) += d * pw_at(acc, h, i);
+                }
+            }
+        }
         if w1_tile {
             let w1 = head_offs(sh, s.bucket)[0];
             for side in 0..2 {

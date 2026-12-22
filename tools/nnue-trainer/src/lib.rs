@@ -457,6 +457,14 @@ pub struct Sample {
     /// Output bucket.
     pub bucket: usize,
     pub target: f32,
+    /// `--threat-target` (`threat_target::label`): the non-king pieces as
+    /// `threat_feature | en prise << 15`, `nt` of them; empty otherwise.
+    pub t: [u16; 32],
+    pub nt: usize,
+}
+
+impl Sample {
+    pub const BLANK: Sample = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, t: [0; 32], nt: 0 };
 }
 
 /// Output (material) bucket of a position with `n` pieces (kings included).
@@ -501,7 +509,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let occ0 = u64::from_le_bytes(r[..8].try_into().unwrap());
     let score = i16::from_le_bytes([r[24], r[25]]) as f32;
     let stm_black = r[27] == 1;
-    let mut s = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+    let mut s = Sample::BLANK;
     let flip = if mirror { 7u16 } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
     let mut ctx = [(0u16, 0u16); 2];
@@ -795,12 +803,23 @@ impl Shape {
     pub fn head_len(&self) -> usize {
         H1 * self.head_in() + H1 + H2 * H1 + H2 + H2 + 1
     }
-    pub fn len(&self) -> usize {
+    /// Params in the net file.
+    pub fn file_len(&self) -> usize {
         self.head_off() + (self.hd > 0) as usize * self.buckets * self.head_len()
+    }
+    /// Training params of the net: the file's, then `--threat-target`'s
+    /// temporary head (never exported; 0 without the flag).
+    pub fn len(&self) -> usize {
+        self.file_len() + self.tt_len()
+    }
+    /// `--threat-target` head (pairwise heads only), at `file_len()`:
+    /// weights `[THREAT_FEATURES][head_in]`, then one bias per feature.
+    pub fn tt_len(&self) -> usize {
+        if threat_target::on() && self.pw() { threat_target::THREAT_FEATURES * (self.head_in() + 1) } else { 0 }
     }
     /// Size of the exported i16 file.
     fn file_bytes(&self) -> usize {
-        self.len() * 2
+        self.file_len() * 2
     }
     /// The shape of a net file: a plain net, or else a `--head` net.
     fn from_file_bytes(bytes: usize, buckets: usize, kb: usize) -> Option<Self> {
@@ -949,6 +968,20 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
             }
         }
         let l1 = ft_l1();
+        let mut tdz = [0.0f32; 32];
+        if s.nt > 0 {
+            threat_target::forward(p, sh, s, |i| pw_at(acc, h, i), &mut tdz);
+            let t0 = sh.file_len();
+            for i in 0..h {
+                let x = pw_at(acc, h, i);
+                for (&t, &d) in s.t[..s.nt].iter().zip(&tdz) {
+                    g[t0 + threat_target::feat(t) * h + i] += d * x;
+                }
+            }
+            for (&t, &d) in s.t[..s.nt].iter().zip(&tdz) {
+                g[t0 + threat_target::THREAT_FEATURES * h + threat_target::feat(t)] += d;
+            }
+        }
         for i in 0..2 * h {
             let x = acc[i];
             let a = x.clamp(0.0, 1.0);
@@ -959,6 +992,9 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
             let mut e = 0.0f32;
             for k in 0..H1 {
                 e += dz[k] * q_w1(p[w1 + k * h + pi]);
+            }
+            if s.nt > 0 {
+                e = threat_target::add_dinput(p, sh, s, &tdz, pi, e);
             }
             dacc[i] = pw_dacc(x, grad * ow[i] * 2.0 * a, e + l1, acc[partner].clamp(0.0, 1.0));
         }
@@ -1480,7 +1516,7 @@ fn is_pw_w1(sh: Shape, i: usize) -> bool {
 fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     let mut out = Vec::with_capacity(sh.file_bytes());
     let (fc, ftb) = (ft_clip(), sh.ft_b());
-    for (i, &x) in p[..sh.len()].iter().enumerate() {
+    for (i, &x) in p[..sh.file_len()].iter().enumerate() {
         let x = if is_pw_w1(sh, i) { q_w1(x) } else { x };
         // `--ft-clip`: training keeps these in the box already (a guard).
         let x = if fc < CLIP && i < ftb { x.clamp(-fc, fc) } else { x };
@@ -1526,7 +1562,9 @@ fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
     let sh = Shape::from_file_bytes(bytes.len(), buckets, kb).unwrap_or_else(|| {
         panic!("{}: {} bytes is no ({kb}*768->H)x2->{buckets} net", path.display(), bytes.len())
     });
-    (dequantize(&bytes, sh), sh)
+    let mut p = dequantize(&bytes, sh);
+    p.resize(sh.len(), 0.0);
+    (p, sh)
 }
 
 /// Warm start: a net with `kb` king buckets from `path`, which may also be a
@@ -2449,6 +2487,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 assert!(s >= 1.0 && s * 127.0 <= 32767.0, "--ft-step: a step of at least 1 (quantised units)");
                 FT_STEP.store((s / QA).to_bits(), std::sync::atomic::Ordering::Relaxed)
             }
+            "--threat-target" => threat_target::set_weight(v().parse().unwrap()),
             "--ft-l1" => FT_L1.store(v().parse::<f32>().unwrap().to_bits(), std::sync::atomic::Ordering::Relaxed),
             "--half" => half = true,
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
@@ -2506,6 +2545,14 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         clip_ft(&mut p, sh, fac);
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-clip: NNUE_PAIR is not supported");
         println!("ft-clip {}: exported FT weights within +-{}", ft_clip(), (ft_clip() * QA).round());
+    }
+    if threat_target::on() {
+        assert!(sh.pw(), "--threat-target needs --head pairwise or pairwise-skip");
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--threat-target: NNUE_PAIR is not supported");
+        if resume.is_none() {
+            p[sh.file_len() + threat_target::THREAT_FEATURES * sh.h..sh.len()].fill(threat_target::BIAS_INIT);
+        }
+        println!("threat-target {}: temporary en-prise head ({} params, one sample in {} labelled), not exported", threat_target::weight(), sh.tt_len(), threat_target::EVERY);
     }
     if ft_step() > 0.0 {
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-step: NNUE_PAIR is not supported");
@@ -2699,6 +2746,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     (seen - start_seen) as f64 / secs,
                     path.display()
                 );
+                if threat_target::on() {
+                    println!("{}", threat_target::report(pm, sh, kl, &val, threads));
+                }
                 epoch_loss = 0.0;
                 epoch_n = 0;
             }
@@ -3592,8 +3642,9 @@ mod tests {
         let (mut acc, mut dacc) = (vec![0.0; 2 * sh.h], vec![0.0; 2 * sh.h]);
         let mut active = vec![0u8; sh.kb * INPUTS];
         let mut loss = 0.0f64;
-        for (r, &m) in recs.iter().zip(mirror) {
-            let s = decode(r, 0.5, sh.buckets, m, kl);
+        for (i, (r, &m)) in recs.iter().zip(mirror).enumerate() {
+            let mut s = decode(r, 0.5, sh.buckets, m, kl);
+            threat_target::label(i, r, m, &mut s);
             loss += train_sample(&merged, sh, &s, &mut g, &mut acc, &mut dacc) as f64;
             for side in 0..2 {
                 for &f in &s.f[side][..s.n] {
@@ -3954,6 +4005,102 @@ mod tests {
         }
       }
       NO_QAT.with(|c| c.set(false));
+    }
+
+    /// `--threat-target` (called in a child process): finite-difference
+    /// gradients of eval loss + weighted cross-entropy, batch trainer =
+    /// reference bit for bit, and an export without the temporary head.
+    pub(crate) fn threat_target_child() {
+        let base = Shape { h: 16, buckets: 2, kb: 1, hd: 2 };
+        let plain_len = base.len();
+        let mut rng = Rng::new(11);
+        let plain = init_params(base, &mut rng);
+        threat_target::set_weight(0.03);
+        assert_eq!(base.file_len(), plain_len);
+        assert_eq!(base.len(), plain_len + 768 * 17);
+        // The flag does not change the net's own initial params.
+        assert_eq!(init_params(base, &mut Rng::new(11))[..plain_len], plain[..]);
+
+        NO_QAT.with(|c| c.set(true));
+        for hd in [2, 3] {
+            let sh = Shape { hd, ..base };
+            let mut p = init_params(sh, &mut Rng::new(11));
+            for x in &mut p[sh.ft_b()..sh.out_w()] {
+                *x = 0.3;
+            }
+            let t0 = sh.file_len();
+            for x in &mut p[t0..] {
+                *x = rng.uniform(0.3);
+            }
+            let r = encode("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4 | 35 | 1.0").unwrap();
+            let mut s = decode(&r, 0.5, sh.buckets, false, NO_BUCKETS);
+            threat_target::label(0, &r, false, &mut s);
+            assert!(s.nt == 30 && s.t.iter().any(|t| t >> 15 == 1), "no labels");
+            let [_, b1, _, b2, _, _] = head_offs(sh, s.bucket);
+            p[b1..b1 + H1].fill(0.5);
+            p[b2..b2 + H2].fill(0.5);
+            let mut g = vec![0.0f32; sh.len()];
+            let (mut acc, mut dacc) = (vec![0.0; 2 * sh.h], vec![0.0; 2 * sh.h]);
+            train_sample(&p, sh, &s, &mut g, &mut acc, &mut dacc);
+            let loss = |p: &[f32], aux: bool| {
+                let mut acc = vec![0.0; 2 * sh.h];
+                let d = (sigmoid(forward(p, sh, &s, &mut acc)) - s.target) as f64;
+                let l = threat_target::forward(p, sh, &s, |i| pw_at(&acc, sh.h, i), &mut [0.0; 32]) as f64;
+                d * d + if aux { 0.03 * threat_target::EVERY as f64 * l } else { 0.0 }
+            };
+            let (f0, f1) = (s.f[0][0] as usize * sh.h, s.f[1][7] as usize * sh.h);
+            let fe = threat_target::feat(*s.t.iter().find(|&&t| t >> 15 == 1).unwrap());
+            let fq = threat_target::feat(s.t[3]);
+            let mut moved = 0;
+            for i in [f0, f0 + 3, f0 + 11, f1 + 5, f1 + 13, sh.ft_b() + 1, sh.ft_b() + 9, t0 + fe * 16, t0 + fe * 16 + 9, t0 + fq * 16 + 4, t0 + 768 * 16 + fe, t0 + 768 * 16 + fq] {
+                let eps = 1e-3;
+                let (mut a, mut b) = (p.clone(), p.clone());
+                a[i] += eps;
+                b[i] -= eps;
+                let num = |aux| (loss(&a, aux) - loss(&b, aux)) / (2.0 * eps as f64);
+                let n = num(true);
+                assert!((n - g[i] as f64).abs() < 2e-4 + 1e-2 * n.abs(), "hd {hd} param {i}: numeric {n} vs analytic {}", g[i]);
+                moved += (i < t0 && (n - num(false)).abs() > 1e-3) as usize;
+            }
+            assert!(moved >= 3, "the extra loss does not reach the feature transformer ({moved})");
+            // Export: the plain net's size and bytes, whatever the head holds.
+            let q = quantize(&p, sh);
+            assert_eq!(q.len(), 2 * plain_len);
+            p[t0..].fill(0.0);
+            assert_eq!(quantize(&p, sh), q);
+        }
+        NO_QAT.with(|c| c.set(false));
+
+        for (h, buckets, kl, factorise, hd) in [(32, 8, NO_BUCKETS, false, 2), (64, 2, KingLayout::by_name("kb4"), true, 2), (64, 8, KingLayout::by_name("kb8m"), true, 3)] {
+            let sh = Shape { h, buckets, kb: kl.kb(), hd };
+            let fac = Fac::new(sh, factorise);
+            let mut rng = Rng::new(13);
+            let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+            p[sh.ft_b()..sh.out_w()].fill(0.2);
+            for x in &mut p[sh.file_len()..sh.len()] {
+                *x = rng.uniform(0.1);
+            }
+            let (recs, mirror) = test_recs(301);
+            let n = p.len();
+            let mut ropt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+            let (gref, lref, pref) = reference_step(&p, sh, kl, fac, false, &recs, &mirror, &mut ropt);
+            assert!(gref[sh.file_len()..].iter().any(|&x| x != 0.0), "no gradient");
+            for isa in isas() {
+                for threads in [1, 3] {
+                    let what = format!("H={h} hd={hd} {} {isa:?} threads={threads}", kl.name);
+                    let mut bt = batch::BatchTrainer::new(sh, 64, true, fac.fl, false);
+                    bt.isa = isa;
+                    let mut p2 = p.clone();
+                    let mut opt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+                    batch::Pool::with(threads, |pool| {
+                        assert_eq!(bt.batch(pool, &p2, &recs, &mirror, 0.5, kl), lref, "{what}: loss");
+                        assert!(bt.gradient().iter().zip(&gref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: gradient");
+                        bt.adam(pool, &mut p2, &mut opt, 1e-3, 0.01, 1.0 / recs.len() as f32);
+                    });
+                    assert!(p2.iter().zip(&pref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: Adam step");
+                }
+            }
+        }
     }
 
     #[test]
