@@ -1064,6 +1064,7 @@ struct EngineState {
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
     pawn_history: Box<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
     corr: Box<search::CorrectionHistory>,
+    gains: Box<search::EvalGain>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
     searches_since_decay: u8,
@@ -1141,6 +1142,7 @@ impl EngineState {
             capture_history: [[[[0; 6]; 64]; 6]; 2],
             pawn_history: Box::new([[[0; 64]; 12]; search::PAWN_HIST_SLOTS]),
             corr: search::CorrectionHistory::new_boxed(),
+            gains: search::EvalGain::new_boxed(),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
             searches_since_decay: 0,
@@ -1208,6 +1210,7 @@ impl EngineState {
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
+        self.gains.clear();
         self.searches_since_decay = 0;
     }
 
@@ -1273,6 +1276,7 @@ impl EngineState {
             capture_history: self.capture_history,
             pawn_history: self.pawn_history.clone(),
             corr: self.corr.clone(),
+            gains: self.gains.clone(),
             search_params: self.search_params,
             lmr_table: self.lmr_table,
             searches_since_decay: 0,

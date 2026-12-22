@@ -269,6 +269,82 @@ pub(crate) static ACTIVE_GO: AtomicU64 = AtomicU64::new(0);
 /// Set by the stdin reader on quit or EOF.
 pub(crate) static INPUT_CLOSED: AtomicBool = AtomicBool::new(false);
 
+/// Predicts a child's raw static eval from its parent's, so that the net need
+/// not run when the prediction alone settles the decision (`Search::predict`).
+/// `gain` = -(child raw) - (parent raw): what the move did to the mover's
+/// eval, as running means by (mover kind, captured kind, destination) and, for
+/// what that leaves, by (side, from, to).
+#[derive(Clone)]
+pub(crate) struct EvalGain {
+    step: [[[i16; 64]; 8]; 8],
+    from_to: [[i16; 4096]; 2],
+}
+
+/// The move into a ply, as `EvalGain` indexes it.
+#[derive(Clone, Copy, Default)]
+struct Step {
+    kind: u8,
+    cap: u8,
+    to_rel: u8,
+    side: u8,
+    from_to: u16,
+    /// False for a null move or an unknown step.
+    known: bool,
+}
+
+impl Step {
+    #[inline(always)]
+    fn new(mv: Move, undo: &Undo) -> Self {
+        let side = color_index(undo.moved_piece.color) as u8;
+        Self {
+            kind: undo.moved_piece.kind as u8,
+            cap: if mv.promotion().is_some() { 7 } else { undo.captured.map_or(0, |p| p.kind as u8 + 1) },
+            to_rel: if side == 0 { mv.to() } else { mv.to() ^ 56 },
+            side,
+            from_to: mv.from() as u16 * 64 + mv.to() as u16,
+            known: true,
+        }
+    }
+}
+
+/// Weights (1/64) of the by-piece mean, the from-to mean and the siblings' mean;
+/// least squares on our own searches.
+const GAIN_W: [i32; 3] = [54, 38, 48];
+
+/// Table fixed point: 1/16 cp.
+const GAIN_ONE: i32 = 16;
+
+impl EvalGain {
+    pub(crate) fn new_boxed() -> Box<Self> {
+        Box::new(Self { step: [[[0; 64]; 8]; 8], from_to: [[0; 4096]; 2] })
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self { step: [[[0; 64]; 8]; 8], from_to: [[0; 4096]; 2] };
+    }
+
+    /// (by-piece mean, from-to mean of the rest), 1/16 cp.
+    #[inline(always)]
+    fn get(&self, s: Step) -> (i32, i32) {
+        (
+            self.step[s.kind as usize & 7][s.cap as usize & 7][s.to_rel as usize & 63] as i32,
+            self.from_to[s.side as usize & 1][s.from_to as usize & 4095] as i32,
+        )
+    }
+
+    /// Learns `gain` (cp); returns what the by-piece mean left unexplained (1/16 cp).
+    #[inline(always)]
+    fn learn(&mut self, s: Step, gain: i32) -> i32 {
+        let g = gain.clamp(-600, 600) * GAIN_ONE;
+        let t = &mut self.step[s.kind as usize & 7][s.cap as usize & 7][s.to_rel as usize & 63];
+        let rest = g - *t as i32;
+        *t += (rest / 32) as i16;
+        let f = &mut self.from_to[s.side as usize & 1][s.from_to as usize & 4095];
+        *f += ((rest - *f as i32) / 16) as i16;
+        rest
+    }
+}
+
 fn stop_requested() -> bool {
     let active = ACTIVE_GO.load(Ordering::Relaxed);
     active != 0 && STOP_UPTO.load(Ordering::Relaxed) >= active
@@ -381,6 +457,12 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// Per ply, for `EvalGain`: the net's eval (NO_EVAL in check), the move
+    /// into the ply, and the sum and count of the unexplained gains of the
+    /// moves made from it so far.
+    raw_evals: [i32; MAX_PLY],
+    steps: [Step; MAX_PLY],
+    gain_rest: [(i32, i32); MAX_PLY],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -427,12 +509,44 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            raw_evals: [NO_EVAL; MAX_PLY],
+            steps: [Step::default(); MAX_PLY],
+            gain_rest: [(0, 0); MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
         }
+    }
+
+    /// The raw eval of the position at `ply` (side to move's view) as
+    /// predicted from its parent's eval and the move between them.
+    #[inline(always)]
+    fn predict(&self, gains: &EvalGain, ply: usize) -> Option<i32> {
+        let step = self.steps[ply];
+        let parent = self.raw_evals[ply - 1];
+        if !step.known || parent == NO_EVAL {
+            return None;
+        }
+        let (a, b) = gains.get(step);
+        let (sum, n) = self.gain_rest[ply - 1];
+        let g = a * GAIN_W[0] + b * GAIN_W[1] + sum / (n + 1) * GAIN_W[2];
+        Some(-parent - g / (64 * GAIN_ONE))
+    }
+
+    /// Records the net's eval of the position at `ply` and learns the gain of
+    /// the move into it.
+    #[inline(always)]
+    fn note_eval(&mut self, gains: &mut EvalGain, ply: usize, raw: i32) {
+        self.raw_evals[ply] = raw;
+        self.gain_rest[ply] = (0, 0);
+        if ply == 0 || !self.steps[ply].known || self.raw_evals[ply - 1] == NO_EVAL || raw == NO_EVAL {
+            return;
+        }
+        let rest = gains.learn(self.steps[ply], -raw - self.raw_evals[ply - 1]);
+        let (sum, n) = self.gain_rest[ply - 1];
+        self.gain_rest[ply - 1] = (sum + rest, n + 1);
     }
 
     /// Add the nodes searched since the last flush to the shared total.
@@ -692,6 +806,17 @@ fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Bo
 
 fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) -> Option<Move> {
     prev_move.and_then(|mv| engine.counter_moves[color_index(side)][mv.from() as usize][mv.to() as usize])
+}
+
+/// Reverse futility margin at `depth`.
+#[inline(always)]
+fn rfp_margin(params: &SearchParams, depth: i32, improving: bool) -> i32 {
+    let margin = match depth {
+        1 => params.reverse_futility_margin_d1,
+        2 => params.reverse_futility_margin_d2,
+        d => params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+    };
+    if improving { margin - margin / 4 } else { margin }
 }
 
 /// Tightens a static eval with the TT entry's score bound, if not a mate score.
@@ -1549,12 +1674,15 @@ fn search_root(
     // The root's static eval, computed as negamax computes a node's, so the
     // ply-2 nodes' `improving` has something to compare with (it was always
     // NO_EVAL here, so improving was false at every ply-2 node).
+    search.raw_evals[0] = NO_EVAL;
+    search.gain_rest[0] = (0, 0);
     search.static_evals[0] = if board.is_in_check(board.side_to_move) {
         NO_EVAL
     } else {
         let raw = root_entry
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
+        search.raw_evals[0] = raw;
         let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
         tt_refine_eval(root_entry, corr, 0)
     };
@@ -1582,6 +1710,7 @@ fn search_root(
 
         let nodes_before = search.nodes;
         let undo = board.make_move(mv);
+        search.steps[1] = Step::new(mv, &undo);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
 
@@ -1903,12 +2032,32 @@ fn negamax_body(
     let raw_static_eval = if in_check {
         None
     } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
+        let known = tt_entry.and_then(|entry| entry.static_eval()).or_else(|| engine.eval_cache.get(key));
+        // Lazy evaluation: where the predicted eval clears the reverse
+        // futility bound by LazyRfpMargin, prune without running the net.
+        if known.is_none()
+            && tt_entry.is_none()
+            && !pv_node
+            && excluded.is_none()
+            && depth <= RFP_MAX_DEPTH
+            && beta.abs() < MATE_SCORE - 1000
+            && crate::tunables::lazy_rfp_margin() < 1000
+        {
+            if let Some(raw) = search.predict(&engine.gains, ply) {
+                let se = engine.corr.apply(&CorrIdx::new(board, prev_move), scale_static_eval(board, raw, &engine.search_params))
+                    - crate::tunables::lazy_rfp_margin()
+                    - if search.steps[ply].cap != 0 { crate::tunables::lazy_capture_extra() } else { 0 };
+                let improving = ply >= 2 && search.static_evals[ply - 2] != NO_EVAL && se > search.static_evals[ply - 2];
+                if se - rfp_margin(&engine.search_params, depth, improving) >= beta {
+                    return se;
+                }
+            }
+        }
+        Some(known.unwrap_or_else(|| engine.eval_cache.eval(board, key)))
     };
+    if excluded.is_none() {
+        search.note_eval(&mut engine.gains, ply, raw_static_eval.unwrap_or(NO_EVAL));
+    }
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
@@ -1942,15 +2091,7 @@ fn negamax_body(
             && depth <= RFP_MAX_DEPTH
             && beta.abs() < MATE_SCORE - 1000
         {
-            let mut margin = match depth {
-                1 => params.reverse_futility_margin_d1,
-                2 => params.reverse_futility_margin_d2,
-                d => params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
-            };
-            if improving {
-                margin -= margin / 4;
-            }
-            if se - margin >= beta {
+            if se - rfp_margin(&params, depth, improving) >= beta {
                 return se;
             }
         }
@@ -1986,6 +2127,7 @@ fn negamax_body(
             engine.tt.prefetch(child_key);
             engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
+            search.steps[ply + 1] = Step::default();
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
@@ -2059,6 +2201,7 @@ fn negamax_body(
                     continue;
                 }
                 let undo = board.make_move(mv);
+                search.steps[(ply + 1).min(MAX_PLY - 1)] = Step::new(mv, &undo);
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
@@ -2401,6 +2544,7 @@ fn negamax_body(
         }
 
         let undo = board.make_move(mv);
+        search.steps[(ply + 1).min(MAX_PLY - 1)] = Step::new(mv, &undo);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
@@ -2486,9 +2630,17 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
+                // Lazy: a prediction LazyLmrMargin or more away decides instead.
+                if !gives_check && {
+                    let bar = alpha - crate::tunables::lmr_child_eval_margin();
+                    match engine.eval_cache.get(child_key) {
+                        Some(e) => -e > bar,
+                        None => match search.predict(&engine.gains, ply + 1) {
+                            Some(e) if (-e - bar).abs() > crate::tunables::lazy_lmr_margin() => -e > bar,
+                            _ => -engine.eval_cache.eval(board, child_key) > bar,
+                        },
+                    }
+                } {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
@@ -2757,12 +2909,31 @@ fn quiescence(
     let raw_static_eval = if in_check {
         None
     } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
+        let known = tt_entry.and_then(|entry| entry.static_eval()).or_else(|| engine.eval_cache.get(key));
+        // Lazy evaluation, as in negamax: a predicted eval that clears beta
+        // by LazyStandPatMargin stands pat without running the net.
+        if known.is_none()
+            && tt_entry.is_none()
+            && ply > 0
+            && ply < MAX_PLY
+            && beta - alpha <= 1
+            && beta.abs() < MATE_SCORE - 1000
+            && crate::tunables::lazy_stand_pat_margin() < 1000
+        {
+            if let Some(raw) = search.predict(&engine.gains, ply) {
+                let se = engine.corr.apply(&CorrIdx::new(board, prev_move), scale_static_eval(board, raw, &engine.search_params))
+                    - crate::tunables::lazy_stand_pat_margin()
+                    - if search.steps[ply].cap != 0 { crate::tunables::lazy_capture_extra() } else { 0 };
+                if se >= beta {
+                    return se;
+                }
+            }
+        }
+        Some(known.unwrap_or_else(|| engine.eval_cache.eval(board, key)))
     };
+    if ply < MAX_PLY {
+        search.note_eval(&mut engine.gains, ply, raw_static_eval.unwrap_or(NO_EVAL));
+    }
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .map(|raw| scale_static_eval(board, raw, &engine.search_params))
@@ -2808,6 +2979,7 @@ fn quiescence(
         engine.eval_cache.prefetch(early);
 
         let undo = board.make_move(mv);
+        search.steps[(ply + 1).min(MAX_PLY - 1)] = Step::new(mv, &undo);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
@@ -3501,6 +3673,37 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn eval_gain_predicts_a_repeated_move() {
+        let mut gains = EvalGain::new_boxed();
+        let mut search = Search::new(None);
+        let step = Step { kind: 1, cap: 0, to_rel: 21, side: 0, from_to: 6 * 64 + 21, known: true };
+        // Unknown until the parent has an eval; never for an unknown step.
+        search.steps[1] = step;
+        assert_eq!(search.predict(&gains, 1), None);
+        search.raw_evals[0] = 100;
+        assert_eq!(search.predict(&gains, 1), Some(-100));
+        // A move that always gains 80 cp: the prediction converges on it.
+        for _ in 0..400 {
+            search.gain_rest[0] = (0, 0);
+            search.note_eval(&mut gains, 1, -180);
+        }
+        let p = search.predict(&gains, 1).unwrap();
+        assert!((-180..=-160).contains(&p), "{p}");
+        // The table entries stay in i16 whatever they are fed.
+        for raw in [-30000, 30000] {
+            for _ in 0..2000 {
+                search.note_eval(&mut gains, 1, raw);
+            }
+            assert!(gains.get(step).0.abs() <= 600 * GAIN_ONE);
+        }
+        // A side in check has no eval, and a null move no step.
+        search.note_eval(&mut gains, 1, NO_EVAL);
+        assert_eq!(search.raw_evals[1], NO_EVAL);
+        search.steps[1] = Step::default();
+        assert_eq!(search.predict(&gains, 1), None);
+    }
 
     #[test]
     fn clock_limits_honour_movestogo() {
