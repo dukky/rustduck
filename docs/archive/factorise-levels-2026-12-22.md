@@ -110,3 +110,29 @@ its folded weights and n_r = its occurrences in the measured batches. Size R = s
 3. If 2 fails: F = W = a, K = M = b with b/a = 0.5, then 0.25, a matched as in 1; take the first that passes. If none does, no arm.
 
 Not part of the choice, but reported: the net change over the 50 steps, blocks, and the control with a second seed. Losses are not looked at.
+
+**Result: s = 0.53 for every level (`--levels-lr 0.53,0.53,0.53,0.53`).** The confound was large: unscaled, the four-level version moves a folded
+weight 1.9 times as far per step as the control, close to the limit of 2, at every rate and for common and rare rows alike.
+
+| size ratio, levels / control | early, 2e-4 | middle, 1e-4 | late, 1e-5 | mean |
+|---|---|---|---|---|
+| plain, one step | 1.887 | 1.893 | 1.919 | 1.900 |
+| plain, net change over 50 steps | 1.830 | 1.810 | 1.886 | |
+| 0.53, one step | 1.016 | 1.020 | 1.022 | 1.019 |
+| 0.53, net change over 50 steps | 1.011 | 1.014 | 1.020 | |
+| 0.53, rows in 10-50% of batches (0.3% of occurrences) | 0.962 | 0.965 | 0.967 | |
+| 0.53, rows in 50-99% (4.7%) | 0.977 | 0.978 | 0.980 | |
+| 0.53, rows in over 99% (94.9%) | 1.018 | 1.021 | 1.024 | |
+| 0.53, blocks with at least 1% of occurrences | 0.975-1.036 | 0.980-1.042 | 0.979-1.047 | |
+
+The control with a second seed is within 0.9% of the first (early point). Rule 1 and 2 pass; step 3 was not needed. Early and late points ran on the
+desktop with the arm's own source list (shuffle buffer 1M records), the middle one on a server with cuts of `pool8`, L1013 and T80 April (36% T80).
+Not covered: rates after long training with settled moments (the later points start from the finished control with fresh moments), and the
+fp16 forward. With wd 0, one multiplier for all levels is the same as a lower learning rate for the FT weights only.
+
+**Checks.** CPU: batch trainer against the reference bit for bit with multipliers on and off, every instruction set; K = M = 0 equals the flat
+factoriser bit for bit. CUDA: the AdamW kernels run thread by thread on a CPU equal a naive reference exactly, dense and lazy, for multipliers
+of 1, 0.53-like and mixed (lazy differs by up to 9e-8 with `--ft-clip`, which the README already excludes); leaving the multiplier out of the lazy
+replay is caught. The built CUDA binary has not run on a GPU yet: the launcher's preflight compares it with the CPU trainer first.
+
+**Next.** One 1/10 arm, seed 1, against `ctl-s1`. Pass: val-g19 <= 0.019323, then seed 2 with its control. Otherwise weight sharing is parked.
