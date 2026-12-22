@@ -1,4 +1,5 @@
 use super::*;
+use crate::{plog, probe as pr};
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1300,6 +1301,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             completed_depth = d;
+            pr::p().iters.push((d, best_move.map_or(0, pr::id), best_score, search.nodes));
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
             }
@@ -1543,6 +1545,7 @@ fn search_root(
     root_moves: &mut Vec<Move>,
     rep_stack: &mut Vec<u64>,
 ) -> (i32, Option<Move>, bool) {
+    pr::p().root_depth = depth;
     let alpha_orig = alpha;
     let root_entry = engine.tt.probe(key);
     let tt_move = root_entry.and_then(|e| e.best);
@@ -1584,6 +1587,7 @@ fn search_root(
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
+        pr::step(1, Some(mv));
 
         let mut score;
         if idx == 0 {
@@ -1857,7 +1861,13 @@ fn negamax_body(
     // Singular verification searches omit one move. Quiescence searches
     // the unrestricted node, so verification needs at least one full ply.
     let excluded = search.excluded[ply];
+    let w = excluded.is_none() && pr::watched(ply);
+    if w {
+        plog!("[D{} n{} d{} a{} b{} cut{}", pr::p().root_depth, search.nodes, depth, alpha, beta, cut_node as u8);
+    }
+    let n0 = search.nodes;
     if depth <= 0 {
+        if w { plog!(" qs]"); }
         if excluded.is_none() {
             return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
         }
@@ -1879,11 +1889,16 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
-            match entry.bound {
-                Bound::Exact => return tt_score,
-                Bound::Lower if tt_score >= beta => return tt_score,
-                Bound::Upper if tt_score <= alpha => return tt_score,
-                _ => {}
+            let cut = match entry.bound {
+                Bound::Exact => true,
+                Bound::Lower => tt_score >= beta,
+                Bound::Upper => tt_score <= alpha,
+                #[allow(unreachable_patterns)]
+                _ => false,
+            };
+            if cut && !pr::hit(pr::TTCUT, depth, ply, n0) {
+                if w { plog!(" ttcut{}@{}]", tt_score, entry.depth); }
+                return tt_score;
             }
         }
     }
@@ -1932,7 +1947,8 @@ fn negamax_body(
             } else {
                 crate::tunables::razor_margin_d2()
             };
-            if se + margin <= alpha {
+            if se + margin <= alpha && !pr::hit(pr::RAZOR, depth, ply, n0) {
+                if w { plog!(" razor]"); }
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
         }
@@ -1950,7 +1966,8 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
-            if se - margin >= beta {
+            if se - margin >= beta && !pr::hit(pr::RFP, depth, ply, n0) {
+                if w { plog!(" rfp]"); }
                 return se;
             }
         }
@@ -1961,7 +1978,8 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
-    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() && !pr::hit(pr::IIR, depth, ply, n0) {
+        if w { plog!(" iir"); }
         depth -= 1;
     }
 
@@ -1986,6 +2004,7 @@ fn negamax_body(
             engine.tt.prefetch(child_key);
             engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
+            pr::step(ply + 1, None);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
@@ -2015,7 +2034,8 @@ fn negamax_body(
             if search.stop {
                 return 0;
             }
-            if score >= beta {
+            if score >= beta && !pr::hit(pr::NMP, depth, ply, n0) {
+                if w { plog!(" nmp]"); }
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -2063,6 +2083,7 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+                pr::step(ply + 1, Some(mv));
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -2097,7 +2118,8 @@ fn negamax_body(
                 if search.stop {
                     return 0;
                 }
-                if score >= probcut_beta {
+                if score >= probcut_beta && !pr::hit(pr::PROBCUT, depth, ply, n0) {
+                    if w { plog!(" probcut:{}]", move_to_uci(mv)); }
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2114,7 +2136,7 @@ fn negamax_body(
     }
 
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
-    let killers = search.killers[ply];
+    let killers = if search.killers[ply][0].is_some() && pr::hit(pr::KILLERS, depth, ply, n0) { [None; 2] } else { search.killers[ply] };
     let pawn_slot = pawn_slot(board);
     let Some(mut picker) = MovePicker::new(
         board,
@@ -2156,8 +2178,21 @@ fn negamax_body(
         se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2
     });
     futile_node &= node_futility <= alpha;
+    // Probe state: None = undecided, Some(true) = this node's prunes are off.
+    let mut q_off: Option<bool> = None;
+    let mut c_off: Option<bool> = None;
+    let mut held: Option<(Move, Stage)> = None;
+    let mut order_seen = false;
+    let want = if w { pr::p().want } else { 0 };
+    let force = pr::p().force;
+    let mut forced_first = w && force >= 2;
 
     loop {
+        if futile_node && idx > 0 && picker.quiets_next() && !picker.bufs.unscored_quiets.is_empty()
+            && *q_off.get_or_insert_with(|| pr::hit(pr::QPRUNE, depth, ply, n0))
+        {
+            futile_node = false;
+        }
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -2179,9 +2214,35 @@ fn negamax_body(
                 }
             }
         }
-        let Some((mv, stage)) = picker.next(board, engine) else {
+        let next = if let Some(h) = held.take() { Some(h) } else { picker.next(board, engine) };
+        let Some((mut mv, mut stage)) = next else {
             break;
         };
+        if forced_first {
+            // Watched move first: pull it out of the legal moves; its later turn is skipped below.
+            forced_first = false;
+            let mut legal = Vec::new();
+            board.generate_legal_moves(false, &mut legal);
+            if pr::id(mv) != want {
+                if let Some(&x) = legal.iter().find(|m| pr::id(**m) == want) {
+                    held = Some((mv, stage));
+                    mv = x;
+                    stage = if is_tactical_move(board, x) { Stage::GoodCapture } else { Stage::PriorityQuiet };
+                }
+            }
+        } else if w && force >= 2 && pr::id(mv) == want && idx > 0 {
+            continue;
+        }
+        if !order_seen && matches!(stage, Stage::Quiet) {
+            order_seen = true;
+            if pr::hit(pr::ORDER, depth, ply, n0) {
+                if let Some(second) = picker.next(board, engine) {
+                    held = Some((mv, stage));
+                    (mv, stage) = second;
+                }
+            }
+        }
+        let mine = w && pr::id(mv) == want;
         if Some(mv) == excluded {
             continue;
         }
@@ -2234,8 +2295,9 @@ fn negamax_body(
                         return 0;
                     }
                     if s < singular_beta {
-                        extension = 1;
-                    } else if singular_beta >= beta && beta - alpha <= 1 {
+                        extension = i32::from(!pr::hit(pr::SE_EXT, depth, ply, n0));
+                    } else if singular_beta >= beta && beta - alpha <= 1 && !pr::hit(pr::MULTICUT, depth, ply, n0) {
+                        if w { plog!(" multicut]"); }
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
                         return singular_beta
@@ -2243,7 +2305,7 @@ fn negamax_body(
                     } else if tt_score >= beta {
                         // Negative extension: not singular, and the TT score
                         // already beats beta, so an alternative likely cuts too.
-                        extension = -params.se_negative_extension;
+                        extension = if pr::hit(pr::SE_NEG, depth, ply, n0) { 0 } else { -params.se_negative_extension };
                     }
                 }
             }
@@ -2308,7 +2370,10 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
-            if idx >= limit.max(1) {
+            if idx >= limit.max(1) && !(mine && force > 0)
+                && !*q_off.get_or_insert_with(|| pr::hit(pr::QPRUNE, depth, ply, n0))
+            {
+                if w && (mine || want != 0) { plog!(" lmp@{}", idx); }
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
@@ -2342,7 +2407,10 @@ fn negamax_body(
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
-                if !ci.gives_check(board, mv) {
+                if !ci.gives_check(board, mv) && !(mine && force > 0)
+                    && !*q_off.get_or_insert_with(|| pr::hit(pr::QPRUNE, depth, ply, n0))
+                {
+                    if w { plog!(" fut@{}", idx); }
                     best = best.max(futility_value);
                     if futile_node {
                         futile_node = false;
@@ -2373,7 +2441,11 @@ fn negamax_body(
             } else {
                 0
             };
-            if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin)) {
+            if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin))
+                && !(mine && force > 0)
+                && !*q_off.get_or_insert_with(|| pr::hit(pr::QPRUNE, depth, ply, n0))
+            {
+                if mine { plog!(" *seeq"); }
                 continue;
             }
         }
@@ -2396,7 +2468,10 @@ fn negamax_body(
                 mv,
                 -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
             )
+            && !(mine && force > 0)
+            && !*c_off.get_or_insert_with(|| pr::hit(pr::CAPSEE, depth, ply, n0))
         {
+            if mine { plog!(" *seec"); }
             continue;
         }
 
@@ -2406,13 +2481,17 @@ fn negamax_body(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        pr::step(ply + 1, Some(mv));
+        // Control: one ply more or less for any searched move.
+        let nudge = if pr::hit(pr::EDGE_UP, depth, ply, n0) { 1 } else { 0 }
+            - if depth >= 2 && pr::hit(pr::EDGE_DN, depth, ply, n0) { 1 } else { 0 };
         let gives_check = board.is_in_check(board.side_to_move);
 
         let mut score;
         if idx == 0 {
             score = -negamax(
                 board,
-                depth - 1 + extension,
+                depth - 1 + extension + nudge,
                 -beta,
                 -alpha,
                 ply + 1,
@@ -2518,8 +2597,17 @@ fn negamax_body(
             } else {
                 0
             };
+            let mut reduction = if mine && force > 0 { 0 } else { reduction };
+            if reduction > 0 && pr::hit(pr::LMR_LESS, depth, ply, n0) {
+                reduction -= 1;
+            }
+            if quiet && !in_check && depth >= params.lmr_min_depth && idx >= params.lmr_min_move_index
+                && depth - 1 - reduction > 0 && pr::hit(pr::LMR_MORE, depth, ply, n0)
+            {
+                reduction += 1;
+            }
             let reduced = reduction > 0;
-            let reduced_depth = (depth - 1 - reduction).max(0);
+            let reduced_depth = (depth - 1 - reduction + nudge).max(0);
 
             score = -negamax(
                 board,
@@ -2537,7 +2625,8 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
-            if reduced && score > alpha && !search.stop {
+            if w { plog!(" {}{}#{}r{}:{}", if mine { "*" } else { "" }, move_to_uci(mv), idx, reduction, score); }
+            if reduced && !search.stop && (score > alpha || pr::hit(pr::VERIFY, depth, ply, n0)) {
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2581,6 +2670,7 @@ fn negamax_body(
             return 0;
         }
 
+        if w { plog!(" {}{}#{}:{}", if mine { "*" } else { "" }, move_to_uci(mv), idx, score); }
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -2589,6 +2679,7 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if w { plog!(" CUT]"); }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2648,6 +2739,7 @@ fn negamax_body(
         idx += 1;
     }
 
+    if w { plog!(" LOW{}]", best); }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };

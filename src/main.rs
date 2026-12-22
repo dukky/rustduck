@@ -10,6 +10,7 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod psqt;
+mod probe;
 mod search;
 mod syzygy;
 mod tt;
@@ -1463,6 +1464,10 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        if cmd.starts_with("probe ") {
+            probe::handle(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("bench") {
