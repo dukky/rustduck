@@ -736,10 +736,12 @@ impl Board {
     }
 
     fn make_move(&mut self, mv: Move) -> Undo {
+        crate::pm::mark(10000+line!());
         if let Some(mut st) = self.nnue.take() {
             st.push_move(self, mv);
             self.nnue = Some(st);
         }
+        crate::pm::mark(10000+line!());
         let moving_piece = self.squares[mv.from() as usize].unwrap();
         let mut captured = self.squares[mv.to() as usize];
         let mut captured_sq = if captured.is_some() { mv.to() } else { NO_SQUARE };
@@ -754,12 +756,14 @@ impl Board {
             moved_piece: moving_piece,
         };
 
+        crate::pm::mark(10000+line!());
         if moving_piece.kind == PieceType::Pawn || captured.is_some() {
             self.halfmove_clock = 0;
         } else {
             self.halfmove_clock += 1;
         }
 
+        crate::pm::mark(10000+line!());
         self.squares[mv.from() as usize] = None;
 
         if mv.is_en_passant() {
@@ -778,6 +782,7 @@ impl Board {
             self.acc_remove(mv.to(), cp);
         }
 
+        crate::pm::mark(10000+line!());
         let mut placed = moving_piece;
         if let Some(promo) = mv.promotion() {
             placed.kind = promo;
@@ -787,6 +792,7 @@ impl Board {
             self.acc_shift(mv.from(), mv.to(), moving_piece);
         }
         self.squares[mv.to() as usize] = Some(placed);
+        crate::pm::mark(10000+line!());
         if moving_piece.kind == PieceType::King {
             if moving_piece.color == Color::White {
                 self.white_king_sq = Some(mv.to());
@@ -795,6 +801,7 @@ impl Board {
             }
         }
 
+        crate::pm::mark(10000+line!());
         if mv.is_castle() {
             let rook_shift = match mv.to() {
                 6 => Some((7u8, 5u8, Color::White)),
@@ -814,6 +821,7 @@ impl Board {
             }
         }
 
+        crate::pm::mark(10000+line!());
         self.en_passant = None;
         if moving_piece.kind == PieceType::Pawn {
             let from_rank = mv.from() / 8;
@@ -829,6 +837,7 @@ impl Board {
             }
         }
 
+        crate::pm::mark(10000+line!());
         // Castling rights: a king or rook leaving its home square, or a capture on a
         // rook's home square, removes the rights tied to it (one table lookup per square).
         self.castling &= CASTLE_MASK[mv.from() as usize] & CASTLE_MASK[mv.to() as usize];
@@ -836,6 +845,7 @@ impl Board {
         if self.side_to_move == Color::Black {
             self.fullmove_number += 1;
         }
+        crate::pm::mark(10000+line!());
         self.side_to_move = self.side_to_move.opposite();
 
         Undo {
