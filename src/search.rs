@@ -1118,6 +1118,16 @@ pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) ->
     false
 }
 
+/// The only earlier occurrence is one game position before the root, so a
+/// return to it cannot yet be claimed as a draw.
+#[cold]
+fn is_pre_root_twofold(rep_stack: &[u64], key: u64, halfmove_clock: u32, ply: usize) -> bool {
+    let last = rep_stack.len() - 1;
+    let limit = (halfmove_clock as usize).min(last);
+    let mut earlier = (4..=limit).step_by(2).filter(|&back| rep_stack[last - back] == key);
+    earlier.next().is_some_and(|back| back > ply) && earlier.next().is_none()
+}
+
 /// The side to move can play a reversible move back into a position that
 /// `is_repetition` would score as a draw (see `cycle.rs`). The scan stops at
 /// the last null move on the path.
@@ -1802,6 +1812,23 @@ fn negamax(
         return fifty_move_score(board, ply);
     }
     if is_repetition(rep_stack, key, board.halfmove_clock) {
+        // One earlier occurrence is scored as a draw everywhere: a useful
+        // shortcut that also steers away from repeating when ahead. Right
+        // after the root, make sure it does not hide a short forced mate.
+        if ply <= 2
+            && depth > 0
+            && search.excluded[ply].is_none()
+            && is_pre_root_twofold(rep_stack, key, board.halfmove_clock, ply)
+        {
+            let score = negamax_body(
+                board, depth.min(3), alpha, beta, ply, search, engine, rep_stack, key, prev_move, false,
+                known_in_check, cut_node,
+            );
+            let proven = if score > 0 { score > alpha } else { score < beta };
+            if score.abs() >= MATE_SCORE - 1000 && proven {
+                return score;
+            }
+        }
         return 0;
     }
     if is_insufficient_material(board) {
