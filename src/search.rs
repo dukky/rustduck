@@ -381,6 +381,10 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// raw eval per ply, (captured kind+1, mover kind, from, to) of the move into each ply
+    raw_evals: [i32; MAX_PLY],
+    step: [(u8, u8, u8, u8); MAX_PLY],
+    lmr_key: u64,
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -427,6 +431,9 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            raw_evals: [NO_EVAL; MAX_PLY],
+            step: [(0, 0, 0, 0); MAX_PLY],
+            lmr_key: 0,
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1549,6 +1556,7 @@ fn search_root(
     // The root's static eval, computed as negamax computes a node's, so the
     // ply-2 nodes' `improving` has something to compare with (it was always
     // NO_EVAL here, so improving was false at every ply-2 node).
+    search.raw_evals[0] = if board.is_in_check(board.side_to_move) { NO_EVAL } else { engine.eval_cache.eval(board, key) };
     search.static_evals[0] = if board.is_in_check(board.side_to_move) {
         NO_EVAL
     } else {
@@ -1582,6 +1590,7 @@ fn search_root(
 
         let nodes_before = search.nodes;
         let undo = board.make_move(mv);
+ { search.step[1] = (undo.captured.map_or(0, |p| p.kind as u8 + 1), undo.moved_piece.kind as u8 + if mv.promotion().is_some() { 8 } else { 0 }, mv.from(), mv.to()); }
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
 
@@ -1900,15 +1909,17 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+    let mut src = 0u8; // 0 TT, 1 cache, 2 computed here, 3 computed by the parent's LMR term
     let raw_static_eval = if in_check {
         None
     } else {
         Some(
             tt_entry
                 .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
+                .unwrap_or_else(|| { src = if engine.eval_cache.has(key) { if search.lmr_key == key { 3 } else { 1 } } else { 2 }; engine.eval_cache.eval(board, key) }),
         )
     };
+    if ply < MAX_PLY { search.raw_evals[ply] = raw_static_eval.unwrap_or(NO_EVAL); }
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
@@ -1925,6 +1936,18 @@ fn negamax_body(
 
     let params = engine.search_params;
 
+    if let (Some(se), Some(raw)) = (static_eval, raw_static_eval) {
+        // rfp threshold: cut when se >= thr
+        let mut margin = match depth {
+            1 => params.reverse_futility_margin_d1,
+            2 => params.reverse_futility_margin_d2,
+            d => params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+        };
+        if improving { margin -= margin / 4; }
+        let elig = excluded.is_none() && beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && beta.abs() < MATE_SCORE - 1000;
+        let pr = if ply > 0 { search.raw_evals[ply - 1] } else { NO_EVAL };
+        crate::dump::row(&[0, depth, i32::from(pv_node) + 2 * i32::from(elig) + 4 * i32::from(excluded.is_some()), pr, raw, se, beta + margin, alpha, src as i32, i32::from(improving)], search.step[ply.min(MAX_PLY - 1)], board);
+    }
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
@@ -1986,6 +2009,7 @@ fn negamax_body(
             engine.tt.prefetch(child_key);
             engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
+            if ply + 1 < MAX_PLY { search.step[ply + 1] = (15, 0, 0, 0); }
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
@@ -2059,6 +2083,7 @@ fn negamax_body(
                     continue;
                 }
                 let undo = board.make_move(mv);
+ if ply + 1 < MAX_PLY { search.step[ply + 1] = (undo.captured.map_or(0, |p| p.kind as u8 + 1), undo.moved_piece.kind as u8 + if mv.promotion().is_some() { 8 } else { 0 }, mv.from(), mv.to()); }
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
@@ -2401,6 +2426,7 @@ fn negamax_body(
         }
 
         let undo = board.make_move(mv);
+ if ply + 1 < MAX_PLY { search.step[ply + 1] = (undo.captured.map_or(0, |p| p.kind as u8 + 1), undo.moved_piece.kind as u8 + if mv.promotion().is_some() { 8 } else { 0 }, mv.from(), mv.to()); }
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
@@ -2486,6 +2512,11 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
+                if !gives_check && !engine.eval_cache.has(child_key) {
+                    search.lmr_key = child_key;
+                    let raw = engine.eval_cache.eval(board, child_key);
+                    crate::dump::row(&[2, depth, i32::from(pv_node), search.raw_evals[ply], raw, 0, alpha - crate::tunables::lmr_child_eval_margin(), 0, 2, 0], search.step[(ply + 1).min(MAX_PLY - 1)], board);
+                }
                 if !gives_check
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
@@ -2710,6 +2741,7 @@ fn quiescence(
         return 0;
     }
 
+    let handoff_here = handoff.is_some();
     let mut floor = -INF;
     if handoff.is_none() {
         if board.halfmove_clock >= 100 {
@@ -2754,15 +2786,17 @@ fn quiescence(
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
+    let mut src = 0u8; // 0 TT, 1 cache, 2 computed here, 3 computed by the parent's LMR term
     let raw_static_eval = if in_check {
         None
     } else {
         Some(
             tt_entry
                 .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
+                .unwrap_or_else(|| { src = if engine.eval_cache.has(key) { if search.lmr_key == key { 3 } else { 1 } } else { 2 }; engine.eval_cache.eval(board, key) }),
         )
     };
+    if ply < MAX_PLY { search.raw_evals[ply] = raw_static_eval.unwrap_or(NO_EVAL); }
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .map(|raw| scale_static_eval(board, raw, &engine.search_params))
@@ -2771,6 +2805,10 @@ fn quiescence(
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
     let mut best = floor;
+    if let (Some(se), Some(raw)) = (static_eval, raw_static_eval) {
+        let pr = if ply > 0 && ply < MAX_PLY { search.raw_evals[ply - 1] } else { NO_EVAL };
+        crate::dump::row(&[1, 0, i32::from(beta - alpha > 1), pr, raw, se, beta, alpha, src as i32, i32::from(handoff_here)], search.step[ply.min(MAX_PLY - 1)], board);
+    }
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
             return stand_pat;
@@ -2808,6 +2846,7 @@ fn quiescence(
         engine.eval_cache.prefetch(early);
 
         let undo = board.make_move(mv);
+ if ply + 1 < MAX_PLY { search.step[ply + 1] = (undo.captured.map_or(0, |p| p.kind as u8 + 1), undo.moved_piece.kind as u8 + if mv.promotion().is_some() { 8 } else { 0 }, mv.from(), mv.to()); }
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();

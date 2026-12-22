@@ -10,6 +10,7 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod psqt;
+mod dump;
 mod search;
 mod syzygy;
 mod tt;
@@ -1470,6 +1471,7 @@ fn uci_main() {
             continue;
         }
         if cmd == "quit" {
+            dump::flush();
             break;
         }
         if cmd == "stop" {
