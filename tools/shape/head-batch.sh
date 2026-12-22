@@ -9,7 +9,7 @@ args=()
 for n in same "$@"; do
   case $n in b[0-9]*) ;; *) [ -x $S/out/$n/v3 ] || ~/agent-runs/cpu.sh tools/shape/build.sh $n "${V[$n]%%|*}" "${V[$n]##*|}" || exit 1;; esac
   case $n in same) ;; b[0-9]*) [ -s $S/$n.bin ] || python3 tools/shape/mknet.py net/nnue.bin src/nnue_layout.rs $S/$n.bin --bias -${n#b}
-    args+=("$n=$S/out/same:EvalFile=$S/$n.bin");; *) args+=("$n=$S/out/$n");; esac
+    args+=("$n=$S/out/same:EvalFile=$S/$n.bin");; *) args+=("$n=$S/out/$n"); echo "$n $(printf "bench\nevalhash\nquit\n" | ~/agent-runs/cpu.sh $S/out/$n/native | grep -E "Nodes searched|eval hash" | tr "\n" " ")";; esac
 done
 export TAPE_FENS=$PWD/tools/shape/gamefens.txt TAPE_DEPTH=${DEPTH:-13} TAPE=$S/g${DEPTH:-13}
 [ -s $TAPE ] || printf "bench $TAPE_DEPTH\nquit\n" | TAPE_MODE=rec ~/agent-runs/cpu.sh $S/out/same/v3 | grep Nodes
