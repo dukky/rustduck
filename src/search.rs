@@ -714,7 +714,12 @@ struct PickerBufs {
     // need a malus, so a cutoff move never enters either list.
     quiets_tried: Vec<Move>,
     captures_tried: Vec<Move>,
+    /// Captures in generation order; their exchanges are resolved on demand.
+    captures: Vec<Capture>,
+    /// Non-losing captures, all scored: used only once two of them tie.
     good_captures: Vec<(Move, i32)>,
+    /// Good captures already yielded, in order (to rebuild `good_captures`).
+    picked: Vec<Move>,
     priority_quiets: Vec<(Move, i32)>,
     quiets: Vec<(Move, i32)>,
     bad_captures: Vec<(Move, i32)>,
@@ -732,6 +737,46 @@ impl PickerBufs {
         }
         self.unscored_quiets.clear();
         self.unscored_quiets.reserve(PICK_CAP);
+        self.captures.clear();
+        self.picked.clear();
+    }
+}
+
+/// What is known of a capture's exchange value.
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum Exchange {
+    Unknown,
+    NotLosing,
+    Exact(i32),
+    Losing,
+    Yielded,
+}
+
+/// A capture whose score is `base + 1024 * see` once `see` is known, and
+/// lies between `base` and `base + 1024 * gain` while only `see >= 0` is
+/// (an exchange never wins more than its first capture).
+#[derive(Copy, Clone)]
+struct Capture {
+    mv: Move,
+    base: i32,
+    gain: i32,
+    /// Capture-history part of the score, also used by the losing stage.
+    history: i32,
+    see: Exchange,
+}
+
+impl Capture {
+    #[inline(always)]
+    fn upper(&self) -> i32 {
+        self.base + 1024 * if let Exchange::Exact(v) = self.see { v } else { self.gain }
+    }
+
+    /// Replace what is known by the exact value.
+    fn resolve(&mut self, board: &Board) {
+        if !matches!(self.see, Exchange::Exact(_) | Exchange::Losing | Exchange::Yielded) {
+            let v = see(board, self.mv);
+            self.see = if v < 0 { Exchange::Losing } else { Exchange::Exact(v) };
+        }
     }
 }
 
@@ -777,6 +822,8 @@ struct MovePicker {
     tt_yielded: bool,
     /// Always initialised; taken only by `drop`, which returns it to the pool.
     bufs: std::mem::ManuallyDrop<Box<PickerBufs>>,
+    /// Losing captures are never yielded (quiescence out of check, ProbCut).
+    captures_only: bool,
     /// Opponent attack mask the quiet history was read with (see `history_threats`).
     threats: u64,
     /// What `score_quiets` needs, from the node's start.
@@ -835,6 +882,7 @@ impl MovePicker {
         let mut picker = Self {
             tt_move: None,
             tt_yielded: false,
+            captures_only,
             bufs: std::mem::ManuallyDrop::new(bufs),
             threats,
             maps,
@@ -854,17 +902,22 @@ impl MovePicker {
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
             if is_tactical_move(board, mv) {
-                let see_score = see(board, mv);
-                // Both capture-only callers discard the entire losing stage.
-                // TT moves above still use the caller's own SEE threshold.
-                if captures_only && see_score < 0 {
-                    continue;
-                }
-                let score = capture_stage_score_from_see(board, mv, see_score)
-                    + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
-                let e = (mv, score);
-                let b = &mut **picker.bufs;
-                push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
+                // Listed only: a node that cuts early never needs the
+                // exchanges of the captures it did not reach.
+                let history = if captures_only {
+                    0
+                } else {
+                    capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div()
+                };
+                let (gain, placed) = exchange_stakes(board, mv);
+                picker.bufs.captures.push(Capture {
+                    mv,
+                    base: capture_stage_score_from_see(board, mv, 0) + history,
+                    gain,
+                    history,
+                    // Losing the piece at once still does not lose material.
+                    see: if gain >= placed { Exchange::NotLosing } else { Exchange::Unknown },
+                });
                 continue;
             }
 
@@ -916,10 +969,91 @@ impl MovePicker {
         }
     }
 
+    /// The non-losing capture with the highest score, the same one (ties
+    /// included) as if every exchange had been computed up front. The best
+    /// upper bound is refined until nothing else can reach it.
+    fn next_good_capture(&mut self, board: &Board, take: bool) -> Option<Move> {
+        let b = &mut **self.bufs;
+        loop {
+            let (mut top, mut top_upper, mut rest) = (usize::MAX, i32::MIN, i32::MIN);
+            for (i, c) in b.captures.iter().enumerate() {
+                if matches!(c.see, Exchange::Losing | Exchange::Yielded) {
+                    continue;
+                }
+                let u = c.upper();
+                if u > top_upper {
+                    (top, top_upper, rest) = (i, u, top_upper);
+                } else {
+                    rest = rest.max(u);
+                }
+            }
+            let c = b.captures.get_mut(top)?;
+            let mv = c.mv;
+            match c.see {
+                Exchange::Exact(_) if top_upper > rest => {}
+                Exchange::NotLosing if c.base > rest => {}
+                Exchange::Unknown if c.base > rest => {
+                    c.see = if see_ge(board, c.mv, 0) { Exchange::NotLosing } else { Exchange::Losing };
+                    continue;
+                }
+                Exchange::Exact(_) => {
+                    // Equal to another bound: compute the rest, and if it is
+                    // a real tie let list positions decide, as they always did.
+                    let other = b.captures.iter_mut().find(|c| {
+                        matches!(c.see, Exchange::Unknown | Exchange::NotLosing) && c.upper() == top_upper
+                    });
+                    if let Some(o) = other {
+                        o.resolve(board);
+                        continue;
+                    }
+                    return if take { self.settle_tie(board) } else { Some(mv) };
+                }
+                _ => {
+                    c.resolve(board);
+                    continue;
+                }
+            }
+            if take {
+                b.captures[top].see = Exchange::Yielded;
+                b.picked.push(mv);
+            }
+            return Some(mv);
+        }
+    }
+
+    /// Two captures share the top score: rebuild the fully scored list as it
+    /// would stand now and use it from here on.
+    #[cold]
+    fn settle_tie(&mut self, board: &Board) -> Option<Move> {
+        let b = &mut **self.bufs;
+        for c in b.captures.iter_mut() {
+            let v = match c.see {
+                Exchange::Losing => continue,
+                Exchange::Exact(v) => v,
+                _ => see(board, c.mv),
+            };
+            if v < 0 {
+                c.see = Exchange::Losing;
+                continue;
+            }
+            b.good_captures.push((c.mv, c.base + 1024 * v));
+            c.see = Exchange::Yielded;
+        }
+        for &mv in &b.picked {
+            if let Some(i) = b.good_captures.iter().position(|e| e.0 == mv) {
+                b.good_captures.swap_remove(i);
+            }
+        }
+        take_best_scored(&mut b.good_captures)
+    }
+
     /// The next move comes from quiets that have not been scored yet.
     #[inline(always)]
-    fn quiets_next(&self) -> bool {
-        self.tt_yielded && self.bufs.good_captures.is_empty() && !self.bufs.unscored_quiets.is_empty()
+    fn quiets_next(&mut self, board: &Board) -> bool {
+        self.tt_yielded
+            && !self.bufs.unscored_quiets.is_empty()
+            && self.bufs.good_captures.is_empty()
+            && self.next_good_capture(board, false).is_none()
     }
 
     /// Drop the scored quiets for which `keep` is false. The kept ones come
@@ -960,6 +1094,14 @@ impl MovePicker {
         if let Some(mv) = take_best_scored(&mut self.bufs.good_captures) {
             return Some((mv, Stage::GoodCapture));
         }
+        if !self.bufs.captures.is_empty() {
+            if let Some(mv) = self.next_good_capture(board, true) {
+                return Some((mv, Stage::GoodCapture));
+            }
+            if self.captures_only {
+                return None;
+            }
+        }
         if !self.bufs.unscored_quiets.is_empty() {
             self.score_quiets(board, engine);
             self.bufs.unscored_quiets.clear();
@@ -968,7 +1110,15 @@ impl MovePicker {
             .map(|mv| (mv, Stage::PriorityQuiet))
             .or_else(|| take_best_scored(&mut self.bufs.quiets).map(|mv| (mv, Stage::Quiet)))
             .or_else(|| {
-                take_best_scored(&mut self.bufs.bad_captures).map(|mv| (mv, Stage::BadCapture))
+                let b = &mut **self.bufs;
+                // First time here: score the losers, in generation order.
+                for c in b.captures.drain(..) {
+                    if c.see == Exchange::Losing {
+                        let score = capture_stage_score_from_see(board, c.mv, see(board, c.mv)) + c.history;
+                        b.bad_captures.push((c.mv, score));
+                    }
+                }
+                take_best_scored(&mut b.bad_captures).map(|mv| (mv, Stage::BadCapture))
             })
     }
 }
@@ -2158,7 +2308,7 @@ fn negamax_body(
     futile_node &= node_futility <= alpha;
 
     loop {
-        if futile_node && idx > 0 && picker.quiets_next() {
+        if futile_node && idx > 0 && picker.quiets_next(board) {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
@@ -3186,6 +3336,18 @@ const SEE_QUEEN_ORDER: &[(bool, usize)] = &[
     (false, 2),
 ];
 
+/// What a capture or promotion wins if nothing recaptures, and the value of
+/// the piece it leaves on the target square.
+#[inline(always)]
+fn exchange_stakes(board: &Board, mv: Move) -> (i32, i32) {
+    let kind_on = |sq: u8| board.squares[sq as usize].map(|p| p.kind);
+    let won = if mv.is_en_passant() { Some(PieceType::Pawn) } else { kind_on(mv.to()) }.map_or(0, piece_value);
+    match mv.promotion() {
+        Some(p) => (won + piece_value(p) - piece_value(PieceType::Pawn), piece_value(p)),
+        None => (won, kind_on(mv.from()).map_or(0, piece_value)),
+    }
+}
+
 /// Static exchange evaluation with a bitboard attackers-to-square set:
 /// all attackers are computed once, x-rays are added by recomputing slider
 /// attacks after any non-knight attacker leaves its square, and the least
@@ -3972,6 +4134,94 @@ mod tests {
             assert!(matches!(tt.next(&board, &engine), Some((m, Stage::Tt)) if m == sacrifice));
             let mut all = pick(&mut board, None, false).unwrap();
             assert!(std::iter::from_fn(|| all.next(&board, &engine)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
+        }).unwrap().join().unwrap();
+    }
+
+    /// The lazily resolved capture stages yield the same moves in the same
+    /// order, ties included, as scoring every exchange up front.
+    #[test]
+    fn lazy_captures_match_eager_order() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut engine = EngineState::new();
+            let mut rng = 0x1234_5678_9abc_def0u64;
+            let (mut buf, mut moves) = (Vec::new(), Vec::new());
+            let (mut nodes, mut captures, mut ties) = (0u32, 0usize, 0u32);
+            for fen in [
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+                "r3k2r/1P4P1/8/2pPp3/8/8/1p4p1/R3K2R w KQkq e6 0 1",
+                "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1",
+                "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+                "q2k2q1/2nqn2b/1n1P1n1b/2rnr2Q/1NQ1QN1Q/3Q3B/2RQR2B/Q2K2Q1 w - - 0 1",
+            ] {
+                for walk in 0..60 {
+                    let mut board = Board::new();
+                    board.set_fen(fen);
+                    for _ in 0..50 {
+                        board.generate_legal_moves(false, &mut moves);
+                        if moves.is_empty() {
+                            break;
+                        }
+                        let side = board.side_to_move;
+                        for captures_only in [false, true] {
+                            let tactical: Vec<Move> = {
+                                board.generate_legal_moves(captures_only, &mut buf);
+                                buf.iter().copied().filter(|&m| is_tactical_move(&board, m)).collect()
+                            };
+                            // No history on half the walks: more ties.
+                            if walk % 2 == 0 {
+                                for &m in &tactical {
+                                    let d = (crate::tt::splitmix64(&mut rng) % 4001) as i32 - 2000;
+                                    apply_capture_history_delta(&mut engine, side, &board, m, d);
+                                }
+                            }
+                            let tt = (crate::tt::splitmix64(&mut rng) % 3 == 0).then(|| moves[nodes as usize % moves.len()]);
+                            let (mut good, mut bad) = (Vec::new(), Vec::new());
+                            for &m in tactical.iter().filter(|&&m| Some(m) != tt) {
+                                let v = see(&board, m);
+                                assert!(v <= exchange_stakes(&board, m).0);
+                                assert_eq!(v >= 0, see_ge(&board, m, 0));
+                                let h = if captures_only { 0 } else {
+                                    capture_history_score(&engine, side, &board, m) / crate::tunables::capture_history_div()
+                                };
+                                if v >= 0 { &mut good } else { &mut bad }.push((m, capture_stage_score_from_see(&board, m, v) + h));
+                            }
+                            let mut scores: Vec<i32> = good.iter().map(|e| e.1).collect();
+                            scores.sort_unstable();
+                            ties += scores.windows(2).any(|w| w[0] == w[1]) as u32;
+                            if captures_only {
+                                bad.clear();
+                            }
+                            let mut want: Vec<Move> = std::iter::from_fn(|| take_best_scored(&mut good)).collect();
+                            let n_good = want.len();
+                            want.extend(std::iter::from_fn(|| take_best_scored(&mut bad)));
+                            let Some(mut picker) = MovePicker::new(
+                                &mut board, &engine, tt, None, None, &[None, None], None, captures_only, &mut buf,
+                            ) else { continue };
+                            let mut got = Vec::new();
+                            loop {
+                                if picker.tt_yielded && picker.bufs.good_captures.is_empty() {
+                                    let more = got.len() < n_good;
+                                    assert_eq!(picker.next_good_capture(&board, false).is_some(), more);
+                                }
+                                let Some((m, stage)) = picker.next(&board, &engine) else { break };
+                                match stage {
+                                    Stage::GoodCapture => assert!(got.len() < n_good),
+                                    Stage::BadCapture => assert!(got.len() >= n_good),
+                                    _ => continue,
+                                }
+                                got.push(m);
+                            }
+                            assert_eq!(got, want, "{fen} captures_only {captures_only}");
+                            nodes += 1;
+                            captures += want.len();
+                        }
+                        let m = moves[(crate::tt::splitmix64(&mut rng) >> 8) as usize % moves.len()];
+                        board.make_move(m);
+                    }
+                }
+            }
+            assert!(nodes > 10_000 && captures > 20_000 && ties > 500, "{nodes} {captures} {ties}");
         }).unwrap().join().unwrap();
     }
 
