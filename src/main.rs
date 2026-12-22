@@ -336,6 +336,38 @@ mod eval_acc_tests {
             }
         }
     }
+
+    /// The sums are left alone while a net is attached, live again once it is
+    /// detached or forced on, and right at every step from there.
+    #[test]
+    fn accumulator_is_right_whenever_it_is_live() {
+        let net = std::sync::Arc::new(nnue::Network::embedded());
+        let mut board = Board::new();
+        board.set_fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1");
+        let (mut seed, mut moves) = (7u64, Vec::new());
+        for step in 0..60 {
+            match step % 12 {
+                0 => board.attach_nnue(Some(net.clone())),
+                4 => board.force_hce_live(),
+                8 => board.attach_nnue(None),
+                _ => {}
+            }
+            assert_eq!(board.hce_live, step % 12 >= 4);
+            board.generate_legal_moves(false, &mut moves);
+            if moves.is_empty() {
+                break;
+            }
+            for &mv in &moves {
+                let before = board.eval_acc;
+                let undo = board.make_move(mv);
+                assert!(!board.hce_live || board.eval_acc == board.recompute_eval_acc());
+                board.undo_move(mv, undo);
+                assert_eq!(board.eval_acc, before);
+            }
+            let mv = moves[(tt::splitmix64(&mut seed) % moves.len() as u64) as usize];
+            board.make_move(mv);
+        }
+    }
 }
 
 #[derive(Clone, Eq)]
@@ -349,6 +381,9 @@ struct Board {
     white_king_sq: Option<u8>,
     black_king_sq: Option<u8>,
     eval_acc: EvalAcc,
+    /// Whether `eval_acc` is kept up to date. Off while a net is attached:
+    /// nothing reads the handcrafted eval then. `attach_nnue(None)` rebuilds it.
+    hce_live: bool,
     bb: bitboard::BoardBB,
     /// NNUE accumulator stack; `None` (the default) costs one branch per
     /// make/undo and leaves the HCE path untouched.
@@ -406,6 +441,7 @@ impl Board {
             white_king_sq: None,
             black_king_sq: None,
             eval_acc: EvalAcc::default(),
+            hce_live: true,
             bb: bitboard::BoardBB::default(),
             nnue: None,
         };
@@ -414,19 +450,25 @@ impl Board {
     }
 
     fn acc_add(&mut self, sq: u8, p: Piece) {
-        self.eval_acc.apply(sq, p, 1);
+        if self.hce_live {
+            self.eval_acc.apply(sq, p, 1);
+        }
         self.bb.toggle(sq, p);
     }
 
     fn acc_remove(&mut self, sq: u8, p: Piece) {
-        self.eval_acc.apply(sq, p, -1);
+        if self.hce_live {
+            self.eval_acc.apply(sq, p, -1);
+        }
         self.bb.toggle(sq, p);
     }
 
     /// `acc_remove(from, p)` + `acc_add(to, p)` in one step.
     #[inline]
     fn acc_shift(&mut self, from: u8, to: u8, p: Piece) {
-        self.eval_acc.shift(from, to, p);
+        if self.hce_live {
+            self.eval_acc.shift(from, to, p);
+        }
         let bits = square_mask(from) | square_mask(to);
         let c = color_index(p.color);
         self.bb.pieces[c][p.kind as usize] ^= bits;
@@ -567,7 +609,18 @@ impl Board {
 
     /// Attach (refreshing from scratch) or detach the NNUE accumulators.
     fn attach_nnue(&mut self, net: Option<std::sync::Arc<nnue::Network>>) {
+        self.hce_live = net.is_none();
+        if self.hce_live {
+            self.eval_acc = self.recompute_eval_acc();
+        }
         self.nnue = net.map(|n| Box::new(nnue::NnueState::new(n, self)));
+    }
+
+    /// Keep the handcrafted accumulator live with a net attached, for the
+    /// commands that read or check both (`evalhash`, `selftest`).
+    fn force_hce_live(&mut self) {
+        self.hce_live = true;
+        self.eval_acc = self.recompute_eval_acc();
     }
 
     fn king_square(&self, color: Color) -> Option<u8> {

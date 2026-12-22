@@ -502,6 +502,7 @@ pub(crate) fn handle_selftest(cmd: &str, board: &mut Board) {
     };
 
     let old = board.clone();
+    board.force_hce_live();
     let mut rng = 0x1234_5678_9abc_def0u64;
     let mut tests_done = 0usize;
     let edge_fens = [
@@ -684,6 +685,7 @@ pub(crate) fn handle_evalhash(cmd: &str, board: &mut Board, net: Option<std::syn
     // position is reached by incremental make/undo, so the NNUE hash covers
     // the update and output kernels exactly as search uses them.
     board.attach_nnue(net);
+    board.force_hce_live();
     let mut seed = 0x5eed_e7a1_u64;
     let fnv = |h: u64, v: i32| (h ^ (v as u32 as u64)).wrapping_mul(0x0100_0000_01b3);
     let (mut hash, mut nnue_hash) = (0xcbf2_9ce4_8422_2325_u64, 0xcbf2_9ce4_8422_2325_u64);

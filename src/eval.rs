@@ -1143,6 +1143,7 @@ pub(crate) fn evaluate_with<T: Tracer>(board: &Board, t: &mut T) -> i32 {
 
 #[inline(always)]
 fn evaluate_impl<T: Tracer>(board: &Board, t: &mut T, pawns: Option<&mut PawnTable>) -> i32 {
+    debug_assert!(board.hce_live, "handcrafted accumulator read while off");
     let acc = &board.eval_acc;
     let mut s = Score { mg: acc.mg, eg: acc.eg, t };
 
