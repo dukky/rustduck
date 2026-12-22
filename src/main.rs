@@ -4,6 +4,8 @@ mod cycle;
 mod datagen;
 mod emit;
 mod eval;
+#[cfg(feature = "forkprobe")]
+mod forkprobe;
 mod evalcache;
 mod eval_params;
 mod hugemem;
@@ -1407,6 +1409,11 @@ fn uci_main() {
             flush_stdout();
             continue;
         }
+        #[cfg(feature = "forkprobe")]
+        if let Some(args) = cmd.strip_prefix("forkprobe ") {
+            forkprobe::configure(args);
+            continue;
+        }
         if cmd == "ucinewgame" {
             board.set_startpos();
             engine.clear_for_new_game();
@@ -1424,6 +1431,8 @@ fn uci_main() {
             go_seq += 1;
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
             let best = handle_go(cmd, &mut board, &mut engine);
+            #[cfg(feature = "forkprobe")]
+            forkprobe::report();
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();

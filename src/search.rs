@@ -465,6 +465,12 @@ impl Search {
         smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit
     }
 
+    #[cfg(feature = "forkprobe")]
+    fn unlimited(&mut self) {
+        self.node_limit = u64::MAX;
+        self.deadline = None;
+    }
+
     pub(crate) fn should_stop(&mut self) -> bool {
         if self.stop {
             return true;
@@ -1300,6 +1306,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             completed_depth = d;
+            #[cfg(feature = "forkprobe")]
+            crate::forkprobe::iteration_done(d, best_score, &best_move.map(move_to_uci).unwrap_or_default(), search.nodes);
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
             }
@@ -1778,8 +1786,20 @@ fn negamax(
             board, depth, 0, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
             known_in_check, cut_node,
         );
+        #[cfg(feature = "forkprobe")]
+        crate::forkprobe::returned(ply, 0, beta, score, search.stop);
         return score.max(0);
     }
+    #[cfg(feature = "forkprobe")]
+    {
+        let score = negamax_body(
+            board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
+            known_in_check, cut_node,
+        );
+        crate::forkprobe::returned(ply, alpha, beta, score, search.stop);
+        score
+    }
+    #[cfg(not(feature = "forkprobe"))]
     negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
@@ -2140,6 +2160,8 @@ fn negamax_body(
     picker.bufs.quiets_tried.clear();
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
+    #[cfg(feature = "forkprobe")]
+    let mut probe_ids: Vec<u64> = Vec::new();
     let mut check_info: Option<CheckInfo> = None;
 
     // Move futility (below) with its default, history-free margin gives one
@@ -2426,7 +2448,10 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if quiet
+            #[cfg(feature = "forkprobe")]
+            let mut raw_r = 0;
+            #[cfg_attr(not(feature = "forkprobe"), allow(unused_mut))]
+            let mut reduction = if quiet
                 && !in_check
                 && depth >= params.lmr_min_depth
                 && idx >= params.lmr_min_move_index
@@ -2491,6 +2516,10 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                #[cfg(feature = "forkprobe")]
+                {
+                    raw_r = r;
+                }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2518,6 +2547,74 @@ fn negamax_body(
             } else {
                 0
             };
+            #[cfg(feature = "forkprobe")]
+            if quiet && raw_r != 0 && (4..=14).contains(&depth) && !search.stop {
+                if let Some(id) = crate::forkprobe::sample(if depth < 6 { 4 } else { 1 }) {
+                    probe_ids.push(id);
+                    let child_eval = if gives_check { NO_EVAL } else { -engine.eval_cache.eval(board, child_key) };
+                    let (cb, cd, cs, cm) = engine.tt.probe(child_key).map_or((0, -9, 0, 0), |e| {
+                        let b = match e.bound { Bound::Exact => 1, Bound::Lower => 2, Bound::Upper => 3 };
+                        (b, e.depth as i32, -score_from_tt(e.score, ply + 1), e.best.is_some() as u8)
+                    });
+                    let (tb, td, ts) = tt_entry.map_or((0, -9, 0), |e| {
+                        let b = match e.bound { Bound::Exact => 1, Bound::Lower => 2, Bound::Upper => 3 };
+                        (b, e.depth as i32, score_from_tt(e.score, ply))
+                    });
+                    let escape = (threats >> mv.from()) & 1 != 0 && (threats >> mv.to()) & 1 == 0;
+                    crate::forkprobe::row(&format!(
+                        "S {id} {key:x} {ply} {depth} {idx} {reduction} {raw_r} {alpha} {} {best} {} {child_eval} {quiet_history} {quiet_continuation} {coupled_history} {} {} {} {} {} {} {} {} {cb} {cd} {cs} {cm} {tb} {td} {ts} {} {} {}\n",
+                        beta - alpha,
+                        static_eval.unwrap_or(NO_EVAL),
+                        cut_node as u8, pv_node as u8, tt_pv as u8, tt_move.is_some() as u8, escape as u8,
+                        gives_check as u8, improving as u8, prune_exempt as u8,
+                        excluded.is_some() as u8, move_to_uci(mv), search.nodes,
+                    ));
+                    // Arms: the move handled with one ply less, as is, one and two plies more reduction.
+                    let mut base_low = true;
+                    for delta in [0, -1, 1, 2] {
+                        let r2 = (reduction + delta).clamp(0, (depth - 2).max(0));
+                        if r2 != reduction + delta {
+                            continue;
+                        }
+                        let code = crate::forkprobe::in_child(|| {
+                            search.unlimited();
+                            let start = search.nodes;
+                            let mut s = -negamax(board, depth - 1 - r2, -alpha - 1, -alpha, ply + 1, search, engine,
+                                rep_stack, child_key, Some(mv), true, Some(gives_check), r2 > 0 || !cut_node);
+                            let (s1, n1) = (s, search.nodes - start);
+                            if r2 > 0 && s > alpha {
+                                s = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine,
+                                    rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                            }
+                            crate::forkprobe::row(&format!("A {id} {delta} {r2} {s1} {s} {n1} {}\n", search.nodes - start));
+                            i32::from(s > alpha)
+                        });
+                        if delta == 0 {
+                            base_low = code == 0;
+                        }
+                    }
+                    // Reference: full depth, then one ply beyond it.
+                    let truth = crate::forkprobe::in_child(|| {
+                        search.unlimited();
+                        let start = search.nodes;
+                        let s0 = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine,
+                            rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                        let n0 = search.nodes - start;
+                        let s1 = -negamax(board, depth, -alpha - 1, -alpha, ply + 1, search, engine,
+                            rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                        crate::forkprobe::row(&format!("T {id} {s0} {s1} {n0} {}\n", search.nodes - start));
+                        i32::from(s0 > alpha && s1 > alpha)
+                    });
+                    if base_low && (truth == 1 || crate::forkprobe::wants_control()) {
+                        if crate::forkprobe::impact_child(id, 0, ply) {
+                            search.unlimited();
+                        } else if crate::forkprobe::impact_child(id, 1, ply) {
+                            search.unlimited();
+                            reduction = 0;
+                        }
+                    }
+                }
+            }
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -2589,6 +2686,10 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            #[cfg(feature = "forkprobe")]
+            for id in &probe_ids {
+                crate::forkprobe::row(&format!("N {id} 1 {idx} {}\n", quiet as u8));
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2648,6 +2749,10 @@ fn negamax_body(
         idx += 1;
     }
 
+    #[cfg(feature = "forkprobe")]
+    for id in &probe_ids {
+        crate::forkprobe::row(&format!("N {id} 0 {idx} {}\n", (best > alpha_orig) as u8));
+    }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
