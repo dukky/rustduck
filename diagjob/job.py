@@ -12,8 +12,7 @@ BASE = {'PartialIter': 0, 'LmrRound1024': 512, 'LmrAllNodeSlope1024': 0, 'LmrAll
 V = {'base': {}, 'partial': {'PartialIter': 1}, 'ctl': {'LmrRound1024': 520}, 'allnode': {'LmrAllNodeSlope1024': 100, 'LmrAllNodeMinDepth': 8},
      'deeplmr': {'LmrDeepSlope1024': 64}, 'dext': {'SeDoubleMargin': 20}, 'rfp10': {'RfpMaxDepth': 10},
      'capcentre': {'CaptureHistorySeeCentre': 4000}, 'hist50': {'LmrHistMul1024': 540},
-     'corr50': {'CorrWeightPawn': 30, 'CorrWeightNonPawn': 25, 'CorrWeightMinor': 24, 'CorrWeightCont': 21},
-     'sebudget': {'SePathPliesX4': 4}, 'asp15': {'AspirationWindow': 15}}
+     'corr50': {'CorrWeightPawn': 30, 'CorrWeightNonPawn': 25, 'CorrWeightMinor': 24, 'CorrWeightCont': 21}}
 R = E([rd], {'Hash': 64}); C = E([cl], {'Hash': 64}); S = E([sf], {'Hash': 64, 'UCI_ShowWDL': 'true'})
 def position():
     while True:
@@ -33,8 +32,12 @@ k = 0
 with open(out, 'w') as fo:
     while time.time() - T0 < tmax:
         f, mv = position(); r = {}
-        def ask(e, n, name):
-            e.new(); bm, it = e.go(f, mv, f'nodes {n}'); it = [x for x in it if x['pv']]
+        def ask(e, n, name, warm=()):
+            e.new()
+            # warm: first search the earlier positions of the game, as in play, so
+            # hash and history tables carry over.
+            for w in warm: e.go(f, mv[:w], f'nodes {n}')
+            bm, it = e.go(f, mv, f'nodes {n}'); it = [x for x in it if x['pv']]
             r[f'{name}@{n // 1000}'] = [bm, it[-1]['s'], it[-1]['d']]
         lv = [100000, 500000] + ([2000000] if k % 4 == 0 else [])
         for n in lv: ask(C, n, 'clover')
@@ -42,6 +45,10 @@ with open(out, 'w') as fo:
         for v in names:
             setv(V[v])
             for n in lv if v == 'base' else lv[:2]: ask(R, n, v)
+        if k % 2 == 0 and len(mv) >= 6:
+            setv({})
+            for n in lv[:2]:
+                ask(C, n, 'cloverwarm', (-6, -4, -2)); ask(R, n, 'basewarm', (-6, -4, -2))
         ms = sorted({x[0] for x in r.values()}); J = {}
         if len(ms) > 1:
             for m in ms:
