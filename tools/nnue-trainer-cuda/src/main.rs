@@ -338,6 +338,8 @@ struct AdamC {
     ftc: f32,
     /// `--ft-step` in weight units (kernels.cu `ft_fq`).
     fts: f32,
+    /// `--levels-lr` F, K, M, W (kernels.cu `lv`).
+    lv: [f32; 4],
 }
 
 /// head_forward block size (kernels.cu `HT`).
@@ -383,6 +385,7 @@ struct GpuTrainer {
     /// `--factorise-levels`: king buckets per band (0 = off); pf / mf / vf
     /// then hold F, the K blocks and the M blocks.
     kings: usize,
+    levels_lr: [f32; 4],
     wd_active: bool,
     device: String,
     k: Kernels,
@@ -557,6 +560,7 @@ impl GpuTrainer {
             sh,
             fl: cfg.fl,
             kings: cfg.kings,
+            levels_lr: cfg.levels_lr,
             wd_active: cfg.wd_active,
             device,
             k,
@@ -599,7 +603,7 @@ impl GpuTrainer {
             prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0").map(|_| Prof::new()),
             lazy,
             last: vec![0; if lazy { rows } else { 0 }],
-            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0, ftc: nnue_trainer::ft_clip(), fts: nnue_trainer::ft_step() },
+            prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0, ftc: nnue_trainer::ft_clip(), fts: nnue_trainer::ft_step(), lv: [1.0; 4] },
             cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
@@ -908,6 +912,7 @@ impl Backend for GpuTrainer {
             inv_batch: 1.0 / n as f32,
             ftc: nnue_trainer::ft_clip(),
             fts: nnue_trainer::ft_step(),
+            lv: self.levels_lr,
         };
         let cu = sl.cu.ptr;
         if let Some(p) = self.prof.as_ref() {

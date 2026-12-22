@@ -214,6 +214,9 @@ checkpoints store F, K, M after the net (header word 1 bit 41), so
 AdamW normalises each level's step, so a weight whose levels agree in
 sign can move up to 4 lr per step (2 lr with `--factorise` alone): part of any
 difference to the flat factoriser may be an effective learning rate effect.
+`--levels-lr F,K,M,W` (default 1,1,1,1, bit-identical) multiplies the learning
+rate of each level's AdamW step (not the weight decay, nor any other weights); it
+is not stored in checkpoints, so repeat it with `--resume`.
 
 ### Warm start from a plain net (`--init`), and `--keep-best`
 

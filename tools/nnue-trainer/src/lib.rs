@@ -855,6 +855,8 @@ struct Fac {
     fl: usize,
     kings: usize,
     bands: usize,
+    /// `--levels-lr`: learning-rate multipliers of `F`, `K`, `M` and `W`.
+    lr: [f32; 4],
 }
 
 /// Shared blocks of feature block `b` in `--factorise-levels`: `F`, its king
@@ -866,12 +868,26 @@ pub fn level_blocks(b: usize, kings: usize) -> [usize; 3] {
 
 impl Fac {
     fn new(sh: Shape, on: bool) -> Self {
-        Fac { fl: if on { INPUTS * sh.h } else { 0 }, kings: 0, bands: 0 }
+        Fac { fl: if on { INPUTS * sh.h } else { 0 }, kings: 0, bands: 0, lr: [1.0; 4] }
     }
     /// `--factorise-levels` with `kings` king buckets per band.
     fn levels(sh: Shape, kings: usize) -> Self {
         assert!(kings > 0 && sh.kb % kings == 0 && sh.kb > kings);
         Fac { kings, bands: sh.kb / kings, ..Fac::new(sh, true) }
+    }
+    /// `--levels-lr` multiplier of training-vector element `i` (`n` net
+    /// params, `ft_b` of them FT weights); 1 outside the levels.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn lr_mult(&self, i: usize, n: usize, ft_b: usize) -> f32 {
+        match i {
+            _ if self.kings == 0 || (ft_b..n).contains(&i) => 1.0,
+            _ if i < ft_b => self.lr[3],
+            _ => match (i - n) / self.fl {
+                0 => self.lr[0],
+                l if l <= self.kings => self.lr[1],
+                _ => self.lr[2],
+            },
+        }
     }
     /// Floats after the net's params in the training vector.
     fn total(&self) -> usize {
@@ -887,6 +903,14 @@ impl Fac {
     fn on(&self) -> bool {
         self.fl > 0
     }
+}
+
+/// `--levels-lr F,K,M,W`. At most 4: the CUDA replay of skipped steps relies
+/// on a bounded rate (kernels.cu `adam_catchup`).
+fn parse_levels_lr(s: &str) -> [f32; 4] {
+    let x: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect();
+    assert!(x.len() == 4 && x.iter().all(|x| (0.0..=4.0).contains(x)), "--levels-lr takes F,K,M,W, each 0 to 4");
+    [x[0], x[1], x[2], x[3]]
 }
 
 /// Effective net params from the training vector: FT row `f` of bucket `kb`
@@ -1801,7 +1825,7 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
                         }
                         _ => 1.0 - lr * wd,
                     };
-                    let x = pc[i] * decay - lr * upd;
+                    let x = pc[i] * decay - lr * cx.fac.lr_mult(gi, n, ft_b) * upd;
                     pc[i] = x.clamp(-CLIP, CLIP);
                 }
             });
@@ -2461,7 +2485,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut init, mut resume, mut ckpt) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let (mut exact, mut sub_batch, mut max_batches) = (false, 0usize, u64::MAX);
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
-    let (mut half, mut levels) = (false, false);
+    let (mut half, mut levels, mut levels_lr) = (false, false, None::<[f32; 4]>);
     // Recipe options (off by default = the old behaviour, bit for bit).
     let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
@@ -2497,6 +2521,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--max-batches" => max_batches = v().parse().unwrap(),
             "--factorise" | "--factorize" => factorise = true,
             "--factorise-levels" => levels = true,
+            "--levels-lr" => levels_lr = Some(parse_levels_lr(&v())),
             "--wd-active-only" => wd_active = Some(true),
             "--no-wd-active-only" => wd_active = Some(false),
             "--keep-best" => keep_best = true,
@@ -2525,7 +2550,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     sh.kb = kl.kb();
     assert!(!factorise || sh.kb > 1, "--factorise needs a king-bucket layout with KB > 1");
     assert!(!levels || (factorise && kl.experts > 1), "--factorise-levels needs --factorise and a layout with material bands");
-    let fac = if levels { Fac::levels(sh, kl.king_kb()) } else { Fac::new(sh, factorise) };
+    assert!(levels || levels_lr.is_none(), "--levels-lr needs --factorise-levels");
+    let mut fac = if levels { Fac::levels(sh, kl.king_kb()) } else { Fac::new(sh, factorise) };
+    fac.lr = levels_lr.unwrap_or(fac.lr);
     let wd_active = wd_active.unwrap_or(sh.kb > 1);
     let streaming = shuffle_buffer.is_some() || stride > 1 || stream::wanted(&data);
     let sources = if streaming { stream::open_sources(&data) } else { Vec::new() };
@@ -2602,6 +2629,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if fac.kings > 0 {
         kb_note += &format!(" levels (global + {} king + {} band)", fac.kings, fac.bands);
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--factorise-levels: NNUE_PAIR is not supported");
+        if let Some([f, k, m, w]) = levels_lr {
+            kb_note += &format!(" levels-lr F={f} K={k} M={m} W={w}");
+        }
     }
     if wd_active {
         kb_note += " wd-active-only";
@@ -2629,10 +2659,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // far; the start net (epoch 0: the --init / --resume net) competes too.
     let mut best = keep_best.then(|| (ql0, seen / epoch_size, q0));
 
-    let cfg = BackendCfg { sh, fl: fac.fl, kings: fac.kings, wd_active, exact, sub_batch, batch, half };
+    let cfg = BackendCfg { sh, fl: fac.fl, kings: fac.kings, levels_lr: fac.lr, wd_active, exact, sub_batch, batch, half };
     let mut bt: Box<dyn Backend> = match gpu {
         Some(mk) => mk(&cfg),
-        None => Box::new(batch::BatchTrainer::with_half(sh, sub_batch, exact, fac.fl, wd_active, half).with_levels(fac.kings)),
+        None => Box::new(batch::BatchTrainer::with_half(sh, sub_batch, exact, fac.fl, wd_active, half).with_levels(fac.kings).with_levels_lr(fac.lr)),
     };
     println!("{}", bt.describe());
     // Loader thread: feed + shuffle + the per-batch mirror flags (the same
@@ -2992,6 +3022,8 @@ pub struct BackendCfg {
     /// `--factorise-levels`: king buckets per band (0 = off); `K` and `M`
     /// follow `F` in the training vector (`level_blocks`).
     pub kings: usize,
+    /// `--levels-lr`: learning-rate multipliers of `F`, `K`, `M`, `W`.
+    pub levels_lr: [f32; 4],
     pub wd_active: bool,
     pub exact: bool,
     pub sub_batch: usize,

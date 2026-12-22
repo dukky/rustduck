@@ -309,6 +309,8 @@ pub struct BatchTrainer {
     /// of shared blocks of `fl` floats (F, K, M; 1 with F alone, 0 without).
     kings: usize,
     shared: usize,
+    /// `--levels-lr`: learning-rate multipliers of `F`, `K`, `M` and `W`.
+    levels_lr: [f32; 4],
     /// `--wd-active-only`: per FT row, the last batch (`gen`) it occurred
     /// in (empty if off).
     active: Vec<AtomicU32>,
@@ -363,6 +365,7 @@ impl BatchTrainer {
             fl,
             kings: 0,
             shared: (fl > 0) as usize,
+            levels_lr: [1.0; 4],
             active: if wd_active { (0..rows).map(|_| AtomicU32::new(0)).collect() } else { Vec::new() },
             gen: 0,
             ftp: ABuf::new(0),
@@ -379,6 +382,13 @@ impl BatchTrainer {
             (self.kings, self.shared) = (kings, 1 + kings + self.sh.kb / kings);
             assert!(self.shared <= MAX_LV);
         }
+        self
+    }
+
+    /// `--levels-lr`: learning-rate multipliers of `F`, `K`, `M` and `W`
+    /// (read only with levels).
+    pub fn with_levels_lr(mut self, lr: [f32; 4]) -> Self {
+        self.levels_lr = lr;
         self
     }
 
@@ -406,7 +416,7 @@ impl BatchTrainer {
         if !self.ft_live {
             self.import(p, opt);
         }
-        let c = adam_consts(opt, lr, wd, 1.0 / recs.len() as f32);
+        let c = adam_consts(opt, lr, wd, 1.0 / recs.len() as f32, self.levels_lr);
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
@@ -751,7 +761,7 @@ impl BatchTrainer {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn adam(&mut self, pool: &Pool, p: &mut [f32], opt: &mut Adam, lr: f32, wd: f32, inv_batch: f32) {
         assert!(!self.ft_live, "batch/adam after step: export first");
-        let c = adam_consts(opt, lr, wd, inv_batch);
+        let c = adam_consts(opt, lr, wd, inv_batch, self.levels_lr);
         let (gen, half) = (self.gen, self.half);
         let (h, rows, tiles, ftb) = (self.sh.h, self.rows, self.tiles, self.sh.ft_b());
         let (pp, mp, vp) = (Ptr(p.as_mut_ptr()), Ptr(opt.m.as_mut_ptr()), Ptr(opt.v.as_mut_ptr()));
@@ -1241,6 +1251,7 @@ unsafe fn bwd_head_batch<V: Simd>(a: &BwdArgs) {
     }
 }
 
+#[derive(Clone, Copy)]
 struct AdamC {
     c1: f32,
     c2: f32,
@@ -1250,6 +1261,9 @@ struct AdamC {
     /// `--ft-clip`: the box of the plain FT weights, `F` and the merged
     /// rows (`CLIP` by default); `W` and the rest of the net use `CLIP`.
     ftc: f32,
+    /// `--levels-lr`: multiplies `lr` for `F`, `K`, `M`, `W` in `levels_line`
+    /// (not the decay).
+    levels_lr: [f32; 4],
 }
 
 struct AdamArgs {
@@ -1281,7 +1295,7 @@ struct AdamArgs {
 }
 
 /// The AdamW constants of the next step (advances `opt.step`).
-fn adam_consts(opt: &mut Adam, lr: f32, wd: f32, inv_batch: f32) -> AdamC {
+fn adam_consts(opt: &mut Adam, lr: f32, wd: f32, inv_batch: f32, levels_lr: [f32; 4]) -> AdamC {
     opt.step += 1;
     let (b1, b2) = (0.9f32, 0.999f32);
     AdamC {
@@ -1291,6 +1305,7 @@ fn adam_consts(opt: &mut Adam, lr: f32, wd: f32, inv_batch: f32) -> AdamC {
         decay: 1.0 - lr * wd,
         inv_batch,
         ftc: ft_clip(),
+        levels_lr,
     }
 }
 
@@ -1374,6 +1389,7 @@ unsafe fn levels_line<V: Simd>(
     decay: impl Fn(usize) -> f32, put: impl Fn(usize, &[f32; TB]),
 ) {
     let n = 1 + kings + kb / kings;
+    let [cf, ck, cm, cw] = c.levels_lr.map(|x| AdamC { lr: c.lr * x, ..*c });
     let mut s = [[0.0f32; TB]; MAX_LV];
     let mut d = [1.0f32; MAX_LV];
     d[0] = c.decay;
@@ -1390,11 +1406,12 @@ unsafe fn levels_line<V: Simd>(
     }
     for l in 0..n {
         let at = s0 + l * bs;
-        s[l] = adam_line::<V>(c, d[l], c.ftc, p.add(at), m.add(at), v.add(at), s[l].as_mut_ptr());
+        let cl = if l == 0 { &cf } else if l <= kings { &ck } else { &cm };
+        s[l] = adam_line::<V>(cl, d[l], c.ftc, p.add(at), m.add(at), v.add(at), s[l].as_mut_ptr());
     }
     for b in 0..kb {
         let at = b * bs;
-        let wp = adam_line::<V>(c, decay(b), CLIP, p.add(at), m.add(at), v.add(at), g.add(b * gs));
+        let wp = adam_line::<V>(&cw, decay(b), CLIP, p.add(at), m.add(at), v.add(at), g.add(b * gs));
         let [f, k, m] = level_blocks(b, kings);
         let (mut fp, mut w) = ([0.0f32; TB], [0.0f32; TB]);
         for i in 0..TB {

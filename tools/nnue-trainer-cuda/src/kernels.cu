@@ -67,7 +67,8 @@ struct AdamC {
     // ftc: --ft-clip, the box of plain FT weights, F and the merged rows
     // (CLIP by default); W and the rest of the net clamp to CLIP.
     // fts: --ft-step in weight units (s / QA; 0 = off), see ft_fq.
-    float c1, c2, lr, decay, inv_batch, ftc, fts;
+    // lv: --levels-lr, multiplies lr for F, K, M, W (levels kernels only).
+    float c1, c2, lr, decay, inv_batch, ftc, fts, lv[4];
 };
 
 // --ft-step (lib.rs `ft_fq`): the merged row the forward reads is the
@@ -1273,22 +1274,25 @@ extern "C" __global__ void __launch_bounds__(256) adam_ft_l(AdamC c, float *__re
             s[(1 + kings + m) * 256] += g;
             if (on(b)) live |= 1ull << (1 + k) | 1ull << (1 + kings + m);
         }
+    AdamC cl = c;
     for (int l = 0; l < n; l++) {
+        cl.lr = c.lr * c.lv[l == 0 ? 0 : l <= kings ? 1 : 2];
         size_t i = l * nf + e;
         float pp = pf[i], mm = mf[i], vv = vf[i];
-        adam1(c, (live >> l & 1) ? c.decay : 1.0f, pp, mm, vv, s[l * 256], c.ftc);
+        adam1(cl, (live >> l & 1) ? c.decay : 1.0f, pp, mm, vv, s[l * 256], c.ftc);
         pf[i] = pp;
         mf[i] = mm;
         vf[i] = vv;
         s[l * 256] = pp;
     }
+    cl.lr = c.lr * c.lv[3];
     for (int m = 0; m < bands; m++)
         for (int k = 0; k < kings; k++) {
             int b = m * kings + k;
             if (lazy && !on(b)) continue;  // adam_catchup, as in adam_ft_impl
             size_t i = b * nf + e;
             float pp = pw[i], mm = mw[i], vv = vw[i];
-            adam1(c, on(b) ? c.decay : 1.0f, pp, mm, vv, bsum(b), CLIP);
+            adam1(cl, on(b) ? c.decay : 1.0f, pp, mm, vv, bsum(b), CLIP);
             float fp = s[0] + s[(1 + k) * 256] + s[(1 + kings + m) * 256];
             float w = fminf(fmaxf(pp + fp, -c.ftc), c.ftc);
             if (c.ftc < CLIP) pp = w - fp;
@@ -1333,6 +1337,7 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
     } else {
         for (int s = l + 1; s <= t; s++) {
             AdamC c = s == t ? ct : hist[s % cap];
+            if (kings) c.lr *= c.lv[3];
             uint32_t m0 = __float_as_uint(mm);
             adam1(c, one, pp, mm, vv, gz, clip);
             // With g = +0, m's step depends on m alone (b1 m + (+0)); once a

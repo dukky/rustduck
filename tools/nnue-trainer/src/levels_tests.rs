@@ -4,6 +4,8 @@ use super::*;
 
 const LAYOUTS_UNDER_TEST: [&str; 3] = ["kb16m-s4", "kb16m-e4", "kb16m-e2"];
 
+const OFF: [f32; 4] = [1.0; 4];
+
 /// A training vector with every level non-zero and live accumulators.
 fn random_start(sh: Shape, fac: Fac, a: f32, seed: u64) -> Vec<f32> {
     let mut rng = Rng::new(seed);
@@ -91,10 +93,17 @@ fn gradient_of_every_level() {
 /// folded net gives the training forward's loss exactly.
 #[test]
 fn batch_trainer_matches_reference_and_fold() {
-    for (name, h, hd, wd_active) in [("kb16m-s4", 32, 0, true), ("kb16m-e4", 16, 0, false), ("kb16m-e2", 64, 0, true), ("kb16m-s4", 32, 2, true)] {
+    for (name, h, hd, wd_active, lr) in [
+        ("kb16m-s4", 32, 0, true, OFF),
+        ("kb16m-e4", 16, 0, false, OFF),
+        ("kb16m-e2", 64, 0, true, OFF),
+        ("kb16m-s4", 32, 2, true, OFF),
+        ("kb16m-s4", 32, 2, true, [0.7, 0.3, 0.0, 0.55]),
+        ("kb16m-e2", 16, 0, false, [0.6; 4]),
+    ] {
         let kl = KingLayout::by_name(name);
         let sh = Shape { h, buckets: 8, kb: kl.kb(), hd: 0 };
-        let fac = Fac::levels(sh, kl.king_kb());
+        let fac = Fac { lr, ..Fac::levels(sh, kl.king_kb()) };
         let mut p = random_start(sh, fac, 0.05, 5);
         let sh = Shape { hd, ..sh };
         if hd > 0 {
@@ -110,8 +119,8 @@ fn batch_trainer_matches_reference_and_fold() {
         let (_, l2, p2) = reference_step(&p1, sh, kl, fac, wd_active, &recs[..200], &mirror[..200], &mut ropt);
         for isa in isas() {
             for (threads, fused) in [(1, false), (3, false), (1, true), (3, true)] {
-                let what = format!("{name} H={h} hd={hd} {isa:?} threads={threads} fused={fused}");
-                let mut bt = batch::BatchTrainer::new(sh, 64, true, fac.fl, wd_active).with_levels(fac.kings);
+                let what = format!("{name} H={h} hd={hd} lr={lr:?} {isa:?} threads={threads} fused={fused}");
+                let mut bt = batch::BatchTrainer::new(sh, 64, true, fac.fl, wd_active).with_levels(fac.kings).with_levels_lr(lr);
                 bt.isa = isa;
                 let (mut q, mut opt) = (AVec::from(p.clone()), zeros(n));
                 batch::Pool::with(threads, |pool| {
@@ -177,6 +186,53 @@ fn first_step_of_f_and_w_is_the_flat_factorisers() {
     let (a, b) = (run(flat), run(fac));
     assert_eq!((a.0, a.1), (b.0, b.1));
     assert!(a.2.is_empty() && b.2.iter().any(|&x| x != 0.0));
+}
+
+/// `--levels-lr`: from zero moments and wd 0 a level's step is its multiplier
+/// times the plain step, and K = M = 0 is the flat factoriser bit for bit.
+#[test]
+fn levels_lr_scales_each_level() {
+    let kl = KingLayout::by_name("kb16m-s4");
+    let sh = Shape { h: 32, buckets: 8, kb: kl.kb(), hd: 0 };
+    let fac = Fac::levels(sh, kl.king_kb());
+    let p0 = random_start(sh, fac, 0.02, 9);
+    let (recs, mirror) = test_recs(200);
+    let run = |f: Fac, steps: usize, p0: &[f32]| {
+        let (mut p, mut opt) = (AVec::from(p0.to_vec()), zeros(p0.len()));
+        let mut bt = batch::BatchTrainer::new(sh, 64, false, f.fl, true).with_levels(f.kings).with_levels_lr(f.lr);
+        batch::Pool::with(2, |pool| {
+            for _ in 0..steps {
+                bt.step(pool, &mut p, &mut opt, &recs, &mirror, 0.5, kl, 1e-3, 0.0);
+            }
+        });
+        bt.export(&mut p, &mut opt);
+        p.to_vec()
+    };
+    let lr = [0.5, 0.25, 0.125, 2.0];
+    let (one, scaled) = (run(fac, 1, &p0), run(Fac { lr, ..fac }, 1, &p0));
+    let (n, ftb) = (sh.len(), sh.ft_b());
+    let mut moved = [0usize; 4];
+    for i in 0..p0.len() {
+        let l = match i {
+            _ if i < ftb => 3,
+            _ if i < n => {
+                assert_eq!(one[i].to_bits(), scaled[i].to_bits(), "bias / output {i}");
+                continue;
+            }
+            _ => [0, 1, 2][((i - n) / fac.fl > 0) as usize + ((i - n) / fac.fl > fac.kings) as usize],
+        };
+        let (a, b) = (one[i] - p0[i], scaled[i] - p0[i]);
+        assert!((b - lr[l] * a).abs() < 1e-6, "level {l} at {i}: {b} vs {} * {a}", lr[l]);
+        moved[l] += (a != 0.0) as usize;
+    }
+    assert!(moved.iter().all(|&m| m > 1000), "{moved:?}");
+    let flat = Fac::new(sh, true);
+    let q0 = &random_start(sh, flat, 0.02, 9);
+    let mut z = q0.clone();
+    z.resize(n + fac.total(), 0.0);
+    let (a, b) = (run(flat, 5, q0), run(Fac { lr: [1.0, 0.0, 0.0, 1.0], ..fac }, 5, &z));
+    assert_eq!(bits(&a), bits(&b[..a.len()]));
+    assert!(b[a.len()..].iter().all(|&x| x == 0.0));
 }
 
 /// Checkpoint and resume: 3 + 3 steps through a checkpoint file = 6 steps;
