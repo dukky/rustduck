@@ -677,7 +677,7 @@ pub(crate) struct CheckInfo {
     king: u8,
     /// Indexed by `kind_index`: pawn, knight, bishop, rook, queen, king (0).
     check_squares: [u64; 6],
-    discoverers: u64,
+    pub(crate) discoverers: u64,
     diag: u64,
     ortho: u64,
 }

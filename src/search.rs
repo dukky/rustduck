@@ -1830,10 +1830,14 @@ fn negamax(
 }
 
 /// Whether `mv` gives check but loses material by SEE. A BadCapture is
-/// already known to lose some.
+/// already known to lose some. Moves of a discoverer never count: the reply
+/// has to answer the uncovered check, so it is often not free to take the
+/// moved piece, which SEE does not know.
 #[inline]
 fn is_losing_check(board: &Board, ci: &CheckInfo, mv: Move, stage: Stage) -> bool {
-    ci.gives_check(board, mv) && (stage == Stage::BadCapture || !see_ge(board, mv, 0))
+    ci.discoverers >> mv.from() & 1 == 0
+        && ci.gives_check(board, mv)
+        && (stage == Stage::BadCapture || !see_ge(board, mv, 0))
 }
 
 /// negamax after the draw and repetition checks.
@@ -3641,6 +3645,10 @@ mod tests {
             // Queen takes a defended pawn, with and without check.
             ("6k1/7p/8/8/8/3Q4/8/6K1 w - - 0 1", "d3h7", Stage::BadCapture, true),
             ("6k1/p7/1p6/8/8/8/1Q6/K7 w - - 0 1", "b2b6", Stage::BadCapture, false),
+            // Discovered check: bxc6 would leave the king in check.
+            ("4k3/1p6/8/4N3/8/8/8/4R1K1 w - - 0 1", "e5c6", Stage::Quiet, false),
+            // Reti's mate: a double check on a square the queen covers.
+            ("rnbk1b1r/pp3ppp/2p5/4q3/4n3/8/PPPB1PPP/2KR1BNR w - - 0 1", "d2g5", Stage::Quiet, false),
             // A hanging quiet move that gives no check.
             ("6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", "e1e2", Stage::Quiet, false),
         ] {
@@ -3648,6 +3656,46 @@ mod tests {
             board.set_fen(fen);
             let mv = parse_uci_move(&mut board, uci).expect("legal move");
             assert_eq!(is_losing_check(&board, &CheckInfo::new(&board), mv, stage), want, "{uci} in {fen}");
+        }
+    }
+
+    /// Searches `fen` as an expected all-node (null window far above any score,
+    /// so every move fails low) and returns the depth stored for each child.
+    fn child_depths(fen: &str, depth: i32) -> Vec<(String, i32)> {
+        let fen = fen.to_string();
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            let mut board = Board::new();
+            board.set_fen(&fen);
+            let mut engine = EngineState::new();
+            let mut search = Search::new(None);
+            let key = board_hash(&board, &engine.zobrist);
+            let score = negamax(
+                &mut board, depth, 5000, 5001, 1, &mut search, &mut engine,
+                &mut vec![key], key, None, false, None, false,
+            );
+            assert!(score <= 5000);
+            let mut legal = Vec::new();
+            board.generate_legal_moves(false, &mut legal);
+            legal.into_iter().map(|mv| {
+                let undo = board.make_move(mv);
+                let depth = engine.tt.probe(board_hash(&board, &engine.zobrist)).map_or(-1, |e| e.depth as i32);
+                board.undo_move(mv, undo);
+                (move_to_uci(mv), depth)
+            }).collect()
+        }).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn search_takes_the_extension_from_losing_checks_only() {
+        for (fen, uci, want) in [
+            // Qxh7+ loses the queen to the king; with the bishop behind it, it does not.
+            ("6k1/7p/8/8/8/3Q4/8/6K1 w - - 0 1", "d3h7", 5),
+            ("6k1/7p/8/8/8/3Q4/2B5/6K1 w - - 0 1", "d3h7", 6),
+        ] {
+            // 8, - 1 for the move, + 1 for the check, and - 1 at each of the
+            // two nodes for having no hash move: 6 with the extension.
+            let d = child_depths(fen, 8);
+            assert_eq!(d.iter().find(|e| e.0 == uci).unwrap().1, want, "{uci} in {fen}");
         }
     }
 
