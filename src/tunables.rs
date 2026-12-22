@@ -183,10 +183,10 @@ tunables! {
     // Lazy evaluation (search.rs `EvalGain`): margins (cp) by which the eval predicted from the
     // parent must clear reverse futility, stand pat, and (either way) the LMR child-eval bar for
     // the net to be skipped; the extra for captures. 1000 = off.
-    lazy_rfp_margin, "LazyRfpMargin", 125, -100, 1000;
-    lazy_stand_pat_margin, "LazyStandPatMargin", 150, -100, 1000;
-    lazy_lmr_margin, "LazyLmrMargin", 100, 0, 1000;
-    lazy_capture_extra, "LazyCaptureExtra", 150, 0, 1000;
+    lazy_rfp_margin, "LazyRfpMargin", 50, -100, 1000;
+    lazy_stand_pat_margin, "LazyStandPatMargin", 50, -100, 1000;
+    lazy_lmr_margin, "LazyLmrMargin", 50, 0, 1000;
+    lazy_capture_extra, "LazyCaptureExtra", 1000, 0, 1000;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
 }
 

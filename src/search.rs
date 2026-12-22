@@ -307,9 +307,9 @@ impl Step {
     }
 }
 
-/// Weights (1/64) of the by-piece mean, the from-to mean, the siblings' mean
-/// and the parent's own unexplained gain; least squares on our own searches.
-const GAIN_W: [i32; 4] = [64, 32, 32, 0];
+/// Weights (1/64) of the by-piece mean, the from-to mean and the siblings' mean;
+/// least squares on our own searches.
+const GAIN_W: [i32; 3] = [54, 38, 48];
 
 /// Table fixed point: 1/16 cp.
 const GAIN_ONE: i32 = 16;
@@ -459,11 +459,10 @@ pub(crate) struct Search {
     excluded: [Option<Move>; MAX_PLY],
     /// Per ply, for `EvalGain`: the net's eval (NO_EVAL in check), the move
     /// into the ply, and the sum and count of the unexplained gains of the
-    /// moves made from it so far, and that of the move into it.
+    /// moves made from it so far.
     raw_evals: [i32; MAX_PLY],
     steps: [Step; MAX_PLY],
     gain_rest: [(i32, i32); MAX_PLY],
-    gain_in: [i32; MAX_PLY],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -513,7 +512,6 @@ impl Search {
             raw_evals: [NO_EVAL; MAX_PLY],
             steps: [Step::default(); MAX_PLY],
             gain_rest: [(0, 0); MAX_PLY],
-            gain_in: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -533,7 +531,7 @@ impl Search {
         }
         let (a, b) = gains.get(step);
         let (sum, n) = self.gain_rest[ply - 1];
-        let g = a * GAIN_W[0] + b * GAIN_W[1] + sum / (n + 1) * GAIN_W[2] + self.gain_in[ply - 1] * GAIN_W[3];
+        let g = a * GAIN_W[0] + b * GAIN_W[1] + sum / (n + 1) * GAIN_W[2];
         Some(-parent - g / (64 * GAIN_ONE))
     }
 
@@ -543,12 +541,10 @@ impl Search {
     fn note_eval(&mut self, gains: &mut EvalGain, ply: usize, raw: i32) {
         self.raw_evals[ply] = raw;
         self.gain_rest[ply] = (0, 0);
-        self.gain_in[ply] = 0;
         if ply == 0 || !self.steps[ply].known || self.raw_evals[ply - 1] == NO_EVAL || raw == NO_EVAL {
             return;
         }
         let rest = gains.learn(self.steps[ply], -raw - self.raw_evals[ply - 1]);
-        self.gain_in[ply] = rest;
         let (sum, n) = self.gain_rest[ply - 1];
         self.gain_rest[ply - 1] = (sum + rest, n + 1);
     }
@@ -1680,7 +1676,6 @@ fn search_root(
     // NO_EVAL here, so improving was false at every ply-2 node).
     search.raw_evals[0] = NO_EVAL;
     search.gain_rest[0] = (0, 0);
-    search.gain_in[0] = 0;
     search.static_evals[0] = if board.is_in_check(board.side_to_move) {
         NO_EVAL
     } else {
