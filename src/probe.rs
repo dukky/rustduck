@@ -40,11 +40,15 @@ pub(crate) struct Probe {
     pub log: String,
     /// Force the wanted move at the watched node: 1 = never reduce/prune it, 2 = also try it first.
     pub force: u8,
+    /// Stage 2: count and fire by node window (0-100k, 100-200k, 200-500k) instead of depth group.
+    pub win: bool,
+    /// Fire a control at the first hit of (class, depth) at or after this node count.
+    pub near: Option<(usize, i32, u64)>,
     pub iters: Vec<(i32, u16, i32, u64)>,
 }
 pub(crate) static mut P: Probe = Probe {
     on: false, prefix: u64::MAX, counts: [[0; 3]; N], tgt: None, fired: None, pol_mask: 0, pol_p: 0, salt: 0, tick: 0,
-    path: [0; MAX_PLY + 1], watch: Vec::new(), want: 0, root_depth: 0, log: String::new(), force: 0, iters: Vec::new(),
+    path: [0; MAX_PLY + 1], watch: Vec::new(), want: 0, root_depth: 0, log: String::new(), force: 0, win: false, near: None, iters: Vec::new(),
 };
 
 pub(crate) fn id(m: Move) -> u16 {
@@ -63,7 +67,23 @@ pub(crate) fn hit(class: usize, depth: i32, ply: usize, nodes: u64) -> bool {
     if !q.on || nodes > q.prefix {
         return false;
     }
-    let b = bucket(depth);
+    if let Some((c, d, at)) = q.near {
+        if c == class && d == depth && nodes >= at {
+            q.near = None;
+            q.fired = Some((nodes, ply, depth, q.path[1]));
+            return true;
+        }
+        return false;
+    }
+    let b = if q.win && q.pol_mask == 0 {
+        let w = if nodes < 100_000 { 0 } else if nodes < 200_000 { 1 } else { 2 };
+        if depth < 7 + w as i32 {
+            return false;
+        }
+        w
+    } else {
+        bucket(depth)
+    };
     let n = q.counts[class][b];
     q.counts[class][b] = n + 1;
     if q.pol_mask != 0 {
@@ -127,10 +147,13 @@ pub(crate) fn handle(cmd: &str, board: &mut Board, engine: &mut EngineState) {
         q.prefix = f[4].parse().unwrap();
         q.counts = [[0; 3]; N];
         q.tgt = None; q.fired = None; q.pol_mask = 0; q.tick = 0; q.path = [0; MAX_PLY + 1];
-        q.watch.clear(); q.want = 0; q.log.clear(); q.iters.clear(); q.force = 0;
+        q.watch.clear(); q.want = 0; q.log.clear(); q.iters.clear(); q.force = 0; q.win = false; q.near = None;
         let mut go = format!("go nodes {}", f[3]);
         let n = |i: usize| a[i].parse::<u64>().unwrap();
         match a[0] {
+            "wbase" => q.win = true,
+            "wev" => { q.win = true; q.tgt = Some((n(1) as usize, n(2) as usize, n(3) as u32)); }
+            "near" => q.near = Some((n(1) as usize, n(2) as i32, n(3))),
             "ev" => q.tgt = Some((n(1) as usize, n(2) as usize, n(3) as u32)),
             "pol" => { q.pol_mask = n(1) as u32; q.pol_p = n(2) as u32; q.salt = n(3); }
             "noise" => {
@@ -150,7 +173,7 @@ pub(crate) fn handle(cmd: &str, board: &mut Board, engine: &mut EngineState) {
         }
         search::handle_go(&go, board, engine);
         let it: Vec<String> = q.iters.iter().map(|(d, m, s, n)| format!("{d},{},{s},{n}", name(*m))).collect();
-        let c = if a[0] == "base" { q.counts.iter().map(|x| format!("{},{},{}", x[0], x[1], x[2])).collect::<Vec<_>>().join(" ") } else { String::new() };
+        let c = if a[0] == "base" || a[0] == "wbase" { q.counts.iter().map(|x| format!("{},{},{}", x[0], x[1], x[2])).collect::<Vec<_>>().join(" ") } else { String::new() };
         let fi = q.fired.map_or(String::new(), |(n, pl, d, m)| format!("{n},{pl},{d},{}", name(m)));
         println!("{}|{}|{}|{}|{}", f[0], it.join(" "), c, fi, q.log);
         flush_stdout();
