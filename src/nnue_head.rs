@@ -196,6 +196,31 @@ impl HeadNet {
         self.l1_rest(b, &s.x.0, &s.nnz[..s.n])
     }
 
+    /// Fetch the L1 weights of the chunks that were nonzero in this thread's
+    /// last evaluation (most are again), so that they come in from L2 while
+    /// the accumulator update computes this one's input.
+    #[inline(always)]
+    pub(crate) fn prefetch_l1(&self, b: usize, s: &Scratch) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use std::arch::x86_64::*;
+            let w = self.w1[b].0.as_ptr();
+            for &c in &s.nnz[..s.n] {
+                // SAFETY: prefetches are hints that never fault (and every
+                // listed chunk is < CHUNKS).
+                unsafe {
+                    let p = w.wrapping_add(c as usize * H1 * 4);
+                    _mm_prefetch::<_MM_HINT_T0>(p);
+                    if H1 == 32 {
+                        _mm_prefetch::<_MM_HINT_T0>(p.wrapping_add(64));
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (b, s);
+    }
+
     /// L1 on `x` (nonzero chunks `nnz`), then `rest`. On x86 one kernel
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
