@@ -40,6 +40,7 @@ import argparse
 import datetime
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -224,26 +225,47 @@ LADDER_ANCHORS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__f
                                            "queue-settings.json")))["ladder"]
 
 
+def find_ladder(title):
+    """The ladder run whose title contains `title` ("seed <seed> <sha>"), once GitHub lists it."""
+    for _ in range(20):
+        found = runs_titled("ccrl-ladder.yml", title)
+        if found:
+            return found[0]
+        time.sleep(15)
+    sys.exit(f"could not find the ladder run ({title})")
+
+
 def cmd_ladder(args):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    if args.games <= 0 or args.games % 4:
+        sys.exit("--games must be a multiple of 4 (2 shards x 2 colours)")
+    if args.sha:
+        sha = git("rev-parse", "--verify", args.sha + "^{commit}")
+    else:  # the branch on GitHub, not this checkout's copy of it
+        sha = git("ls-remote", "origin", f"refs/heads/{args.ref}").split("\t")[0]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        sys.exit(f"no commit found for {args.sha or args.ref}")
+    # The title "seed <seed> <sha>" tells this run from any other ladder.
+    seed = str(random.randrange(10 ** 8, 10 ** 9))
     gh("workflow", "run", "ccrl-ladder.yml", "--ref", args.ref,
+       "-f", f"engine_ref={sha}", "-f", f"seed={seed}",
        "-f", f"games_per_anchor={args.games}", "-f", f"tc={args.tc}",
        *(["-f", "tb=true"] if args.tb else []),
        "-f", f"max_parallel={FOREGROUND}", "-f", f"normalise={args.normalise}",
-       *(["-f", f"engine_ref={args.sha}"] if args.sha else []),
        # the queue's anchor set (elite anchors); the anchors.json default is the
        # old weak set, which we now score ~100% against
        *[a for k in ("anchors_file", "anchors") for a in ("-f", f"{k}={LADDER_ANCHORS[k]}")],
        capture=False)
-    time.sleep(10)
-    run = json.loads(gh("run", "list", "--workflow", "ccrl-ladder.yml", "--limit", "1",
-                        "--json", "databaseId,url,headSha"))[0]
-    print(f"ladder {run['url']} ", end="", flush=True)
+    run = find_ladder(f"seed {seed} {sha}")
+    print(f"ladder {sha[:7]} {run['url']} ", end="", flush=True)
     wait_for_run(run["databaseId"])
     res = download_json(run["databaseId"], "ccrl-ladder-results", "results.json")
     if res is None:
         sys.exit(f"\nladder finished without results: {run['url']}")
-    res.update(url=run["url"], sha=args.sha or run["headSha"], tc=args.tc, logged_at=stamp)
+    planned = args.games * len(LADDER_ANCHORS["anchors"].split(","))
+    if res["games"] != planned:
+        sys.exit(f"\nnot logged: {res['games']} games instead of {planned}: {run['url']}")
+    res.update(url=run["url"], sha=sha, seed=seed, tc=args.tc, logged_at=stamp)
     if args.normalise != "off":
         res["normalise"] = args.normalise
     if args.tb:
@@ -255,7 +277,6 @@ def cmd_ladder(args):
 
 def cmd_ladder_delta(args):
     """Two ladder runs with one shared seed, then the paired delta."""
-    import random
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import ladder_delta
     anchors_file = os.path.join(ROOT, LADDER_ANCHORS["anchors_file"])
@@ -278,15 +299,7 @@ def cmd_ladder_delta(args):
            "-f", f"anchors_file={LADDER_ANCHORS['anchors_file']}", "-f", f"max_parallel={par}",
            *(["-f", "tb=true"] if args.tb else []), capture=False)
     for name, sha in (("old", old), ("new", new)):
-        title = f"seed {seed} {sha}"
-        for _ in range(20):
-            found = runs_titled("ccrl-ladder.yml", title)
-            if found:
-                runs[name] = found[0]
-                break
-            time.sleep(15)
-        else:
-            sys.exit(f"could not find the {name} run ({title})")
+        runs[name] = find_ladder(f"seed {seed} {sha}")
         print(f"{name} {sha[:7]}: {runs[name]['url']}")
     for name in ("old", "new"):
         wait_for_run(runs[name]["databaseId"])
