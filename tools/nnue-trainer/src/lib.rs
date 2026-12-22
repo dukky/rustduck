@@ -267,6 +267,89 @@ const fn kb16m_pair(edge: usize, first: u8) -> Route {
 }
 const ROUTE_Q4_NO_QUEEN: Route = kb16m_pair(8, 0);
 const ROUTE_Q4_QUEEN: Route = kb16m_pair(28, 32);
+/// `kb64-a`, 64 blocks by faced non-pawn material: no faced queen 0-4 (16 king
+/// buckets), 5-7 (15), 8+ (15); a faced queen 9-27 (9), 28+ (9). King buckets
+/// from 2M perspectives of training games: neighbouring blocks merged, least
+/// used first. Rows of bands that do not exist are zero and never looked up.
+#[rustfmt::skip]
+const ROUTE_A_NO_QUEEN: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 1, 1, 1, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  2,
+             0,  3,  4,  5,
+             6,  7,  8,  9,
+             6, 10, 11, 12,
+             6, 10, 13, 13,
+             6, 14, 14, 14,
+            15, 15, 15, 15,
+            15, 15, 15, 15,
+        ]),
+        mirrored([
+            16, 17, 18, 18,
+            16, 19, 20, 21,
+            22, 23, 24, 25,
+            22, 26, 26, 27,
+            22, 28, 28, 27,
+            29, 29, 29, 29,
+            30, 30, 30, 30,
+            30, 30, 30, 30,
+        ]),
+        mirrored([
+            31, 32, 33, 34,
+            35, 36, 37, 38,
+            39, 40, 41, 42,
+            43, 43, 44, 44,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+        ]),
+        [0; 64],
+        [0; 64],
+    ],
+};
+#[rustfmt::skip]
+const ROUTE_A_QUEEN: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1,
+    ],
+    blocks: [
+        mirrored([
+            46, 47, 48, 49,
+            50, 51, 52, 52,
+            53, 53, 53, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+        [0; 64],
+        [0; 64],
+        [0; 64],
+    ],
+};
 
 /// Checkpoint layout ids no layout has any more; branches gave them out twice.
 /// 10: `kb64-l5` (branch nets-kbband), `kb16m-q4` (nets-queen-bands) and
@@ -277,7 +360,7 @@ const RETIRED_IDS: std::ops::Range<usize> = 10..12;
 /// In the order of the layout ids stored in checkpoints (0 = `none`, the
 /// original net), `RETIRED_IDS` left out.
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 12] = [
+const LAYOUTS: [KingLayout; 13] = [
     KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false, route: None, queen_route: None },
     KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: None, queen_route: None },
     KingLayout {
@@ -422,6 +505,11 @@ const LAYOUTS: [KingLayout; 12] = [
     KingLayout {
         name: "kb16m-q4", buckets: [0; 64], mirror: true, experts: 1, per_side: false,
         route: Some(&ROUTE_Q4_NO_QUEEN), queen_route: Some(&ROUTE_Q4_QUEEN),
+    },
+    // Three bands without and two with a faced queen, each with its own king buckets.
+    KingLayout {
+        name: "kb64-a", buckets: [0; 64], mirror: true, experts: 1, per_side: false,
+        route: Some(&ROUTE_A_NO_QUEEN), queen_route: Some(&ROUTE_A_QUEEN),
     },
 ];
 
@@ -3514,11 +3602,15 @@ mod tests {
             assert_eq!(cut(ours), cut(engine));
         };
         same("const ROUTE_KB64_L5: Route", "\n};");
+        same("const ROUTE_A_NO_QUEEN: Route", "\n};");
+        same("const ROUTE_A_QUEEN: Route", "\n};");
         same("const fn kb16m_pair(", "\n}\n");
         same("const ROUTE_Q4_NO_QUEEN: Route", "\n");
         same("const ROUTE_Q4_QUEEN: Route", "\n");
         assert_eq!(KB16M_BUCKETS, KingLayout::by_name("kb16m").buckets);
         assert!(engine.contains("LAYOUT_KB64_L5: KingLayout = KingLayout { route: Some(&ROUTE_KB64_L5), ..LAYOUT_KB16M };"));
+        assert!(engine.contains("KingLayout { route: Some(&ROUTE_A_NO_QUEEN), queen_route: Some(&ROUTE_A_QUEEN), ..LAYOUT_KB16M };"));
+        assert_eq!((KingLayout::by_name("kb64-a").kb(), KingLayout::by_name("kb64-a").id()), (64, 14));
         assert!(engine.contains("KingLayout { route: Some(&ROUTE_Q4_NO_QUEEN), queen_route: Some(&ROUTE_Q4_QUEEN), ..LAYOUT_KB16M };"));
         let (kl, s4) = (KingLayout::by_name("kb64-l5"), KingLayout::by_name("kb16m-s4"));
         assert_eq!((kl.kb(), kl.id(), s4.kb(), s4.id()), (64, 12, 64, 9));
