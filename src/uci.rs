@@ -649,7 +649,11 @@ pub(crate) fn handle_labelfens(cmd: &str, board: &mut Board, engine: &mut Engine
             handle_go(&format!("go nodes {n}"), board, engine);
             out += &format!(" {}", crate::search::LAST_SEARCH_SCORE.with(|s| s.get()));
         }
-        println!("{out} | {fen}");
+        let key = board_hash(board, &engine.zobrist);
+        let best = engine.tt.probe(key).and_then(|e| e.best);
+        let noisy = best.is_none_or(|m| crate::search::is_tactical_move(board, m));
+        let check = board.is_in_check(board.side_to_move);
+        println!("{out} {} {} | {fen}", check as u8, noisy as u8);
     }
 }
 

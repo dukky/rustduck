@@ -3108,7 +3108,7 @@ fn is_capture_move(board: &Board, mv: Move) -> bool {
 /// Captures and queen promotions: the moves the picker stages by SEE and the
 /// quiet-move pruning, LMR and history leave alone.
 #[inline]
-fn is_tactical_move(board: &Board, mv: Move) -> bool {
+pub(crate) fn is_tactical_move(board: &Board, mv: Move) -> bool {
     mv.promotion() == Some(PieceType::Queen) || is_capture_move(board, mv)
 }
 
