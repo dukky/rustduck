@@ -286,6 +286,12 @@ fn second_stage(nets: &mut Vec<Net>, stream: &mut crate::stream::Stream, h: usiz
         nets[s4].next("remap-x4", "kb16m-q4", rows.clone(), h, 4.0),
         nets[s4].next("remap-start", "kb16m-q4", rows, h, 0.0),
     ];
+    // Q4_SHORT: only q4 continued, at three rates (a short first stage stands for the 1/10 net).
+    let new = if std::env::var_os("Q4_SHORT").is_some() {
+        [("short", 1.0), ("short-x2", 2.0), ("short-x4", 4.0)].map(|(n, m)| nets[q4].next(n, "kb16m-q4", nets[q4].eff.clone(), h, m)).into()
+    } else {
+        new
+    };
     nets.iter_mut().for_each(|n| n.mul = 0.0);
     nets.extend(new);
 }

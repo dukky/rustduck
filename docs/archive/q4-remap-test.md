@@ -9,3 +9,6 @@ Rules, fixed before any number (21:26 UTC):
 - Valid if `q4-full` beats `ship` by more than 2 standard errors on val-g19 and val-t80-mar, in both seeds.
 - The remap route is recommended if one rate, the same in both seeds, beats `ship` by more than 2 standard errors on both
   sets in both seeds and keeps at least half of `q4-full`'s mean gain. Otherwise only the full route is worth a big run.
+
+Added 21:45 UTC, before any number: a third route, going on from the 1/10 net `q4-s1`: stage 1 of 12M positions, then the same
+60M at 1x, 2x and 4x the rate (`short`). Read against `ship` of the same seed by loss, so with seed noise (about 1e-5).
