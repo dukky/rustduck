@@ -1,4 +1,4 @@
-{"name": "calibration-1222", "kind": "calibration", "sha": "7a7b91700c9c24910f0c08174bd3eae53d28fd7e", "bench": 121535,
+{"name": "calibration-1222", "kind": "calibration", "sha": "SHA", "bench": 121535,
  "games_per_test": {"single": 1600, "1": 450, "2": 450},
  "changes": [
   {"name": "slowdown", "on": "SwSlowA=1", "off": "SwSlowA=0", "main": 0, "sign": -1, "guess": [-52, 6],

@@ -1,6 +1,7 @@
 # Testing several search changes in one match
 
-Status (22 Dec 2026): redesigned after independent review, second review pending, no games played. Branch `combo-factorial-1222`, for testing only, never merged.
+Status (22 Dec 2026): revised after two independent reviews, no games played. Branch `combo-factorial-1222`,
+for testing only, never merged.
 Tool `scripts/combined.py`, tests `scripts/test_combined.py`. Background: `docs/archive/fewer-games-2026-12-21.md` on
 branch `process-fewer-games`.
 
@@ -22,14 +23,14 @@ between two sides.
 | 8 | B | A | A | A | 2 |
 
 (The letter is the side that has the change on.) Within each block every two changes are on the same side in two tests
-and on opposite sides in two, so their effects separate exactly.
+and on opposite sides in two, so their effects separate. Unequal results between tests leave small correlations; the analysis accounts for them.
 
 - **Colours and openings:** OpenBench plays each opening twice with colours swapped. Each test draws its own openings from
   the same book.
 - **Interactions between two changes are invisible here.** Half of the interaction is added to both effects, and the misfit
   check cannot see it. The sum of all four effects is still right. Only three-way interactions show up as misfit.
-- **A suspect pair** can get a third block (`--block hold`, eight tests), which also plays each of the two with the other
-  held fixed and measures the interaction. 16,000 games give about ±5.6 Elo on it.
+- **The design is fixed.** All eight tests are played with all four changes. Leaving a change out half way would change
+  what the other effects mean, so the tool refuses such tests.
 - **Speed cost of unused code** is the same on both sides, so it is not measured. The merge test does that.
 
 ## Match 1: calibration
@@ -53,15 +54,19 @@ The expected sizes are for planning only. **The verdict does not use them, just 
 | `single` | 4, one change each, against main | 1,600 | reference, about ±9 Elo |
 | `1` and `2` | 8 combined | 450 | the same four effects, about ±6 Elo |
 
-**10,000 games in all** (the first version had 8,000). An effect of ±4 Elo needs 8,000 combined games; the calibration does
+**10,000 games in all** (the first version had 8,000). A precision of ±4 Elo needs 8,000 combined games; the calibration does
 not need that precision, because its effects are large.
 
 **Pass rule, fixed before the first game. All must hold:**
 
-1. Exactly the twelve planned tests, each once, with the planned settings and no crash. The tool gives no verdict otherwise.
+1. Exactly the twelve submitted tests, each once, as planned: commit, bench, options, block and row, finished, approved, not
+   deleted, no crash, and pair counts that match the number of games. The tool gives no verdict otherwise.
 2. In the combined match, each of the four effects has its known direction, with the 95% interval clear of 0.
-3. Combined and single results agree: joint p >= 0.05 over the four differences.
+3. Combined and single results agree: joint p >= 0.05 over the four differences, using their full covariance.
 4. The eight combined tests add up: misfit p >= 0.01.
+
+A test usually ends a few games above its target, because machines finish the batch they are on. All pairs played count, up to
+200 games over; the overshoot does not depend on the results.
 
 A fail is final for this match: no re-run until it passes. The printed reason says what to look into.
 
@@ -76,7 +81,7 @@ A fail is final for this match: no re-run until it passes. The printed reason sa
 | One switch dead in the combined match only (same order) | 0% / 0.8% / 1.0% / 0% |
 | One switch reversed in the combined match (each of the four) | 0% |
 | Slowdown and singular swapped in the combined match | 4.0% |
-| PV rule and second slowdown swapped | 4.9% |
+| PV rule and second slowdown swapped | 4.8% |
 | Any of the other four pairs swapped | 0% |
 | All switches dead | 0% |
 | Combined match shows half the effects | 0% |
@@ -97,23 +102,24 @@ less on its own than it looks. The GitHub `ltc` gate decides.
 
 | Change | Part of the search | Earlier result (Elo) |
 |---|---|---|
-| Adaptive reductions (`search-adaptlmr-r1`) | late-move reductions | +2.3 ±6.0, fixed nodes |
+| Adaptive reductions (`search-adaptlmr-r1`) | late-move reductions | -3.2 ±8.3, timed, unfinished (OpenBench test 46) |
 | History stack (`search-hist-stack`) | quiet-move ordering | +2.5 ±4.0, timed |
 | Null-move gap (`nmp-gap-200`) | null move | +1.1 ±2.5, timed |
-| Cheap margins (`ideas-a1-continue-cheap`) | futility pruning | +3.0 ±6.5, fixed nodes |
+| Qsearch capture history (`revisit-qs-caphist`) | capture ordering in qsearch and ProbCut | -0.8 ±8.3, fixed nodes |
 
-Eight tests of 2,000 games, 16,000 in all, give ±2.9 Elo per change.
+**This list is not final, and the config blocks submission until it is.** Test 46 may settle adaptive reductions first. "Cheap
+margins" was taken out: its table was fitted on half of the scoring set `val-g19`. It can come back once refitted on
+training games.
 
-- After block 1 (±4): drop a change at -2 or below (`--drop NAME`). It is then off on both sides in block 2.
-- After block 2: nominate a change at +2 or above for the GitHub `ltc` gate, as one stack.
+Eight tests of 2,000 games, 16,000 in all, give ±2.8 Elo per change. After all eight, nominate a change at +2 or above for
+the GitHub `ltc` gate, as one stack. That gate also covers interactions: it plays the nominated changes together against main.
 
 | True gain | -3 | 0 | +1 | +2 | +3 | +5 |
 |---|---|---|---|---|---|---|
-| Nominated | 0% | 9% | 24% | 50% | 75% | 98% |
+| Nominated | 0% | 8% | 25% | 49% | 75% | 98% |
 
-The two reduction-related changes are the suspect pair: reductions read the history that the stack updates. If both are
-nominated, the `ltc` gate tests them together, which answers the question that matters. Play the hold block only if that
-gate fails.
+The table assumes no interactions. Reductions read the history that the stack updates, so those two are the pair most likely
+to interact.
 
 ## Running it
 
@@ -124,8 +130,11 @@ C=tests/combined/calibration.json
 python3 scripts/combined.py plan $C --block single --submit
 python3 scripts/combined.py plan $C --block 1 --submit       # when the block before has finished
 python3 scripts/combined.py plan $C --block 2 --submit
-python3 scripts/combined.py analyse $C <the twelve test ids>
+python3 scripts/combined.py analyse $C
 ```
+
+Each submission writes the test ids with their block and row to `tests/combined/calibration.manifest.json`: commit that
+file. If a submission is interrupted, run the same command again at once; it adopts tests already created and adds the rest.
 
 Without `--submit` it only prints the tests. Do not stop a test early, and ignore OpenBench's own Elo and colour for
 these tests: each one mixes four changes. The desktop is left out because its very short clock distorts the
@@ -141,8 +150,8 @@ slowdowns and any time-management switch.
   search switch of match 2 gives the bench of the branch it came from (null-move gap: of that change applied to today's main).
   "Singular extensions off" and "PV cutoffs back" have no branch on today's code to compare with; both change the node count.
   The slowdowns leave it alone and cut the speed (measured on a busy laptop, so only roughly).
-- That check caught a bug: main's bulk futility drop (21 Dec) ignored the scaled margin of "cheap margins". The switch
-  handles it; a rebase of `ideas-a1-continue-cheap` needs the same fix.
+- That check caught a bug in "cheap margins" (since taken out): main's bulk futility drop of 21 Dec ignored its scaled margin.
+  Any rebase of `ideas-a1-continue-cheap` has to handle it.
 - Simulated matches with known truth: estimates unbiased, 95% intervals cover 95%, misfit test at its nominal rate.
 - Real noise: 15 stored tests (1,600+ pairs each) were cut into eight parts and relabelled as this design. The 45 effects
   that should be zero had a spread of 1.02 standard errors, and 4.4% were beyond 1.96.

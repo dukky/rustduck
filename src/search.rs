@@ -981,7 +981,7 @@ impl MovePicker {
                     continue;
                 }
                 let score = capture_stage_score_from_see(board, mv, see_score)
-                    + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
+                    + if captures_only && !crate::switches::qs_caphist() { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
                 let e = (mv, score);
                 let b = &mut **picker.bufs;
                 push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
@@ -2081,17 +2081,6 @@ fn negamax_body(
     };
 
     let params = engine.search_params;
-    // Research (ideas-a1): margin scales from the predicted eval error, computed lazily and only
-    // where the scaled and unscaled decisions can differ.
-    let unc_mode = if crate::switches::cheap_margins() { 1 } else { 0 };
-    let mut unc_u: Option<(f32, f32)> = None;
-    let mut unc_get = |board: &Board| -> (f32, f32) {
-        *unc_u.get_or_insert_with(|| {
-            let raw = raw_static_eval.unwrap_or(0);
-            crate::unc::scales(board, raw)
-        })
-    };
-
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
@@ -2116,9 +2105,6 @@ fn negamax_body(
             };
             if improving {
                 margin -= margin / 4;
-            }
-            if unc_mode != 0 && se - margin / 2 >= beta && se - 2 * margin < beta {
-                margin = (margin as f32 * unc_get(board).0) as i32;
             }
             if se - margin >= beta {
                 return se;
@@ -2341,22 +2327,12 @@ fn negamax_body(
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
         && crate::tunables::lmp_hist_mul_16() == 0;
-    let mut node_futility = static_eval.map_or(i32::MAX, |se| {
+    let node_futility = static_eval.map_or(i32::MAX, |se| {
         se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2
     });
     futile_node &= node_futility <= alpha;
 
     loop {
-        if futile_node && idx > 0 && picker.quiets_next() {
-            // SwCheapMargins scales this margin per node, as the per-move prune below does.
-            if let (true, Some(se)) = (unc_mode != 0, static_eval) {
-                let m = crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2;
-                if m > 0 && se + 2 * m > alpha {
-                    node_futility = se + (m as f32 * unc_get(board).1) as i32;
-                    futile_node = node_futility <= alpha;
-                }
-            }
-        }
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -2540,13 +2516,7 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                let m = crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2;
-                let m = if unc_mode != 0 && m > 0 && se + m / 2 + history_margin <= alpha && se + 2 * m + history_margin > alpha {
-                    (m as f32 * unc_get(board).1) as i32
-                } else {
-                    m
-                };
-                se + m + history_margin
+                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -4472,16 +4442,4 @@ mod tests {
         assert_eq!((knight_see, rook_see), (-220, -400));
         assert!(knight_score > rook_score, "{knight_score} vs {rook_score}");
     }
-}
-
-
-/// Research (ideas-a1): pieces of `c` (no king) attacked by a lesser enemy piece or attacked
-/// and undefended: the cheap in-search "en prise" count.
-pub(crate) fn hanging_count(board: &Board, c: Color) -> u32 {
-    let them = threat_maps(board, c.opposite());
-    let us = threat_maps(board, c);
-    let p = &board.bb.pieces[color_index(c)];
-    let own = p[0] | p[1] | p[2] | p[3] | p[4];
-    let hang = ((p[1] | p[2]) & them.pawn) | (p[3] & them.minor) | (p[4] & them.rook) | (own & them.all & !us.all);
-    hang.count_ones()
 }

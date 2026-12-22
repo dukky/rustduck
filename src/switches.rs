@@ -43,8 +43,8 @@ switches! {
     adapt_lmr, "SwAdaptLmr";
     /// Deeper null-move reduction far above beta (`nmp-gap-200`).
     nmp_gap, "SwNmpGap";
-    /// RFP and futility margins scaled by a cheap eval-error estimate (`ideas-a1-continue-cheap`).
-    cheap_margins, "SwCheapMargins";
+    /// Capture history also orders the capture-only pickers of qsearch and ProbCut (`revisit-qs-caphist`).
+    qs_caphist, "SwQsCaphist";
 }
 
 /// `name` in lower case; returns whether it was a switch.

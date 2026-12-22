@@ -16,7 +16,6 @@ mod tt;
 mod tune;
 mod tunables;
 mod switches;
-mod unc;
 mod uci;
 
 use std::cmp::Reverse;
