@@ -222,9 +222,77 @@ const ROUTE_KB64_L5: Route = Route {
     ],
 };
 
+/// `kb16m-s4`'s four bands, still 64 blocks: bands 2 and 3 (16+) keep the back
+/// two ranks by file and one block for the rest, where they see under 0.2% of
+/// perspectives; the 14 freed blocks give band 0 (0-6) one king bucket per
+/// square up to rank 7 and two for rank 8. Fallback for `kb64-l5`.
+#[rustfmt::skip]
+const ROUTE_KB64_B4: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 0, 0, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 2, 2, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 3, 3,
+        3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        3,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  9, 10, 11,
+            12, 13, 14, 15,
+            16, 17, 18, 19,
+            20, 21, 22, 23,
+            24, 25, 26, 27,
+            28, 28, 29, 29,
+        ]),
+        mirrored([
+            30, 31, 32, 33,
+            34, 35, 36, 37,
+            38, 38, 39, 39,
+            40, 40, 41, 41,
+            42, 42, 43, 43,
+            44, 44, 44, 44,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+        ]),
+        mirrored([
+            46, 47, 48, 49,
+            50, 51, 52, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+        // No fifth band: a copy of band 3, never read.
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+    ],
+};
+
 /// Index = layout id stored in checkpoints (0 = `none`, the original net).
 #[rustfmt::skip]
-const LAYOUTS: [KingLayout; 11] = [
+const LAYOUTS: [KingLayout; 12] = [
     KingLayout { name: "none", buckets: [0; 64], mirror: false, experts: 1, per_side: false, route: None },
     KingLayout { name: "m1", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: None },
     KingLayout {
@@ -364,6 +432,8 @@ const LAYOUTS: [KingLayout; 11] = [
     },
     // Five faced-material bands with their own king buckets (`ROUTE_KB64_L5`).
     KingLayout { name: "kb64-l5", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: Some(&ROUTE_KB64_L5) },
+    // Today's four bands, king buckets moved to band 0 (`ROUTE_KB64_B4`).
+    KingLayout { name: "kb64-b4", buckets: [0; 64], mirror: true, experts: 1, per_side: false, route: Some(&ROUTE_KB64_B4) },
 ];
 
 impl KingLayout {
@@ -3386,13 +3456,22 @@ mod tests {
     fn routed_layout_matches_engine_and_decode() {
         // The table is the same source text in the engine.
         let (ours, engine) = (include_str!("lib.rs"), include_str!("../../../src/nnue.rs"));
-        let table = |src: &str| {
-            let a = src.find("const ROUTE_KB64_L5: Route").unwrap();
+        let table = |src: &str, name: &str| {
+            let a = src.find(&format!("const {name}: Route")).unwrap();
             src[a..a + src[a..].find("\n};").unwrap()].to_string()
         };
-        assert_eq!(table(ours), table(engine));
-        let (kl, s4) = (KingLayout::by_name("kb64-l5"), KingLayout::by_name("kb16m-s4"));
-        assert_eq!((kl.kb(), kl.id(), s4.kb(), s4.id()), (64, 10, 64, 9));
+        assert_eq!(table(ours, "ROUTE_KB64_L5"), table(engine, "ROUTE_KB64_L5"));
+        assert_eq!(table(ours, "ROUTE_KB64_B4"), table(engine, "ROUTE_KB64_B4"));
+        let s4 = KingLayout::by_name("kb16m-s4");
+        assert_eq!((s4.kb(), s4.id()), (64, 9));
+        for (name, id) in [("kb64-l5", 10), ("kb64-b4", 11)] {
+            let kl = KingLayout::by_name(name);
+            assert_eq!((kl.kb(), kl.id()), (64, id));
+            routed_decode(kl, s4);
+        }
+    }
+
+    fn routed_decode(kl: &KingLayout, s4: &KingLayout) {
         // (fen, material the side to move faces, the other side faces, their king squares seen from their side).
         for (fen, npm, ksq) in [
             ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", [31, 31], [4, 4]),
@@ -3404,7 +3483,7 @@ mod tests {
             for mirror in [false, true] {
                 let (a, b) = (decode(&rec, 0.0, 8, mirror, kl), decode(&rec, 0.0, 8, mirror, s4));
                 for p in 0..2 {
-                    let r = &ROUTE_KB64_L5;
+                    let r = kl.route.unwrap();
                     let block = r.blocks[r.bands[npm[p]] as usize][ksq[p]] as u16;
                     for i in 0..a.n {
                         assert_eq!(a.f[p][i], block * INPUTS as u16 + b.f[p][i] % INPUTS as u16, "{fen}");

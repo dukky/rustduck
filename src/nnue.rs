@@ -312,6 +312,77 @@ const ROUTE_KB64_L5: Route = Route {
 /// The `ROUTE_KB64_L5` layout; `tools/nnue-trainer --king-buckets kb64-l5`.
 #[allow(dead_code)]
 pub(crate) const LAYOUT_KB64_L5: KingLayout = KingLayout { route: Some(&ROUTE_KB64_L5), ..LAYOUT_KB16M };
+/// `kb16m-s4`'s four bands, still 64 blocks: bands 2 and 3 (16+) keep the back
+/// two ranks by file and one block for the rest, where they see under 0.2% of
+/// perspectives; the 14 freed blocks give band 0 (0-6) one king bucket per
+/// square up to rank 7 and two for rank 8. Fallback for `kb64-l5`.
+#[allow(dead_code)]
+#[rustfmt::skip]
+const ROUTE_KB64_B4: Route = Route {
+    bands: [
+        0, 0, 0, 0, 0, 0, 0, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 2, 2, 2, 2,
+        2, 2, 2, 2, 2, 2, 2, 2, 3, 3,
+        3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        3,
+    ],
+    blocks: [
+        mirrored([
+             0,  1,  2,  3,
+             4,  5,  6,  7,
+             8,  9, 10, 11,
+            12, 13, 14, 15,
+            16, 17, 18, 19,
+            20, 21, 22, 23,
+            24, 25, 26, 27,
+            28, 28, 29, 29,
+        ]),
+        mirrored([
+            30, 31, 32, 33,
+            34, 35, 36, 37,
+            38, 38, 39, 39,
+            40, 40, 41, 41,
+            42, 42, 43, 43,
+            44, 44, 44, 44,
+            45, 45, 45, 45,
+            45, 45, 45, 45,
+        ]),
+        mirrored([
+            46, 47, 48, 49,
+            50, 51, 52, 53,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+            54, 54, 54, 54,
+        ]),
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+        // No fifth band: a copy of band 3, never read.
+        mirrored([
+            55, 56, 57, 58,
+            59, 60, 61, 62,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+            63, 63, 63, 63,
+        ]),
+    ],
+};
+/// The `ROUTE_KB64_B4` layout; `tools/nnue-trainer --king-buckets kb64-b4`.
+#[allow(dead_code)]
+pub(crate) const LAYOUT_KB64_B4: KingLayout = KingLayout { route: Some(&ROUTE_KB64_B4), ..LAYOUT_KB16M };
 /// Thirty-two buckets with mirroring (`kb32m`): one per a-d half-board square.
 #[allow(dead_code)]
 #[rustfmt::skip]
@@ -3427,6 +3498,7 @@ mod tests {
     layout!(Kb32m, LAYOUT_KB32M);
     layout!(Kb16mS4, LAYOUT_KB16M_S4);
     layout!(Kb64L5, LAYOUT_KB64_L5);
+    layout!(Kb64B4, LAYOUT_KB64_B4);
 
     #[test]
     fn per_side_bands() {
@@ -3520,17 +3592,29 @@ mod tests {
 
     #[test]
     fn routed_incremental_matches_refresh() {
-        let band = |k: KingCtx| ROUTE_KB64_L5.blocks.iter().position(|b| b.contains(&((k.base / INPUTS) as u8))).unwrap();
-        captures_match_refresh::<Kb64L5>(band);
+        fn band<L: Layout>(k: KingCtx) -> usize {
+            L::L.route.unwrap().blocks.iter().position(|b| b.contains(&((k.base / INPUTS) as u8))).unwrap()
+        }
+        captures_match_refresh::<Kb64L5>(band::<Kb64L5>);
+        captures_match_refresh::<Kb64B4>(band::<Kb64B4>);
     }
 
     #[test]
     fn routed_layout() {
-        assert_eq!((Kb64L5::KB, Kb64L5::ROUTED, Kb16mS4::ROUTED), (64, true, false));
-        let r = &ROUTE_KB64_L5;
+        assert!(!Kb16mS4::ROUTED);
+        routed_layout_for::<Kb64L5>(5);
+        routed_layout_for::<Kb64B4>(4);
+        // kb64-b4 keeps the shipped bands.
+        assert!((0..ROUTE_NPM).all(|m| ROUTE_KB64_B4.bands[m] as usize == side_band(m as u32)));
+    }
+
+    fn routed_layout_for<L: Layout>(bands: usize) {
+        assert_eq!((L::KB, L::ROUTED), (64, true));
+        let r = L::L.route.unwrap();
+        assert_eq!(*r.bands.iter().max().unwrap() as usize + 1, bands);
         // Every block belongs to one band; tables are left-right symmetric.
         let mut owner = [usize::MAX; 64];
-        for (b, t) in r.blocks.iter().enumerate() {
+        for (b, t) in r.blocks[..bands].iter().enumerate() {
             for s in 0..64 {
                 assert_eq!(t[s], t[s ^ 7]);
                 let o = &mut owner[t[s] as usize];
@@ -3538,7 +3622,7 @@ mod tests {
                 *o = b;
             }
         }
-        assert!(owner.iter().all(|&b| b < ROUTE_BANDS));
+        assert!(owner.iter().all(|&b| b < bands));
         // (fen, material White faces, Black faces).
         for (fen, fw, fb) in [
             ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 31, 31),
@@ -3553,7 +3637,7 @@ mod tests {
                 let rel = if persp == Color::White { ksq } else { ksq ^ 56 };
                 let block = r.blocks[r.bands[npm] as usize][rel as usize] as usize;
                 let flip = king_ctx::<Kb16m>(persp, ksq).flip;
-                assert_eq!(board_ctx::<Kb64L5>(&board, persp), KingCtx { base: block * INPUTS, flip }, "{fen}");
+                assert_eq!(board_ctx::<L>(&board, persp), KingCtx { base: block * INPUTS, flip }, "{fen}");
             }
         }
     }
@@ -3787,6 +3871,7 @@ mod tests {
     fn promotion_capture_refreshes_both_perspectives() {
         promotion_capture_refreshes_both_for::<Kb16mS4>();
         promotion_capture_refreshes_both_for::<Kb64L5>();
+        promotion_capture_refreshes_both_for::<Kb64B4>();
     }
 
     #[test]
@@ -3806,6 +3891,7 @@ mod tests {
         incremental_matches_refresh_for::<Kb16mS4>(15);
         incremental_matches_refresh_for::<Kb64L5>(16);
         incremental_matches_refresh_for::<Kb64L5>(17);
+        incremental_matches_refresh_for::<Kb64B4>(18);
     }
 
     /// `FtStore`: i8 rows decode to the exact weights, incremental updates
