@@ -3717,6 +3717,56 @@ mod tests {
     }
 
     #[test]
+    fn search_reads_and_teaches_the_pair_in_move_order() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut board = Board::new();
+            board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+            for uci in ["g1f3", "g8f6"] {
+                let mv = parse_uci_move(&mut board, uci).unwrap();
+                board.make_move(mv);
+            }
+            // The move into ply 2, and the one before it as recorded at ply 1.
+            let reply = Move::new(62, 45, None, false, false);
+            let slot = |i: u16, sq: u16| i * 64 + sq;
+            let piece = |sq: usize| crate::tt::piece_index(board.squares[sq].unwrap()) as u16;
+            let (own, cont) = (slot(piece(21), 21), slot(piece(45), 45));
+            let (right, swapped) = (corr_pair_slot(own, cont) as usize, corr_pair_slot(cont, own) as usize);
+            assert_ne!(right, swapped);
+
+            // Quiescence stands pat on the eval corrected by that entry alone.
+            let stand_pat = |entry: usize, value: i16| {
+                let mut b = board.clone();
+                let mut engine = EngineState::new();
+                engine.corr.pair[entry] = value;
+                let mut search = Search::new(None);
+                search.line[1] = Some(own);
+                let key = board_hash(&b, &engine.zobrist);
+                quiescence(&mut b, -INF, INF, &mut search, &mut engine, &mut vec![key], key, 2, None, Some(reply))
+            };
+            let base = stand_pat(right, 0);
+            assert_eq!(stand_pat(right, 1024) - base, crate::tunables::corr_weight_pair());
+            assert_eq!(stand_pat(swapped, 1024), base);
+
+            // A searched node reads and updates the same entry.
+            let node = |entry: usize, value: i16| {
+                let mut b = board.clone();
+                let mut engine = EngineState::new();
+                engine.corr.pair[entry] = value;
+                let mut search = Search::new(None);
+                search.line[1] = Some(own);
+                let key = board_hash(&b, &engine.zobrist);
+                negamax(&mut b, 4, -INF, INF, 2, &mut search, &mut engine, &mut vec![key], key, Some(reply), true, None, false);
+                (search.static_evals[2], engine.corr.pair[right], engine.corr.pair[swapped])
+            };
+            let (base, taught, other) = node(right, 0);
+            assert_ne!(taught, 0);
+            assert_eq!(other, 0);
+            assert_eq!(node(right, 1024).0 - base, crate::tunables::corr_weight_pair());
+            assert_eq!(node(swapped, 1024).0, base);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();
         board.set_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
