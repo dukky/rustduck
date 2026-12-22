@@ -776,14 +776,9 @@ impl Board {
 
     /// Whether a `capturer` pawn stands beside the pawn just double-pushed to `pushed_to`.
     fn ep_capturable(&self, pushed_to: u8, capturer: Color) -> bool {
-        let file = pushed_to % 8;
-        let mut beside = 0u64;
-        if file > 0 {
-            beside |= 1u64 << (pushed_to - 1);
-        }
-        if file < 7 {
-            beside |= 1u64 << (pushed_to + 1);
-        }
+        const FILE_A: u64 = 0x0101_0101_0101_0101;
+        let to = square_mask(pushed_to);
+        let beside = ((to & !FILE_A) >> 1) | ((to & !(FILE_A << 7)) << 1);
         self.bb.pieces[color_index(capturer)][0] & beside != 0
     }
 
@@ -867,27 +862,22 @@ impl Board {
         }
 
         self.en_passant = None;
-        if moving_piece.kind == PieceType::Pawn {
-            let from_rank = mv.from() / 8;
-            let to_rank = mv.to() / 8;
-            // Only record the square when an enemy pawn stands beside the
-            // pushed pawn: otherwise no capture is possible, and keeping it
-            // would give the same position two hash keys (1.d4 .. 2.e4 vs
-            // 1.e4 .. 2.d4) and hide repetitions and transpositions.
-            let double = (moving_piece.color == Color::White && from_rank == 1 && to_rank == 3)
-                || (moving_piece.color == Color::Black && from_rank == 6 && to_rank == 4);
-            if double && self.ep_capturable(mv.to(), moving_piece.color.opposite()) {
-                self.en_passant = Some((mv.from() + mv.to()) / 2);
-            }
+        // Only record the square when an enemy pawn stands beside the
+        // pushed pawn: otherwise no capture is possible, and keeping it
+        // would give the same position two hash keys (1.d4 .. 2.e4 vs
+        // 1.e4 .. 2.d4) and hide repetitions and transpositions.
+        // A pawn move changes only bit 4 of the square when it is a double
+        // push. One rarely taken branch: which piece moves is hard to predict.
+        let double = (moving_piece.kind == PieceType::Pawn) & (mv.from() ^ mv.to() == 16);
+        if double & self.ep_capturable(mv.to(), moving_piece.color.opposite()) {
+            self.en_passant = Some((mv.from() + mv.to()) / 2);
         }
 
         // Castling rights: a king or rook leaving its home square, or a capture on a
         // rook's home square, removes the rights tied to it (one table lookup per square).
         self.castling &= CASTLE_MASK[mv.from() as usize] & CASTLE_MASK[mv.to() as usize];
 
-        if self.side_to_move == Color::Black {
-            self.fullmove_number += 1;
-        }
+        self.fullmove_number += (self.side_to_move == Color::Black) as u32;
         self.side_to_move = self.side_to_move.opposite();
 
         Undo {
@@ -918,13 +908,11 @@ impl Board {
 
         self.squares[mv.to() as usize] = None;
         self.squares[mv.from() as usize] = Some(undo.moved_piece);
-        if undo.moved_piece.kind == PieceType::King {
-            if undo.moved_piece.color == Color::White {
-                self.white_king_sq = Some(mv.from());
-            } else {
-                self.black_king_sq = Some(mv.from());
-            }
-        }
+        // Selects, not branches: which piece moved is hard to predict here.
+        let king = undo.moved_piece.kind == PieceType::King;
+        let white = undo.moved_piece.color == Color::White;
+        self.white_king_sq = if king & white { Some(mv.from()) } else { self.white_king_sq };
+        self.black_king_sq = if king & !white { Some(mv.from()) } else { self.black_king_sq };
 
         if mv.is_castle() {
             let rook_shift = match mv.to() {
