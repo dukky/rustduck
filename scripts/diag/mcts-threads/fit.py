@@ -1,11 +1,11 @@
-"""Pool fastchess logs of the same match (NAME-SHARD.log): Elo from the pentanomial counts, 95% interval."""
+"""Pool fastchess logs of the same match (NAME-PART-SHARD.log): Elo from the pentanomial counts, 95% interval."""
 import collections, math, os, re, sys
 
 tot = collections.defaultdict(lambda: [0] * 5)
 for f in sys.argv[1:]:
     m = re.findall(r"Ptnml\(0-2\): \[([\d, ]+)\]", open(f).read())
     if m:
-        name = os.path.basename(f)[:-4].rsplit("-", 1)[0]
+        name = os.path.basename(f)[:-4].rsplit("-", 2)[0]
         tot[name] = [a + int(b) for a, b in zip(tot[name], m[-1].split(","))]
 elo = lambda p: -400 * math.log10(1 / min(max(p, 1e-4), 1 - 1e-4) - 1)
 for name, c in sorted(tot.items()):
