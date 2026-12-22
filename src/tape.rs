@@ -16,6 +16,7 @@ const REPLAY: u8 = 2;
 const FREE: u8 = 3;
 const LAZY: u8 = 4;
 const STAT: u8 = 5;
+const SEL: u8 = 6;
 
 struct Tape {
     mode: u8,
@@ -48,6 +49,7 @@ fn cfg() -> Option<&'static Cfg> {
                 "free" => FREE,
                 "lazy" => LAZY,
                 "stat" => STAT,
+                "sel" => SEL,
                 _ => panic!("TAPE_MODE"),
             },
             depth: v("TAPE_DEPTH")?.parse().unwrap(),
@@ -64,7 +66,7 @@ pub(crate) fn start(depth: usize) {
     }
     // SAFETY: see `Shared`.
     let t = unsafe { &mut *TAPE.0.get() };
-    if !matches!(c.mode, REC | STAT) && t.data.is_empty() {
+    if !matches!(c.mode, REC | STAT | SEL) && t.data.is_empty() {
         let b = std::fs::read(&c.path).expect("tape");
         t.data = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect();
     }
@@ -80,7 +82,7 @@ pub(crate) fn fens(depth: usize) -> Option<Vec<String>> {
 pub(crate) fn stop() {
     // SAFETY: see `Shared`.
     let t = unsafe { &mut *TAPE.0.get() };
-    if t.mode == REC {
+    if t.mode == REC || t.mode == SEL {
         let b: Vec<u8> = t.data.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(&cfg().unwrap().path, b).unwrap();
         t.data.clear();
@@ -113,6 +115,12 @@ pub(crate) fn evaluate(board: &crate::Board, st: &crate::nnue::NnueState) -> i32
             st.pair_stats(board.side_to_move, board.bb.occ_all().count_ones(), &mut t.stats);
         }
         return net();
+    }
+    if t.mode == SEL {
+        let v = net();
+        let m = if board.side_to_move == crate::Color::White { board.eval_acc.eg } else { -board.eval_acc.eg };
+        t.data.extend([v as i16, m as i16]);
+        return v;
     }
     let v = t.data[t.pos] as i32;
     t.pos += 1;
