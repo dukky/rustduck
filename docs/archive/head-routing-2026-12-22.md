@@ -1,0 +1,22 @@
+# Choosing the output head and the expert by material: test before training (22 Dec 2026)
+
+Ideas from `net-review-2026-12-21.md`: (a) section 7, pick one of the 8 output heads by material make-up instead of
+the total piece count; (b) section 3B, learn offline which material signatures share an expert.
+
+## Rules fixed before any number was seen
+
+**(a) Head refit** (`nnue-trainer headfit`). The feature transformer of `ctl-s1` (the 1/10 `kb16m-s4` control) is frozen.
+One shared head is fitted first; every rule then starts 8 copies of it and refits them on the same batches (own
+self-play + T80, WDL-skip 4, lambda 0.5, cosine rate). Group edges come from position shares, never from a loss.
+- *Is the test valid?* The piece-count control must beat both one head and a random split into 8 by more than 2
+  standard errors, and a second control from a jittered start must lie within 1.0e-5 of it.
+- *Pass:* the best 8-head rule gains at least 3.0e-5 in loss over piece count on val-g19 (the seed gap of a 1/30 net)
+  and more than 2 standard errors, and gains on the two sets not used to pick it (val-t80-mar and val-g13).
+- *Fail:* under 1.5e-5. In between: only a trained arm could tell, and it goes behind stronger ideas.
+- A rule with 32 heads is included as the ceiling: if that gains little, no choice of 8 can.
+
+**(b) Expert routing.** The old proxy failed, so the new one is a real, small net: hidden 128, the production recipe
+(one-bucket mirrored net first, then the layout with the factoriser), trained on the CPU, two seeds.
+- *Is the proxy valid?* It must reproduce the known games at H1536: e2, e4 and s4 all better than plain `kb16m` and than
+  `kb32m` (whose gain was 0) on val-g19, and all better than a random 4-way split. If not, no routing is chosen with it.
+- *Pass:* a learned table beats s4 by more than the largest seed gap seen, in both seeds, on val-g19 and val-t80-mar.
