@@ -71,4 +71,13 @@ four threat-map passes. Bench nodes: head -5.0%, cheap -1.7%.
 
 ## Gate 2 (OpenBench fixed-node, 200k nodes, Hash 256, UHO)
 
-RESULTS_PLACEHOLDER
+All vs main a33c9423; intervals are 95%, from game pairs (pentanomial).
+
+| arm | test | games | Elo |
+|---|---|---|---|
+| head (05ba96af) | 36 | 3,000 | +0.7 [-5.8, +7.1] |
+| cheap cells (4050113e) | 43 | running | |
+
+The head arm misses the bar for a timed test (lower bound > 0, or point >= +5 at >= 3,000 games).
+Fixed nodes also hides its ~5% NPS cost. One setting only (K = 512 on both margins): this does not
+exclude a small gain or a different setting.
