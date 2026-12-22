@@ -6,10 +6,11 @@
 # 1. builds an instrumented binary (-Cprofile-generate) in target/pgo-gen,
 # 2. runs a training workload on it: `bench` at the default and a deeper
 #    depth, a short single-threaded `datagen` (the CI datagen hot path) and a
-#    1 s `go movetime`. On x86-64 it runs once per SIMD path (AVX-512 + VNNI,
-#    AVX-512, AVX2): a kernel the workload never reaches counts as cold and is
-#    compiled for size, so a runner without AVX-512 would slow the binary down
-#    for CPUs that have it. PGO_REQUIRE_AVX512=1 fails on such a runner,
+#    1 s `go movetime`. On x86-64 it runs once per SIMD path (list below): a
+#    kernel the workload never reaches counts as cold and is compiled for size,
+#    which would slow the binary down on CPUs that use it. No path can run on a
+#    CPU without its instructions, so PGO_REQUIRE_ALL=1 (releases) refuses to
+#    build unless this CPU has them all (Zen 5, Sapphire Rapids and later),
 # 3. merges the raw profiles with the toolchain's llvm-profdata,
 # 4. rebuilds with -Cprofile-use in target/pgo-use and copies the binary to
 #    the output path. target/release is never touched.
@@ -68,6 +69,27 @@ if [ -z "$PROFDATA" ]; then
 fi
 
 t0=$(date +%s)
+
+# x86 features some SIMD path needs and this CPU lacks ("not-x86" elsewhere).
+PROBE=$(mktemp -d)
+cat > "$PROBE/probe.rs" <<'EOF'
+fn main() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        macro_rules! f { ($($n:tt)*) => { $(if !std::is_x86_feature_detected!($n) { print!("{} ", $n); })* } }
+        f!("avx512f" "avx512bw" "avx512vl" "avx512vnni" "avx512vbmi2" "avxvnni");
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    print!("not-x86");
+}
+EOF
+(cd "$PROBE" && rustc -o "probe$EXE" probe.rs)
+missing=$("$PROBE/probe$EXE")
+rm -rf "$PROBE"
+if [ "${PGO_REQUIRE_ALL:-0}" = 1 ] && [ -n "$missing" ] && [ "$missing" != not-x86 ]; then
+  echo "build-pgo: refusing: this CPU lacks $missing; the kernels that need them would be compiled as cold code. Re-run on another machine." >&2
+  exit 1
+fi
 rm -rf "$PROF_DIR"
 mkdir -p "$PROF_DIR"
 
@@ -82,16 +104,17 @@ workload() {  # [VAR=value ...]: one pass with these environment settings
   echo "datagen $NATIVE_PROF_DIR/datagen.txt $DG_GAMES 5000 1 7 0" | env "$@" "$GEN" 2>&1 | grep 'datagen done' >&2
   printf 'uci\nisready\nposition startpos\ngo movetime 1000\nquit\n' | env "$@" "$GEN" | grep bestmove >&2
 }
-simd=$(printf 'bench\nquit\n' | "$GEN" | tr -d '\r' | sed -n 's/^NNUE SIMD *: *//p')
-if [ "$simd" != avx512 ] && [ "${PGO_REQUIRE_AVX512:-0}" = 1 ]; then
-  echo "build-pgo: this machine runs the '$simd' path, not avx512: its profile would mark the AVX-512 kernels cold" >&2
-  exit 1
-fi
-workload PGO_PASS=default
-if [ "$simd" = avx512 ]; then
-  workload RUSTDUCK_NO_VNNI=1
-  workload RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1
-fi
+case "$missing" in
+  not-x86) workload PGO_PASS=default ;;
+  *avx512f*|*avx512bw*) workload PGO_PASS=default; workload RUSTDUCK_NO_VNNI=1 ;;
+  *)
+    workload RUSTDUCK_PW512=1                             # Zen 5
+    workload RUSTDUCK_PW512=0                             # Sapphire Rapids
+    workload RUSTDUCK_PW512=0 RUSTDUCK_NO_AVXVNNI=1       # Ice Lake, Zen 4
+    workload RUSTDUCK_PW512=0 RUSTDUCK_NO_VNNI=1          # Skylake-X
+    workload RUSTDUCK_NO_AVX512=1                         # Alder Lake
+    workload RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1 ;;   # Haswell to Zen 3
+esac
 
 echo "build-pgo: [3/4] merging profiles" >&2
 "$PROFDATA" merge -o "$PROF_DIR/merged.profdata" "$PROF_DIR"/*.profraw

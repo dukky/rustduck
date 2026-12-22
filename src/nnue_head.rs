@@ -959,13 +959,15 @@ pub(crate) mod kernels {
     }
 
     /// 0 = AVX2 maddubs, 1 = AVX-VNNI, 2 = AVX512-VNNI (+VL).
+    /// `RUSTDUCK_NO_AVXVNNI` picks 2 on CPUs with both, so one CPU can train
+    /// every path in scripts/build-pgo.sh.
     #[inline(always)]
     fn vnni() -> u8 {
         static HAVE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
         *HAVE.get_or_init(|| {
             if crate::env_var("NO_VNNI").is_ok() {
                 0
-            } else if is_x86_feature_detected!("avxvnni") {
+            } else if is_x86_feature_detected!("avxvnni") && crate::env_var("NO_AVXVNNI").is_err() {
                 1
             } else if is_x86_feature_detected!("avx512vnni") && is_x86_feature_detected!("avx512vl") {
                 2
