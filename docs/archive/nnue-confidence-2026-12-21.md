@@ -77,4 +77,23 @@ Branches:
 
 ## Games
 
-(OpenBench results below.)
+OpenBench test 39: `ideas-nnconf-blind-sens` ca023d34 vs main a33c9423, 200,000 nodes per move, Hash 256,
+UHO book, 3,000 games: **+0.1 Elo [-6.5, +6.7]** (95%, pentanomial 12 / 370 / 736 / 369 / 13).
+
+This misses the program's bar for a timed test (lower bound > 0, or point >= +5 at >= 3,000 games), so no
+timed test was run. The cheap-rule control arm was built but not played: with no gain to attribute, it
+could not change the decision. NPS cost was not measured.
+
+## Verdict
+
+Not nominated. The signal predicts eval error offline, but this use of it (three margins, 80% / 125%)
+shows no gain. One screen with a +/-6.6 interval is inconclusive about a small gain, not proof of none.
+
+Limits of the offline result:
+- It measured the raw net eval. Search prunes on the eval after correction history and the TT bound, which
+  may already remove part of the predictable error. Not tested; it is the first thing to check.
+- Records are quiet game positions, not search-tree nodes.
+- The |eval| normalisation and class thresholds were fitted on the same positions the class table reports
+  (target A); target B shares the validation file, so it is not an independent sample.
+- The regression baseline is linear in 10 features; a stronger cheap model could close part of the gap.
+- Not tried: using the signal in LMR, null move or qsearch, and other margin percentages.
