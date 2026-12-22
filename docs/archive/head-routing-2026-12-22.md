@@ -29,3 +29,33 @@ self-play + T80, WDL-skip 4, lambda 0.5, cosine rate). Group edges come from pos
 Added 11:58, before their numbers: `lrn1` is the learned table; `q4` is the hand-set queen table of 21 Dec; same seeds,
 samples and batches as `s4`. The pass rule for (b) stands. For (a) with the shipped experts in place (`kb16m-s4@RULE`):
 two more seeds; a rule goes on only if its mean gain over three seeds is above zero by 2 standard errors of the three.
+
+Added 12:20 (seeds 1 and 2 of `lrn1` and `q4` read): `lrn1` fails, `q4` passes the rule for (b). One refinement round, `lrn2`
+(learned from groups that make both sides' queens explicit) and `q4e` (q4 with edges 6 and 23) against `q4`: one replaces
+it only if it gains more than 2 standard errors on val-g19 and val-t80-mar in both seeds. Otherwise the arm uses `q4`.
+
+## Results (22 Dec, 13:00)
+
+All gains are held-out loss x1e-6, +- one standard error over blocks of 1,000 positions; positive is better. The error does
+not include seed noise; two seeds of the same `s4` net differ by 11 on val-g19.
+
+**(b) The small-net proxy is valid, and a queen split beats `s4`.** Gain over plain `kb16m`, val-g19: s4 +149 +- 22, e4 +105 +- 19,
+e2 +61 +- 12, kb32m -3 +- 8, random tables -21 +- 24 and -75 +- 23. The real H1536 nets at 1/30 gained about +92, +83, +38 and +4.
+
+| gain over s4 | val-g19 s1 / s2 | val-t80-mar s1 / s2 | val-g13 s1 / s2 |
+|---|---|---|---|
+| **q4** (no faced queen 0-7 / 8+, faced queen 9-27 / 28+) | **+50 +- 16 / +53 +- 16** | +53 +- 9 / +53 +- 9 | +85 +- 18 / +81 +- 17 |
+| lrn1 (learned) | +10 +- 25 / -8 +- 24 | +43 +- 13 / +40 +- 13 | +42 +- 29 / +5 +- 27 |
+
+Against q4, on val-g19: lrn2 (learned, both sides' queens in the groups) -56 +- 21 / -76 +- 22; q4e (edges 6 and 23) -12 +- 15 / -20 +- 15.
+The learning step (cross-group losses, then clustering) over-rates own material; its cost model is not a ranking tool.
+The verdict of 21 Dec against q4 came from a proxy that failed its own check and is overturned. The 11.3% overlap argument
+did not hold either: a small change of routing gave a third of what s4 gives over plain.
+
+**(a) Heads by material: closed for the shipped layout.** Frozen features: every rule is worse than piece count (-61 to -111;
+32 heads -103). From scratch without experts material rules win clearly (npm:8 +353 +- 60, queens and count +297 +- 56), but on top of
+`s4` nothing is left: npm:8 -21 +- 47; queens and count +16 +- 54 and -34 +- 47 (seeds 2 and 3; the third seed was cancelled, it
+could not have changed the answer). The experts already carry the information.
+
+Band changes on captures in three middlegame searches (1.5M nodes each, 800k captures and promotions): s4 45%, q4 32%, but one position
+rose from 11% to 23%.
