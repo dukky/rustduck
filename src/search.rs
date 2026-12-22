@@ -251,7 +251,7 @@ fn update_correction(
         return;
     }
     // After a fail low the best move is only the highest of the failed ones, so
-    // its kind says nothing: the bound covers every move, quiet ones included.
+    // its kind says nothing: the bound covers every move searched, quiet ones included.
     if bound != Bound::Upper
         && best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv))
     {
