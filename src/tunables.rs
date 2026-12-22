@@ -162,6 +162,7 @@ tunables! {
     // History updates, in % of history_bonus(depth): malus on the other tried quiets
     // (main + continuation), the continuation-history share of both, and capture bonus/malus.
     history_malus_pct, "HistoryMalusPct", 100, 25, 300;
+    hist_malus_evidence_pct, "HistMalusEvidencePct", 0, 0, 200;
     cont_history_pct, "ContHistoryPct", 100, 25, 300;
     capture_history_bonus_pct, "CaptureHistoryBonusPct", 100, 25, 300;
     capture_history_malus_pct, "CaptureHistoryMalusPct", 100, 25, 300;

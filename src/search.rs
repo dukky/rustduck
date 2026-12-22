@@ -393,6 +393,13 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    diag: [[u64; 2]; 32],
+    log: Vec<u8>,
+    quiet_cuts: u64,
+    first_quiet_cuts: u64,
+    quiets_before: u64,
+    malus_sum: u64,
+    malus_full: u64,
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -432,6 +439,13 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            diag: [[0; 2]; 32],
+            log: Vec::new(),
+            quiet_cuts: 0,
+            first_quiet_cuts: 0,
+            quiets_before: 0,
+            malus_sum: 0,
+            malus_full: 0,
         }
     }
 
@@ -713,6 +727,8 @@ struct PickerBufs {
     // Share the picker lifetime and allocation pool. Only prior moves
     // need a malus, so a cutoff move never enters either list.
     quiets_tried: Vec<Move>,
+    /// Depth each tried quiet was refuted at (its node's depth when unreduced).
+    quiets_depth: Vec<i32>,
     captures_tried: Vec<Move>,
     good_captures: Vec<(Move, i32)>,
     priority_quiets: Vec<(Move, i32)>,
@@ -1358,6 +1374,17 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    {
+        use std::io::Write;
+        let mut o = std::io::stdout().lock();
+        let _ = o.write_all(&search.log);
+        for (d, c) in search.diag.iter().enumerate() {
+            if c[0] > 0 {
+                let _ = writeln!(o, "P {d} {} {}", c[0], c[1]);
+            }
+        }
+        let _ = writeln!(o, "Q {} {} {} {} {} {}", search.quiet_cuts, search.first_quiet_cuts, search.quiets_before, search.malus_sum, search.malus_full, search.nodes);
+    }
     // Include unfinished iterations and the helpers' final batches. A separate
     // line without depth keeps the completed-depth curve and PV intact.
     if engine.last_search_nodes != reported_nodes
@@ -1817,7 +1844,105 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
     None
 }
 
+fn shadow_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SHADOW").is_some())
+}
+
+/// Diagnostic (ideas2): records would-be cutoffs, never changes the search.
 fn negamax_body(
+    board: &mut Board,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    prev_move: Option<Move>,
+    allow_null: bool,
+    known_in_check: Option<bool>,
+    cut_node: bool,
+) -> i32 {
+    use std::io::Write;
+    if !shadow_on() {
+        return negamax_inner(
+            board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
+        );
+    }
+    let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
+    let d = depth + in_check as i32;
+    let start = search.nodes;
+    let mut near = None;
+    let mut etc = None;
+    if beta - alpha == 1 && search.excluded[ply].is_none() && d >= 2 && beta.abs() < MATE_SCORE - 1000 {
+        let e = engine.tt.probe(key);
+        let mut cut = false;
+        if let Some(e) = e {
+            let sc = score_from_tt(e.score, ply);
+            let iir = e.best.is_none() && d >= crate::tunables::iir_min_depth();
+            let need = if iir { d - 1 } else { d };
+            let lo = matches!(e.bound, Bound::Lower | Bound::Exact) && sc >= beta;
+            let up = matches!(e.bound, Bound::Upper | Bound::Exact) && sc <= alpha;
+            if lo || up {
+                if e.depth as i32 >= need {
+                    cut = true;
+                } else if e.depth >= 1 && sc.abs() < MATE_SCORE - 1000 {
+                    let gap = if lo { sc - beta } else { alpha - sc };
+                    let se = e.static_eval().unwrap_or(sc);
+                    near = Some((lo, need - e.depth as i32, gap, (se - sc).abs(), e.best.is_some_and(|m| is_tactical_move(board, m)), e.pv));
+                }
+            }
+        }
+        if !cut {
+            let mut mv = Vec::new();
+            board.generate_legal_moves(false, &mut mv);
+            let mut hit = false;
+            let probes = mv.len();
+            for m in mv {
+                let u = board.make_move(m);
+                let ck = child_hash(key, board, m, u, &engine.zobrist);
+                if let Some(e) = engine.tt.probe(ck) {
+                    let sc = -score_from_tt(e.score, ply + 1);
+                    if e.depth as i32 >= d - 1
+                        && matches!(e.bound, Bound::Upper | Bound::Exact)
+                        && sc >= beta
+                        && sc < MATE_SCORE - 1000
+                        && !is_repetition(rep_stack, ck, board.halfmove_clock)
+                        && board.halfmove_clock < 90
+                    {
+                        hit = true;
+                    }
+                }
+                board.undo_move(m, u);
+            }
+            etc = Some((hit, probes));
+        }
+    }
+    let r = negamax_inner(
+        board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
+    );
+    if !search.stop {
+        let end = search.nodes;
+        let men = board.bb.occ_all().count_ones();
+        if let Some((lo, k, gap, dis, cap, pv)) = near {
+            let wrong = if lo { r < beta } else { r > alpha };
+            let _ = writeln!(search.log, "N {start} {end} {d} {} {k} {gap} {dis} {} {} {} {men} {}", lo as u8, cap as u8, pv as u8, cut_node as u8, wrong as u8);
+        }
+        if let Some((hit, probes)) = etc {
+            let c = &mut search.diag[d.min(31) as usize];
+            c[0] += 1;
+            c[1] += probes as u64;
+            if hit {
+                let _ = writeln!(search.log, "E {start} {end} {d} {} {}", cut_node as u8, (r < beta) as u8);
+            }
+        }
+    }
+    r
+}
+
+fn negamax_inner(
     board: &mut Board,
     mut depth: i32,
     mut alpha: i32,
@@ -2138,6 +2263,7 @@ fn negamax_body(
     let mut best_move = None;
     let side = board.side_to_move;
     picker.bufs.quiets_tried.clear();
+    picker.bufs.quiets_depth.clear();
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
@@ -2409,6 +2535,7 @@ fn negamax_body(
         let gives_check = board.is_in_check(board.side_to_move);
 
         let mut score;
+        let mut tried_depth = depth;
         if idx == 0 {
             score = -negamax(
                 board,
@@ -2537,6 +2664,9 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            if reduced && score <= alpha {
+                tried_depth = reduced_depth + 1;
+            }
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2616,8 +2746,21 @@ fn negamax_body(
                 apply_history_delta(engine, side, threats, mv, bonus);
                 apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);
                 apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
-                for tried in picker.bufs.quiets_tried.iter().copied() {
+                search.quiet_cuts += 1;
+                search.first_quiet_cuts += u64::from(picker.bufs.quiets_tried.is_empty());
+                search.quiets_before += picker.bufs.quiets_tried.len() as u64;
+                for (i, tried) in picker.bufs.quiets_tried.iter().copied().enumerate() {
                     if tried != mv {
+                        let ev = crate::tunables::hist_malus_evidence_pct();
+                        let (malus, cont_malus) = if ev != 0 {
+                            let de = picker.bufs.quiets_depth[i];
+                            let m = malus * (100 * depth - ev * (depth - de)).max(0) / (100 * depth);
+                            (m, m * crate::tunables::cont_history_pct() / 100)
+                        } else {
+                            (malus, cont_malus)
+                        };
+                        search.malus_sum += malus as u64;
+                        search.malus_full += (bonus) as u64;
                         apply_history_delta(engine, side, threats, tried, -malus);
                         apply_continuation_history_delta(engine, board, prev_move, tried, -cont_malus);
                         apply_pawn_history_delta(engine, board, pawn_slot, tried, -malus);
@@ -2642,6 +2785,7 @@ fn negamax_body(
         }
         if quiet {
             picker.bufs.quiets_tried.push(mv);
+            picker.bufs.quiets_depth.push(tried_depth);
         } else if is_capture_move(board, mv) {
             picker.bufs.captures_tried.push(mv);
         }
