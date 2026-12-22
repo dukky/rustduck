@@ -50,3 +50,9 @@ in all, 50,000 fixed nodes a move, UHO book, both colours per opening, one build
 - Otherwise the idea is parked, whatever the error says. No extension of the match.
 - Control for the harness: b1 against itself, 400 games, must be 0 within its interval.
 The small nets run in the engine with three constants changed (`H = 256`, `KING_LAYOUT = LAYOUT_NONE`, `HEAD = false`).
+
+## Result, 22 Dec 19:40 UTC: FAIL (result.txt), so no games were played
+
+Search error of (b) is 4.0% below (c); share of gap closed 10.0% [8.9, 11.0] (needed 20%). val-g19 is 3.5% [3.1, 3.8] worse (limit 0.5%),
+ordinary held-out positions 5.9% worse. All three seeds agree. Not tested: the full H1536 net, where capacity may matter less.
+That check was conditional on a pass here and was not run.
