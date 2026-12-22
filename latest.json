@@ -1,6 +1,6 @@
 {
-  "status": "continue",
-  "llr": 2.679,
+  "status": "H1",
+  "llr": 4.267,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": -5.0,
   "elo1": 0.0,
   "ptnml": [
-    33,
-    1360,
-    3899,
-    1294,
-    39
+    40,
+    1587,
+    4574,
+    1531,
+    45
   ],
-  "pairs": 6625,
-  "games": 13250,
-  "elo": -1.42,
+  "pairs": 7777,
+  "games": 15554,
+  "elo": -1.03,
   "elo_ci95": [
-    -4.2,
-    1.37
+    -3.6,
+    1.55
   ],
   "test_id": "q-corr-stalemate-1222-r2-1222-1938",
   "candidate": "corr-stalemate-1222-r2",
@@ -27,10 +27,10 @@
   "candidate_sha": "c5e70bf2e40ce0914c34e680a40c7c505dcb59dd",
   "base_sha": "5e7ff745c33dd8d28f2199795a123148d51d5060",
   "tc": "10+0.1",
-  "wave": 7,
-  "final": false,
+  "wave": 8,
+  "final": true,
   "shard_logs": 18,
-  "updated_at": "2026-12-22T22:00:23+00:00",
+  "updated_at": "2026-12-22T22:32:02+00:00",
   "history": [
     {
       "test_id": "q-corr-stalemate-1222-r2-1222-1938",
@@ -227,6 +227,34 @@
       "elo0": -5.0,
       "elo1": 0.0,
       "updated_at": "2026-12-22T22:00:23+00:00"
+    },
+    {
+      "test_id": "q-corr-stalemate-1222-r2-1222-1938",
+      "wave": 8,
+      "games": 15554,
+      "llr": 4.267,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -1.03,
+      "elo_ci95": [
+        -3.6,
+        1.55
+      ],
+      "ptnml": [
+        40,
+        1587,
+        4574,
+        1531,
+        45
+      ],
+      "status": "H1",
+      "final": true,
+      "tc": "10+0.1",
+      "elo0": -5.0,
+      "elo1": 0.0,
+      "updated_at": "2026-12-22T22:32:02+00:00"
     }
   ]
 }
