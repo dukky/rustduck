@@ -399,6 +399,8 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    /// When `waste_time` last returned (or the search began).
+    worked_since: Instant,
     /// Adaptive LMR (AdaptLmrGain, 0 = off): running over-reduction index,
     /// 1 << 20 = reduced quiets fail high at the rates main shows (see
     /// adapt_lmr_offset); fine units so the shift decay does not round away.
@@ -486,6 +488,7 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            worked_since: Instant::now(),
             adapt_index: ((crate::tunables::adapt_lmr_target_pct() as i64) << 20) / 100,
             #[cfg(feature = "tune")]
             lmr_stat: [[0; 6]; ADAPT_BUCKETS],
@@ -551,6 +554,27 @@ impl Search {
         smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit
     }
 
+    /// SwSlowA / SwSlowB: waste time in proportion to the time worked since the last call, so
+    /// the search is a slower copy of itself (same nodes per depth, 1.6x or 2.56x the time).
+    #[inline(always)]
+    fn handicap(&mut self) {
+        if crate::switches::slow_a() || crate::switches::slow_b() {
+            self.waste_time();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn waste_time(&mut self) {
+        let extra = if crate::switches::slow_a() && crate::switches::slow_b() { 1.56 } else { 0.6 };
+        let wait = self.worked_since.elapsed().mul_f64(extra);
+        let start = Instant::now();
+        while start.elapsed() < wait {
+            std::hint::spin_loop();
+        }
+        self.worked_since = Instant::now();
+    }
+
     pub(crate) fn should_stop(&mut self) -> bool {
         if self.stop {
             return true;
@@ -560,6 +584,7 @@ impl Search {
             return true;
         }
         if self.nodes & 2047 == 0 {
+            self.handicap();
             if stop_requested()
                 || (self.stop_on_input_close && INPUT_CLOSED.load(Ordering::Relaxed))
                 || (self.smp.is_some() && self.smp_should_stop())
@@ -1990,7 +2015,10 @@ fn negamax_body(
         // its search would be exactly as deep as an entry one ply shallower.
         let iir = entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
         let needed = if iir { depth - 1 } else { depth };
-        if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
+        if excluded.is_none()
+            && (!pv_node || (crate::switches::pv_tt_cut() && ply > 0))
+            && entry.depth as i32 >= needed
+        {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
                 Bound::Exact => return tt_score,

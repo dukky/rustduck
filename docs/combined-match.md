@@ -1,6 +1,6 @@
 # Testing several search changes in one match
 
-Status (22 Dec 2026): ready to start, no games played. Branch `combo-factorial-1222`, for testing only, never merged.
+Status (22 Dec 2026): redesigned after independent review, second review pending, no games played. Branch `combo-factorial-1222`, for testing only, never merged.
 Tool `scripts/combined.py`, tests `scripts/test_combined.py`. Background: `docs/archive/fewer-games-2026-12-21.md` on
 branch `process-fewer-games`.
 
@@ -26,43 +26,74 @@ and on opposite sides in two, so their effects separate exactly.
 
 - **Colours and openings:** OpenBench plays each opening twice with colours swapped. Each test draws its own openings from
   the same book.
-- **Interactions between two changes** add half their size to both effects. They stay invisible in blocks 1 and 2, but the
-  sum of all four effects is still right. Three-way interactions show up as misfit.
+- **Interactions between two changes are invisible here.** Half of the interaction is added to both effects, and the misfit
+  check cannot see it. The sum of all four effects is still right. Only three-way interactions show up as misfit.
 - **A suspect pair** can get a third block (`--block hold`, eight tests), which also plays each of the two with the other
   held fixed and measures the interaction. 16,000 games give about ±5.6 Elo on it.
 - **Speed cost of unused code** is the same on both sides, so it is not measured. The merge test does that.
 
-## Match 1: calibration on known changes
+## Match 1: calibration
 
-| Change | Earlier result (Elo) | From |
+The first version compared four changes with their old results. Most of those were small and uncertain, so a dead switch
+could pass unnoticed (review: 54% for `cut-fail-1024`, 94% for the follow-up history). The new version uses four large
+effects and measures each one twice in the same match: alone against main, and combined.
+
+| Change | Expected (Elo) | Why |
 |---|---|---|
-| Failed-cut-node reductions on | -11.3 ±8.7 | queue, 60+0.6, 1,512 games |
-| Opponent-clock term off (merged gain) | -5.5 ±4.0 | queue, 10+0.1, 6,336 games, sign turned round |
-| Follow-up history on | +1.2 ±4.0 | OpenBench test 30, 10+0.1, 8,004 games |
-| Singular extensions off (merged gain) | -25.7 ±8.6 | two 10+0.1 results on older versions, pooled |
+| Slowdown: search at 1/1.6 speed | about -52 | about 76 Elo per doubling of nodes |
+| Singular extensions off | about -26 | merged at +23.7 ±11.7; ablation -28.1 ±12.8, both on older versions |
+| No hash cutoffs at PV nodes (main's rule) | about +25 | merged at +24.8 ±10.9 on 20 Nov; the switch brings the cutoffs back |
+| No second slowdown (main's speed) | about +52 | the first slowdown with the sign turned round |
 
-Eight tests of 1,000 games, 8,000 in all, give **±4 Elo per change**: about 3.5 hours if OpenBench plays nothing else.
+The expected sizes are for planning only. **The verdict does not use them, just the direction.** The last two changes are
+"on" in main, so the four effects point in different directions and a mix-up shows.
+
+| Block | Tests | Games each | What it gives |
+|---|---|---|---|
+| `single` | 4, one change each, against main | 1,600 | reference, about ±9 Elo |
+| `1` and `2` | 8 combined | 450 | the same four effects, about ±6 Elo |
+
+**10,000 games in all** (the first version had 8,000). An effect of ±4 Elo needs 8,000 combined games; the calibration does
+not need that precision, because its effects are large.
 
 **Pass rule, fixed before the first game. All must hold:**
 
-1. All eight tests finish with the planned settings and no crash (the tool refuses anything else).
-2. The four estimates agree with the earlier results: joint p >= 0.05, and none more than 2.5 standard errors away.
-3. Singular extensions off is found to be a loss (its whole interval below 0).
-4. The eight tests add up: misfit p >= 0.01.
+1. Exactly the twelve planned tests, each once, with the planned settings and no crash. The tool gives no verdict otherwise.
+2. In the combined match, each of the four effects has its known direction, with the 95% interval clear of 0.
+3. Combined and single results agree: joint p >= 0.05 over the four differences.
+4. The eight combined tests add up: misfit p >= 0.01.
 
 A fail is final for this match: no re-run until it passes. The printed reason says what to look into.
 
-| If the truth is | The calibration passes |
-|---|---|
-| Method works, changes independent | 93% |
-| Works, interactions of about 1 / 3 / 6 Elo per pair | 91% / 78% / 44% |
-| Switches never reach the engine, or signs reversed | 0% |
-| Effects come out at half size | 27% |
+**How often it passes** (simulated, 2,000 matches per line; true sizes drawn around the expected ones, sd 6-7 Elo; the third line has 1,000 matches and fixed sizes):
 
-So a pass rules out a broken set-up. It cannot rule out a modest shrinking of effects, because the earlier results are
-themselves uncertain.
+| Set-up | Passes |
+|---|---|
+| Sound, no interactions | 94% |
+| Sound, interactions of sd 1 / 3 / 6 / 10 Elo per pair | 92% / 89% / 70% / 41% |
+| Sound, but singular only -15 and PV rule only +12 (interactions sd 0 / 3) | 90% / 83% |
+| One switch dead everywhere: slowdown / singular / PV rule / second slowdown | 2.4% / 1.9% / 2.4% / 2.1% |
+| One switch dead in the combined match only (same order) | 0% / 0.8% / 1.0% / 0% |
+| One switch reversed in the combined match (each of the four) | 0% |
+| Slowdown and singular swapped in the combined match | 4.0% |
+| PV rule and second slowdown swapped | 4.9% |
+| Any of the other four pairs swapped | 0% |
+| All switches dead | 0% |
+| Combined match shows half the effects | 0% |
+| Combined match shows 3/4 of the effects | 13% |
+
+What a pass does not show:
+
+- **Two switches with their names exchanged in the engine.** Single and combined tests would then agree. The node-count
+  check below rules that out for the search switches; the two slowdowns are the same code with opposite direction.
+- **A mild shrinking of effects** (see the 3/4 line).
+- **That a small effect is measured right.** All four effects here are large.
+- **That real candidates do not interact.** It only shows that these four add up well enough.
 
 ## Match 2: real candidates
+
+**This match only nominates. It merges nothing**, and it cannot see two-way interactions, so a nominated change may be worth
+less on its own than it looks. The GitHub `ltc` gate decides.
 
 | Change | Part of the search | Earlier result (Elo) |
 |---|---|---|
@@ -89,15 +120,16 @@ gate fails.
 Needs `OB_USER` and `OB_PASSWORD`, and no other open OpenBench test (a block is four tests, the lane's limit).
 
 ```bash
-python3 scripts/combined.py plan tests/combined/calibration.json --block 1 --submit
-# when the four tests have finished:
-python3 scripts/combined.py plan tests/combined/calibration.json --block 2 --submit
-python3 scripts/combined.py analyse tests/combined/calibration.json <the eight test ids>
+C=tests/combined/calibration.json
+python3 scripts/combined.py plan $C --block single --submit
+python3 scripts/combined.py plan $C --block 1 --submit       # when the block before has finished
+python3 scripts/combined.py plan $C --block 2 --submit
+python3 scripts/combined.py analyse $C <the twelve test ids>
 ```
 
 Without `--submit` it only prints the tests. Do not stop a test early, and ignore OpenBench's own Elo and colour for
 these tests: each one mixes four changes. The desktop is left out because its very short clock distorts the
-time-management switch.
+slowdowns and any time-management switch.
 
 - **Switches must be listed by `uci`.** fastchess silently drops an option the engine does not declare. `TmOpponentClockPct`
   is not declared in main's release build, so testing it by option on main would have compared main with itself.
@@ -106,8 +138,9 @@ time-management switch.
 ## Evidence
 
 - Node counts: with all switches off the search equals main's (bench 121,535; 2,233,591 nodes at bench depth 15). Each
-  search switch alone gives the bench of the branch it came from (null-move gap: of that change applied to today's main).
-  "Singular extensions off" has no old branch to compare with.
+  search switch of match 2 gives the bench of the branch it came from (null-move gap: of that change applied to today's main).
+  "Singular extensions off" and "PV cutoffs back" have no branch on today's code to compare with; both change the node count.
+  The slowdowns leave it alone and cut the speed (measured on a busy laptop, so only roughly).
 - That check caught a bug: main's bulk futility drop (21 Dec) ignored the scaled margin of "cheap margins". The switch
   handles it; a rebase of `ideas-a1-continue-cheap` needs the same fix.
 - Simulated matches with known truth: estimates unbiased, 95% intervals cover 95%, misfit test at its nominal rate.

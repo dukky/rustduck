@@ -1,11 +1,12 @@
-{"name": "calibration-1222", "kind": "calibration", "sha": "0face66153161e08f361eb4b4cd026fa2fd2f5a6", "bench": 121535, "games_per_test": 1000,
+{"name": "calibration-1222", "kind": "calibration", "sha": "SHA", "bench": 121535,
+ "games_per_test": {"single": 1600, "1": 450, "2": 450},
  "changes": [
-  {"name": "cut-fail on", "on": "SwCutFail=1", "off": "SwCutFail=0", "earlier": [-11.3, 8.7],
-   "source": "queue LTC, 1,512 games, 21 Dec"},
-  {"name": "opponent clock off", "on": "TmOpponentClockPct=0", "off": "TmOpponentClockPct=25", "earlier": [-5.5, 4.0],
-   "source": "queue STC, 6,336 games, 21 Dec (merged gain, sign turned round)"},
-  {"name": "follow-up history", "on": "SwFollowup=1", "off": "SwFollowup=0", "earlier": [1.2, 4.0],
-   "source": "OpenBench test 30, 8,004 games, 22 Dec"},
-  {"name": "singular off", "on": "SwNoSingular=1", "off": "SwNoSingular=0", "earlier": [-25.7, 8.6], "must_lose": true,
-   "source": "queue STC 1,824 games on 3 Nov (+23.7 merged) pooled with the 10+0.1 ablation (-28.1 +-12.8)"}],
- "rule": {"min_p_agreement": 0.05, "max_z": 2.5, "min_p_fit": 0.01}}
+  {"name": "slowdown", "on": "SwSlowA=1", "off": "SwSlowA=0", "main": 0, "sign": -1, "guess": [-52, 6],
+   "source": "search at 1/1.6 of its speed; about 76 Elo per doubling of nodes"},
+  {"name": "singular off", "on": "SwNoSingular=1", "off": "SwNoSingular=0", "main": 0, "sign": -1, "guess": [-26, 6],
+   "source": "queue STC 3 Nov (+23.7 +-11.7 merged) pooled with a 10+0.1 ablation (-28.1 +-12.8)"},
+  {"name": "no PV cutoffs", "on": "SwPvTtCut=0", "off": "SwPvTtCut=1", "main": 1, "sign": 1, "guess": [25, 7],
+   "source": "queue STC 20 Nov, merged at +24.8 +-10.9"},
+  {"name": "no second slowdown", "on": "SwSlowB=0", "off": "SwSlowB=1", "main": 1, "sign": 1, "guess": [52, 6],
+   "source": "as the first slowdown, with the sign turned round"}],
+ "rule": {"min_p_agreement": 0.05, "min_p_fit": 0.01}}

@@ -33,6 +33,12 @@ switches! {
     eval_hist, "SwEvalHist";
     /// Singular verification off: no singular extension, multi-cut or negative extension.
     no_singular, "SwNoSingular";
+    /// TT cutoffs at PV nodes below the root allowed again, as before 20 Nov (`pv-no-tt-cut` undone).
+    pv_tt_cut, "SwPvTtCut";
+    /// Known handicap: the search runs at 1/1.6 of its speed (`Search::handicap`).
+    slow_a, "SwSlowA";
+    /// The same again; with both on, 1/2.56.
+    slow_b, "SwSlowB";
     /// Adaptive LMR controller, gain 1024 (`search-adaptlmr-r1`).
     adapt_lmr, "SwAdaptLmr";
     /// Deeper null-move reduction far above beta (`nmp-gap-200`).
