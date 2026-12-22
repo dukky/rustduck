@@ -74,6 +74,7 @@
 pub mod batch;
 mod headfit;
 mod minifit;
+mod remap;
 pub mod packed;
 mod simd;
 pub mod stream;
@@ -3056,6 +3057,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "buckets" => cmd_buckets(rest),
         "headfit" => headfit::cmd_headfit(rest),
         "minifit" => minifit::cmd_minifit(rest),
+        "remap" => remap::cmd_remap(rest),
         _ => panic!("{usage}"),
     }
 }
