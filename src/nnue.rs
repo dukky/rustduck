@@ -1529,8 +1529,14 @@ impl<L: Layout> NnueState<L> {
                 // that perspective is refreshed.
                 let taken = board.squares[mv.to() as usize].map_or(0, |p| side_npm_value(p.kind) as i32);
                 let gained = mv.promotion().map_or(0, |k| side_npm_value(k) as i32);
-                for (persp, change) in [(moving.color, -taken), (moving.color.opposite(), gained)] {
-                    if change == 0 {
+                // Asked is only whether the move captures or promotes: what
+                // it captures is hard to predict, a new band is rare.
+                let sides = [
+                    (moving.color, delta.n == 3, -taken),
+                    (moving.color.opposite(), mv.promotion().is_some(), gained),
+                ];
+                for (persp, may_change, change) in sides {
+                    if !may_change {
                         continue;
                     }
                     let after = (side_npm(&board.bb.pieces, persp.opposite()) as i32 + change) as u32;
@@ -1556,15 +1562,17 @@ impl<L: Layout> NnueState<L> {
                     bb_after(board, delta, &mut slot.bb);
                 }
             }
-            if moving.kind == PieceType::King {
-                let pi = moving.color as usize;
-                let k = king_ctx::<L>(moving.color, mv.to());
-                let k = KingCtx { base: k.base + slot.ctx[pi].base / span * span, ..k };
-                if k != slot.ctx[pi] {
-                    slot.ctx[pi] = k;
-                    slot.refresh[pi] = true;
-                    bb_after(board, delta, &mut slot.bb);
-                }
+            // The king context is worked out for every move, so that the one
+            // branch is for kings that leave their bucket.
+            let pi = moving.color as usize;
+            let k = king_ctx::<L>(moving.color, mv.to());
+            let old = slot.ctx[pi];
+            let k = KingCtx { base: k.base + old.base / span * span, ..k };
+            let moved = (k.base != old.base) | (k.flip != old.flip);
+            if (moving.kind == PieceType::King) & moved {
+                slot.ctx[pi] = k;
+                slot.refresh[pi] = true;
+                bb_after(board, delta, &mut slot.bb);
             }
         }
     }
