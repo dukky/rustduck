@@ -66,6 +66,22 @@ mod linux {
         fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
     }
 
+    /// Put the whole mapping on 2 MB pages. A free one can be missing for a
+    /// moment on a busy machine (ENOMEM, EAGAIN); parts already done stay done.
+    fn collapse(ptr: *mut c_void, len: usize) -> bool {
+        for i in 0..8 {
+            // SAFETY: a live mapping of `len` bytes; the call only changes paging.
+            if unsafe { madvise(ptr, len, MADV_COLLAPSE) } == 0 {
+                return true;
+            }
+            if std::io::Error::last_os_error().raw_os_error() == Some(22) {
+                return false; // EINVAL: this kernel cannot do it
+            }
+            std::thread::sleep(Duration::from_millis(1 << i));
+        }
+        false
+    }
+
     /// A read-only mapping of the shared file, on 2 MB pages.
     pub(crate) struct Mapping {
         /// The whole reservation (`len + HUGE` bytes) and the aligned start in it.
@@ -98,7 +114,7 @@ mod linux {
                 let ptr = (base as usize).next_multiple_of(HUGE) as *mut c_void;
                 let m = Self { base, ptr: ptr as *const u8, len, _file: file };
                 if mmap(ptr, len, PROT_READ, MAP_SHARED | MAP_FIXED, m._file.as_raw_fd(), 0) != ptr
-                    || madvise(ptr, len, MADV_COLLAPSE) != 0
+                    || !collapse(ptr, len)
                 {
                     return None;
                 }
