@@ -74,6 +74,7 @@
 pub mod batch;
 pub mod packed;
 mod simd;
+pub mod threat_target;
 pub mod stream;
 
 use std::fs::File;
@@ -2988,6 +2989,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "shuffle" => cmd_shuffle(rest),
         "train" => cmd_train(rest, gpu),
         "eval" => cmd_eval(rest),
+        "threat-probe-dump" => threat_target::cmd_probe_dump(rest),
         "fen-eval" => cmd_fen_eval(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),

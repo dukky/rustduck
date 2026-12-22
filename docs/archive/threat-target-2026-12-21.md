@@ -42,3 +42,15 @@ frozen net. A control gets the same rows for every piece present, without the ma
    without a new target.
 
 The trainer work (step 3) is done only if both steps pass.
+
+### Refinement of step 2 (22 Dec 00:35 UTC, before the 40M-position predictor and the refits were scored)
+
+- Fitting rows on half of half B is too noisy to use (0.26M positions for 24k-48k weights; early stopping at epoch 0-3,
+  no arm moved). Two stronger tests replace it: (i) the full-size threat net itself (`threat-net-ci`), trained with the
+  true mask, scored on half B with its mask replaced by predicted probabilities; (ii) rows on the frozen shipped net
+  fitted on own-play training positions (D2022) and scored on half B.
+- Half A (0.5M positions) limits the learnability reference, so it is also trained on training-pool positions (D2021,
+  D2022; never on validation data). Results on half A alone are reported first.
+- "Gain" in (i) is the threat net with the true mask against the matched control net (`control-net-ci`), so the 50% bar
+  is applied to that difference. Seen so far: true mask -7.2e-5 +-1.9; predictor from 4M positions (R2 0.71) -1.9e-5
+  +-1.7, i.e. 26%. The 40M-position predictor decides.
