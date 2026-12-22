@@ -644,7 +644,8 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     let start = Instant::now();
     let mut total_nodes = 0u64;
     crate::tape::start(depth as usize);
-    for fen in BENCH_FENS {
+    let fens = crate::tape::fens(depth as usize).unwrap_or_else(|| BENCH_FENS.iter().map(|s| s.to_string()).collect());
+    for fen in &fens {
         engine.clear_for_new_game();
         handle_position(&format!("position fen {}", fen), board, engine);
         handle_go(&format!("go depth {}", depth), board, engine);

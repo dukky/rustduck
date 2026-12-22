@@ -171,6 +171,12 @@ impl HeadNet {
         h
     }
 
+    /// Sum over L1 neurons of (weight / Z1_DIV)^2 for input `i` (shape study).
+    pub(crate) fn col_norm2(&self, b: usize, i: usize) -> f64 {
+        let p = slot(i);
+        (0..H1).map(|k| (self.w1[b].0[(p / 4) * H1 * 4 + k * 4 + p % 4] as f64 / Z1_DIV as f64).powi(2)).sum()
+    }
+
     #[allow(dead_code)] // to_bytes (tests)
     pub(crate) fn words(&self) -> &[i16] {
         &self.raw

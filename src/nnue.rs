@@ -1509,6 +1509,34 @@ impl<L: Layout> NnueState<L> {
         self.accs.borrow()[self.top]
     }
 
+    /// Shape study: add this position's per-pair activity to `s` (HALF rows of
+    /// [n, P(x>0) count, sum lin, sum lin^2, sum |dz1|^2]), engine pair order.
+    pub(crate) fn pair_stats(&self, stm: Color, pieces: u32, s: &mut [[f64; 5]]) {
+        self.materialise();
+        let accs = self.accs.borrow();
+        let (net, acc, b) = (&*self.net, &accs[self.top], bucket(pieces));
+        let hd = net.head.as_ref().unwrap();
+        let half = H / 2;
+        for p in 0..half {
+            let (mut lin, mut on, mut dz) = (0f64, 0f64, 0f64);
+            for (side, v) in [&acc.v[stm as usize], &acc.v[1 - stm as usize]].into_iter().enumerate() {
+                let c = |i: usize| (v[i] as i32).clamp(0, QA);
+                for i in [p, p + half] {
+                    lin += (c(i) * c(i)) as f64 * net.out_w[b * 2 * H + side * H + i] as f64;
+                }
+                let x = (c(p) * c(p + half) + 256) >> 9;
+                if x > 0 {
+                    on += 1.0;
+                    dz += (x * x) as f64 * hd.col_norm2(b, side * half + p);
+                }
+            }
+            lin *= SCALE as f64 / (QA as f64 * QA as f64 * QB as f64);
+            for (t, v) in s[p].iter_mut().zip([1.0, on, lin, lin * lin, dz]) {
+                *t += v;
+            }
+        }
+    }
+
     /// Called by `make_move` before the board changes.
     #[inline]
     pub(crate) fn push_move(&mut self, board: &Board, mv: Move) {

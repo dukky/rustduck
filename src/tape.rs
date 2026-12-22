@@ -15,6 +15,7 @@ const REC: u8 = 1;
 const REPLAY: u8 = 2;
 const FREE: u8 = 3;
 const LAZY: u8 = 4;
+const STAT: u8 = 5;
 
 struct Tape {
     mode: u8,
@@ -22,11 +23,12 @@ struct Tape {
     data: Vec<i16>,
     t: i32,
     skipped: usize,
+    stats: Vec<[f64; 5]>,
 }
 struct Shared(UnsafeCell<Tape>);
 // SAFETY: bench is single-threaded; the tape is only on inside a bench.
 unsafe impl Sync for Shared {}
-static TAPE: Shared = Shared(UnsafeCell::new(Tape { mode: OFF, pos: 0, data: Vec::new(), t: 0, skipped: 0 }));
+static TAPE: Shared = Shared(UnsafeCell::new(Tape { mode: OFF, pos: 0, data: Vec::new(), t: 0, skipped: 0, stats: Vec::new() }));
 
 struct Cfg {
     path: String,
@@ -45,6 +47,7 @@ fn cfg() -> Option<&'static Cfg> {
                 "replay" => REPLAY,
                 "free" => FREE,
                 "lazy" => LAZY,
+                "stat" => STAT,
                 _ => panic!("TAPE_MODE"),
             },
             depth: v("TAPE_DEPTH")?.parse().unwrap(),
@@ -61,11 +64,17 @@ pub(crate) fn start(depth: usize) {
     }
     // SAFETY: see `Shared`.
     let t = unsafe { &mut *TAPE.0.get() };
-    if c.mode != REC && t.data.is_empty() {
+    if !matches!(c.mode, REC | STAT) && t.data.is_empty() {
         let b = std::fs::read(&c.path).expect("tape");
         t.data = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect();
     }
     (t.mode, t.pos, t.t, t.skipped) = (c.mode, 0, c.t, 0);
+}
+
+/// Positions from the file `TAPE_FENS` instead of the bench set.
+pub(crate) fn fens(depth: usize) -> Option<Vec<String>> {
+    let f = std::env::var("TAPE_FENS").ok().filter(|_| cfg().is_some_and(|c| c.depth == depth))?;
+    Some(std::fs::read_to_string(f).unwrap().lines().map(str::to_string).collect())
 }
 
 pub(crate) fn stop() {
@@ -75,6 +84,9 @@ pub(crate) fn stop() {
         let b: Vec<u8> = t.data.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(&cfg().unwrap().path, b).unwrap();
         t.data.clear();
+    } else if t.mode == STAT {
+        let s: String = t.stats.iter().map(|r| format!("{} {} {} {} {}\n", r[0], r[1], r[2], r[3], r[4])).collect();
+        std::fs::write(&cfg().unwrap().path, s).unwrap();
     } else if t.mode != OFF {
         assert_eq!(t.pos, t.data.len(), "tape and search disagree");
         println!("info string tape evals {} skipped {}", t.pos, t.skipped);
@@ -93,6 +105,14 @@ pub(crate) fn evaluate(board: &crate::Board, st: &crate::nnue::NnueState) -> i32
             t.data.push(v as i16);
         }
         return v;
+    }
+    if t.mode == STAT {
+        t.skipped += 1;
+        if t.skipped % 13 == 0 {
+            t.stats.resize(crate::nnue::H / 2, [0.0; 5]);
+            st.pair_stats(board.side_to_move, board.bb.occ_all().count_ones(), &mut t.stats);
+        }
+        return net();
     }
     let v = t.data[t.pos] as i32;
     t.pos += 1;
