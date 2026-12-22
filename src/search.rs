@@ -1625,6 +1625,7 @@ fn search_root(
         }
 
         let nodes_before = search.nodes;
+        let tactical = is_tactical_move(board, mv);
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
@@ -1648,7 +1649,16 @@ fn search_root(
             );
         } else {
             let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
-                ROOT_LMR_REDUCTION
+                // Root alternatives that fail low take ~15% of a 500k-node search
+                // (22 Dec census): scale quiet, non-checking ones like interior moves.
+                let r = engine.lmr_table[(depth as usize).min(LMR_MAX_DEPTH - 1)][idx.min(LMR_MAX_MOVES - 1)]
+                    * crate::tunables::root_lmr_1024()
+                    / crate::tunables::LMR_ONE;
+                if r > ROOT_LMR_REDUCTION && !tactical && !board.is_in_check(board.side_to_move) {
+                    r.min(depth - 2)
+                } else {
+                    ROOT_LMR_REDUCTION
+                }
             } else {
                 0
             };

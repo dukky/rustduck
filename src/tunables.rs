@@ -189,6 +189,8 @@ tunables! {
     effect_margin, "EffectMargin", 75, -200, 400;
     effect_margin_step, "EffectMarginStep", 10, 0, 100;
     effect_weight_pct, "EffectWeightPct", 100, 0, 200;
+    // Root LMR: the interior table scaled by this / 1024, at least one ply (0 = one ply, the old rule).
+    root_lmr_1024, "RootLmr1024", 0, 0, 2048;
     // Quiet ordering: history units per cp of the learned eval change (0 = off).
     effect_order_mul, "EffectOrderMul", 0, 0, 256;
     effect_rate, "EffectRate", 16, 2, 64;

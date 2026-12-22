@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fixed-node self-play of the move-effect prototype (branch sp-blind) for agent-job.yml: every shard plays
+# Fixed-node self-play of the move-effect and root-LMR prototypes (branch sp-blind) for agent-job.yml: every shard plays
 # all arms at once, one process each, against the same build with the arm's options off. Results: out/*.txt.
 # MINUTES caps the play time (default 44); NODES per move for both sides.
 set -euo pipefail
@@ -30,7 +30,7 @@ play() { # NAME options...
 }
 (play learned100 option.EffectMaxDepth=1 option.EffectMargin=100) &
 (play static50 option.EffectMaxDepth=1 option.EffectWeightPct=0 option.EffectMargin=50) &
-(play learned150 option.EffectMaxDepth=1 option.EffectMargin=150) &
-(play order option.EffectOrderMul="${ORDER:-16}") &
+(play root512 option.RootLmr1024=512) &
+(play root1024 option.RootLmr1024=1024) &
 wait
 for f in "$OUT"/*.txt; do echo "$f: $(grep Ptnml "$f" | tail -1)"; grep -q Ptnml "$f"; done
