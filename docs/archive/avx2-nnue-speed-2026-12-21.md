@@ -3,8 +3,7 @@
 Desktop Zen 5 (Ryzen 5 9600X), main fe1e0540, one x86-64-v3 binary run twice: as is
 (AVX-512) and with `RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1` (AVX2). Bench depth 15,
 2,233,591 nodes. Cycles on this machine were noisy (byte-identical binaries differed by 4-6% sd
-per round), so sizes below rest on exact instruction counts and profile shares. Cycle
-results are marked as such.
+per round), so the sizes in the next two sections rest on instruction counts and profile shares.
 
 ## Where AVX2 loses
 
@@ -46,14 +45,23 @@ many such chunks and keep the old kernel.
 
 The counts are from builds before the branches were split and rebased, with the same kernels.
 
-Provisional kernel timings, old and new alternating in blocks in one process, while other jobs
-ran. The duplicate control for the update kernels was off by up to 3%, so treat them as direction only.
+## Quiet-machine timing (decides)
 
-- Update + eval on AVX2, rows in cache: -3.3% to -5.2% over two runs and three move classes (duplicate control +1.2% to +3.0%).
-- Update + eval on AVX-512, rows in cache: quiet moves +2.7% and -0.9%, refreshes -3.5% and -3.1%. Undecided.
-- L1 and output layers on AVX2: -11% to -13% in buckets 1, 2, 4, 5 and 6, -6% in bucket 3 (no duplicate control).
+Run by the reviewer on an idle desktop: bench 13, 40 rounds per run, two runs, change in cycles/node
+against main (estimate and 95% interval from the faster half of the rounds). The duplicate of main
+stayed within 0.2% in every run.
 
-A profile-based check of whole-search cycles was too noisy to use (duplicate main +2.5% ±3.4%).
+| Branch | AVX2 | AVX-512 | Verdict |
+| --- | ---: | ---: | --- |
+| Paired rows, 256-bit | -2.77% [-2.96, -2.57], -2.71% [-2.86, -2.55] | +0.59% [+0.43, +0.75], +0.44% [+0.26, +0.62] | keep |
+| Plus the 512-bit kernels | -2.91% [-3.04, -2.77], -2.76% [-2.94, -2.58] | -0.48% [-0.66, -0.28], -0.49% [-0.71, -0.28] | small gain alone |
+| L1 pairs | +0.63% [+0.45, +0.85], +0.76% [+0.56, +0.97] | +0.59% [+0.36, +0.81], +0.62% [+0.42, +0.85] | park |
+
+- The 256-bit branch and the L1 branch run the same number of instructions as main on the AVX-512
+  path (within 0.01%), yet both read about +0.5% there. Code placement is a likely cause, not tested.
+- L1 pairs cut `l1_rest` by 11-13% in most buckets in an isolated loop, but the search did not get
+  faster. The isolated loop had no duplicate control and did not predict the search result. No
+  Zen 3 or Intel AVX2 machine was measured.
 
 ## Chunk masks: closed
 
