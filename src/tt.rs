@@ -309,9 +309,13 @@ impl TransTable {
     }
 }
 
+/// Row of `Zobrist::piece` that an empty square maps to.
+pub(crate) const NO_PIECE_ROW: usize = 12;
+
 #[derive(Clone)]
 pub(crate) struct Zobrist {
-    pub(crate) piece: [[u64; 64]; 12],
+    /// [piece_index][square]; the last row is all zero (no piece).
+    pub(crate) piece: [[u64; 64]; NO_PIECE_ROW + 1],
     pub(crate) castling: [u64; 16],
     pub(crate) ep_file: [u64; 8],
     pub(crate) side: u64,
@@ -320,7 +324,7 @@ pub(crate) struct Zobrist {
 impl Zobrist {
     pub(crate) fn new() -> Self {
         let mut seed = 0x9e3779b97f4a7c15u64;
-        let mut piece = [[0u64; 64]; 12];
+        let mut piece = [[0u64; 64]; NO_PIECE_ROW + 1];
         for p in 0..12 {
             for sq in 0..64 {
                 piece[p][sq] = splitmix64(&mut seed);
@@ -445,10 +449,10 @@ pub(crate) fn approx_child_hash(key: u64, board_before: &Board, mv: Move, zobris
         let pi = piece_index(p);
         next ^= zobrist.piece[pi][mv.from() as usize] ^ zobrist.piece[pi][mv.to() as usize];
     }
-    if let Some(c) = board_before.squares[mv.to() as usize] {
-        next ^= zobrist.piece[piece_index(c)][mv.to() as usize];
-    }
-    next
+    // Whether the move captures is close to random for the CPU, so an empty
+    // square reads the all-zero row instead of taking a branch.
+    let c = board_before.squares[mv.to() as usize].map_or(NO_PIECE_ROW, piece_index);
+    next ^ zobrist.piece[c][mv.to() as usize]
 }
 
 pub(crate) fn null_move_hash(key: u64, ep_before: Option<u8>, zobrist: &Zobrist) -> u64 {
