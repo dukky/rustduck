@@ -474,6 +474,7 @@ pub fn cmd_assemble(args: &[String]) {
 pub fn cmd_outfit(args: &[String]) {
     let (mut net, mut base, mut data, mut out) = (PathBuf::new(), None, PathBuf::new(), None);
     let (mut kl, mut threads, mut cap, mut lam, mut vals) = (NO_BUCKETS, 1usize, 200_000usize, 0.0f64, Vec::new());
+    let (mut teacher, mut kicks) = ("rounded".to_string(), 100_000usize);
     for a in args.chunks_exact(2) {
         match a[0].as_str() {
             "--net" => net = a[1].clone().into(),
@@ -484,22 +485,31 @@ pub fn cmd_outfit(args: &[String]) {
             "--king-buckets" => kl = KingLayout::by_name(&a[1]),
             "--threads" => threads = a[1].parse().unwrap(),
             "--cap" => cap = a[1].parse().unwrap(),
+            "--teacher" => teacher = a[1].clone(), // rounded or float
+            "--kicks" => kicks = a[1].parse().unwrap(),
             "--lam" => lam = a[1].parse().unwrap(),
             o => panic!("unknown option {o}"),
         }
     }
-    let (p, sh) = load_params(&net, 8, kl);
+    let (mut p, sh) = load_params(&net, 8, kl);
     let h = sh.h;
     FT_STEP.store((4.0 / QA).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let mut bytes = base.map_or_else(|| quantize(&p, sh), |b| std::fs::read(b).unwrap());
     let q = dequantize(&bytes, sh);
+    if teacher == "rounded" {
+        // Everything but the linear output as exported: only its rounding
+        // is corrected (training has fitted the net to the feature grid).
+        for i in (0..sh.out_w()).chain(sh.head_off()..sh.len()) {
+            p[i] = q[i];
+        }
+    }
     let sets: Vec<Vec<Rec>> = vals.iter().map(|v| read_recs(v)).collect();
     let report = |name: &str, q: &[f32]| {
         for (v, r) in vals.iter().zip(&sets) {
             println!("{name} {} {:.7}", v.file_name().unwrap().to_string_lossy(), loss(q, sh, kl, r, threads));
         }
     };
-    report("float", &p);
+    report("teacher", &p);
     report("base", &q);
     let (tp, tq) = (all_w1t(&p, sh), all_w1t(&q, sh));
     let recs = read_recs(&data);
@@ -578,9 +588,8 @@ pub fn cmd_outfit(args: &[String]) {
         // Minimise d'Gd + 2 g'd over integer moves d (the bias: real);
         // `grad` = Gd + g.
         let w0: Vec<i32> = ow.iter().map(|&w| (w * QB).round() as i32).collect();
-        let (mut d, mut grad, mut obj, mut sweeps) = (vec![0.0f64; m], g.clone(), rr, 0);
-        loop {
-            let start = obj;
+        let descend = |d: &mut [f64], grad: &mut [f64], obj: &mut f64| loop {
+            let start = *obj;
             for i in 0..m {
                 let hii = gram[i * m + i] + lam;
                 if hii <= 0.0 {
@@ -589,19 +598,44 @@ pub fn cmd_outfit(args: &[String]) {
                 let gi = grad[i] + lam * d[i];
                 let mut t = -gi / hii;
                 if i < 2 * h {
-                    t = (w0[i] as f64 + d[i] + t.round()).clamp(-127.0, 127.0) - w0[i] as f64 - d[i];
+                    if t.abs() <= 0.5 {
+                        continue;
+                    }
+                    let at = w0[i] as f64 + d[i];
+                    t = (at + t.round()).clamp(-127.0, 127.0) - at;
                 }
                 let gain = 2.0 * t * gi + t * t * hii;
-                if t == 0.0 || gain >= 0.0 {
+                if gain >= 0.0 {
                     continue;
                 }
-                obj += gain;
+                *obj += gain;
                 d[i] += t;
                 grad.iter_mut().zip(&gram[i * m..(i + 1) * m]).for_each(|(x, y)| *x += t * y);
             }
-            sweeps += 1;
-            if start - obj < 1e-4 * start || sweeps == 200 {
+            if start - *obj <= 1e-6 * start {
                 break;
+            }
+        };
+        let (mut d, mut grad, mut obj) = (vec![0.0f64; m], g.clone(), rr);
+        descend(&mut d, &mut grad, &mut obj);
+        let first = obj;
+        // Iterated local search: a few random unit moves, then descend.
+        let mut rng = Rng::new(b as u64 + 1);
+        for _ in 0..kicks {
+            let (mut d2, mut g2, mut o2) = (d.clone(), grad.clone(), obj);
+            for _ in 0..2 + rng.below(4) {
+                let i = rng.below(2 * h);
+                let t = if rng.next_u64() & 1 == 0 { 1.0 } else { -1.0 };
+                if gram[i * m + i] <= 0.0 || (w0[i] as f64 + d2[i] + t).abs() > 127.0 {
+                    continue;
+                }
+                o2 += 2.0 * t * (g2[i] + lam * d2[i]) + t * t * (gram[i * m + i] + lam);
+                d2[i] += t;
+                g2.iter_mut().zip(&gram[i * m..(i + 1) * m]).for_each(|(x, y)| *x += t * y);
+            }
+            descend(&mut d2, &mut g2, &mut o2);
+            if o2 < obj {
+                (d, grad, obj) = (d2, g2, o2);
             }
         }
         for i in 0..2 * h {
@@ -614,7 +648,7 @@ pub fn cmd_outfit(args: &[String]) {
         let moved = d[..2 * h].iter().filter(|x| **x != 0.0).count();
         let big = d[..2 * h].iter().map(|x| x.abs()).fold(0.0, f64::max);
         println!(
-            "bucket {b} samples {ns} sq prediction error {rr:.3e} -> {obj:.3e} moved {moved} max move {big} bias {:.2} sweeps {sweeps} {:.0}s",
+            "bucket {b} samples {ns} sq prediction error {rr:.3e} -> {first:.3e} -> {obj:.3e} moved {moved} max move {big} bias {:.2} {:.0}s",
             d[2 * h],
             t0.elapsed().as_secs_f64()
         );
