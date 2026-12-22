@@ -1,5 +1,5 @@
 #!/bin/bash
-# Correctness of the MCTS engine with several threads (dukky/engine-learning, branch threads-lead) on 4 vCPUs, 22 Dec 2026.
+# Correctness of the MCTS engine with several threads (dukky/engine-learning, branches threads-lead and threads-speed) on 4 vCPUs, 22 Dec 2026.
 # Shard 0: all tests, the CPU gate with both NNUEs, simulations per second at 1, 2 and 4 threads (a look, not a measurement).
 # Shard 1: race detector over the tests of the shared tree and over real searches with 2, 4 and 12 threads.
 # Shard 2: legality, simulation counts and memory over long games at 2, 4 and 12 threads; clock games against an anchor.
@@ -8,7 +8,7 @@ set -eo pipefail
 R=$PWD; S=${SHARD:-0}; H=$R/scripts/diag/mcts-smp; mkdir -p out work; cd work; W=$PWD
 q() { [ -n "$QUICK" ] && echo "$1" || echo "$2"; }
 export CARGO_TERM_COLOR=never RUSTFLAGS="-C target-cpu=x86-64-v3"
-[ -d el ] || git clone -q --branch threads-lead https://github.com/dukky/engine-learning el
+[ -d el ] || git clone -q --branch ${BRANCH:-threads-lead} https://github.com/dukky/engine-learning el
 [ -z "$EL" ] || git -C el checkout -q "$EL"
 git -C el log --oneline -1
 G=el/experiments/gumbel-search; NETS=$PWD/el/experiments/t80-bootstrap/nets; NN=el/experiments/chesscore-nnue
@@ -19,7 +19,8 @@ nnue() {
 build() { cargo build --release --quiet --manifest-path $G/Cargo.toml --bin mcts_uci 2> build.log || { tail -30 build.log; exit 1; }; cp $G/target/release/mcts_uci "$1"; }
 nnue cc39ca13c7a08c4fe1b486d5b1133f32e879887c 3eb4bf08f6136d78f61c6a3077b9324e; build uci-new
 export PIP_BREAK_SYSTEM_PACKAGES=1
-PY=python3; python3 -c 'import chess' 2>/dev/null || { python3 -m venv venv; venv/bin/pip -q install chess; PY=$W/venv/bin/python; }
+PY=python3; export PYTHONPATH=$W/pylib
+python3 -c 'import chess' 2>/dev/null || python3 -m pip -q install --target "$W/pylib" chess || { mkdir -p pylib; curl -fsSL https://codeload.github.com/niklasf/python-chess/tar.gz/refs/tags/v1.11.2 | tar xz; cp -r python-chess-1.11.2/chess pylib/; }
 OPTS="MCTS_NET=$NETS/p1b.mcn MCTS_VNET=$NETS/v1.mcn MCTS_QMODE=1 MCTS_ROOTPUCT=1 MCTS_NRESOLVE=1 MCTS_NNUE_SCALE=309"
 nproc; grep -m1 'model name' /proc/cpuinfo
 case $S in
