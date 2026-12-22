@@ -445,7 +445,56 @@ impl BatchTrainer {
             };
             adam_dispatch(self.isa, &c, &a);
         }
+        self.ft_delta();
         loss
+    }
+
+    /// Diagnostic (never merge): NNUE_FTDELTA=file,from,to. Per FT row over
+    /// steps from+1..=to: occurrences, batches present, summed squared
+    /// one-step change of the folded weights, squared net change; f64 each.
+    fn ft_delta(&mut self) {
+        static ST: std::sync::Mutex<Option<(String, u32, u32, Vec<f32>, Vec<f32>, Vec<[f64; 4]>)>> = std::sync::Mutex::new(None);
+        let Ok(v) = std::env::var("NNUE_FTDELTA") else { return };
+        assert!(!self.half);
+        let f: Vec<&str> = v.split(',').collect();
+        let (from, to): (u32, u32) = (f[1].parse().unwrap(), f[2].parse().unwrap());
+        if self.gen < from || self.gen > to {
+            return;
+        }
+        let mut st = ST.lock().unwrap();
+        let wt = self.wt.as_slice();
+        if self.gen == from {
+            *st = Some((f[0].into(), from, to, wt.to_vec(), wt.to_vec(), vec![[0.0; 4]; self.rows]));
+            return;
+        }
+        let (path, _, _, first, prev, acc) = st.as_mut().unwrap();
+        let mut seen = vec![false; self.rows];
+        for s in &self.samples {
+            for side in 0..2 {
+                for &x in &s.f[side][..s.n] {
+                    acc[x as usize][0] += 1.0;
+                    seen[x as usize] = true;
+                }
+            }
+        }
+        let last = self.gen == to;
+        let tf = self.tf;
+        for (i, (w, q)) in wt.chunks_exact(tf).zip(prev.chunks_exact_mut(tf)).enumerate() {
+            let r = i % self.rows;
+            let d: f32 = w.iter().zip(q.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
+            acc[r][2] += d as f64;
+            q.copy_from_slice(w);
+            if last {
+                acc[r][3] += w.iter().zip(&first[i * tf..]).map(|(a, b)| ((a - b) * (a - b)) as f64).sum::<f64>();
+            }
+        }
+        for (a, s) in acc.iter_mut().zip(seen) {
+            a[1] += s as u8 as f64;
+        }
+        if last {
+            let out: Vec<u8> = acc.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+            std::fs::write(path, out).unwrap();
+        }
     }
 
     fn ft_rows(&self) -> usize {
