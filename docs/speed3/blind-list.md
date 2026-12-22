@@ -25,3 +25,20 @@ Event counts (12M nodes): 2.51M nodes run the full move picker, 1.76M the quiesc
 | 8 | Every evaluation stores the full 6 KB accumulator although most evaluated nodes stand pat or are pruned, so no child ever reads it | 0-1% | Count evaluated plies later used as a source; trial with stores off |
 | 9 | Picker set-up: seven `Vec` headers, five `reserve` checks, a `RefCell` pool in a thread-local, for each of 4.3M pickers | 0.5% | Instructions a node |
 | 10 | Per-node carrying: `SearchParams` (about 130 bytes) copied to the stack at each node, 13 arguments through two function levels, L1 tail loop of 0-3 rounds with a random exit | 0.5% | Instructions, mispredicts a node |
+
+## Compared with the history, and outcome (added after the list was committed)
+
+| # | Tried before? | Outcome |
+|---|---|---|
+| 1 | Yes: `lazy-quiet-gen` (+0.06% NPS on the M3), single capture generation | Not built; speed3-moves has a one-pass split of the generated list |
+| 2 | Yes: 82998b4, "about 0", on a desktop with 2-3% noise | Worth redoing; speed3-moves already had it in work |
+| 3 | Not found in the history | Built, d59ff3f8: -1.5% AVX-512, -2.2% AVX2 |
+| 4 | Huge pages are in use; retrying was not tried | Closed: 6 of 6 later runs got nearly all pages, as did 11 engines on london; nothing to retry |
+| 5 | BOLT and PGO only | Left to speed3-frontend. Bounds checks on the TT and eval cache lookups removed, f75b752c |
+| 6 | Refresh kernels yes, prefetching the refresh rows not found | Built, e20e4d82. Prefetching earlier, at make_move, gained less |
+| 7 | Not found | Not built: about 0.1% of instructions by the counts |
+| 8 | Not found | Not built: estimate only, recomputing for the plies that do become sources costs more than the stores |
+| 9 | Not found | Not built: about 0.3% of instructions, and the picker is being rewritten by speed3-moves |
+| 10 | Partly | speed3-frontend inlines the two levels, speed3-layers pads the L1 list |
+
+Average table refresh: 5.9 rows. Fixed cost of a `go`: 0.03 ms, nothing to win.
