@@ -32,3 +32,20 @@ Lines are in `src/search.rs` unless noted. Order = expected Elo. A count shows a
 Looked at and found sound: mate/ply adjustment, repetition and cycle floors, excluded-move stores, null-move key and child indices, check extension inside singular verification, stop handling, history credit (only
 searched moves), aspiration widening (never short of the returned score except on mates, where 485 re-searches cost under 1 ms), IIR/TT depth agreement.
 Not measured: helper threads (read only), Syzygy paths.
+
+## Compared afterwards with plan.md, tried.py and the claims audit
+
+| # | Known or tested before? |
+|---|---|
+| 1 | New. The term itself merged as `ext-child-eval-lmr-r2` (+2.2 [-2.3, +6.7]); no record of a corrected child eval. Built: `audit-childeval-1222` |
+| 2 | New. `idea-corr-pair-1222` changes the keys, not this rule. Built: `audit-corrupper-1222` |
+| 3 | Tested in this form, twice H0: `feat-improving-ply4` -1.1 [-5.9, +3.7], `retest-improving-ply4-smoothed` +0.9 [-2.0, +3.9]. Closed |
+| 4 | Same-key slack values 2, 4, 6 were tested (no difference); exempting older searches from the slack was not. Built: `audit-ttage-1222` |
+| 5 | New in this form. Nearby `feat-qs-evasion-prune` and `revisit-qs-caphist` were H0 |
+| 6 | Nearby `search-probcut-tt-capture` -2.1 [-6.5, +2.3], H0; own count says low value |
+| 7 | No record found. Nearby capture-history changes gave between -2.7 and +4.6 |
+| 8 | Tested in exactly this form: `quiet-cont-neg` -1.1 [-5.5, +3.3], H0. Closed |
+| 9, 10 | No record found; `LmrTableBase` was tuned in the rounded form |
+| 11 | Known: `search-behind-partial-r` +12.9 +-7.0 at 50k nodes, -3.3 [-9.3, +2.7] at LTC. Closed |
+| 12 | No record found; nearby `killer-reset-per-parent` -0.4, H0 |
+| 13 | Only a comment; a time-management SPSA (`tm-spsa-1221`) is open; whether it covers these constants was not checked |
