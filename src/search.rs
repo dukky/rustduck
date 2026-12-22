@@ -1829,6 +1829,19 @@ fn negamax(
     )
 }
 
+/// Plies taken off a quiet check evasion at move index `idx`. The node's check
+/// extension assumes a forced reply. Once several evasions have been searched
+/// without a cutoff the reply was not forced, so the later quiet ones do
+/// without the extra ply. One that still beats alpha is searched again at full
+/// depth, like any reduced move.
+#[inline]
+fn evasion_reduction(depth: i32, idx: usize, params: &SearchParams) -> i32 {
+    if depth < params.lmr_min_depth || idx < params.lmr_min_move_index {
+        return 0;
+    }
+    crate::tunables::lmr_evasion().min((depth - 2).max(0))
+}
+
 /// negamax after the draw and repetition checks.
 /// Score a tablebase WDL result; wins/losses sit below mate scores.
 fn tb_score(wdl: i32, ply: usize) -> (i32, Bound) {
@@ -2557,6 +2570,8 @@ fn negamax_body(
                 }
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 r.clamp(0, (depth - 2).max(0))
+            } else if in_check && quiet && !prune_exempt {
+                evasion_reduction(depth, idx, &params)
             } else {
                 0
             };
@@ -3615,6 +3630,20 @@ mod tests {
     }
 
     /// Each correction key depends on exactly its slice of the position.
+    #[test]
+    fn only_late_deep_evasions_are_reduced() {
+        let p = SearchParams::default();
+        let (d, i) = (p.lmr_min_depth.max(3), p.lmr_min_move_index);
+        assert_eq!(evasion_reduction(d, i, &p), 1);
+        assert_eq!(evasion_reduction(20, 30, &p), 1);
+        assert_eq!(evasion_reduction(p.lmr_min_depth - 1, 30, &p), 0);
+        assert_eq!(evasion_reduction(20, i - 1, &p), 0);
+        for depth in 1..30 {
+            // At least one ply is left for the evasion's own search.
+            assert!(evasion_reduction(depth, 30, &p) <= (depth - 2).max(0));
+        }
+    }
+
     #[test]
     fn corr_keys_depend_only_on_their_slice() {
         let mut board = Board::new();

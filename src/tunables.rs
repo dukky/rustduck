@@ -113,6 +113,9 @@ tunables! {
     // 0 = off (the old rule; a flat all-node term lost at LTC on 26 Nov).
     lmr_all_node_slope_1024, "LmrAllNodeSlope1024", 0, 0, 512;
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
+    // Late quiet evasions (in check, LmrMinMoveIndex moves already searched): plies
+    // taken off. One ply gives back the check extension; 0 = off.
+    lmr_evasion, "LmrEvasion", 1, 0, 3;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
