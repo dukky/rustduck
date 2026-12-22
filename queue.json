@@ -4,10 +4,6 @@
       "branch": "stack-1222",
       "mode": "ltc",
       "passed_over": 1
-    },
-    {
-      "branch": "speed3-w1",
-      "mode": "speedup"
     }
   ],
   "current": {
@@ -177,6 +173,7 @@
     "bf3f62371dcb5e961e309f96729d7bdb2d8bb667",
     "367053ee56c3854a5252a25eb6be9f4ad097f85d",
     "9579f0b5ceeecd84f0256f2e4b631c4da24f797c",
-    "e03ecc6ade0d2c11961d9e54bf42027fc314d06a"
+    "e03ecc6ade0d2c11961d9e54bf42027fc314d06a",
+    "414bfd73d47804b48d69d8a4e7eb394e24e25db4"
   ]
 }
