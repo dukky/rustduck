@@ -493,6 +493,14 @@ pub fn lambda_at(lambda: f32, lambda_end: Option<f32>, t: f64) -> f32 {
     }
 }
 
+/// Learning rate at progress `t` in [0, 1]: `lr` for the first `hold` of the
+/// run (`--lr-hold`, 0 = off), then half a cosine down to `lr_end`.
+#[inline]
+pub fn lr_at(lr: f32, lr_end: f32, hold: f64, t: f64) -> f32 {
+    let t = if hold > 0.0 { ((t - hold) / (1.0 - hold)).max(0.0) } else { t };
+    lr_end + 0.5 * (lr - lr_end) * (1.0 + (std::f64::consts::PI * t).cos() as f32)
+}
+
 /// `mirror` is the `--mirror` data augmentation (flip the whole board's
 /// files), applied before anything else; `kl` the king-bucket layout.
 #[inline]
@@ -2399,7 +2407,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut factorise, mut wd_active, mut keep_best) = (false, None::<bool>, false);
     let mut half = false;
     // Recipe options (off by default = the old behaviour, bit for bit).
-    let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
+    let (mut lambda_end, mut wdl_skip, mut lr_hold) = (None::<f32>, 0.0f32, 0.0f64);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
@@ -2418,6 +2426,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--batch" => batch = v().parse().unwrap(),
             "--lr" => lr = v().parse().unwrap(),
             "--lr-end" => lr_end = v().parse().unwrap(),
+            "--lr-hold" => {
+                lr_hold = v().parse().unwrap();
+                assert!((0.0..1.0).contains(&lr_hold), "--lr-hold needs a value in [0, 1)");
+            }
             "--wd" => wd = v().parse().unwrap(),
             "--lambda" => lambda = v().parse().unwrap(),
             "--lambda-end" => lambda_end = Some(v().parse().unwrap()),
@@ -2537,6 +2549,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if let Some(e) = lambda_end {
         recipe_note += &format!(" lambda-end={e} (linear in positions seen; val loss uses --lambda)");
     }
+    if lr_hold > 0.0 {
+        recipe_note += &format!(" lr-hold={lr_hold}");
+    }
     if wdl_skip > 0.0 {
         recipe_note += &format!(" wdl-skip={wdl_skip}");
     }
@@ -2633,7 +2648,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     batch::Pool::with(threads, |pool| {
         while seen < total && batches < max_batches {
             let t = seen as f64 / total as f64;
-            let cur_lr = lr_end + 0.5 * (lr - lr_end) * (1.0 + (std::f64::consts::PI * t).cos() as f32);
+            let cur_lr = lr_at(lr, lr_end, lr_hold, t);
             let cur_lambda = lambda_at(lambda, lambda_end, t);
             let (recs, flags) = rx.recv().unwrap();
             let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, cur_lambda, kl, cur_lr, wd);
@@ -4168,6 +4183,21 @@ mod tests {
         assert!((ps[0] - 0.125).abs() < 1e-4, "level score, lost game: d = 0.5 -> s/8");
         assert!(wdl_skip_prob(&rec("3000", "0"), 0.0) == 0.0);
         assert!(wdl_skip_prob(&rec("32000", "0"), 4.0) == 1.0);
+    }
+
+    #[test]
+    fn lr_hold_keeps_the_peak_then_decays_and_is_the_cosine_when_off() {
+        let (a, b) = (2e-4f32, 1e-6f32);
+        for i in 0..=1000 {
+            let t = i as f64 / 1000.0;
+            let old = b + 0.5 * (a - b) * (1.0 + (std::f64::consts::PI * t).cos() as f32);
+            assert_eq!(lr_at(a, b, 0.0, t).to_bits(), old.to_bits());
+            assert!(lr_at(a, b, 0.4, t) >= old - 1e-10);
+        }
+        assert_eq!(lr_at(a, b, 0.4, 0.0), lr_at(a, b, 0.4, 0.4));
+        assert!((lr_at(a, b, 0.4, 0.4) - a).abs() < 1e-9);
+        assert!((lr_at(a, b, 0.4, 0.7) - (a + b) / 2.0).abs() < 1e-8);
+        assert!((lr_at(a, b, 0.4, 1.0) - b).abs() < 1e-9);
     }
 
     #[test]
