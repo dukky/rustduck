@@ -31,3 +31,4 @@ L3 heads by material: belongs to ne-heads (running); sized from its records only
 --- 12:45 UTC: L2 raw ratio is 10.7 / 2.7, but search positions include hanging pieces and checks that no eval should see (qsearch resolves them).
 Control fixed now: keep only positions that would survive the training filter (not in check, best move of the 5k search neither capture nor promotion)
 and |5k score| < 600, matched on phase x |score|. The 1.3x bar applies to THAT ratio.
+--- 15:25 UTC, CI run 51066943809, 100k nodes: near100 -10.6 [-16.8,-4.5] (3,660), near1 control -9.6 [-15.6,-3.6] (3,894), child8 -0.9 [-8.6,+6.8] (2,316). All dead by the rule.
