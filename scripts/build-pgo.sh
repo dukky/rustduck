@@ -10,7 +10,8 @@
 #    kernel the workload never reaches counts as cold and is compiled for size,
 #    which would slow the binary down on CPUs that use it. No path can run on a
 #    CPU without its instructions, so PGO_REQUIRE_ALL=1 (releases) refuses to
-#    build unless this CPU has them all (Zen 5, Sapphire Rapids and later),
+#    build unless this CPU has them all (Zen 5, Sapphire Rapids and later) and
+#    the profile shows that each path's kernels ran,
 # 3. merges the raw profiles with the toolchain's llvm-profdata,
 # 4. rebuilds with -Cprofile-use in target/pgo-use and copies the binary to
 #    the output path. target/release is never touched.
@@ -118,6 +119,14 @@ esac
 
 echo "build-pgo: [3/4] merging profiles" >&2
 "$PROFDATA" merge -o "$PROF_DIR/merged.profdata" "$PROF_DIR"/*.profraw
+if [ "${PGO_REQUIRE_ALL:-0}" = 1 ] && [ "$missing" != not-x86 ]; then
+  # The kernels of the embedded net on each path (the plain AVX2 ones are inlined). Renamed one? Update the list.
+  "$PROFDATA" show --all-functions --counts "$PROF_DIR/merged.profdata" > "$PROF_DIR/counts.txt"
+  for k in l1_rest_v1 l1_rest_v2 l1_rest_v3 update_pw_v1 update_pw_v2 update_pw512_vnni_c refresh_pw512 fused_avx512; do
+    awk -v k="$k" '/^  [^ ].*:/ { f = $0 } /Block counts:/ && f ~ k && /[1-9]/ { ok = 1 } END { exit !ok }' "$PROF_DIR/counts.txt" ||
+      { echo "build-pgo: refusing: the workload never ran the $k kernels" >&2; exit 1; }
+  done
+fi
 
 echo "build-pgo: [4/4] optimized build" >&2
 RUSTFLAGS="$BASE_FLAGS -Cprofile-use=$NATIVE_PROF_DIR/merged.profdata" \
