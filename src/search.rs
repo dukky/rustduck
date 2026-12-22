@@ -2368,6 +2368,7 @@ fn negamax_body(
             && depth <= 3
             && best > -(MATE_SCORE - 1000)
         {
+            crate::pm::mark(line!());
             let mut limit = match depth {
                 1 => params.lmp_limit_d1,
                 2 => params.lmp_limit_d2,
@@ -2382,6 +2383,7 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
+            crate::pm::mark(line!());
             if idx >= limit.max(1) {
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.

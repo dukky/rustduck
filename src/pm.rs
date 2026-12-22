@@ -15,7 +15,7 @@ pub fn init() { unsafe {
     eprintln!("pm index {i} cap {cap:x}"); assert!(i > 0); IDX = i - 1;
     LAST = rd();
 } }
-#[inline(never)] pub fn mark(id: u32) { unsafe {
+#[inline(never)] pub fn mark(id: u32) { unsafe { if !ON { return; }
     let n = rd(); let k = PREV.wrapping_mul(0x9E3779B1) ^ id.wrapping_mul(0x85EBCA6B); let mut h = (k >> 18) as usize;
     let t = &mut *std::ptr::addr_of_mut!(T);
     while t[h].2 != 0 && (t[h].0, t[h].1) != (PREV, id) { h = (h + 1) & ((1 << 14) - 1); }

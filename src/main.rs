@@ -859,12 +859,14 @@ impl Board {
         if let Some(st) = self.nnue.as_mut() {
             st.pop();
         }
+        crate::pm::mark(10000+line!());
         self.side_to_move = self.side_to_move.opposite();
         self.castling = undo.castling;
         self.en_passant = if undo.en_passant == NO_SQUARE { None } else { Some(undo.en_passant) };
         self.halfmove_clock = undo.halfmove_clock;
         self.fullmove_number = undo.fullmove_number;
 
+        crate::pm::mark(10000+line!());
         if let Some(promo) = mv.promotion() {
             let mut placed = undo.moved_piece;
             placed.kind = promo;
@@ -874,8 +876,10 @@ impl Board {
             self.acc_shift(mv.to(), mv.from(), undo.moved_piece);
         }
 
+        crate::pm::mark(10000+line!());
         self.squares[mv.to() as usize] = None;
         self.squares[mv.from() as usize] = Some(undo.moved_piece);
+        crate::pm::mark(10000+line!());
         if undo.moved_piece.kind == PieceType::King {
             if undo.moved_piece.color == Color::White {
                 self.white_king_sq = Some(mv.from());
@@ -884,6 +888,7 @@ impl Board {
             }
         }
 
+        crate::pm::mark(10000+line!());
         if mv.is_castle() {
             let rook_shift = match mv.to() {
                 6 => Some((7u8, 5u8, Color::White)),
@@ -904,7 +909,8 @@ impl Board {
         }
 
         if let Some(cp) = undo.captured {
-            if undo.captured_sq != NO_SQUARE {
+            crate::pm::mark(10000+line!());
+        if undo.captured_sq != NO_SQUARE {
                 self.squares[undo.captured_sq as usize] = Some(cp);
                 self.acc_add(undo.captured_sq, cp);
             }

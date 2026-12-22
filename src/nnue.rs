@@ -1506,15 +1506,18 @@ impl<L: Layout> NnueState<L> {
             stack.push(Slot::EMPTY);
             self.accs.get_mut().push(Accumulator::ZERO);
         }
+        crate::pm::mark(20000+line!());
         let (below, above) = stack.split_at_mut(self.top);
         let slot = &mut above[0];
         move_delta(board, mv, &mut slot.delta);
+        crate::pm::mark(20000+line!());
         if L::REFRESH {
             let delta = &slot.delta;
             let prev = below[self.top - 1].ctx;
             slot.ctx = prev;
             slot.refresh = [false; 2];
             let moving = delta.sub[0].1.unwrap();
+            crate::pm::mark(20000+line!());
             // Material experts: a capture can move the position into another
             // band, which changes both perspectives' feature blocks.
             let band = if L::EXPERTS > 1 && L::PER_SIDE {
@@ -1531,6 +1534,7 @@ impl<L: Layout> NnueState<L> {
                     let p = p.unwrap();
                     d[p.color as usize] -= side_npm_value(p.kind) as i32;
                 }
+                crate::pm::mark(20000+line!());
                 let mut band = [prev[0].base / L::BAND_SPAN * L::BAND_SPAN, prev[1].base / L::BAND_SPAN * L::BAND_SPAN];
                 for (pi, faced) in [(0, Color::Black), (1, Color::White)] {
                     if d[faced as usize] == 0 {
@@ -1560,6 +1564,7 @@ impl<L: Layout> NnueState<L> {
             } else {
                 [0; 2]
             };
+            crate::pm::mark(20000+line!());
             if moving.kind == PieceType::King {
                 let pi = moving.color as usize;
                 let k = king_ctx::<L>(moving.color, mv.to());
@@ -1580,6 +1585,7 @@ impl<L: Layout> NnueState<L> {
         if self.computed.get() + 1 != self.top {
             return;
         }
+        crate::pm::mark(20000+line!());
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
         let net = &*self.net;
@@ -1588,6 +1594,7 @@ impl<L: Layout> NnueState<L> {
             if L::REFRESH && slot.refresh[pi] {
                 continue;
             }
+            crate::pm::mark(20000+line!());
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             for &(sq, p) in d.add[..d.n_add].iter().chain(d.sub[..d.n_sub].iter()) {
                 let f = feature(persp, p.unwrap(), sq, k);
