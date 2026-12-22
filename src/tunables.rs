@@ -18,6 +18,7 @@ macro_rules! tunables {
         mod imp {
             $(
                 #[inline(always)]
+                #[allow(dead_code)]
                 pub(crate) fn $name() -> i32 {
                     $default
                 }
@@ -106,6 +107,8 @@ tunables! {
     razor_margin_d2, "RazorMarginD2", 226, 0, 700;
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    nmp_gap_div, "NmpGapDiv", 200, 0, 1000;
+    nmp_gap_max_r, "NmpGapMaxR", 3, 0, 6;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra
@@ -181,6 +184,43 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+
+    // Failed cut nodes: once an expected cut node has searched CutFailAfter moves
+    // without a cutoff and its best score so far is more than CutFailMargin cp
+    // below alpha (the cut prediction is clearly failing), reduced quiets get
+    // CutFailLmr1024 / 1024 ply more, as at an all-node. 0 = off. Only moves LMR
+    // already reduces get it. Without the margin it raised nodes to depth 16 on
+    // bench (+9% to +35%, every setting tried); with 150 cp from move #5, -3%.
+    cut_fail_lmr_1024, "CutFailLmr1024", 1024, 0, 3072;
+    cut_fail_after, "CutFailAfter", 4, 1, 32;
+    cut_fail_margin, "CutFailMargin", 150, 0, 1000;
+
+    // ---- Quiet-history context (21 Dec); used only with SwEvalHist / SwFollowup.
+    // Eval-change history: when a node is reached by a quiet move, the mover's main quiet
+    // history for that move gets (gain * EvalHistMul16 / 16 + EvalHistOffset) clamped to
+    // +-EvalHistMax, where gain = how much the move raised the mover's corrected static eval.
+    eval_hist_mul_16, "EvalHistMul16", 32, 0, 256;
+    eval_hist_offset, "EvalHistOffset", 128, -512, 512;
+    eval_hist_max, "EvalHistMax", 768, 0, 2048;
+    // Follow-up history (keyed on the side to move's own previous move): weight in quiet
+    // ordering (% of the table value) and update size (% of the continuation-history update).
+    followup_order_pct, "FollowupOrderPct", 100, 0, 200;
+    followup_update_pct, "FollowupUpdatePct", 100, 0, 300;
+
+    // Adaptive LMR (ideas program E1): a feedback loop on how often reduced quiet
+    // searches fail high, relative to main's rate at the same depth (search.rs
+    // adapt_lmr_offset). Index 100% = main's rates; quiet LMR gets
+    // (target - index) * gain / 1024 in 1/1024 ply, index and target in 1/1024,
+    // averaged over ~2^AdaptLmrShift reduced quiets, capped at +-AdaptLmrMax1024.
+    // Gain 0 = off.
+    adapt_lmr_gain, "AdaptLmrGain", 1024, 0, 4096;
+    adapt_lmr_target_pct, "AdaptLmrTargetPct", 100, 25, 400;
+    adapt_lmr_shift, "AdaptLmrShift", 12, 6, 16;
+    adapt_lmr_max_1024, "AdaptLmrMax1024", 768, 0, 3072;
+    // Tune build only: print per-depth-bucket LMR statistics after each search.
+    lmr_stat_print, "LmrStatPrint", 0, 0, 1;
+    // Tune build only: re-search every Nth reduced quiet fail-low at full depth to count misses (0 = off).
+    lmr_verify_every, "LmrVerifyEvery", 0, 0, 1000000;
 }
 
 #[cfg(test)]

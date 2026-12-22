@@ -1,0 +1,11 @@
+{"name": "calibration-1222", "kind": "calibration", "sha": "SHA", "bench": 121535, "games_per_test": 1000,
+ "changes": [
+  {"name": "cut-fail on", "on": "SwCutFail=1", "off": "SwCutFail=0", "earlier": [-11.3, 8.7],
+   "source": "queue LTC, 1,512 games, 21 Dec"},
+  {"name": "opponent clock off", "on": "TmOpponentClockPct=0", "off": "TmOpponentClockPct=25", "earlier": [-5.5, 4.0],
+   "source": "queue STC, 6,336 games, 21 Dec (merged gain, sign turned round)"},
+  {"name": "follow-up history", "on": "SwFollowup=1", "off": "SwFollowup=0", "earlier": [1.2, 4.0],
+   "source": "OpenBench test 30, 8,004 games, 22 Dec"},
+  {"name": "singular off", "on": "SwNoSingular=1", "off": "SwNoSingular=0", "earlier": [-25.7, 8.6], "must_lose": true,
+   "source": "queue STC 1,824 games on 3 Nov (+23.7 merged) pooled with the 10+0.1 ablation (-28.1 +-12.8)"}],
+ "rule": {"min_p_agreement": 0.05, "max_z": 2.5, "min_p_fit": 0.01}}

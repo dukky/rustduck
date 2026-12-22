@@ -15,6 +15,8 @@ mod syzygy;
 mod tt;
 mod tune;
 mod tunables;
+mod switches;
+mod unc;
 mod uci;
 
 use std::cmp::Reverse;
@@ -980,6 +982,11 @@ type CounterMoveTable = [[[Option<Move>; 64]; 64]; 2];
 /// kind (6)][to-square]. The side to move is implied by the previous piece's colour.
 /// 590 KB in all; one node scores its quiets from one 768-byte row.
 type ContinuationHistoryTable = [[[i16; 64]; 6]; 768];
+
+/// A zeroed continuation-layout table built on the heap (no 590 KB stack temporary).
+fn new_cont_table() -> Box<ContinuationHistoryTable> {
+    vec![[[0i16; 64]; 6]; 768].into_boxed_slice().try_into().expect("768 rows")
+}
 /// Capture history, [side][moving piece kind][to][victim kind].
 type CaptureHistoryTable = [[[[i16; 6]; 64]; 6]; 2];
 
@@ -1060,6 +1067,9 @@ struct EngineState {
     history: HistoryTable,
     counter_moves: CounterMoveTable,
     continuation_history: ContinuationHistoryTable,
+    /// Follow-up history: quiet history keyed on the side to move's own previous
+    /// move (two plies up), same layout as `continuation_history`.
+    followup_history: Box<ContinuationHistoryTable>,
     capture_history: CaptureHistoryTable,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
     pawn_history: Box<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
@@ -1138,6 +1148,7 @@ impl EngineState {
             history: [[[[[0; 64]; 64]; 2]; 2]; 2],
             counter_moves: [[[None; 64]; 64]; 2],
             continuation_history: [[[0; 64]; 6]; 768],
+            followup_history: new_cont_table(),
             capture_history: [[[[0; 6]; 64]; 6]; 2],
             pawn_history: Box::new([[[0; 64]; 12]; search::PAWN_HIST_SLOTS]),
             corr: search::CorrectionHistory::new_boxed(),
@@ -1205,6 +1216,7 @@ impl EngineState {
         self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
         self.counter_moves = [[[None; 64]; 64]; 2];
         self.continuation_history = [[[0; 64]; 6]; 768];
+        self.followup_history.iter_mut().for_each(|r| *r = [[0; 64]; 6]);
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
@@ -1242,6 +1254,11 @@ impl EngineState {
         for e in cont.iter_mut() {
             *e /= 2;
         }
+        if switches::followup() {
+            for e in self.followup_history.as_flattened_mut().as_flattened_mut() {
+                *e /= 2;
+            }
+        }
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
         }
@@ -1270,6 +1287,7 @@ impl EngineState {
             history: self.history,
             counter_moves: self.counter_moves,
             continuation_history: self.continuation_history,
+            followup_history: self.followup_history.clone(),
             capture_history: self.capture_history,
             pawn_history: self.pawn_history.clone(),
             corr: self.corr.clone(),
@@ -1365,6 +1383,9 @@ fn uci_main() {
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
+            // Listed in every build here: fastchess drops undeclared options.
+            println!("option name TmOpponentClockPct type spin default 25 min -50 max 50");
+            switches::print_uci_options();
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
@@ -1391,7 +1412,6 @@ fn uci_main() {
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");
                 println!("option name NodeTmScale type spin default 75 min 50 max 300");
                 println!("option name TmBasePct type spin default 107 min 50 max 200");
-                println!("option name TmOpponentClockPct type spin default 25 min -50 max 50");
                 println!("option name Rule50Div type spin default 180 min 101 max 2000");
                 tunables::print_uci_options();
             }

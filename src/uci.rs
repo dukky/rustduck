@@ -255,7 +255,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
             _ => {
                 // SPSA builds (`--features tune`): the table depends on two of them.
-                if crate::tunables::set(n.as_str(), v) {
+                if !crate::switches::set(n.as_str(), v) && crate::tunables::set(n.as_str(), v) {
                     engine.lmr_table = crate::search::build_lmr_table();
                 }
             }

@@ -1,0 +1,11 @@
+{"name": "batch-1", "kind": "batch", "sha": "SHA", "bench": 121535, "games_per_test": 2000, "suspect": [0, 1],
+ "changes": [
+  {"name": "adaptive LMR", "on": "SwAdaptLmr=1", "off": "SwAdaptLmr=0", "earlier": [2.3, 6.1],
+   "source": "OpenBench test 37, 200k nodes, 3,232 games"},
+  {"name": "history stack", "on": "SwFollowup=1 SwEvalHist=1", "off": "SwFollowup=0 SwEvalHist=0", "earlier": [2.5, 4.0],
+   "source": "OpenBench test 40, 10+0.1, 8,002 games"},
+  {"name": "null-move gap", "on": "SwNmpGap=1", "off": "SwNmpGap=0", "earlier": [1.1, 2.5],
+   "source": "queue STC, 20,160 games, 19 Dec"},
+  {"name": "cheap margins", "on": "SwCheapMargins=1", "off": "SwCheapMargins=0", "earlier": [3.0, 6.4],
+   "source": "OpenBench test 43, 200k nodes, 3,000 games"}],
+ "rule": {"drop_after_block_1": -2.0, "nominate_at": 2.0}}
