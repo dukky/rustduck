@@ -106,6 +106,7 @@ tunables! {
     razor_margin_d2, "RazorMarginD2", 226, 0, 700;
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    probcut_depth_div, "ProbcutDepthDiv", 0, 0, 20;
     // Null moves that failed at this position before: 0 try again as usual,
     // 1 skip, 2 try NullMemoReduction plies shallower.
     null_memo, "NullMemo", 0, 0, 2;

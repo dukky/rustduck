@@ -2057,6 +2057,11 @@ fn negamax_body(
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             let see_threshold = probcut_beta - se;
+            // The verification reduces more at high depth (ProbcutDepthDiv plies of
+            // depth per extra ply; 0 = always PROBCUT_REDUCTION).
+            let div = crate::tunables::probcut_depth_div();
+            let probcut_reduction = PROBCUT_REDUCTION
+                + if div > 0 { (depth - crate::tunables::probcut_min_depth()).max(0) / div } else { 0 };
             let mut picker = MovePicker::new(
                 board,
                 engine,
@@ -2092,7 +2097,7 @@ fn negamax_body(
                 if score >= probcut_beta && !search.stop {
                     score = -negamax(
                         board,
-                        depth - 1 - PROBCUT_REDUCTION,
+                        depth - 1 - probcut_reduction,
                         -probcut_beta,
                         -probcut_beta + 1,
                         ply + 1,
@@ -2114,7 +2119,7 @@ fn negamax_body(
                 if score >= probcut_beta {
                     engine.tt.store_null(
                         key,
-                        depth - 3,
+                        depth - probcut_reduction,
                         score_to_tt(score, ply),
                         raw_static_eval,
                         Bound::Lower,
