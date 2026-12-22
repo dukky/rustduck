@@ -824,6 +824,7 @@ impl MovePicker {
 
         let side = board.side_to_move;
         let params = &engine.search_params;
+        let old = prof::swap(prof::MAPS);
         // Only nodes that generated quiets need the threat maps.
         let maps = if captures_only {
             ThreatMaps::default()
@@ -846,6 +847,7 @@ impl MovePicker {
             pawn_slot,
         };
 
+        prof::ph(prof::CAPSEE);
         for mv in move_buf.iter().copied() {
             if Some(mv) == tt_move {
                 picker.tt_move = Some(mv);
@@ -855,6 +857,7 @@ impl MovePicker {
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
             if is_tactical_move(board, mv) {
+                prof::cnt(0, 1);
                 let see_score = see(board, mv);
                 // Both capture-only callers discard the entire losing stage.
                 // TT moves above still use the caller's own SEE threshold.
@@ -871,6 +874,8 @@ impl MovePicker {
 
             picker.bufs.unscored_quiets.push(mv);
         }
+        prof::cnt(1, picker.bufs.unscored_quiets.len());
+        prof::ph(old);
 
         Some(picker)
     }
@@ -962,7 +967,10 @@ impl MovePicker {
             return Some((mv, Stage::GoodCapture));
         }
         if !self.bufs.unscored_quiets.is_empty() {
+            prof::cnt(2, self.bufs.unscored_quiets.len());
+            let old = prof::swap(prof::SCOREQ);
             self.score_quiets(board, engine);
+            prof::ph(old);
             self.bufs.unscored_quiets.clear();
         }
         take_best_scored(&mut self.bufs.priority_quiets)
@@ -2284,6 +2292,7 @@ fn negamax_body(
             Stage::GoodCapture | Stage::BadCapture => false,
             Stage::PriorityQuiet | Stage::Quiet => true,
         };
+        prof::cnt(if quiet { 3 } else { 5 }, 1);
         let quiet_history = if quiet {
             history_score(&engine.history, side, threats, mv)
         } else {
@@ -2374,6 +2383,7 @@ fn negamax_body(
                     best = best.max(futility_value);
                     if futile_node {
                         futile_node = false;
+                        prof::ph(prof::RETAIN);
                         picker.retain_quiets(|mv| {
                             let m = Some(mv);
                             m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
@@ -2401,6 +2411,7 @@ fn negamax_body(
             } else {
                 0
             };
+            prof::ph(prof::SEEQ);
             if !see_ge(board, mv, -(crate::tunables::see_quiet_margin() * depth * depth + history_margin)) {
                 continue;
             }
@@ -2430,8 +2441,10 @@ fn negamax_body(
 
         prof::ph(prof::MAKE);
         prof::made();
+        if quiet { prof::cnt(4, 1); }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
+        prof::ph(prof::MKPREF);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }
@@ -2877,6 +2890,7 @@ fn quiescence_in(
         made += 1;
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
+        prof::ph(prof::MKPREF);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }

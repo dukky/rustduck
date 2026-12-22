@@ -728,7 +728,9 @@ impl Board {
 
     fn make_move(&mut self, mv: Move) -> Undo {
         if let Some(mut st) = self.nnue.take() {
+            let old = prof::swap(prof::MKPUSH);
             st.push_move(self, mv);
+            prof::ph(old);
             self.nnue = Some(st);
         }
         let moving_piece = self.squares[mv.from() as usize].unwrap();
