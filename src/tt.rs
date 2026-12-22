@@ -204,7 +204,11 @@ impl TransTable {
 
     #[inline]
     fn bucket(&self, key: u64) -> &Bucket {
-        &self.inner.buckets[key as usize & self.inner.mask]
+        let i = key as usize & self.inner.mask;
+        debug_assert!(i < self.inner.buckets.len());
+        // SAFETY: `new` sets `mask` to `buckets.len() - 1` and neither ever
+        // changes, so the masked index is inside the buffer.
+        unsafe { self.inner.buckets.get_unchecked(i) }
     }
 
     /// Hint the CPU to start loading `key`'s bucket so the child node's

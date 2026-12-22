@@ -64,7 +64,7 @@ impl EvalCache {
     /// is made, so the child's probe does not stall). A pure hint.
     #[inline(always)]
     pub(crate) fn prefetch(&self, key: u64) {
-        let ptr = &self.entries[key as usize & EVAL_CACHE_MASK] as *const Entry;
+        let ptr = self.entries.as_ptr().wrapping_add(key as usize & EVAL_CACHE_MASK);
         #[cfg(target_arch = "aarch64")]
         // SAFETY: PRFM is a hint; it never faults or writes memory.
         unsafe {
@@ -86,7 +86,11 @@ impl EvalCache {
         // too, so they are memoised the same way (the cache is cleared
         // whenever the evaluator changes). The search consumes side-to-move
         // evals: `eval_for_side` is that wrapper for both evaluators.
-        let slot = &mut self.entries[key as usize & EVAL_CACHE_MASK];
+        let i = key as usize & EVAL_CACHE_MASK;
+        debug_assert!(i < self.entries.len());
+        // SAFETY: `new` allocates EVAL_CACHE_SIZE entries, a power of two and
+        // the mask plus one, and the buffer never changes size.
+        let slot = unsafe { self.entries.get_unchecked_mut(i) };
         if let Some(eval) = slot.get(key) {
             return eval;
         }
