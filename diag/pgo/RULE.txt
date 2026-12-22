@@ -13,3 +13,4 @@ canada: plays the binaries of a RELEASE-TYPE shard; if there is none, of an AVX-
 PASS (turn it on for releases): canada's upper bound < -1.0%, at least two CPU types measured on GitHub with upper bounds < -1.0% and one of
 them an AVX-512 path, and no valid CPU type/path with a lower bound above 0. Otherwise do not recommend it.
 One GitHub run; canada may be repeated once if INVALID.
+Amendment 22 Dec 17:52 UTC, before any timing: warsaw takes canada's place (same kind of AVX2 server; canada had no free slot).
