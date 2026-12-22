@@ -28,9 +28,12 @@ const NODE_TM_MIN_DEPTH: i32 = 8;
 // with no TT move search one ply less.
 // Reverse futility pruning applies up to this depth; beyond the tunable d1..d3
 // margins it grows by RFP_DEEP_STEP per ply, and shrinks by a quarter when improving.
+// It then moves with the quiet history of the opponent's last move (`rfp_margin`).
 const RFP_MAX_DEPTH: i32 = 7;
 // Static-eval stack sentinel for nodes searched in check.
 const NO_EVAL: i32 = i32::MIN;
+// Move-history stack sentinel for nodes whose last move has no quiet history.
+const NO_HIST: i32 = i32::MIN;
 
 // ---- Correction history ----------------------------------------------------
 // The static eval has errors that depend on parts of the position the net
@@ -377,6 +380,10 @@ pub(crate) struct Search {
     /// Singular extensions taken on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
+    /// Coupled quiet history of the move that led to each ply's node, read by its
+    /// parent when it searched the move; NO_HIST after a capture, a null move, a
+    /// ProbCut move, an evasion or a root move. Written for ply + 1 by its parent.
+    move_hist: [i32; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
@@ -424,6 +431,7 @@ impl Search {
             stop_on_input_close: false,
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
+            move_hist: [NO_HIST; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
@@ -1772,6 +1780,27 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+/// Reverse futility margin. A quiet move with a poor record rarely refutes "we
+/// are far enough ahead", one with a good record does so several times as often
+/// at the same distance from beta. So the margin moves with that record, taken
+/// from its mean over these nodes to leave the average margin unchanged.
+/// NO_HIST is neutral. Never negative: the cutoff must stay a fail high.
+fn rfp_margin(params: &SearchParams, depth: i32, improving: bool, move_hist: i32) -> i32 {
+    let mut margin = match depth {
+        1 => params.reverse_futility_margin_d1,
+        2 => params.reverse_futility_margin_d2,
+        d => params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+    };
+    if improving {
+        margin -= margin / 4;
+    }
+    if move_hist != NO_HIST {
+        let h = move_hist.clamp(-HIST_UNIT, HIST_UNIT) - crate::tunables::rfp_hist_centre();
+        margin += h * crate::tunables::rfp_hist_mul() / HIST_UNIT;
+    }
+    margin.max(0)
+}
+
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -1876,9 +1905,11 @@ fn negamax_body(
     cut_node: bool,
 ) -> i32 {
     // Children searched before the move loop (null move, ProbCut) inherit the
-    // path's singular count; the move loop sets it per move.
+    // path's singular count and have no move history; the move loop sets both
+    // per move.
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
+        search.move_hist[ply + 1] = NO_HIST;
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
@@ -1984,14 +2015,7 @@ fn negamax_body(
             && depth <= RFP_MAX_DEPTH
             && beta.abs() < MATE_SCORE - 1000
         {
-            let mut margin = match depth {
-                1 => params.reverse_futility_margin_d1,
-                2 => params.reverse_futility_margin_d2,
-                d => params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
-            };
-            if improving {
-                margin -= margin / 4;
-            }
+            let margin = rfp_margin(&params, depth, improving, search.move_hist[ply]);
             if se - margin >= beta {
                 return se;
             }
@@ -2325,6 +2349,12 @@ fn negamax_body(
             } else {
                 0
             };
+
+        // After any singular verification of this move, which re-enters this
+        // ply and overwrites the child's slot.
+        if ply + 1 < MAX_PLY {
+            search.move_hist[ply + 1] = if quiet && !in_check { coupled_history } else { NO_HIST };
+        }
 
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
@@ -4125,6 +4155,79 @@ mod tests {
             // Quiescence reaches these plies through long runs of checks.
             for ply in [3, MAX_PLY - 1, MAX_PLY, MAX_PLY + 40] {
                 assert!(upcoming_repetition(&board, &stack, key, &search, ply), "ply {ply}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn rfp_margin_follows_the_last_moves_history() {
+        let p = SearchParams::default();
+        for depth in 1..=RFP_MAX_DEPTH {
+            for improving in [false, true] {
+                let m = |h| rfp_margin(&p, depth, improving, h);
+                assert_eq!(m(NO_HIST), m(crate::tunables::rfp_hist_centre()), "neutral");
+                assert!(m(-8000) < m(NO_HIST) && m(NO_HIST) < m(8000));
+                assert_eq!(m(3 * HIST_UNIT), m(HIST_UNIT), "saturates");
+                assert_eq!(m(-3 * HIST_UNIT), m(-HIST_UNIT), "saturates");
+                assert!(m(-HIST_UNIT) >= 0);
+            }
+        }
+    }
+
+    /// The cutoff in negamax reads the slot of its own ply, and clears the child's.
+    #[test]
+    fn rfp_cutoff_uses_the_last_moves_history() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            // (history, beta relative to the neutral threshold, cut expected)
+            for (hist, offset, cut) in [
+                (NO_HIST, 0, true), (NO_HIST, 1, false),
+                (-HIST_UNIT, 20, true), (HIST_UNIT, -20, false),
+            ] {
+                let mut board = Board::new();
+                let mut engine = EngineState::new();
+                let key = board_hash(&board, &engine.zobrist);
+                let raw = engine.eval_cache.eval(&board, key);
+                let se = engine.corr.apply(&CorrIdx::new(&board, None), scale_static_eval(&board, raw, &engine.search_params));
+                let beta = se - rfp_margin(&engine.search_params, 2, false, NO_HIST) + offset;
+                let mut search = Search::new(None);
+                search.move_hist[1] = hist;
+                search.move_hist[2] = 777;
+                let score = negamax(
+                    &mut board, 2, beta - 1, beta, 1, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, Some(false), false,
+                );
+                assert_eq!(search.nodes == 1, cut, "history {hist}, offset {offset}");
+                if cut {
+                    assert_eq!((score, search.move_hist[2]), (se, NO_HIST));
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    /// Each position has one legal move: the child's slot holds that move's
+    /// history if it is quiet, and nothing after a capture or a check evasion.
+    #[test]
+    fn move_loop_hands_the_moves_history_to_the_child() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            for (fen, uci, expected) in [
+                ("8/7p/8/8/8/1k6/8/K7 w - - 0 1", "a1b1", 1132),
+                ("8/7p/8/8/8/8/p1k5/K7 w - - 0 1", "a1a2", NO_HIST),
+                ("7b/7p/8/8/8/1k6/8/K7 w - - 0 1", "a1b1", NO_HIST),
+            ] {
+                let mut board = Board::new();
+                board.set_fen(fen);
+                let mv = parse_uci_move(&mut board, uci).unwrap();
+                let mut engine = EngineState::new();
+                let threats = history_threats(&node_threat_maps(&board, &engine.search_params), &engine.search_params);
+                apply_history_delta(&mut engine, Color::White, threats, mv, 1132);
+                let key = board_hash(&board, &engine.zobrist);
+                let mut search = Search::new(None);
+                search.move_hist[2] = 777;
+                negamax(
+                    &mut board, 1, -INF, INF, 1, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, None, false,
+                );
+                assert_eq!(search.move_hist[2], expected, "{fen}");
             }
         }).unwrap().join().unwrap();
     }

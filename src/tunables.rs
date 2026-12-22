@@ -84,6 +84,11 @@ tunables! {
     see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 91, 40, 200;
+    // Reverse futility: margin += (h - Centre) * Mul / 16384 cp, h = the quiet history of the
+    // opponent's last move, clamped to +-16384. Mul from a logistic fit of how often a full
+    // search contradicts the cutoff; Centre = the mean of h over the nodes that test the margin.
+    rfp_hist_mul, "RfpHistMul", 75, 0, 300;
+    rfp_hist_centre, "RfpHistCentre", -540, -4096, 4096;
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 30, 10, 100;
     // History bonus = min(mul * depth, max).
