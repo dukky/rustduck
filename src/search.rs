@@ -60,7 +60,7 @@ const NO_EVAL: i32 = i32::MIN;
 //
 // Update (negamax only: not qsearch, not singular-verification searches):
 // when the node is not in check, the best move is neither a capture nor a
-// promotion, the score is not a mate score, and the bound is informative (a
+// promotion (fail lows: any), the score is not a mate score, and the bound is informative (a
 // fail-high only if score > corrected eval, a fail-low only if score <
 // corrected eval). Every entry used is pushed toward the residual
 // r = score - corrected eval (one shared residual for the additive tables, a
@@ -247,7 +247,11 @@ fn update_correction(
     if best.abs() >= MATE_SCORE - 2 * MAX_PLY as i32 {
         return;
     }
-    if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
+    // After a fail low the best move is only the highest of the failed ones, so
+    // its kind says nothing: the bound covers every move, quiet ones included.
+    if bound != Bound::Upper
+        && best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv))
+    {
         return;
     }
     match bound {
@@ -4125,6 +4129,42 @@ mod tests {
             // Quiescence reaches these plies through long runs of checks.
             for ply in [3, MAX_PLY - 1, MAX_PLY, MAX_PLY + 40] {
                 assert!(upcoming_repetition(&board, &stack, key, &search, ply), "ply {ply}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn correction_learns_from_a_fail_low_whose_best_move_is_a_capture() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            // h2xg3 is White's only legal move, so it is the best move of
+            // every search here, whatever the bound.
+            let mut board = Board::new();
+            board.set_fen("8/8/1p6/1P6/8/6pp/7P/5k1K w - - 0 1");
+            let mut moves = Vec::new();
+            board.generate_legal_moves(false, &mut moves);
+            assert!(moves.len() == 1 && is_capture_move(&board, moves[0]));
+            // (offset of the window from the node's score, may learn)
+            for (offset, learns) in [(200, true), (-200, false)] {
+                let mut engine = EngineState::new();
+                let key = board_hash(&board, &engine.zobrist);
+                let idx = CorrIdx::new(&board, None);
+                let search = |engine: &mut EngineState, alpha: i32, beta: i32| {
+                    let mut search = Search::new(None);
+                    negamax(&mut board.clone(), 1, alpha, beta, 1, &mut search, engine, &mut vec![key], key, None, false, None, false)
+                };
+                let score = search(&mut engine, -5000, 5000);
+                assert!(score.abs() < 2000, "no mate in the horizon: {score}");
+                assert_eq!(engine.corr.tables[0][CK_PAWN][idx.slots[CK_PAWN] as usize], 0, "exact score, capture best");
+                // A stored eval on the far side of the window makes either
+                // bound informative; an open window rules out pruning.
+                engine.tt.clear();
+                engine.tt.store(key, 0, -5000, Some(score + 2 * offset), Bound::Lower, None, false);
+                let (alpha, beta) = (score + offset - 50, score + offset + 50);
+                let got = search(&mut engine, alpha, beta);
+                assert!(if learns { got <= alpha } else { got >= beta }, "score {score}, got {got}");
+                let entry = engine.corr.tables[0][CK_PAWN][idx.slots[CK_PAWN] as usize];
+                assert_eq!(entry < 0, learns, "offset {offset}: entry {entry}");
+                assert!(learns || entry == 0, "offset {offset}: entry {entry}");
             }
         }).unwrap().join().unwrap();
     }
