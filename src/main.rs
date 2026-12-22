@@ -1474,6 +1474,7 @@ fn uci_main() {
             syzygy::handle_tbprobe(&mut board, &engine);
             continue;
         }
+        if cmd == "audit" { search::aud_print(); continue; }
         if cmd.starts_with("bench") {
             handle_bench(cmd, &mut board, &mut engine);
             continue;

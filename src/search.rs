@@ -2,6 +2,10 @@ use super::*;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
+pub(crate) struct Aud(std::sync::Mutex<std::collections::BTreeMap<&'static str,(u64,i64,i64)>>);
+pub(crate) static AUD: Aud = Aud(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+pub(crate) fn a(k:&'static str, v:i64){ let mut m=AUD.0.lock().unwrap(); let e=m.entry(k).or_insert((0,0,0)); e.0+=1; e.1+=v; e.2+=v.abs(); }
+pub(crate) fn aud_print(){ for (k,v) in AUD.0.lock().unwrap().iter(){ println!("AUD {k} n={} mean={:.4} abs={:.4}",v.0,v.1 as f64/v.0 as f64,v.2 as f64/v.0 as f64);} }
 
 // Singular extensions: minimum depth, and singular-beta margin per ply of depth.
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
@@ -247,6 +251,8 @@ fn update_correction(
     if best.abs() >= MATE_SCORE - 2 * MAX_PLY as i32 {
         return;
     }
+    let cap = best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv));
+    match bound { Bound::Lower => { a("o4c lower: capture best",cap as i64); if !cap {a("o4d lower: informative",(best>corr_eval) as i64);} } Bound::Upper => { a("o4e upper: capture best",cap as i64); if !cap {a("o4f upper: informative",(best<corr_eval) as i64);} } _=>{} }
     if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
         return;
     }
@@ -255,6 +261,7 @@ fn update_correction(
         Bound::Upper if best >= corr_eval => return,
         _ => {}
     }
+    a("o4g update residual",(best-corr_eval).clamp(-500,500) as i64); a(match bound {Bound::Lower=>"o4h upd lower",Bound::Upper=>"o4i upd upper",_=>"o4j upd exact"}, (best-corr_eval).clamp(-500,500) as i64); a("o4k applied step",((best-corr_eval) * depth / 5).clamp(-276,276) as i64);
     engine.corr.update(idx, depth, best - corr_eval);
 }
 
@@ -720,6 +727,8 @@ struct PickerBufs {
     bad_captures: Vec<(Move, i32)>,
     /// Quiet moves in generation order, scored when the quiet stage starts.
     unscored_quiets: Vec<Move>,
+    aud: Vec<(Move, (bool,i32), i32)>,
+    audc: Vec<(Move, i32, i32)>,
 }
 
 impl PickerBufs {
@@ -731,7 +740,7 @@ impl PickerBufs {
             v.reserve(PICK_CAP);
         }
         self.unscored_quiets.clear();
-        self.unscored_quiets.reserve(PICK_CAP);
+        self.unscored_quiets.reserve(PICK_CAP); self.aud.clear(); self.audc.clear();
     }
 }
 
@@ -864,6 +873,7 @@ impl MovePicker {
                     + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
                 let e = (mv, score);
                 let b = &mut **picker.bufs;
+                if see_score>=0 && !captures_only { let ch=capture_history_score(engine, side, board, mv)/8; b.audc.push((mv,score-ch,ch)); }
                 push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
                 continue;
             }
@@ -871,6 +881,8 @@ impl MovePicker {
             picker.bufs.unscored_quiets.push(mv);
         }
 
+        if picker.bufs.audc.len()>1 { let k=&picker.bufs.audc; let f=|w:i32| k.iter().max_by_key(|e|e.1+w*e.2).unwrap().0;
+            let z=f(0); a("c2a good-capture pick changed by caphist",(f(1)!=z) as i64); a("c2b same with x64",(f(64)!=z) as i64); a("c2c same with x512",(f(512)!=z) as i64); }
         Some(picker)
     }
 
@@ -912,8 +924,10 @@ impl MovePicker {
                 .saturating_sub(piece_value(PieceType::Pawn));
             let esc = threat_escape_bonus(board, maps, threatened, mv, escape);
             let priority = is_k0 | is_k1 | is_counter | (h > 0) | (ch > 0);
+            if !(is_k0|is_k1|is_counter) { b.aud.push((mv,(priority, if priority {score+esc} else {score.max(h)+esc}), score+esc)); a(if priority {"q1a prio: sum<0"} else {"q1b nonprio: cont ignored"}, if priority {(h+ch<0) as i64} else {(score<h) as i64}); }
             push_either(&mut b.priority_quiets, &mut b.quiets, priority, (mv, score + esc), (mv, score.max(h) + esc));
         }
+        if b.aud.len()>1 { let x=b.aud.iter().max_by_key(|e|e.1).unwrap().1; let y=b.aud.iter().max_by_key(|e|e.2).unwrap(); a("q1c first ordinary quiet differs by sum",(y.1!=x) as i64); }
     }
 
     /// The next move comes from quiets that have not been scored yet.
@@ -1325,6 +1339,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
+                a("b10 aborted iteration has a move other than best",(mv.is_some() && mv!=best_move && score>-INF) as i64);
                 break;
             }
 
@@ -1362,6 +1377,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 if d >= 4 && best_score < prev_score - crate::tunables::score_drop_margin() {
                     target = target * crate::tunables::score_drop_extend_pct() as u64 / 100;
                 }
+                a("t18a stability scale",scale as i64);
                 // Node fractions are the main thread's own: it searches the
                 // whole tree whatever the helpers do.
                 if d >= NODE_TM_MIN_DEPTH && search.nodes > 0 {
@@ -1369,9 +1385,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                         let params = &engine.search_params;
                         let frac = search.root_nodes[root_node_index(m)] * 100 / search.nodes;
                         let pct = params.node_tm_base.saturating_sub(frac) * params.node_tm_scale / 100;
+                        a("t18b node pct",pct as i64); a("t18e frac",frac as i64);
                         target = target * pct / 100;
                     }
                 }
+                if elapsed>=target { a("t18c target/soft pct at stop",(target*100/soft) as i64); a("t18d elapsed/soft pct at stop",(elapsed*100/soft) as i64); }
                 if elapsed >= target {
                     break;
                 }
@@ -1452,6 +1470,7 @@ fn aspiration_search(
         if !result.2 || d < 4 {
             return result;
         }
+        a("w9a aspiration search re-run",(result.0<=alpha||result.0>=beta) as i64); if result.0<=alpha { a("w9b low: new alpha still >= score",(alpha-widen>=result.0) as i64);} else if result.0>=beta { a("w9c high: new beta still <= score",(beta+widen<=result.0) as i64);}
         if result.0 <= alpha {
             alpha = (alpha - widen).max(-INF);
             widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
@@ -1711,6 +1730,7 @@ fn search_root(
         search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
 
         if search.stop {
+            a("b10b aborted: idx>0",(idx>0) as i64); a("b10c aborted: partial best beat alpha and is not first",(best_score>alpha_orig && best_move!=root_moves.first().copied()) as i64);
             return (best_score, best_move, false);
         }
 
@@ -1955,6 +1975,7 @@ fn negamax_body(
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
+    if let (Some(c),Some(rw))=(corr_eval,raw_static_eval) { let sc=scale_static_eval(board, rw, &engine.search_params); if rw.abs()<1000 { a("o4a correction",(c-sc) as i64); if excluded.is_none() {a("o4b correction near alpha", if (c-alpha).abs()<100 {(c-sc) as i64} else {0});} } }
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
@@ -1965,6 +1986,7 @@ fn negamax_body(
         _ => false,
     };
 
+    if static_eval.is_some() && ply>=2 { let none=search.static_evals[ply-2]==NO_EVAL; a("m7a ply-2 in check",none as i64); a("m7b improving",improving as i64); if none && ply>=4 && search.static_evals[ply-4]!=NO_EVAL { a("m7c would improve vs ply-4",(static_eval.unwrap()>search.static_evals[ply-4]) as i64);} }
     let params = engine.search_params;
 
     if let Some(se) = static_eval {
@@ -1975,7 +1997,7 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
-                return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                let q = quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move); a(if depth==1 {"z5 razor d1 q>alpha"} else {"z5 razor d2 q>alpha"},(q>alpha) as i64); return q;
             }
         }
 
@@ -1993,6 +2015,7 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             if se - margin >= beta {
+                a("f18 rfp cut from TT-raised eval only",(corr_eval.unwrap()-margin<beta) as i64);
                 return se;
             }
         }
@@ -2003,7 +2026,9 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
+    if depth>=4 { a("i6a iir",tt_move.is_none() as i64); if !pv_node && !cut_node {a("i6b iir at all-node",tt_move.is_none() as i64);} if cut_node {a("i6c iir at cut",tt_move.is_none() as i64);} }
     if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+        a("i6d iir with moveless Upper entry depth>=d-2",tt_entry.is_some_and(|e|e.bound==Bound::Upper && e.depth as i32>=depth-2) as i64); a("i6e iir makes depth 3 (LMP)",(depth==4) as i64);
         depth -= 1;
     }
 
@@ -2057,6 +2082,7 @@ fn negamax_body(
             if search.stop {
                 return 0;
             }
+            a(if cut_node {"n17 null cuts, cut node"} else {"n17 null cuts, all node"},(score>=beta) as i64);
             if score >= beta {
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
@@ -2083,6 +2109,8 @@ fn negamax_body(
                 e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
             })
             .unwrap_or(false);
+        if tt_entry.is_some_and(|e|e.depth as i32>=depth-3) { a("p8a probcut tt_says_no",tt_says_no as i64); if tt_says_no { a("p8b ...from a Lower bound",tt_entry.is_some_and(|e|e.bound==Bound::Lower) as i64);} }
+        a("p8c static_eval<beta-?",(static_eval.unwrap_or(0)>=beta) as i64);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             let see_threshold = probcut_beta - se;
             let mut picker = MovePicker::new(
@@ -2139,6 +2167,7 @@ fn negamax_body(
                 if search.stop {
                     return 0;
                 }
+                a("p8d probcut try cuts",(score>=probcut_beta) as i64);
                 if score >= probcut_beta {
                     engine.tt.store(
                         key,
@@ -2243,6 +2272,7 @@ fn negamax_body(
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
             i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
+        if stage==Stage::Tt && excluded.is_none() && depth>=7 { a("s16d over budget",(!se_budget_ok) as i64); }
         if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
@@ -2275,6 +2305,7 @@ fn negamax_body(
                     if search.stop {
                         return 0;
                     }
+                    a("s16a singular",(s<singular_beta) as i64); a("s16b multicut",(s>=singular_beta && singular_beta>=beta && beta-alpha<=1) as i64); if in_check {a("s16c singular in check",(s<singular_beta) as i64);}
                     if s < singular_beta {
                         extension = 1;
                     } else if singular_beta >= beta && beta - alpha <= 1 {
@@ -2528,6 +2559,9 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
+                if !gives_check { let raw=engine.eval_cache.eval(board, child_key); let c=engine.corr.apply(&CorrIdx::new(board,Some(mv)), scale_static_eval(board, raw, &engine.search_params));
+                    let th=alpha-crate::tunables::lmr_child_eval_margin(); a("e3a child corrected-raw",(c-raw) as i64); a("e3b decision flips",((-raw>th)!=(-c>th)) as i64); a("e3c child term fires",(-raw>th) as i64); a("e3d own-view gain -c - static_eval", (-c - static_eval.unwrap_or(0)).clamp(-500,500) as i64); a("e3e own-view gain -raw - static_eval", (-raw - static_eval.unwrap_or(0)).clamp(-500,500) as i64); a("e3f -raw(child)-raw(node)", (-raw - raw_static_eval.unwrap_or(0)).clamp(-500,500) as i64); }
+                a("r11a table",(engine.lmr_table[d][m]*1024) as i64); a("r11b extra",(depth >= params.lmr_extra_depth && idx >= params.lmr_extra_move_index) as i64); a("r11c check",gives_check as i64); a("r11d exempt",prune_exempt as i64); if !prune_exempt { a("r11e hist term (sub)",(crate::tunables::lmr_hist_offset_1024() + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT) as i64); a("r11e2 hist sum",coupled_history as i64);} a("r11f cut",cut_node as i64); a("r11g ttpv nonpv",(tt_pv&&!pv_node) as i64); a("r11h notimproving",(!improving) as i64);
                 if !gives_check
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
@@ -2535,6 +2569,7 @@ fn negamax_body(
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
+                a("r11i r final",r as i64); a("r11j r<0",(r<0) as i64); a("r11k r>depth-2",(r>depth-2) as i64); if cut_node {a("r11l r>depth-2 at cut",(r>depth-2) as i64);}
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
                 // ranges) a depth-1 node gives clamp(0, -1), which panics.
                 r.clamp(0, (depth - 2).max(0))
@@ -2632,6 +2667,10 @@ fn negamax_body(
         }
         if alpha >= beta {
             let bonus = history_bonus(depth);
+            if let Some(e)=picker.bufs.aud.iter().find(|e|e.0==mv).copied() { if stage!=Stage::Tt { let ra=picker.bufs.aud.iter().filter(|x|x.1>e.1).count() as i64; let rs=picker.bufs.aud.iter().filter(|x|x.2>e.2).count() as i64; a("q1d cut quiet rank now",ra); a("q1e cut quiet rank by sum",rs);
+              let b=e.1.0; a(if b {"q1f cut from priority"} else {"q1g cut from nonprio"},1); } }
+            if stage==Stage::GoodCapture && picker.bufs.audc.len()>1 { let k=&picker.bufs.audc; let e=k.iter().find(|e|e.0==mv).copied().unwrap(); for (n,w) in [("c2d cut cap rank now",1),("c2e cut cap rank x64",64),("c2f cut cap rank x512",512),("c2g rank x4096",4096)] { a(n,k.iter().filter(|x|x.1 as i64+w*x.2 as i64>e.1 as i64+w*e.2 as i64).count() as i64);} }
+            if quiet { a("k12 killer write in verification",excluded.is_some() as i64); }
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
             let cont_bonus = bonus * crate::tunables::cont_history_pct() / 100;
@@ -2700,6 +2739,7 @@ fn negamax_body(
     } else {
         Bound::Exact
     };
+    if let Some(ce)=corr_eval { if bound==Bound::Upper { a("o4l upper with futility-raised best",(best==node_futility) as i64); if best>=ce {a("o4m of uninformative upper: from futility",(best==node_futility) as i64);} } }
     if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
         update_correction(engine, board, &ci, depth, best, best_move, ce, bound);
     }
@@ -2823,6 +2863,7 @@ fn quiescence(
         }
     }
 
+    a("x15 qs in check",in_check as i64);
     let Some(mut picker) = MovePicker::new(
         board,
         engine,
