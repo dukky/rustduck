@@ -12,3 +12,6 @@ Rules, fixed before any number (21:26 UTC):
 
 Added 21:45 UTC, before any number: a third route, going on from the 1/10 net `q4-s1`: stage 1 of 12M positions, then the same
 60M at 1x, 2x and 4x the rate (`short`). Read against `ship` of the same seed by loss, so with seed noise (about 1e-5).
+
+Changed 21:55 UTC, before any loss on a val set: the server is 4x slower than planned, so stage 1 is 60M positions and stage 2 30M (6M
+for the short route), and `remap` runs at 1x and 4x only.

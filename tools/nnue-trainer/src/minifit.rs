@@ -270,7 +270,7 @@ fn cross(n: &Net, recs: &[Rec], o: &Off) -> (Vec<[f64; 16]>, [f64; 16]) {
 
 /// The routes to a full-size kb16m-q4 net, after a first stage of `kb16m-s4`
 /// and `kb16m-q4`: the shipped net's continuation, q4's own, and q4 from the
-/// s4 net's rows (`remap`), at the same and at twice and four times the rate.
+/// s4 net's rows (`remap`), at the same and at four times the rate.
 fn second_stage(nets: &mut Vec<Net>, stream: &mut crate::stream::Stream, h: usize) {
     let find = |n: &str| nets.iter().position(|x| x.name == n).unwrap();
     let (s4, q4) = (find("kb16m-s4"), find("kb16m-q4"));
@@ -282,7 +282,6 @@ fn second_stage(nets: &mut Vec<Net>, stream: &mut crate::stream::Stream, h: usiz
         nets[s4].next("ship", "kb16m-s4", nets[s4].eff.clone(), h, 1.0),
         nets[q4].next("q4-full", "kb16m-q4", nets[q4].eff.clone(), h, 1.0),
         nets[s4].next("remap", "kb16m-q4", rows.clone(), h, 1.0),
-        nets[s4].next("remap-x2", "kb16m-q4", rows.clone(), h, 2.0),
         nets[s4].next("remap-x4", "kb16m-q4", rows.clone(), h, 4.0),
         nets[s4].next("remap-start", "kb16m-q4", rows, h, 0.0),
     ];
