@@ -1859,7 +1859,7 @@ fn child_tt_cutoff(
             && !(beta > 0 && upcoming_repetition(board, rep_stack, child_key, search));
         rep_stack.pop();
         board.undo_move(mv, undo);
-        if sound {
+        if sound && crate::tunables::child_tt_dry() == 0 {
             return Some((mv, score));
         }
     }

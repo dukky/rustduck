@@ -80,6 +80,7 @@ tunables! {
     // Null-window nodes at this depth or more look for a move whose child already has a
     // deep enough table bound, before searching any move. 0 = off.
     child_tt_cut_min_depth, "ChildTtCutMinDepth", 0, 0, 16;
+    child_tt_dry, "ChildTtDry", 0, 0, 1;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
