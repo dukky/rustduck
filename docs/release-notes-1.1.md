@@ -67,7 +67,8 @@ Check a download:
   same work; `go nodes N` searches more real positions than in 1.0.
 - **Size:** the files are about 78 MB (40 MB in 1.0) because of the larger network, and the engine needs about 40 MB
   more memory for it.
-- **`EvalFile`:** network files are tied to the engine version. {{NETCOMPAT}} Leave the option empty.
+- **`EvalFile`:** network files are tied to the engine version. 1.1 refuses a 1.0 network with a message and keeps its own.
+  Leave the option empty.
 - **Command line:** commands can be given as arguments, for example `rustduck bench`.
 - **Rated configuration:** `Threads=1`. 4 threads measured about +80 Elo over 1 in self-play before 1.0; more threads
   work but their strength is not measured.
@@ -77,6 +78,7 @@ Check a download:
 
 - No pondering, MultiPV, Chess960 or `go mate`.
 - `info` lines show the best move only, not the full line, and no `seldepth`, `nps` or `hashfull`.
+- The Linux files need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9), as in 1.0. On older systems build from source.
 - Syzygy: up to 5 pieces by default. The prober was checked on 3-5-piece tables only, not on 6 and 7.
 
 ## How the strength was measured
