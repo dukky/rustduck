@@ -57,8 +57,8 @@ __device__ __forceinline__ float dsq01(float z) { return (z > 0.f && z < 1.f) ? 
 // feature-major, after the heads in `rest`) adds q_w1(W_t[f][q]) to the
 // head's z1[q] for every active f, after b1 + W1 x (features in list order).
 // wthr = null: off.
-#define MT 16
-#define TF 768
+#define MT 96
+#define TF 1816
 __device__ __forceinline__ float add_threats(float z, const float *wthr, const uint16_t *thr, const uint8_t *thrn, int j, int q) {
     if (!wthr) return z;
     const uint16_t *t = thr + (size_t)j * MT;

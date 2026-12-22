@@ -51,7 +51,7 @@ const _: () = assert!(H1 == 16 || H1 == 32);
 #[allow(dead_code)]
 const NV: usize = H1 / 8;
 /// Export scale of every head parameter in the trainer's net file.
-const HEAD_Q: f32 = 8192.0;
+pub(crate) const HEAD_Q: f32 = 8192.0;
 /// Pairwise inputs per perspective, and in all.
 const HALF: usize = H / 2;
 const N_IN: usize = H;
@@ -62,7 +62,7 @@ const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
 /// i16 words the head adds to the net file.
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).
-const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+pub(crate) const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
 /// L1 neurons that feed L2.
 const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
@@ -96,11 +96,15 @@ pub(crate) struct Scratch {
     pub(crate) x: Input,
     pub(crate) nnz: [u16; NNZ_BUF],
     pub(crate) n: usize,
+    /// Pawn rows (`crate::pawnrows`): z1 offset for the next forward,
+    /// valid when `has_off` (consumed by that forward).
+    pub(crate) off: [i32; H1],
+    pub(crate) has_off: bool,
 }
 
 impl Scratch {
     pub(crate) const fn new() -> Self {
-        Scratch { x: Input([0; N_IN]), nnz: [0; NNZ_BUF], n: 0 }
+        Scratch { x: Input([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, off: [0; H1], has_off: false }
     }
 }
 
@@ -185,7 +189,8 @@ impl HeadNet {
             let s = unsafe { &mut *s.get() };
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
-            self.l1_rest(b, &s.x.0, &s.nnz[..n])
+            let off = std::mem::take(&mut s.has_off).then_some(&s.off);
+            self.l1_rest(b, &s.x.0, &s.nnz[..n], off)
         })
     }
 
@@ -193,18 +198,21 @@ impl HeadNet {
     #[inline]
     #[allow(dead_code)]
     pub(crate) fn forward_scratch(&self, b: usize, s: &Scratch) -> f32 {
-        self.l1_rest(b, &s.x.0, &s.nnz[..s.n])
+        self.l1_rest(b, &s.x.0, &s.nnz[..s.n], s.has_off.then_some(&s.off))
     }
 
     /// L1 on `x` (nonzero chunks `nnz`), then `rest`. On x86 one kernel
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
-    fn l1_rest(&self, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+    fn l1_rest(&self, b: usize, x: &[u8; N_IN], nnz: &[u16], off: Option<&[i32; H1]>) -> f32 {
         #[cfg(target_arch = "x86_64")]
-        return kernels::l1_rest(self, b, x, nnz);
+        return kernels::l1_rest(self, b, x, nnz, off);
         #[cfg(not(target_arch = "x86_64"))]
         {
-            let z1 = kernels::l1(self, b, x, nnz);
+            let mut z1 = kernels::l1(self, b, x, nnz);
+            if let Some(o) = off {
+                add_off(&mut z1, o);
+            }
             self.rest_fast(b, &z1)
         }
     }
@@ -485,6 +493,14 @@ fn finish_reference(lin_b: i16, sum: i64, head: f32, limit: i32) -> i32 {
     let lin = (sum / QA as i64 + lin_b as i64) as f64 / (QA as i64 * QB as i64) as f64;
     let raw = ((lin + head as f64) * SCALE as f64).round();
     raw.clamp(-limit as f64, limit as f64) as i32
+}
+
+/// z1 += row offset (wrapping, like the integer sums).
+#[inline(always)]
+pub(crate) fn add_off(z1: &mut [i32; H1], off: &[i32; H1]) {
+    for k in 0..H1 {
+        z1[k] = z1[k].wrapping_add(off[k]);
+    }
 }
 
 /// Scalar twins (the reference; the only kernels on other targets).
@@ -889,48 +905,62 @@ pub(crate) mod kernels {
 
     /// `net.rest(b, &l1(net, b, x, nnz))`, one kernel per L1 flavour.
     #[inline(always)]
-    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16], off: Option<&[i32; H1]>) -> f32 {
         if !avx2() {
-            return net.rest(b, &scalar::l1(net, b, x, nnz));
+            let mut z1 = scalar::l1(net, b, x, nnz);
+            if let Some(o) = off {
+                add_off(&mut z1, o);
+            }
+            return net.rest(b, &z1);
         }
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available;
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, nnz);
+                return l1_rest_v3(net, b, x, nnz, off);
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, nnz),
-                2 => l1_rest_v2(net, b, x, nnz),
-                _ => l1_rest_v0(net, b, x, nnz),
+                1 => l1_rest_v1(net, b, x, nnz, off),
+                2 => l1_rest_v2(net, b, x, nnz, off),
+                _ => l1_rest_v0(net, b, x, nnz, off),
             }
         }
     }
 
+    /// z1 vectors += the row offset.
+    #[inline(always)]
+    unsafe fn with_off(z: [__m256i; NV], off: Option<&[i32; H1]>) -> [__m256i; NV] {
+        match off {
+            None => z,
+            // SAFETY: in-bounds unaligned loads of H1 i32s; callers enable AVX2.
+            Some(o) => unsafe { std::array::from_fn(|q| _mm256_add_epi32(z[q], _mm256_loadu_si256(o.as_ptr().add(8 * q) as *const __m256i))) },
+        }
+    }
+
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16], off: Option<&[i32; H1]>) -> f32 {
         // SAFETY: AVX2 is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<0>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, with_off(l1_avx2::<0>(&net.w1[b].0, x, nnz), off)) }
     }
 
     #[target_feature(enable = "avx2,avxvnni")]
-    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16], off: Option<&[i32; H1]>) -> f32 {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, with_off(l1_avx2::<1>(&net.w1[b].0, x, nnz), off)) }
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
-    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16], off: Option<&[i32; H1]>) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, with_off(l1_avx2::<2>(&net.w1[b].0, x, nnz), off)) }
     }
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
     /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
-    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &[u8; N_IN], nnz: &[u16], off: Option<&[i32; H1]>) -> f32 {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
-        unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<true>(b, with_off(l1_avx512(&net.w1[b].0, x, nnz), off)) }
     }
 
     /// `l1_avx2` with zmm registers: a chunk's H1 * 4 weight bytes are
@@ -2350,6 +2380,9 @@ mod fixture {
             panic!("{path}: {e}. A HEAD net cannot be gated without the trainer's evals of it: scripts/head_check.py --write-fixture")
         });
         let head = net.head.as_ref().unwrap();
+        // `RUSTDUCK_PAWN_FILE`: pawn rows (`crate::pawnrows`) of a `--pawns` net;
+        // the trainer's fixture then includes them.
+        let rows = crate::env_var("PAWN_FILE").ok().map(|p| crate::pawnrows::load(&p).unwrap());
         let (mut sum, mut worst, mut worst_fen) = (0.0f64, 0.0f64, String::new());
         let mut diffs = Vec::new();
         let mut nnz_sum = 0usize;
@@ -2359,6 +2392,12 @@ mod fixture {
             let mut board = Board::new();
             board.set_fen(fen.trim());
             let st = NnueState::<Active>::new(net.clone(), &board);
+            if let Some(r) = rows.as_ref() {
+                super::with_scratch(|sc| {
+                    sc.off = crate::pawnrows::sum(r, board.bb.pieces[0][0], board.bb.pieces[1][0], board.side_to_move == Color::Black);
+                    sc.has_off = true;
+                });
+            }
             let got = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) as f64;
             let acc = Accumulator::refresh(&net, &board);
             let (mut x, mut idx) = ([0u8; HALF], [0u16; NNZ_BUF]);
@@ -2784,7 +2823,7 @@ mod permute {
         let t = std::time::Instant::now();
         for _ in 0..reps {
             for (j, s) in scs.iter().enumerate() {
-                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x.0), &s.nnz[..s.n]);
+                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x.0), &s.nnz[..s.n], None);
             }
         }
         eprintln!("l1_rest: {:.1} ns {f}", t.elapsed().as_nanos() as f64 / n);

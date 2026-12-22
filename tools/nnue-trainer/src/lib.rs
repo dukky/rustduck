@@ -73,6 +73,7 @@
 
 pub mod batch;
 pub mod packed;
+pub mod pawns;
 mod simd;
 pub mod stream;
 
@@ -481,20 +482,39 @@ impl Sample {
 // QX = 127) to the head's z1 before its activation, shared by all output
 // buckets; `THREAT_FEATURES * H1` params after the head.
 
-/// Threat features per position kept (in the record's square order).
-pub const MAX_THREATS: usize = 16;
-pub const THREAT_FEATURES: usize = 768;
+//
+// `--pawns` (also global; may be combined): pawn-structure inputs, features
+// from `PAWN_BASE` on (`pawns.rs`). `--pawn-control`: one feature per pawn
+// (colour, square) and no structure, the control for the extra path.
 
-static THREATS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Row features per position kept: up to `MAX_EN_PRISE` threats (in the
+/// record's square order), then the pawn features.
+pub const MAX_THREATS: usize = 96;
+const MAX_EN_PRISE: usize = 16;
+/// First pawn-structure feature.
+pub const PAWN_BASE: usize = 768;
+pub const THREAT_FEATURES: usize = PAWN_BASE + pawns::FEATURES;
 
-/// Is `--threats` on?
+/// Bit 0 = `--threats`, 1 = `--pawns`, 2 = `--pawn-control`.
+static ROWS_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[inline(always)]
+pub fn rows_mode() -> u8 {
+    ROWS_ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_rows(mode: u8) {
+    ROWS_ON.store(mode, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Are there extra rows into z1 (`--threats`, `--pawns`, `--pawn-control`)?
 #[inline(always)]
 pub fn threats_on() -> bool {
-    THREATS_ON.load(std::sync::atomic::Ordering::Relaxed)
+    rows_mode() != 0
 }
 
 pub fn set_threats(on: bool) {
-    THREATS_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+    set_rows(on as u8);
 }
 
 const fn leaper_table(d: [(i32, i32); 8]) -> [u64; 64] {
@@ -650,7 +670,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let stm_black = r[27] == 1;
     let mut s = Sample::BLANK;
     let flip = if mirror { 7u16 } else { 0 };
-    let tmask = if threats_on() { en_prise_mask(r) } else { 0 };
+    let tmask = if rows_mode() & 1 != 0 { en_prise_mask(r) } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
     let mut ctx = [(0u16, 0u16); 2];
     if kl.kb() > 1 || kl.mirror {
@@ -689,11 +709,14 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             let rel = if persp_black { sq ^ 56 } else { sq };
             s.f[i][s.n] = ctx[i].0 + side + kind * 64 + (rel ^ ctx[i].1);
         }
-        if tmask >> s.n & 1 == 1 && s.nt < MAX_THREATS {
+        if tmask >> s.n & 1 == 1 && s.nt < MAX_EN_PRISE {
             s.t[s.nt] = threat_feature(black == stm_black, kind, sq, stm_black);
             s.nt += 1;
         }
         s.n += 1;
+    }
+    if rows_mode() & 6 != 0 {
+        pawns::push(r, mirror, rows_mode() & 2 != 0, &mut s);
     }
     s.bucket = out_bucket(s.n, buckets);
     let mut wdl = r[26] as f32 / 2.0;
@@ -3191,12 +3214,12 @@ fn head_args(args: Vec<String>) -> Vec<String> {
     out
 }
 
-/// `--threats` (no value) for every subcommand, taken out of the args.
+/// `--threats`, `--pawns`, `--pawn-control` (no value) for every subcommand, taken out of the args.
 fn threat_args(args: Vec<String>) -> Vec<String> {
-    let (on, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a == "--threats");
-    if !on.is_empty() {
-        set_threats(true);
-    }
+    const FLAGS: [&str; 3] = ["--threats", "--pawns", "--pawn-control"];
+    let (on, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
+    set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
+    assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
 }
 

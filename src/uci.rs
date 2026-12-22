@@ -211,6 +211,29 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         engine.tt.clear();
         return;
     }
+    if n == "pawnfile" {
+        // Experimental pawn-structure inputs (src/pawnrows.rs): a row file, `zero`, or empty/none = off.
+        let v = value.trim();
+        if v.is_empty() || v == "<empty>" || v.eq_ignore_ascii_case("none") {
+            crate::pawnrows::install(None);
+        } else {
+            match crate::pawnrows::load(v) {
+                Ok(rows) => {
+                    crate::pawnrows::install(Some(rows));
+                    println!("info string pawn rows loaded from {v}");
+                }
+                Err(e) => {
+                    crate::pawnrows::install(None);
+                    println!("info string PawnFile error: {e}; pawn rows off");
+                }
+            }
+            flush_stdout();
+        }
+        engine.eval_cache.clear();
+        engine.helpers.clear();
+        engine.tt.clear();
+        return;
+    }
     if n == "usennue" {
         let v = value.trim().to_ascii_lowercase();
         engine.use_nnue = v == "true" || v == "1" || v == "on";

@@ -1109,6 +1109,13 @@ pub(crate) const NNUE_EVAL_DIV: i32 = 2;
 
 pub(crate) fn evaluate(board: &Board) -> i32 {
     if let Some(st) = board.nnue.as_ref() {
+        if let Some(rows) = crate::pawnrows::rows() {
+            crate::nnue::head::with_scratch(|sc| {
+                let (w, b) = (board.bb.pieces[0][0], board.bb.pieces[1][0]);
+                crate::pawnrows::offset(rows, w, b, board.side_to_move == Color::Black, &mut sc.off);
+                sc.has_off = true;
+            });
+        }
         let s = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV;
         return if board.side_to_move == Color::White { s } else { -s };
     }
