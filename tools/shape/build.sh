@@ -2,7 +2,8 @@
 # build.sh NAME H EXPERTS H1 [net]: speed-probe binaries out/NAME/{native,v3} (net made by mknet.py unless given)
 set -eu
 cd "$(dirname "$0")/../.."; O=$HOME/agent-runs/shape/out/$1; mkdir -p $O
-export SHAPE_H=$2 SHAPE_E=$3 SHAPE_H1=$4
+export SHAPE_H=$2 SHAPE_E=$3 SHAPE_H1=$4 SHAPE_HEAD=1
+[ $4 != 0 ] || export SHAPE_H1=32 SHAPE_HEAD=0   # H1 = 0: no layers after the transformer
 if [ "$2 $3 $4" != "1536 4 32" ] || [ -n "${5:-}" ]; then
   export SHAPE_NET=${5:-$O/net.bin}; C="--cfg shape_net"
   [ -n "${5:-}" ] || python3 tools/shape/mknet.py net/nnue.bin src/nnue_layout.rs $SHAPE_NET --h $2 --experts $3 --h1 $4

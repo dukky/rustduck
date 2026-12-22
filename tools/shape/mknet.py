@@ -42,7 +42,7 @@ half = lambda v: array.array("h", [int(x / d) for x, d in zip(get(v), fdiv)])
 t.extend(get(take(H)))
 for _ in range(2 * B): t.extend(half(take(H)))
 t.extend(take(B))
-for _ in range(B):
+for _ in range(B if a.h1 else 0):                             # --h1 0: plain single output layer
     for k in range(32):
         r = take(H)
         if k < a.h1: t.extend(half(r))
@@ -50,6 +50,6 @@ for _ in range(B):
     for m in range(32):
         w = take(32); t.extend(w[:a.h1])
     t.extend(take(32 + 32 + 1))
-assert p == len(tail)
+assert p == len(tail) or not a.h1
 open(a.out, "wb").write(bytes(out) + t.tobytes())
 print(a.out, len(out) + 2 * len(t))

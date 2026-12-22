@@ -63,7 +63,7 @@ pub(crate) const BUCKETS: usize = 8;
 /// `nnue_head.rs`, added to the linear output; with `head::SKIP`,
 /// `--head pairwise-skip` nets without a linear output). `false` reads the
 /// older single-layer format.
-pub(crate) const HEAD: bool = true;
+pub(crate) const HEAD: bool = envnum(option_env!("SHAPE_HEAD"), 1) == 1;
 
 #[path = "nnue_head.rs"]
 pub(crate) mod head;
