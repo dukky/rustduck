@@ -15,6 +15,11 @@ self-play + T80, WDL-skip 4, lambda 0.5, cosine rate). Group edges come from pos
 - *Fail:* under 1.5e-5. In between: only a trained arm could tell, and it goes behind stronger ideas.
 - A rule with 32 heads is included as the ceiling: if that gains little, no choice of 8 can.
 
+- *Added 09:30, before its numbers, after the first training losses of the refit:* the frozen transformer was trained with
+  piece-count heads, which favours them. So the rules are also compared in small nets (hidden 128) trained from
+  scratch with each rule (`minifit`, `m1@RULE`). (a) is closed only if no rule beats piece count there by more than 2
+  standard errors on both val-g19 and val-t80-mar.
+
 **(b) Expert routing.** The old proxy failed, so the new one is a real, small net: hidden 128, the production recipe
 (one-bucket mirrored net first, then the layout with the factoriser), trained on the CPU, two seeds.
 - *Is the proxy valid?* It must reproduce the known games at H1536: e2, e4 and s4 all better than plain `kb16m` and than
