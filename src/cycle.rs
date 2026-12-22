@@ -191,8 +191,9 @@ impl CycleTable {
 /// the halfmove clock (nothing before the last irreversible move can recur)
 /// and up to `max_back` plies (callers stop at the last null move). As in
 /// `is_repetition`, a single earlier occurrence counts, whether it lies in the
-/// search tree or in the game before the root.
-pub(crate) fn upcoming_repetition(board: &Board, history: &[u64], key: u64, max_back: usize) -> bool {
+/// search tree or in the game before the root. A move excluded by singular
+/// verification cannot supply the draw.
+pub(crate) fn upcoming_repetition(board: &Board, history: &[u64], key: u64, max_back: usize, excluded: Option<Move>) -> bool {
     let len = history.len();
     if len == 0 {
         return false;
@@ -230,7 +231,9 @@ pub(crate) fn upcoming_repetition(board: &Board, history: &[u64], key: u64, max_
                         4 => bishop_attacks(from, occ) | rook_attacks(from, occ),
                         _ => to_bit,
                     };
-                    if reach & to_bit != 0 {
+                    if reach & to_bit != 0
+                        && !excluded.is_some_and(|mv| mv.from() as usize == from && (1u64 << mv.to()) == to_bit)
+                    {
                         return true;
                     }
                 }
@@ -324,6 +327,25 @@ mod tests {
     }
 
     #[test]
+    fn excluded_move_cannot_close_the_cycle() {
+        let zobrist = Zobrist::new();
+        let mut board = Board::new();
+        board.set_startpos();
+        let mut history = vec![board_hash(&board, &zobrist)];
+        for uci in ["g1f3", "g8f6", "f3g1"] {
+            let mv = parse_uci_move(&mut board, uci).unwrap();
+            board.make_move(mv);
+            history.push(board_hash(&board, &zobrist));
+        }
+        let key = *history.last().unwrap();
+        let repeat = parse_uci_move(&mut board, "f6g8").unwrap();
+        let other = parse_uci_move(&mut board, "f6h5").unwrap();
+        assert!(upcoming_repetition(&board, &history, key, 3, None));
+        assert!(upcoming_repetition(&board, &history, key, 3, Some(other)));
+        assert!(!upcoming_repetition(&board, &history, key, 3, Some(repeat)));
+    }
+
+    #[test]
     fn pinned_piece_counts_although_illegal() {
         // The e2 knight is pinned by the e7 rook; Ne2-c3 would recreate the
         // position three plies back, which the fast test accepts (legality is
@@ -335,7 +357,7 @@ mod tests {
         let n = piece_index(Piece { color: Color::White, kind: PieceType::Knight });
         let old = key ^ zobrist.piece[n][12] ^ zobrist.piece[n][18] ^ zobrist.side;
         let history = vec![old, 1, 2, key];
-        assert!(upcoming_repetition(&board, &history, key, usize::MAX));
+        assert!(upcoming_repetition(&board, &history, key, usize::MAX, None));
         assert_eq!(brute(&mut board, &history, key, &zobrist), (false, true));
         // Blocked slider: Re1-e5 with a piece on e3 is not playable.
         board.set_fen("4k3/8/8/8/8/4p3/8/4RK2 w - - 5 10");
@@ -343,17 +365,17 @@ mod tests {
         let r = piece_index(Piece { color: Color::White, kind: PieceType::Rook });
         let old = key ^ zobrist.piece[r][4] ^ zobrist.piece[r][36] ^ zobrist.side;
         let history = vec![old, 1, 2, key];
-        assert!(!upcoming_repetition(&board, &history, key, usize::MAX));
+        assert!(!upcoming_repetition(&board, &history, key, usize::MAX, None));
         // Halfmove clock 2: the position three plies back predates the last
         // irreversible move.
         board.set_fen("4k3/8/8/8/8/8/8/4RK2 w - - 2 10");
         let key = board_hash(&board, &zobrist);
         let old = key ^ zobrist.piece[r][4] ^ zobrist.piece[r][36] ^ zobrist.side;
         let history = vec![old, 1, 2, key];
-        assert!(!upcoming_repetition(&board, &history, key, usize::MAX));
+        assert!(!upcoming_repetition(&board, &history, key, usize::MAX, None));
         board.set_fen("4k3/8/8/8/8/8/8/4RK2 w - - 3 10");
-        assert!(upcoming_repetition(&board, &history, key, usize::MAX));
-        assert!(!upcoming_repetition(&board, &history, key, 2));
+        assert!(upcoming_repetition(&board, &history, key, usize::MAX, None));
+        assert!(!upcoming_repetition(&board, &history, key, 2, None));
     }
 
     fn rand(seed: &mut u64, n: usize) -> usize {
@@ -384,13 +406,13 @@ mod tests {
                 for _ply in 0..120 {
                     let key = *history.last().unwrap();
                     let (legal_hit, pseudo_hit) = brute(&mut board, &history, key, &zobrist);
-                    let fast = upcoming_repetition(&board, &history, key, usize::MAX);
+                    let fast = upcoming_repetition(&board, &history, key, usize::MAX, None);
                     // The fast test ignores legality: it must equal the
                     // pseudo-legal brute force and cover the legal one.
                     assert_eq!(fast, pseudo_hit, "fen {fen}, history {}", history.len());
                     assert!(!legal_hit || fast);
                     // max_back cuts the scan off.
-                    assert!(!upcoming_repetition(&board, &history, key, 2));
+                    assert!(!upcoming_repetition(&board, &history, key, 2, None));
                     checked += 1;
                     positive += fast as usize;
                     illegal_only += (fast && !legal_hit) as usize;
