@@ -1946,7 +1946,7 @@ fn negamax_body(
         if improving { margin -= margin / 4; }
         let elig = excluded.is_none() && beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && beta.abs() < MATE_SCORE - 1000;
         let pr = if ply > 0 { search.raw_evals[ply - 1] } else { NO_EVAL };
-        crate::dump::row(&[0, depth, i32::from(pv_node) + 2 * i32::from(elig) + 4 * i32::from(excluded.is_some()), pr, raw, se, beta + margin, alpha, src as i32, i32::from(improving)], search.step[ply.min(MAX_PLY - 1)], board);
+        crate::dump::row(&[0, depth, i32::from(pv_node) + 2 * i32::from(elig) + 4 * i32::from(excluded.is_some()), pr, raw, se, beta + margin, alpha, src as i32, i32::from(improving) + ((ply as i32) << 8)], search.step[ply.min(MAX_PLY - 1)], board);
     }
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -2515,7 +2515,7 @@ fn negamax_body(
                 if !gives_check && !engine.eval_cache.has(child_key) {
                     search.lmr_key = child_key;
                     let raw = engine.eval_cache.eval(board, child_key);
-                    crate::dump::row(&[2, depth, i32::from(pv_node), search.raw_evals[ply], raw, 0, alpha - crate::tunables::lmr_child_eval_margin(), 0, 2, 0], search.step[(ply + 1).min(MAX_PLY - 1)], board);
+                    crate::dump::row(&[2, depth, i32::from(pv_node), search.raw_evals[ply], raw, 0, alpha - crate::tunables::lmr_child_eval_margin(), 0, 2, (ply as i32 + 1) << 8], search.step[(ply + 1).min(MAX_PLY - 1)], board);
                 }
                 if !gives_check
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
@@ -2807,7 +2807,7 @@ fn quiescence(
     let mut best = floor;
     if let (Some(se), Some(raw)) = (static_eval, raw_static_eval) {
         let pr = if ply > 0 && ply < MAX_PLY { search.raw_evals[ply - 1] } else { NO_EVAL };
-        crate::dump::row(&[1, 0, i32::from(beta - alpha > 1), pr, raw, se, beta, alpha, src as i32, i32::from(handoff_here)], search.step[ply.min(MAX_PLY - 1)], board);
+        crate::dump::row(&[1, 0, i32::from(beta - alpha > 1), pr, raw, se, beta, alpha, src as i32, i32::from(handoff_here) + ((ply as i32) << 8)], search.step[ply.min(MAX_PLY - 1)], board);
     }
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
