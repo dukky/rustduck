@@ -65,7 +65,7 @@ macro_rules! tunables {
 
 tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
-    se_min_depth, "SeMinDepth", 7, 4, 14;
+    se_min_depth, "SeMinDepth", 7, 4, 99;
     se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
     // Singular extensions, measured one at a time (docs/provenance-review.md, item 3d): how many
     // plies shallower than the node the TT entry may be; the verification search depth is
@@ -144,7 +144,7 @@ tunables! {
     // Quiet / capture SEE prunes apply up to these depths.
     see_quiet_max_depth, "SeeQuietMaxDepth", 8, 3, 12;
     see_capture_max_depth, "SeeCaptureMaxDepth", 6, 2, 10;
-    probcut_min_depth, "ProbcutMinDepth", 5, 3, 9;
+    probcut_min_depth, "ProbcutMinDepth", 5, 3, 99;
     // IIR from this depth (>= 4: futility/RFP/razoring decide on the true depth).
     iir_min_depth, "IirMinDepth", 4, 4, 10;
     // Aspiration: each fail widens the failing side by AspirationWindow * AspirationWidenMul,
