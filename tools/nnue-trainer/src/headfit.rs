@@ -165,20 +165,20 @@ fn child(edges: &[i32], x: i32) -> usize {
 
 /// Per head, flat: W1 transposed [H][H1], b1, W2 [H2][H1], b2, W3, b3, linear out [2H], bias.
 #[derive(Clone, Copy)]
-struct Off {
-    h: usize,
+pub(crate) struct Off {
+    pub h: usize,
     b1: usize,
     w2: usize,
     b2: usize,
     w3: usize,
     b3: usize,
-    ow: usize,
-    ob: usize,
-    len: usize,
+    pub ow: usize,
+    pub ob: usize,
+    pub len: usize,
 }
 
 impl Off {
-    fn new(h: usize) -> Off {
+    pub fn new(h: usize) -> Off {
         let b1 = h * H1;
         let w2 = b1 + H1;
         let b2 = w2 + H2 * H1;
@@ -189,7 +189,7 @@ impl Off {
         Off { h, b1, w2, b2, w3, b3, ow, ob, len: ob + 1 }
     }
     /// Head `b` of a pairwise net.
-    fn import(&self, p: &[f32], sh: Shape, b: usize) -> Vec<f32> {
+    pub fn import(&self, p: &[f32], sh: Shape, b: usize) -> Vec<f32> {
         let [w1, b1, ..] = crate::head_offs(sh, b);
         let mut v = vec![0.0; self.len];
         for k in 0..H1 {
@@ -206,10 +206,10 @@ impl Off {
 
 /// Frozen features of a position: SCReLU of both accumulators, and the
 /// nonzero pairwise inputs.
-struct Feat {
-    sq: Vec<f32>,
-    idx: Vec<u16>,
-    val: Vec<f32>,
+pub(crate) struct Feat {
+    pub sq: Vec<f32>,
+    pub idx: Vec<u16>,
+    pub val: Vec<f32>,
 }
 
 struct Ft {
@@ -288,7 +288,8 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// Output of the head `w`; z1, z2 left in `z`.
-fn head_fwd(o: &Off, w: &[f32], f: &Feat, z: &mut [f32; H1 + H2]) -> f32 {
+#[inline]
+pub(crate) fn head_fwd(o: &Off, w: &[f32], f: &Feat, z: &mut [f32; H1 + H2]) -> f32 {
     let mut z1: [f32; H1] = w[o.b1..o.b1 + H1].try_into().unwrap();
     for (&i, &x) in f.idx.iter().zip(&f.val) {
         let row: &[f32; H1] = w[i as usize * H1..(i as usize + 1) * H1].try_into().unwrap();
@@ -307,7 +308,9 @@ fn head_fwd(o: &Off, w: &[f32], f: &Feat, z: &mut [f32; H1 + H2]) -> f32 {
     out
 }
 
-fn head_bwd(o: &Off, w: &[f32], f: &Feat, z: &[f32; H1 + H2], g: f32, gr: &mut [f32]) {
+/// Adds the head's gradients to `gr`; returns dLoss/dz1.
+#[inline]
+pub(crate) fn head_bwd(o: &Off, w: &[f32], f: &Feat, z: &[f32; H1 + H2], g: f32, gr: &mut [f32]) -> [f32; H1] {
     let mut d1 = [0.0f32; H1];
     let mut a1 = [0.0f32; H1];
     for k in 0..H1 {
@@ -340,6 +343,7 @@ fn head_bwd(o: &Off, w: &[f32], f: &Feat, z: &[f32; H1 + H2], g: f32, gr: &mut [
     for (a, b) in gr[o.ow..o.ob].iter_mut().zip(&f.sq) {
         *a += g * b;
     }
+    d1
 }
 
 impl Arm {
@@ -382,7 +386,7 @@ impl Arm {
 
 /// Mean and standard error of block means (blocks of `B` neighbouring
 /// positions: a set stored game by game keeps games together).
-fn block_stats(d: &[f32]) -> (f64, f64) {
+pub(crate) fn block_stats(d: &[f32]) -> (f64, f64) {
     const B: usize = 1000;
     let ms: Vec<f64> = d.chunks_exact(B).map(|c| c.iter().map(|&x| x as f64).sum::<f64>() / B as f64).collect();
     let n = ms.len() as f64;
