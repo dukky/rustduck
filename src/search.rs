@@ -552,6 +552,32 @@ fn threat_escape_bonus(board: &Board, maps: &ThreatMaps, threatened: u64, mv: Mo
     }
 }
 
+/// The piece (bit, or 0) that the refutation of a null move wins. `board` is the
+/// position after the pass, the opponent to move, `key` and `ply` its own, and
+/// its search failed high against `null_beta`. Only a hash entry that itself
+/// proves the refutation counts, with a capture of a knight or better that wins
+/// material; anything else (entry gone, a quiet, an even trade) gives 0.
+fn null_refutation_target(board: &Board, tt: &TransTable, key: u64, null_beta: i32, ply: usize) -> u64 {
+    let Some(entry) = tt.probe(key) else {
+        return 0;
+    };
+    if entry.bound == Bound::Upper || score_from_tt(entry.score, ply) < null_beta {
+        return 0;
+    }
+    let Some(mv) = entry.best else {
+        return 0;
+    };
+    let (attacker, victim) = (board.squares[mv.from() as usize], board.squares[mv.to() as usize]);
+    if attacker.is_some_and(|p| p.color == board.side_to_move)
+        && victim.is_some_and(|p| p.color != board.side_to_move && !matches!(p.kind, PieceType::Pawn | PieceType::King))
+        && see_ge(board, mv, 1)
+    {
+        1 << mv.to()
+    } else {
+        0
+    }
+}
+
 /// Continuation-history row of the move that led to `board` (the piece now on
 /// its to-square), or None without one.
 #[inline(always)]
@@ -782,6 +808,9 @@ struct MovePicker {
     /// What `score_quiets` needs, from the node's start.
     maps: ThreatMaps,
     threatened: u64,
+    /// The piece a failed null move showed to be lost, unless `threatened` has
+    /// it already; set by the caller before the quiet stage.
+    null_threat: u64,
     killers: [Option<Move>; 2],
     counter_move: Option<Move>,
     prev_move: Option<Move>,
@@ -839,6 +868,7 @@ impl MovePicker {
             threats,
             maps,
             threatened,
+            null_threat: 0,
             killers: *killers,
             counter_move,
             prev_move,
@@ -910,7 +940,8 @@ impl MovePicker {
                 .map(piece_value)
                 .unwrap_or(0)
                 .saturating_sub(piece_value(PieceType::Pawn));
-            let esc = threat_escape_bonus(board, maps, threatened, mv, escape);
+            let esc = threat_escape_bonus(board, maps, threatened, mv, escape)
+                + ((self.null_threat >> mv.from()) & 1) as i32 * crate::tunables::null_threat_bonus();
             let priority = is_k0 | is_k1 | is_counter | (h > 0) | (ch > 0);
             push_either(&mut b.priority_quiets, &mut b.quiets, priority, (mv, score + esc), (mv, score.max(h) + esc));
         }
@@ -2007,6 +2038,8 @@ fn negamax_body(
         depth -= 1;
     }
 
+    // The piece the opponent wins if we pass (`null_refutation_target`).
+    let mut null_threat = 0u64;
     if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
@@ -2048,6 +2081,9 @@ fn negamax_body(
             );
             rep_stack.pop();
             search.null_idx = null_idx_before;
+            if score < beta - crate::tunables::null_threat_margin() {
+                null_threat = null_refutation_target(board, &engine.tt, child_key, 1 - beta, ply + 1);
+            }
 
             board.en_passant = old_ep;
             board.halfmove_clock = old_halfmove;
@@ -2181,6 +2217,7 @@ fn negamax_body(
     let side = board.side_to_move;
     picker.bufs.quiets_tried.clear();
     picker.bufs.captures_tried.clear();
+    picker.null_threat = null_threat & !picker.threatened;
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
 
@@ -2504,6 +2541,10 @@ fn negamax_body(
                         + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT;
                 } else if quiet_history > 0 || quiet_continuation > 0 {
                     r -= crate::tunables::lmr_priority_1024();
+                }
+                // Moves of the piece the null move's refutation wins.
+                if !prune_exempt && (null_threat >> mv.from()) & 1 != 0 {
+                    r -= crate::tunables::null_threat_lmr_1024();
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
@@ -4364,5 +4405,97 @@ mod tests {
         let (rook_see, rook_score) = capture_see_and_score(fen, 0, 32);
         assert_eq!((knight_see, rook_see), (-220, -400));
         assert!(knight_score > rook_score, "{knight_score} vs {rook_score}");
+    }
+
+    #[test]
+    fn null_refutation_needs_a_proven_winning_capture() {
+        let mut board = Board::new();
+        // Black to move after White's pass. The knight on a4 hangs; the bishop
+        // on d4 is protected by the pawn on e3; the pawn on h2 hangs to the
+        // rook; the knight on f7 hangs to the king.
+        board.set_fen("r5k1/5N2/3r3r/8/N2B4/4P3/5PPP/6K1 b - - 0 1");
+        let key = 0x1234_5678_9ABC_DEF1;
+        assert_eq!(null_refutation_target(&board, &TransTable::new(1), key, 40, 3), 0, "no entry");
+        let mut check = |mv: &str, bound: Bound, score: i32, expected: u64| {
+            let best = parse_uci_move(&mut board, mv).unwrap();
+            let tt = TransTable::new(1);
+            tt.store(key, 1, score_to_tt(score, 3), None, bound, Some(best), false);
+            assert_eq!(null_refutation_target(&board, &tt, key, 40, 3), expected, "{mv} {score}");
+        };
+        check("a8a4", Bound::Lower, 40, 1 << 24);
+        check("a8a4", Bound::Exact, 90, 1 << 24);
+        check("a8a4", Bound::Lower, 39, 0);
+        check("a8a4", Bound::Upper, 90, 0);
+        check("g8f7", Bound::Lower, 90, 1 << 53);
+        check("a8b8", Bound::Lower, 90, 0);
+        check("d6d4", Bound::Lower, 90, 0);
+        check("h6h2", Bound::Lower, 90, 0);
+        // An entry of another position (same key): the mover is not there.
+        board.set_fen("6k1/8/8/8/N7/8/5PPP/6K1 b - - 0 1");
+        let tt = TransTable::new(1);
+        tt.store(key, 1, 90, None, Bound::Lower, Some(Move::new(56, 24, None, false, false)), false);
+        assert_eq!(null_refutation_target(&board, &tt, key, 40, 3), 0);
+    }
+
+    /// Searches `fen` (knight on a4, attacked by the rook on a8) once with a null
+    /// window `below_eval` under its static eval, the knight's quiet history at
+    /// `knight` and every other piece's at `other`. Returns the White history
+    /// entries changed and the hash depth of the replies to knight moves by target.
+    fn search_with_hanging_knight(fen: &str, depth: i32, below_eval: i32, knight: i16, other: i16) -> (usize, Vec<(u8, Option<i32>)>) {
+        let mut engine = EngineState::new();
+        let mut board = Board::new();
+        board.set_fen(fen);
+        let key = board_hash(&board, &engine.zobrist);
+        let mut search = Search::new(None);
+        let eval = negamax(
+            &mut board, 0, -INF, INF, 1, &mut search, &mut engine,
+            &mut vec![key], key, None, true, None, true,
+        );
+        engine.tt.clear();
+        let start = |from: usize| if from == 24 { knight } else { other };
+        for by_to in engine.history[0].as_flattened_mut() {
+            for (from, row) in by_to.iter_mut().enumerate() {
+                row.fill(start(from));
+            }
+        }
+        let beta = eval - below_eval;
+        negamax(
+            &mut board, depth, beta - 1, beta, 1, &mut search, &mut engine,
+            &mut vec![key], key, None, true, None, true,
+        );
+        let changed = engine.history[0].as_flattened().iter()
+            .flat_map(|by_to| by_to.iter().enumerate())
+            .map(|(from, row)| row.iter().filter(|&&h| h != start(from)).count())
+            .sum();
+        let mut moves = Vec::new();
+        board.generate_legal_moves(false, &mut moves);
+        let depths = moves.into_iter().filter(|m| m.from() == 24).map(|m| {
+            let undo = board.make_move(m);
+            let child = child_hash(key, &board, m, undo, &engine.zobrist);
+            board.undo_move(m, undo);
+            (m.to(), engine.tt.probe(child).map(|e| i32::from(e.depth)))
+        }).collect();
+        (changed, depths)
+    }
+
+    /// Call sites of the null-move threat in the search: with equal histories the
+    /// attacked knight moves first and cuts, so no other quiet gets a malus.
+    #[test]
+    fn null_threat_orders_the_threatened_piece_first() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let (changed, _) = search_with_hanging_knight("r5k1/5ppp/8/8/N7/8/1P3PPP/5RK1 w - - 0 1", 5, 40, 0, 0);
+            assert_eq!(changed, 1, "quiets were searched before the knight's move");
+        }).unwrap().join().unwrap();
+    }
+
+    /// Ordered last by history, the knight's late moves lose one ply less.
+    #[test]
+    fn null_threat_reduces_the_threatened_piece_less() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let (_, depths) = search_with_hanging_knight("r5k1/5ppp/8/8/N7/8/5PPP/6K1 w - - 0 1", 8, 25, -16384, 16384);
+            for to in [18, 34, 41] {
+                assert!(depths.contains(&(to, Some(2))), "{to}: {depths:?} (1 without the LMR term)");
+            }
+        }).unwrap().join().unwrap();
     }
 }

@@ -108,6 +108,13 @@ tunables! {
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
+    // Null-move threat: when the null move fails by more than the margin and its refutation wins
+    // a piece, quiet moves of that piece get the ordering bonus and this much less LMR. Sizes: a
+    // logistic fit of "this quiet cuts" (and "its reduced search beats alpha") on 60 positions at
+    // 1M nodes gives such a move the weight of 1.40 (1.10) HIST_UNIT of history.
+    null_threat_margin, "NullThreatMargin", 50, 0, 400;
+    null_threat_bonus, "NullThreatBonus", 22950, 0, 45000;
+    null_threat_lmr_1024, "NullThreatLmr1024", 1185, 0, 3072;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra
     // LmrAllNodeSlope1024 / 1024 ply per ply of depth above LmrAllNodeMinDepth.
     // 0 = off (the old rule; a flat all-node term lost at LTC on 26 Nov).
