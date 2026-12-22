@@ -16,6 +16,7 @@ mod tt;
 mod tune;
 mod tunables;
 mod uci;
+mod unc;
 
 use std::cmp::Reverse;
 use std::io::{self, BufRead, Write};

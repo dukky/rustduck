@@ -1924,6 +1924,8 @@ fn negamax_body(
     };
 
     let params = engine.search_params;
+    // Futility margins widen or narrow with how reliable this eval looks (unc.rs).
+    let mut margin_scale = raw_static_eval.map(crate::unc::MarginScale::new);
 
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -1950,7 +1952,12 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
-            if se - margin >= beta {
+            let safe = match margin_scale.as_mut() {
+                // Only where a scale of 1/2 to 2 can change the answer.
+                Some(ms) if se - margin / 2 >= beta && se - 2 * margin < beta => ms.fits(board, margin, se - beta),
+                _ => se - margin >= beta,
+            };
+            if safe {
                 return se;
             }
         }
@@ -2152,12 +2159,26 @@ fn negamax_body(
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
         && crate::tunables::lmp_hist_mul_16() == 0;
-    let node_futility = static_eval.map_or(i32::MAX, |se| {
-        se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2
-    });
-    futile_node &= node_futility <= alpha;
+    // Worked out (with its margin scale) when the first quiet needs it.
+    let mut node_futility = None;
+    let mut futility = |board: &Board, alpha: i32, enemy: &ThreatMaps| {
+        *node_futility.get_or_insert_with(|| {
+            static_eval.zip(margin_scale.as_mut()).map_or(i32::MAX, |(se, ms)| {
+                let m = crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2;
+                // As for reverse futility: only where the scale can matter.
+                if m > 0 && se + m / 2 <= alpha && se + 2 * m > alpha {
+                    se + ms.apply(board, m, alpha - se, params.threat_history.then_some(enemy))
+                } else {
+                    se + m
+                }
+            })
+        })
+    };
 
     loop {
+        if futile_node && idx > 0 && picker.quiets_next() {
+            futile_node = futility(board, alpha, &picker.maps) <= alpha;
+        }
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -2175,7 +2196,7 @@ fn negamax_body(
                     _ => usize::MAX,
                 };
                 if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
-                    best = best.max(node_futility);
+                    best = best.max(futility(board, alpha, &picker.maps));
                 }
             }
         }
@@ -2337,9 +2358,7 @@ fn negamax_body(
             } else {
                 0
             };
-            let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + params.futility_margin_d1 * depth / 2 + history_margin
-            });
+            let futility_value = futility(board, alpha, &picker.maps).saturating_add(history_margin);
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
