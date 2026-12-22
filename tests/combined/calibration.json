@@ -1,5 +1,5 @@
 {"name": "calibration-1222", "kind": "calibration", "sha": "e1500eef46e203387f249cbe86ccbabd8f4e58a9", "bench": 121535,
- "games_per_test": {"single": 1600, "1": 450, "2": 450},
+ "games_per_test": {"single": 1000, "1": 400, "2": 400},
  "changes": [
   {"name": "slowdown", "on": "SwSlowA=1", "off": "SwSlowA=0", "main": 0, "sign": -1, "guess": [-52, 6],
    "source": "search at 1/1.6 of its speed; about 76 Elo per doubling of nodes"},

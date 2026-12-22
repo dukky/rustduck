@@ -51,10 +51,12 @@ The expected sizes are for planning only. **The verdict does not use them, just 
 
 | Block | Tests | Games each | What it gives |
 |---|---|---|---|
-| `single` | 4, one change each, against main | 1,600 | reference, about ±9 Elo |
-| `1` and `2` | 8 combined | 450 | the same four effects, about ±6 Elo |
+| `single` | 4, one change each, against main | 1,000 | reference, about ±11 Elo |
+| `1` and `2` | 8 combined | 400 | the same four effects, about ±7 Elo |
 
-**10,000 games in all** (the first version had 8,000). A precision of ±4 Elo needs 8,000 combined games; the calibration does
+**7,200 games in all, fixed on 22 Dec before the first submission** (independent review; the design below was sized for 10,000). The reviewer
+suggested 5,600, but there two swapped switches passed 11% of the time, over the 10% limit in `test_combined.py`; 7,200 keeps that limit. **Known limit, also written down before playing:** the two slowdowns do not compose exactly: each alone is about 1.6x, both together 2.7-2.9x instead of 2.56x, roughly -8 Elo of
+interaction. A fail on agreement alone, with both slowdowns larger when combined, therefore does not prove a broken set-up. A precision of ±4 Elo needs 8,000 combined games; the calibration does
 not need that precision, because its effects are large.
 
 **Pass rule, fixed before the first game. All must hold:**
