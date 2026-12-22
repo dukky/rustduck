@@ -1965,7 +1965,13 @@ fn negamax_body(
         depth -= 1;
     }
 
-    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
+    // A null move that failed here before (usually in an earlier iteration)
+    // fails again ~92% of the time, and those repeats grow from 2% of the
+    // nodes at depth 12 to 4% at 17. NullMemo 2 repeats them
+    // NullMemoReduction plies shallower; 1 skips them; 0 = as any other.
+    let null_memo = if tt_entry.is_some_and(|e| e.null_failed) { crate::tunables::null_memo() } else { 0 };
+    let mut null_failed = None;
+    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 && null_memo != 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
@@ -1988,7 +1994,9 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = params.null_reduction_base + depth / params.null_reduction_depth_div;
+            let reduction = params.null_reduction_base
+                + depth / params.null_reduction_depth_div
+                + if null_memo == 2 { crate::tunables::null_memo_reduction() } else { 0 };
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2021,6 +2029,7 @@ fn negamax_body(
                 // with beta instead.
                 return if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
             }
+            null_failed = Some(true);
         }
     }
 
@@ -2098,7 +2107,7 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
-                    engine.tt.store(
+                    engine.tt.store_null(
                         key,
                         depth - 3,
                         score_to_tt(score, ply),
@@ -2106,6 +2115,7 @@ fn negamax_body(
                         Bound::Lower,
                         Some(mv),
                         tt_pv,
+                        null_failed,
                     );
                     return score;
                 }
@@ -2628,7 +2638,7 @@ fn negamax_body(
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
                 }
-                engine.tt.store(
+                engine.tt.store_null(
                     key,
                     depth,
                     score_to_tt(alpha, ply),
@@ -2636,6 +2646,7 @@ fn negamax_body(
                     Bound::Lower,
                     best_move,
                     tt_pv,
+                    null_failed,
                 );
             }
             return alpha;
@@ -2668,7 +2679,7 @@ fn negamax_body(
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     engine
         .tt
-        .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
+        .store_null(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv, null_failed);
 
     best
 }

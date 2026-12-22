@@ -18,6 +18,8 @@ pub(crate) struct TTEntry {
     pub(crate) best: Option<Move>,
     /// The position was on the principal variation when (or before) stored.
     pub(crate) pv: bool,
+    /// The last null move tried here (at this or an earlier visit) failed low.
+    pub(crate) null_failed: bool,
 }
 
 impl Default for TTEntry {
@@ -29,6 +31,7 @@ impl Default for TTEntry {
             bound: Bound::Exact,
             best: None,
             pv: false,
+            null_failed: false,
         }
     }
 }
@@ -50,7 +53,8 @@ impl TTEntry {
 // position's depth/bound/score with another position's key.
 //
 // data layout (LSB first):
-//   0..17  move (pack_move; 0 = none)
+//   0..16  move (pack_move; 0 = none)
+//  16      the last null move tried here failed (sticky for the same position)
 //  17..33  score (i16)
 //  33..49  static eval (i16; i16::MIN = none)
 //  49..57  depth + 1 (u8; 0 = empty slot)
@@ -63,7 +67,8 @@ struct TTSlot {
     data: AtomicU64,
 }
 
-const MOVE_BITS: u64 = 0x1ffff;
+const MOVE_BITS: u64 = 0xffff;
+const NULL_FAILED_BIT: u64 = 1 << 16;
 const AGE_MASK: u8 = 0x0f;
 
 const BUCKET_SLOTS: usize = 4;
@@ -92,7 +97,7 @@ fn pack_move(mv: Move) -> u64 {
 
 fn unpack_move(bits: u64) -> Option<Move> {
     let bits = bits & MOVE_BITS;
-    if bits & 0xffff == 0 {
+    if bits == 0 {
         return None;
     }
     Some(Move::from_raw(bits as u16))
@@ -155,6 +160,7 @@ fn unpack_data(data: u64) -> TTEntry {
         bound: bits_to_bound((data >> 57) & 0x3),
         best: unpack_move(data),
         pv: data >> 63 != 0,
+        null_failed: data & NULL_FAILED_BIT != 0,
     }
 }
 
@@ -240,6 +246,23 @@ impl TransTable {
         best: Option<Move>,
         pv: bool,
     ) {
+        self.store_null(key, depth, score, static_eval, bound, best, pv, None)
+    }
+
+    /// `store`, also recording whether the null move tried at this visit
+    /// failed; None (no null move tried) keeps what the slot says.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn store_null(
+        &self,
+        key: u64,
+        depth: i32,
+        score: i32,
+        static_eval: Option<i32>,
+        bound: Bound,
+        best: Option<Move>,
+        pv: bool,
+        null_failed: Option<bool>,
+    ) {
         let current_age = self.inner.current_age.load(Ordering::Relaxed);
         let bucket = self.bucket(key);
 
@@ -291,7 +314,9 @@ impl TransTable {
             // Keep the old best move when the new search found none.
             let best = if same_key && best.is_none() { unpack_move(victim_data) } else { best };
             let pv = pv || (same_key && victim_data >> 63 != 0);
-            let data = pack_data(depth, score, static_eval, bound, best, current_age, pv);
+            let null_failed = null_failed.unwrap_or(same_key && victim_data & NULL_FAILED_BIT != 0);
+            let data = pack_data(depth, score, static_eval, bound, best, current_age, pv)
+                | if null_failed { NULL_FAILED_BIT } else { 0 };
             let slot = &bucket.slots[victim];
             slot.data.store(data, Ordering::Relaxed);
             slot.key.store(key ^ data, Ordering::Relaxed);
