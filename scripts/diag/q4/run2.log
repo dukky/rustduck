@@ -1,0 +1,21 @@
+== KB16M_S4
+DIAG [6234228, 606405, 4158704]
+4387256 nodes 1344958 nps
+         44886675765  instructions retired
+== KB16M_Q4
+DIAG [6234228, 614043, 4151971]
+4387256 nodes 1362078 nps
+         44858176153  instructions retired
+== KB64_L5
+DIAG [6234228, 414021, 2776042]
+4387256 nodes 1574185 nps
+         44108439994  instructions retired
+== XA
+DIAG [6234228, 611302, 4132742]
+4387256 nodes 1538308 nps
+         44815860374  instructions retired
+== XB
+DIAG [6234228, 604578, 4125880]
+4387256 nodes 1529193 nps
+         44838658980  instructions retired
+RUNDONE
