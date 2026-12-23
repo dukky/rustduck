@@ -1,0 +1,23 @@
+Instruction counts, 23 Dec, main 9a980317. The cycle columns were taken under full load: ignore them.
+avx512: bench 132228, evalhash 1ccf2ef0d3778df2 / 0aa9dad40eaf3d99, path avx512
+
+avx512: 4 rounds, main 2531 cycles/node (faster half), other cpus busy 8.4
+build             mean    95%  block sd     fast      95% interval    instr
+dup             -7.65% ±25.23     3.68%   -6.83%   [-12.76, -6.83]   +0.00%
+h16             +4.23%  ±7.40     1.08%   +5.92%   [+5.92, +10.71]   -2.67%
+h16f2           -3.33% ±33.35     4.86%   +1.02%    [-1.84, +7.10]   -2.75%
+skip           -12.02% ±46.01     6.70%  -15.83%   [-15.83, -2.77]   -3.15%
+h16skip        -18.01% ±19.59     2.85%  -19.11%  [-19.11, -11.24]   -5.98%
+nol1           -19.32%  ±7.02     1.02%  -19.12%  [-22.72, -14.72]  -10.51%
+nohead         -17.02% ±18.89     2.75%  -18.25%  [-21.76, -15.89]  -11.05%
+avx2: bench 132228, evalhash 1ccf2ef0d3778df2 / 0aa9dad40eaf3d99, path avx2
+
+avx2: 4 rounds, main 3120 cycles/node (faster half), other cpus busy 9.3
+build             mean    95%  block sd     fast      95% interval    instr
+dup             -5.94% ±48.13     7.01%   -3.58%   [-11.47, -0.18]   +0.00%
+h16             -7.38% ±34.33     5.00%   -6.77%    [-6.77, -3.73]   -6.57%
+h16f2           -5.72% ±18.16     2.64%   -5.80%    [-8.93, +0.98]   -6.57%
+skip            -4.77% ±46.02     6.70%   -5.37%    [-6.06, -1.42]   -8.41%
+h16skip        -11.75% ±27.34     3.98%  -12.62%  [-13.57, -11.67]  -15.79%
+nol1           -15.09%  ±6.14     0.89%  -12.84%  [-14.36, -11.32]  -18.53%
+nohead         -14.07% ±11.89     1.73%  -14.05%  [-15.71, -12.40]  -12.71%
