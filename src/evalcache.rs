@@ -81,6 +81,18 @@ impl EvalCache {
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
+        #[cfg(feature = "count")]
+        {
+            use crate::count::*;
+            let hit = self.entries.at(key).get(key).is_some();
+            let c = CTX.get();
+            SRC.set(if hit { "cache" } else { "net" });
+            add(format!("eval.{c}.{}", SRC.get()), 1);
+            if c != "lmr" && LMR_KEY.get().0 == key {
+                add("lmr.net.child asked", 1);
+                LMR_KEY.set((0, false));
+            }
+        }
         match self.entries.at(key).get(key) {
             Some(eval) => eval,
             None => self.miss(board, key),

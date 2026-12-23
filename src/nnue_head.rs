@@ -371,6 +371,11 @@ impl HeadNet {
     #[inline]
     #[allow(dead_code)]
     pub(crate) fn forward_scratch(&self, b: usize, s: &mut Scratch) -> f32 {
+        #[cfg(feature = "count")]
+        {
+            crate::count::add("head.n", 1);
+            crate::count::add("head.chunks", s.n);
+        }
         self.l1_rest(b, &s.x, &mut s.nnz, s.n)
     }
 

@@ -1,5 +1,7 @@
 mod bitboard;
 mod book;
+#[cfg(feature = "count")]
+mod count;
 mod cycle;
 mod datagen;
 mod emit;
@@ -1590,6 +1592,11 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        #[cfg(feature = "count")]
+        if cmd == "counts" {
+            count::print();
             continue;
         }
         if cmd.starts_with("bench") {

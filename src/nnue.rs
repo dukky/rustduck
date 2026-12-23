@@ -1769,6 +1769,11 @@ impl<L: Layout> NnueState<L> {
         let (below, above) = stack.split_at_mut(self.top);
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
+        #[cfg(feature = "count")]
+        {
+            crate::count::top(self.top, true);
+            crate::count::add(format!("make.n{}", slot.delta.n), 1);
+        }
         slot.valid.set(0);
         if L::REFRESH {
             let delta = &slot.delta;
@@ -1870,6 +1875,8 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn pop(&mut self) {
         self.top -= 1;
+        #[cfg(feature = "count")]
+        crate::count::top(self.top, false);
     }
 
     /// Compute the accumulator of the current ply where it is missing.
@@ -1901,6 +1908,8 @@ impl<L: Layout> NnueState<L> {
         for k in first[0].min(first[1])..=target {
             let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
             let (lo, hi) = accs.split_at_mut(k);
+            #[cfg(feature = "count")]
+            crate::count::add(format!("step.{}.plies.{}", crate::count::CTX.get(), crate::count::why(k)), 1);
             apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0] }, &self.cache, pis);
             stack[k].valid.set(stack[k].valid.get() | pis);
         }
@@ -1928,6 +1937,11 @@ impl<L: Layout> NnueState<L> {
                 }
             }
             m.valid.set(BOTH);
+            #[cfg(feature = "count")]
+            {
+                crate::count::add(format!("evalkind.{}.fused", crate::count::CTX.get()), 1);
+                crate::count::add(format!("evalkind.belowneed{}", need.count_ones()), 1);
+            }
             let b = bucket(pieces);
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
@@ -1949,6 +1963,8 @@ impl<L: Layout> NnueState<L> {
             let sum = apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, None, BOTH);
             return finish(net, b, sum);
         }
+        #[cfg(feature = "count")]
+        crate::count::add(format!("evalkind.{}.valid{}", crate::count::CTX.get(), m.valid.get()), 1);
         drop(stack);
         self.materialise();
         let accs = self.accs.borrow();
@@ -2097,6 +2113,27 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
+        #[cfg(feature = "count")]
+        {
+            let w = if EVAL { "fused" } else { "step" };
+            if L::REFRESH && m.refresh[pi] {
+                let old = &cache.borrow()[pi * 2 * L::KB + k.slot()];
+                let (mut a, mut s) = (0, 0);
+                for c in 0..2 {
+                    for t in 0..6 {
+                        a += (m.bb[c][t] & !old.bb[c][t]).count_ones() as usize;
+                        s += (old.bb[c][t] & !m.bb[c][t]).count_ones() as usize;
+                    }
+                }
+                let ctx = crate::count::CTX.get();
+                crate::count::add(format!("refresh.{w}.{ctx}"), 1);
+                crate::count::add(format!("refresh.{w}.rows"), a + s);
+                crate::count::add(format!("refresh.{w}.pairs"), a.max(s));
+                crate::count::add(format!("refresh.delta{}", d.n), 1);
+            } else {
+                crate::count::add(format!("update.{w}.{}.n{}", crate::count::CTX.get(), d.n), 1);
+            }
+        }
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]

@@ -1890,6 +1890,8 @@ fn negamax(
     cut_node: bool,
 ) -> i32 {
     search.nodes += 1;
+    #[cfg(feature = "count")]
+    crate::count::add("node.main", 1);
     if search.should_stop() {
         cold_path();
         return 0;
@@ -1986,6 +1988,8 @@ fn negamax_body(
         depth += 1;
     }
 
+#[cfg(feature = "count")]
+crate::count::add(if depth <= 0 && search.excluded[ply].is_none() { "main.handoff d0" } else if in_check { "main.own.check" } else { "main.own.nocheck" }, 1);
     let mate_low = -MATE_SCORE + ply as i32;
     let mate_high = MATE_SCORE - ply as i32 - 1;
     if alpha < mate_low {
@@ -2017,6 +2021,8 @@ fn negamax_body(
     let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
+    #[cfg(feature = "count")]
+    crate::count::mark("tt cut");
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
@@ -2047,6 +2053,13 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+#[cfg(feature = "count")]
+crate::count::add(if in_check { "main.pastTT.check" } else { "main.pastTT.nocheck" }, 1);
+    #[cfg(feature = "count")]
+    {
+        crate::count::CTX.set("main");
+        crate::count::SRC.set("tt");
+    }
     let raw_static_eval = if in_check {
         None
     } else {
@@ -2055,6 +2068,13 @@ fn negamax_body(
                 .and_then(|entry| entry.static_eval())
                 .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
         )
+    };
+    #[cfg(feature = "count")]
+    let src = {
+        let s = if in_check { "check" } else { crate::count::SRC.get() };
+        crate::count::mark(match s { "check" => "in check", "tt" => "eval from TT", "cache" => "eval from cache", _ => "net" });
+        crate::count::add(format!("main.src.{s}"), 1);
+        s
     };
     let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
     let corr_eval = raw_static_eval
@@ -2078,6 +2098,8 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
+#[cfg(feature = "count")]
+crate::count::add(format!("main.out.{src}.razor"), 1);
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
         }
@@ -2096,6 +2118,8 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             if se - margin >= beta {
+#[cfg(feature = "count")]
+crate::count::add(format!("main.out.{src}.rfp"), 1);
                 return se;
             }
         }
@@ -2161,6 +2185,8 @@ fn negamax_body(
                 return 0;
             }
             if score >= beta {
+#[cfg(feature = "count")]
+crate::count::add(format!("main.out.{src}.null cut"), 1);
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -2245,6 +2271,8 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+#[cfg(feature = "count")]
+crate::count::add(format!("main.out.{src}.probcut"), 1);
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2260,6 +2288,13 @@ fn negamax_body(
         }
     }
 
+#[cfg(feature = "count")]
+crate::count::add(format!("main.out.{src}.loop"), 1);
+    #[cfg(feature = "count")]
+    if src != "check" {
+        let why = if excluded.is_some() { "excluded" } else if pv_node { "pv" } else if depth <= 2 { "d1-2" } else if depth <= RFP_MAX_DEPTH { "d3-rfpmax" } else { "deep" };
+        crate::count::add(format!("main.loop.{src}.{why}"), 1);
+    }
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
@@ -2659,6 +2694,25 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
+                #[cfg(feature = "count")]
+                if !gives_check {
+                    use crate::count::*;
+                    lmr_end();
+                    CTX.set("lmr");
+                    let e = -engine.eval_cache.eval(board, child_key);
+                    let net = SRC.get() == "net";
+                    let fin = |r: i32| (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE).clamp(0, (depth - 2).max(0));
+                    let same = fin(r) == fin(r - crate::tunables::lmr_child_eval_1024());
+                    let hit = e > alpha - crate::tunables::lmr_child_eval_margin();
+                    add(format!("lmr.{}.{}", SRC.get(), if same { "cannot matter" } else if hit { "changes r" } else { "could matter" }), 1);
+                    if net {
+                        LMR_KEY.set((child_key, same));
+                    }
+                    CTX.set("lmr2");
+                    if engine.tt.probe(child_key).is_some_and(|e| e.static_eval().is_some()) {
+                        add(format!("lmr.{}.child has TT eval", SRC.get()), 1);
+                    }
+                }
                 if !gives_check
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
@@ -2907,6 +2961,8 @@ fn quiescence(
     if handoff.is_none() {
         search.nodes += 1;
     }
+    #[cfg(feature = "count")]
+    crate::count::add(if handoff.is_none() { "node.qs" } else { "handoff.qs" }, 1);
     if search.should_stop() {
         cold_path();
         return 0;
@@ -2954,8 +3010,16 @@ fn quiescence(
         }
     }
 
+    #[cfg(feature = "count")]
+    crate::count::mark("tt cut");
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
+    #[cfg(feature = "count")]
+    {
+        crate::count::add(if in_check { "qs.pastTT.check" } else { "qs.pastTT.nocheck" }, 1);
+        crate::count::CTX.set("qs");
+        crate::count::SRC.set("tt");
+    }
     let raw_static_eval = if in_check {
         None
     } else {
@@ -2964,6 +3028,13 @@ fn quiescence(
                 .and_then(|entry| entry.static_eval())
                 .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
         )
+    };
+    #[cfg(feature = "count")]
+    let src = {
+        let s = if in_check { "check" } else { crate::count::SRC.get() };
+        crate::count::mark(match s { "check" => "in check", "tt" => "eval from TT", "cache" => "eval from cache", _ => "net" });
+        crate::count::add(format!("qs.src.{s}"), 1);
+        s
     };
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
@@ -2975,6 +3046,8 @@ fn quiescence(
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
+#[cfg(feature = "count")]
+crate::count::add(format!("qs.out.{src}.stand pat"), 1);
             if stalemated(board, &mut search.move_buf) {
                 return 0;
             }
@@ -2988,6 +3061,8 @@ fn quiescence(
 
     board.generate_legal_moves(!in_check, &mut search.move_buf);
     if search.move_buf.is_empty() {
+#[cfg(feature = "count")]
+crate::count::add(format!("qs.out.{src}.no captures"), 1);
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
@@ -3009,6 +3084,8 @@ fn quiescence(
     );
 
     prefetch_captures(key, board, &picker, engine);
+    #[cfg(feature = "count")]
+    let mut tried = false;
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
@@ -3016,6 +3093,10 @@ fn quiescence(
             continue;
         }
         let early = prefetch_child(key, board, mv, engine);
+        #[cfg(feature = "count")]
+        {
+            tried = true;
+        }
 
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
@@ -3033,6 +3114,8 @@ fn quiescence(
         }
 
         if score >= beta {
+#[cfg(feature = "count")]
+crate::count::add(format!("qs.out.{src}.capture cut"), 1);
             engine
                 .tt
                 .store(
@@ -3053,6 +3136,8 @@ fn quiescence(
         }
     }
 
+    #[cfg(feature = "count")]
+    crate::count::add(format!("qs.out.{src}.{}", if tried { "all failed" } else { "no good capture" }), 1);
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
     let best = if best == -INF { alpha } else { best };
