@@ -5,6 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 T=$PWD
+mkdir -p out
 export HOME=${HOME:-/root} DEBIAN_FRONTEND=noninteractive
 export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$T/tgt
 RUST=1.99.1    # the desktop's
@@ -13,7 +14,7 @@ CUDA=12-8      # the desktop's; the newest toolkit that still knows its GTX 1080
 case ${1:-} in
 start)
     name=$2; shift 2
-    mkdir -p out; rm -f "out/$name.rc"
+    rm -f "out/$name.rc"
     nohup setsid bash "$0" step "$name" "$@" > "out/$name.log" 2>&1 < /dev/null &
     ;;
 step)
@@ -32,7 +33,7 @@ step)
     ;;
 build)
     set -e
-    mkdir -p src out
+    mkdir -p src
     tar xf src.tar -C src
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl \
