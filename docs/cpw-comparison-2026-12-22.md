@@ -123,9 +123,9 @@ where they matter they are not repeated here. Margins and sizes for anything bui
 |---|---|---|---|---|
 | 4 | Correction history keyed on threatened pieces | +2 | 12% | `idea-corr-pair-1222`. Needs a threat map at every evaluated node, so time it first |
 | 5 | Advanced passed pawn moves kept from pruning and reduced less | +1 | 9% | Rebuild `h1-adv-pawn-push`, limited to passed pawns |
-| 6 | Reverse futility skipped at nodes once on the PV | +1 | 8% | After proposal 2 (same lines). The PV flag already paid in LMR (+3.0 [0.5, 5.5]) |
-| 7 | IIR not applied at expected all-nodes | +0.5 | 7% | More nodes; the offline screen was noise |
-| 8 | Killers from two plies earlier | +0.5 | 6% | Another form of information we have |
+| 6 | Reverse futility skipped at nodes once on the PV | +1 | 8% | After proposal 2 (same lines). The PV flag already paid in LMR (+3.0 [0.5, 5.5]). **Closed 23 Dec:** a deeper search overturns 7.2% of these prunes, three times the usual rate, but they are only 0.04% of all prunes. No games |
+| 7 | IIR not applied at expected all-nodes | +0.5 | 7% | More nodes; the offline screen was noise. **Closed 23 Dec:** fewer wrong verdicts (4.7% to 3.4%) but 67% more nodes there, no better value than at cut nodes. No games |
+| 8 | Killers from two plies earlier | +0.5 | 6% | Another form of information we have. **Closed 23 Dec:** brings the cutoff forward in 0.9% of cases and delays another in 3.3%. No games |
 | 9 | Safe quiet checks at the first quiescence ply | 0 | 6% | Rebase `qs-quiet-checks`; measure the node cost first |
 | 10 | Continuation history further back | +0.5 | 6% | Only if `stack-1222` passes |
 | 11 | Growing aspiration steps | +0.3 | 4% | Setting exists; for a parameter tune, not a test of its own |

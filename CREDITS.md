@@ -51,11 +51,15 @@ If you believe something is missing or wrong, please open an issue.
 - **Remembering that a position was on the principal variation** in its hash entry, and reducing its moves less:
   a publicly described idea used by several open-source engines; the terms and values are our own.
 - **NNUE** (efficiently updatable neural network evaluation): Yu Nasu, 2018. The overall network shape follows common
-  practice; the input blocks chosen by material, the kernels and the trainers (`tools/nnue-trainer*`) are our own; training data is listed under "Training data" below (see `docs/nnue.md`).
+  practice; the kernels and the trainers (`tools/nnue-trainer*`) are our own; training data is listed under "Training data" below (see `docs/nnue.md`).
   Methods we use that are common in current NNUE engines: king-bucketed and factorised inputs, clipped and
   squared-clipped activations (SCReLU), pairwise products of the accumulator halves, a sparse first layer, output
   buckets, and the accumulator refresh cache ("finny tables", generally attributed to Finn Eggers of Koivisto).
   Many of them are described with [Stockfish's nnue-pytorch](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue.md).
+- **Material experts in the network's input layer** (after 1.0): the idea comes from the public write-ups of
+  [Triumviratus](https://github.com/Tors3/Triumviratus) 8.0 (input weights chosen by the material on the board) and
+  8.1 (chosen separately for each side, by the material it faces). The implementation, the material boundaries, the
+  training and the comparison of several layouts in games are our own.
 - **Skipping training positions whose game result contradicts the score**: the idea is known from nnue-pytorch; our
   formula is a different one.
 - **Upcoming-repetition (cycle) detection with cuckoo tables**: Marcel van Kervinck's published method.

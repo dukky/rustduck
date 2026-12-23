@@ -34,7 +34,9 @@ Check a download:
 
 **Evaluation**
 - A larger network: each side's feature weights now come in four sets, chosen by how much material the opponent
-  has left. It was trained further on the same kind of data as before (see "Credits and licences").
+  has left. That idea comes from the public write-ups of [Triumviratus](https://github.com/Tors3/Triumviratus); the
+  implementation, the material boundaries and the training are our own. The network was trained further on the same
+  kind of data as before (see "Credits and licences").
 - The network's last layer is stored more finely, so less is lost to rounding.
 
 **Speed**
