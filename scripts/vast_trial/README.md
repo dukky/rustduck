@@ -4,7 +4,7 @@
 documentation on that day ([billing](https://docs.vast.ai/guides/reference/billing.md),
 [API keys](https://docs.vast.ai/guides/reference/api-keys.md), [API](https://docs.vast.ai/api-reference/instances/create-instance.md)).
 
-The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for about 25 to 30 minutes each, and answers:
+The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for about 35 to 40 minutes each, and answers:
 
 1. Does our trainer build and run there, with the same results as at home?
 2. How many positions per second at full size (H1536, `kb16m-q4` and `kb64-a`), and what limits it: GPU, CPU or data reading?
@@ -44,7 +44,7 @@ The rented GPU is compared with our CPU trainer and with our own 1080 Ti (`refer
 
 - **Limit $2 for all runs together**, kept in `ledger.json`. Before renting, the worst case (highest hourly price, full time plus 5 minutes, all
   traffic) is booked; if it does not fit, nothing is rented. After the machine is gone the real time replaces it.
-- Price caps with disk: $0.60/h for a 4090 and 50 minutes, $0.90/h for a 5090 and 40 minutes. Together at most about $1.56.
+- Price caps with disk: $0.60/h for a 4090 and 50 minutes, $0.90/h for a 5090 and 48 minutes. Together at most about $1.68.
 - Only verified on-demand machines with one GPU, 12 CPU threads, 24 GB memory, a disk of 500 MB/s, 98% reliability and traffic at $0.03/GB or less.
 - **A machine is destroyed by four independent things:** the script, when it ends for any reason (error, Ctrl-C, timeout); a watchdog process on the
   desktop; a timer on the machine, which must prove that it can reach Vast before any work starts; and Vast, when the credit is gone. The trial

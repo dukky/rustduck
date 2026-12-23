@@ -38,7 +38,7 @@ TRAFFIC = (5.0, 0.5)        # GB down and up, generous: image, packages, compile
 MAX_TRAFFIC_PRICE = 0.03    # $/GB
 GPUS = {                    # highest price per hour with disk, and minutes until the machine is gone whatever happens
     "RTX 4090": (0.60, 50),
-    "RTX 5090": (0.90, 40),
+    "RTX 5090": (0.90, 48),
 }
 FILES = ("NOTICE.txt", "check.bin", "init.bin", "sample.rfp", "speed.rfp", "src.tar")
 LAYOUTS = ("kb16m-q4", "kb64-a")
