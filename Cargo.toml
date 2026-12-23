@@ -7,6 +7,9 @@ license = "Apache-2.0"
 [features]
 # SPSA builds: search constants in src/tunables.rs become UCI spin options.
 tune = []
+# SPSA branch only, never merge: OpenBench builds with `make` (default features) and its
+# match runner drops options that `uci` does not list, so `tune` is on by default here.
+default = ["tune"]
 # Scalar move writing only (no AVX-512 / NEON kernels), for A/B measurement.
 scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
