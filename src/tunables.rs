@@ -74,9 +74,15 @@ tunables! {
     se_tt_depth_slack, "SeTtDepthSlack", 3, 0, 8;
     se_verify_depth_offset, "SeVerifyDepthOffset", 2, -2, 6;
     se_multicut_blend_16, "SeMultiCutBlend16", 0, 0, 16;
-    // Singular path budget: plies (x4) per singular extension on a root path
+    // Singular path budget: plies (x4) per ply of singular extension on a root path
     // (8 = one per 2 plies, the 4 Dec se-cheap-v1 setting).
     se_path_plies_x4, "SePathPliesX4", 8, 4, 24;
+    // Double singular extension at non-PV nodes when the alternatives score more than this
+    // below the singular beta; the maximum = off. 48 is about the median gap of non-PV
+    // singular moves (16.6k of them, 40 positions at depth 15), so about half of that sample gets two plies.
+    // Double extensions are common in current engines (public forum posts); node type, margin and
+    // budget here come from our own counts.
+    se_double_margin, "SeDoubleMargin", 48, 0, 100000;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
