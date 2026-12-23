@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""The full-size kb64-a training run (docs/archive/kb64a-full-run.md).
+
+prepare --machine M --route remap|full   print the pin: every input with its checksum (makes remap.bin if it is missing, trains nothing)
+run --pin F --pin-sha256 H               run, or go on after a stop or a reboot (the same command)
+status --machine M                       the last lines of the log
+
+Everything that differs between the desktop and a rented machine is in MACHINES. Each stage is the shipped
+net's stage (experts-s4, then net-expcont) with the same data, seeds, rates and batch order; only the
+king-bucket layout differs, so its logs are the control. Checkpoints are written four times per epoch. After
+a reboot the trainer goes on with the saved weights, optimizer and rate, but with a new shuffle of the data.
+"""
+import argparse
+import array
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+HOME = Path.home()
+AGENTS, DATA, RENTED = HOME / "agent-runs", HOME / "rustduck-data", Path("/root/kb64a")
+# The only place with machine paths and settings.
+MACHINES = {
+    "desktop": {
+        "root": AGENTS / "kb64a-full",
+        "lock": AGENTS / "nets-gpu.lock",                   # shared with every other GPU job there
+        "cpu": AGENTS / "q4-merge/bin/nnue-trainer",        # the reviewed trainers of the 1/10 arms a-s1 and a-s2
+        "gpu": AGENTS / "q4-merge/bin/nnue-trainer-cuda",
+        "remapper": AGENTS / "kb64a-full/bin/nnue-trainer",  # built from this branch; only makes remap.bin
+        "manifest": AGENTS / "gpu1221/mix-files.txt",
+        "val-g13": DATA / "val-g13.bin", "val-g19": DATA / "val-g19.bin", "val-t80-mar": DATA / "t80/val-t80-mar.bin",
+        "init-full": DATA / "block2/Hm1.bin",
+        "remap-from": Path("/mnt/e/rd-expfull2-1218/final.bin"),
+        "remap-sample": AGENTS / "q4-full/sample.bin",
+        "held-out": [(DATA, "val*"), (DATA / "t80", "val*"), (DATA / "t80", "*2024-03*"), (DATA, "**/leafset*")],
+        "smi": "/usr/lib/wsl/lib/nvidia-smi",
+        "libraries": f"{HOME}/cuda-12.8/targets/x86_64-linux/lib:/usr/lib/wsl/lib",
+        "prefix": ["nice", "-n", "19", "ionice", "-c", "3", "taskset", "-c", "4-7"],
+        "threads": 2, "loader-threads": 0,
+        "watts": 150.5,                                     # the owner's limit; read, never set
+        "binaries": True,                                   # the trainers must be the reviewed files
+    },
+    "rented": {     # one folder, filled as the plan's "On a rented GPU" says
+        "root": RENTED / "run",
+        "lock": RENTED / "gpu.lock",
+        "cpu": RENTED / "nnue-trainer",
+        "gpu": RENTED / "nnue-trainer-cuda",
+        "remapper": RENTED / "nnue-trainer",
+        "manifest": RENTED / "data/sources.list",           # written by r2.py download
+        "val-g13": RENTED / "val/val-g13.bin", "val-g19": RENTED / "val/val-g19.bin",
+        "val-t80-mar": RENTED / "val/val-t80-mar.bin",
+        "init-full": RENTED / "Hm1.bin",
+        "remap-from": RENTED / "final.bin",
+        "remap-sample": RENTED / "sample.bin",
+        "held-out": [(RENTED / "val", "val*")],
+        "smi": "nvidia-smi",
+        "libraries": "",
+        "prefix": [],
+        "threads": 4, "loader-threads": 6,                  # nets are byte-identical for any number of threads
+        "watts": None,
+        "binaries": False,                                  # built there: their source is checked instead
+    },
+}
+M = MACHINES["desktop"]     # the pin's machine once it is read
+SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
+SOURCE_SHA256 = "4a417db1d9eb1ba3be15b77dd252a8536b74452b6fcc3383626187528aadc2d1"
+ROOT = M["root"]
+RUN = ROOT                  # ROOT/<route> once the pin is read
+LAYOUT, LAYOUT_ID = "kb64-a", 14
+HIDDEN, BATCH = 1536, 16384
+N = 8541655304          # one epoch of the shipped recipe
+SUB = N // 4            # one trainer epoch here: a checkpoint about every 36 minutes
+NET_BYTES = 151851552
+FT_WEIGHTS = 64 * 768 * HIDDEN
+PARAMS, FACTORISER = NET_BYTES // 2, 768 * HIDDEN
+MIN_FREE = 22 * 1024 ** 3     # below it: a warning in the log
+STOP_FREE = 6 * 1024 ** 3     # below it: the run stops
+STALL = 15 * 60         # seconds without a progress line
+POLL = 20               # seconds between looks at the log
+EXIT_BUSY, EXIT_RULE = 75, 3
+CHECKSUMS = {
+    "cpu": "8ceba10d835b30a2b9fd069f22d8f04a4fbf2c7aa0b51b8108bdea6efeb671e7",
+    "gpu": "7871169b047c8e9c089d8697b3abf8b9026cd0eb9ea188668d75b263d77c6d37",
+    "sources": "bdcf294ee88336bc565ca255eeafdea5b992ec6feb2fadf909f05614f6ae1a23",  # name and size of the 116 files, in order
+    "val-g13": "8534f98f187cab6558d8132ad2132d8cece349d403bb64bd39ae498c25aed139",
+    "val-g19": "cc197d3b6c0d5de90a9a200e436e0db1f2aeb68cea2b5b97c1ea23fe2f2fcc29",
+    "val-t80-mar": "4a9e293275e1b1eab286a6073918bcd7d6de42498f999cbcd9ae99105ea7e095",
+    "init-full": "ba36caaa52a1ccedcbab55cf8067a48fa07f493ab71ffad24a35a8ad9df53690",
+    "init-remap": "@@REMAP@@",
+    "remap-from": "a011f02a62b60f707f6bffd704443264b46e84613778fb2df9f2449854bfafa6",
+    "remap-sample": "94b0db18410e2f657c3dfadfa46f76671908560a3714c9d91a44635737ed3d88",
+}
+D = Decimal
+# ref: the shipped net's quantised val-g13 loss after each quarter-epoch count listed.
+# stop: {quarter-epochs: how far above ref the run may be}; above that it stops for a decision.
+# limit: a training or validation loss above this means the run has gone wrong.
+STAGES = {
+    "main": {"epochs": 32, "lr": "2e-4", "seed": 1, "extra": ["--factorise"], "limit": D("0.0205"),
+             "ref": {4: D("0.019009"), 8: D("0.018905"), 12: D("0.018818"), 16: D("0.018712"),
+                     20: D("0.018569"), 24: D("0.018473"), 28: D("0.018432"), 32: D("0.018433")},
+             "stop": {8: D("0.000050"), 16: D("0.000000"), 32: D("0.000010")}},
+    "cont": {"epochs": 16, "lr": "5e-5", "seed": 3, "extra": [], "limit": D("0.0200"),
+             "ref": {4: D("0.018489"), 8: D("0.018465"), 12: D("0.018425"), 16: D("0.018415")},
+             "stop": {4: D("0.000100"), 8: D("0.000030"), 16: D("0.000010")}},
+    "qat": {"epochs": 3, "lr": "1e-5", "seed": 4, "extra": ["--ft-step", "4", "--keep-best"], "limit": D("0.0195"),
+            "ref": {1: D("0.018430"), 2: D("0.018428"), 3: D("0.018408")}, "stop": {}},
+}
+ROUTES = {"remap": ["cont", "qat"], "full": ["main", "cont", "qat"]}
+START = {"remap": "@@START@@", "full": "0.019898"}   # float val-g13 loss of the init
+SHIPPED = {"val-g19": "0.019015", "val-t80-mar": "0.023369", "val-g13": "0.018408"}
+NUM = r"([0-9.]+|-?nan|-?inf|NaN)"
+EPOCH = re.compile(rf"^epoch (\d+) lr \S+ train {NUM} val {NUM} \(quantized {NUM}\)", re.M)
+PROGRESS = re.compile(rf"^progress .*?([\d.]+)M pos/s overall, ETA \S+ UTC \((\d+) min\), train {NUM}", re.M)
+
+
+class Stop(Exception):
+    pass
+
+
+class RuleStop(Stop):
+    pass
+
+
+def need(ok, message):
+    if not ok:
+        raise Stop(message)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def log(message):
+    line = f"{now().isoformat(timespec='seconds')} {message}"
+    print(line, flush=True)
+    with (RUN / "summary.log").open("a") as f:
+        print(line, file=f)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_json(path, value):
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w") as f:
+        f.write(json.dumps(value, indent=1, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def copy_synced(src, dst, size=None):
+    """Copy (the first `size` bytes of) src to dst; dst is always whole or absent."""
+    left = src.stat().st_size if size is None else size
+    tmp = dst.with_name(dst.name + ".tmp")
+    with src.open("rb") as a, tmp.open("wb") as b:
+        while left:
+            block = a.read(min(left, 1 << 24))
+            need(block, f"{src} is too short")
+            b.write(block)
+            left -= len(block)
+        b.flush()
+        os.fsync(b.fileno())
+    os.replace(tmp, dst)
+
+
+# ---------------------------------------------------------------- inputs
+
+def use(machine):
+    global M, ROOT, RUN
+    M = MACHINES[machine]
+    ROOT = RUN = M["root"]
+
+
+def path_of(key):
+    return ROOT / "remap.bin" if key == "init-remap" else M[key]
+
+
+def source_sha256():
+    """Checksum of the two trainers' source files, in a fixed order."""
+    h = hashlib.sha256()
+    for crate in ("nnue-trainer", "nnue-trainer-cuda"):
+        d = SOURCE / crate
+        files = [p for p in d.rglob("*") if p.is_file() and "target" not in p.relative_to(d).parts and p.suffix != ".md"]
+        for p in sorted(files, key=lambda p: p.relative_to(SOURCE).as_posix()):
+            h.update(f"{p.relative_to(SOURCE).as_posix()} {sha256(p)}\n".encode())
+    return h.hexdigest()
+
+
+def make_remap():
+    """remap.bin, the start of route A: the shipped net's first stage with its rows remapped to LAYOUT."""
+    out = path_of("init-remap")
+    if out.exists():
+        return
+    for k in ("remap-from", "remap-sample"):
+        need(sha256(M[k]) == CHECKSUMS[k], f"{M[k]} is not the reviewed file")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_suffix(".part")
+    r = subprocess.run([*M["prefix"], str(M["remapper"]), "remap", "--net", str(M["remap-from"]), "--from", "kb16m-s4",
+                        "--king-buckets", LAYOUT, "--data", str(M["remap-sample"]), "--out", str(part)],
+                       capture_output=True, text=True)
+    need(r.returncode == 0, f"remap failed: {r.stderr[-300:]}")
+    out.with_suffix(".log").write_text(r.stdout)
+    os.replace(part, out)
+
+
+def make_pin(machine, route):
+    if not M["binaries"]:
+        need(source_sha256() == SOURCE_SHA256, f"{SOURCE} is not the reviewed trainer source")
+    inputs = {}
+    for k in ("cpu", "gpu", "val-g13", "val-g19", "val-t80-mar", f"init-{route}"):
+        inputs[k] = {"path": str(path_of(k)), "sha256": sha256(path_of(k))}
+        need(k in ("cpu", "gpu") and not M["binaries"] or inputs[k]["sha256"] == CHECKSUMS[k],
+             f"{path_of(k)} is not the reviewed file")
+    banned = {(p.stat().st_dev, p.stat().st_ino) for d, pattern in M["held-out"] for p in d.glob(pattern) if p.is_file()}
+    need(len(banned) >= 3, "the held-out files are not where they should be")
+    sources, seen, names = [], set(), hashlib.sha256()
+    for line in M["manifest"].read_text().splitlines():
+        p = M["manifest"].parent / line     # an absolute line stays as it is
+        st = p.stat()
+        node = (st.st_dev, st.st_ino)
+        real = p.resolve()
+        need(node not in banned, f"{p} is a held-out file")
+        need(not re.search(r"val|leafset|2024-03|mar", p.name + real.name), f"{p} looks like a held-out file")
+        need(node not in seen, f"{p} is listed twice")
+        need(not str(real).startswith("/mnt/"), f"{p} is on a slow or unreliable drive")
+        seen.add(node)
+        names.update(f"{real.name} {st.st_size}\n".encode())
+        sources.append([str(p), st.st_size, st.st_mtime_ns])
+    need(names.hexdigest() == CHECKSUMS["sources"], f"{len(sources)} training files, not the 116 of the shipped net in their order")
+    return {"machine": machine, "route": route, "launcher": sha256(Path(__file__).resolve()), "inputs": inputs, "sources": sources}
+
+
+# ---------------------------------------------------------------- the trainer
+
+def environment():
+    extra = [k for k in os.environ if k.startswith("NNUE_")]
+    need(not extra, f"unset {extra}")
+    lib = {"LD_LIBRARY_PATH": M["libraries"]} if M["libraries"] else {}
+    return {**os.environ, "NNUE_CUDA_HEAD_CH": "1024", **lib}
+
+
+def command(pin, stage, start, out, key="gpu", smoke_val=None):
+    s = STAGES[stage]
+    c = M["prefix"] + [pin["inputs"][key]["path"], "train"]
+    for path, _, _ in pin["sources"]:
+        c += ["--data", path]
+    c += ["--epochs", str(s["epochs"]), "--epoch-size", str(SUB), "--stream-stride", "4", "--loader-threads", str(M["loader-threads"]),
+          "--hidden", str(HIDDEN), "--buckets", "8", "--threads", str(M["threads"]), "--head", "pairwise", "--batch", str(BATCH),
+          "--king-buckets", LAYOUT, "--lr", s["lr"], "--lr-end", "1e-6", "--wdl-skip", "4", "--lambda", "0.5",
+          "--seed", str(s["seed"]), *s["extra"], *start, "--out", str(out)]
+    if smoke_val:
+        c += ["--shuffle-buffer", "1048576", "--val", str(smoke_val), "--max-batches", "8", "--checkpoint", "/dev/null"]
+    else:
+        c += ["--shuffle-buffer", "67108864", "--val", pin["inputs"]["val-g13"]["path"]]
+    return c + (["--half"] if key == "gpu" else [])
+
+
+def one(pattern, text, what):
+    m = re.findall(pattern, text, re.M)
+    need(len(m) == 1, f"{len(m)} lines with the {what}, one expected")
+    return m[0]
+
+
+def number(text, what):
+    v = D(text) if re.fullmatch(r"[0-9.]+", text) else None
+    need(v is not None, f"{what} is {text}")
+    return v
+
+
+def smoke(pin, stage, start, lock):
+    """Eight batches on the CPU and on the GPU must agree, and the QAT export must be on its grid."""
+    val = RUN / "smoke-val.bin"
+    with open(pin["inputs"]["val-g13"]["path"], "rb") as f:
+        val.write_bytes(f.read(32 * 32768))
+    rows = {}
+    made = [val]
+    for name, st, key, begin in (("cpu", stage, "cpu", start), ("gpu", stage, "gpu", start), ("qat", "qat", "gpu", None)):
+        out = RUN / f"smoke-{name}.bin"
+        begin = begin or ["--init", str(RUN / "smoke-gpu.bin")]
+        with (RUN / f"smoke-{name}.log").open("w") as f:
+            r = subprocess.run(command(pin, st, begin, out, key, val), stdout=f, stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL, env=environment(), pass_fds=(lock.fileno(),))
+        text = (RUN / f"smoke-{name}.log").read_text()
+        need(r.returncode == 0, f"smoke test {name} failed: {text[-300:]}")
+        need(("kernels cuda (" in text) == (key == "gpu"), f"smoke test {name} used the wrong backend")
+        begin_loss = one(rf"^start val loss {NUM} \(quantized {NUM}\)", text, "start loss")
+        rows[name] = [number(x, "smoke loss") for x in (*begin_loss, *one(EPOCH.pattern, text, "epoch")[1:])]
+        made += [out, *RUN.glob(f"smoke-{name}.e*.bin"), out.with_suffix(".progress")]
+    for a, b, tol in zip(rows["cpu"], rows["gpu"], (1, 1, 100, 30, 30)):
+        need(abs(a - b) <= D(tol).scaleb(-6), f"CPU and GPU disagree: {a} and {b}")
+    w = array.array("h")
+    with (RUN / "smoke-qat.bin").open("rb") as f:
+        w.fromfile(f, FT_WEIGHTS)
+    need(max(w) <= 508 and min(w) >= -508 and not any(x & 3 for x in w), "the QAT export is off its grid")
+    log(f"smoke test passed: start {rows['gpu'][0]}, CPU {rows['cpu'][3]} GPU {rows['gpu'][3]}, QAT on its grid")
+    for p in made:
+        p.unlink(missing_ok=True)
+
+
+def checkpoint_seen(path, stage):
+    fac = "--factorise" in STAGES[stage]["extra"]
+    need(path.stat().st_size == 40 + 12 * (PARAMS + fac * FACTORISER), f"{path} has the wrong size")
+    with path.open("rb") as f:
+        magic, h, word, step, seen = struct.unpack("<8s4Q", f.read(40))
+    need((magic, h, word) == (b"RFNNT2\0\0", HIDDEN, 8 | LAYOUT_ID << 32 | fac << 40 | 2 << 56),
+         f"{path} is from another net")
+    need(step * BATCH == seen and 0 < seen < STAGES[stage]["epochs"] * SUB + BATCH, f"{path}: impossible progress")
+    return seen
+
+
+def gpu_state():
+    r = subprocess.run([M["smi"], "--query-gpu=power.limit,temperature.gpu",
+                        "--format=csv,noheader,nounits"], capture_output=True, text=True)
+    m = re.match(r"\s*([\d.]+),\s*(\d+)", r.stdout)
+    need(r.returncode == 0 and m, "nvidia-smi does not answer")
+    return float(m[1]), int(m[2])
+
+
+def free_bytes():
+    s = os.statvfs(RUN)
+    return s.f_bavail * s.f_frsize
+
+
+def epochs_so_far(stage):
+    rows = {}
+    for path in sorted(RUN.glob(f"{stage}.log*"), key=lambda p: int(p.suffix[4:])):
+        for k, train, val, quant in EPOCH.findall(path.read_text(errors="replace")):
+            rows[int(k)] = (train, val, quant)
+    return rows
+
+
+def end_trainer(proc):
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def stop_rule(stage, k, row, past_stop):
+    s = STAGES[stage]
+    if k in s["stop"] and not past_stop:
+        gap = D(row[2]) - s["ref"][k]
+        if gap > s["stop"][k]:
+            raise RuleStop(f"stop rule: {stage} {k} is {gap:+} against the shipped net, limit {s['stop'][k]:+}")
+
+
+def epoch_done(stage, k, row, past_stop):
+    """Checks and saves one quarter epoch (one epoch of the QAT stage)."""
+    s = STAGES[stage]
+    for x in row:
+        need(number(x, f"{stage} {k}: loss") <= s["limit"], f"{stage} {k}: loss {x} is above {s['limit']}")
+    ckpt = RUN / f"{stage}.ckpt"
+    need(checkpoint_seen(ckpt, stage) // SUB == k, f"{ckpt} is not the checkpoint of {stage} {k}")
+    copy_synced(ckpt, RUN / f"{stage}.safe.ckpt")
+    if stage == "qat":  # weights without the optimizer, for the finer output layer
+        copy_synced(ckpt, RUN / f"qat.e{k}.wts", 40 + 4 * PARAMS)
+    elif (k - 1) % 4:   # keep the nets of whole epochs only
+        (RUN / f"{stage}.e{k - 1}.bin").unlink(missing_ok=True)
+    note = ""
+    if k in s["ref"]:
+        gap = D(row[2]) - s["ref"][k]
+        note = f", shipped net at this point {s['ref'][k]}: {gap:+}"
+    log(f"{stage} {k}/{s['epochs']}: train {row[0]} val-g13 {row[1]} (quantised {row[2]}){note}")
+    stop_rule(stage, k, row, past_stop)
+
+
+def later_seconds(route, stage, rate):
+    left = ROUTES[route][ROUTES[route].index(stage) + 1:]
+    return sum(STAGES[x]["epochs"] * SUB / rate for x in left) + 600
+
+
+def watch(proc, path, stage, route, past_stop):
+    done, last_line, last_time, last_note = set(), "", time.time(), 0.0
+    while True:
+        over = proc.poll() is not None
+        text = path.read_text(errors="replace")
+        for k, *row in EPOCH.findall(text):
+            if int(k) not in done:
+                done.add(int(k))
+                epoch_done(stage, int(k), row, past_stop)
+        rows = list(PROGRESS.finditer(text))
+        if rows:
+            line = rows[-1][0]
+            need(number(rows[-1][3], "training loss") <= STAGES[stage]["limit"], f"training loss {rows[-1][3]}")
+            if line != last_line:
+                last_line, last_time = line, time.time()
+                if time.time() - last_note >= 3600:
+                    last_note = time.time()
+                    left = int(rows[-1][2]) * 60 + later_seconds(route, stage, float(rows[-1][1]) * 1e6)
+                    eta = now() + timedelta(seconds=left)
+                    watts, temp = gpu_state()
+                    log(f"{stage} {line.split(' (last')[0][9:]}, whole run ends {eta:%a %H:%M} UTC, "
+                        f"limit {watts:.0f} W, {temp} C, {free_bytes() / 1024**3:.0f} GB free")
+                    if free_bytes() < MIN_FREE:
+                        log("WARNING: under 22 GB free on /")
+        need(free_bytes() > STOP_FREE, "the disk is almost full")
+        if over:
+            return
+        need(time.time() - last_time < STALL, f"no progress for {STALL // 60} minutes")
+        try:
+            proc.wait(POLL)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def run_stage(pin, stage, init, lock, args):
+    receipt = RUN / f"{stage}.json"
+    if receipt.exists():
+        r = json.loads(receipt.read_text())
+        need(sha256(r["net"]) == r["sha256"], f"{r['net']} changed")
+        return Path(r["net"])
+    need(free_bytes() >= MIN_FREE + 5 * 1024 ** 3, f"{free_bytes() / 1024**3:.0f} GB free, 27 needed to start a stage")
+    safe, seen = RUN / f"{stage}.safe.ckpt", 0
+    start = ["--init", str(init)]
+    if safe.exists():
+        seen = checkpoint_seen(safe, stage)
+        start = ["--resume", str(safe)]
+        for k, row in epochs_so_far(stage).items():
+            stop_rule(stage, k, row, args.past_stop)
+    if stage == ROUTES[pin["route"]][0] or seen:
+        smoke(pin, stage, start if not seen else ["--init", str(init)], lock)
+    attempt = len(list(RUN.glob(f"{stage}.log*"))) + 1
+    path, out = RUN / f"{stage}.log{attempt}", RUN / f"{stage}.bin"
+    log(f"{stage}: start {' '.join(start)} at {seen / 1e9:.1f} of {STAGES[stage]['epochs'] * SUB / 1e9:.1f} billion positions")
+    with path.open("xb") as f:
+        proc = subprocess.Popen(command(pin, stage, start, out), stdin=subprocess.DEVNULL, stdout=f,
+                                stderr=subprocess.STDOUT, env=environment(), pass_fds=(lock.fileno(),))
+    try:
+        watch(proc, path, stage, pin["route"], args.past_stop)
+    finally:
+        end_trainer(proc)
+    text = path.read_text(errors="replace")
+    need(proc.returncode == 0, f"{stage}: the trainer ended with {proc.returncode}: {text[-300:]}")
+    first = one(rf"^start val loss {NUM} \(", text, "start loss")
+    if stage == ROUTES[pin["route"]][0] and not seen:
+        need(abs(number(first, "start loss") - D(START[pin["route"]])) <= D("0.000001"), f"start loss {first}")
+    rows = epochs_so_far(stage)
+    last = STAGES[stage]["epochs"]
+    need(sorted(rows) == list(range(1, last + 1)), f"{stage}: epochs {sorted(rows)}")
+    best = min(rows, key=lambda k: D(rows[k][2])) if stage == "qat" else last
+    net = RUN / f"{stage}.e{best}.bin"
+    need(net.stat().st_size == NET_BYTES, f"{net} has the wrong size")
+    write_json(receipt, {"net": str(net), "sha256": sha256(net), "epoch": best, "val-g13": rows[best][2],
+                         "attempts": attempt})
+    log(f"{stage}: done, {net.name}, val-g13 {rows[best][2]}, {attempt} attempt(s)")
+    for p in (RUN / f"{stage}.ckpt", safe):
+        p.unlink(missing_ok=True)
+    return net
+
+
+def evaluate(pin, net):
+    losses = {}
+    for name in SHIPPED:
+        c = M["prefix"] + [pin["inputs"]["cpu"]["path"], "eval", "--net", str(net), "--val", pin["inputs"][name]["path"],
+                          "--buckets", "8", "--king-buckets", LAYOUT, "--threads", "2"]
+        r = subprocess.run(c, capture_output=True, text=True, env=environment())
+        need(r.returncode == 0, f"eval failed: {r.stderr[-300:]}")
+        losses[name] = one(rf"val positions \d+ loss {NUM} ", r.stdout, "loss")
+    return losses
+
+
+def run(args):
+    global RUN
+    raw = args.pin.read_bytes()
+    need(hashlib.sha256(raw).hexdigest() == args.pin_sha256, "the pin is not the reviewed one")
+    pin = json.loads(raw)
+    use(pin["machine"])
+    RUN = ROOT / pin["route"]
+    RUN.mkdir(parents=True, exist_ok=True)
+    with M["lock"].open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("the GPU lock is taken: nothing started", file=sys.stderr)
+            return EXIT_BUSY
+        busy = subprocess.run(["pgrep", "-f", "[n]nue-trainer-cuda.* train"], stdout=subprocess.DEVNULL).returncode
+        need(busy == 1, "another GPU trainer is running")
+        try:
+            watts, _ = gpu_state()
+            need(M["watts"] is None or watts <= M["watts"] or args.power_ok,
+                 f"the card's limit is {watts:.0f} W (a reboot resets it). The owner sets 150 W on Windows; then run this again")
+            need(make_pin(pin["machine"], pin["route"]) == pin, "an input or this script changed since the review")
+            stored = RUN / "pin.json"
+            need(not stored.exists() or stored.read_bytes() == raw, f"{RUN} holds a run with another pin")
+            stored.write_bytes(raw)
+            net = Path(pin["inputs"][f"init-{pin['route']}"]["path"])
+            for stage in ROUTES[pin["route"]]:
+                net = run_stage(pin, stage, net, lock, args)
+            losses = evaluate(pin, net)
+            write_json(RUN / "done.json", {"net": str(net), "sha256": sha256(net), "losses": losses, "shipped": SHIPPED,
+                                           "weights": str(net.with_suffix(".wts"))})
+            log("DONE " + ", ".join(f"{k} {v} (shipped {SHIPPED[k]})" for k, v in losses.items()))
+        except RuleStop as e:
+            log(f"STOPPED {e}. The checkpoint is kept; --past-stop goes on")
+            return EXIT_RULE
+        except (Stop, OSError, ValueError, KeyError, struct.error) as e:
+            log(f"FAILED {e}")
+            return 1
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("prepare")
+    a.add_argument("--machine", choices=MACHINES, required=True)
+    a.add_argument("--route", choices=ROUTES, required=True)
+    a = sub.add_parser("run")
+    a.add_argument("--pin", type=Path, required=True)
+    a.add_argument("--pin-sha256", required=True)
+    a.add_argument("--power-ok", action="store_true", help="the owner accepts the card's present power limit")
+    a.add_argument("--past-stop", action="store_true", help="go on although a stop rule fired")
+    a = sub.add_parser("status")
+    a.add_argument("--machine", choices=MACHINES, default="desktop")
+    args = p.parse_args()
+    try:
+        if args.cmd == "prepare":
+            use(args.machine)
+            if args.route == "remap":
+                make_remap()
+            print(json.dumps(make_pin(args.machine, args.route), indent=1, sort_keys=True))
+            return 0
+        if args.cmd == "status":
+            use(args.machine)
+            newest = max(ROOT.glob("*/summary.log"), key=lambda p: p.stat().st_mtime)
+            print("".join(newest.read_text().splitlines(True)[-12:]), end="")
+            return 0
+        return run(args)
+    except Stop as e:
+        print(f"FAILED {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    sys.exit(main())
