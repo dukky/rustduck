@@ -1063,6 +1063,43 @@ impl MovePicker {
     }
 }
 
+/// The mover's pawns whose push lands on its 5th to 7th rank as a passed
+/// pawn: the square ahead is empty and no enemy pawn stands further up the
+/// same or an adjacent file.
+#[inline(always)]
+fn passer_pushers(bb: &crate::bitboard::BoardBB, side: Color) -> u64 {
+    const NOT_A: u64 = 0xFEFE_FEFE_FEFE_FEFE;
+    const NOT_H: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+    let us = color_index(side);
+    let own = bb.pieces[us][0] & [0x0000_FFFF_FF00_0000, 0x0000_00FF_FFFF_0000][us];
+    if own == 0 {
+        return 0;
+    }
+    let enemy = bb.pieces[us ^ 1][0];
+    let wide = enemy | (enemy & NOT_A) >> 1 | (enemy & NOT_H) << 1;
+    let occ = bb.occ[0] | bb.occ[1];
+    // `held`: squares with an enemy pawn ahead of them, seen from `side`.
+    if us == 0 {
+        let mut held = wide >> 8;
+        held |= held >> 8;
+        held |= held >> 16;
+        held |= held >> 32;
+        own & !((held | occ) >> 8)
+    } else {
+        let mut held = wide << 8;
+        held |= held << 8;
+        held |= held << 16;
+        held |= held << 32;
+        own & !((held | occ) << 8)
+    }
+}
+
+/// A push of one of `pushers` that does not lose the pawn.
+#[inline(always)]
+fn safe_push(board: &Board, pushers: u64, mv: Move) -> bool {
+    pushers & 1 << mv.from() != 0 && see_ge(board, mv, 0)
+}
+
 /// The prefetch key includes side, old EP, ordinary piece movement
 /// and destination captures. Recompute only for other board changes.
 #[inline(always)]
@@ -2309,6 +2346,11 @@ fn negamax_body(
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
 
+    // Pushes of advanced passed pawns still to come: safe ones skip the move-count prune.
+    // Pruned there they would beat alpha about three times as often as the
+    // last quiets searched; where futility prunes them, a third as often.
+    let mut pushers = if in_check || beta - alpha > 1 || depth > 3 { 0 } else { passer_pushers(&board.bb, side) };
+
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
     // a move has been searched, either no ordinary quiet passes or all do.
@@ -2332,7 +2374,6 @@ fn negamax_body(
                 m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
             };
             if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
-                picker.bufs.unscored_quiets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
                 let lmp_limit = match depth {
@@ -2341,9 +2382,12 @@ fn negamax_body(
                     3 => engine.search_params.lmp_limit_d3,
                     _ => usize::MAX,
                 };
-                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1)
+                    || (pushers != 0 && picker.bufs.unscored_quiets.iter().any(|&mv| safe_push(board, pushers, mv)))
+                {
                     best = best.max(node_futility);
                 }
+                picker.bufs.unscored_quiets.clear();
             }
         }
         let Some((mv, stage)) = picker.next(board, engine) else {
@@ -2451,6 +2495,10 @@ fn negamax_body(
                 0
             };
 
+        // Drawn, so no longer among the pushes still to come.
+        let push = pushers & u64::from(quiet) << mv.from();
+        pushers ^= push;
+
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2475,11 +2523,11 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
-            if idx >= limit.max(1) {
+            if idx >= limit.max(1) && !safe_push(board, push, mv) {
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if crate::tunables::lmp_hist_mul_16() == 0 && pushers == 0 {
                     picker.bufs.quiets.clear();
                 }
                 continue;
@@ -3729,6 +3777,149 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn passer_pushers_matches_a_plain_scan() {
+        let of = |fen: &str| {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let got = passer_pushers(&board.bb, board.side_to_move);
+            // Square by square: push rank, empty square ahead, no enemy pawn beyond.
+            let (up, home) = if board.side_to_move == Color::White { (1, 0) } else { (-1, 7) };
+            let mut want = 0u64;
+            for from in 8..56i32 {
+                let (f, to) = (from & 7, from + 8 * up);
+                let is_pawn = |sq: i32, own: bool| {
+                    board.squares[sq as usize]
+                        .is_some_and(|p| p.kind == PieceType::Pawn && (p.color == board.side_to_move) == own)
+                };
+                let rank = ((to >> 3) - home) * up + 1;
+                let held = (0..64).any(|s| is_pawn(s, false) && ((s & 7) - f).abs() <= 1 && ((s >> 3) - (to >> 3)) * up > 0);
+                if is_pawn(from, true) && (5..=7).contains(&rank) && board.squares[to as usize].is_none() && !held {
+                    want |= 1 << from;
+                }
+            }
+            assert_eq!(got, want, "{fen}");
+            got
+        };
+        let sq = |s: &str| 1u64 << ((s.as_bytes()[1] - b'1') * 8 + s.as_bytes()[0] - b'a');
+        // Ranks: only pushes to the 5th, 6th and 7th; promotions are not quiet.
+        assert_eq!(of("4k3/P7/1P6/2P5/3P4/4P3/8/4K3 w - - 0 1"), sq("b6") | sq("c5") | sq("d4"));
+        assert_eq!(of("4k3/8/4p3/3p4/2p5/1p6/p7/4K3 b - - 0 1"), sq("d5") | sq("c4") | sq("b3"));
+        // Sides: the enemy's own runners are not the mover's.
+        assert_eq!(of("4k3/8/P7/8/8/7p/8/4K3 w - - 0 1"), sq("a6"));
+        assert_eq!(of("4k3/8/P7/8/8/7p/8/4K3 b - - 0 1"), sq("h3"));
+        // An enemy pawn ahead on the same or the next file, or a blocker.
+        assert_eq!(of("4k3/1p6/8/P1P5/8/8/8/4K3 w - - 0 1"), 0);
+        assert_eq!(of("4k3/3p4/8/8/3P4/8/8/4K3 w - - 0 1"), 0);
+        assert_eq!(of("4k3/8/3n4/3P4/8/8/8/4K3 w - - 0 1"), 0);
+        // Two files away, across the board edge, or passed by the push itself.
+        assert_eq!(of("4k3/2p5/8/P7/8/8/8/4K3 w - - 0 1"), sq("a5"));
+        assert_eq!(of("4k3/7p/P7/8/8/8/8/4K3 w - - 0 1"), sq("a6"));
+        assert_eq!(of("4k3/8/8/7p/8/8/P7/4K3 b - - 0 1"), sq("h5"));
+        assert_eq!(of("4k3/8/2p5/1P6/8/8/8/4K3 w - - 0 1"), sq("b5"));
+        // Random games, both sides.
+        let mut x = 0x1234_5678_9ABC_DEF1u64;
+        let mut seen = 0;
+        for _ in 0..200 {
+            let mut board = Board::new();
+            for _ in 0..160 {
+                let mut moves = Vec::new();
+                board.generate_legal_moves(false, &mut moves);
+                if moves.is_empty() {
+                    break;
+                }
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let mv = moves[(x % moves.len() as u64) as usize];
+                let _ = board.make_move(mv);
+                seen += (of(&crate::tune::board_to_fen(&board)) != 0) as u32;
+            }
+        }
+        assert!(seen > 1000, "{seen}");
+    }
+
+    /// The call site: a node whose only way above alpha is the push, ordered
+    /// last, with either the move-count or the futility prune set to drop
+    /// every late quiet. Only the first lets it through.
+    #[test]
+    fn search_keeps_a_safe_passer_push_from_the_move_count_prune() {
+        thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            let fails_high = |fen: &str, push: &str, by_count: bool| {
+                let (mut board, mut engine) = (Board::new(), EngineState::new());
+                board.set_fen(fen);
+                let p = &mut engine.search_params;
+                (p.lmp_limit_d1, p.futility_margin_d1) = if by_count { (1, 2000) } else { (200, 0) };
+                let mv = crate::movegen::parse_uci_move(&mut board, push).unwrap();
+                let side = board.side_to_move;
+                let threats = history_threats(&node_threat_maps(&board, &engine.search_params), &engine.search_params);
+                apply_history_delta(&mut engine, side, threats, mv, -4000);
+                let alpha = eval_for_side(&board) + 25;
+                let key = board_hash(&board, &engine.zobrist);
+                let mut search = Search::new(None);
+                negamax(
+                    &mut board, 1, alpha, alpha + 1, 1, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, None, false,
+                ) > alpha
+            };
+            assert!(fails_high("6k1/8/P7/8/8/8/8/6K1 w - - 0 1", "a6a7", true));
+            assert!(fails_high("6k1/8/8/8/8/p7/8/6K1 b - - 0 1", "a3a2", true));
+            // The rook takes the pawn: pruned like any other quiet.
+            assert!(!fails_high("6k1/4r3/P7/8/8/8/8/6K1 w - - 0 1", "a6a7", true));
+            assert!(!fails_high("6k1/8/P7/8/8/8/8/6K1 w - - 0 1", "a6a7", false));
+        }).unwrap().join().unwrap();
+    }
+
+    /// Dropping all quiets of a futile node at once gives the bound that
+    /// pruning them one by one gives: a safe push goes past the move count to
+    /// the futility prune, which raises the bound; a losing push does not.
+    #[test]
+    fn bulk_futility_keeps_the_bound_of_a_safe_passer_push() {
+        thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            for (fen, tt, safe) in [
+                ("6k1/8/P7/8/8/8/8/6K1 w - - 0 1", "g1h1", true),
+                ("6k1/8/8/8/8/p7/8/6K1 b - - 0 1", "g8h8", true),
+                ("6k1/4r3/P7/8/8/8/8/6K1 w - - 0 1", "g1h1", false),
+            ] {
+                let (mut board, mut engine) = (Board::new(), EngineState::new());
+                board.set_fen(fen);
+                engine.search_params.lmp_limit_d1 = 1;
+                engine.search_params.futility_margin_d1 = 60;
+                let eval = eval_for_side(&board);
+                let bound = eval + crate::tunables::futility_base() + 30;
+                let alpha = bound + 10; // below the razoring margin
+                let key = board_hash(&board, &engine.zobrist);
+                // A table move, so that the quiets are still unscored after it.
+                let tt = crate::movegen::parse_uci_move(&mut board, tt).unwrap();
+                engine.tt.store(key, 0, alpha + 500, Some(eval), Bound::Upper, Some(tt), false);
+                let mut search = Search::new(None);
+                let score = negamax(
+                    &mut board, 1, alpha, alpha + 1, 1, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, None, false,
+                );
+                assert!(search.nodes > 1, "{fen}: the table move was not searched");
+                assert_eq!(score == bound, safe, "{fen}: {score}, futility bound {bound}");
+                assert!(score <= bound, "{fen}: {score}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn safe_passer_push_needs_a_pusher_that_survives() {
+        let safe = |fen: &str, uci: &str| {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let mut moves = Vec::new();
+            board.generate_legal_moves(false, &mut moves);
+            let mv = moves.into_iter().find(|&m| crate::movegen::move_to_uci(m) == uci).unwrap();
+            safe_push(&board, passer_pushers(&board.bb, board.side_to_move), mv)
+        };
+        assert!(safe("4k3/8/8/3P4/8/8/8/4K3 w - - 0 1", "d5d6"));
+        assert!(!safe("8/4k3/8/3P4/8/8/8/4K3 w - - 0 1", "d5d6")); // the king takes it
+        assert!(safe("8/4k3/8/2PP4/8/8/8/4K3 w - - 0 1", "d5d6")); // unless it is guarded
+        assert!(!safe("4k3/8/8/3P4/8/8/8/4K3 w - - 0 1", "e1d1")); // not a push
+    }
 
     #[test]
     fn clock_limits_honour_movestogo() {

@@ -29,6 +29,9 @@ If you believe something is missing or wrong, please open an issue.
   [Chess Programming Wiki](https://www.chessprogramming.org/SEE_-_The_Swap_Algorithm).
 - **Threat-escape bonus** (quiets that take a piece away from a cheaper attacker are tried earlier): known from
   Stockfish 15-16; own code, one tuned bonus.
+- **Passed-pawn pushes kept from move-count pruning**: the wiki lists passed-pawn moves among the exemptions from
+  [late move reductions](https://www.chessprogramming.org/Late_Move_Reductions). Which pushes and which prune come
+  from our own searches.
 - **Opponent's clock in time management** (think longer when ahead on the clock): current Stockfish also uses the
   clock difference; our formula and its limits are our own.
 - **Threat-aware history** (quiet-move history indexed by whether the move's from- and to-squares are
