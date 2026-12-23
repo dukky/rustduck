@@ -9,6 +9,9 @@
 It never submits a test and never pushes to main. The engine reads the net at run time (EvalFile), so `games` compiles nothing.
 While `games` runs, this machine's OpenBench worker is stopped; it is started again whatever happens.
 """
+import sys
+if sys.path[0].endswith("scripts"):
+    del sys.path[0]         # this folder's queue.py would hide Python's own `queue`, which the thread pool needs
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -19,7 +22,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import time
 
 HOME = Path.home()
@@ -168,7 +170,6 @@ def agrees(net, fix, **env):
 
 
 def games(rehearse):
-    # By its path: with scripts/ on the module path, its queue.py would hide Python's own `queue`.
     spec = importlib.util.spec_from_file_location("head_check", REPO / "scripts/head_check.py")
     head_check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(head_check)
