@@ -1048,6 +1048,17 @@ pub(crate) struct Network {
     auto: u8,
 }
 
+/// Rows of `H` values from the file's neuron order to `head::lane` order.
+fn to_lanes<T: Copy + Default>(rows: &mut [T]) {
+    let mut old = [T::default(); H];
+    for row in rows.chunks_exact_mut(H) {
+        old.copy_from_slice(row);
+        for (i, &v) in old.iter().enumerate() {
+            row[head::lane(i)] = v;
+        }
+    }
+}
+
 #[path = "nnue_layout.rs"]
 mod layout;
 
@@ -1108,6 +1119,8 @@ impl Network {
             layout::reorder(&mut ft_b);
             layout::reorder(&mut out_w);
         }
+        to_lanes(&mut ft_b);
+        to_lanes(&mut out_w);
         let mut net = match packed {
             Some(shift) => {
                 // auto_kind of the weights `byte << shift`: i8 when they all
@@ -1118,6 +1131,7 @@ impl Network {
                 if reorder {
                     layout::reorder(ft8.bytes_mut());
                 }
+                to_lanes(ft8.bytes_mut());
                 if kind == ROW_PAIR32 {
                     ft8.pair(32);
                 }
@@ -1130,6 +1144,7 @@ impl Network {
                 if reorder {
                     layout::reorder(&mut ft_w);
                 }
+                to_lanes(&mut ft_w);
                 // FtStore auto: narrow rows when every feature weight fits
                 // (exact, fewer bytes per row); other nets keep the i16 kernels.
                 let mut net = Self::from_parts(ft_w, ft_b, out_w, out_b);
@@ -1265,9 +1280,16 @@ impl Network {
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(net_bytes(self.kb));
         let ft = self.ft_i16();
-        let all = ft.iter().chain(self.ft_b.iter()).chain(self.out_w.iter());
+        let mut all: Vec<i16> = ft.iter().chain(self.ft_b.iter()).chain(self.out_w.iter()).copied().collect();
+        // Back from `head::lane` order to the file's.
+        for row in all.chunks_exact_mut(H) {
+            let old = row.to_vec();
+            for (i, v) in row.iter_mut().enumerate() {
+                *v = old[head::lane(i)];
+            }
+        }
         let head = self.head.as_ref().map(|h| h.words()).unwrap_or(&[]);
-        for w in all.chain(self.out_b.iter()).chain(head.iter()) {
+        for w in all.iter().chain(self.out_b.iter()).chain(head.iter()) {
             out.extend_from_slice(&w.to_le_bytes());
         }
         out
