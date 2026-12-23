@@ -20,7 +20,7 @@ The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for ab
 4. Keys page, "API Keys", "+New": name `trial`; permissions only for instances (read and write), user (read) and "misc" (search). Not billing.
    The key is shown once.
 5. On the desktop, in the Ubuntu window, run this, paste the key, press Enter, then Ctrl-D:
-   `mkdir -p ~/.config/rustduck; (umask 077; cat > ~/.config/rustduck/vast-key)`
+   `mkdir -p ~/.config/rustduck; (umask 077; cat > ~/.config/rustduck/vast.key)`
 
 No SSH key is needed: the script makes one for each run. Afterwards the key can be deleted on the same page.
 

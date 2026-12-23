@@ -28,24 +28,22 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("RUSTDUCK_TRIAL_DIR", "~/agent-runs/vast-trial")).expanduser()
-KEY = Path("~/.config/rustduck/vast-key").expanduser()
+KEY = Path("~/.config/rustduck/vast.key").expanduser()
 API = "https://console.vast.ai/api"
 LABEL = "gpu-trial-"
 IMAGE = "nvidia/cuda:12.8.1-base-ubuntu24.04"
 LIMIT = 2.00                # dollars, all runs together; --limit can only lower it
 DISK = 32                   # GB
-TRAFFIC = (3.0, 0.5)        # GB down and up, generous: image, packages, compiler, sample; logs back
+TRAFFIC = (4.0, 0.5)        # GB down and up, generous: image, packages, compiler, sample; logs back
 MAX_TRAFFIC_PRICE = 0.03    # $/GB
 GPUS = {                    # highest price per hour with disk, and minutes until the machine is gone whatever happens
     "RTX 4090": (0.60, 50),
     "RTX 5090": (0.90, 40),
 }
-FILES = ("NOTICE.txt", "check.bin", "init.bin", "sample.rfp", "src.tar")
+FILES = ("NOTICE.txt", "check.bin", "init.bin", "sample.rfp", "speed.rfp", "src.tar")
 LAYOUTS = ("kb16m-q4", "kb64-a")
-# CPU against GPU on the desktop differed by at most (0, 0, 0, 2, 1) millionths after 8 batches; the launchers of the real
-# nets allow these. After 64 batches: README, "The check".
-TOL8 = (1, 1, 100, 30, 30)
-TOL64 = (1, 1, 100, 60, 60)
+# CPU against GPU on the desktop: at most 2 millionths in any loss, in six starts of real nets (8 batches).
+TOL = (1, 1, 10, 10, 10)
 MAIN, CONT, QAT = 8 * 8.54e9, 4 * 8.54e9, 3 * 2.14e9     # positions per stage (docs/archive/q4-full-run.md)
 DESKTOP = {"main": 0.90e6, "h12": 11.6, "h32": 32.4}     # positions/s and hours on the GTX 1080 Ti
 QAT_SLOWER = 0.95           # speed of the last stage against the second, on the desktop
@@ -173,7 +171,7 @@ def suitable(o, gpu, cap, minutes):
     return (str(o.get("gpu_name", "")).replace("_", " ") == gpu and o.get("num_gpus") == 1 and hourly(o) <= cap
             and o.get("verification") == "verified" and o.get("rentable") is not False and not o.get("rented") and not o.get("is_bid")
             and float(o.get("cuda_max_good") or 0) >= 12.8 and float(o.get("reliability") or o.get("reliability2") or 0) >= 0.98
-            and float(o.get("cpu_cores_effective") or 0) >= 8 and float(o.get("cpu_ram") or 0) >= 24000
+            and float(o.get("cpu_cores_effective") or 0) >= 12 and float(o.get("disk_bw") or 0) >= 500 and float(o.get("cpu_ram") or 0) >= 24000
             and float(o.get("inet_down") or 0) >= 200 and max(float(o.get("inet_down_cost") or 0), float(o.get("inet_up_cost") or 0)) <= MAX_TRAFFIC_PRICE
             and float(o.get("duration") or 0) >= 86400)
 
@@ -244,9 +242,9 @@ class Ssh:
             tar.kill()
 
 
-def trainer(layout, *more, half=True, exe="./nnue-trainer-cuda", factorise=True, prof=False):
+def trainer(layout, *more, half=True, exe="./nnue-trainer-cuda", factorise=True, prof=False, data="sample.rfp"):
     env = ["env", "NNUE_CUDA_HEAD_CH=1024", "NNUE_PROGRESS_SECS=5"] + (["NNUE_CUDA_PROF=1"] if prof else [])
-    return [*env, exe, "train", "--data", "sample.rfp", "--val", "check.bin", "--stream-stride", "4", "--hidden", "1536", "--buckets", "8",
+    return [*env, exe, "train", "--data", data, "--val", "check.bin", *([] if data == "pool.bin" else ["--stream-stride", "4"]), "--hidden", "1536", "--buckets", "8",
             "--head", "pairwise", "--batch", "16384", "--wdl-skip", "4", "--lambda", "0.5", "--seed", "1", "--lr", "2e-4", "--lr-end", "1e-6",
             "--king-buckets", layout, *(["--factorise"] if factorise else []), *(["--half"] if half else []), *map(str, more)]
 
@@ -271,11 +269,20 @@ def agree(got, want, tol):
 
 def speed(text):
     """Positions per second over the steady part of a run: (mean, half-width of the 95% interval, seconds)."""
-    rows = [(float(r) * 1e6, float(s)) for r, s in RATE.findall(text)][2:]      # the first two include filling the shuffle buffer
+    rows = [(float(r) * 1e6, float(s)) for r, s in RATE.findall(text)][4:]      # the first includes filling the shuffle buffer; 15 s more to warm up
     if len(rows) < 4:
         raise Stop(f"only {len(rows)} steady speed readings")
     r = [x for x, _ in rows]
     return statistics.mean(r), 2.3 * statistics.stdev(r) / len(r) ** 0.5, sum(s for _, s in rows)
+
+
+def gpu_log(text):
+    """Medians over the busy seconds of a step."""
+    names = ("busy", "memory_busy", "clock", "memory_clock", "watts", "watt_limit", "celsius", "memory_mb")
+    rows = [x.split(",") for x in text.splitlines()]
+    rows = [[float(y) for y in x] for x in rows if len(x) == len(names) and all(re.fullmatch(r"\s*[0-9.]+\s*", y) for y in x)]
+    busy = [x for x in rows if x[0] >= 20] or rows
+    return {n: statistics.median(x[i] for x in busy) for i, n in enumerate(names)} if busy else {}
 
 
 def prof(text):
@@ -342,7 +349,7 @@ class Machine:
             rc, out = self.sh.run(f"cat /root/trial/out/{name}.rc")
             code = out.strip() if rc == 0 and out.strip() else None
         texts = {}
-        for ext in ("log", "time", "gpu"):
+        for ext in ("log", "time", "gpu", "load"):
             rc, texts[ext] = self.sh.run(f"cat /root/trial/out/{name}.{ext}")
             (self.folder / f"{name}.{ext}").write_text(texts[ext] if rc == 0 else "")
         t = texts["time"].split()[-3:]
@@ -385,14 +392,14 @@ class Machine:
     def check(self):
         self.res["check"] = {}
         for layout in LAYOUTS:
-            for n, tol in ((8, TOL8), (64, TOL64)):
+            for n in (8, 64):
                 name = f"check-{layout}-{n}"
                 got = losses(self.step(name, trainer(layout, *check_args(layout, n, name)), 240))
                 _, h = self.sh.run(f"cd /root/trial/out && sha256sum {name}.bin | cut -c1-64; rm -f {name}.*bin")
                 row = {"losses": got, "net": h.strip()}
                 for who, ref in self.ref.items():
                     want = ref["checks"][name]
-                    d, ok = agree(got, want["losses"], tol)
+                    d, ok = agree(got, want["losses"], TOL)
                     row[who] = {"millionths": d, "ok": ok, "same_bytes": bool(want.get("net")) and want["net"] == h.strip()}
                 self.res["check"][name] = row
                 say(f"{name}: " + ", ".join(f"{w} {'agrees' if row[w]['ok'] else 'DISAGREES'} {row[w]['millionths']}" for w in self.ref))
@@ -402,26 +409,28 @@ class Machine:
         fast = ["--threads", 4, "--loader-threads", max(2, min(8, int(cores) - 4))]
         slow = ["--threads", 2, "--loader-threads", 0]          # as on the desktop
 
-        def run(name, layout, threads, batches, buffer=1 << 26, **kw):
-            args = ["--init", "init.bin", "--epochs", 4, "--epoch-size", 1707750000, "--shuffle-buffer", buffer, *threads, "--max-batches", batches,
-                    "--checkpoint", "/dev/null", "--out", f"out/{name}.bin"]
-            log = self.step(name, trainer(layout, *args, **kw), 420)
+        def run(name, layout, threads, batches, data="speed.rfp", **kw):
+            args = ["--init", "init.bin", "--epochs", 4, "--epoch-size", 1707750000, *threads, "--max-batches", batches,
+                    *([] if data == "pool.bin" else ["--shuffle-buffer", 1 << 26]), "--checkpoint", "/dev/null", "--out", f"out/{name}.bin"]
+            log = self.step(name, trainer(layout, *args, data=data, **kw), 480)
             self.sh.run(f"rm -f /root/trial/out/{name}.*bin")
             return log
 
         def batches(seconds):
-            return max(2000, min(60000, round(seconds * 1000 / p["wall"])))
+            return max(2000, min(90000, round(seconds * 1000 / p["wall"])))
 
         s = self.res["speed"] = {}
-        p = self.res["profile"] = prof(run("profile", LAYOUTS[0], fast, 1500, 1 << 22, prof=True))
-        for name, layout, threads, secs, kw in (("q4-main", LAYOUTS[0], fast, 75, {}), ("a-main", LAYOUTS[1], fast, 75, {}),
-                                                ("q4-second-stage", LAYOUTS[0], fast, 45, {"factorise": False}), ("q4-main-desktop-threads", LAYOUTS[0], slow, 40, {})):
-            log = run(name, layout, threads, batches(secs), **kw)
+        self.step("pool", ["bash", "remote.sh", "pool"], 240)
+        p = self.res["profile"] = prof(run("profile", LAYOUTS[0], fast, 1500, prof=True))
+        self.res["profile_memory"] = prof(run("profile-memory", LAYOUTS[0], fast, 1500, "pool.bin", prof=True))
+        for name, layout, threads, secs, data, kw in (
+                ("q4-main", LAYOUTS[0], fast, 200, "speed.rfp", {}), ("q4-main-from-memory", LAYOUTS[0], fast, 80, "pool.bin", {}),
+                ("a-main", LAYOUTS[1], fast, 120, "speed.rfp", {}), ("q4-second-stage", LAYOUTS[0], fast, 80, "speed.rfp", {"factorise": False}),
+                ("q4-main-desktop-threads", LAYOUTS[0], slow, 60, "speed.rfp", {})):
+            log = run(name, layout, threads, batches(secs), data, **kw)
             r, ci, sec = speed(log)
-            util = [float(x.split(",")[0]) for x in (self.folder / f"{name}.gpu").read_text().splitlines() if re.match(r"\s*\d+,", x)]
             t = self.res["steps"][name]["real_user_sys"]
-            s[name] = {"rate": r, "ci": ci, "seconds": sec, "gpu_busy": statistics.median(util) if util else None,
-                       "cores": (t[1] + t[2]) / t[0] if t else None}
+            s[name] = {"rate": r, "ci": ci, "seconds": sec, "cores": (t[1] + t[2]) / t[0] if t else None, **gpu_log((self.folder / f"{name}.gpu").read_text())}
             say(f"{name}: {r / 1e6:.2f}M positions/s +- {ci / 1e6:.2f}")
 
     def feeds(self):
@@ -604,16 +613,22 @@ def forecast(res, prices):
 
 
 def limit(res):
-    """What holds the speed back, from the profile and the two runs with different thread counts."""
-    s, p = res.get("speed", {}), res.get("profile")
-    if not p or "q4-main" not in s or "q4-main-desktop-threads" not in s:
+    """What holds the speed back: training from memory against the real loader, and who waits for whom in a batch."""
+    s, p, q = res.get("speed", {}), res.get("profile"), res.get("profile_memory")
+    if not p or not q or "q4-main" not in s or "q4-main-from-memory" not in s:
         return "not measured"
-    gain = s["q4-main"]["rate"] / s["q4-main-desktop-threads"]["rate"] - 1
-    # The host waits for the GPU at the end of every batch if the GPU is the slower of the two.
-    text = "the GPU" if p["wait"] > 0.1 * p["wall"] else "the CPU side (reading, unpacking and preparing batches)"
-    text += f"; the CPU waits {100 * p['wait'] / p['wall']:.0f}% of the time for the GPU; more data threads than on the desktop give {100 * gain:+.0f}%"
-    need = s["q4-main"]["rate"] / 0.88 * 4 * FULL_GB / 21200
+    data = s["q4-main-from-memory"]["rate"] / s["q4-main"]["rate"] - 1
+    # From memory nothing is unpacked, so the rest is GPU against preparing the batch; the CPU waits if the GPU is the slower one.
+    rest = "the GPU" if q["wait"] > 0.1 * q["wall"] else "the CPU preparing batches"
+    text = f"reading and unpacking the data, then {rest}" if data > 0.03 else rest
+    text += f"; batches from memory are {100 * data:+.1f}% faster"
+    for name, x in (("real data", p), ("from memory", q)):
+        text += (f"; {name}, per batch: {x['wall']:.2f} ms, of which CPU preparing {x['prep']:.2f}, CPU waiting for the GPU {x['wait']:.2f}, "
+                 f"waiting for data and other {max(0, x['wall'] - x['prep'] - x['wait']):.2f}")
+    if "q4-main-desktop-threads" in s:
+        text += f"; the desktop's thread settings are {100 * (s['q4-main-desktop-threads']['rate'] / s['q4-main']['rate'] - 1):+.0f}%"
     if res.get("disk_mb_s"):
+        need = s["q4-main"]["rate"] / 0.88 * 4 * FULL_GB / 21200
         text += f"; the full data needs {need:.0f} MB/s from disk, the disk gave {res['disk_mb_s']:.0f}" + (" (TOO SLOW)" if res["disk_mb_s"] < need else "")
     return text
 
@@ -634,7 +649,8 @@ def report(results):
             out.append("1. Check: not done")
         for n, s in r.get("speed", {}).items():
             out.append(f"2. {n}: {s['rate'] / 1e6:.2f}M positions/s +- {s['ci'] / 1e6:.2f} over {s['seconds']:.0f} s, {s['rate'] / DESKTOP['main']:.1f} times the 1080 Ti"
-                       f" (GPU busy {s['gpu_busy']}%, {s['cores'] or 0:.1f} cores)")
+                       f" (GPU busy {s.get('busy', 0):.0f}%, {s.get('watts', 0):.0f} of {s.get('watt_limit', 0):.0f} W, memory at {s.get('memory_clock', 0):.0f} MHz, "
+                       f"{s['cores'] or 0:.1f} CPU cores)")
         out.append(f"   Limited by: {limit(r)}")
         for n, f in (forecast(r, r.get("prices") or [r["price"]] * 3) or {}).items():
             out.append("3. {}: {:.1f} hours ({:.1f} to {:.1f}), ${:.2f} (${:.2f} to ${:.2f}) without data and setup".format(

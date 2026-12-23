@@ -17,7 +17,7 @@ import trial  # noqa: E402
 
 OFFER = {"id": 11, "gpu_name": "RTX 4090", "num_gpus": 1, "dph_total": 0.40, "dph_base": 0.39, "storage_cost": 0.15, "verification": "verified",
          "rentable": True, "rented": False, "is_bid": False, "cuda_max_good": 13.0, "reliability": 0.995, "cpu_cores_effective": 16, "cpu_ram": 64000,
-         "inet_down": 900, "inet_up": 900, "inet_down_cost": 0.01, "inet_up_cost": 0.01, "duration": 1e6, "cpu_name": "test", "geolocation": "XX"}
+         "disk_bw": 2000, "inet_down": 900, "inet_up": 900, "inet_down_cost": 0.01, "inet_up_cost": 0.01, "duration": 1e6, "cpu_name": "test", "geolocation": "XX"}
 
 
 class Vast:
@@ -118,7 +118,7 @@ class Shell:
             return "\n".join(f"{f['sha256']}  {n}" for n, f in MANIFEST["files"].items())
         if name.startswith("check"):
             return CHECK
-        if name == "profile":
+        if name.startswith("profile"):
             return "prof 1500 batches: gpu 4.500 ms/batch = forward 1.0; host prep 1.000 ms, host wait 3.000 ms; wall 5.000 ms/batch\n"
         if name in ("disk", "net"):
             return "2000000000 bytes copied, 1 s, 2.0 GB/s\n" if name == "disk" else "download 100000000 bytes/s, 5 bytes\n"
@@ -127,7 +127,7 @@ class Shell:
             start = 0.0188 if name.endswith("second") else 0.02
             return f"start val loss {start:.6f} (quantized {start:.6f}) x\n" + "".join(
                 f"epoch {i} lr 1e-6 train 0.018 val {0.019 - i / 10000:.6f} (quantized {0.019 - i / 10000:.6f}) m\n" for i in e)
-        return "".join(f"progress 1% 1M/2M pos, {r}M pos/s (last 5 s), 3M pos/s overall\n" for r in (0.5, 3.0, 3.9, 4.0, 4.1, 4.0, 4.0))
+        return "".join(f"progress 1% 1M/2M pos, {r}M pos/s (last 5 s), 3M pos/s overall\n" for r in (0.5, 3.0, 3.0, 3.0, 3.9, 4.0, 4.1, 4.0, 4.0))
 
     def run(self, command, timeout=60):
         if self.raises and self.raises in command:
@@ -147,7 +147,7 @@ class Shell:
             name, ext = command.rsplit("/", 1)[1].rsplit(".", 1)
             if ext == "rc":
                 return (1, "") if name in self.hang else (0, "1" if name in self.fail else "0")
-            return 0, {"log": self.log(name), "time": "80 100 20", "gpu": "97, 50, 2000, 300, 60, 5000\n" * 5}[ext]
+            return 0, {"log": self.log(name), "time": "80 100 20", "gpu": "97, 50, 2000, 10501, 300, 450, 60, 5000\n" * 5, "load": "1 1 1"}[ext]
         return 0, ""
 
 
@@ -199,7 +199,7 @@ class Case(unittest.TestCase):
         self.assertLess(self.ledger.total(), 0.5)
         r["prices"] = [0.4, 0.45, 0.6]
         text = trial.report([r])
-        for want in ("Agrees with desktop: YES", "4.4 times the 1080 Ti", "Limited by: the GPU", "Stop and start: resumes", "12-hour route: 2.8 hours"):
+        for want in ("Agrees with desktop: YES", "4.4 times the 1080 Ti", "Limited by: the GPU; batches from memory are +0.0% faster", "300 of 450 W, memory at 10501 MHz", "Stop and start: resumes", "12-hour route: 2.8 hours"):
             self.assertIn(want, text)
         self.assertNotIn("secret-key", json.dumps(r) + text)
 
@@ -294,7 +294,7 @@ class Case(unittest.TestCase):
 
     def test_offers_are_checked_again(self):
         bad = [{"verification": "unverified"}, {"num_gpus": 2}, {"dph_total": 0.7}, {"gpu_name": "RTX 4090 D"}, {"reliability": 0.9}, {"is_bid": True},
-               {"cuda_max_good": 12.4}, {"cpu_cores_effective": 4}, {"cpu_ram": 16000}, {"inet_down_cost": 0.05}, {"rented": True}, {"duration": 3600}]
+               {"cuda_max_good": 12.4}, {"cpu_cores_effective": 8}, {"disk_bw": 200}, {"cpu_ram": 16000}, {"inet_down_cost": 0.05}, {"rented": True}, {"duration": 3600}]
         self.vast.offers = [OFFER | b | {"id": 50 + i} for i, b in enumerate(bad)] + [OFFER | {"id": 1, "dph_total": 0.5, "gpu_name": "RTX_4090"}, dict(OFFER)]
         self.assertEqual([o["id"] for o in self.api.offers("RTX 4090", 0.6, 50)], [11, 1])
 

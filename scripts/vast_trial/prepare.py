@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the upload folder of the rented-GPU trial (scripts/vast_trial/README.md). Light work: reads headers and ~160 MB of data.
+"""Builds the upload folder of the rented-GPU trial (scripts/vast_trial/README.md). Light work: reads headers and under 1 GB of data.
 
   python3 prepare.py --pin <a net run's pin.json> --init <one-bucket net> --trainer <nnue-trainer> --out ~/agent-runs/vast-trial/payload
 
@@ -103,6 +103,7 @@ def main():
     a.add_argument("--trainer", required=True, help="a built nnue-trainer (CPU), used to unpack")
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--positions", type=float, default=25e6)
+    a.add_argument("--speed-positions", type=float, default=100e6)
     a.add_argument("--total-positions", type=float, default=21.2e9, help="positions in all sources")
     a = a.parse_args()
     if a.out.exists():
@@ -120,16 +121,19 @@ def main():
     (a.out / "check.rfp").unlink()
     (a.out / "check.tmp").unlink()
     shutil.copyfile(a.init, a.out / "init.bin")
+    # For the speeds: more positions than the 67M shuffle buffer and more bytes than a server's cache. Its own random draw,
+    # so the files above stay the same.
+    big = write(a.out / "speed.rfp", pick(paths, a.speed_positions, a.total_positions, random.Random(20261224), set()))
     (a.out / "NOTICE.txt").write_text(NOTICE)
     subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", "-o", str(a.out.resolve() / "src.tar"), "HEAD",
                     "tools/nnue-trainer", "tools/nnue-trainer-cuda", "LICENSE", "scripts/vast_trial/remote.sh"], check=True)
     with tarfile.open(a.out / "src.tar") as t:
         names = t.getnames()
     files = sorted(p for p in a.out.iterdir())
-    man = {"positions": n, "check_positions": CHECK, "files": {p.name: {"bytes": p.stat().st_size, "sha256": sha(p)} for p in files},
+    man = {"positions": n, "speed_positions": big, "check_positions": CHECK, "files": {p.name: {"bytes": p.stat().st_size, "sha256": sha(p)} for p in files},
            "source_files": names}
     (a.out / "MANIFEST.json").write_text(json.dumps(man, indent=1) + "\n")
-    print(f"{n / 1e6:.1f}M sample positions, {CHECK} check positions")
+    print(f"{n / 1e6:.1f}M sample positions, {big / 1e6:.1f}M for the speeds, {CHECK} check positions")
     for p in files:
         print(f"{p.stat().st_size / 1e6:9.1f} MB  {p.name}")
 

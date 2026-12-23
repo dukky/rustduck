@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs on the rented machine as root, in the folder with the uploaded files. Called by trial.py, one step at a time:
 #   remote.sh start <name> <command...>   runs a step in the background; <name>.log, <name>.time, <name>.rc say how it went
-#   remote.sh build | disk | net          the steps that are not a plain trainer run
+#   remote.sh build | pool | disk | net   the steps that are not a plain trainer run
 set -uo pipefail
 cd "$(dirname "$0")"
 T=$PWD
@@ -22,14 +22,16 @@ step)
     name=$2; shift 2
     smi=
     if command -v nvidia-smi > /dev/null; then
-        nvidia-smi --query-gpu=utilization.gpu,utilization.memory,clocks.sm,power.draw,temperature.gpu,memory.used \
+        nvidia-smi --query-gpu=utilization.gpu,utilization.memory,clocks.sm,clocks.mem,power.draw,power.limit,temperature.gpu,memory.used \
             --format=csv,noheader,nounits -lms 1000 > "out/$name.gpu" 2> /dev/null &
         smi=$!
     fi
+    while :; do cat /proc/loadavg; sleep 5; done > "out/$name.load" &
+    smi="$smi $!"
     TIMEFORMAT='%R %U %S'
     { time "$@" 2>&3; } 3>&2 2> "out/$name.time"
     rc=$?
-    [ -z "$smi" ] || kill "$smi" 2> /dev/null
+    kill $smi 2> /dev/null
     echo $rc > "out/$name.tmp" && mv "out/$name.tmp" "out/$name.rc"
     ;;
 build)
@@ -48,6 +50,13 @@ build)
         cp "tgt/release/$t" .
     done
     sha256sum -- *.bin *.rfp src.tar
+    ;;
+pool)   # the sample as ready-shuffled 32-byte records: training from it needs no unpacking and no shuffle buffer
+    set -e
+    ./nnue-trainer unpack sample.rfp pool.tmp
+    ./nnue-trainer shuffle --out pool.bin pool.tmp
+    rm pool.tmp
+    cat pool.bin > /dev/null
     ;;
 disk)   # MB/s of direct reads, 16 MB at a time, of a file that is not in memory
     set -e
