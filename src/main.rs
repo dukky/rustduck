@@ -1,3 +1,5 @@
+#[macro_use]
+mod probe;
 mod bitboard;
 mod book;
 mod cycle;
@@ -11,6 +13,7 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod picklist;
+
 mod psqt;
 mod search;
 mod syzygy;
@@ -1386,13 +1389,13 @@ impl EngineState {
         let history = self.history.as_flattened_mut().as_flattened_mut().as_flattened_mut().as_flattened_mut();
         let cont = self.continuation_history.as_flattened_mut().as_flattened_mut();
         for e in history.iter_mut() {
-            *e /= 2;
+            *e /= crate::tunables::x_decay_div() as i16;
         }
         for e in cont.iter_mut() {
-            *e /= 2;
+            *e /= crate::tunables::x_decay_div() as i16;
         }
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
-            *e /= 2;
+            *e /= crate::tunables::x_decay_div() as i16;
         }
     }
 
@@ -1403,7 +1406,7 @@ impl EngineState {
 
     fn tick_history_decay(&mut self) {
         self.searches_since_decay = self.searches_since_decay.saturating_add(1);
-        if self.searches_since_decay >= 4 {
+        if self.searches_since_decay as i32 >= crate::tunables::x_decay_period() {
             self.decay_history();
             self.searches_since_decay = 0;
         }
@@ -1577,6 +1580,11 @@ fn uci_main() {
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
+            continue;
+        }
+        #[cfg(feature = "probe")]
+        if cmd == "probedump" {
+            probe::dump();
             continue;
         }
         if cmd == "perfttest" {

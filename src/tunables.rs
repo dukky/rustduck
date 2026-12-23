@@ -181,6 +181,52 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+    // dead-terms-1223, measuring only: literals of the search, defaults = the old constants.
+    x_rfp_max_depth, "XRfpMaxDepth", 7, 1, 20;
+    x_rfp_improving_div, "XRfpImprovingDiv", 4, 1, 100;
+    x_razor_max_depth, "XRazorMaxDepth", 2, 0, 10;
+    x_nmp_min_depth, "XNmpMinDepth", 3, 1, 12;
+    x_probcut_reduction, "XProbcutReduction", 3, 1, 8;
+    x_probcut_tt_slack, "XProbcutTtSlack", 3, 0, 20;
+    x_root_lmr_min_depth, "XRootLmrMinDepth", 5, 1, 30;
+    x_root_lmr_min_index, "XRootLmrMinIndex", 4, 1, 60;
+    x_root_lmr_reduction, "XRootLmrReduction", 1, 0, 4;
+    x_node_tm_min_depth, "XNodeTmMinDepth", 8, 1, 60;
+    x_default_moves_to_go, "XDefaultMovesToGo", 20, 5, 80;
+    x_hard_limit_factor, "XHardLimitFactor", 3, 1, 10;
+    x_stab0, "XStab0", 150, 20, 400;
+    x_stab1, "XStab1", 120, 20, 400;
+    x_stab2, "XStab2", 100, 20, 400;
+    x_stab3, "XStab3", 85, 20, 400;
+    x_stab4, "XStab4", 70, 20, 400;
+    x_killer_bonus0, "XKillerBonus0", 30000, 0, 60000;
+    x_counter_bonus, "XCounterBonus", 20000, 0, 60000;
+    x_killer_bonus1, "XKillerBonus1", 10000, 0, 60000;
+    x_castle_bonus, "XCastleBonus", 10, 0, 20000;
+    x_tt_replace_slack, "XTtReplaceSlack", 4, 0, 64;
+    x_tt_age_weight, "XTtAgeWeight", 10, 0, 255;
+    x_decay_period, "XDecayPeriod", 4, 1, 250;
+    x_decay_div, "XDecayDiv", 2, 1, 16;
+    x_prune_mate_bound, "XPruneMateBound", 1000, 0, 20000;
+    x_lmp_max_depth, "XLmpMaxDepth", 3, 0, 12;
+    x_score_drop_min_depth, "XScoreDropMinDepth", 4, 1, 30;
+    x_asp_min_depth, "XAspMinDepth", 4, 1, 30;
+    x_corr_step_div, "XCorrStepDiv", 4, 1, 64;
+    x_bad_cap_see_mul, "XBadCapSeeMul", 16, 0, 256;
+    x_good_cap_hist_mul, "XGoodCapHistMul", 1, 0, 4096;
+    x_quiet_pawn_off, "XQuietPawnOff", 100, 0, 1000;
+    x_priority_min, "XPriorityMin", 0, -20000, 20000;
+    x_quiet_cont_fix, "XQuietContFix", 0, 0, 1;
+    x_root_cap_fix, "XRootCapFix", 0, 0, 1;
+    x_se_half, "XSeHalf", 2, 1, 4;
+    x_lmr_max_moves, "XLmrMaxMoves", 63, 8, 63;
+    x_check_ext, "XCheckExt", 1, 0, 2;
+    x_rook_exempt, "XRookExempt", 1, 0, 1;
+    x_probcut_store_off, "XProbcutStoreOff", 3, 0, 6;
+    x_pv_bit_stick, "XPvBitStick", 1, 0, 1;
+    x_probcut_tt_bound, "XProbcutTtBound", 0, 0, 1;
+    x_lmr_pv1024, "XLmrPv1024", 0, -2048, 4096;
+    x_cap_hist_see_pct, "XCapHistSeePct", 100, 0, 100;
 }
 
 #[cfg(test)]

@@ -282,7 +282,7 @@ impl TransTable {
                 break;
             }
             let rel_age = (current_age.wrapping_sub(data_age(data)) & AGE_MASK) as i32;
-            let value = depth_i - 10 * rel_age; // age weight 10: our own grid (provenance-review 2a)
+            let value = depth_i - crate::tunables::x_tt_age_weight() * rel_age; // age weight 10: our own grid (provenance-review 2a)
             if value < victim_value {
                 victim = i;
                 victim_data = data;
@@ -299,12 +299,20 @@ impl TransTable {
         let replace = !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
-            || depth.clamp(0, 254) + 4 > data_depth(victim_data);
+            || depth.clamp(0, 254) + crate::tunables::x_tt_replace_slack() > data_depth(victim_data);
+        cnt!("ttstore same key", same_key);
+        if same_key {
+            cnt!("ttstore same key: refused", !replace);
+            cnt!("ttstore same key: shallower overwrites deeper", replace && depth < data_depth(victim_data) && data_age(victim_data) == current_age);
+            cnt!("ttstore same key: qs overwrites deeper", replace && depth == 0 && data_depth(victim_data) > 0 && data_age(victim_data) == current_age);
+        } else {
+            cnt!("ttstore new key: evicts current-age", data_depth(victim_data) >= 0 && data_age(victim_data) == current_age);
+        }
 
         if replace {
             // Keep the old best move when the new search found none.
             let best = if same_key && best.is_none() { unpack_move(victim_data) } else { best };
-            let pv = pv || (same_key && victim_data >> 63 != 0);
+            let pv = pv || (crate::tunables::x_pv_bit_stick() != 0 && same_key && victim_data >> 63 != 0);
             let data = pack_data(depth, score, static_eval, bound, best, current_age, pv);
             let slot = &bucket.slots[victim];
             slot.data.store(data, Ordering::Relaxed);
