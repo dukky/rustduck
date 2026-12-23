@@ -1718,9 +1718,7 @@ pub(crate) mod kernels {
         res
     }
 
-    /// `refresh_pw_t` with 256-bit vectors: per step the four vectors of
-    /// lanes `i..i + 32` and `i + HALF..i + HALF + 32`, then each row once,
-    /// so the row loops run once per four vectors.
+    /// `refresh_pw_t` with 256-bit vectors, 128 lanes per walk over the rows.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx2")]
     unsafe fn refresh_pw256<const DOT: bool, const ACT: bool, T: FtRow>(
@@ -1754,56 +1752,62 @@ pub(crate) mod kernels {
                     _mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i)
                 };
             }
+            // One pair of rows on 128 lanes, `$a` and `$s` being their
+            // `$q`-th 32 bytes, as `ftp::x86::pairs256`.
             macro_rules! pair {
-                ($d:ident, $a0:expr, $s0:expr, $a1:expr, $s1:expr) => {{
-                    let (a0, s0, a1, s1) = ($a0, $s0, $a1, $s1);
-                    $d[0] = _mm256_add_epi16($d[0], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a0, s0), by4));
-                    $d[1] = _mm256_add_epi16($d[1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a0, s0), by4));
-                    $d[2] = _mm256_add_epi16($d[2], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a1, s1), by4));
-                    $d[3] = _mm256_add_epi16($d[3], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a1, s1), by4));
-                }};
+                ($d:ident, $q:ident, $a:expr, $s:expr) => {
+                    for $q in 0..4 {
+                        let (a, s) = ($a, $s);
+                        $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
+                        $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
+                    }
+                };
             }
-            for i in (0..HALF).step_by(32) {
-                let o = [2 * i, 2 * i + 16, 2 * i + 32, 2 * i + 48]; // `lane` order
-                let mut d = [lo; 4];
+            // 128 lanes (64 pairs) per walk over the rows: as many sums as fit
+            // the registers, so the row loops run as few times as possible.
+            for i in (0..HALF).step_by(64) {
+                let mut d = [lo; 8];
                 if T::PAIR != 0 {
-                    // As `ftp::x86::pairs256`, for both halves per pair of rows;
-                    // the longer list's extra rows go with zero weights.
+                    // The longer list's extra rows go with zero weights.
                     let m = adds.len().min(subs.len());
                     for (a, s) in adds.iter().zip(subs) {
-                        pair!(d, bytes!(a, 2 * i), bytes!(s, 2 * i), bytes!(a, 2 * i + 32), bytes!(s, 2 * i + 32));
+                        pair!(d, q, bytes!(a, 2 * i + 32 * q), bytes!(s, 2 * i + 32 * q));
                     }
                     for a in &adds[m..] {
-                        pair!(d, bytes!(a, 2 * i), none, bytes!(a, 2 * i + 32), none);
+                        pair!(d, q, bytes!(a, 2 * i + 32 * q), none);
                     }
                     for s in &subs[m..] {
-                        pair!(d, none, bytes!(s, 2 * i), none, bytes!(s, 2 * i + 32));
+                        pair!(d, q, none, bytes!(s, 2 * i + 32 * q));
                     }
                 } else {
                     for r in adds {
-                        d[0] = _mm256_add_epi16(d[0], wide!(r, o[0]));
-                        d[1] = _mm256_add_epi16(d[1], wide!(r, o[1]));
-                        d[2] = _mm256_add_epi16(d[2], wide!(r, o[2]));
-                        d[3] = _mm256_add_epi16(d[3], wide!(r, o[3]));
+                        for (k, d) in d.iter_mut().enumerate() {
+                            *d = _mm256_add_epi16(*d, wide!(r, 2 * i + 16 * k));
+                        }
                     }
                     for r in subs {
-                        d[0] = _mm256_sub_epi16(d[0], wide!(r, o[0]));
-                        d[1] = _mm256_sub_epi16(d[1], wide!(r, o[1]));
-                        d[2] = _mm256_sub_epi16(d[2], wide!(r, o[2]));
-                        d[3] = _mm256_sub_epi16(d[3], wide!(r, o[3]));
+                        for (k, d) in d.iter_mut().enumerate() {
+                            *d = _mm256_sub_epi16(*d, wide!(r, 2 * i + 16 * k));
+                        }
                     }
                 }
-                for k in 0..4 {
-                    if T::SHL2 {
-                        d[k] = _mm256_slli_epi16::<2>(d[k]);
+                for j in 0..2 {
+                    let v: [__m256i; 4] = {
+                        let mut v = [lo; 4];
+                        for (k, v) in v.iter_mut().enumerate() {
+                            let (o, mut x) = (2 * i + 64 * j + 16 * k, d[4 * j + k]);
+                            if T::SHL2 {
+                                x = _mm256_slli_epi16::<2>(x);
+                            }
+                            *v = _mm256_add_epi16(x, _mm256_loadu_si256(acc.add(o) as *const __m256i));
+                            _mm256_storeu_si256(acc.add(o) as *mut __m256i, *v);
+                            _mm256_storeu_si256(out.add(o) as *mut __m256i, *v);
+                        }
+                        v
+                    };
+                    if ACT {
+                        activate256!(DOT, 0, v[0], v[1], v[2], v[3], w, x, i + 32 * j, sum);
                     }
-                    let v = _mm256_add_epi16(d[k], _mm256_loadu_si256(acc.add(o[k]) as *const __m256i));
-                    _mm256_storeu_si256(acc.add(o[k]) as *mut __m256i, v);
-                    _mm256_storeu_si256(out.add(o[k]) as *mut __m256i, v);
-                    d[k] = v;
-                }
-                if ACT {
-                    activate256!(DOT, 0, d[0], d[1], d[2], d[3], w, x, i, sum);
                 }
             }
             if ACT {
