@@ -38,7 +38,7 @@ use crate::hugemem::HugeBuf;
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
-pub(crate) const H: usize = 1536;
+pub(crate) const H: usize = 1024;
 pub(crate) const QA: i32 = 255;
 pub(crate) const QB: i32 = 64;
 pub(crate) const SCALE: i32 = 400;
@@ -458,7 +458,7 @@ pub(crate) const LAYOUT_KB32M: KingLayout = KingLayout {
 
 /// The layout the engine runs. Switching it changes the net format (KB
 /// blocks of 768 feature rows): embed a net trained with the same layout.
-pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M_S4;
+pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M;
 
 /// Datagen label scale, in 1/1024: multiplies this net's search scores (net
 /// units) so training labels sit on one fixed scale across nets. Reference:
