@@ -55,6 +55,22 @@ const HEAD_Q: f32 = 8192.0;
 /// Pairwise inputs per perspective, and in all.
 const HALF: usize = H / 2;
 const N_IN: usize = H;
+
+/// Where the two inputs of a pair product sit in a feature row, an
+/// accumulator and the linear output weights: lane `lane(i)` holds neuron
+/// `i` of the file. The products pair neurons `i` and `i + HALF`; on x86 the
+/// two halves alternate in blocks of 32 lanes, so a kernel that walks both
+/// reads every array front to back (one stream each, a whole cache line of
+/// an 8-bit row per step) instead of at two places 768 lanes apart.
+#[inline(always)]
+pub(crate) const fn lane(i: usize) -> usize {
+    if cfg!(target_arch = "x86_64") {
+        let (half, j) = (i / HALF, i % HALF);
+        j / 32 * 64 + half * 32 + j % 32
+    } else {
+        i
+    }
+}
 /// 4-byte chunks of the L1 input.
 pub(crate) const CHUNKS: usize = N_IN / 4;
 /// i16 words per bucket in the file.
@@ -613,8 +629,8 @@ pub(crate) mod scalar {
     #[inline(always)]
     pub(crate) fn activate(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
         for i in 0..HALF {
-            let a = (acc[i] as i32).clamp(0, 255);
-            let b = (acc[i + HALF] as i32).clamp(0, 255);
+            let a = (acc[lane(i)] as i32).clamp(0, 255);
+            let b = (acc[lane(i + HALF)] as i32).clamp(0, 255);
             out[slot(i)] = ((a * b + 256) >> 9) as u8;
         }
         for c in 0..HALF / 4 {
@@ -1133,8 +1149,8 @@ pub(crate) mod kernels {
             let mut bv = _mm_set1_epi16(base as i16);
             for i in (0..HALF).step_by(32) {
                 // mulhrs(a << 6, b) = (64ab + 2^14) >> 15 = (ab + 256) >> 9.
-                let x0 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(i)), c(i + HALF));
-                let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(i + 16)), c(i + 16 + HALF));
+                let x0 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(2 * i)), c(2 * i + 32));
+                let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(2 * i + 16)), c(2 * i + 48));
                 let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
                 _mm256_storeu_si256(out.as_mut_ptr().add(i) as *mut __m256i, v);
                 n = push8z(nnz, n, bv, zero_mask(v));
@@ -1395,11 +1411,12 @@ pub(crate) mod kernels {
             let mut sum = [_mm256_setzero_si256(); 4];
             let mut bv = _mm_set1_epi16(base as i16);
             for i in (0..HALF).step_by(32) {
-                let (a0, a1) = delta2!(i);
-                let (b0, b1) = delta2!(i + HALF);
+                // `lane` order: the pairs i..i + 32 are lanes 2i..2i + 64.
+                let (a0, a1) = delta2!(2 * i);
+                let (b0, b1) = delta2!(2 * i + 32);
                 if DOT {
                     // c in [0, 255], |w| <= 127: c * w fits i16, madd sums two exact i32 products.
-                    for (k, (c, o)) in [(a0, i), (a1, i + 16), (b0, i + HALF), (b1, i + HALF + 16)].into_iter().enumerate() {
+                    for (k, (c, o)) in [(a0, 2 * i), (a1, 2 * i + 16), (b0, 2 * i + 32), (b1, 2 * i + 48)].into_iter().enumerate() {
                         let cw = _mm256_mullo_epi16(c, ld!(w.as_ptr().add(o)));
                         // Four sums: with VNNI each is a dependent vpdpwssd chain.
                         sum[k] = dpwssd::<V>(sum[k], cw, c);
@@ -1490,13 +1507,14 @@ pub(crate) mod kernels {
                         _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
                     );
                     for i in (0..HALF).step_by(64) {
-                        let (a0, a1) = (delta(i), delta(i + 32));
-                        let (b0, b1) = (delta(i + HALF), delta(i + HALF + 32));
+                        // `lane` order: the pairs i..i + 64 are lanes 2i..2i + 128.
+                        let (a0, b0) = (delta(2 * i), delta(2 * i + 32));
+                        let (a1, b1) = (delta(2 * i + 64), delta(2 * i + 96));
                         if DOT {
                             // c in [0, 255], |w| <= 127: c * w fits i16, madd
                             // sums two exact i32 products; each i32 lane sums
                             // at most 2 * HALF / 64 products of <= 255^2 * 127.
-                            for (k, (c, o)) in [(a0, i), (a1, i + 32), (b0, i + HALF), (b1, i + HALF + 32)].into_iter().enumerate() {
+                            for (k, (c, o)) in [(a0, 2 * i), (a1, 2 * i + 64), (b0, 2 * i + 32), (b1, 2 * i + 96)].into_iter().enumerate() {
                                 let cw = _mm512_mullo_epi16(c, ld(w.as_ptr().add(o)));
                                 sum[k] = if $vnni {
                                     _mm512_dpwssd_epi32(sum[k], cw, c)
@@ -1672,20 +1690,20 @@ pub(crate) mod kernels {
                 }};
             }
             for i in (0..HALF).step_by(32) {
-                let o = [i, i + 16, i + HALF, i + HALF + 16];
+                let o = [2 * i, 2 * i + 16, 2 * i + 32, 2 * i + 48]; // `lane` order
                 let mut d = [lo; 4];
                 if T::PAIR != 0 {
                     // As `ftp::x86::pairs256`, for both halves per pair of rows;
                     // the longer list's extra rows go with zero weights.
                     let m = adds.len().min(subs.len());
                     for (a, s) in adds.iter().zip(subs) {
-                        pair!(d, bytes!(a, i), bytes!(s, i), bytes!(a, i + HALF), bytes!(s, i + HALF));
+                        pair!(d, bytes!(a, 2 * i), bytes!(s, 2 * i), bytes!(a, 2 * i + 32), bytes!(s, 2 * i + 32));
                     }
                     for a in &adds[m..] {
-                        pair!(d, bytes!(a, i), none, bytes!(a, i + HALF), none);
+                        pair!(d, bytes!(a, 2 * i), none, bytes!(a, 2 * i + 32), none);
                     }
                     for s in &subs[m..] {
-                        pair!(d, none, bytes!(s, i), none, bytes!(s, i + HALF));
+                        pair!(d, none, bytes!(s, 2 * i), none, bytes!(s, 2 * i + 32));
                     }
                 } else {
                     for r in adds {
@@ -1771,7 +1789,7 @@ pub(crate) mod kernels {
                 };
             }
             for i in (0..HALF).step_by(64) {
-                let o = [i, i + 32, i + HALF, i + HALF + 32];
+                let o = [2 * i, 2 * i + 64, 2 * i + 32, 2 * i + 96]; // `lane` order
                 let mut d = [lo; 4];
                 for r in adds {
                     d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));
@@ -2180,7 +2198,7 @@ mod tests {
         let p: Vec<f64> = raw[b * BUCKET_WORDS..(b + 1) * BUCKET_WORDS].iter().map(|&x| x as f64 / HEAD_Q as f64).collect();
         let qx = 65025.0 / 512.0;
         let pw = |a: &[i16; H], i: usize| {
-            let v = (a[i] as f64 / QA as f64).clamp(0.0, 1.0) * (a[i + HALF] as f64 / QA as f64).clamp(0.0, 1.0);
+            let v = (a[lane(i)] as f64 / QA as f64).clamp(0.0, 1.0) * (a[lane(i + HALF)] as f64 / QA as f64).clamp(0.0, 1.0);
             (v * qx + (0.5 + 1.0 / 1024.0)).floor() / qx
         };
         let x: Vec<f64> = (0..HALF).map(|i| pw(us, i)).chain((0..HALF).map(|i| pw(them, i))).collect();
@@ -2236,7 +2254,7 @@ mod tests {
         }
         acc[0] = i16::MIN;
         acc[1] = i16::MAX;
-        acc[HALF + 1] = i16::MAX;
+        acc[lane(HALF + 1)] = i16::MAX;
         let (mut s, mut v) = ([0u8; HALF], [0u8; HALF]);
         let (mut ns, mut nv) = ([0u16; NNZ_BUF], [0u16; NNZ_BUF]);
         let a = scalar::activate(&acc, &mut s, 7, &mut ns, 3);
@@ -2249,8 +2267,8 @@ mod tests {
         for x in 0..=255i16 {
             let mut acc = [0i16; H];
             for i in 0..HALF {
-                acc[i] = x;
-                acc[i + HALF] = (i % 256) as i16;
+                acc[lane(i)] = x;
+                acc[lane(i + HALF)] = (i % 256) as i16;
             }
             let (mut s, mut v) = ([0u8; HALF], [0u8; HALF]);
             scalar::activate(&acc, &mut s, 0, &mut ns, 0);
@@ -2733,7 +2751,7 @@ mod fixture {
 #[cfg(test)]
 mod permute {
     use super::super::{net_bytes, Accumulator, Network, BUCKETS, HEAD, INPUTS, KB};
-    use super::{BUCKET_WORDS, H, H1, HALF, N_IN};
+    use super::{lane, BUCKET_WORDS, H, H1, HALF, N_IN};
     use crate::Board;
 
     /// Per-pair activity over samples (position x perspective) as bitsets.
@@ -2750,7 +2768,7 @@ mod permute {
                 let s = 2 * n + p;
                 let a = &acc.v[p];
                 for i in 0..HALF {
-                    let x = ((a[i] as i32).clamp(0, 255) * (a[i + HALF] as i32).clamp(0, 255) + 256) >> 9;
+                    let x = ((a[lane(i)] as i32).clamp(0, 255) * (a[lane(i + HALF)] as i32).clamp(0, 255) + 256) >> 9;
                     if x != 0 {
                         bits[i][s / 64] |= 1 << (s % 64);
                     }
