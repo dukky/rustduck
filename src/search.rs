@@ -820,6 +820,9 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    /// Give quiet checks that lose nothing their ordering bonus. Set by the main
+    /// search out of check: the bonus was fitted there.
+    order_checks: bool,
 }
 
 impl Drop for MovePicker {
@@ -829,6 +832,13 @@ impl Drop for MovePicker {
         let bufs = unsafe { std::mem::ManuallyDrop::take(&mut self.bufs) };
         PICKER_BUF_POOL.with(|pool| pool.borrow_mut().push(bufs));
     }
+}
+
+/// Whether an ordinary quiet attacks the king from its new square, given
+/// `movegen::direct_check_squares`. Castling and promotions do not count.
+#[inline(always)]
+fn direct_check(board: &Board, squares: &[u64; 6], mv: Move) -> bool {
+    mv.raw() & 0x7000 == 0 && squares[mover_kind(board, mv)] >> mv.to() & 1 != 0
 }
 
 impl MovePicker {
@@ -872,6 +882,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            order_checks: false,
         };
 
         let b = &mut **picker.bufs;
@@ -924,9 +935,46 @@ impl MovePicker {
         self.score_quiets_with(board, engine, Kernel::best());
     }
 
-    /// `score_quiets` with the given kernel (a scalar one for pawn history).
+    /// The scores by history, then the bonus for direct quiet checks that lose nothing
+    /// by exchange. They join the first list, so none waits behind the ordinary
+    /// quiets. Ordering only: they are pruned and reduced as before.
     #[inline(always)]
     fn score_quiets_with(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
+        let bonus = crate::tunables::safe_check_bonus();
+        if bonus == 0 || !self.order_checks {
+            return self.score_quiets_by_history(board, engine, kernel);
+        }
+        // Moves with a check are few, and only they need an exchange evaluation.
+        let mut checks = [None; 32];
+        let mut n = 0;
+        // Direct checks only: finding the few discovered ones takes more lookups.
+        if let Some(king) = board.king_square(board.side_to_move.opposite()) {
+            let squares = crate::movegen::direct_check_squares(board, king as usize);
+            // The queen's squares hold the bishop's and the rook's.
+            let any = squares[0] | squares[1] | squares[4];
+            for &mv in &self.bufs.unscored_quiets {
+                if any >> mv.to() & 1 != 0
+                    && direct_check(board, &squares, mv)
+                    && n < checks.len()
+                    && see_ge(board, mv, 0)
+                {
+                    checks[n] = Some(mv);
+                    n += 1;
+                }
+            }
+        }
+        self.score_quiets_by_history(board, engine, kernel);
+        let PickerBufs { priority_quiets, quiets, .. } = &mut **self.bufs;
+        for &mv in checks[..n].iter().flatten() {
+            if let Some(score) = quiets.remove(mv).or_else(|| priority_quiets.remove(mv)) {
+                priority_quiets.push(mv, score + bonus);
+            }
+        }
+    }
+
+    /// The quiets' scores by history, with the given kernel (a scalar one for pawn history).
+    #[inline(always)]
+    fn score_quiets_by_history(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
         #[cfg(not(target_arch = "x86_64"))]
         let _ = kernel;
         let side = board.side_to_move;
@@ -2317,6 +2365,9 @@ fn negamax_body(
 
     prefetch_captures(key, board, &picker, engine);
 
+    picker.order_checks = !in_check;
+
+    let mut check_info: Option<CheckInfo> = None;
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2324,7 +2375,6 @@ fn negamax_body(
     picker.bufs.quiets_tried.clear();
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
-    let mut check_info: Option<CheckInfo> = None;
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -4706,7 +4756,7 @@ mod tests {
     /// the lists were vectorised: the moves come out in the same order.
     fn picks_by_plain_scan(
         board: &Board, engine: &EngineState, moves: &[Move], tt: Option<Move>, counter: Option<Move>,
-        prev: Option<Move>, killers: &[Option<Move>; 2], maps: Option<ThreatMaps>,
+        prev: Option<Move>, killers: &[Option<Move>; 2], maps: Option<ThreatMaps>, order_checks: bool,
     ) -> Vec<Move> {
         let (side, params) = (board.side_to_move, &engine.search_params);
         let captures_only = maps.is_none();
@@ -4736,6 +4786,22 @@ mod tests {
                 first.push((mv, score + esc));
             } else {
                 second.push((mv, score.max(h) + esc));
+            }
+        }
+        // Safe quiet checks leave their list for the end of the first one.
+        let bonus = if order_checks { crate::tunables::safe_check_bonus() } else { 0 };
+        let king = board.king_square(side.opposite()).map_or(0, usize::from);
+        let squares = crate::movegen::direct_check_squares(board, king);
+        for &mv in moves.iter().filter(|&&mv| bonus != 0 && Some(mv) != tt && !is_tactical_move(board, mv)) {
+            if direct_check(board, &squares, mv) && see(board, mv) >= 0 {
+                for from_second in [true, false] {
+                    let list = if from_second { &mut second } else { &mut first };
+                    if let Some(i) = list.iter().position(|e| e.0 == mv) {
+                        let (_, score) = list.swap_remove(i);
+                        first.push((mv, score + bonus));
+                        break;
+                    }
+                }
             }
         }
         let mut picks: Vec<Move> = moves.iter().copied().filter(|&mv| Some(mv) == tt).collect();
@@ -4797,9 +4863,11 @@ mod tests {
                             };
                             let (tt, counter, killers) = (any(), any(), [any(), any()]);
                             let maps = (!captures_only).then(|| node_threat_maps(&board, &engine.search_params));
-                            let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps);
+                            let order_checks = rnd() % 2 == 0;
+                            let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps, order_checks);
                             for kernel in Kernel::all() {
                                 let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
+                                picker.order_checks = order_checks;
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();
@@ -4818,6 +4886,60 @@ mod tests {
                 }
             }
             assert!(quiets > 50_000, "{quiets}");
+        }).unwrap().join().unwrap();
+    }
+
+    /// With empty histories a safe quiet check comes first and a losing one keeps
+    /// its place; a safe check with a bad history still precedes ordinary quiets.
+    #[test]
+    fn only_safe_quiet_checks_are_ordered_first() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            // Ra5+ is safe, Re4+ loses the rook to the king.
+            board.set_fen("8/8/8/4k3/R7/8/8/6K1 w - - 0 1");
+            let order = |board: &mut Board, engine: &EngineState| {
+                let mut buf = Vec::new();
+                board.generate_legal_moves(false, &mut buf);
+                let maps = node_threat_maps(board, &engine.search_params);
+                let mut p = MovePicker::new(board, engine, None, None, None, &[None, None], None, Some(maps), &mut buf);
+                p.order_checks = true;
+                std::iter::from_fn(|| p.next(board, engine)).map(|m| move_to_uci(m.0)).collect::<Vec<_>>()
+            };
+            let checks = |board: &mut Board| {
+                let ci = CheckInfo::new(board);
+                let mut buf = Vec::new();
+                board.generate_legal_moves(false, &mut buf);
+                buf.into_iter().filter(|&m| ci.gives_check(board, m)).map(|m| (move_to_uci(m), see(board, m) >= 0)).collect::<Vec<_>>()
+            };
+            let found = checks(&mut board);
+            let good: Vec<_> = found.iter().filter(|c| c.1).map(|c| c.0.clone()).collect();
+            let bad: Vec<_> = found.iter().filter(|c| !c.1).map(|c| c.0.clone()).collect();
+            assert!(!good.is_empty() && !bad.is_empty(), "{found:?}");
+            let got = order(&mut board, &engine);
+            assert!(got[..good.len()].iter().all(|m| good.contains(m)), "{got:?} {found:?}");
+            // A bad history moves no safe check behind an ordinary quiet.
+            engine.history.as_flattened_mut().as_flattened_mut().as_flattened_mut().as_flattened_mut().fill(-10_000);
+            let got = order(&mut board, &engine);
+            assert!(got[..good.len()].iter().all(|m| good.contains(m)), "{got:?}");
+        }).unwrap().join().unwrap();
+    }
+
+    /// The main search asks for the bonus: a mating quiet check is tried before
+    /// the other quiets, so none of them is punished for failing first.
+    #[test]
+    fn main_search_tries_safe_checks_first() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            board.set_fen("6k1/5ppp/8/8/8/8/8/R6K w - - 0 1"); // Ra8 mates
+            let key = board_hash(&board, &engine.zobrist);
+            let beta = MATE_SCORE - 100;
+            let score = negamax(
+                &mut board, 1, beta - 2, beta, 2, &mut Search::new(None), &mut engine,
+                &mut vec![key], key, None, false, None, false,
+            );
+            assert!(score >= beta);
+            let white = engine.history[0].as_flattened().as_flattened().as_flattened();
+            assert_eq!((white.iter().filter(|&&h| h > 0).count(), white.iter().filter(|&&h| h < 0).count()), (1, 0));
         }).unwrap().join().unwrap();
     }
 }

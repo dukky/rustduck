@@ -204,6 +204,32 @@ impl QuietList {
         }
     }
 
+    /// Take the entry of `mv` out, if it is here, and give its score. The last
+    /// entry fills the gap, as in `take_best`.
+    pub(crate) fn remove(&mut self, mv: Move) -> Option<i32> {
+        let i = self.moves[..self.len].iter().position(|&m| m == mv.raw() as u32)?;
+        let score = self.score(i);
+        let n = self.len - 1;
+        let (last, last_score) = (self.mv(n), self.score(n));
+        self.put(i, last, last_score);
+        self.keys[n] = DEAD;
+        self.len = n;
+        self.ahead = DEAD;
+        Some(score)
+    }
+
+    pub(crate) fn push(&mut self, mv: Move, score: i32) {
+        let n = self.len;
+        assert!(n < PICK_CAP);
+        // A whole block past the end must stay `DEAD` for the scan.
+        if n % BLOCK == 0 {
+            self.keys[n..n + BLOCK].fill(DEAD);
+        }
+        self.put(n, mv, score);
+        self.len = n + 1;
+        self.ahead = DEAD;
+    }
+
     /// The move `take_best` gives next if the list stays as it is. The scan
     /// is not wasted: `take_best` then starts from its result.
     #[inline]
