@@ -11,3 +11,19 @@ Rules, fixed before any number (23 Dec, 09:25 UTC, pushed before the first run s
 - **Route A** if `remap` beats `ship` by more than 2 standard errors on both sets in both seeds and keeps at least half of `a-full`'s mean gain
   on each set (mean of the seeds). **Otherwise route B** is the only one worth a big run.
 - val-g13 and the untrained `remap-start` are printed for information and decide nothing.
+
+(Data files cut to whole chunks before the runs; two starts before that ended without training anything. H1 = 32 head, as in the big nets.)
+
+## Result (23 Dec, 11:14 UTC): valid, and route A fails
+
+Gain over `ship`, loss x1e-6, +- one standard error, seeds 1 / 2:
+
+| | val-g19 | T80 March | val-g13 (information) |
+|---|---|---|---|
+| `a-full` (route B) | +116 +-28 / +108 +-27 | +65 +-15 / +57 +-15 | +103 +-31 / +71 +-31 |
+| `remap` (route A) | +81 +-21 / +53 +-21 | +23 +-11 / **+21 +-11** | +40 +-22 / +18 +-22 |
+| `remap-start`, untrained | -295 / -135 | -143 / -157 | -229 / -165 |
+
+- Valid: `a-full` is 3.8 to 4.3 standard errors ahead everywhere.
+- **Route A misses both of its conditions, on T80 March:** seed 2 is 1.9 standard errors ahead (more than 2 needed), and the mean keeps 37% of route B's gain (50%
+  needed; val-g19 keeps 60%). By the rule only route B is worth a big run. Full log: `kb64a-remap-test.log`.

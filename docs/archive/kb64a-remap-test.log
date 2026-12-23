@@ -1,0 +1,230 @@
+== seed 1
+197s 366/3663 lr 4.9e-4 train: kb16m-s4 0.022794, kb64-a 0.022675
+379s 732/3663 lr 4.5e-4 train: kb16m-s4 0.022263, kb64-a 0.022107
+567s 1098/3663 lr 4.0e-4 train: kb16m-s4 0.022190, kb64-a 0.022027
+779s 1464/3663 lr 3.3e-4 train: kb16m-s4 0.022191, kb64-a 0.022021
+986s 1830/3663 lr 2.5e-4 train: kb16m-s4 0.022066, kb64-a 0.021901
+1171s 2196/3663 lr 1.7e-4 train: kb16m-s4 0.022293, kb64-a 0.022143
+1366s 2562/3663 lr 1.0e-4 train: kb16m-s4 0.022467, kb64-a 0.022332
+1583s 2928/3663 lr 4.9e-5 train: kb16m-s4 0.022588, kb64-a 0.022466
+1784s 3294/3663 lr 1.3e-5 train: kb16m-s4 0.022677, kb64-a 0.022581
+1971s 3660/3663 lr 1.0e-6 train: kb16m-s4 0.022889, kb64-a 0.022803
+block  0 (8953 perspectives) from old blocks 4:58.8% 0:41.2%
+block  1 (6858 perspectives) from old blocks 1:100.0%
+block  2 (13143 perspectives) from old blocks 2:52.1% 3:47.9%
+block  3 (8329 perspectives) from old blocks 5:100.0%
+block  4 (10735 perspectives) from old blocks 6:100.0%
+block  5 (12754 perspectives) from old blocks 7:100.0%
+block  6 (11345 perspectives) from old blocks 8:36.5% 10:28.1% 12:20.7% 14:14.6%
+block  7 (7376 perspectives) from old blocks 8:100.0%
+block  8 (10935 perspectives) from old blocks 9:100.0%
+block  9 (13610 perspectives) from old blocks 9:100.0%
+block 10 (8629 perspectives) from old blocks 10:58.0% 12:42.0%
+block 11 (7189 perspectives) from old blocks 11:100.0%
+block 12 (8959 perspectives) from old blocks 11:100.0%
+block 13 (9170 perspectives) from old blocks 13:100.0%
+block 14 (7774 perspectives) from old blocks 14:100.0%
+block 15 (9250 perspectives) from old blocks 15:100.0%
+block 16 (16605 perspectives) from old blocks 4:62.1% 0:37.9%
+block 17 (15049 perspectives) from old blocks 1:100.0%
+block 18 (21695 perspectives) from old blocks 2:56.4% 3:43.6%
+block 19 (16911 perspectives) from old blocks 5:100.0%
+block 20 (17082 perspectives) from old blocks 6:100.0%
+block 21 (17893 perspectives) from old blocks 7:100.0%
+block 22 (15977 perspectives) from old blocks 8:48.4% 10:30.1% 12:21.5%
+block 23 (12677 perspectives) from old blocks 8:100.0%
+block 24 (15697 perspectives) from old blocks 9:100.0%
+block 25 (16586 perspectives) from old blocks 9:100.0%
+block 26 (16901 perspectives) from old blocks 11:55.4% 10:44.6%
+block 27 (16494 perspectives) from old blocks 11:62.9% 13:37.1%
+block 28 (11092 perspectives) from old blocks 13:53.1% 12:46.9%
+block 29 (12787 perspectives) from old blocks 14:100.0%
+block 30 (12668 perspectives) from old blocks 15:100.0%
+block 31 (15828 perspectives) from old blocks 16:81.6% 32:18.4%
+block 32 (115044 perspectives) from old blocks 17:64.1% 33:35.9%
+block 33 (41524 perspectives) from old blocks 18:73.0% 34:27.0%
+block 34 (41128 perspectives) from old blocks 35:59.2% 19:40.8%
+block 35 (24089 perspectives) from old blocks 20:90.1% 36:9.9%
+block 36 (44473 perspectives) from old blocks 21:87.5% 37:12.5%
+block 37 (37776 perspectives) from old blocks 22:81.6% 38:18.4%
+block 38 (40859 perspectives) from old blocks 23:77.1% 39:22.9%
+block 39 (9198 perspectives) from old blocks 24:95.8% 40:4.2%
+block 40 (17870 perspectives) from old blocks 24:95.3% 40:4.7%
+block 41 (20248 perspectives) from old blocks 25:94.8% 41:5.2%
+block 42 (19881 perspectives) from old blocks 25:94.2% 41:5.8%
+block 43 (9434 perspectives) from old blocks 26:98.6% 42:1.4%
+block 44 (14552 perspectives) from old blocks 27:98.6% 43:1.4%
+block 45 (17470 perspectives) from old blocks 29:31.3% 30:26.2% 28:24.9% 31:17.3% 44:0.1% 45:0.1% 47:0.0% 46:0.0%
+block 46 (33472 perspectives) from old blocks 32:75.0% 16:25.0%
+block 47 (211892 perspectives) from old blocks 33:87.9% 17:12.1%
+block 48 (25798 perspectives) from old blocks 34:74.7% 18:25.3%
+block 49 (31724 perspectives) from old blocks 35:90.1% 19:9.9%
+block 50 (38777 perspectives) from old blocks 36:55.9% 20:44.1%
+block 51 (41413 perspectives) from old blocks 37:62.4% 21:37.6%
+block 52 (23956 perspectives) from old blocks 38:32.7% 22:25.3% 39:23.0% 23:18.9%
+block 53 (18257 perspectives) from old blocks 24:49.3% 25:25.4% 40:18.5% 41:6.8%
+block 54 (13847 perspectives) from old blocks 31:25.6% 26:20.6% 30:15.3% 27:14.7% 28:11.2% 29:9.0% 42:1.9% 43:0.7% 44:0.4% 47:0.2% 45:0.2% 46:0.2%
+block 55 (9147 perspectives) from old blocks 48:100.0%
+block 56 (203743 perspectives) from old blocks 49:100.0%
+block 57 (11952 perspectives) from old blocks 50:100.0%
+block 58 (463814 perspectives) from old blocks 51:100.0%
+block 59 (4027 perspectives) from old blocks 52:100.0%
+block 60 (3449 perspectives) from old blocks 53:100.0%
+block 61 (2263 perspectives) from old blocks 54:100.0%
+block 62 (1750 perspectives) from old blocks 55:100.0%
+block 63 (222 perspectives) from old blocks 56:64.0% 57:35.1% 59:0.9%
+2110s 183/1832 lr 1.2e-4 train: ship 0.022953, a-full 0.022849, remap 0.022917
+2245s 366/1832 lr 1.1e-4 train: ship 0.022699, a-full 0.022575, remap 0.022632
+2380s 549/1832 lr 1.0e-4 train: ship 0.022575, a-full 0.022447, remap 0.022498
+2515s 732/1832 lr 8.2e-5 train: ship 0.022583, a-full 0.022464, remap 0.022500
+2649s 915/1832 lr 6.3e-5 train: ship 0.022701, a-full 0.022572, remap 0.022616
+2783s 1098/1832 lr 4.4e-5 train: ship 0.022636, a-full 0.022526, remap 0.022570
+2919s 1281/1832 lr 2.7e-5 train: ship 0.022556, a-full 0.022458, remap 0.022488
+3053s 1464/1832 lr 1.3e-5 train: ship 0.022597, a-full 0.022498, remap 0.022532
+3187s 1647/1832 lr 4.1e-6 train: ship 0.022723, a-full 0.022630, remap 0.022672
+3321s 1830/1832 lr 1.0e-6 train: ship 0.022783, a-full 0.022701, remap 0.022732
+val val-g19.bin (1051838 positions); gain over ship x1e-6, +- one standard error (blocks of 1000)
+  kb16m-s4                 64 blocks loss 0.026461 gain  -361.6 +- 24.2
+  kb64-a                   64 blocks loss 0.026344 gain  -244.4 +- 34.4
+  ship                     64 blocks loss 0.026099 gain    +0.0 +- 0.0
+  a-full                   64 blocks loss 0.025984 gain  +115.6 +- 27.9
+  remap                    64 blocks loss 0.026018 gain   +81.0 +- 21.2
+  remap-start              64 blocks loss 0.026395 gain  -295.2 +- 28.0
+val val-t80-mar.bin (2000000 positions); gain over ship x1e-6, +- one standard error (blocks of 1000)
+  kb16m-s4                 64 blocks loss 0.028138 gain  -149.1 +- 12.6
+  kb64-a                   64 blocks loss 0.028080 gain   -91.1 +- 19.0
+  ship                     64 blocks loss 0.027989 gain    +0.0 +- 0.0
+  a-full                   64 blocks loss 0.027924 gain   +65.3 +- 15.2
+  remap                    64 blocks loss 0.027965 gain   +23.4 +- 11.0
+  remap-start              64 blocks loss 0.028132 gain  -143.4 +- 15.6
+val val-g13.bin (709695 positions); gain over ship x1e-6, +- one standard error (blocks of 1000)
+  kb16m-s4                 64 blocks loss 0.025022 gain  -292.3 +- 27.6
+  kb64-a                   64 blocks loss 0.024925 gain  -195.6 +- 40.0
+  ship                     64 blocks loss 0.024730 gain    +0.0 +- 0.0
+  a-full                   64 blocks loss 0.024627 gain  +103.1 +- 30.6
+  remap                    64 blocks loss 0.024690 gain   +40.0 +- 21.5
+  remap-start              64 blocks loss 0.024959 gain  -229.4 +- 32.1
+done in 3391s
+rc 0
+== seed 2
+194s 366/3663 lr 4.9e-4 train: kb16m-s4 0.022723, kb64-a 0.022601
+372s 732/3663 lr 4.5e-4 train: kb16m-s4 0.022202, kb64-a 0.022037
+554s 1098/3663 lr 4.0e-4 train: kb16m-s4 0.022036, kb64-a 0.021876
+759s 1464/3663 lr 3.3e-4 train: kb16m-s4 0.022109, kb64-a 0.021949
+965s 1830/3663 lr 2.5e-4 train: kb16m-s4 0.022167, kb64-a 0.022004
+1148s 2196/3663 lr 1.7e-4 train: kb16m-s4 0.022321, kb64-a 0.022176
+1334s 2562/3663 lr 1.0e-4 train: kb16m-s4 0.022409, kb64-a 0.022289
+1548s 2928/3663 lr 4.9e-5 train: kb16m-s4 0.022461, kb64-a 0.022350
+1752s 3294/3663 lr 1.3e-5 train: kb16m-s4 0.022645, kb64-a 0.022539
+1934s 3660/3663 lr 1.0e-6 train: kb16m-s4 0.023032, kb64-a 0.022950
+block  0 (8751 perspectives) from old blocks 4:57.2% 0:42.8%
+block  1 (6754 perspectives) from old blocks 1:100.0%
+block  2 (13056 perspectives) from old blocks 2:52.4% 3:47.6%
+block  3 (8630 perspectives) from old blocks 5:100.0%
+block  4 (10634 perspectives) from old blocks 6:100.0%
+block  5 (12753 perspectives) from old blocks 7:100.0%
+block  6 (11026 perspectives) from old blocks 8:36.9% 10:27.5% 12:21.3% 14:14.3%
+block  7 (7236 perspectives) from old blocks 8:100.0%
+block  8 (11087 perspectives) from old blocks 9:100.0%
+block  9 (13933 perspectives) from old blocks 9:100.0%
+block 10 (8415 perspectives) from old blocks 10:58.3% 12:41.7%
+block 11 (7389 perspectives) from old blocks 11:100.0%
+block 12 (9363 perspectives) from old blocks 11:100.0%
+block 13 (8836 perspectives) from old blocks 13:100.0%
+block 14 (7777 perspectives) from old blocks 14:100.0%
+block 15 (9379 perspectives) from old blocks 15:100.0%
+block 16 (16718 perspectives) from old blocks 4:61.1% 0:38.9%
+block 17 (15369 perspectives) from old blocks 1:100.0%
+block 18 (20937 perspectives) from old blocks 2:57.0% 3:43.0%
+block 19 (17154 perspectives) from old blocks 5:100.0%
+block 20 (16634 perspectives) from old blocks 6:100.0%
+block 21 (17053 perspectives) from old blocks 7:100.0%
+block 22 (15992 perspectives) from old blocks 8:46.7% 10:31.4% 12:21.9%
+block 23 (12724 perspectives) from old blocks 8:100.0%
+block 24 (15724 perspectives) from old blocks 9:100.0%
+block 25 (16658 perspectives) from old blocks 9:100.0%
+block 26 (16940 perspectives) from old blocks 11:55.2% 10:44.8%
+block 27 (16657 perspectives) from old blocks 11:62.9% 13:37.1%
+block 28 (10992 perspectives) from old blocks 13:52.0% 12:48.0%
+block 29 (12891 perspectives) from old blocks 14:100.0%
+block 30 (12787 perspectives) from old blocks 15:100.0%
+block 31 (16220 perspectives) from old blocks 16:80.9% 32:19.1%
+block 32 (115353 perspectives) from old blocks 17:64.2% 33:35.8%
+block 33 (41490 perspectives) from old blocks 18:73.8% 34:26.2%
+block 34 (41198 perspectives) from old blocks 35:58.4% 19:41.6%
+block 35 (23889 perspectives) from old blocks 20:89.8% 36:10.2%
+block 36 (44635 perspectives) from old blocks 21:87.6% 37:12.4%
+block 37 (38303 perspectives) from old blocks 22:82.0% 38:18.0%
+block 38 (41257 perspectives) from old blocks 23:77.1% 39:22.9%
+block 39 (9591 perspectives) from old blocks 24:95.9% 40:4.1%
+block 40 (18096 perspectives) from old blocks 24:95.5% 40:4.5%
+block 41 (20724 perspectives) from old blocks 25:95.2% 41:4.8%
+block 42 (20624 perspectives) from old blocks 25:94.4% 41:5.6%
+block 43 (9578 perspectives) from old blocks 26:98.5% 42:1.5%
+block 44 (14456 perspectives) from old blocks 27:98.9% 43:1.1%
+block 45 (18036 perspectives) from old blocks 29:31.5% 30:26.8% 28:24.1% 31:17.3% 44:0.1% 45:0.1% 46:0.0% 47:0.0%
+block 46 (33150 perspectives) from old blocks 32:75.4% 16:24.6%
+block 47 (210750 perspectives) from old blocks 33:87.8% 17:12.2%
+block 48 (25705 perspectives) from old blocks 34:74.3% 18:25.7%
+block 49 (31774 perspectives) from old blocks 35:89.7% 19:10.3%
+block 50 (38645 perspectives) from old blocks 36:55.8% 20:44.2%
+block 51 (41355 perspectives) from old blocks 37:61.4% 21:38.6%
+block 52 (24340 perspectives) from old blocks 38:31.8% 22:25.2% 39:24.0% 23:19.1%
+block 53 (18662 perspectives) from old blocks 24:50.4% 25:25.2% 40:17.8% 41:6.7%
+block 54 (13734 perspectives) from old blocks 31:25.5% 26:20.8% 30:15.5% 27:13.9% 28:11.7% 29:8.7% 42:2.0% 43:0.8% 44:0.3% 46:0.3% 45:0.3% 47:0.2%
+block 55 (8897 perspectives) from old blocks 48:100.0%
+block 56 (203831 perspectives) from old blocks 49:100.0%
+block 57 (12031 perspectives) from old blocks 50:100.0%
+block 58 (461573 perspectives) from old blocks 51:100.0%
+block 59 (3921 perspectives) from old blocks 52:100.0%
+block 60 (3494 perspectives) from old blocks 53:100.0%
+block 61 (2400 perspectives) from old blocks 54:100.0%
+block 62 (1794 perspectives) from old blocks 55:100.0%
+block 63 (245 perspectives) from old blocks 56:60.8% 57:36.3% 58:1.6% 59:1.2%
+2073s 183/1832 lr 1.2e-4 train: ship 0.022912, a-full 0.022817, remap 0.022868
+2210s 366/1832 lr 1.1e-4 train: ship 0.022733, a-full 0.022614, remap 0.022662
+2347s 549/1832 lr 1.0e-4 train: ship 0.022639, a-full 0.022509, remap 0.022560
+2483s 732/1832 lr 8.2e-5 train: ship 0.022635, a-full 0.022517, remap 0.022562
+2618s 915/1832 lr 6.3e-5 train: ship 0.022471, a-full 0.022361, remap 0.022403
+2753s 1098/1832 lr 4.4e-5 train: ship 0.022561, a-full 0.022445, remap 0.022486
+2890s 1281/1832 lr 2.7e-5 train: ship 0.022663, a-full 0.022551, remap 0.022590
+3026s 1464/1832 lr 1.3e-5 train: ship 0.022721, a-full 0.022632, remap 0.022666
+3162s 1647/1832 lr 4.1e-6 train: ship 0.022784, a-full 0.022705, remap 0.022737
+3299s 1830/1832 lr 1.0e-6 train: ship 0.022860, a-full 0.022778, remap 0.022819
+val val-g19.bin (1051838 positions); gain over ship x1e-6, +- one standard error (blocks of 1000)
+  kb16m-s4                 64 blocks loss 0.026227 gain  -181.1 +- 23.1
+  kb64-a                   64 blocks loss 0.026130 gain   -83.6 +- 33.2
+  ship                     64 blocks loss 0.026046 gain    +0.0 +- 0.0
+  a-full                   64 blocks loss 0.025939 gain  +107.7 +- 26.8
+  remap                    64 blocks loss 0.025994 gain   +52.8 +- 21.1
+  remap-start              64 blocks loss 0.026181 gain  -134.5 +- 28.3
+val val-t80-mar.bin (2000000 positions); gain over ship x1e-6, +- one standard error (blocks of 1000)
+  kb16m-s4                 64 blocks loss 0.028170 gain  -159.0 +- 13.0
+  kb64-a                   64 blocks loss 0.028115 gain  -104.2 +- 19.1
+  ship                     64 blocks loss 0.028011 gain    +0.0 +- 0.0
+  a-full                   64 blocks loss 0.027954 gain   +57.0 +- 14.9
+  remap                    64 blocks loss 0.027990 gain   +21.4 +- 11.3
+  remap-start              64 blocks loss 0.028168 gain  -156.5 +- 15.8
+val val-g13.bin (709695 positions); gain over ship x1e-6, +- one standard error (blocks of 1000)
+  kb16m-s4                 64 blocks loss 0.024813 gain  -211.4 +- 28.0
+  kb64-a                   64 blocks loss 0.024709 gain  -108.0 +- 40.9
+  ship                     64 blocks loss 0.024601 gain    +0.0 +- 0.0
+  a-full                   64 blocks loss 0.024530 gain   +70.9 +- 30.8
+  remap                    64 blocks loss 0.024583 gain   +17.9 +- 22.3
+  remap-start              64 blocks loss 0.024766 gain  -164.7 +- 33.2
+done in 3369s
+rc 0
+== start net
+96s 610/6104 lr 2.0e-3 train: m1 0.031224
+196s 1220/6104 lr 1.8e-3 train: m1 0.025525
+286s 1830/6104 lr 1.6e-3 train: m1 0.024672
+377s 2440/6104 lr 1.3e-3 train: m1 0.024281
+489s 3050/6104 lr 1.0e-3 train: m1 0.024078
+595s 3660/6104 lr 6.9e-4 train: m1 0.023838
+689s 4270/6104 lr 4.1e-4 train: m1 0.023704
+785s 4880/6104 lr 1.9e-4 train: m1 0.023567
+878s 5490/6104 lr 5.1e-5 train: m1 0.023695
+970s 6100/6104 lr 1.0e-6 train: m1 0.023780
+val val-g19.bin (1051838 positions); gain over m1 x1e-6, +- one standard error (blocks of 1000)
+  m1                        1 blocks loss 0.027347 gain    +0.0 +- 0.0
+done in 974s
