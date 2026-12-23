@@ -985,6 +985,18 @@ impl Board {
     /// opponent attacks (`ThreatMaps::all`). Same moves, same order.
     #[inline]
     fn generate_legal_moves_with(&mut self, captures_only: bool, enemy_attacks: Option<u64>, buf: &mut Vec<Move>) {
+        self.generate(captures_only, enemy_attacks, buf, &mut movegen::NoSets);
+    }
+
+    /// The `captures_only` moves of `generate_legal_moves` in `buf`, the rest
+    /// as sets in `quiets`.
+    fn generate_staged(&mut self, enemy_attacks: Option<u64>, buf: &mut Vec<Move>, quiets: &mut movegen::QuietSets) {
+        quiets.clear();
+        self.generate(true, enemy_attacks, buf, quiets);
+    }
+
+    #[inline(always)]
+    fn generate<Q: movegen::QuietOut>(&mut self, captures_only: bool, enemy_attacks: Option<u64>, buf: &mut Vec<Move>, quiets: &mut Q) {
         let side = self.side_to_move;
         let mut st = self.legal_state(side);
         if st.check_count == 0 {
@@ -1014,7 +1026,7 @@ impl Board {
                 }
             }
         }
-        generate_legal_moves_fused(self, captures_only, &st, ep_legal_from, buf);
+        generate_legal_moves_fused(self, captures_only, &st, ep_legal_from, buf, quiets);
     }
 
     #[cfg(test)]
@@ -1628,6 +1640,46 @@ mod legal_filter_tests {
             let mut mapped = Vec::new();
             board.generate_legal_moves_with(captures_only, Some(attacks), &mut mapped);
             assert!(mapped == fused, "attack map, captures_only={captures_only} {ctx}");
+            if !captures_only {
+                assert_staged_matches(board, &fused, attacks, ctx);
+            }
+        }
+    }
+
+    /// The tactical moves and the quiet sets are the full list, split in
+    /// order, and the sets answer for every move, legal or not.
+    fn assert_staged_matches(board: &mut Board, full: &[Move], attacks: u64, ctx: &str) {
+        let them = board.bb.occ[color_index(board.side_to_move.opposite())];
+        let (tactical, quiet): (Vec<Move>, Vec<Move>) = full.iter().partition(|m| {
+            (them >> m.to()) & 1 != 0 || m.is_en_passant() || m.promotion() == Some(PieceType::Queen)
+        });
+        let (mut moves, mut sets, mut written) = (Vec::new(), movegen::QuietSets::default(), Vec::new());
+        for map in [None, Some(attacks)] {
+            board.generate_staged(map, &mut moves, &mut sets);
+            sets.write_moves(&mut written);
+            assert!(moves == tactical && written == quiet && sets.is_empty() == quiet.is_empty(), "staged {ctx}");
+        }
+        let ci = movegen::CheckInfo::new(board);
+        let checks = quiet.iter().any(|&m| ci.gives_check(board, m));
+        match sets.gives_check(board, &ci) {
+            movegen::QuietCheck::Unclear => {}
+            answer => assert_eq!(answer == movegen::QuietCheck::Yes, checks, "quiet check {ctx}"),
+        }
+        for &m in &tactical {
+            assert!(!sets.contains(m), "{ctx}");
+        }
+        for (i, &m) in quiet.iter().enumerate() {
+            // Neighbours in the encoding: another square, another kind.
+            for near in [m.raw() ^ 1, m.raw() ^ 0x40, m.raw() ^ 0x1000] {
+                let near = Move::from_raw(near);
+                assert_eq!(sets.contains(near), quiet.contains(&near), "{ctx}");
+            }
+            board.generate_staged(None, &mut moves, &mut sets);
+            assert!(sets.remove(m) && !sets.contains(m) && !sets.remove(m), "{ctx}");
+            sets.write_moves(&mut written);
+            let mut want = quiet.clone();
+            want.remove(i);
+            assert!(written == want && sets.is_empty() == want.is_empty(), "remove {ctx}");
         }
     }
 

@@ -2,7 +2,7 @@ use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
-use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
+use crate::movegen::{threat_maps, CheckInfo, QuietCheck, QuietSets, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -726,7 +726,9 @@ struct PickerBufs {
     bad_captures: Vec<Scored>,
     priority_quiets: QuietList,
     quiets: QuietList,
-    /// Quiet moves in generation order, scored when the quiet stage starts.
+    /// The quiet moves until the quiet stage starts; empty from then on.
+    quiet_sets: QuietSets,
+    /// Room to write them out, in generation order, for scoring.
     unscored_quiets: Vec<Move>,
 }
 
@@ -740,8 +742,7 @@ impl PickerBufs {
         }
         self.priority_quiets.clear();
         self.quiets.clear();
-        self.unscored_quiets.clear();
-        self.unscored_quiets.reserve(PICK_CAP);
+        self.quiet_sets.clear();
     }
 }
 
@@ -770,6 +771,45 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// A set of buffers out of the pool, returned to it on drop.
+struct PooledBufs(std::mem::ManuallyDrop<Box<PickerBufs>>);
+
+impl PooledBufs {
+    /// Empty buffers.
+    #[inline]
+    fn take() -> Self {
+        let mut bufs = PICKER_BUF_POOL
+            .with(|pool| pool.borrow_mut().pop())
+            .unwrap_or_default();
+        bufs.clear();
+        Self(std::mem::ManuallyDrop::new(bufs))
+    }
+}
+
+impl std::ops::Deref for PooledBufs {
+    type Target = PickerBufs;
+    #[inline(always)]
+    fn deref(&self) -> &PickerBufs {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PooledBufs {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut PickerBufs {
+        &mut self.0
+    }
+}
+
+impl Drop for PooledBufs {
+    fn drop(&mut self) {
+        // SAFETY: always initialised, taken only here, and not used after
+        // `drop` (the `ManuallyDrop` glue does nothing).
+        let bufs = unsafe { std::mem::ManuallyDrop::take(&mut self.0) };
+        PICKER_BUF_POOL.with(|pool| pool.borrow_mut().push(bufs));
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum Stage {
     Tt,
@@ -782,8 +822,7 @@ enum Stage {
 struct MovePicker {
     tt_move: Option<Move>,
     tt_yielded: bool,
-    /// Always initialised; taken only by `drop`, which returns it to the pool.
-    bufs: std::mem::ManuallyDrop<Box<PickerBufs>>,
+    bufs: PooledBufs,
     /// Opponent attack mask the quiet history was read with (see `history_threats`).
     threats: u64,
     /// What `score_quiets` needs, from the node's start.
@@ -796,19 +835,11 @@ struct MovePicker {
     pawn_slot: Option<usize>,
 }
 
-impl Drop for MovePicker {
-    fn drop(&mut self) {
-        // SAFETY: `bufs` is initialised by `new`, taken only here, and not
-        // used after `drop` (its `ManuallyDrop` glue does nothing).
-        let bufs = unsafe { std::mem::ManuallyDrop::take(&mut self.bufs) };
-        PICKER_BUF_POOL.with(|pool| pool.borrow_mut().push(bufs));
-    }
-}
-
 impl MovePicker {
-    /// A picker over the moves the caller generated into `moves`: all of them,
-    /// with the node's `node_threat_maps`, or captures only (`None`). Only the
-    /// tactical ones are left there. The picker is returned by value, not as an
+    /// A picker over the moves the caller generated: the tactical ones in
+    /// `moves` and the quiet ones as sets in `bufs`, with the node's
+    /// `node_threat_maps`, or captures only (`None`, no sets). The picker is
+    /// returned by value, not as an
     /// `Option`, so that it is built where it stays: moving it out of an `Option` reads
     /// fields that were just written one by one back with wide loads, which
     /// stalls on the store buffer.
@@ -821,15 +852,12 @@ impl MovePicker {
         killers: &[Option<Move>; 2],
         pawn_slot: Option<usize>,
         maps: Option<ThreatMaps>,
-        moves: &mut Vec<Move>,
+        moves: &[Move],
+        bufs: PooledBufs,
     ) -> Self {
         let captures_only = maps.is_none();
         let maps = maps.unwrap_or_default();
         let params = &engine.search_params;
-        let mut bufs = PICKER_BUF_POOL
-            .with(|pool| pool.borrow_mut().pop())
-            .unwrap_or_default();
-        bufs.clear();
 
         let side = board.side_to_move;
         let threats = history_threats(&maps, params);
@@ -838,7 +866,7 @@ impl MovePicker {
         let mut picker = Self {
             tt_move: None,
             tt_yielded: false,
-            bufs: std::mem::ManuallyDrop::new(bufs),
+            bufs,
             threats,
             maps,
             threatened,
@@ -848,13 +876,7 @@ impl MovePicker {
             pawn_slot,
         };
 
-        let b = &mut **picker.bufs;
-        // Captures and queen promotions stay in `moves`, ordinary quiets
-        // go to their own list, both in generation order.
-        let them = board.bb.occ[color_index(side.opposite())];
-        if crate::emit::split_tactical(moves, &mut b.unscored_quiets, them, tt_move) {
-            picker.tt_move = tt_move;
-        }
+        let b = &mut *picker.bufs;
         // Per mover, the victims a capture-only node need not look at: with a
         // pawn guarding a victim worth over a pawn less than the mover, the
         // exchange loses whatever follows.
@@ -867,7 +889,16 @@ impl MovePicker {
             lost[3] = guarded & (v[0] | v[1] | v[2]);
             lost[4] = guarded & (v[0] | v[1] | v[2] | v[3]);
         }
+        if let Some(mv) = tt_move {
+            if !is_tactical_move(board, mv) && b.quiet_sets.remove(mv) {
+                picker.tt_move = tt_move;
+            }
+        }
         for mv in moves.iter().copied() {
+            if Some(mv) == tt_move {
+                picker.tt_move = tt_move;
+                continue;
+            }
             if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
                 debug_assert!(see(board, mv) < 0);
                 continue;
@@ -889,13 +920,22 @@ impl MovePicker {
         picker
     }
 
-    /// Score the quiet moves with the history as it is now (after the
+    /// Write out and score the quiet moves with the history as it is now (after the
     /// earlier stages' searches). The scores are `quiet_stage_score` /
     /// `is_priority_quiet` with each history table read once per move.
     /// Out of line: most calls of `next` do not come here.
     #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
+        self.write_quiets();
         self.score_quiets_with(board, engine, Kernel::best());
+    }
+
+    /// From sets to moves.
+    #[inline(always)]
+    fn write_quiets(&mut self) {
+        let b = &mut *self.bufs;
+        b.quiet_sets.write_moves(&mut b.unscored_quiets);
+        b.quiet_sets.clear();
     }
 
     /// `score_quiets` with the given kernel (a scalar one for pawn history).
@@ -912,7 +952,7 @@ impl MovePicker {
         // Squares a lesser enemy piece attacks, by mover (none for pawns and
         // the king; `threatened` holds none of those either).
         let lesser = [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0];
-        let PickerBufs { priority_quiets, quiets, unscored_quiets, .. } = &mut **self.bufs;
+        let PickerBufs { priority_quiets, quiets, unscored_quiets, .. } = &mut *self.bufs;
         #[cfg(target_arch = "x86_64")]
         if pawn_slot.is_none() && kernel != Kernel::Scalar {
             // What the scalar loop below adds for promotions and castling.
@@ -992,14 +1032,14 @@ impl MovePicker {
     /// The next move comes from quiets that have not been scored yet.
     #[inline(always)]
     fn quiets_next(&self) -> bool {
-        self.tt_yielded && self.bufs.good_captures.is_empty() && !self.bufs.unscored_quiets.is_empty()
+        self.tt_yielded && self.bufs.good_captures.is_empty() && !self.bufs.quiet_sets.is_empty()
     }
 
     /// Drop the scored quiets for which `keep` is false. The kept ones come
     /// out in the same order as before: by score, and a list whose kept
     /// moves tie (where the order depends on list positions) is left whole.
     fn retain_quiets(&mut self, mut keep: impl FnMut(Move) -> bool) {
-        let b = &mut **self.bufs;
+        let b = &mut *self.bufs;
         for list in [&mut b.priority_quiets, &mut b.quiets] {
             let mut kept = 0;
             let mut order = [0u8; PICK_CAP];
@@ -1026,7 +1066,7 @@ impl MovePicker {
     /// lists change first: good enough to prefetch for.
     #[inline(always)]
     fn peek(&mut self, stage: Stage) -> Option<Move> {
-        let b = &mut **self.bufs;
+        let b = &mut *self.bufs;
         match stage {
             Stage::PriorityQuiet => b.priority_quiets.peek().or_else(|| b.quiets.peek()),
             Stage::Quiet => b.quiets.peek(),
@@ -1045,7 +1085,7 @@ impl MovePicker {
         if let Some(mv) = take_best(&mut self.bufs.good_captures) {
             return Some((mv, Stage::GoodCapture));
         }
-        if !self.bufs.unscored_quiets.is_empty() {
+        if !self.bufs.quiet_sets.is_empty() {
             self.score_quiets(board, engine);
         }
         self.bufs.priority_quiets.take_best()
@@ -2180,7 +2220,8 @@ fn negamax_body(
                 &[None, None],
                 None,
                 None,
-                &mut search.move_buf,
+                &search.move_buf,
+                PooledBufs::take(),
             );
             while let Some((mv, _)) = picker.next(board, engine) {
                 if !see_ge(board, mv, see_threshold) {
@@ -2247,8 +2288,9 @@ fn negamax_body(
     // All enemy attacks together also settle the king's moves in the generator
     // (an empty map means none was computed: the threat features are off).
     let maps = node_threat_maps(board, &engine.search_params);
-    board.generate_legal_moves_with(false, (maps.all != 0).then_some(maps.all), &mut search.move_buf);
-    if search.move_buf.is_empty() {
+    let mut bufs = PooledBufs::take();
+    board.generate_staged((maps.all != 0).then_some(maps.all), &mut search.move_buf, &mut bufs.quiet_sets);
+    if search.move_buf.is_empty() && bufs.quiet_sets.is_empty() {
         cold_path();
         if in_check {
             return -MATE_SCORE + ply as i32;
@@ -2264,7 +2306,8 @@ fn negamax_body(
         &killers,
         pawn_slot,
         Some(maps),
-        &mut search.move_buf,
+        &search.move_buf,
+        bufs,
     );
 
     let threats = picker.threats;
@@ -2294,12 +2337,19 @@ fn negamax_body(
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
-            let special = |mv: Move| {
-                let m = Some(mv);
-                m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
-            };
-            if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
-                picker.bufs.unscored_quiets.clear();
+            let PickerBufs { quiet_sets, unscored_quiets, .. } = &mut *picker.bufs;
+            let found = [killers[0], killers[1], counter_move, excluded].into_iter().flatten().any(|mv| quiet_sets.contains(mv))
+                || match quiet_sets.gives_check(board, ci) {
+                    QuietCheck::No => false,
+                    QuietCheck::Yes => true,
+                    QuietCheck::Unclear => {
+                        cold_path();
+                        quiet_sets.write_moves(unscored_quiets);
+                        unscored_quiets.iter().any(|&mv| ci.gives_check(board, mv))
+                    }
+                };
+            if !found {
+                quiet_sets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
                 let lmp_limit = match depth {
@@ -2964,8 +3014,13 @@ fn quiescence(
         }
     }
 
-    board.generate_legal_moves(!in_check, &mut search.move_buf);
-    if search.move_buf.is_empty() {
+    let mut bufs = PooledBufs::take();
+    if in_check {
+        board.generate_staged(None, &mut search.move_buf, &mut bufs.quiet_sets);
+    } else {
+        board.generate_legal_moves(true, &mut search.move_buf);
+    }
+    if search.move_buf.is_empty() && bufs.quiet_sets.is_empty() {
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
@@ -2983,7 +3038,8 @@ fn quiescence(
         &[None, None],
         None,
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
-        &mut search.move_buf,
+        &search.move_buf,
+        bufs,
     );
 
     while let Some((mv, stage)) = picker.next(board, engine) {
@@ -4298,8 +4354,8 @@ mod tests {
                     let mut pick = || (rnd() % 2 == 0).then(|| legal[rnd() as usize % legal.len()]);
                     let (tt, counter, killers) = (pick(), pick(), [pick(), pick()]);
                     let lists = Kernel::all().into_iter().map(|kernel| {
-                        board.generate_legal_moves(false, &mut buf);
-                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
+                        let mut p = picker(&mut board, &engine, tt, counter, prev, &killers, false, &mut buf);
+                        p.write_quiets();
                         p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
@@ -4325,9 +4381,7 @@ mod tests {
             let engine = EngineState::new();
             let mut buf = Vec::new();
             let mut pick = |board: &mut Board, tt, captures_only| {
-                board.generate_legal_moves(captures_only, &mut buf);
-                assert!(!buf.is_empty());
-                MovePicker::new(board, &engine, tt, None, None, &[None, None], None, (!captures_only).then(|| node_threat_maps(board, &engine.search_params)), &mut buf)
+                picker(board, &engine, tt, None, None, &[None, None], captures_only, &mut buf)
             };
             let mut captures = pick(&mut board, None, true);
             assert!(captures.next(&board, &engine).is_none());
@@ -4605,10 +4659,9 @@ mod tests {
             let mut moves = Vec::new();
             board.generate_legal_moves(false, &mut moves);
             assert_eq!(moves.len(), 249);
-            let maps = node_threat_maps(&board, &engine.search_params);
             for kernel in Kernel::all() {
-                let mut left = moves.clone();
-                let mut picker = MovePicker::new(&board, &engine, None, None, None, &[None, None], None, Some(maps), &mut left);
+                let mut picker = picker(&mut board, &engine, None, None, None, &[None, None], false, &mut moves);
+                picker.write_quiets();
                 assert_eq!(picker.bufs.unscored_quiets.len(), 249);
                 picker.score_quiets_with(&board, &engine, kernel);
                 assert_eq!(std::iter::from_fn(|| picker.next(&board, &engine)).count(), 249);
@@ -4622,6 +4675,21 @@ mod tests {
             // White mates at once, which ends the search early.
             assert_eq!(score, MATE_SCORE - 2, "{} nodes", search.nodes);
         }).unwrap().join().unwrap();
+    }
+
+    /// A picker over the position's moves, generated as the search does.
+    fn picker(
+        board: &mut Board, engine: &EngineState, tt: Option<Move>, counter: Option<Move>, prev: Option<Move>,
+        killers: &[Option<Move>; 2], captures_only: bool, buf: &mut Vec<Move>,
+    ) -> MovePicker {
+        let mut bufs = PooledBufs::take();
+        if captures_only {
+            board.generate_legal_moves(true, buf);
+        } else {
+            board.generate_staged(None, buf, &mut bufs.quiet_sets);
+        }
+        let maps = (!captures_only).then(|| node_threat_maps(board, &engine.search_params));
+        MovePicker::new(board, engine, tt, counter, prev, killers, None, maps, buf, bufs)
     }
 
     /// The picker's lists built and picked from in the plainest way, as before
@@ -4690,7 +4758,7 @@ mod tests {
                 "8/8/3p4/KPp4r/5p1k/8/4P1P1/8 w - c6 0 1",
                 "4k3/8/8/8/8/8/p7/1B2K3 b - - 0 1",
             ];
-            let mut quiets = 0;
+            let (mut quiets, mut buf) = (0, Vec::new());
             for mode in 0..4 {
                 // Ties everywhere, full range, extremes, all zero.
                 let mut value = || match mode {
@@ -4721,7 +4789,8 @@ mod tests {
                             let maps = (!captures_only).then(|| node_threat_maps(&board, &engine.search_params));
                             let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps);
                             for kernel in Kernel::all() {
-                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
+                                let mut picker = picker(&mut board, &engine, tt, counter, prev, &killers, captures_only, &mut buf);
+                                picker.write_quiets();
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();

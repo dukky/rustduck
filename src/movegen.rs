@@ -271,8 +271,191 @@ impl<const V: u8> MoveSink<V> {
     }
 }
 
+/// Where a generator pass leaves the quiet moves it comes across.
+pub(crate) trait QuietOut {
+    /// Quiet moves are wanted, as sets (the generator then runs with
+    /// `captures_only` and writes only the tactical moves).
+    const STAGED: bool;
+    fn put(&mut self, targets: u64, base: u16, with_sq: bool);
+}
+
+/// No sets: the generator writes the moves `captures_only` asks for.
+pub(crate) struct NoSets;
+
+impl QuietOut for NoSets {
+    const STAGED: bool = false;
+    #[inline(always)]
+    fn put(&mut self, _: u64, _: u16, _: bool) {}
+}
+
+/// The moves `base + (sq << 6) + (with_sq ? sq : 0)` for the squares of
+/// `targets`, as in `emit.rs`.
+#[derive(Copy, Clone)]
+struct QuietSet {
+    targets: u64,
+    base: u16,
+    with_sq: bool,
+}
+
+/// More sets than a board can need: one per piece (at most 64), two for the
+/// pawn pushes, two for castling, one more per pinned pawn and two more per
+/// promoting pawn (at most 8 each).
+const MAX_QUIET_SETS: usize = 96;
+
+/// A node's legal quiet moves (all but captures, en passant and queen
+/// promotions), as one target set per piece, in generation order. Most nodes
+/// never look at a quiet, and writing the moves out is most of the
+/// generator's work, so that waits until `write_moves`.
+pub(crate) struct QuietSets {
+    sets: [QuietSet; MAX_QUIET_SETS],
+    len: usize,
+}
+
+impl Default for QuietSets {
+    fn default() -> Self {
+        Self { sets: [QuietSet { targets: 0, base: 0, with_sq: false }; MAX_QUIET_SETS], len: 0 }
+    }
+}
+
+impl QuietOut for QuietSets {
+    const STAGED: bool = true;
+    /// Written in any case, counted unless empty.
+    #[inline(always)]
+    fn put(&mut self, targets: u64, base: u16, with_sq: bool) {
+        self.sets[self.len] = QuietSet { targets, base, with_sq };
+        self.len += (targets != 0) as usize;
+    }
+}
+
+/// Whether a node has a quiet move that gives check.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum QuietCheck {
+    No,
+    Yes,
+    /// Look at the moves one by one.
+    Unclear,
+}
+
+impl QuietSets {
+    #[inline(always)]
+    pub(crate) fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The set and square of `mv`, which may be any move at all.
+    #[inline(always)]
+    fn find(&self, mv: Move) -> Option<(usize, u64)> {
+        let (raw, to) = (mv.raw(), mv.to() as u16);
+        let (from_base, sq_base) = (raw.wrapping_sub(to << 6), raw.wrapping_sub(to << 6).wrapping_sub(to));
+        let i = self.sets[..self.len].iter().position(|s| {
+            (s.targets >> to) & 1 != 0 && s.base == if s.with_sq { sq_base } else { from_base }
+        })?;
+        Some((i, 1 << to))
+    }
+
+    #[inline(always)]
+    pub(crate) fn contains(&self, mv: Move) -> bool {
+        self.find(mv).is_some()
+    }
+
+    /// Take `mv` out; returns whether it was there.
+    #[inline(always)]
+    pub(crate) fn remove(&mut self, mv: Move) -> bool {
+        let Some((i, bit)) = self.find(mv) else { return false };
+        self.sets[i].targets &= !bit;
+        if self.sets[i].targets == 0 {
+            // Order matters, and `is_empty` counts sets.
+            self.sets.copy_within(i + 1..self.len, i);
+            self.len -= 1;
+        }
+        true
+    }
+
+    /// Append every move to `out`, in generation order.
+    pub(crate) fn write_moves(&self, out: &mut Vec<Move>) {
+        #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
+        if crate::emit::avx512::available() {
+            // SAFETY: the CPU supports the features `write_avx512` enables.
+            return unsafe { self.write_avx512(out) };
+        }
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
+        if USE_NEON_EMIT {
+            return self.write_impl::<EMIT_NEON>(out);
+        }
+        self.write_impl::<EMIT_SCALAR>(out)
+    }
+
+    /// # Safety
+    /// The CPU must support avx512f, avx512bw and avx512vbmi2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vbmi2")]
+    unsafe fn write_avx512(&self, out: &mut Vec<Move>) {
+        self.write_impl::<EMIT_AVX512>(out)
+    }
+
+    #[inline(always)]
+    fn write_impl<const V: u8>(&self, out: &mut Vec<Move>) {
+        out.clear();
+        out.reserve(MOVE_BUF_CAPACITY);
+        let mut sink = MoveSink::<V> { ptr: out.as_mut_ptr(), len: 0 };
+        for s in &self.sets[..self.len] {
+            sink.emit(s.targets, s.base, s.with_sq, s.with_sq);
+        }
+        // SAFETY: the sink wrote `sink.len` initialised moves into the reserved buffer.
+        unsafe { out.set_len(sink.len) };
+    }
+
+    /// Whether any of the moves gives check, by whole sets. Rare kinds of
+    /// move and possible discovered checks are left to the caller.
+    pub(crate) fn gives_check(&self, board: &Board, ci: &CheckInfo) -> QuietCheck {
+        let pawns = board.bb.pieces[color_index(board.side_to_move)][0];
+        let mut unclear = false;
+        for s in &self.sets[..self.len] {
+            let (kind, discovers) = if s.with_sq {
+                (0, ci.discoverers & pawns != 0)
+            } else {
+                let from = s.base & 63;
+                let kind = board.squares[from as usize].map_or(5, |p| crate::bitboard::kind_index(p.kind));
+                (kind, (ci.discoverers >> from) & 1 != 0)
+            };
+            if s.base & 0x7000 != 0 && !s.with_sq {
+                // Castling and promotions.
+                unclear = true;
+            } else if ci.check_squares[kind] & s.targets != 0 {
+                return QuietCheck::Yes;
+            } else {
+                unclear |= discovers;
+            }
+        }
+        if unclear { QuietCheck::Unclear } else { QuietCheck::No }
+    }
+}
+
 const NOT_A_FILE: u64 = 0xfefe_fefe_fefe_fefe;
 const NOT_H_FILE: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+
+/// The `base` of moves from `sq - delta` to each `sq` (`with_sq`).
+#[inline(always)]
+fn shifted_base(delta: i32, kind: u16) -> u16 {
+    (0x8000u16 | (kind << 12)).wrapping_sub(delta as u16)
+}
+
+/// The promotions to a rook, bishop or knight, in the order of `emit_promos`.
+#[inline(always)]
+fn put_underpromos<Q: QuietOut>(quiets: &mut Q, mut targets: u64, delta: i32) {
+    while targets != 0 {
+        let to = targets.trailing_zeros();
+        targets &= targets - 1;
+        for kind in [3u16, 2, 1] {
+            quiets.put(1 << to, 0x8000 | (to as i32 - delta) as u16 | (kind << 12), false);
+        }
+    }
+}
 
 /// Push one move from `from` to each square of `targets`.
 #[inline(always)]
@@ -285,7 +468,7 @@ fn emit_from<const V: u8>(sink: &mut MoveSink<V>, from: u8, targets: u64) {
 /// `kind` (0 = normal, 1..4 = N/B/R/Q promotion).
 #[inline(always)]
 fn emit_shifted<const V: u8>(sink: &mut MoveSink<V>, targets: u64, delta: i32, kind: u16) {
-    sink.emit(targets, (0x8000u16 | (kind << 12)).wrapping_sub(delta as u16), true, true);
+    sink.emit(targets, shifted_base(delta, kind), true, true);
 }
 
 /// All four promotions (queen first, as `push_promos`) per target square.
@@ -306,13 +489,14 @@ fn emit_promos<const V: u8>(sink: &mut MoveSink<V>, mut targets: u64, delta: i32
 /// the per-pawn path with their pin ray. En passant moves come from
 /// `ep_legal_from`, which the caller has already decided by make/undo.
 #[inline(always)]
-fn gen_pawns_setwise<const V: u8>(
+fn gen_pawns_setwise<const V: u8, Q: QuietOut>(
     board: &Board,
     captures_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     non_king: bool,
     sink: &mut MoveSink<V>,
+    quiets: &mut Q,
 ) {
     use crate::bitboard::PAWN_ATTACKERS;
 
@@ -339,11 +523,16 @@ fn gen_pawns_setwise<const V: u8>(
         let normal = free & !promo_rank;
         let promo = free & promo_rank;
 
-        if !captures_only {
+        if Q::STAGED || !captures_only {
             let single = shift(normal, fwd) & empty;
             let double = shift(single & third_rank, fwd) & empty & ev;
-            emit_shifted(sink, single & ev, fwd, 0);
-            emit_shifted(sink, double, 2 * fwd, 0);
+            if Q::STAGED {
+                quiets.put(single & ev, shifted_base(fwd, 0), true);
+                quiets.put(double, shifted_base(2 * fwd, 0), true);
+            } else {
+                emit_shifted(sink, single & ev, fwd, 0);
+                emit_shifted(sink, double, 2 * fwd, 0);
+            }
         }
         emit_shifted(sink, shift(normal & NOT_A_FILE, west) & them & ev, west, 0);
         emit_shifted(sink, shift(normal & NOT_H_FILE, east) & them & ev, east, 0);
@@ -354,6 +543,9 @@ fn gen_pawns_setwise<const V: u8>(
             if captures_only {
                 // Quiescence set: quiet queen promotions only.
                 emit_shifted(sink, push, fwd, 4);
+                if Q::STAGED {
+                    put_underpromos(quiets, push, fwd);
+                }
             } else {
                 emit_promos(sink, push, fwd);
             }
@@ -371,7 +563,16 @@ fn gen_pawns_setwise<const V: u8>(
             let allowed = st.allowed(sq);
             let is_promo = bit & promo_rank != 0;
             let one = shift(bit, fwd) & empty;
-            if !captures_only {
+            if Q::STAGED {
+                if is_promo {
+                    emit_shifted(sink, one & allowed, fwd, 4);
+                    put_underpromos(quiets, one & allowed, fwd);
+                } else {
+                    quiets.put(one & allowed, shifted_base(fwd, 0), true);
+                    let two = shift(one & third_rank, fwd) & empty & allowed;
+                    quiets.put(two, shifted_base(2 * fwd, 0), true);
+                }
+            } else if !captures_only {
                 if is_promo {
                     emit_promos(sink, one & allowed, fwd);
                 } else {
@@ -412,7 +613,7 @@ fn gen_pawns_setwise<const V: u8>(
 /// the test over the real occupancy (and the old repeat of the destination
 /// test with the king lifted is not needed). Out of line: rarely productive.
 #[inline(never)]
-fn gen_castling<const V: u8>(board: &Board, st: &LegalState, sq: u8, base: u8, k_bit: u8, q_bit: u8, occ_no_king: u64, sink: &mut MoveSink<V>) {
+fn gen_castling<const V: u8, Q: QuietOut>(board: &Board, st: &LegalState, sq: u8, base: u8, k_bit: u8, q_bit: u8, occ_no_king: u64, sink: &mut MoveSink<V>, quiets: &mut Q) {
     let us = board.side_to_move;
     let c = color_index(us);
     let enemy = us.opposite();
@@ -424,13 +625,21 @@ fn gen_castling<const V: u8>(board: &Board, st: &LegalState, sq: u8, base: u8, k
         Some(attacked) => (attacked >> to) & 1 == 0,
         None => !is_square_attacked_occ(board, to, enemy, occ_no_king),
     };
+    let mut push = |to: u8| {
+        let mv = Move::new(sq, to, None, false, true);
+        if Q::STAGED {
+            quiets.put(1 << to, mv.raw() - ((to as u16) << 6), false);
+        } else {
+            sink.push(mv);
+        }
+    };
     if rights & k_bit != 0
         && rook & (1u64 << (base + 7)) != 0
         && occ & (0b0110_0000u64 << base) == 0
         && safe(base + 5)
         && safe(base + 6)
     {
-        sink.push(Move::new(sq, base + 6, None, false, true));
+        push(base + 6);
     }
     if rights & q_bit != 0
         && rook & (1u64 << base) != 0
@@ -438,14 +647,14 @@ fn gen_castling<const V: u8>(board: &Board, st: &LegalState, sq: u8, base: u8, k
         && safe(base + 3)
         && safe(base + 2)
     {
-        sink.push(Move::new(sq, base + 2, None, false, true));
+        push(base + 2);
     }
 }
 
 /// Legal king moves (each destination tested with the king lifted off the
 /// board, so sliders x-ray through its square) and castling.
 #[inline(always)]
-fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalState, target_mask: u64, sink: &mut MoveSink<V>) {
+fn gen_king_moves<const V: u8, Q: QuietOut>(board: &Board, captures_only: bool, st: &LegalState, target_mask: u64, sink: &mut MoveSink<V>, quiets: &mut Q) {
     use crate::bitboard::KING_ATTACKS;
 
     let us = board.side_to_move;
@@ -457,11 +666,23 @@ fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalSta
     let sq = kings.trailing_zeros() as u8;
     let enemy = us.opposite();
     let occ_no_king = bb.occ_all() & !kings;
-    let mut targets = KING_ATTACKS[sq as usize] & target_mask;
+    let mut targets = KING_ATTACKS[sq as usize] & if Q::STAGED { !bb.occ[color_index(us)] } else { target_mask };
     if let Some(attacked) = st.enemy_attacks {
         // Not in check, so no slider sees through the king's square and the
         // attacks over the real occupancy are those with the king lifted.
-        emit_from(sink, sq, targets & !attacked);
+        emit_from(sink, sq, targets & target_mask & !attacked);
+        quiets.put(targets & !target_mask & !attacked, 0x8000 | sq as u16, false);
+    } else if Q::STAGED {
+        let mut left = targets;
+        while left != 0 {
+            let to = left.trailing_zeros() as u8;
+            left &= left - 1;
+            if is_square_attacked_occ(board, to, enemy, occ_no_king) {
+                targets &= !(1 << to);
+            }
+        }
+        emit_from(sink, sq, targets & target_mask);
+        quiets.put(targets & !target_mask, 0x8000 | sq as u16, false);
     } else {
         while targets != 0 {
             let to = targets.trailing_zeros() as u8;
@@ -473,12 +694,12 @@ fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalSta
     }
     // Castling never leaves check (the check test replaces an attack test
     // of the king's square).
-    if captures_only || st.check_count != 0 {
+    if (captures_only && !Q::STAGED) || st.check_count != 0 {
         return;
     }
     let (base, k_bit, q_bit) = if us == Color::White { (0u8, 1u8, 2u8) } else { (56, 4, 8) };
     if board.castling & (k_bit | q_bit) != 0 && sq == base + 4 {
-        gen_castling(board, st, sq, base, k_bit, q_bit, occ_no_king, sink);
+        gen_castling(board, st, sq, base, k_bit, q_bit, occ_no_king, sink, quiets);
     }
 }
 
@@ -488,23 +709,28 @@ fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalSta
 /// legality is decided by the caller (`ep_legal_from`: pawns whose en
 /// passant capture is legal); king destinations are tested with the king
 /// lifted off the board.
-pub(crate) fn generate_legal_moves_fused(
+///
+/// With `QuietSets` for `quiets` (and `captures_only`), the quiet moves of the
+/// full list go there; without its queen promotions and captures, which are
+/// in `moves`, that is the same list in the same order.
+pub(crate) fn generate_legal_moves_fused<Q: QuietOut>(
     board: &Board,
     captures_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
+    quiets: &mut Q,
 ) {
     #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if crate::emit::avx512::available() {
         // SAFETY: the CPU supports the features `fused_avx512` enables.
-        return unsafe { fused_avx512(board, captures_only, st, ep_legal_from, moves) };
+        return unsafe { fused_avx512(board, captures_only, st, ep_legal_from, moves, quiets) };
     }
     #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     if USE_NEON_EMIT {
-        return fused_impl::<EMIT_NEON>(board, captures_only, st, ep_legal_from, moves);
+        return fused_impl::<EMIT_NEON, Q>(board, captures_only, st, ep_legal_from, moves, quiets);
     }
-    fused_impl::<EMIT_SCALAR>(board, captures_only, st, ep_legal_from, moves)
+    fused_impl::<EMIT_SCALAR, Q>(board, captures_only, st, ep_legal_from, moves, quiets)
 }
 
 /// Whether aarch64 builds use the NEON table writer (see REPORT: measured).
@@ -518,24 +744,26 @@ const USE_NEON_EMIT: bool = true;
 /// The CPU must support avx512f, avx512bw and avx512vbmi2.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vbmi2")]
-unsafe fn fused_avx512(
+unsafe fn fused_avx512<Q: QuietOut>(
     board: &Board,
     captures_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
+    quiets: &mut Q,
 ) {
-    fused_impl::<EMIT_AVX512>(board, captures_only, st, ep_legal_from, moves)
+    fused_impl::<EMIT_AVX512, Q>(board, captures_only, st, ep_legal_from, moves, quiets)
 }
 
 /// The generator with move writer `V` (`EMIT_*`).
 #[inline(always)]
-pub(crate) fn fused_impl<const V: u8>(
+pub(crate) fn fused_impl<const V: u8, Q: QuietOut>(
     board: &Board,
     captures_only: bool,
     st: &LegalState,
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
+    quiets: &mut Q,
 ) {
     use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS};
 
@@ -554,7 +782,7 @@ pub(crate) fn fused_impl<const V: u8>(
     // already tested via make/undo) can be legal.
     let non_king = st.check_count < 2;
 
-    gen_pawns_setwise(board, captures_only, st, ep_legal_from, non_king, &mut sink);
+    gen_pawns_setwise(board, captures_only, st, ep_legal_from, non_king, &mut sink, quiets);
 
     if non_king {
         // A pinned knight never has a legal move.
@@ -562,7 +790,9 @@ pub(crate) fn fused_impl<const V: u8>(
         while knights != 0 {
             let sq = knights.trailing_zeros() as u8;
             knights &= knights - 1;
-            emit_from(&mut sink, sq, KNIGHT_ATTACKS[sq as usize] & target_mask & st.evasion_mask);
+            let targets = KNIGHT_ATTACKS[sq as usize] & st.evasion_mask;
+            emit_from(&mut sink, sq, targets & target_mask);
+            quiets.put(targets & !occ, 0x8000 | sq as u16, false);
         }
 
         let p = &bb.pieces[c];
@@ -578,11 +808,13 @@ pub(crate) fn fused_impl<const V: u8>(
             if bit & (p[3] | p[4]) != 0 {
                 attacks |= rook_attacks(sq as usize, occ);
             }
-            emit_from(&mut sink, sq, attacks & target_mask & st.allowed(sq));
+            let targets = attacks & st.allowed(sq);
+            emit_from(&mut sink, sq, targets & target_mask);
+            quiets.put(targets & !occ, 0x8000 | sq as u16, false);
         }
     }
 
-    gen_king_moves(board, captures_only, st, target_mask, &mut sink);
+    gen_king_moves(board, captures_only, st, target_mask, &mut sink, quiets);
     // SAFETY: the sink wrote `sink.len` initialised moves into the reserved buffer.
     unsafe { moves.set_len(sink.len) };
 }
@@ -814,13 +1046,13 @@ mod tests {
             "r3k2r/1P4P1/8/2pPp3/8/8/1p4p1/R3K2R w KQkq e6 0 1",
         ];
         let mut writers: Vec<(&str, fn(&Board, bool, &LegalState, u64, &mut Vec<Move>))> =
-            vec![("scalar", fused_impl::<EMIT_SCALAR>)];
+            vec![("scalar", |b, c, st, ep, m| fused_impl::<EMIT_SCALAR, _>(b, c, st, ep, m, &mut NoSets))];
         #[cfg(target_arch = "aarch64")]
-        writers.push(("neon", fused_impl::<EMIT_NEON>));
+        writers.push(("neon", |b, c, st, ep, m| fused_impl::<EMIT_NEON, _>(b, c, st, ep, m, &mut NoSets)));
         #[cfg(target_arch = "x86_64")]
         if crate::emit::avx512::available() {
             // SAFETY: the features were detected just above.
-            writers.push(("avx512", |b, c, st, ep, m| unsafe { fused_avx512(b, c, st, ep, m) }));
+            writers.push(("avx512", |b, c, st, ep, m| unsafe { fused_avx512(b, c, st, ep, m, &mut NoSets) }));
         }
         eprintln!("move writers tested: {:?}", writers.iter().map(|w| w.0).collect::<Vec<_>>());
         let mut rng = 0x0bad_5eed_1234_5678u64;
@@ -834,7 +1066,7 @@ mod tests {
                     let st = board.legal_state(board.side_to_move);
                     for captures_only in [false, true] {
                         // En passant sources are exercised by the fused-vs-reference test.
-                        fused_impl::<EMIT_SCALAR>(&board, captures_only, &st, 0, &mut want);
+                        fused_impl::<EMIT_SCALAR, _>(&board, captures_only, &st, 0, &mut want, &mut NoSets);
                         max_moves = max_moves.max(want.len());
                         for (name, f) in &writers {
                             f(&board, captures_only, &st, 0, &mut got);
