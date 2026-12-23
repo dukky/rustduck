@@ -4962,4 +4962,34 @@ mod tests {
         let (bad, new, good) = (depths(-16_384), depths(0), depths(16_384));
         assert!(bad < new && new < good, "{bad} {new} {good}");
     }
+
+    /// Quiets tried before the one that cuts lose follow-up history, the cutting
+    /// one gains, and moves not reached stay as they were.
+    #[test]
+    fn follow_up_history_punishes_the_quiets_that_failed_first() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            // Ra8 mates; Kg1 and then Ra8 are put before the other quiets.
+            board.set_fen("6k1/5ppp/8/8/8/8/8/R6K w - - 0 1");
+            let (rook, king) = (PieceType::Rook as usize, PieceType::King as usize);
+            engine.followup_history[700][king][6] = 1000;
+            engine.followup_history[700][rook][56] = 500;
+            let mut want = engine.followup_history[700];
+            let key = board_hash(&board, &engine.zobrist);
+            let mut search = Search::new(None);
+            search.rows[1] = Some(700);
+            let beta = MATE_SCORE - 100;
+            let score = negamax(
+                &mut board, 1, beta - 2, beta, 2, &mut search, &mut engine,
+                &mut vec![key], key, None, false, None, false,
+            );
+            assert!(score >= beta);
+            let bonus = history_bonus(1) * crate::tunables::cont_history_pct() / 100;
+            let malus = history_bonus(1) * crate::tunables::history_malus_pct() / 100 * crate::tunables::cont_history_pct() / 100;
+            apply_gravity(&mut want[king][6], -malus);
+            apply_gravity(&mut want[rook][56], bonus);
+            assert!(want[king][6] < 1000 && want[rook][56] > 500);
+            assert_eq!(engine.followup_history[700], want);
+        }).unwrap().join().unwrap();
+    }
 }
