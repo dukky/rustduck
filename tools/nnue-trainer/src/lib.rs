@@ -75,6 +75,8 @@ pub mod batch;
 pub mod packed;
 mod outfit;
 mod remap;
+mod headfit;
+mod minifit;
 mod simd;
 pub mod stream;
 
@@ -158,6 +160,13 @@ pub const SIDE_BAND_EDGES: [u8; 3] = [7, 16, 28];
 #[inline]
 pub fn side_band(npm: usize) -> usize {
     SIDE_BAND_EDGES.iter().filter(|&&e| npm >= e as usize).count()
+}
+
+/// Signatures of one side's pieces (`headfit`, `minifit` only).
+pub const SIDE_SIGS: usize = 30;
+#[inline]
+pub fn side_sig(n: &[u8; 5]) -> usize {
+    (n[1] + n[2]).min(4) as usize * 6 + n[3].min(2) as usize * 2 + n[4].min(1) as usize
 }
 
 /// Rank-major half-board (files a-d, rank 1 first) -> left-right symmetric table.
@@ -3297,6 +3306,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "sample" => outfit::cmd_sample(rest),
         "outfit" => outfit::cmd_outfit(rest),
         "remap" => remap::cmd_remap(rest),
+        "minifit" => minifit::cmd_minifit(rest),
         "pack" => packed::cmd_pack(rest),
         "unpack" => packed::cmd_unpack(rest),
         "shuffle-check" => stream::cmd_shuffle_check(rest),
