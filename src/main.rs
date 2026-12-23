@@ -1103,6 +1103,9 @@ struct SearchParams {
     // Extra LMR plies for quiets at nodes whose static eval is not improving.
     lmr_not_improving: i32,
     lmr_min_move_index: usize,
+    // Extra LMR (1/1024 ply) at nodes where the side to move is the root's, less
+    // at the opponent's (search.rs own_side_reduction); 0 = off.
+    lmr_own_side_1024: i32,
     lmr_extra_depth: i32,
     lmr_extra_move_index: usize,
     // Node-fraction time management, see NODE_TM_MIN_DEPTH in search.rs.
@@ -1137,6 +1140,7 @@ impl Default for SearchParams {
             lmr_min_depth: 3,
             lmr_not_improving: 0,
             lmr_min_move_index: 3,
+            lmr_own_side_1024: 0,
             lmr_extra_depth: 5,
             lmr_extra_move_index: 7,
             node_tm_base: 175,
@@ -1481,6 +1485,7 @@ fn uci_main() {
                 println!("option name LmrMinDepth type spin default 3 min 1 max 12");
                 println!("option name LmrNotImproving type spin default 0 min 0 max 3");
                 println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
+                println!("option name LmrOwnSide1024 type spin default 0 min -1024 max 1024");
                 println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");

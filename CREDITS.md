@@ -25,6 +25,9 @@ If you believe something is missing or wrong, please open an issue.
   Björnsson and Tony Marsland ([wiki](https://www.chessprogramming.org/Multi-Cut)). Ours follows the common
   Stockfish-style form (search the node again without the table move), with the negative extension
   described [on TalkChess](https://talkchess.com/viewtopic.php?t=82750); see also the parameters below.
+- **Asymmetric late move reductions** (`LmrOwnSide1024`, off by default): reducing more on the root side's
+  own moves than on the opponent's, after Yew Jin Lim and Wee Sun Lee, "Properties of Forward Pruning in
+  Game-Tree Search", AAAI 2006 ([paper](https://cdn.aaai.org/AAAI/2006/AAAI06-160.pdf)). The size is our own.
 - **Static exchange evaluation**: the swap-list algorithm described on the
   [Chess Programming Wiki](https://www.chessprogramming.org/SEE_-_The_Swap_Algorithm).
 - **Threat-escape bonus** (quiets that take a piece away from a cheaper attacker are tried earlier): known from

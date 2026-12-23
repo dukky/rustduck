@@ -376,6 +376,9 @@ pub(crate) struct Search {
     stop_on_input_close: bool,
     /// A score from a user-selected root subset is not a full-position bound.
     restricted_root: bool,
+    /// The side to move at the root, for `check_own_side`.
+    #[cfg(test)]
+    root_side: Option<Color>,
     pub(crate) killers: [[Option<Move>; 2]; MAX_PLY],
     /// Singular extensions taken on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
@@ -426,6 +429,8 @@ impl Search {
             stop: false,
             stop_on_input_close: false,
             restricted_root: false,
+            #[cfg(test)]
+            root_side: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
@@ -435,6 +440,25 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+        }
+    }
+
+    /// Check the asymmetric LMR term against the real root side at every
+    /// reduced move, and count the cases the tests must have covered.
+    #[cfg(test)]
+    fn check_own_side(&self, side: Color, ply: usize, added: i32, setting: i32) {
+        let Some(root) = self.root_side else { return };
+        let more = (side == root) == (setting > 0);
+        assert_eq!(added, if more { setting.abs() } else { -(setting.abs() * 2 / 3) }, "ply {ply}");
+        tests::OWN_SIDE_SEEN.with(|s| {
+            let mut n = s.get();
+            n[usize::from(side != root)] += 1;
+            n[2] += u32::from(self.null_idx > 0);
+            n[3] += u32::from(self.excluded.iter().any(Option::is_some));
+            s.set(n);
+        });
+        if thread::current().name().is_some_and(|n| n.starts_with("helper")) {
+            tests::OWN_SIDE_HELPERS.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -1612,6 +1636,25 @@ fn helper_search(
     search.flush_nodes();
 }
 
+/// Asymmetric late move reductions: with a positive `setting` (LmrOwnSide1024)
+/// quiets are reduced more where the side to move is the side to move at the
+/// root, and less where it is the opponent; a negative one does the reverse.
+/// Missing one of our own moves usually costs only the second-best choice;
+/// missing a refutation makes a bad move look good. The idea is from Yew Jin Lim
+/// and Wee Sun Lee, "Properties of Forward Pruning in Game-Tree Search", AAAI
+/// 2006. Every ply changes the side to move, a null move included, and a singular
+/// verification search stays on its ply, so an even ply is always the root side's.
+///
+/// The side reduced less gets two thirds of the setting: the other terms leave
+/// the sum just below the middle of a ply, so after rounding and the depth cap
+/// equal sizes would take off about twice as much as they add (bench at depth 15,
+/// mean plies: +576 adds 0.24, -384 takes off 0.17, -576 would take off 0.50).
+#[inline(always)]
+fn own_side_reduction(ply: usize, setting: i32) -> i32 {
+    let term = if ply % 2 == 0 { setting } else { -setting };
+    if term < 0 { term * 2 / 3 } else { term }
+}
+
 fn root_node_index(mv: Move) -> usize {
     mv.from() as usize * 64 + mv.to() as usize
 }
@@ -1666,6 +1709,10 @@ fn search_root(
     root_moves: &mut Vec<Move>,
     rep_stack: &mut Vec<u64>,
 ) -> (i32, Option<Move>, bool) {
+    #[cfg(test)]
+    {
+        search.root_side = Some(board.side_to_move);
+    }
     let alpha_orig = alpha;
     let root_entry = engine.tt.probe(key);
     let tt_move = root_entry.and_then(|e| e.best);
@@ -2642,6 +2689,11 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                #[cfg(test)]
+                let before = r;
+                r += own_side_reduction(ply, engine.search_params.lmr_own_side_1024);
+                #[cfg(test)]
+                search.check_own_side(side, ply, r - before, engine.search_params.lmr_own_side_1024);
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -4335,6 +4387,44 @@ mod tests {
             assert!(matches!(tt.next(&board, &engine), Some((m, Stage::Tt)) if m == sacrifice));
             let mut all = pick(&mut board, None, false);
             assert!(std::iter::from_fn(|| all.next(&board, &engine)).any(|(m, s)| m == sacrifice && s == Stage::BadCapture));
+        }).unwrap().join().unwrap();
+    }
+
+    thread_local! {
+        /// Reduced moves at own nodes, at the opponent's, below a null move
+        /// and inside a singular verification search.
+        pub(super) static OWN_SIDE_SEEN: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new([0; 4]) };
+    }
+    pub(super) static OWN_SIDE_HELPERS: AtomicU64 = AtomicU64::new(0);
+
+    /// `check_own_side` compares the term with the root side at every reduced
+    /// move of real searches: both colours to move, several iterations, null
+    /// moves, singular verification, consecutive roots on one table, threads.
+    #[test]
+    fn asymmetric_reduction_follows_the_root_side() {
+        assert_eq!((own_side_reduction(0, 576), own_side_reduction(1, 576)), (576, -384));
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut engine = EngineState::new();
+            engine.set_hash(8);
+            engine.own_book = false;
+            let fen = "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 8";
+            OWN_SIDE_SEEN.with(|s| s.set([0; 4]));
+            for threads in [1, 2] {
+                engine.set_threads(threads);
+                for setting in [576, -576] {
+                    engine.search_params.lmr_own_side_1024 = setting;
+                    engine.clear_for_new_game();
+                    // The table then holds entries made with the other root side.
+                    for moves in ["", " moves e1g1", " moves e1g1 b7b6"] {
+                        let mut board = Board::new();
+                        crate::uci::handle_position(&format!("position fen {fen}{moves}"), &mut board, &mut engine);
+                        assert!(handle_go("go depth 12", &mut board, &mut engine).is_some());
+                    }
+                }
+            }
+            let seen = OWN_SIDE_SEEN.with(|s| s.get());
+            assert!(seen.iter().all(|&n| n > 0), "not covered: {seen:?}");
+            assert!(OWN_SIDE_HELPERS.load(Ordering::Relaxed) > 0);
         }).unwrap().join().unwrap();
     }
 
