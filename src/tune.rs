@@ -229,6 +229,85 @@ fn parse_pgn(text: &str) -> Vec<PgnGame> {
     games
 }
 
+/// `extractlong <out.txt> <games.pgn>...` (diagnostic): quiet positions of our own
+/// long games with the mover's search score, one line each:
+/// `opening id | fen | score cp, White's view | result, White's view`.
+/// Kept: not in check, the move played is quiet, quiescence equals the static
+/// eval, no earlier occurrence in the game, fifty-move count <= 20, a real
+/// search (depth >= 10, >= 0.05 s), |score| <= 1500.
+pub(crate) fn handle_extract_long(cmd: &str) {
+    let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+    let mut out = std::io::BufWriter::new(fs::File::create(args[0]).expect("output file"));
+    let mut engine = EngineState::new();
+    let mut board = Board::new();
+    let mut legal = Vec::new();
+    let (mut used, mut bad, mut plies, mut kept) = (0usize, 0usize, 0usize, 0usize);
+    for path in &args[1..] {
+        let Ok(text) = fs::read_to_string(path) else { continue };
+        'game: for game in parse_pgn(&text) {
+            let tag = |name: &str| game.tags.iter().find(|(n, _)| n == name).map_or("", |(_, v)| v.as_str());
+            let result = match tag("Result") {
+                "1-0" => "1",
+                "0-1" => "0",
+                "1/2-1/2" => "0.5",
+                _ => continue,
+            };
+            let ours = |n: &str| n.starts_with("Rustduck") || n.to_lowercase().starts_with("rustfish");
+            if tag("TimeControl") != "60+0.6"
+                || !ours(tag("EngineWhiteName"))
+                || !ours(tag("EngineBlackName"))
+                || !["normal", "adjudication"].contains(&tag("Termination"))
+            {
+                bad += 1;
+                continue;
+            }
+            // The opening without its counters, FNV-1a.
+            let opening = tag("FEN").split(' ').take(4).flat_map(str::bytes).fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193));
+            board.set_fen(tag("FEN"));
+            let mut seen = Vec::new();
+            let mut lines = Vec::new();
+            for part in game.movetext.split('}') {
+                let Some((mv, note)) = part.split_once('{') else { continue };
+                let Some(tok) = mv.split_whitespace().last() else { continue 'game };
+                let tok = tok.rsplit('.').next().unwrap();
+                plies += 1;
+                let key = board_hash(&board, &engine.zobrist);
+                let Some(m) = parse_san(&mut board, tok, &mut legal) else {
+                    bad += 1;
+                    continue 'game;
+                };
+                let mut f = note.split([' ', ',']);
+                let (score, depth) = f.next().unwrap_or("").split_once('/').unwrap_or(("", "0"));
+                let depth: u32 = depth.parse().unwrap_or(0);
+                let secs: f32 = f.next().unwrap_or("").trim_end_matches('s').parse().unwrap_or(0.0);
+                let quiet_move = board.squares[m.to() as usize].is_none()
+                    && m.promotion().is_none()
+                    && !(board.squares[m.from() as usize].map(|p| p.kind) == Some(PieceType::Pawn) && m.from() % 8 != m.to() % 8);
+                if let (Ok(s), true) = (score.parse::<f64>(), depth >= 10 && secs >= 0.05 && quiet_move) {
+                    if s.abs() <= 15.0
+                        && board.halfmove_clock <= 20
+                        && !seen.contains(&key)
+                        && !board.is_in_check(board.side_to_move)
+                        && search::qsearch_gap(&mut board, &mut engine) == 0
+                    {
+                        let cp = (s * 100.0).round() as i32 * if board.side_to_move == Color::White { 1 } else { -1 };
+                        lines.push(format!("{opening} | {} | {cp} | {result}", board_to_fen(&board)));
+                    }
+                }
+                seen.push(key);
+                board.make_move(m);
+            }
+            used += 1;
+            kept += lines.len();
+            for l in lines {
+                let _ = writeln!(out, "{l}");
+            }
+        }
+    }
+    let _ = out.flush();
+    println!("info string extractlong: {used} games, {bad} skipped, {plies} plies, {kept} positions");
+}
+
 pub(crate) fn handle_extract(cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     if args.len() < 2 {

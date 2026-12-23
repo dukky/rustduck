@@ -1544,6 +1544,10 @@ fn uci_main() {
             datagen::handle_datagen(cmd);
             continue;
         }
+        if cmd.starts_with("extractlong ") {
+            tune::handle_extract_long(cmd);
+            continue;
+        }
         if cmd.starts_with("extract ") {
             tune::handle_extract(cmd);
             continue;
