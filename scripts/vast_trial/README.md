@@ -4,7 +4,7 @@
 documentation on that day ([billing](https://docs.vast.ai/guides/reference/billing.md),
 [API keys](https://docs.vast.ai/guides/reference/api-keys.md), [API](https://docs.vast.ai/api-reference/instances/create-instance.md)).
 
-The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for about 25 minutes each, and answers:
+The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for about 25 to 30 minutes each, and answers:
 
 1. Does our trainer build and run there, with the same results as at home?
 2. How many positions per second at full size (H1536, `kb16m-q4` and `kb64-a`), and what limits it: GPU, CPU or data reading?
@@ -19,8 +19,7 @@ The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for ab
    credit falls below zero**. So remove the saved card after paying, if the page lets you.
 4. Keys page, "API Keys", "+New": name `trial`; permissions only for instances (read and write), user (read) and "misc" (search). Not billing.
    The key is shown once.
-5. On the desktop, in the Ubuntu window, run this, paste the key, press Enter, then Ctrl-D:
-   `mkdir -p ~/.config/rustduck; (umask 077; cat > ~/.config/rustduck/vast.key)`
+5. On the desktop, in the Ubuntu window, put the key on one line in `~/.config/rustduck/vast.key` (the file is there, private and empty).
 
 No SSH key is needed: the script makes one for each run. Afterwards the key can be deleted on the same page.
 
@@ -45,8 +44,8 @@ rented GPU is compared with our CPU trainer only (`reference-CPU-trainer.json`),
 
 - **Limit $2 for all runs together**, kept in `ledger.json`. Before renting, the worst case (highest hourly price, full time plus 5 minutes, all
   traffic) is booked; if it does not fit, nothing is rented. After the machine is gone the real time replaces it.
-- Price caps with disk: $0.60/h for a 4090 and 50 minutes, $0.90/h for a 5090 and 40 minutes. Together at most about $1.45.
-- Only verified on-demand machines with one GPU, 8 CPU threads, 24 GB memory, 98% reliability and traffic at $0.03/GB or less.
+- Price caps with disk: $0.60/h for a 4090 and 50 minutes, $0.90/h for a 5090 and 40 minutes. Together at most about $1.50.
+- Only verified on-demand machines with one GPU, 12 CPU threads, 24 GB memory, a disk of 500 MB/s, 98% reliability and traffic at $0.03/GB or less.
 - **A machine is destroyed by four independent things:** the script, when it ends for any reason (error, Ctrl-C, timeout); a watchdog process on the
   desktop; a timer on the machine, which must prove that it can reach Vast before any work starts; and Vast, when the credit is gone. The trial
   lets the timer do the final destruction once, to see that it works.
@@ -57,7 +56,8 @@ rented GPU is compared with our CPU trainer only (`reference-CPU-trainer.json`),
 
 | File | Size | What |
 |---|---|---|
-| `sample.rfp` | 151 MB | 25 million training positions: the same share of every source of the real nets (own self-play and Lc0 test80) |
+| `speed.rfp` | 602 MB | 100 million training positions for the speeds: the same share of every source of the real nets (own self-play and Lc0 test80) |
+| `sample.rfp` | 151 MB | 25 million more, drawn the same way, for the check, the resume test and the from-memory run |
 | `check.bin` | 2 MB | 65,536 other positions from the same sources, for comparing losses |
 | `init.bin` | 3 MB | the small net of our own that full-size training starts from |
 | `src.tar` | 0.6 MB | the two trainers, the licence and `remote.sh`, all public already |
@@ -66,19 +66,28 @@ rented GPU is compared with our CPU trainer only (`reference-CPU-trainer.json`),
 The script refuses to run if the folder holds anything else. No held-out set is sent, no key, no name, no log. The machine's
 owner could read these files; there is nothing secret in them.
 
-**Why 25 million positions are enough for a speed figure.** The GPU's work per batch depends on the kind of positions, not on how
-many different ones there are, and the sample has the mix of the full data. The shuffle buffer is as big as in a real run
-(67 million positions, 2 GB) and is filled by reading the sample several times. What a small sample cannot show is the disk, because it stays in memory. So the
-disk is measured on its own and compared with what the full data needs (about 27 bytes per position trained: 6 bytes each, and every
-chunk is read four times).
+**Is that enough to keep a 5090 busy?** The sample is read in a loop, so it never runs out. Each layout trains for 1.5 to 3 minutes after the
+buffer is full and 15 more seconds have passed. The 67-million-position shuffle buffer (2 GB) is always filled completely, whatever the size of the
+sample, so its cost is the real one. With 25 million positions it would hold each position about three times. That is why the speeds use 100 million:
+more than the buffer, and more bytes than most servers' caches. The chunks come from all 116 sources in the real proportions, so unpacking
+and the features touched match the real mix (6.0 bytes per position in both).
+
+@@DESKTOP@@
+
+What the sample cannot show is the disk, because it stays in memory. The disk is measured on its own and compared with what the full data
+needs: about 27 bytes per position trained (6 bytes each, and every chunk is read four times), so 110 MB/s at 4 million positions per second.
+
+**What limits the speed** is reported from: the same training with ready batches from memory (no unpacking, no shuffle buffer); the time per batch
+that the CPU prepares, waits for the GPU and waits for data; the desktop's thread settings against more threads; and a log of GPU use, power,
+memory clock and CPU load.
 
 ## The check
 
 The trainer runs 8 and 64 batches from `init.bin` for both layouts. Its losses must match those of our CPU trainer, and of the 1080 Ti if
 `reference` was run. Allowed differences, in millionths (start loss, the same quantised, training, held-out, the same quantised):
-
-- 8 batches: 1, 1, 100, 30, 30. These are the limits the real runs use; on the desktop the CPU and the GPU differed by 0, 0, 0, 2, 1.
-- 64 batches: 1, 1, 100, 60, 60. @@TOL@@
+1, 1, 10, 10, 10. On the desktop the CPU and the GPU differed by at most 2 in six starts of real nets, and the CPU with `--half` by 0. For
+scale: a learning rate 1% too high moves the losses by 1 or 2, the other layout by up to 8. So the check catches a wrong kernel or a broken build, not a
+very small fault; a match with the 1080 Ti (`reference`), ideally byte for byte, is the stronger evidence.
 
 Byte-identical nets are reported too. They are a bonus, not required: another GPU's compiler may order some sums differently.
 
@@ -90,17 +99,43 @@ millionth), and the end must be within 200 millionths of a run without the stop 
 Hours = positions of each stage / measured speed. The interval adds 10% for what the trial cannot see: another machine of the same kind,
 heat after hours, the end of epochs. That 10% is a judgement. Dollars use the cheapest, middle and dearest suitable offer of the moment.
 
-## What a full run would add
+## What a full run would add: the data in R2 (`r2.py`)
 
-- **A Cloudflare R2 account** (needs a card) with one bucket, and a second key that may only read that bucket for the rented machine.
-- **Uploading the 128 GB once:** 14.2 hours at 20 Mbit/s, 5.7 at 50, 2.8 at 100 (upload speed, line fully used).
-- **Storage:** 10 GB are free, the other 118 cost **$1.77 a month**, and $2.18 after Cloudflare's price rise on 1 January 2027 (15 March for
-  accounts whose subscription starts before it). Downloads are free at Cloudflare; the rented machine's own traffic can cost: 128 GB at $0.01 is $1.28.
+The trial does not need this. `r2.py` is one Python file without dependencies (no rclone, no boto3): it signs its own requests to the private
+bucket `rustduck-training` and works in 64 MB parts.
+
+```bash
+cd ~/agent-runs/vast-trial/repo; N=~/agent-runs/net-night
+PINS="--pin $N/q4-s1/pin.json --pin $N/q4-s2/pin.json --pin $N/a-s1/pin.json --pin $N/a-s2/pin.json"
+python3 scripts/vast_trial/r2.py plan $PINS      # the list; no network
+python3 scripts/vast_trial/r2.py check           # the write key writes, the read key only reads (one tiny object)
+nohup setsid python3 scripts/vast_trial/r2.py upload $PINS > ~/agent-runs/vast-trial/upload.log 2>&1 < /dev/null &
+```
+
+- **Size:** 116 files, 127.8 GB: **2.4 hours at the 120 Mbit/s cap** (`--mbit`), lowest priority, cpus 4-7. After any stop, the same command goes
+  on; only the parts under way are sent again.
+- **What is sent:** exactly the files in the launchers' pins; all pins must agree and the files must be unchanged. A held-out set is refused by
+  name, by identity on disk and by content, T80 March 2024 by name. `t80/NOTICE.txt` carries the ODbL notice.
+- **Checksums:** SHA-256 for every file and every part. R2 checks each part on arrival. `MANIFEST.json` is sent last, so an unfinished upload
+  cannot be used.
+- **On the rented machine** (needs only `python3`): `r2.py read-env | ssh ... 'umask 077; cat > r2.env'` sends the read key alone, then
+  `python3 r2.py download --env-file r2.env --out data` fetches and checks everything and can also be repeated. It refuses a file that holds
+  the write key. Train with `--data data/sources.list`: the same files in the same order as at home.
+- **Private bucket:** leave "Public Development URL" and custom domains off in Cloudflare. The script cannot see that setting.
+- **Cost:** 10 GB are free, the other 118 are **$1.77 a month**, and $2.18 after the price rise of 1 January 2027 (15 March for subscriptions that
+  started before it). Downloads are free at Cloudflare; the rented machine's own traffic can cost: 128 GB at $0.01 is $1.28.
   ([prices](https://developers.cloudflare.com/r2/pricing/))
-- A disk of about 200 GB on the machine, and checkpoints copied home every 30 to 40 minutes.
-- The launcher of the full run (`q4_full_run.py`) expects our desktop's paths and its 150 W limit, so it needs a version for rented machines.
+- Upload time on other lines: 14.2 hours at 20 Mbit/s, 5.7 at 50, 2.8 at 100.
+
+Also needed: a disk of about 200 GB on the machine, checkpoints copied home every 30 to 40 minutes, and a version of the full run's launcher
+(`q4_full_run.py`) without our desktop's paths and 150 W limit.
 
 ## Tests
 
 `python3 scripts/vast_trial/test_trial.py`: a pretend Vast and a pretend machine; failures and hangs in each step, signals, lost
-answers, a machine that never starts or does not come back, destroy requests that fail, the spending limit, the dry run. @@REHEARSAL@@
+answers, a machine that never starts or does not come back, destroy requests that fail, the spending limit, the dry run.
+
+`python3 scripts/vast_trial/test_r2.py`: a pretend R2 that checks every signature, with curl's own signing as the independent check; stops and
+restarts both ways, damaged and cut answers, held-out files under other names, the rights of the two keys.
+
+@@REHEARSAL@@

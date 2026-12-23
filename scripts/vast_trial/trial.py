@@ -680,7 +680,10 @@ def read_key(path):
         raise SystemExit(f"{path} can be read by others; run: chmod 600 {path}")
     if any((p / ".git").exists() for p in path.resolve().parents):
         raise SystemExit(f"{path} is inside a git repository; move it out")
-    return path.read_text().strip()
+    key = path.read_text().split()
+    if len(key) > 1:
+        raise SystemExit(f"{path} must hold one line with the key and nothing else")
+    return key[0] if key else None
 
 
 def load_payload(folder):
@@ -721,7 +724,7 @@ def run(a):
     print(f"Spent so far, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}")
     if key is None:
         if a.rent:
-            raise SystemExit(f"no key in {a.key_file}")
+            raise SystemExit(f"no key in {a.key_file} (missing or empty)")
         print(f"No key in {a.key_file}, so no offers can be shown. Price limits: " + ", ".join(f"{g} ${c:.2f}/h for {m} min" for g, (c, m) in GPUS.items()))
         return
     api = Api(key)
