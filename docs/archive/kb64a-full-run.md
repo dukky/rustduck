@@ -4,10 +4,9 @@
 
 ## The decision, on one page
 
-**If a full net is trained, it should be trained from the start: about 33 GPU hours (route B).** The 12-hour shortcut (route A), which begins from the shipped net's
-own weights, failed the test written for it. So the choice is 33 hours or not at all, and 33 hours is over the "no multi-day runs" rule unless it is spread over
-three nights or rented. My recommendation: wait for the $2 trial of rented GPUs, then run route B where it is cheaper; on our own card only as three
-nights, if you accept that. The scripts can stop and go on at any checkpoint.
+**Recommendation: train it from the start (route B) on a rented RTX 4090: about 9 hours and roughly $8.** On our own GTX 1080 Ti the same run takes about 33
+hours, three nights. The 12-hour shortcut (route A), which begins from the shipped net's own weights, failed the test written for it and is not recommended.
+Renting for this is your decision; it needs the training data in R2 first, and the trial's final report.
 
 **The layout.** Rustduck's net reads the board through 64 sets of input weights. Today the choice depends on our king's square and on how much
 material the opponent has. `kb64-a` also asks whether the opponent still has a queen, and gives more king squares their own set where kings
@@ -22,21 +21,23 @@ move a lot: 16, 15 and 15 sets without an enemy queen (material 0-4, 5-7, 8 and 
 
 **It missed one of its own rules.** On seed 2 it had to be 0.000030 better than the king-bucket layout `kb64-l5` on val-g19 and was only 0.000023
 better, so by the rule fixed beforehand this arm stopped there. The coordinator let the games decide instead. That was a change of
-rule after seeing a number: the reason to accept it is that the games were played after it, on both seeds, and both are clearly above zero.
+rule after seeing a number. The reason to accept it: seed 2's games were decided on and read after the miss, and both seeds' games are clearly above zero.
 
 | | **B: from the start (recommended)** | A: from the shipped net's weights |
 |---|---|---|
-| GPU time on the 1080 Ti | **about 33 hours** (three nights) | about 12 hours |
+| GPU time on a rented RTX 4090 (speed measured today, 12:18 UTC) | **about 9 hours**, plus 1 to 2 for data and setup | about 3 hours, plus the same |
+| Its cost at the trial's price cap of $0.60 an hour, plus $1 to $2 of traffic | **about $7 to $8** | about $4 |
+| GPU time on our 1080 Ti | about 33 hours (three nights) | about 12 hours |
 | Energy of the card at 150 W (the PC not included) | 4.9 kWh | 1.7 kWh |
 | Expected at 10+0.1 | **about +5.5 Elo (-4 to +15)** | about +2 (-7 to +11) |
 | Chance to pass the merge gate | **about 70%** | about 40% |
 | Small-net test | the reference, valid | **failed on both its conditions** |
 
-**When it stops by itself** (route B): after 5.2 hours if it is more than 0.000050 behind the shipped net's own log at that point, after 10.4 hours if it is behind at all,
+**When it stops by itself** (route B, hours of our 1080 Ti; divide by 3.6 for the 4090): after 5.2 hours if it is more than 0.000050 behind the shipped net's own log at that point, after 10.4 hours if it is behind at all,
 after 20.7 hours at 0.000010, and three more times in the second stage; also when a loss is not a number, nothing happens for 15 minutes, or less than 6 GB of disk is left.
 
 **After training:** about 1.5 hours of one CPU thread to export and check the net, then the four rules below: loss, speed, 10,000 games at
-fixed nodes, then the usual merge gate. **Meanwhile waiting:** every other net and the MCTS nets, and four of the desktop's twelve CPU threads.
+fixed nodes, then the usual merge gate. **Meanwhile waiting, only if it runs on our card:** every other net and the MCTS nets, and four of the desktop's twelve CPU threads.
 
 **Credits.** Input weights chosen by the material on the board, and the queen as a boundary between them, are ideas from the public notes of
 [Triumviratus](https://github.com/Tors3/Triumviratus). The layout, its bands and king buckets, the training and the code are our own.
@@ -55,7 +56,7 @@ fixed nodes, then the usual merge gate. **Meanwhile waiting:** every other net a
 The last steps are judgement, not measurement. The chance to pass is the pass probability of our SPRT (0 to +5) averaged over that spread.
 
 **Speed: practically free.** Fixed-node games hide what a layout costs, so it was counted: the shipped 8-bit net with one set of weights copied into
-all 64, so that every layout searches exactly the same tree, on current main (`scripts/diag/kb64a` on branch `kb64a-refresh-diag`):
+all 64, so that every layout searches exactly the same tree, on the main of 23 December, 09:25 UTC (`scripts/diag/kb64a` on branch `kb64a-refresh-diag`):
 
 | against main's layout, two nets | refreshes, depth 18 (11 million nodes) | instructions per node, depth 13 |
 |---|---|---|
@@ -149,8 +150,9 @@ prints the verdict of rule 1. (Corrections to that version's plan: the shares of
 
 ## On a rented GPU
 
-The same scripts with `--machine rented`: the image and build of the [$2 trial](https://github.com/dukky/rustduck/tree/vast-trial-1223/scripts/vast_trial), which will say how many
-hours and dollars. The run is 40.6 billion positions for route A and 108.9 billion for B, whatever the machine. One folder `/root/kb64a`:
+The same scripts with `--machine rented`: the image and build of the [$2 trial](https://github.com/dukky/rustduck/tree/vast-trial-1223/scripts/vast_trial), not finished when this was written. Its first
+4090 (23 December) did 3.30 million positions a second on this layout's first stage and 3.50 on the second stage (measured with `kb16m-q4`), so 5.8 + 3.2 hours for the 68.3 + 40.6 billion positions
+of route B. With the desktop's thread settings it reached only 1.59, which is why the rented machine has its own. Its check losses for `kb64-a` equal our 1080 Ti's, digit for digit. One folder `/root/kb64a`:
 
 | what | from |
 |---|---|
@@ -159,7 +161,7 @@ hours and dollars. The run is 40.6 billion positions for route A and 108.9 billi
 | `Hm1.bin` (route B), or `final.bin` and `sample.bin` (route A) | scp; checked by checksum |
 | `src/` this branch; `nnue-trainer`, `nnue-trainer-cuda` built from it with `--features h1-32` | the launcher checks the trainers' source, not the binaries, and compares CPU and GPU before training |
 
-It also needs `procps` (for `pgrep`) and about 200 GB of disk, and someone must copy `run/<route>/*.safe.ckpt` home every hour: the launcher does not. Then
+It also needs `procps` (for `pgrep`) and about 200 GB of disk, and someone must copy `run/<route>/*.safe.ckpt` home about every hour (a checkpoint is written every 11 minutes there): the launcher does not. Then
 `RUN_SSH="ssh root@<machine>" RUN_DIR=/root/kb64a/run scripts/kb64a_full_after.sh <main checkout>`.
 **Not tested on a rented machine**, only its settings, with a stand-in trainer and in the server rehearsals below.
 
@@ -171,6 +173,8 @@ It also needs `procps` (for `pgrep`) and about 200 GB of disk, and someone must 
 - The real CPU trainer on a server through the launcher, with the rented machine's settings and very short epochs: both routes from the pin through a crash, a resume and
   the 8-bit stage to the final losses. It found one real fault, now fixed and tested: a speed printed as 0.00M positions a second ended the run (the `kb16m-q4` launcher
   still has it). In route B the loss ceiling stopped the barely trained rehearsal net once, as it should; it was raised for the rehearsal and the run went on.
-@@AFTER@@
+- The after-script on that server, from the rehearsal's net to a finished local branch: finer output layer, rule 1 (correctly "closed" for this poor net), engine against trainer
+  (at most 0.52 centipawns apart, all head tests pass on the 8-bit net), new neuron order, 124 engine tests, perft 8 of 8, bench. About 70 minutes. On a server it needs a git name and
+  email in the environment (`GIT_AUTHOR_NAME` and so on).
 - The GTX 1080 Ti gave the CPU trainer's losses for this layout and these binaries (within 0.000002, rented-GPU trial, 23 December).
-- **Not tested:** the GPU part of this launcher (its own smoke test does that in the first two minutes), and the desktop commands above.
+- **Not tested:** the GPU part of this launcher (its own smoke test does that in the first two minutes), the desktop commands above, and the whole on a rented machine.
