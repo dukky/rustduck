@@ -151,6 +151,15 @@ class Run(unittest.TestCase):
                 for p in self.q.RUN.iterdir():
                     p.unlink()
 
+    def test_first_limit_of_the_second_stage_by_route(self):
+        q = self.q
+        row = ("0.016", "0.018530", "0.018530")     # 0.000130 behind the pretend 0.018400
+        q.RUN = q.ROOT / "remap"
+        q.stop_rule("cont", 4, row, False)
+        q.RUN = q.ROOT / "full"
+        with self.assertRaisesRegex(q.RuleStop, r"limit \+0.000100"):
+            q.stop_rule("cont", 4, row, False)
+
     def test_refuses(self):
         self.watts = 275.0
         self.assertEqual(self.go(), 1)

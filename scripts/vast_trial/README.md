@@ -40,6 +40,8 @@ The rented GPU is compared with our CPU trainer and with our own 1080 Ti (`refer
 
 `prepare.py` builds the upload folder; it is done already and only needs repeating after a change to the trainers.
 
+The full-size run has its own mode with its own limits: `trial.py full --help` and `docs/archive/kb64a-full-run.md`.
+
 ## Money and safety
 
 - **Limit $2 for all runs together**, kept in `ledger.json`. Before renting, the worst case (highest hourly price, full time plus 5 minutes, all

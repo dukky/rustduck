@@ -39,7 +39,7 @@ FULL = T.Limits(PREFIX, 200, (140.0, 25.0), 0.03, 0.99, 800, 23000)
 SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 6.0), 0.01, 0.98, 300, 11000)
 REHEARSAL_CAP, REHEARSAL_MINUTES = 0.50, 40
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
-GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.7e6)}
+GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
 CHEAP = {g: 0.40 for g in ("RTX 3060", "RTX 3080", "RTX 3090", "RTX 4070", "RTX 4070S Ti", "RTX 4080", "RTX 4090")}
 POSITIONS = [launcher.STAGES[x]["epochs"] * launcher.SUB for x in ("main", "cont", "qat")]
 DATA_GB = 127.8

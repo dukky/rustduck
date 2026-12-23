@@ -110,10 +110,11 @@ STAGES = {
              "stop": {8: D("0.000050"), 16: D("0.000000"), 32: D("0.000010")}},
     "cont": {"epochs": 16, "lr": "5e-5", "seed": 3, "extra": [], "limit": D("0.0200"),
              "ref": {4: D("0.018489"), 8: D("0.018465"), 12: D("0.018425"), 16: D("0.018415")},
-             "stop": {4: D("0.000150"), 8: D("0.000030"), 16: D("0.000010")}},
+             "stop": {4: D("0.000100"), 8: D("0.000030"), 16: D("0.000010")}},
     "qat": {"epochs": 3, "lr": "1e-5", "seed": 4, "extra": ["--ft-step", "4", "--keep-best"], "limit": D("0.0195"),
             "ref": {1: D("0.018430"), 2: D("0.018428"), 3: D("0.018408")}, "stop": {}},
 }
+REMAP_FIRST_STOP = D("0.000150")   # route A starts much further behind, so its first limit in "cont" is wider
 ROUTES = {"remap": ["cont", "qat"], "full": ["main", "cont", "qat"]}
 START = {"remap": "0.018906", "full": "0.019898"}   # float val-g13 loss of the init
 SHIPPED = {"val-g19": "0.019015", "val-t80-mar": "0.023369", "val-g13": "0.018408"}
@@ -358,8 +359,9 @@ def stop_rule(stage, k, row, past_stop):
     s = STAGES[stage]
     if k in s["stop"] and not past_stop:
         gap = D(row[2]) - s["ref"][k]
-        if gap > s["stop"][k]:
-            raise RuleStop(f"stop rule: {stage} {k} is {gap:+} against the shipped net, limit {s['stop'][k]:+}")
+        limit = REMAP_FIRST_STOP if (RUN.name, stage, k) == ("remap", "cont", 4) else s["stop"][k]
+        if gap > limit:
+            raise RuleStop(f"stop rule: {stage} {k} is {gap:+} against the shipped net, limit {limit:+}")
 
 
 def epoch_done(stage, k, row, past_stop):

@@ -4,9 +4,9 @@
 
 ## The decision, on one page
 
-**Recommendation: train it from the start (route B) on a rented RTX 4090: about 9 hours and roughly $4 of machine time, plus traffic.** On our own GTX 1080 Ti the same run takes about 33
-hours, three nights. The 12-hour shortcut (route A), which begins from the shipped net's own weights, failed the test written for it and is not recommended.
-Renting for this is your decision; it needs the training data in R2 first, and the trial's final report.
+**Recommendation: train it from the start (route B) on a rented RTX 5090: about 6.5 to 7 hours in all and $4 to $6.** An RTX 4090 needs about 10.5 hours for about the same money; our own GTX
+1080 Ti 33 hours, three nights. The shortcut (route A), which begins from the shipped net's own weights, saves about 3.5 hours of the 5090 but failed the test written for it.
+Renting is your decision. Before it: the training data in R2 (2.4 hours of upload), a rehearsal for at most $0.50, and **enough credit for the worst case: about $6 to $8, set by the offer of the moment**.
 
 **The layout.** Rustduck's net reads the board through 64 sets of input weights. Today the choice depends on our king's square and on how much
 material the opponent has. `kb64-a` also asks whether the opponent still has a queen, and gives more king squares their own set where kings
@@ -25,15 +25,15 @@ rule after seeing a number. The reason to accept it: seed 2's games were decided
 
 | | **B: from the start (recommended)** | A: from the shipped net's weights |
 |---|---|---|
-| GPU time on a rented RTX 4090 (speed measured today, 12:18 UTC) | **about 9 hours**, plus 1 to 2 for data and setup | about 3 hours, plus the same |
-| Its machine time in dollars at the trial's price (traffic for 128 GB, $1 to $4, comes on top) | **about $4** | about $1.50 |
+| Hours of training on a rented RTX 5090 / 4090 (speeds measured on 23 December) | **5.4** / 9.0 | 2.0 / 3.2 |
+| With renting, building, the data and the copies home | **about 7** / 10.5 | about 3.5 / 5 |
 | GPU time on our 1080 Ti | about 33 hours (three nights) | about 12 hours |
 | Energy of the card at 150 W (the PC not included) | 4.9 kWh | 1.7 kWh |
 | Expected at 10+0.1 | **about +5.5 Elo (-4 to +15)** | about +2 (-7 to +11) |
 | Chance to pass the merge gate | **about 70%** | about 40% |
 | Small-net test | the reference, valid | **failed on both its conditions** |
 
-**When it stops by itself** (route B, hours of our 1080 Ti; divide by 3.6 for the 4090): after 5.2 hours if it is more than 0.000050 behind the shipped net's own log at that point, after 10.4 hours if it is behind at all,
+**When it stops by itself** (route B, hours of our 1080 Ti; divide by 6 for the 5090, by 3.6 for the 4090): after 5.2 hours if it is more than 0.000050 behind the shipped net's own log at that point, after 10.4 hours if it is behind at all,
 after 20.7 hours at 0.000010, and three more times in the second stage; also when a loss is not a number, nothing happens for 15 minutes, or less than 6 GB of disk is left.
 
 **After training:** about 1.5 hours of one CPU thread to export and check the net, then the four rules below: loss, speed, 10,000 games at
@@ -85,8 +85,8 @@ error there: one engine test (`diff_rows_matches_feature_ck`) demands a net with
 | remapped to `kb64-a` | 0.018906 (+0.000473) | 0.019632 (+0.000608) | 0.024027 (+0.000635) |
 | for comparison, remapped to `kb16m-q4` | 0.018685 (+0.000252) | 0.019363 (+0.000339) | not measured |
 
-The start is about where the shipped net was after 2 of its first 8 epochs, and **almost twice as far behind as for `kb16m-q4`**. For that reason the first stop limit is
-0.000150 instead of 0.000100; the later limits are unchanged.
+The start is about where the shipped net was after 2 of its first 8 epochs, and **almost twice as far behind as for `kb16m-q4`**. For that reason route A's first stop limit is
+0.000150 instead of 0.000100. Route B keeps 0.000100, and all later limits are the same.
 
 **The small-net test decided against it.** Nets of width 128, both stages in proportion, two seeds, rules written before the first run
 ([rules, result and log](https://github.com/dukky/rustduck/blob/kb64a-remap-test/docs/archive/kb64a-remap-test.md)). Gain over the shipped net's way (s4 continued), loss x1e-6,
@@ -113,7 +113,8 @@ Stop limits of the run itself, quantised val-g13 against the shipped net at the 
 
 | | after epochs | GPU hours | shipped net there | stops above |
 |---|---|---|---|---|
-| route A, and stage 2 of B | 1, 2, 4 of 4 | 2.4, 4.8, 9.6 | 0.018489, 0.018465, 0.018415 | 0.018639, 0.018495, 0.018425 |
+| stage 2 of B | 1, 2, 4 of 4 | 23.1, 25.5, 30.3 | 0.018489, 0.018465, 0.018415 | 0.018589, 0.018495, 0.018425 |
+| route A | 1, 2, 4 of 4 | 2.4, 4.8, 9.6 | the same | 0.018639, 0.018495, 0.018425 |
 | stage 1 of B | 2, 4, 8 of 8 | 5.2, 10.4, 20.7 | 0.018905, 0.018712, 0.018433 | 0.018955, 0.018712, 0.018443 |
 
 The checkpoint is kept, and the owner can overrule a stop with `--past-stop`. If A stops, B is a new decision.
@@ -150,50 +151,31 @@ prints the verdict of rule 1. (Corrections to that version's plan: the shares of
 
 ## On a rented GPU
 
-The same scripts with `--machine rented`: the image and build of the [$2 trial](https://github.com/dukky/rustduck/tree/vast-trial-1223/scripts/vast_trial), not finished when this was written. Its first
-4090 (23 December) did 3.30 million positions a second on this layout's first stage and 3.50 on the second stage (measured with `kb16m-q4`), so 5.8 + 3.2 hours for the 68.3 + 40.6 billion positions
-of route B. With the desktop's thread settings it reached only 1.59, which is why the rented machine has its own. Its check losses for `kb64-a` equal our 1080 Ti's, digit for digit. One folder `/root/kb64a`:
-
-| what | from |
-|---|---|
-| `data/` (116 files, 128 GB) with `sources.list` | `r2.py download`; the launcher compares names, sizes and order with the shipped net's |
-| `val/` val-g13, val-g19, val-t80-mar (120 MB) | copied by scp; the uploader rightly refuses to put them next to the training data |
-| `Hm1.bin` (route B), or `final.bin` and `sample.bin` (route A) | scp; checked by checksum |
-| `src/` this branch; `nnue-trainer`, `nnue-trainer-cuda` built from it with `--features h1-32` | the launcher checks the trainers' source, not the binaries, and compares CPU and GPU before training |
-
-It also needs `procps` (for `pgrep`) and about 200 GB of disk. `scripts/kb64a_pull.py` on the desktop copies checkpoints, logs and nets home every 30 minutes (about 17 GB in all) and can start the
-destruction of the machine once everything is home. Then `scripts/kb64a_full_after.sh <main checkout>` with its defaults, from the copy; the machine is not needed any more.
-
-**Not solved here (review, 23 December): nothing rents this machine with a time and money limit.** `trial.py` can (`rent`, the timer on the machine, the watchdog), but its constants are for the trial: 32 GB of
-disk, $2, 50 minutes. The full run needs its own values, fixed before renting: 200 GB, a deadline of 14 hours, a price cap, and a limit in dollars that includes 128 GB of download at the offer's traffic price.
-The credit must cover that worst case, or Vast stops the machine when it runs out.
-
-**To go on at another machine:** the same setup, then copy the desktop's `~/agent-runs/kb64a-full/full/` to `/root/kb64a/run/full/` without `pin.json` and `ended`, and make a new pin.
-
-Commands, in order (route B):
+`scripts/vast_trial/trial.py full` does all of it from the desktop: chooses the machine, rents, builds, fetches the data, trains, copies home, destroys. It is separate from the $2 trial, whose
+limits are unchanged. In order, in a clean checkout of the reviewed commit of this branch on the desktop:
 
 ```bash
-# on the desktop, once: the training data into R2 (about 2.4 hours; see the trial's README for PINS)
-python3 scripts/vast_trial/r2.py upload $PINS
-# on the machine, as root, image nvidia/cuda:12.8.1-base-ubuntu24.04, with r2.py, r2.env (only the output of `r2.py read-env`), val/ and Hm1.bin copied to /root/kb64a
-apt-get update; apt-get install -y git procps curl build-essential python3 cuda-nvcc-12-8 cuda-cudart-dev-12-8 cuda-driver-dev-12-8
-curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1; . ~/.cargo/env
-cd /root/kb64a; git clone -q -b kb64a-full-review https://github.com/dukky/rustduck.git src; git -C src log -1 --oneline   # the reviewed commit
-export NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1) RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=/root/kb64a/tgt
-for t in nnue-trainer nnue-trainer-cuda; do cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml; cp tgt/release/$t .; done
-python3 r2.py download --env-file r2.env --out data
-python3 src/scripts/kb64a_full_run.py prepare --machine rented --route full > pin.json; sha256sum pin.json
-cat > go.sh <<'S'
-cd /root/kb64a; mkdir -p run/full; rm -f run/full/ended     # a crash (exit 1) is tried again twice, a stop rule (3) is not
-for i in 1 2 3; do python3 src/scripts/kb64a_full_run.py run --pin pin.json --pin-sha256 $1; rc=$?; [ $rc = 1 ] || break; sleep 60; done
-echo $rc > run/full/ended
-S
-nohup setsid bash go.sh <hash> >> run.out 2>&1 < /dev/null &
-# on the desktop, at once
-python3 scripts/kb64a_pull.py --ssh "<ssh command with host>" --out ~/agent-runs/kb64a-full/full --then "<destroy the machine>" >> pull.log 2>&1
+python3 scripts/vast_trial/r2.py upload $PINS                                  # once, 127.8 GB, about 2.4 hours; PINS: README of vast_trial
+python3 scripts/vast_trial/trial.py full rehearse --cap 0.50                   # shows machines and worst cost, rents nothing
+python3 scripts/vast_trial/trial.py full rehearse --cap 0.50 --rent            # after the owner's yes
+python3 scripts/vast_trial/trial.py full run --cap <dollars>                   # shows machines, hours, worst cost, rents nothing
+nohup setsid python3 scripts/vast_trial/trial.py full run --cap <dollars> --rent > ~/agent-runs/vast-trial/full.log 2>&1 < /dev/null &
+python3 scripts/vast_trial/trial.py full attach      # after a stop of the desktop or of the script
+python3 scripts/vast_trial/trial.py full cleanup     # destroys whatever this mode ever rented
 ```
 
-The trial tested stopping a machine and going on from a checkpoint; it works. **Not tested on a rented machine**, only its settings, with a stand-in trainer and in the server rehearsals below.
+- **Money.** `--cap` has no default. It covers everything this mode ever rents. Before renting, the worst case is booked: price with a 200 GB disk until the deadline plus 5 minutes, and 140 GB down and 25 GB up at the
+  offer's traffic price. If the cap or the credit does not cover it, nothing is rented. A machine that is not confirmed destroyed keeps its worst case on the books.
+- **Choice.** Least dollars for the whole run, traffic included, with an hour saved counted as $0.20. Not from China, at least 800 Mbit/s, 99% reliability, traffic at most $0.03 per GB, no more than $0.90 an hour (5090) or $0.60 (4090).
+- **Deadline:** the forecast plus 25%. Four things end the machine: this script, a watchdog process on the desktop, the timer on the machine (it must prove that it reaches Vast before anything is sent), and
+  Vast itself when the credit is used up. The watchdog does not survive a reboot of the desktop; `attach` starts a new one, and the machine's own timer needs neither.
+- **Not destroyed too early.** Any failure before training destroys the machine at once. Once it trains, checkpoints, logs and nets come home every 30 minutes with checksums, and it is destroyed when the run has ended *and* the net at
+  home has the checksum the launcher wrote; or at the deadline, after a last copy. If the script is stopped, training goes on.
+- **Crashes there:** a crash is tried again twice from the checkpoint, a restart of the machine three times. A stop rule is final. To go on elsewhere: copy `~/agent-runs/kb64a-full/full/` without `pin.json` and `ended` into a new machine's `run/full/`; not automated.
+- **What leaves the house:** the training data (private bucket), the three held-out sets (for reading the loss only; never in the bucket), `Hm1.bin`, committed code, and the storage key that can only read. The key goes through the connection's input and is deleted after the download.
+- **The rehearsal** does the same on a cheap machine within $0.50 and 40 minutes in all: the 3 smallest training files, 7 short epochs of all three stages, and it kills the trainer once to see it go on from its checkpoint.
+
+Then `scripts/kb64a_full_after.sh <main checkout>` with its defaults, from the copy at home.
 
 ## What was tested, and what was not
 
@@ -208,4 +190,5 @@ The trial tested stopping a machine and going on from a checkpoint; it works. **
   email in the environment (`GIT_AUTHOR_NAME` and so on).
 - The GTX 1080 Ti gave the CPU trainer's losses for this layout and these binaries (within 0.000002, rented-GPU trial, 23 December).
 - Review, 23 December: `prepare` refused the real training files on every machine. The pinned checksum was made from the listed names, the code uses the real ones, and one listed file (`pool8.bin`) is a link to `pool8.rfp`. Fixed; the tests now have such a link.
-- **Not tested:** the GPU part of this launcher (its own smoke test does that in the first two minutes), the desktop commands above, and the whole on a rented machine.
+- The renting, offline (`scripts/vast_trial/test_full.py`): a pretend Vast and machine; every failure before training, signals, reboots, damaged copies, a net with the wrong checksum, the deadline, failed destruction, a lost answer, cap and credit, the trial's limits. @@MUT@@
+- **Not tested:** real renting in this mode (the rehearsal is for that), the GPU part of this launcher (its own smoke test does that in the first two minutes), the desktop commands above, and the whole on a rented machine.
