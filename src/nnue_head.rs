@@ -195,6 +195,33 @@ impl Input {
     }
 }
 
+/// The linear output weights of one bucket for one perspective.
+#[repr(C, align(64))]
+#[derive(Clone)]
+pub(crate) struct OutW {
+    pub(crate) w: [i16; H],
+    /// `w` in bytes for the 256-bit kernels, which read half the cache lines
+    /// (exact for |w| <= 127, all they are used for). In `lane` order, the
+    /// vectors `b0` (second half, pairs i..i + 16) and `a0` (first half)
+    /// share 32 bytes, `b0` in the even ones, then so do `b1` and `a1`.
+    b: [i8; H],
+}
+
+impl OutW {
+    pub(crate) const ZERO: Self = Self { w: [0; H], b: [0; H] };
+
+    pub(crate) fn new(w: &[i16]) -> Self {
+        let mut o = Self { w: w.try_into().expect("H output weights"), b: [0; H] };
+        for (block, b) in w.chunks_exact(64).zip(o.b.chunks_exact_mut(64)) {
+            for l in 0..32 {
+                b[2 * l] = block[32 + l] as i8;
+                b[2 * l + 1] = block[l] as i8;
+            }
+        }
+        o
+    }
+}
+
 /// The L1 input and its nonzero-chunk list (not zeroed per eval).
 pub(crate) struct Scratch {
     pub(crate) x: Input,
@@ -654,7 +681,7 @@ pub(crate) mod scalar {
         src: &[i16; H],
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -671,7 +698,7 @@ pub(crate) mod scalar {
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -689,7 +716,7 @@ pub(crate) mod scalar {
             out[i] = v;
             if DOT {
                 let c = (v as i32).clamp(0, 255);
-                sum += (c * w[i] as i32 * c) as i64;
+                sum += (c * w.w[i] as i32 * c) as i64;
             }
         }
         (sum, activate(out, x, base, nnz, n))
@@ -760,7 +787,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -777,7 +804,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -803,7 +830,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -852,7 +879,7 @@ pub(crate) mod kernels {
                     let lo = delta2(at);
                     let hi = delta2(at + HALF);
                     let v = if DOT {
-                        let (wl, wh) = (ld2(w.as_ptr().add(at)), ld2(w.as_ptr().add(at + HALF)));
+                        let (wl, wh) = (ld2(w.w.as_ptr().add(at)), ld2(w.w.as_ptr().add(at + HALF)));
                         let mut cs = [zero; 4];
                         for (j, (v, wv)) in [(lo[0], wl[0]), (lo[1], wl[1]), (hi[0], wh[0]), (hi[1], wh[1])].into_iter().enumerate() {
                             let c = vminq_s16(vmaxq_s16(v, zero), qa);
@@ -1138,23 +1165,62 @@ pub(crate) mod kernels {
         unsafe { store_z1(l1_avx512(w, x, nnz)) }
     }
 
+    /// The activation step of the 256-bit kernels: the updated lanes `a0`, `a1`
+    /// (first half) and `b0`, `b1` (second half) of the pairs `i..i + 32`.
+    /// Stores the pair products `(a * b + 256) >> 9` of the lanes clamped to
+    /// 0..=255, appends their nonzero chunks, and with `DOT` adds the output
+    /// sum `c * c * w` of the clamped lanes to `sum`.
+    ///
+    /// Clamping by `packus` and unpacking gives a lane `c` both as is and as
+    /// `c << 8`, so nothing is shifted, and one vector of byte weights serves
+    /// two vectors of lanes: `maddubs` of `c` takes the even bytes, of
+    /// `c << 8` the odd ones, each times 0 for the other. |c * w| <= 255 * 127
+    /// fits i16.
+    macro_rules! activate256 {
+        ($dot:expr, $v:expr, $a0:expr, $a1:expr, $b0:expr, $b1:expr, $w:expr, $x:expr, $i:expr, $nnz:expr, $n:ident, $bv:ident, $sum:ident) => {{
+            let z = _mm256_setzero_si256();
+            let i: usize = $i;
+            let (pa, pb) = (_mm256_packus_epi16($a0, $a1), _mm256_packus_epi16($b0, $b1));
+            let (a0h, a1h) = (_mm256_unpacklo_epi8(z, pa), _mm256_unpackhi_epi8(z, pa));
+            let (b0, b1) = (_mm256_unpacklo_epi8(pb, z), _mm256_unpackhi_epi8(pb, z));
+            if $dot {
+                let (a0, a1) = (_mm256_unpacklo_epi8(pa, z), _mm256_unpackhi_epi8(pa, z));
+                let w0 = _mm256_load_si256($w.b.as_ptr().add(2 * i) as *const __m256i);
+                let w1 = _mm256_load_si256($w.b.as_ptr().add(2 * i + 32) as *const __m256i);
+                if $v == 0 {
+                    // Two sums: more would only take registers the update needs.
+                    $sum[0] = _mm256_add_epi32($sum[0], _mm256_add_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(a0h, w0), a0), _mm256_madd_epi16(_mm256_maddubs_epi16(b0, w0), b0)));
+                    $sum[1] = _mm256_add_epi32($sum[1], _mm256_add_epi32(_mm256_madd_epi16(_mm256_maddubs_epi16(a1h, w1), a1), _mm256_madd_epi16(_mm256_maddubs_epi16(b1, w1), b1)));
+                } else {
+                    // Four sums: with VNNI each is a dependent vpdpwssd chain.
+                    $sum[0] = dpwssd::<$v>($sum[0], _mm256_maddubs_epi16(a0h, w0), a0);
+                    $sum[1] = dpwssd::<$v>($sum[1], _mm256_maddubs_epi16(a1h, w1), a1);
+                    $sum[2] = dpwssd::<$v>($sum[2], _mm256_maddubs_epi16(b0, w0), b0);
+                    $sum[3] = dpwssd::<$v>($sum[3], _mm256_maddubs_epi16(b1, w1), b1);
+                }
+            }
+            // (a << 8) * b >> 16 = ab >> 8 <= 254, and the rounding average
+            // with 0 is (y + 1) >> 1: together (ab + 256) >> 9.
+            let y = _mm256_packus_epi16(_mm256_mulhi_epu16(a0h, b0), _mm256_mulhi_epu16(a1h, b1));
+            let v = _mm256_avg_epu8(y, z); // chunks in `slot` order
+            _mm256_storeu_si256($x.as_mut_ptr().add(i) as *mut __m256i, v);
+            $n = push8z($nnz, $n, $bv, zero_mask(v));
+            $bv = _mm_add_epi16($bv, _mm_set1_epi16(8));
+        }};
+    }
+
     #[target_feature(enable = "avx2")]
     unsafe fn activate_avx2(acc: &[i16; H], out: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
         assert!(out.len() == HALF && HALF % 32 == 0);
         // SAFETY: HALF % 32 == 0, all loads/stores in bounds.
         unsafe {
-            let (lo, hi) = (_mm256_setzero_si256(), _mm256_set1_epi16(255));
-            let p = acc.as_ptr();
-            let c = |o: usize| _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(p.add(o) as *const __m256i), lo), hi);
+            let p = acc.as_ptr() as *const __m256i;
+            let mut sum = [_mm256_setzero_si256(); 4];
             let mut bv = _mm_set1_epi16(base as i16);
             for i in (0..HALF).step_by(32) {
-                // mulhrs(a << 6, b) = (64ab + 2^14) >> 15 = (ab + 256) >> 9.
-                let x0 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(2 * i)), c(2 * i + 32));
-                let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(c(2 * i + 16)), c(2 * i + 48));
-                let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
-                _mm256_storeu_si256(out.as_mut_ptr().add(i) as *mut __m256i, v);
-                n = push8z(nnz, n, bv, zero_mask(v));
-                bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                let q = p.add(i / 8); // lanes 2i..2i + 64
+                let (a0, a1, b0, b1) = (_mm256_loadu_si256(q), _mm256_loadu_si256(q.add(1)), _mm256_loadu_si256(q.add(2)), _mm256_loadu_si256(q.add(3)));
+                activate256!(false, 0, a0, a1, b0, b1, OutW::ZERO, out, i, nnz, n, bv, sum);
             }
         }
         n
@@ -1169,7 +1235,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1186,7 +1252,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1249,7 +1315,7 @@ pub(crate) mod kernels {
                 src: &[i16; H],
                 adds: &[&T],
                 subs: &[&T],
-                w: &[i16; H],
+                w: &OutW,
                 x: &mut [u8],
                 base: usize,
                 nnz: &mut [u16; NNZ_BUF],
@@ -1344,7 +1410,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1353,7 +1419,6 @@ pub(crate) mod kernels {
         assert!(x.len() == HALF && HALF % 32 == 0 && adds.len() == NA && subs.len() == NS);
         // SAFETY: AVX2 per caller; offsets are < H - 16 (lanes) / HALF - 32 (bytes).
         unsafe {
-            let (lo, hi) = (_mm256_setzero_si256(), _mm256_set1_epi16(255));
             // Macros, not closures: this body is inlined into #[target_feature]
             // wrappers, but a closure here is compiled without AVX2, so in
             // builds without compile-time AVX2 (x86-64-v2, plain cargo build)
@@ -1369,12 +1434,12 @@ pub(crate) mod kernels {
                     (*$r as *const T as *const i16)
                 };
             }
-            // Store the new lanes, and return them clamped to 0..=255.
+            // Store the new lanes, and return them.
             macro_rules! store {
                 ($v:expr, $o:expr) => {{
                     let v = $v;
                     _mm256_storeu_si256(out.as_mut_ptr().add($o) as *mut __m256i, v);
-                    _mm256_min_epi16(_mm256_max_epi16(v, lo), hi)
+                    v
                 }};
             }
             macro_rules! delta {
@@ -1394,7 +1459,7 @@ pub(crate) mod kernels {
                     store!(v, o)
                 }};
             }
-            // Lanes o..o + 32, updated, stored and clamped.
+            // Lanes o..o + 32, updated and stored.
             macro_rules! delta2 {
                 ($o:expr) => {{
                     let o: usize = $o;
@@ -1414,21 +1479,7 @@ pub(crate) mod kernels {
                 // `lane` order: the pairs i..i + 32 are lanes 2i..2i + 64.
                 let (a0, a1) = delta2!(2 * i);
                 let (b0, b1) = delta2!(2 * i + 32);
-                if DOT {
-                    // c in [0, 255], |w| <= 127: c * w fits i16, madd sums two exact i32 products.
-                    for (k, (c, o)) in [(a0, 2 * i), (a1, 2 * i + 16), (b0, 2 * i + 32), (b1, 2 * i + 48)].into_iter().enumerate() {
-                        let cw = _mm256_mullo_epi16(c, ld!(w.as_ptr().add(o)));
-                        // Four sums: with VNNI each is a dependent vpdpwssd chain.
-                        sum[k] = dpwssd::<V>(sum[k], cw, c);
-                    }
-                }
-                // mulhrs(a << 6, b) = (64ab + 2^14) >> 15 = (ab + 256) >> 9.
-                let x0 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(a0), b0);
-                let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(a1), b1);
-                let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
-                _mm256_storeu_si256(x.as_mut_ptr().add(i) as *mut __m256i, v);
-                n = push8z(nnz, n, bv, zero_mask(v));
-                bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                activate256!(DOT, V, a0, a1, b0, b1, w, x, i, nnz, n, bv, sum);
             }
             let sum = [_mm256_add_epi32(sum[0], sum[2]), _mm256_add_epi32(sum[1], sum[3])];
             let total = if DOT {
@@ -1465,7 +1516,7 @@ pub(crate) mod kernels {
                 src: &[i16; H],
                 adds: &[&T],
                 subs: &[&T],
-                w: &[i16; H],
+                w: &OutW,
                 x: &mut [u8],
                 base: usize,
                 nnz: &mut [u16; NNZ_BUF],
@@ -1515,7 +1566,7 @@ pub(crate) mod kernels {
                             // sums two exact i32 products; each i32 lane sums
                             // at most 2 * HALF / 64 products of <= 255^2 * 127.
                             for (k, (c, o)) in [(a0, 2 * i), (a1, 2 * i + 64), (b0, 2 * i + 32), (b1, 2 * i + 96)].into_iter().enumerate() {
-                                let cw = _mm512_mullo_epi16(c, ld(w.as_ptr().add(o)));
+                                let cw = _mm512_mullo_epi16(c, ld(w.w.as_ptr().add(o)));
                                 sum[k] = if $vnni {
                                     _mm512_dpwssd_epi32(sum[k], cw, c)
                                 } else {
@@ -1587,7 +1638,7 @@ pub(crate) mod kernels {
         out: &mut [i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1616,7 +1667,7 @@ pub(crate) mod kernels {
         acc: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         base: usize,
         n: usize,
     ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
@@ -1653,7 +1704,7 @@ pub(crate) mod kernels {
         out: &mut [i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1662,7 +1713,7 @@ pub(crate) mod kernels {
         // SAFETY: AVX2 is enabled; lane offsets are <= H - 16, a row holds
         // H bytes, and x (when ACT) holds HALF bytes.
         unsafe {
-            let (lo, hi) = (_mm256_setzero_si256(), _mm256_set1_epi16(255));
+            let lo = _mm256_setzero_si256();
             let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
             let mut sum = [lo; 4];
             let mut bv = _mm_set1_epi16(base as i16);
@@ -1726,22 +1777,10 @@ pub(crate) mod kernels {
                     let v = _mm256_add_epi16(d[k], _mm256_loadu_si256(acc.add(o[k]) as *const __m256i));
                     _mm256_storeu_si256(acc.add(o[k]) as *mut __m256i, v);
                     _mm256_storeu_si256(out.add(o[k]) as *mut __m256i, v);
-                    if ACT {
-                        d[k] = _mm256_min_epi16(_mm256_max_epi16(v, lo), hi);
-                        if DOT {
-                            // As in `update_pw_body`.
-                            let cw = _mm256_mullo_epi16(d[k], _mm256_loadu_si256(w.as_ptr().add(o[k]) as *const __m256i));
-                            sum[k] = _mm256_add_epi32(sum[k], _mm256_madd_epi16(cw, d[k]));
-                        }
-                    }
+                    d[k] = v;
                 }
                 if ACT {
-                    let x0 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(d[0]), d[2]);
-                    let x1 = _mm256_mulhrs_epi16(_mm256_slli_epi16::<6>(d[1]), d[3]);
-                    let v = _mm256_packus_epi16(x0, x1); // chunks in `slot` order
-                    _mm256_storeu_si256(x.as_mut_ptr().add(i) as *mut __m256i, v);
-                    n = push8z(nnz, n, bv, zero_mask(v));
-                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                    activate256!(DOT, 0, d[0], d[1], d[2], d[3], w, x, i, nnz, n, bv, sum);
                 }
             }
             let mut total = 0i64;
@@ -1766,7 +1805,7 @@ pub(crate) mod kernels {
         out: &mut [i16; H],
         adds: &[&T],
         subs: &[&T],
-        w: &[i16; H],
+        w: &OutW,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1813,7 +1852,7 @@ pub(crate) mod kernels {
                     if ACT {
                         d[k] = _mm512_min_epi16(_mm512_max_epi16(v, lo), hi);
                         if DOT {
-                            let cw = _mm512_mullo_epi16(d[k], _mm512_loadu_si512(w.as_ptr().add(o[k]) as *const __m512i));
+                            let cw = _mm512_mullo_epi16(d[k], _mm512_loadu_si512(w.w.as_ptr().add(o[k]) as *const __m512i));
                             sum[k] = _mm512_dpwssd_epi32(sum[k], cw, d[k]);
                         }
                     }
@@ -2056,7 +2095,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
-        w: &[i16; H],
+        w: &OutW,
         base: usize,
         n0: usize,
     ) -> Vec<(&'static str, Vec<i16>, Vec<u8>, i64, Vec<u16>)> {
@@ -2069,7 +2108,7 @@ pub(crate) mod kernels {
                 }
             };
         }
-        type K2 = unsafe fn(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]], &[i16; H], &mut [u8], usize, &mut [u16; NNZ_BUF], usize) -> (i64, usize);
+        type K2 = unsafe fn(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]], &OutW, &mut [u8], usize, &mut [u16; NNZ_BUF], usize) -> (i64, usize);
         let mut ks: Vec<(&'static str, K2)> = Vec::new();
         if avx2() {
             ks.push(("avx2", pick!(update_pw_avx2)));
@@ -2292,6 +2331,7 @@ mod tests {
         for x in w.iter_mut() {
             *x = (wr() % 255) as i16 - 127;
         }
+        let ow = OutW::new(&w);
         for t in 0..60 {
             let mut src = [0i16; H];
             for (i, x) in src.iter_mut().enumerate() {
@@ -2306,20 +2346,20 @@ mod tests {
             let (mut o1, mut o2) = ([0i16; H], [0i16; H]);
             let (mut x1, mut x2) = ([0u8; HALF], [0u8; HALF]);
             let (mut n1, mut n2) = ([0u16; NNZ_BUF], [0u16; NNZ_BUF]);
-            let r1 = scalar::update_pw::<true>(&mut o1, &src, &adds, &subs, &w, &mut x1, 5, &mut n1, 2);
-            let r2 = kernels::update_pw::<true>(&mut o2, &src, &adds, &subs, &w, &mut x2, 5, &mut n2, 2);
+            let r1 = scalar::update_pw::<true>(&mut o1, &src, &adds, &subs, &ow, &mut x1, 5, &mut n1, 2);
+            let r2 = kernels::update_pw::<true>(&mut o2, &src, &adds, &subs, &ow, &mut x2, 5, &mut n2, 2);
             assert_eq!(o1, o2);
             assert_eq!(x1, x2);
             assert_eq!((r1.0, r1.1, &n1[2..r1.1]), (r2.0, r2.1, &n2[2..r2.1]), "case {t}");
             #[cfg(target_arch = "x86_64")]
-            for (name, o, x, sum, nz) in kernels::update_pw_all::<true>(&src, &adds, &subs, &w, 5, 2) {
+            for (name, o, x, sum, nz) in kernels::update_pw_all::<true>(&src, &adds, &subs, &ow, 5, 2) {
                 assert_eq!((&o[..], &x[..], sum, &nz[..]), (&o1[..], &x1[..], r1.0, &n1[2..r1.1]), "{name} case {t}");
             }
             #[cfg(target_arch = "x86_64")]
-            for (name, o, x, sum, nz) in kernels::update_pw_all::<false>(&src, &adds, &subs, &w, 5, 2) {
+            for (name, o, x, sum, nz) in kernels::update_pw_all::<false>(&src, &adds, &subs, &ow, 5, 2) {
                 assert_eq!((&o[..], &x[..], sum, &nz[..]), (&o1[..], &x1[..], 0, &n1[2..r1.1]), "{name} nodot case {t}");
             }
-            let r3 = kernels::update_pw::<false>(&mut o2, &src, &adds, &subs, &w, &mut x2, 5, &mut n2, 2);
+            let r3 = kernels::update_pw::<false>(&mut o2, &src, &adds, &subs, &ow, &mut x2, 5, &mut n2, 2);
             assert_eq!((r3.0, r3.1), (0, r1.1));
             // The scalar twin is update + screlu_dot + activate.
             let mut x3 = [0u8; HALF];
@@ -2348,6 +2388,7 @@ mod tests {
         for x in w.iter_mut() {
             *x = (r() % 255) as i16 - 127;
         }
+        let ow = OutW::new(&w);
         let counts = [(0, 0), (1, 0), (0, 1), (1, 1), (3, 2), (4, 4), (5, 9), (16, 16), (17, 3), (2, 31), (32, 32)];
         for t in 0..66 {
             let (na, ns) = counts[t % counts.len()];
@@ -2381,7 +2422,7 @@ mod tests {
                     }
                 }
             };
-            let all = kernels::refresh_pw_all::<true, true, T>(&acc, &adds, &subs, &w, base, n0);
+            let all = kernels::refresh_pw_all::<true, true, T>(&acc, &adds, &subs, &ow, base, n0);
             if t == 0 {
                 // A CPU without a kernel's features skips it: say which ran.
                 // RUSTDUCK_TEST_AVX512=1 fails where the 512-bit one did not.
@@ -2391,8 +2432,8 @@ mod tests {
                 assert!(!need || ran.contains(&"avx512"), "AVX-512 refresh kernel not tested");
             }
             same(true, dot, all);
-            same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &w, base, n0));
-            same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &w, base, n0));
+            same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &ow, base, n0));
+            same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &ow, base, n0));
         }
     }
 
@@ -2953,7 +2994,7 @@ mod permute {
         for _ in 0..reps {
             for a in &accs {
                 for p in 0..2 {
-                    sink += simd::update_dot(&mut out, &a.v[p], &[add], &[sub], w0);
+                    sink += simd::update_dot(&mut out, &a.v[p], &[add], &[sub], &w0.w);
                 }
             }
         }

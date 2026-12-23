@@ -1025,8 +1025,8 @@ pub(crate) struct Network {
     ft_w: AlignedI16,
     kb: usize,
     ft_b: [i16; H],
-    /// Bucket-major: bucket b's weights are `out_w[b*2H .. (b+1)*2H]`, stm half first.
-    out_w: AlignedI16,
+    /// Bucket b's weights are `out_w[2b]` (stm half) and `out_w[2b + 1]`.
+    out_w: Vec<head::OutW>,
     out_b: [i16; BUCKETS],
     /// The value of one step of bucket b's `out_w`, in steps of 1 / `QB`:
     /// `2^-shift`, from the compact file's header (1 for a plain file).
@@ -1186,7 +1186,7 @@ impl Network {
             ft_w,
             kb,
             ft_b,
-            out_w: AlignedI16::new(&out_w),
+            out_w: out_w.chunks_exact(H).map(head::OutW::new).collect(),
             out_b,
             out_scale: [1.0; BUCKETS],
             small_out,
@@ -1280,7 +1280,8 @@ impl Network {
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(net_bytes(self.kb));
         let ft = self.ft_i16();
-        let mut all: Vec<i16> = ft.iter().chain(self.ft_b.iter()).chain(self.out_w.iter()).copied().collect();
+        let out_w = self.out_w.iter().flat_map(|o| o.w);
+        let mut all: Vec<i16> = ft.iter().copied().chain(self.ft_b).chain(out_w).collect();
         // Back from `head::lane` order to the file's.
         for row in all.chunks_exact_mut(H) {
             let old = row.to_vec();
@@ -1515,7 +1516,7 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     k: KingCtx,
     bb: &PieceBBs,
     out: &mut [i16; H],
-    w: &[i16; H],
+    w: &head::OutW,
     half: usize,
     act: Option<&mut head::Scratch>,
 ) -> Option<i64> {
@@ -1529,7 +1530,7 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
         sum
     } else {
         head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
-        if EVAL { simd::screlu_dot(out, w) } else { 0 }
+        if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
     e.bb = *bb;
     Some(sum)
@@ -2025,7 +2026,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     let d = &m.delta;
     let mut sum = 0i64;
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
-        let w = if EVAL { out_half(net, b, persp == stm) } else { &net.ft_b };
+        let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
         if L::REFRESH && dst.m.refresh[pi] {
@@ -2040,7 +2041,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             }
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
             if EVAL {
-                sum += simd::screlu_dot(&dst.acc.v[pi], w);
+                sum += simd::screlu_dot(&dst.acc.v[pi], &w.w);
             }
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
@@ -2061,10 +2062,10 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             }
             if R::NARROW {
                 ftp::update(o, s, adds, subs);
-                return if EVAL { simd::screlu_dot(o, w) } else { 0 };
+                return if EVAL { simd::screlu_dot(o, &w.w) } else { 0 };
             }
             if EVAL {
-                simd::update_dot(o, s, cast_rows(adds), cast_rows(subs), w)
+                simd::update_dot(o, s, cast_rows(adds), cast_rows(subs), &w.w)
             } else {
                 update(o, s, cast_rows(adds), cast_rows(subs));
                 0
@@ -2111,9 +2112,8 @@ fn prefetch_row(p: *const u8) {
 
 /// Output weights of bucket `b` for the side to move's half (`us`) or the other.
 #[inline(always)]
-fn out_half(net: &Network, b: usize, us: bool) -> &[i16; H] {
-    let o = b * 2 * H + if us { 0 } else { H };
-    net.out_w[o..o + H].try_into().unwrap()
+fn out_half(net: &Network, b: usize, us: bool) -> &head::OutW {
+    &net.out_w[2 * b + !us as usize]
 }
 
 /// Output sum -> clamped centipawn score for output bucket `b`.
@@ -2161,9 +2161,7 @@ fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color)
 
 #[inline(always)]
 fn output_sum(net: &Network, b: usize, us: &[i16; H], them: &[i16; H]) -> i64 {
-    let (w_us, w_them) = net.out_w[b * 2 * H..(b + 1) * 2 * H].split_at(H);
-    let w_us: &[i16; H] = w_us.try_into().unwrap();
-    let w_them: &[i16; H] = w_them.try_into().unwrap();
+    let (w_us, w_them) = (&out_half(net, b, true).w, &out_half(net, b, false).w);
     if net.small_out {
         simd::screlu_dot(us, w_us) + simd::screlu_dot(them, w_them)
     } else {
@@ -4086,7 +4084,7 @@ mod tests {
         // Outside i10: i16. (`ft_i16`: an i10 net holds no i16 copy.)
         let mut w = wide.ft_i16().to_vec();
         w[3] = 512;
-        let wide = Network::from_parts(w, wide.ft_b, wide.out_w.to_vec(), wide.out_b);
+        let wide = Network::from_parts(w, wide.ft_b, wide.out_w.iter().flat_map(|o| o.w).collect(), wide.out_b);
         assert_eq!((wide.ft_kind(), wide.ft_kind_for(FT_AUTO)), (ROW_I16, ROW_I16));
     }
 
