@@ -307,8 +307,9 @@ def upload(r2, files, state, workers):
 
 # ---------------------------------------------------------------- the rented machine
 
-def download(r2, out, workers, smallest=None):
-    man = json.loads(r2.call("GET", "MANIFEST.json")[2])
+def download(r2, out, workers, smallest=None, manifest=None):
+    """`manifest`: a file with the same content for a few files, for a rehearsal before the upload is complete."""
+    man = json.loads(manifest.read_text() if manifest else r2.call("GET", "MANIFEST.json")[2])
     part, files = man["part"], man["files"]
     if smallest:        # a rehearsal: the few smallest, in the order of training
         few = sorted(files, key=lambda k: files[k]["bytes"])[:smallest]
@@ -349,7 +350,8 @@ def download(r2, out, workers, smallest=None):
         tmp.replace(final)      # only a file whose every part was checked gets its name
         print(f"{key}: ok, {got / 1e9:.1f} GB at {got / 1e6 / max(1e-9, time.monotonic() - t0):.0f} MB/s", flush=True)
     (out / "t80").mkdir(exist_ok=True)
-    (out / "t80" / "NOTICE.txt").write_bytes(r2.call("GET", "t80/NOTICE.txt")[2])
+    if not manifest:        # sent last, like the manifest
+        (out / "t80" / "NOTICE.txt").write_bytes(r2.call("GET", "t80/NOTICE.txt")[2])
     (out / "sources.list").write_text("".join(k + "\n" for k in files))     # in the order of training; `--data sources.list`
     print(f"complete: {len(files)} files", flush=True)
 
@@ -397,6 +399,7 @@ def main():
     s["download"].add_argument("--out", type=Path, required=True)
     s["download"].add_argument("--workers", type=int, default=12)
     s["download"].add_argument("--smallest", type=int, help="only this many files, for a rehearsal")
+    s["download"].add_argument("--manifest", type=Path, help="this file instead of the bucket's MANIFEST.json")
     a = p.parse_args()
     if a.cmd == "plan":
         files = sources(a.pin)
@@ -425,7 +428,7 @@ def main():
         v, everything = read_env(a.env_file, "READ")
         if any("WRITE" in k for k in everything):
             raise SystemExit("this file holds the write key too; a rented machine must only get the output of `read-env`")
-        download(R2(*v), a.out, a.workers, a.smallest)
+        download(R2(*v), a.out, a.workers, a.smallest, a.manifest)
 
 
 if __name__ == "__main__":

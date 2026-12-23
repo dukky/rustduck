@@ -428,6 +428,19 @@ class Case(test_trial.Case):
         finally:
             full.launcher.CHECKSUMS["sources"] = old
 
+    def test_early_manifest(self):
+        def info(n):
+            return {"bytes": n, "sha256": f"h{n}", "parts": [f"h{n}"]}
+        hashes = {f"ci9/s{n}.rfp {n} 1": info(n) for n in (7, 5, 9, 3, 6)} | {"pool8.rfp 400000000 1": info(400_000_000)}
+        there = {"ci9/s7.rfp": 7, "ci9/s5.rfp": 5, "ci9/s9.rfp": 9, "ci9/s6.rfp": 6, "pool8.rfp": 400_000_000}
+        store = type("S", (), {"head": lambda s, k: {"content-length": str(there[k]), "x-amz-meta-sha256": f"h{there[k]}"} if k in there else None})()
+        self.assertEqual(list(full.early_manifest(store, hashes)["files"]), ["ci9/s7.rfp", "ci9/s5.rfp", "ci9/s6.rfp"])       # s3 is not there yet
+        there["ci9/s6.rfp"] = 5     # another content
+        self.assertEqual(list(full.early_manifest(store, hashes)["files"]), ["ci9/s7.rfp", "ci9/s5.rfp", "ci9/s9.rfp"])
+        del there["ci9/s7.rfp"]
+        with self.assertRaises(T.Stop):
+            full.early_manifest(store, hashes)
+
     def test_go_retries_a_crash_and_not_a_stop_rule(self):
         text = (full.HERE / "full_remote.sh").read_text().replace("/root/kb64a", "$BOX").replace("sleep 60", ":")
         box = self.dir / "box"

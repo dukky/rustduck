@@ -19,7 +19,7 @@ build)
     done
     ;;
 download)   # [number of files, smallest first: the rehearsal]
-    python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data ${2:+--smallest $2}
+    python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data ${2:+--smallest $2} $([ ! -e MANIFEST.json ] || echo --manifest MANIFEST.json)
     rm -f r2.env
     ;;
 pin)        # <launcher>: checks every input

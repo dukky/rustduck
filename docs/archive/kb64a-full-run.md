@@ -175,7 +175,7 @@ python3 scripts/vast_trial/trial.py full cleanup     # destroys whatever this mo
 - **Copies home stop at the booked 25 GB**; the last 5 GB are kept for the net and the logs.
 - **Crashes there:** a crash is tried again twice from the checkpoint, a restart of the machine three times. A stop rule is final. To go on elsewhere: copy `~/agent-runs/kb64a-full/full/` without `pin.json` and `ended` into a new machine's `run/full/`; not automated.
 - **What leaves the house:** the training data (private bucket), the three held-out sets (for reading the loss only; never in the bucket), `Hm1.bin`, committed code, and the storage key that can only read. The key goes through the connection's input and is deleted after the download.
-- **The rehearsal** does the same on a cheap machine within $0.50 and 40 minutes in all: the 3 smallest training files, 7 short epochs of all three stages, and it kills the trainer once to see it go on from its checkpoint.
+- **The rehearsal** does the same on a cheap machine within $0.50 and 40 minutes in all: the 3 smallest training files, 7 short epochs of all three stages, and it kills the trainer once to see it go on from its checkpoint. With `--early` it runs before the upload is complete, with three small files that are in R2 already (they follow `pool8.rfp`, the first 63 GB).
 
 Then `scripts/kb64a_full_after.sh <main checkout>` with its defaults, from the copy at home.
 

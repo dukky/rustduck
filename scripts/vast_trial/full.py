@@ -92,6 +92,19 @@ def stored_data(store):
         raise T.Stop(f"the {len(files)} files in R2 are not the shipped net's training files")
 
 
+def early_manifest(store, hashes, n=3, most=300e6):
+    """The n smallest training files that are whole in R2 already, with the checksums the uploader took at home."""
+    files = {}
+    for tag, f in hashes.items():
+        key = tag.rsplit(" ", 2)[0]
+        if f["bytes"] < most and (have := store.head(key)) and int(have.get("content-length", -1)) == f["bytes"] and have.get("x-amz-meta-sha256") == f["sha256"]:
+            files[key] = f
+    if len(files) < n:
+        raise T.Stop(f"only {len(files)} small files are in R2 yet, {n} needed; try again later")
+    few = sorted(files, key=lambda k: files[k]["bytes"])[:n]
+    return {"part": r2.PART, "files": {k: files[k] for k in files if k in few}}
+
+
 def make_payload(folder):
     """Everything for the machine except the data and the key. Only committed code leaves the house."""
     repo = HERE.parents[1]
@@ -421,10 +434,17 @@ def order(a, small):
         print(f"Dry run: nothing rented. The best that fits: {good[0][2]} at ${T.hourly(good[0][1], lim):.2f}/h, at worst ${T.worst(good[0][1], good[0][4], lim):.2f}.")
         return 0
     values, _ = r2.read_env(r2.ENV, "READ")
-    stored_data(r2.R2(*values))
+    early = None
+    if small and a.early:
+        early = early_manifest(r2.R2(*values), json.loads((r2.STATE / "hashes.json").read_text()))
+        print("Before the upload is complete, with only: " + ", ".join(early["files"]))
+    else:
+        stored_data(r2.R2(*values))
     read_key = "".join(f"{n}={x}\n" for n, x in zip(("R2_ACCOUNT_ID", "R2_READ_KEY_ID", "R2_READ_SECRET"), values))
     payload = T.STATE / "full-payload"
     commit = make_payload(payload)
+    if early:
+        (payload / "kb64a/MANIFEST.json").write_text(json.dumps(early))
     T.set_signals()
     top = T.STATE / "results-full" / time.strftime("%Y%m%d-%H%M%S")
     print(f"Code: commit {commit}. Logs and state: {top}")
@@ -494,6 +514,7 @@ def main(argv):
         s[n].add_argument("--cap", type=float, required=True, help="dollars for everything this mode rents, worst case included")
         s[n].add_argument("--rent", action="store_true", help="really rent and spend")
         s[n].add_argument("--gpu", action="append", help="only this card (may be repeated)")
+    s["rehearse"].add_argument("--early", action="store_true", help="before the upload is complete: with three small files that are there already")
     a = p.parse_args(argv)
     try:
         return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()

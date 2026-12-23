@@ -192,6 +192,18 @@ class Case(unittest.TestCase):
         self.assertEqual((self.dir / "out/sources.list").read_text().split(), ["local/D1.rfp", "t80/t80-2024-01-jan.rfp"])
         self.assertFalse((self.dir / "out/pool8.rfp").exists())
 
+    def test_rehearsal_before_the_upload_is_complete(self):
+        self.up()
+        m = self.dir / "m.json"
+        man = json.loads(self.store.objects.pop("MANIFEST.json")[0])
+        self.store.objects.pop("t80/NOTICE.txt")
+        man["files"] = {k: man["files"][k] for k in ("local/D1.rfp", "t80/t80-2024-01-jan.rfp")}
+        m.write_text(json.dumps(man))
+        r2.download(self.r, self.dir / "out", 3, smallest=2, manifest=m)
+        self.assertEqual((self.dir / "out/sources.list").read_text().split(), list(man["files"]))
+        for k in man["files"]:
+            self.assertEqual((self.dir / "out" / k).read_bytes(), (self.data / k).read_bytes())
+
     def test_download_goes_on_and_repairs(self):
         self.up()
         out = self.dir / "out"
