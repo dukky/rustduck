@@ -1669,12 +1669,12 @@ mod legal_filter_tests {
             assert!(!sets.contains(m), "{ctx}");
         }
         for (i, &m) in quiet.iter().enumerate() {
+            board.generate_staged(None, &mut moves, &mut sets);
             // Neighbours in the encoding: another square, another kind.
             for near in [m.raw() ^ 1, m.raw() ^ 0x40, m.raw() ^ 0x1000] {
                 let near = Move::from_raw(near);
                 assert_eq!(sets.contains(near), quiet.contains(&near), "{ctx}");
             }
-            board.generate_staged(None, &mut moves, &mut sets);
             assert!(sets.remove(m) && !sets.contains(m) && !sets.remove(m), "{ctx}");
             sets.write_moves(&mut written);
             let mut want = quiet.clone();
