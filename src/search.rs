@@ -313,6 +313,16 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+/// Plies a root move at `idx` >= ROOT_LMR_MIN_INDEX loses. With RootLmrDeep on
+/// it grows with depth and move number, one ply short of the inner nodes' table.
+fn root_reduction(table: &[[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH], depth: i32, idx: usize) -> i32 {
+    if crate::tunables::root_lmr_deep() == 0 {
+        return ROOT_LMR_REDUCTION;
+    }
+    let r = table[(depth as usize).min(LMR_MAX_DEPTH - 1)][idx.min(LMR_MAX_MOVES - 1)] - 1;
+    r.clamp(ROOT_LMR_REDUCTION, depth - 2)
+}
+
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -1776,7 +1786,7 @@ fn search_root(
             );
         } else {
             let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
-                ROOT_LMR_REDUCTION
+                root_reduction(&engine.lmr_table, depth, idx)
             } else {
                 0
             };
@@ -2135,7 +2145,22 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
+    let confirmed_all = !pv_node
+        && !cut_node
+        && excluded.is_none()
+        && crate::tunables::conf_all_lmr_depth() > 0
+        && depth >= crate::tunables::conf_all_lmr_depth()
+        && tt_entry.is_some_and(|e| {
+            e.bound == Bound::Upper && e.best.is_none() && e.depth as i32 >= depth - 4 && score_from_tt(e.score, ply) <= alpha
+        });
+    let stale = crate::tunables::stale_iir_gap();
     if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+        depth -= 1;
+    } else if stale > 0
+        && excluded.is_none()
+        && depth >= crate::tunables::stale_iir_depth()
+        && tt_entry.is_some_and(|e| e.depth as i32 + stale <= depth)
+    {
         depth -= 1;
     }
 
@@ -2692,6 +2717,9 @@ fn negamax_body(
                     && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
+                }
+                if confirmed_all {
+                    r += crate::tunables::LMR_ONE;
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);

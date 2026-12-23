@@ -181,6 +181,11 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+    // Search-growth arms, 23 Dec: 0 = off.
+    stale_iir_gap, "StaleIirGap", 0, 0, 20;
+    stale_iir_depth, "StaleIirDepth", 9, 4, 20;
+    root_lmr_deep, "RootLmrDeep", 0, 0, 1;
+    conf_all_lmr_depth, "ConfAllLmrDepth", 0, 0, 30;
 }
 
 #[cfg(test)]
