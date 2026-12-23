@@ -1077,3 +1077,4 @@
 {"branch": "stack-1222-r2", "elo": -1.4, "elo_ci95": [-5.99, 3.19], "games": 5452, "llr": -3.553, "logged_at": "2026-12-23T06:07:19Z", "mode": "ltc", "outcome": "rejected", "sha": "351cbe6361e9b2c2ddb596e874a39f6b51f31e18", "test_id": "q-stack-1222-r2-1222-2309", "verdict": "H0"}
 {"branch": "speed4-all", "logged_at": "2026-12-23T06:11:47Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "88045c3c558594a434494e7726d641386cddebeb"}
 {"branch": "speed5-gap", "logged_at": "2026-12-23T10:49:16Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "dc014dc94b71f0dc11aaf850f89b6548704cff75"}
+{"branch": "speed5-neon", "logged_at": "2026-12-23T10:50:57Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "840fe780a1e51b9d56e963909513760ef3a6550b"}

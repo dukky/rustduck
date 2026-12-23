@@ -1,10 +1,5 @@
 {
-  "pending": [
-    {
-      "branch": "speed5-neon",
-      "mode": "speedup"
-    }
-  ],
+  "pending": [],
   "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 2,
@@ -205,6 +200,15 @@
     "7abd827c2c74df7d699421c86ee575065c1117b0",
     "53e98362458b00060fc8f73d10da5ac103f74bdc",
     "a6094b4d84788e9dce38e8534a80e59db04f13d3",
-    "a2391933a96cbd93cc5dcd2366920e82bc30f5fc"
+    "a2391933a96cbd93cc5dcd2366920e82bc30f5fc",
+    "840fe780a1e51b9d56e963909513760ef3a6550b",
+    "92a29839e1f0039db7ea284d16f4e3d3a504a77a",
+    "9df82f099ece9c2d3aa5a1eff1cc2b532c5a9ffc",
+    "b19bb8b7dfdbaafd85b8b03e8d627b1ed100f24c",
+    "0ff9bd957f74c52d82d398279393102e3572da3a",
+    "e6b56823f1e806938e44c96cb1e599e804c4342b",
+    "a00d97229f437c0e34828eaff90327c1cea3d470",
+    "6cb9cf9be5be286c72433c06fe07a35007a2e17a",
+    "1941bc50137ecb7fa1f99c3ce079f9821ecba450"
   ]
 }
