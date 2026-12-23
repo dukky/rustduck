@@ -1,0 +1,63 @@
+#!/bin/bash
+# Runs on the rented machine as root, in the folder with the uploaded files. Called by trial.py, one step at a time:
+#   remote.sh start <name> <command...>   runs a step in the background; <name>.log, <name>.time, <name>.rc say how it went
+#   remote.sh build | disk | net          the steps that are not a plain trainer run
+set -uo pipefail
+cd "$(dirname "$0")"
+T=$PWD
+export HOME=${HOME:-/root} DEBIAN_FRONTEND=noninteractive
+export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$T/tgt
+RUST=1.99.1    # the desktop's
+CUDA=12-8      # the desktop's; the newest toolkit that still knows its GTX 1080 Ti, so both build the same kernels
+
+case ${1:-} in
+start)
+    name=$2; shift 2
+    mkdir -p out; rm -f "out/$name.rc"
+    nohup setsid bash "$0" step "$name" "$@" > "out/$name.log" 2>&1 < /dev/null &
+    ;;
+step)
+    name=$2; shift 2
+    smi=
+    if command -v nvidia-smi > /dev/null; then
+        nvidia-smi --query-gpu=utilization.gpu,utilization.memory,clocks.sm,power.draw,temperature.gpu,memory.used \
+            --format=csv,noheader,nounits -lms 1000 > "out/$name.gpu" 2> /dev/null &
+        smi=$!
+    fi
+    TIMEFORMAT='%R %U %S'
+    { time "$@" 2>&3; } 3>&2 2> "out/$name.time"
+    rc=$?
+    [ -z "$smi" ] || kill "$smi" 2> /dev/null
+    echo $rc > "out/$name.tmp" && mv "out/$name.tmp" "out/$name.rc"
+    ;;
+build)
+    set -e
+    mkdir -p src out
+    tar xf src.tar -C src
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl \
+        cuda-nvcc-$CUDA cuda-cudart-dev-$CUDA cuda-driver-dev-$CUDA > /dev/null
+    command -v cargo > /dev/null || curl -sSf --retry 3 https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain $RUST
+    export NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1) RUSTFLAGS="-C target-cpu=native"
+    "$NVCC" --version | tail -2
+    rustc --version
+    for t in nnue-trainer nnue-trainer-cuda; do
+        cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml
+        cp "tgt/release/$t" .
+    done
+    sha256sum -- *.bin *.rfp src.tar
+    ;;
+disk)   # MB/s of direct reads, 16 MB at a time, of a file that is not in memory
+    set -e
+    head -c 2000000000 /dev/urandom > disk.tmp
+    sync
+    dd if=disk.tmp of=/dev/null bs=16M iflag=direct 2>&1 | tail -1
+    rm -f disk.tmp
+    ;;
+net)    # bytes/s from Cloudflare, where the full data would be stored
+    curl -sS -m 60 -o /dev/null -w 'download %{speed_download} bytes/s, %{size_download} bytes\n' 'https://speed.cloudflare.com/__down?bytes=50000000'
+    ;;
+*)
+    echo "unknown step ${1:-}"; exit 64
+    ;;
+esac
