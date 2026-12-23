@@ -1168,8 +1168,8 @@ pub(crate) mod kernels {
     /// The activation step of the 256-bit kernels: the updated lanes `a0`, `a1`
     /// (first half) and `b0`, `b1` (second half) of the pairs `i..i + 32`.
     /// Stores the pair products `(a * b + 256) >> 9` of the lanes clamped to
-    /// 0..=255, appends their nonzero chunks, and with `DOT` adds the output
-    /// sum `c * c * w` of the clamped lanes to `sum`.
+    /// 0..=255, and with `DOT` adds the output sum `c * c * w` of the clamped
+    /// lanes to `sum`. The nonzero chunks are listed later (`list_chunks`).
     ///
     /// Clamping by `packus` and unpacking gives a lane `c` both as is and as
     /// `c << 8`, so nothing is shifted, and one vector of byte weights serves
@@ -1177,7 +1177,7 @@ pub(crate) mod kernels {
     /// `c << 8` the odd ones, each times 0 for the other. |c * w| <= 255 * 127
     /// fits i16.
     macro_rules! activate256 {
-        ($dot:expr, $v:expr, $a0:expr, $a1:expr, $b0:expr, $b1:expr, $w:expr, $x:expr, $i:expr, $nnz:expr, $n:ident, $bv:ident, $sum:ident) => {{
+        ($dot:expr, $v:expr, $a0:expr, $a1:expr, $b0:expr, $b1:expr, $w:expr, $x:expr, $i:expr, $sum:ident) => {{
             let z = _mm256_setzero_si256();
             let i: usize = $i;
             let (pa, pb) = (_mm256_packus_epi16($a0, $a1), _mm256_packus_epi16($b0, $b1));
@@ -1204,8 +1204,6 @@ pub(crate) mod kernels {
             let y = _mm256_packus_epi16(_mm256_mulhi_epu16(a0h, b0), _mm256_mulhi_epu16(a1h, b1));
             let v = _mm256_avg_epu8(y, z); // chunks in `slot` order
             _mm256_storeu_si256($x.as_mut_ptr().add(i) as *mut __m256i, v);
-            $n = push8z($nnz, $n, $bv, zero_mask(v));
-            $bv = _mm_add_epi16($bv, _mm_set1_epi16(8));
         }};
     }
 
@@ -1216,12 +1214,12 @@ pub(crate) mod kernels {
         unsafe {
             let p = acc.as_ptr() as *const __m256i;
             let mut sum = [_mm256_setzero_si256(); 4];
-            let mut bv = _mm_set1_epi16(base as i16);
             for i in (0..HALF).step_by(32) {
                 let q = p.add(i / 8); // lanes 2i..2i + 64
                 let (a0, a1, b0, b1) = (_mm256_loadu_si256(q), _mm256_loadu_si256(q.add(1)), _mm256_loadu_si256(q.add(2)), _mm256_loadu_si256(q.add(3)));
-                activate256!(false, 0, a0, a1, b0, b1, OutW::ZERO, out, i, nnz, n, bv, sum);
+                activate256!(false, 0, a0, a1, b0, b1, OutW::ZERO, out, i, sum);
             }
+            n = list_chunks(out, base, nnz, n);
         }
         n
     }
@@ -1261,10 +1259,10 @@ pub(crate) mod kernels {
         if !avx2() {
             return scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n);
         }
-        match pw512() {
+        match if T::PAIR == 0 { pw512() } else { 0 } {
             // SAFETY: pw512() checked AVX-512F/BW (and VNNI for flavour 2).
             // (Paired rows are laid out for the 256-bit kernels.)
-            1 | 2 if HALF % 64 == 0 && T::PAIR == 0 => unsafe {
+            1 | 2 if HALF % 64 == 0 => unsafe {
                 macro_rules! go512 {
                     ($f:ident) => {
                         match (adds.len(), subs.len()) {
@@ -1304,6 +1302,17 @@ pub(crate) mod kernels {
                 _ => go!(update_pw_avx2),
             }
         }
+    }
+
+    /// `p`, with its origin hidden from the compiler. A loop that steps such a
+    /// pointer addresses memory by it alone. LLVM would fold it into the
+    /// loop's index register instead, and Intel cores split an arithmetic
+    /// instruction with an indexed memory operand into two micro-ops.
+    #[inline(always)]
+    fn own_pointer<T>(mut p: *const T) -> *const T {
+        // SAFETY: no instructions; `p` is unchanged.
+        unsafe { std::arch::asm!("/* {0} */", inout(reg) p, options(pure, nomem, nostack, preserves_flags)) };
+        p
     }
 
     macro_rules! update_pw_flavour {
@@ -1443,9 +1452,9 @@ pub(crate) mod kernels {
                 }};
             }
             macro_rules! delta {
-                ($o:expr) => {{
+                ($o:expr, $s:expr) => {{
                     let o: usize = $o;
-                    let mut v = ld!(src.as_ptr().add(o));
+                    let mut v = ld!($s);
                     if T::NARROW {
                         v = _mm256_add_epi16(v, super::super::ftp::x86::delta256(&adds[..NA], &subs[..NS], o));
                     } else {
@@ -1461,26 +1470,41 @@ pub(crate) mod kernels {
             }
             // Lanes o..o + 32, updated and stored.
             macro_rules! delta2 {
-                ($o:expr) => {{
+                ($o:expr, $s:expr) => {{
                     let o: usize = $o;
                     if T::PAIR == 32 {
                         let d = super::super::ftp::x86::pairs256(&adds[..NA], &subs[..NS], o);
-                        let v0 = _mm256_add_epi16(ld!(src.as_ptr().add(o)), d[0]);
-                        let v1 = _mm256_add_epi16(ld!(src.as_ptr().add(o + 16)), d[1]);
+                        let v0 = _mm256_add_epi16(ld!($s), d[0]);
+                        let v1 = _mm256_add_epi16(ld!($s.add(16)), d[1]);
                         (store!(v0, o), store!(v1, o + 16))
                     } else {
-                        (delta!(o), delta!(o + 16))
+                        (delta!(o, $s), delta!(o + 16, $s.add(16)))
                     }
                 }};
             }
             let mut sum = [_mm256_setzero_si256(); 4];
-            let mut bv = _mm_set1_epi16(base as i16);
-            for i in (0..HALF).step_by(32) {
-                // `lane` order: the pairs i..i + 32 are lanes 2i..2i + 64.
-                let (a0, a1) = delta2!(2 * i);
-                let (b0, b1) = delta2!(2 * i + 32);
-                activate256!(DOT, V, a0, a1, b0, b1, w, x, i, nnz, n, bv, sum);
+            let mut sp = own_pointer(src.as_ptr());
+            macro_rules! step {
+                ($i:expr) => {{
+                    let i: usize = $i;
+                    let (a0, a1) = delta2!(2 * i, sp);
+                    let (b0, b1) = delta2!(2 * i + 32, sp.add(32));
+                    sp = own_pointer(sp.add(64));
+                    [a0, a1, b0, b1]
+                }};
             }
+            // The next lanes are updated before the last ones are activated: two
+            // independent pieces of work side by side. One step after the other,
+            // its chain of ~25 cycles filled the scheduler (60 entries on Haswell
+            // and Broadwell) and little of the next step could start.
+            let mut v = step!(0);
+            for i in (32..HALF).step_by(32) {
+                let u = step!(i);
+                activate256!(DOT, V, v[0], v[1], v[2], v[3], w, x, i - 32, sum);
+                v = u;
+            }
+            activate256!(DOT, V, v[0], v[1], v[2], v[3], w, x, HALF - 32, sum);
+            n = list_chunks(x, base, nnz, n);
             let sum = [_mm256_add_epi32(sum[0], sum[2]), _mm256_add_epi32(sum[1], sum[3])];
             let total = if DOT {
                 // i32 lanes -> i64 (each lane sums at most 2 * H / 16 products of <= 255^2 * 127).
@@ -1652,7 +1676,7 @@ pub(crate) mod kernels {
         // implies the features of the 512-bit kernel. (Paired rows are laid
         // out for the 256-bit one.)
         Some(unsafe {
-            if pw512() == 2 && nnz_compress() && T::PAIR == 0 {
+            if T::PAIR == 0 && pw512() == 2 && nnz_compress() {
                 refresh_pw512::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
             } else {
                 refresh_pw256::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
@@ -1716,7 +1740,6 @@ pub(crate) mod kernels {
             let lo = _mm256_setzero_si256();
             let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
             let mut sum = [lo; 4];
-            let mut bv = _mm_set1_epi16(base as i16);
             macro_rules! wide {
                 ($r:expr, $o:expr) => {
                     _mm256_cvtepi8_epi16(_mm_loadu_si128((*$r as *const T as *const u8).add($o) as *const __m128i))
@@ -1780,12 +1803,15 @@ pub(crate) mod kernels {
                     d[k] = v;
                 }
                 if ACT {
-                    activate256!(DOT, 0, d[0], d[1], d[2], d[3], w, x, i, nnz, n, bv, sum);
+                    activate256!(DOT, 0, d[0], d[1], d[2], d[3], w, x, i, sum);
                 }
+            }
+            if ACT {
+                n = list_chunks(x, base, nnz, n);
             }
             let mut total = 0i64;
             if ACT && DOT {
-                // Each i32 lane sums at most 2 * HALF / 32 products of <= 255^2 * 127.
+                // Each i32 lane sums at most 4 * HALF / 32 products of <= 255^2 * 127.
                 for s in sum {
                     let mut l = [0i32; 8];
                     _mm256_storeu_si256(l.as_mut_ptr() as *mut __m256i, s);
@@ -1938,6 +1964,27 @@ pub(crate) mod kernels {
         }
     }
 
+    /// Append the nonzero chunks of the `HALF` input bytes `x` (`x.len()` is
+    /// checked), numbered from `base`, to `nnz[n..]`; returns the new count.
+    /// In a loop of its own: inside the update it made every step wait for
+    /// the mask at the end of its longest dependency chain.
+    ///
+    /// # Safety
+    /// AVX2; `nnz[n..]` has room for the chunks of `x` and 8 more.
+    #[inline(always)]
+    unsafe fn list_chunks(x: &[u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
+        assert!(x.len() == HALF);
+        // SAFETY: loads of 32 bytes at i <= HALF - 32; `push8z` per the caller.
+        unsafe {
+            let mut bv = _mm_set1_epi16(base as i16);
+            for i in (0..HALF).step_by(32) {
+                n = push8z(nnz, n, bv, zero_mask(_mm256_loadu_si256(x.as_ptr().add(i) as *const __m256i)));
+                bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+            }
+        }
+        n
+    }
+
     /// `acc += Σ_j x[4l+j] * w[4l+j]` per i32 lane (x u8 <= 127, w i8):
     /// AVX2 (pair sums <= 2 * 127 * 127 < 2^15, so maddubs never saturates),
     /// AVX-VNNI, or AVX512-VNNI + VL. All exact.
@@ -2030,11 +2077,12 @@ pub(crate) mod kernels {
                 let (c0, c1) = (*p as usize, *p.add(1) as usize);
                 let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
                 let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
+                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
                 for q in 0..NV {
-                    a[0][q] = dpbusd::<V>(a[0][q], x0, _mm256_load_si256(wp.add(NV * c0 + q)));
+                    a[0][q] = dpbusd::<V>(a[0][q], x0, _mm256_load_si256(w0.add(q)));
                 }
                 for q in 0..NV {
-                    a[1][q] = dpbusd::<V>(a[1][q], x1, _mm256_load_si256(wp.add(NV * c1 + q)));
+                    a[1][q] = dpbusd::<V>(a[1][q], x1, _mm256_load_si256(w1.add(q)));
                 }
                 p = p.add(2);
             }
@@ -2065,9 +2113,10 @@ pub(crate) mod kernels {
                 let (c0, c1) = (*p as usize, *p.add(1) as usize);
                 let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
                 let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
+                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
                 for (q, a) in a.iter_mut().enumerate() {
-                    let p0 = _mm256_maddubs_epi16(x0, _mm256_load_si256(wp.add(NV * c0 + q)));
-                    let p1 = _mm256_maddubs_epi16(x1, _mm256_load_si256(wp.add(NV * c1 + q)));
+                    let p0 = _mm256_maddubs_epi16(x0, _mm256_load_si256(w0.add(q)));
+                    let p1 = _mm256_maddubs_epi16(x1, _mm256_load_si256(w1.add(q)));
                     *a = _mm256_add_epi32(*a, _mm256_madd_epi16(_mm256_add_epi16(p0, p1), ones));
                 }
                 p = p.add(2);
