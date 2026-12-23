@@ -384,7 +384,7 @@ def epoch_done(stage, k, row, past_stop):
 
 def later_seconds(route, stage, rate):
     left = ROUTES[route][ROUTES[route].index(stage) + 1:]
-    return sum(STAGES[x]["epochs"] * SUB / rate for x in left) + 600
+    return sum(STAGES[x]["epochs"] * SUB for x in left) / max(rate, 1e4) + 600     # a slow start is printed as 0.00M
 
 
 def watch(proc, path, stage, route, past_stop):

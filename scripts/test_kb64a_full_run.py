@@ -30,7 +30,7 @@ fault = here / "fault"
 for k in range(seen // size + 1, 2 if smoke else epochs + 1):
     seen = -(-k * size // batch) * batch
     f = fault.read_text().split() if fault.exists() and not smoke else []
-    print(f"progress {k}% 1M/2M pos, 0.90M pos/s (last 60 s), 0.90M pos/s overall, ETA 00:00 UTC (5 min), train {'NaN' if f == ['nan', str(k)] else '0.016000'}", flush=True)
+    print(f"progress {k}% 1M/2M pos, 0.90M pos/s (last 60 s), {'0.00' if k == 1 else '0.90'}M pos/s overall, ETA 00:00 UTC (5 min), train {'NaN' if f == ['nan', str(k)] else '0.016000'}", flush=True)
     if f == ["die", str(k)]: fault.unlink(); sys.exit(9)
     if f in (["hang", str(k)], ["nan", str(k)]): time.sleep(60)
     val = "0.019100" if f == ["bad", str(k)] else f"{0.0179 + abs(k - 2) * 1e-6:.6f}" if qat else "0.018000"
