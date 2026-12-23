@@ -1627,6 +1627,8 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<i64> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
+    if crate::memdiag::on(10) { let mut l = crate::memdiag::L::new(); l.span(&e.acc, H * 2); crate::memdiag::touch(10, &l); }
+    if crate::memdiag::on(11) { let mut l = crate::memdiag::L::new(); for r in adds.iter().chain(subs) { l.span(*r as *const R, std::mem::size_of::<R>()); } crate::memdiag::touch(11, &l); }
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
@@ -2209,6 +2211,9 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let f = |lane: usize| R::get(net, d.row(pi, lane, k));
         let (a0, s0) = (f(0), f(1));
         let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
+        if crate::memdiag::on(6) { let mut l = crate::memdiag::L::new(); for i in 0..d.n { l.span(f(i) as *const R, std::mem::size_of::<R>()); } crate::memdiag::touch(6, &l); }
+        if crate::memdiag::on(7) { let mut l = crate::memdiag::L::new(); l.span(s, H * 2); crate::memdiag::touch(7, &l); }
+        if crate::memdiag::on(8) { let mut l = crate::memdiag::L::new(); l.span(&*o, H * 2); crate::memdiag::touch(8, &l); }
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;

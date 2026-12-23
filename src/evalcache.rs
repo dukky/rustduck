@@ -81,6 +81,7 @@ impl EvalCache {
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
+        if crate::memdiag::on(1) { let mut l = crate::memdiag::L::new(); l.add(self.entries.at(key)); crate::memdiag::touch(1, &l); }
         match self.entries.at(key).get(key) {
             Some(eval) => eval,
             None => self.miss(board, key),

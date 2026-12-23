@@ -8,6 +8,7 @@ mod evalcache;
 mod eval_params;
 mod hugebox;
 mod hugemem;
+mod memdiag;
 mod movegen;
 mod nnue;
 mod picklist;
@@ -1474,6 +1475,7 @@ pub(crate) fn env_var(name: &str) -> Result<String, std::env::VarError> {
 /// overflow; running the loop on our own thread makes every build (including
 /// a plain `cargo build` on Windows) behave the same.
 fn main() {
+    memdiag::init();
     let uci = thread::Builder::new().name("uci".into()).stack_size(8 * 1024 * 1024).spawn(uci_main).expect("spawn the UCI thread");
     if uci.join().is_err() {
         std::process::exit(101);
@@ -1577,6 +1579,10 @@ fn uci_main() {
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
+            continue;
+        }
+        if cmd == "memdiag" {
+            memdiag::report();
             continue;
         }
         if cmd == "perfttest" {

@@ -185,6 +185,12 @@ impl CorrectionHistory {
     #[inline]
     fn correction(&self, idx: &CorrIdx) -> i32 {
         let t = &self.tables[idx.stm];
+        if crate::memdiag::on(2) {
+            let mut l = crate::memdiag::L::new();
+            for k in 0..CK_COUNT { l.add(&t[k][idx.slots[k] as usize]); }
+            if let Some(i) = idx.cont { l.add(&self.cont[idx.stm][i as usize]); }
+            crate::memdiag::touch(2, &l);
+        }
         let weights = corr_weights();
         let mut sum = 0i32;
         for k in 0..CK_COUNT {
@@ -699,6 +705,7 @@ fn capture_slot(board: &Board, mv: Move) -> (usize, usize, usize) {
 
 fn capture_history_score(engine: &EngineState, side: Color, board: &Board, mv: Move) -> i32 {
     let (m, t, v) = capture_slot(board, mv);
+    if crate::memdiag::on(12) { let mut l = crate::memdiag::L::new(); l.add(&engine.capture_history[color_index(side)][m][t][v]); crate::memdiag::touch(12, &l); }
     engine.capture_history[color_index(side)][m][t][v] as i32
 }
 
@@ -939,6 +946,17 @@ impl MovePicker {
         // the king; `threatened` holds none of those either).
         let lesser = [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0];
         let PickerBufs { priority_quiets, quiets, unscored_quiets, .. } = &mut **self.bufs;
+        for s in 4..6 {
+            if crate::memdiag::on(s) {
+                let mut l = crate::memdiag::L::new();
+                for &mv in unscored_quiets.iter() {
+                    let (tf, tt) = threat_slot(threats, mv);
+                    if s == 4 { l.add(&side_hist[tf][tt][mv.from() as usize][mv.to() as usize]); }
+                    else if let Some(r) = row { l.add(&engine.continuation_history[r][mover_kind(board, mv)][mv.to() as usize]); }
+                }
+                crate::memdiag::touch(s, &l);
+            }
+        }
         #[cfg(target_arch = "x86_64")]
         if pawn_slot.is_none() && kernel != Kernel::Scalar {
             // What the scalar loop below adds for promotions and castling.

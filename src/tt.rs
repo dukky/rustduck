@@ -234,6 +234,7 @@ impl TransTable {
 
     #[inline(always)]
     pub(crate) fn probe(&self, key: u64) -> Option<TTEntry> {
+        if crate::memdiag::on(0) { let mut l = crate::memdiag::L::new(); l.add(self.bucket(key)); crate::memdiag::touch(0, &l); }
         for slot in self.bucket(key).slots.iter() {
             let data = slot.data.load(Ordering::Relaxed);
             let check = slot.key.load(Ordering::Relaxed);
@@ -256,6 +257,8 @@ impl TransTable {
     ) {
         let current_age = self.inner.current_age.load(Ordering::Relaxed);
         let bucket = self.bucket(key);
+        if crate::memdiag::on(3) { let mut l = crate::memdiag::L::new(); l.add(bucket); crate::memdiag::touch(3, &l); }
+        if crate::memdiag::on(14) { let mut l = crate::memdiag::L::new(); l.add(&l as *const _ as *const u8); crate::memdiag::touch(14, &l); }
 
         // Pick the slot: the one already holding this key, else an empty one,
         // else the least valuable (shallowest, discounted 8 plies per search

@@ -1187,6 +1187,11 @@ pub(crate) mod kernels {
     /// `net.rest(b, &l1(net, b, x, &nnz[..n]))`, one kernel per L1 flavour.
     #[inline(always)]
     pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+        if crate::memdiag::on(9) {
+            let mut l = crate::memdiag::L::new();
+            for &c in &nnz[..n] { l.span((&net.w1[b].0 as *const _ as *const u8).wrapping_add(c as usize * H1 * 4), H1 * 4); }
+            crate::memdiag::touch(9, &l);
+        }
         if !avx2() {
             return net.rest(b, &scalar::l1(net, b, x, &nnz[..n]));
         }
