@@ -1201,8 +1201,13 @@ pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) ->
 /// The side to move can play a reversible move back into a position that
 /// `is_repetition` would score as a draw (see `cycle.rs`). The scan stops at
 /// the last null move on the path.
-#[inline]
+#[inline(always)]
 fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize) -> bool {
+    // The nearest candidate is 3 plies back: most nodes need no scan.
+    board.halfmove_clock >= 3 && repetition_ahead(board, rep_stack, key, search, ply)
+}
+
+fn repetition_ahead(board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize) -> bool {
     let max_back = rep_stack.len() - 1 - search.null_idx;
     crate::cycle::upcoming_repetition(board, rep_stack, key, max_back)
         // Quiescence has no ply cap, so `ply` can pass the end of the array.
