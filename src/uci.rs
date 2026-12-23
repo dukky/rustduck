@@ -666,6 +666,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);
     println!("NNUE SIMD       : {}", crate::nnue::simd_name());
     // Last line in the short form OpenBench's client parses.
+    if crate::nnue::DIAG_ON { println!("DIAG {:?}", crate::nnue::DIAG); }
     println!("{} nodes {} nps", total_nodes, total_nodes * 1000 / ms);
     flush_stdout();
 }

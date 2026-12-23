@@ -91,6 +91,9 @@ pub(crate) struct Route {
     /// Block of each band and king square, laid out like `KingLayout::buckets`.
     pub(crate) blocks: [[u8; 64]; ROUTE_BANDS],
 }
+/// Diagnostics: perspective updates, of them refreshes, rows applied in refreshes.
+pub(crate) const DIAG_ON: bool = option_env!("DIAG").is_some();
+pub(crate) static DIAG: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 pub(crate) const ROUTE_NPM: usize = 41;
 pub(crate) const ROUTE_BANDS: usize = 5;
 
@@ -2135,8 +2138,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
+        if DIAG_ON { DIAG[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
+            if DIAG_ON {
+                let e = &c[pi * 2 * L::KB + k.slot()];
+                let rows: u32 = (0..2).flat_map(|c| (0..6).map(move |t| (c, t))).map(|(c, t)| (e.bb[c][t] ^ m.bb[c][t]).count_ones()).sum();
+                DIAG[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                DIAG[2].fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             #[cfg(target_arch = "x86_64")]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
