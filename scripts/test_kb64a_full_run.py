@@ -79,10 +79,13 @@ class Run(unittest.TestCase):
         self.sources = [t / "src" / f"s{i}.rfp" for i in range(116)]
         for p in self.sources:
             p.write_text(p.name)
+        real = self.sources[0].with_name("real.rfp")    # one listed file is a link to another name, as pool8.bin is
+        self.sources[0].rename(real)
+        self.sources[0].symlink_to(real)
         m["manifest"].write_text("".join(f"{p}\n" for p in self.sources))
         q.CHECKSUMS = {k: q.sha256(m[k]) for k in ("cpu", "gpu", "val-g13", "val-g19", "val-t80-mar", "init-full", "remap-from", "remap-sample")}
         q.CHECKSUMS["init-remap"] = hashlib.sha256(b"init-remap").hexdigest()
-        q.CHECKSUMS["sources"] = hashlib.sha256("".join(f"{p.name} {p.stat().st_size}\n" for p in self.sources).encode()).hexdigest()
+        q.CHECKSUMS["sources"] = hashlib.sha256("".join(f"{p.resolve().name} {p.stat().st_size}\n" for p in self.sources).encode()).hexdigest()
         q.START = {"remap": "0.018700", "full": "0.018700"}
         for s in q.STAGES.values():
             s["ref"] = {k: D("0.018400") for k in s["ref"]}

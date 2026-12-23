@@ -90,7 +90,7 @@ EXIT_BUSY, EXIT_RULE = 75, 3
 CHECKSUMS = {
     "cpu": "8ceba10d835b30a2b9fd069f22d8f04a4fbf2c7aa0b51b8108bdea6efeb671e7",
     "gpu": "7871169b047c8e9c089d8697b3abf8b9026cd0eb9ea188668d75b263d77c6d37",
-    "sources": "bdcf294ee88336bc565ca255eeafdea5b992ec6feb2fadf909f05614f6ae1a23",  # name and size of the 116 files, in order
+    "sources": "5290114e79fa3e3321a3113f65f6e4bb7ed2ca670b8b661a6f59185b2213ec54",  # real name (links followed) and size of the 116 files, in order
     "val-g13": "8534f98f187cab6558d8132ad2132d8cece349d403bb64bd39ae498c25aed139",
     "val-g19": "cc197d3b6c0d5de90a9a200e436e0db1f2aeb68cea2b5b97c1ea23fe2f2fcc29",
     "val-t80-mar": "4a9e293275e1b1eab286a6073918bcd7d6de42498f999cbcd9ae99105ea7e095",

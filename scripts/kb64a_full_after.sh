@@ -6,8 +6,9 @@
 # a server run (then push nnue-$NAME by hand) or a rehearsal (with NAME and BASE).
 # commit-check: value: the only way from the trained net to its games; ~1 h of one CPU thread; no cheaper alternative
 set -euo pipefail
-# Where things are. The run may be on another machine than the data: RUN_SSH and RUN_DIR for a rented one.
-REPO=$(cd "$1" && pwd); W=${W:-$HOME/rustduck-data/kb64a-full}; BASE=${BASE:-origin/main}; ROUTE=${ROUTE:-remap}
+# Where things are. The run may be on another machine than the data: a rented run is copied to the
+# desktop by kb64a_pull.py first, so the defaults fit it too; RUN_SSH and RUN_DIR for another place.
+REPO=$(cd "$1" && pwd); W=${W:-$HOME/rustduck-data/kb64a-full}; BASE=${BASE:-origin/main}; ROUTE=${ROUTE:-full}
 DATA_SSH=${DATA_SSH:-$HOME/rustduck-data/dssh}; DATA_DIR=${DATA_DIR:-'~/rustduck-data'}; AGENTS=${AGENTS:-'~/agent-runs'}
 RUN_SSH=${RUN_SSH:-$DATA_SSH}; RUN_DIR=${RUN_DIR:-'~/agent-runs/kb64a-full'}; L=${SLOT:-$HOME/agent-runs/lap.sh}
 KB=kb64-a; NAME=${NAME:-kb64a-full}; VALS="val-g13 val-g19 val-t80-mar"; mkdir -p "$W"; cd "$W"
@@ -20,10 +21,10 @@ fetch() { # <ssh command> <remote file> <local file>: copied whole or not at all
 
 if [ -z "${NO_PUSH:-}" ]; then
   $RUN_SSH "cat $RUN_DIR/$ROUTE/done.json" > done.json
-  net=$(python3 -c 'import json;print(json.load(open("done.json"))["net"])')
+  net=$RUN_DIR/$ROUTE/$(python3 -c 'import json;print(json.load(open("done.json"))["net"].split("/")[-1])')   # wherever the run is now
   fetch "$RUN_SSH" "$net" net.bin; fetch "$RUN_SSH" "${net%.bin}.wts" net.wts
   # 200,000 training positions per output bucket (the rarest holds 8% of them); val sets only report.
-  [ -s fit.bin ] || { $DATA_SSH "cd $AGENTS/kb64a-full; [ -s fit.bin ] || $AGENTS/cpu.sh bin/nnue-trainer sample --list $AGENTS/gpu1221/mix-files.txt --n 3000000 --seed 78 --out fit.bin"
+  [ -s fit.bin ] || { $DATA_SSH "mkdir -p $AGENTS/kb64a-full; cd $AGENTS/kb64a-full; [ -s fit.bin ] || $AGENTS/cpu.sh $AGENTS/q4-merge/bin/nnue-trainer sample --list $AGENTS/gpu1221/mix-files.txt --n 3000000 --seed 78 --out fit.bin"
     fetch "$DATA_SSH" "$AGENTS/kb64a-full/fit.bin" fit.bin; }
   fetch "$DATA_SSH" "$DATA_DIR/val-g13.bin" val-g13.bin; fetch "$DATA_SSH" "$DATA_DIR/val-g19.bin" val-g19.bin
   fetch "$DATA_SSH" "$DATA_DIR/t80/val-t80-mar.bin" val-t80-mar.bin

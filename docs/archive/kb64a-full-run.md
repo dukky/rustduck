@@ -124,7 +124,7 @@ Everything that depends on the machine is in `MACHINES` at the top of `scripts/k
 
 ```bash
 mkdir -p ~/agent-runs/kb64a-full/bin; cd ~/agent-runs/kb64a-full
-git clone -q -b kb64a-full-prep https://github.com/dukky/rustduck.git src
+git clone -q -b kb64a-full-review https://github.com/dukky/rustduck.git src
 # the next two lines make the tool for route A's start and for the after-script; training uses the reviewed trainers of the 1/10 nets
 CARGO_TARGET_DIR=$PWD/tgt ~/agent-runs/cpu.sh cargo build --release --features h1-32 --manifest-path src/tools/nnue-trainer/Cargo.toml
 cp tgt/release/nnue-trainer bin/
@@ -145,7 +145,7 @@ cd ~/agent-runs/kb64a-full; nohup setsid python3 src/scripts/kb64a_full_run.py r
 - **A checkpoint about every 40 minutes**, copied to a second file. For a run in nights, stop it with `kill <pid of kb64a_full_run.py>`: at most the last 40 minutes are lost. After a resume the data comes in a new order; the rate and the optimizer go on.
 - `summary.log` has a line per checkpoint with the difference to the shipped net, and hourly the expected end, the card and the disk.
 
-Afterwards, when `kb64-a` is on main: `scripts/kb64a_full_after.sh <main checkout>`. Against the `kb16m-q4` version it now fetches the T80 March set, reports the loss on it and
+Afterwards, when `kb64-a` is on main (it was not on 23 December at 13:00 UTC; the after-script refuses without it): `scripts/kb64a_full_after.sh <main checkout>`. Against the `kb16m-q4` version it now fetches the T80 March set, reports the loss on it and
 prints the verdict of rule 1. (Corrections to that version's plan: the shares of its remap were 79.5 and 20.5%, not 77 and 23%; the 27.1 and 72.9% were right.)
 
 ## On a rented GPU
@@ -161,23 +161,36 @@ of route B. With the desktop's thread settings it reached only 1.59, which is wh
 | `Hm1.bin` (route B), or `final.bin` and `sample.bin` (route A) | scp; checked by checksum |
 | `src/` this branch; `nnue-trainer`, `nnue-trainer-cuda` built from it with `--features h1-32` | the launcher checks the trainers' source, not the binaries, and compares CPU and GPU before training |
 
-It also needs `procps` (for `pgrep`) and about 200 GB of disk, and someone must copy `run/<route>/*.safe.ckpt` home about every hour (a checkpoint is written every 11 minutes there): the launcher does not. Then
-`RUN_SSH="ssh root@<machine>" RUN_DIR=/root/kb64a/run scripts/kb64a_full_after.sh <main checkout>`.
+It also needs `procps` (for `pgrep`) and about 200 GB of disk. `scripts/kb64a_pull.py` on the desktop copies checkpoints, logs and nets home every 30 minutes (about 17 GB in all) and can start the
+destruction of the machine once everything is home. Then `scripts/kb64a_full_after.sh <main checkout>` with its defaults, from the copy; the machine is not needed any more.
+
+**Not solved here (review, 23 December): nothing rents this machine with a time and money limit.** `trial.py` can (`rent`, the timer on the machine, the watchdog), but its constants are for the trial: 32 GB of
+disk, $2, 50 minutes. The full run needs its own values, fixed before renting: 200 GB, a deadline of 14 hours, a price cap, and a limit in dollars that includes 128 GB of download at the offer's traffic price.
+The credit must cover that worst case, or Vast stops the machine when it runs out.
+
+**To go on at another machine:** the same setup, then copy the desktop's `~/agent-runs/kb64a-full/full/` to `/root/kb64a/run/full/` without `pin.json` and `ended`, and make a new pin.
 
 Commands, in order (route B):
 
 ```bash
 # on the desktop, once: the training data into R2 (about 2.4 hours; see the trial's README for PINS)
 python3 scripts/vast_trial/r2.py upload $PINS
-# on the machine, as root, image nvidia/cuda:12.8.1-base-ubuntu24.04, with r2.py, r2.env (read key only), val/ and Hm1.bin copied to /root/kb64a
+# on the machine, as root, image nvidia/cuda:12.8.1-base-ubuntu24.04, with r2.py, r2.env (only the output of `r2.py read-env`), val/ and Hm1.bin copied to /root/kb64a
 apt-get update; apt-get install -y git procps curl build-essential python3 cuda-nvcc-12-8 cuda-cudart-dev-12-8 cuda-driver-dev-12-8
 curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1; . ~/.cargo/env
-cd /root/kb64a; git clone -q -b kb64a-full-prep https://github.com/dukky/rustduck.git src; git -C src log -1 --oneline   # the reviewed commit
+cd /root/kb64a; git clone -q -b kb64a-full-review https://github.com/dukky/rustduck.git src; git -C src log -1 --oneline   # the reviewed commit
 export NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1) RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=/root/kb64a/tgt
 for t in nnue-trainer nnue-trainer-cuda; do cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml; cp tgt/release/$t .; done
 python3 r2.py download --env-file r2.env --out data
 python3 src/scripts/kb64a_full_run.py prepare --machine rented --route full > pin.json; sha256sum pin.json
-nohup setsid python3 src/scripts/kb64a_full_run.py run --pin pin.json --pin-sha256 <hash> >> run.out 2>&1 < /dev/null &
+cat > go.sh <<'S'
+cd /root/kb64a; mkdir -p run/full; rm -f run/full/ended     # a crash (exit 1) is tried again twice, a stop rule (3) is not
+for i in 1 2 3; do python3 src/scripts/kb64a_full_run.py run --pin pin.json --pin-sha256 $1; rc=$?; [ $rc = 1 ] || break; sleep 60; done
+echo $rc > run/full/ended
+S
+nohup setsid bash go.sh <hash> >> run.out 2>&1 < /dev/null &
+# on the desktop, at once
+python3 scripts/kb64a_pull.py --ssh "<ssh command with host>" --out ~/agent-runs/kb64a-full/full --then "<destroy the machine>" >> pull.log 2>&1
 ```
 
 The trial tested stopping a machine and going on from a checkpoint; it works. **Not tested on a rented machine**, only its settings, with a stand-in trainer and in the server rehearsals below.
@@ -194,4 +207,5 @@ The trial tested stopping a machine and going on from a checkpoint; it works. **
   (at most 0.52 centipawns apart, all head tests pass on the 8-bit net), new neuron order (every new net needs its own: the after-script always refits it), 124 engine tests, perft 8 of 8, bench. About 70 minutes. On a server it needs a git name and
   email in the environment (`GIT_AUTHOR_NAME` and so on).
 - The GTX 1080 Ti gave the CPU trainer's losses for this layout and these binaries (within 0.000002, rented-GPU trial, 23 December).
+- Review, 23 December: `prepare` refused the real training files on every machine. The pinned checksum was made from the listed names, the code uses the real ones, and one listed file (`pool8.bin`) is a link to `pool8.rfp`. Fixed; the tests now have such a link.
 - **Not tested:** the GPU part of this launcher (its own smoke test does that in the first two minutes), the desktop commands above, and the whole on a rented machine.
