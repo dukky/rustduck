@@ -639,6 +639,23 @@ impl Board {
         });
     }
 
+    /// A copy of the board for a helper thread. `spare` is the net state that
+    /// thread used last time: rebuilt for this position when the net is still
+    /// the same, so its large tables are not allocated on every `go`.
+    fn clone_with_net_state(&mut self, spare: Option<Box<nnue::NnueState>>) -> Self {
+        let own = self.nnue.take();
+        let mut copy = self.clone();
+        copy.nnue = own.as_ref().map(|own| match spare {
+            Some(mut st) if st.same_net(own) => {
+                st.refresh(&copy);
+                st
+            }
+            _ => own.clone(),
+        });
+        self.nnue = own;
+        copy
+    }
+
     /// Keep the handcrafted accumulator live with a net attached, for the
     /// commands that read or check both (`evalhash`, `selftest`).
     fn force_hce_live(&mut self) {
@@ -1196,6 +1213,8 @@ struct EngineState {
     /// first multi-threaded `go`). Each keeps its own history, killers, eval
     /// cache and correction history across searches; only `tt` is shared.
     helpers: Vec<hugebox::HugeBox<EngineState>>,
+    /// A helper's net state between searches (see `clone_with_net_state`).
+    net_state: Option<Box<nnue::NnueState>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1269,6 +1288,7 @@ impl EngineState {
             syzygy: None,
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
+            net_state: None,
         }
     }
 
@@ -1397,6 +1417,7 @@ impl EngineState {
             syzygy: self.syzygy.clone(),
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
+            net_state: None,
         }
     }
 

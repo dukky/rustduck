@@ -1726,6 +1726,11 @@ impl<L: Layout> NnueState<L> {
         Arc::ptr_eq(&self.net, net)
     }
 
+    /// Whether both states evaluate with the same net.
+    pub(crate) fn same_net(&self, other: &Self) -> bool {
+        self.uses(&other.net)
+    }
+
     /// Rebuild from scratch and reset the stack to one entry. The finny table
     /// stays: its entries hold for the net, whatever the position.
     pub(crate) fn refresh(&mut self, board: &Board) {
@@ -3712,6 +3717,72 @@ mod tests {
         // Plies with one perspective computed: a later ply refreshed the other.
         assert!(halves > 100, "{halves}");
         assert!(crossings[0] > 100 && crossings[1] > 100, "{crossings:?}");
+    }
+
+    /// A kept net state is right on a new position, and is not used for
+    /// another net; `clone_with_net_state` leaves the board as it was.
+    #[test]
+    fn kept_net_state_is_rebuilt() {
+        let net = Arc::new(Network::embedded());
+        let mut changed = Network::embedded();
+        changed.ft_b[0] += 9;
+        let changed = Arc::new(changed);
+        let right = |b: &Board, net: &Arc<Network>| {
+            let st = b.nnue.as_ref().unwrap();
+            st.uses(net) && st.current().v == Accumulator::refresh_with::<Active>(net, b).v
+        };
+        let mut spare = None;
+        for (i, fen) in ["8/2k5/8/8/3Q4/8/5K2/8 w - - 0 1", "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "4k3/pppp4/8/8/8/8/4PPPP/4K3 w - - 0 1"]
+            .iter()
+            .cycle()
+            .take(12)
+            .enumerate()
+        {
+            let net = if i / 4 == 1 { &changed } else { &net };
+            let mut board = Board::new();
+            board.set_fen(fen);
+            board.attach_nnue(Some(net.clone()));
+            let mut copy = board.clone_with_net_state(spare.take());
+            assert!(right(&board, net) && right(&copy, net), "{i}");
+            let mut moves = Vec::new();
+            for _ in 0..5 {
+                copy.generate_legal_moves(false, &mut moves);
+                copy.make_move(moves[i % moves.len()]);
+                assert!(right(&copy, net), "{i}");
+            }
+            spare = copy.nnue.take();
+            // The same through `attach_nnue`, which keeps the state too.
+            board.attach_nnue(Some(changed.clone()));
+            assert!(right(&board, &changed), "{i}");
+        }
+        let mut hce = Board::new();
+        hce.attach_nnue(None);
+        assert!(hce.clone_with_net_state(spare).nnue.is_none());
+    }
+
+    /// Accumulators below survive the growth of the stack (a long game).
+    #[test]
+    fn long_lines_keep_their_accumulators() {
+        let net = Arc::new(Network::embedded());
+        let mut board = Board::new();
+        board.set_fen("4k2r/8/8/8/8/8/8/R3K3 w - - 0 1");
+        board.attach_nnue(Some(net.clone()));
+        let (mut line, mut moves) = (Vec::new(), Vec::new());
+        let check = |b: &Board| assert!(b.nnue.as_ref().unwrap().current().v == Accumulator::refresh_with::<Active>(&net, b).v);
+        for ply in 0..1200 {
+            board.generate_legal_moves(false, &mut moves);
+            // One step along a file: the pieces stand on files of their own, so nothing is captured.
+            let step = |m: &&Move| m.from() % 8 == m.to() % 8 && (m.from() / 8).abs_diff(m.to() / 8) == 1;
+            let mv = *moves.iter().find(step).unwrap_or(&moves[0]);
+            line.push((mv, board.make_move(mv)));
+            if ply % 3 != 0 {
+                check(&board);
+            }
+        }
+        while let Some((mv, undo)) = line.pop() {
+            board.undo_move(mv, undo);
+            check(&board);
+        }
     }
 
     #[test]
