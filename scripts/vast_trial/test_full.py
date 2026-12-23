@@ -244,7 +244,7 @@ class Case(test_trial.Case):
             Shell.run = lambda s, c, timeout=60: (0, lines.replace("RATE", rate)) if "^progress" in c else run(s, c, timeout)
             try:
                 t = self.t
-                r = self.go(minutes=300)
+                r = full_run(self, 480, minutes=300)
             finally:
                 Shell.run = run
             if want:

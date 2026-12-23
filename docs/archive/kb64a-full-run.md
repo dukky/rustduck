@@ -171,6 +171,8 @@ python3 scripts/vast_trial/trial.py full cleanup     # destroys whatever this mo
   Vast itself when the credit is used up. The watchdog does not survive a reboot of the desktop; `attach` starts a new one, and the machine's own timer needs neither.
 - **Not destroyed too early.** Any failure before training destroys the machine at once. Once it trains, checkpoints, logs and nets come home every 30 minutes with checksums, and it is destroyed when the run has ended *and* the net at
   home has the checksum the launcher wrote; or at the deadline, after a last copy. If the script is stopped, training goes on.
+- **Too slow:** after 20 minutes of training the speed is compared with the deadline. A machine that cannot finish is destroyed at once and the next one that fits is tried: the forecast is from one 5090 beside a fast desktop processor, and a slow server processor can hold the card back.
+- **Copies home stop at the booked 25 GB**; the last 5 GB are kept for the net and the logs.
 - **Crashes there:** a crash is tried again twice from the checkpoint, a restart of the machine three times. A stop rule is final. To go on elsewhere: copy `~/agent-runs/kb64a-full/full/` without `pin.json` and `ended` into a new machine's `run/full/`; not automated.
 - **What leaves the house:** the training data (private bucket), the three held-out sets (for reading the loss only; never in the bucket), `Hm1.bin`, committed code, and the storage key that can only read. The key goes through the connection's input and is deleted after the download.
 - **The rehearsal** does the same on a cheap machine within $0.50 and 40 minutes in all: the 3 smallest training files, 7 short epochs of all three stages, and it kills the trainer once to see it go on from its checkpoint.
