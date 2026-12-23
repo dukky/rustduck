@@ -1,0 +1,265 @@
+diff --git a/src/eval.rs b/src/eval.rs
+index 0ea9ae71..61109e23 100644
+--- a/src/eval.rs
++++ b/src/eval.rs
+@@ -1111,7 +1111,7 @@ pub(crate) const NNUE_EVAL_DIV: i32 = 2;
+ /// The net's eval for the side to move, in engine units (`st` = `board.nnue`).
+ #[inline(always)]
+ pub(crate) fn nnue_for_side(board: &Board, st: &crate::nnue::NnueState) -> i32 {
+-    st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV
++    crate::tape::evaluate(board, st) / NNUE_EVAL_DIV
+ }
+ 
+ #[inline]
+diff --git a/src/main.rs b/src/main.rs
+index b9953e7f..99e96fb0 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -10,6 +10,7 @@ mod hugebox;
+ mod hugemem;
+ mod movegen;
+ mod nnue;
++mod tape;
+ mod picklist;
+ mod psqt;
+ mod search;
+@@ -1223,6 +1224,9 @@ struct EngineState {
+ /// don't restate them here, they change with every generation.
+ /// The file as committed: plain i16 or the compact 8-bit form
+ /// (`nnue::unpack_i8`); `EMBEDDED_NET` is always the plain i16 bytes.
++#[cfg(shape_net)]
++pub(crate) const EMBEDDED_NET_FILE: &[u8] = include_bytes!(env!("SHAPE_NET"));
++#[cfg(not(shape_net))]
+ pub(crate) const EMBEDDED_NET_FILE: &[u8] = include_bytes!("../net/nnue.bin");
+ 
+ /// The embedded net as plain little-endian i16 bytes (unpacked once if the
+diff --git a/src/nnue.rs b/src/nnue.rs
+index e0b60228..eee2eb77 100644
+--- a/src/nnue.rs
++++ b/src/nnue.rs
+@@ -50,7 +50,21 @@ pub(crate) const BUCKETS: usize = 8;
+ /// `nnue_head.rs`, added to the linear output; with `head::SKIP`,
+ /// `--head pairwise-skip` nets without a linear output). `false` reads the
+ /// older single-layer format.
+-pub(crate) const HEAD: bool = true;
++pub(crate) const HEAD: bool = envnum(option_env!("SHAPE_HEAD"), 1) == 1;
++/// Shape study only: a build-time number from the environment.
++pub(crate) const fn envnum(s: Option<&str>, default: usize) -> usize {
++    match s {
++        None => default,
++        Some(s) => {
++            let (b, mut i, mut n) = (s.as_bytes(), 0, 0);
++            while i < b.len() {
++                n = n * 10 + (b[i] - b'0') as usize;
++                i += 1;
++            }
++            n
++        }
++    }
++}
+ 
+ #[path = "nnue_head.rs"]
+ pub(crate) mod head;
+@@ -1067,7 +1081,7 @@ impl Network {
+     /// Only the built-in net uses the calibrated order. External files
+     /// and trainer round trips retain their original order.
+     pub(crate) fn embedded() -> Self {
+-        Self::decode(crate::EMBEDDED_NET_FILE, KB, HEAD && H == 2 * layout::ORDER.len())
++        Self::decode(crate::EMBEDDED_NET_FILE, KB, HEAD && option_env!("SHAPE_NET").is_none() && H == 2 * layout::ORDER.len())
+             .expect("embedded NNUE net")
+     }
+ 
+diff --git a/src/nnue_head.rs b/src/nnue_head.rs
+index 73e976c3..622036d8 100644
+--- a/src/nnue_head.rs
++++ b/src/nnue_head.rs
+@@ -40,11 +40,11 @@ use super::{FtRow, BUCKETS, H, QA, QB, SCALE};
+ 
+ /// Nets from `--head pairwise-skip` (no linear output; L1 neuron 15 is
+ /// the skip). Must match the net: the file sizes are the same.
+-pub(crate) const SKIP: bool = false;
++pub(crate) const SKIP: bool = super::envnum(option_env!("SHAPE_SKIP"), 0) == 1;
+ 
+ /// L1 width: 16 (every net so far) or 32 (`nnue-trainer --features h1-32`
+ /// nets; a different file size). Every kernel handles both.
+-pub(crate) const H1: usize = 32;
++pub(crate) const H1: usize = super::envnum(option_env!("SHAPE_H1"), 32);
+ pub(crate) const H2: usize = 32;
+ const _: () = assert!(H1 == 16 || H1 == 32);
+ /// i32 vectors of 8 L1 sums (x86 kernels).
+@@ -54,7 +54,7 @@ const NV: usize = H1 / 8;
+ /// hide the latency of the dot-product instructions: half the neurons need
+ /// twice the chunks.
+ #[allow(dead_code)]
+-const FLIGHT: usize = if H1 == 16 { 4 } else { 2 };
++const FLIGHT: usize = super::envnum(option_env!("SHAPE_FLIGHT"), if H1 == 16 { 4 } else { 2 });
+ /// Export scale of every head parameter in the trainer's net file.
+ const HEAD_Q: f32 = 8192.0;
+ /// Pairwise inputs per perspective, and in all.
+@@ -376,6 +376,9 @@ impl HeadNet {
+     #[inline]
+     #[allow(dead_code)]
+     pub(crate) fn forward_scratch(&self, b: usize, s: &mut Scratch) -> f32 {
++        if super::envnum(option_env!("SHAPE_NOL1"), 0) == 1 {
++            return 0.0; // the input is still prepared
++        }
+         self.l1_rest(b, &s.x, &mut s.nnz, s.n)
+     }
+ 
+diff --git a/src/uci.rs b/src/uci.rs
+index 2b85f981..dba506a6 100644
+--- a/src/uci.rs
++++ b/src/uci.rs
+@@ -647,13 +647,16 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
+ 
+     let start = Instant::now();
+     let mut total_nodes = 0u64;
+-    for fen in BENCH_FENS {
++    crate::tape::start(depth as usize);
++    let fens = crate::tape::fens(depth as usize).unwrap_or_else(|| BENCH_FENS.iter().map(|s| s.to_string()).collect());
++    for fen in &fens {
+         engine.clear_for_new_game();
+         handle_position(&format!("position fen {}", fen), board, engine);
+         handle_go(&format!("go depth {}", depth), board, engine);
+         total_nodes += engine.last_search_nodes;
+     }
+     let ms = (start.elapsed().as_millis() as u64).max(1);
++    crate::tape::stop();
+ 
+     engine.own_book = saved_book;
+     engine.threads = saved_threads;
+diff --git a/src/tape.rs b/src/tape.rs
+new file mode 100644
+index 00000000..865850ce
+--- /dev/null
++++ b/src/tape.rs
+@@ -0,0 +1,129 @@
++//! Shape study only (never merge): bench evals recorded by one build and
++//! replayed by another, so nets of any shape search exactly the same tree
++//! while paying their own inference cost.
++//!
++//! Environment: `TAPE` = file, `TAPE_MODE` = rec | replay | free | lazy,
++//! `TAPE_DEPTH` = the bench depth it applies to (other depths run normally),
++//! `TAPE_T` = lazy: skip the net when |value| > T (engine units, before
++//! `NNUE_EVAL_DIV`).
++
++use std::cell::UnsafeCell;
++use std::sync::OnceLock;
++
++const OFF: u8 = 0;
++const REC: u8 = 1;
++const REPLAY: u8 = 2;
++const FREE: u8 = 3;
++const LAZY: u8 = 4;
++const STAT: u8 = 5;
++const SEL: u8 = 6;
++
++struct Tape {
++    mode: u8,
++    pos: usize,
++    data: Vec<i16>,
++    t: i32,
++    skipped: usize,
++    stats: Vec<[f64; 5]>,
++}
++struct Shared(UnsafeCell<Tape>);
++// SAFETY: bench is single-threaded; the tape is only on inside a bench.
++unsafe impl Sync for Shared {}
++static TAPE: Shared = Shared(UnsafeCell::new(Tape { mode: OFF, pos: 0, data: Vec::new(), t: 0, skipped: 0, stats: Vec::new() }));
++
++struct Cfg {
++    path: String,
++    mode: u8,
++    depth: usize,
++    t: i32,
++}
++fn cfg() -> Option<&'static Cfg> {
++    static C: OnceLock<Option<Cfg>> = OnceLock::new();
++    C.get_or_init(|| {
++        let v = |k: &str| std::env::var(k).ok();
++        Some(Cfg {
++            path: v("TAPE")?,
++            mode: match v("TAPE_MODE")?.as_str() {
++                "rec" => REC,
++                "replay" => REPLAY,
++                "free" => FREE,
++                "lazy" => LAZY,
++                "stat" => STAT,
++                "sel" => SEL,
++                _ => panic!("TAPE_MODE"),
++            },
++            depth: v("TAPE_DEPTH")?.parse().unwrap(),
++            t: v("TAPE_T").map_or(0, |s| s.parse().unwrap()),
++        })
++    })
++    .as_ref()
++}
++
++pub(crate) fn start(depth: usize) {
++    let Some(c) = cfg() else { return };
++    if c.depth != depth {
++        return;
++    }
++    // SAFETY: see `Shared`.
++    let t = unsafe { &mut *TAPE.0.get() };
++    if !matches!(c.mode, REC | STAT | SEL) && t.data.is_empty() {
++        let b = std::fs::read(&c.path).expect("tape");
++        t.data = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect();
++    }
++    (t.mode, t.pos, t.t, t.skipped) = (c.mode, 0, c.t, 0);
++}
++
++/// Positions from the file `TAPE_FENS` instead of the bench set.
++pub(crate) fn fens(depth: usize) -> Option<Vec<String>> {
++    let f = std::env::var("TAPE_FENS").ok().filter(|_| cfg().is_some_and(|c| c.depth == depth))?;
++    Some(std::fs::read_to_string(f).unwrap().lines().map(str::to_string).collect())
++}
++
++pub(crate) fn stop() {
++    // SAFETY: see `Shared`.
++    let t = unsafe { &mut *TAPE.0.get() };
++    if t.mode == REC || t.mode == SEL {
++        let b: Vec<u8> = t.data.iter().flat_map(|v| v.to_le_bytes()).collect();
++        std::fs::write(&cfg().unwrap().path, b).unwrap();
++        t.data.clear();
++    } else if t.mode == STAT {
++        let s: String = t.stats.iter().map(|r| format!("{} {} {} {} {}\n", r[0], r[1], r[2], r[3], r[4])).collect();
++        std::fs::write(&cfg().unwrap().path, s).unwrap();
++    } else if t.mode != OFF {
++        assert_eq!(t.pos, t.data.len(), "tape and search disagree");
++        println!("info string tape evals {} skipped {}", t.pos, t.skipped);
++    }
++    t.mode = OFF;
++}
++
++#[inline(always)]
++pub(crate) fn evaluate(board: &crate::Board, st: &crate::nnue::NnueState) -> i32 {
++    // SAFETY: see `Shared`.
++    let t = unsafe { &mut *TAPE.0.get() };
++    let net = || st.evaluate(board.side_to_move, board.bb.occ_all().count_ones());
++    if t.mode < REPLAY {
++        let v = net();
++        if t.mode == REC {
++            t.data.push(v as i16);
++        }
++        return v;
++    }
++    if t.mode == STAT {
++        t.skipped += 1;
++        return net();
++    }
++    if t.mode == SEL {
++        let v = net();
++        let m = if board.side_to_move == crate::Color::White { board.eval_acc.eg } else { -board.eval_acc.eg };
++        t.data.extend([v as i16, m as i16]);
++        return v;
++    }
++    let v = t.data[t.pos] as i32;
++    t.pos += 1;
++    if t.mode == FREE || (t.mode == LAZY && v.abs() > t.t) {
++        t.skipped += 1;
++        return v;
++    }
++    std::hint::black_box(net());
++    v
++}
