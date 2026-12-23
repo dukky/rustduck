@@ -397,6 +397,9 @@ pub(crate) struct Search {
     /// the current path (0 when there is none); repetition lookahead must
     /// not reach behind it.
     null_idx: usize,
+    /// Per ply: how many nodes there, since the parent began its move loop,
+    /// needed more than one move to cut off (HardRefuteLmr).
+    hard: [u16; MAX_PLY + 1],
     /// Lazy SMP state shared with the other threads of this `go` (None when
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
@@ -439,6 +442,7 @@ impl Search {
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
+            hard: [0; MAX_PLY + 1],
             smp: None,
             flushed_nodes: 0,
         }
@@ -1756,7 +1760,9 @@ fn search_root(
             );
         } else {
             let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
-                ROOT_LMR_REDUCTION
+                let m = idx.min(LMR_MAX_MOVES - 1);
+                let deep = engine.lmr_table[(depth as usize).min(LMR_MAX_DEPTH - 1)][m] - 1;
+                if crate::tunables::root_lmr_deep() != 0 { deep.clamp(ROOT_LMR_REDUCTION, depth - 2) } else { ROOT_LMR_REDUCTION }
             } else {
                 0
             };
@@ -2039,7 +2045,15 @@ fn negamax_body(
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
                 Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => {
+                    let pct = crate::tunables::tt_cut_credit_pct();
+                    if pct > 0 {
+                        if let Some(mv) = tt_move.filter(|&mv| !is_tactical_move(board, mv)) {
+                            apply_continuation_history_delta(engine, board, prev_move, mv, history_bonus(depth) * pct / 100);
+                        }
+                    }
+                    return tt_score;
+                }
                 Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
                 _ => {}
             }
@@ -2118,7 +2132,19 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
+    let stale = crate::tunables::stale_iir_gap();
     if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+        depth -= 1;
+        // Never seen at all: one ply more from BlankIirDepth (0 = off).
+        let blank = crate::tunables::blank_iir_depth();
+        if blank > 0 && depth >= blank && tt_entry.is_none() && excluded.is_none() {
+            depth -= 1;
+        }
+    } else if stale > 0
+        && excluded.is_none()
+        && depth >= crate::tunables::stale_iir_depth()
+        && tt_entry.is_some_and(|e| e.depth as i32 + stale <= depth)
+    {
         depth -= 1;
     }
 
@@ -2144,8 +2170,9 @@ fn negamax_body(
             engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
+            let nested = if null_idx_before > 0 { crate::tunables::nested_null_extra() } else { 0 };
             search.null_idx = rep_stack.len() - 1;
-            let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div;
+            let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div + nested;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2307,6 +2334,8 @@ fn negamax_body(
     picker.bufs.quiets_tried.clear();
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
+    let mut raised = false;
+    search.hard[ply + 1] = 0;
     let mut check_info: Option<CheckInfo> = None;
 
     // Move futility (below) with its default, history-free margin gives one
@@ -2593,7 +2622,11 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        // PV node whose best move already raised alpha: the others get a ply less.
+        let pv_less = crate::tunables::pv_raised_depth();
+        let depth = if pv_less > 0 && pv_node && raised && depth >= pv_less { depth - 1 } else { depth };
         let mut score;
+        let mut false_alarm = 0;
         if idx == 0 {
             score = -negamax(
                 board,
@@ -2676,6 +2709,12 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                // Every reply so far was refuted by its first answer: the
+                // rest most likely are too.
+                let easy = crate::tunables::easy_refute_moves();
+                if easy > 0 && !pv_node && idx as i32 >= easy && search.hard[ply + 1] == 0 {
+                    r += crate::tunables::LMR_ONE;
+                }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2738,6 +2777,12 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+                // The reduced search was wrong about this move here: say so now,
+                // not only if another move cuts the node off.
+                let pct = crate::tunables::false_alarm_malus_pct();
+                if pct > 0 && quiet && score <= alpha && !search.stop {
+                    false_alarm = history_bonus(depth) * pct / 100;
+                }
             }
 
             if score > alpha && score < beta && !search.stop {
@@ -2767,14 +2812,22 @@ fn negamax_body(
             return 0;
         }
 
+        if false_alarm > 0 {
+            apply_history_delta(engine, side, threats, mv, -false_alarm);
+            apply_continuation_history_delta(engine, board, prev_move, mv, -false_alarm);
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
         }
         if score > alpha {
             alpha = score;
+            raised = true;
         }
         if alpha >= beta {
+            if idx > 0 && excluded.is_none() {
+                search.hard[ply] = search.hard[ply].saturating_add(1);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;

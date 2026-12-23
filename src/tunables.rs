@@ -181,6 +181,16 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+    // ---- Search-growth arms, 23 Dec. All off by default.
+    stale_iir_gap, "StaleIirGap", 0, 0, 20;
+    stale_iir_depth, "StaleIirDepth", 9, 4, 20;
+    blank_iir_depth, "BlankIirDepth", 0, 0, 20;
+    root_lmr_deep, "RootLmrDeep", 0, 0, 1;
+    pv_raised_depth, "PvRaisedDepth", 0, 0, 20;
+    easy_refute_moves, "EasyRefuteMoves", 0, 0, 40;
+    false_alarm_malus_pct, "FalseAlarmMalusPct", 0, 0, 300;
+    tt_cut_credit_pct, "TtCutCreditPct", 0, 0, 300;
+    nested_null_extra, "NestedNullExtra", 0, 0, 3;
 }
 
 #[cfg(test)]
