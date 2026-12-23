@@ -41,10 +41,30 @@ static SQ_FIELD: [u16; 64] = {
 /// Scalar reference: the loop the vector kernels replace.
 ///
 /// # Safety
-/// `dst` must be valid for writes of `targets.count_ones()` `u16`s.
+/// `dst` must be valid for writes of `targets.count_ones() + 3` `u16`s.
 #[inline(always)]
 pub(crate) unsafe fn write_scalar(dst: *mut u16, mut targets: u64, base: u16, with_sq: bool) -> usize {
     let mut n = 0;
+    // With a cheap `trailing_zeros` four at a time: most sets are smaller, and
+    // how much smaller is hard to predict. Slots past the last move get
+    // scratch values.
+    #[cfg(target_feature = "bmi1")]
+    {
+        let count = targets.count_ones() as usize;
+        while targets != 0 {
+            for i in 0..4 {
+                let sq = targets.trailing_zeros() as u16;
+                targets &= targets.wrapping_sub(1);
+                let v = base.wrapping_add(sq << 6).wrapping_add(if with_sq { sq } else { 0 });
+                // SAFETY: at most three slots past the last move, within the
+                // caller's guarantee.
+                unsafe { dst.add(n + i).write(v) };
+            }
+            n += 4;
+        }
+        return count;
+    }
+    #[cfg(not(target_feature = "bmi1"))]
     while targets != 0 {
         let sq = targets.trailing_zeros() as u16;
         targets &= targets - 1;
@@ -53,6 +73,7 @@ pub(crate) unsafe fn write_scalar(dst: *mut u16, mut targets: u64, base: u16, wi
         unsafe { dst.add(n).write(v) };
         n += 1;
     }
+    #[cfg(not(target_feature = "bmi1"))]
     n
 }
 
