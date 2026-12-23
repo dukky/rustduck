@@ -2285,6 +2285,7 @@ fn negamax_body(
                 e.depth as i32 >= depth - crate::tunables::x_probcut_tt_slack() && score_from_tt(e.score, ply) < probcut_beta
             })
             .unwrap_or(false);
+        probe! { let lifted = tt_says_no && tt_entry.unwrap().bound == Bound::Lower; cnt!("probcut: old veto rested on a lower bound", lifted); }
         let tt_says_no = tt_says_no && (crate::tunables::x_probcut_tt_bound() == 0 || tt_entry.is_some_and(|e| e.bound != Bound::Lower));
         cnt!("probcut: tt says no", tt_says_no);
         probe! { if tt_says_no { cnt!("probcut: tt says no from a lower bound", tt_entry.unwrap().bound == Bound::Lower); } }
@@ -2352,6 +2353,7 @@ fn negamax_body(
                 }
                 probe! { if qs_pass { cnt!("probcut: verification passes", score >= probcut_beta); } }
                 if score >= probcut_beta {
+                    probe! { if lifted { cnt!("probcut: LIFTED node cut", true); } }
                     engine.tt.store(
                         key,
                         depth - crate::tunables::x_probcut_store_off(),
@@ -2364,6 +2366,7 @@ fn negamax_body(
                     return score;
                 }
             }
+            probe! { if lifted { cnt!("probcut: LIFTED node cut", false); } }
         }
     }
 
