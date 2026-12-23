@@ -35,8 +35,7 @@ python3 scripts/vast_trial/trial.py cleanup      # any time: destroys everything
 The report is printed at the end and kept with all logs in `~/agent-runs/vast-trial/results/`. Exit code 3 means a machine is not
 confirmed destroyed: look at https://cloud.vast.ai/instances/ at once.
 
-Before it, once, while the GPU at home is free (about 3 minutes): `trial.py reference` runs the check on the 1080 Ti. Without it the
-rented GPU is compared with our CPU trainer only (`reference-CPU-trainer.json`), which is the check the real runs use.
+The rented GPU is compared with our CPU trainer and with our own 1080 Ti (`reference-*.json`, made by `trial.py reference` on 23 December).
 
 `prepare.py` builds the upload folder; it is done already and only needs repeating after a change to the trainers.
 
@@ -83,11 +82,10 @@ memory clock and CPU load.
 
 ## The check
 
-The trainer runs 8 and 64 batches from `init.bin` for both layouts. Its losses must match those of our CPU trainer, and of the 1080 Ti if
-`reference` was run. Allowed differences, in millionths (start loss, the same quantised, training, held-out, the same quantised):
-1, 1, 10, 10, 10. On the desktop the CPU and the GPU differed by at most 2 in six starts of real nets, and the CPU with `--half` by 0. For
+The trainer runs 8 and 64 batches from `init.bin` for both layouts. Its losses must match those of our CPU trainer and of our 1080 Ti.
+Allowed differences, in millionths (start loss, the same quantised, training, held-out, the same quantised): 1, 1, 10, 10, 10. On the desktop the CPU and the GPU differed by at most 2, here and in six starts of real nets, and the CPU with `--half` by 0. For
 scale: a learning rate 1% too high moves the losses by 1 or 2, the other layout by up to 8. So the check catches a wrong kernel or a broken build, not a
-very small fault; a match with the 1080 Ti (`reference`), ideally byte for byte, is the stronger evidence.
+very small fault; a match with the 1080 Ti, ideally byte for byte, is the stronger evidence.
 
 Byte-identical nets are reported too. They are a bonus, not required: another GPU's compiler may order some sums differently.
 

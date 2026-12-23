@@ -1,0 +1,50 @@
+{
+ "name": "our GTX 1080 Ti",
+ "files": {
+  "check.bin": "ed352e7fbe0964c84980253f94fe2b0353d24110e58f0fd264866a31eb07020b",
+  "init.bin": "ba36caaa52a1ccedcbab55cf8067a48fa07f493ab71ffad24a35a8ad9df53690",
+  "sample.rfp": "9a106328f6457e8c2c7d1059c18a8718058b5f79d05bb15b162e43db12c0e058"
+ },
+ "checks": {
+  "check-kb16m-q4-8": {
+   "losses": [
+    0.024433,
+    0.024433,
+    0.018516,
+    0.024611,
+    0.024501
+   ],
+   "net": "f5710564cd7d9128ae80e82bf1d3e335f5f22aa89a7b90e98fd0804ea55e0eb3"
+  },
+  "check-kb16m-q4-64": {
+   "losses": [
+    0.024433,
+    0.024433,
+    0.018286,
+    0.024675,
+    0.024655
+   ],
+   "net": "c0535fb98b4d84bc6e9a1a1b1e8a0a63adfe0ebd7d1e4a350bc449477b7cc68e"
+  },
+  "check-kb64-a-8": {
+   "losses": [
+    0.024433,
+    0.024433,
+    0.018513,
+    0.024612,
+    0.024503
+   ],
+   "net": "03aefbee5dc833b1f34e677b3e5bfff165874aaa53411731f0ba26ea483ed74f"
+  },
+  "check-kb64-a-64": {
+   "losses": [
+    0.024433,
+    0.024433,
+    0.018278,
+    0.024682,
+    0.024661
+   ],
+   "net": "c80120abf77af45b5d7884a4c78def40e1db0cbcb4b998fa435e51a7233668d1"
+  }
+ }
+}
