@@ -893,7 +893,7 @@ def cleanup(a):
 def main():
     if sys.argv[1:2] == ["full"]:
         import full
-        return full.main(sys.argv[2:])
+        sys.exit(full.main(sys.argv[2:]))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = {n: sub.add_parser(n) for n in ("run", "reference", "cleanup", "watchdog", "report")}

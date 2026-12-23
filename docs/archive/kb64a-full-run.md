@@ -4,9 +4,9 @@
 
 ## The decision, on one page
 
-**Recommendation: train it from the start (route B) on a rented RTX 5090: about 6.5 to 7 hours in all and $4 to $6.** An RTX 4090 needs about 10.5 hours for about the same money; our own GTX
+**Recommendation: train it from the start (route B) on a rented RTX 5090: about 7 hours in all and $5.** An RTX 4090 needs about 10.5 hours for about the same money; our own GTX
 1080 Ti 33 hours, three nights. The shortcut (route A), which begins from the shipped net's own weights, saves about 3.5 hours of the 5090 but failed the test written for it.
-Renting is your decision. Before it: the training data in R2 (2.4 hours of upload), a rehearsal for at most $0.50, and **enough credit for the worst case: about $6 to $8, set by the offer of the moment**.
+Renting is your decision. Before it: the training data in R2 (2.4 hours of upload), a rehearsal (at most $0.50; $0.12 to $0.21 at worst for the offers of that minute), and **credit for the worst case: $6.07 for the best offer at 13:17 UTC on 23 December, when the credit was $4.52; $8 leaves a choice**.
 
 **The layout.** Rustduck's net reads the board through 64 sets of input weights. Today the choice depends on our king's square and on how much
 material the opponent has. `kb64-a` also asks whether the opponent still has a queen, and gives more king squares their own set where kings
@@ -190,5 +190,5 @@ Then `scripts/kb64a_full_after.sh <main checkout>` with its defaults, from the c
   email in the environment (`GIT_AUTHOR_NAME` and so on).
 - The GTX 1080 Ti gave the CPU trainer's losses for this layout and these binaries (within 0.000002, rented-GPU trial, 23 December).
 - Review, 23 December: `prepare` refused the real training files on every machine. The pinned checksum was made from the listed names, the code uses the real ones, and one listed file (`pool8.bin`) is a link to `pool8.rfp`. Fixed; the tests now have such a link.
-- The renting, offline (`scripts/vast_trial/test_full.py`): a pretend Vast and machine; every failure before training, signals, reboots, damaged copies, a net with the wrong checksum, the deadline, failed destruction, a lost answer, cap and credit, the trial's limits. @@MUT@@
+- The renting, offline (`scripts/vast_trial/test_full.py`): a pretend Vast and machine; every failure before training, signals, reboots, damaged copies, a net with the wrong checksum, the deadline, failed destruction, a lost answer, cap and credit, the trial's limits. 17 faults planted in the money and safety code: all caught. The real payload, the rehearsal's input checks and both dry runs against live offers were tried on the desktop.
 - **Not tested:** real renting in this mode (the rehearsal is for that), the GPU part of this launcher (its own smoke test does that in the first two minutes), the desktop commands above, and the whole on a rented machine.

@@ -323,6 +323,11 @@ class Case(test_trial.Case):
         self.assertEqual(self.cli("cleanup")[0], 0)
         self.assertEqual(list(self.vast.machines), [6])                 # the trial's machine is not ours
 
+    def test_trial_py_passes_the_exit_code_on(self):
+        r = subprocess.run([sys.executable, "-B", str(full.HERE / "trial.py"), "full", "run", "--cap", "1", "--key-file", str(self.dir / "none")], capture_output=True, text=True,
+                           env={"RUSTDUCK_TRIAL_DIR": str(self.dir / "s2"), "HOME": str(self.dir), "PATH": "/usr/bin:/bin"})
+        self.assertEqual((r.returncode, "no key" in r.stderr), (1, True), r.stderr)
+
     def test_the_trial_keeps_its_limits(self):
         self.assertEqual((T.LIMIT, T.DISK, T.TRAFFIC, T.MAX_TRAFFIC_PRICE, T.LABEL), (2.0, 32, (5.0, 0.5), 0.03, "gpu-trial-"))
         self.assertEqual(T.GPUS, {"RTX 4090": (0.60, 50), "RTX 5090": (0.90, 48)})
