@@ -63,6 +63,11 @@ macro_rules! tunables {
     };
 }
 
+/// LmpDeepStep at its maximum: no late move pruning beyond depth 3.
+pub(crate) const LMP_DEEP_OFF: i32 = 512;
+/// HindsightExtend and HindsightReduce at their maximum: never.
+pub(crate) const HINDSIGHT_OFF: i32 = 100_000;
+
 tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
     se_min_depth, "SeMinDepth", 7, 4, 14;
@@ -113,6 +118,9 @@ tunables! {
     // 0 = off (the old rule; a flat all-node term lost at LTC on 26 Nov).
     lmr_all_node_slope_1024, "LmrAllNodeSlope1024", 0, 0, 512;
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
+    // Late quiets reduced more when the table move is a capture and less when it is not
+    // (or is missing), centred at 1024; 1/1024 ply between the two. 0 = off.
+    lmr_tt_capture_1024, "LmrTtCapture1024", 0, -1024, 2048;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
@@ -131,6 +139,16 @@ tunables! {
     // ---- Search-coupling programme step 1 (plan.md, 7 Dec): the remaining
     // hard-coded search literals, defaults = the old constants (bench-identical).
     // Pruning depth limits and offsets.
+    // Late move pruning at depths 4-8: LmpLimitD3 + LmpDeepStep moves per ply beyond 3; maximum = off.
+    lmp_deep_step, "LmpDeepStep", crate::tunables::LMP_DEEP_OFF, 0, crate::tunables::LMP_DEEP_OFF;
+    // Move-count limits (all depths) this many % lower when not improving, 3x as much higher
+    // when improving; 0 = off.
+    lmp_improving_pct, "LmpImprovingPct", 0, -25, 60;
+    // Hindsight: a move reduced by 2+ plies whose child's eval shows the mover gained more than
+    // HindsightExtend cp is searched a ply deeper, one that lost more than HindsightReduce a ply
+    // shallower. Maximum = off. The usual change is a loss: median -126 cp, 5-95% -514 to -14.
+    hindsight_extend, "HindsightExtend", crate::tunables::HINDSIGHT_OFF, -200, crate::tunables::HINDSIGHT_OFF;
+    hindsight_reduce, "HindsightReduce", crate::tunables::HINDSIGHT_OFF, 0, crate::tunables::HINDSIGHT_OFF;
     // Move futility: value = static eval + FutilityBase + FutilityMarginD1 * depth / 2, up to this depth.
     futility_base, "FutilityBase", 0, -100, 200;
     futility_max_depth, "FutilityMaxDepth", 8, 3, 12;

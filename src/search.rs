@@ -32,6 +32,14 @@ const NODE_TM_MIN_DEPTH: i32 = 8;
 // Reverse futility pruning applies up to this depth; beyond the tunable d1..d3
 // margins it grows by RFP_DEEP_STEP per ply, and shrinks by a quarter when improving.
 const RFP_MAX_DEPTH: i32 = 7;
+// The hindsight adjustment looks at moves reduced by at least this many plies (first guess).
+const HINDSIGHT_MIN_REDUCTION: i8 = 2;
+// Late move pruning applies up to this depth when LmpDeepStep is on (first guess: where
+// move futility and quiet SEE pruning also stop).
+const LMP_DEEP_MAX_DEPTH: i32 = 8;
+// Part (/1024) of LmrTtCapture1024 taken off quiets without a capturing table move.
+// Fitted at 1024 to whole-ply reductions after rounding, so that the mean change is nil.
+const LMR_TT_CAPTURE_REST_1024: i32 = 250;
 // Static-eval stack sentinel for nodes searched in check.
 const NO_EVAL: i32 = i32::MIN;
 
@@ -382,6 +390,12 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    /// Plies the parent at this ply took off the child it is searching now;
+    /// 0 outside that reduced search (hindsight adjustment).
+    reduction: [i8; MAX_PLY],
+    /// Late move pruning events by depth.
+    #[cfg(test)]
+    lmp_cuts: [u32; 16],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -428,6 +442,9 @@ impl Search {
             restricted_root: false,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            reduction: [0; MAX_PLY],
+            #[cfg(test)]
+            lmp_cuts: [0; 16],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -1882,6 +1899,79 @@ fn negamax(
     .max(floor)
 }
 
+/// The deepest node late move pruning applies to.
+#[inline(always)]
+fn lmp_max_depth() -> i32 {
+    if crate::tunables::lmp_deep_step() == crate::tunables::LMP_DEEP_OFF { 3 } else { LMP_DEEP_MAX_DEPTH }
+}
+
+/// Quiet moves searched before late move pruning stops the rest. Depths 1-3
+/// have their own limits; each ply deeper adds LmpDeepStep moves.
+/// LmpImprovingPct narrows the limit when the static eval is not improving and
+/// widens it three times as much when it is: 24% of the quiets it judges at
+/// depths 4-8 are at improving nodes (262k sampled), so the mean limit stays put.
+#[inline(always)]
+fn lmp_limit(params: &SearchParams, depth: i32, improving: bool) -> usize {
+    let limit = match depth {
+        1 => params.lmp_limit_d1,
+        2 => params.lmp_limit_d2,
+        3 => params.lmp_limit_d3,
+        d if d <= lmp_max_depth() => params.lmp_limit_d3 + (d - 3) as usize * crate::tunables::lmp_deep_step() as usize,
+        _ => return usize::MAX,
+    };
+    match crate::tunables::lmp_improving_pct() {
+        0 => limit,
+        pct => (limit as i32 * (100 + if improving { 3 * pct } else { -pct }) / 100) as usize,
+    }
+}
+
+/// Depth change of a reduced child from how much the move changed the mover's
+/// static eval (`swing`, usually negative).
+#[inline(always)]
+fn hindsight_plies(swing: i32) -> i32 {
+    if swing > crate::tunables::hindsight_extend() {
+        1
+    } else if swing < -crate::tunables::hindsight_reduce() {
+        -1
+    } else {
+        0
+    }
+}
+
+#[inline(always)]
+fn hindsight_on() -> bool {
+    crate::tunables::hindsight_extend().min(crate::tunables::hindsight_reduce()) < crate::tunables::HINDSIGHT_OFF
+}
+
+/// Extra reduction (1/1024 ply) of a late quiet by whether the table move is a
+/// capture: more if it is, less if not, so that the setting moves depth between
+/// the two kinds of node instead of shrinking the tree.
+#[inline(always)]
+fn tt_capture_reduction(tt_capture: bool) -> i32 {
+    let amount = crate::tunables::lmr_tt_capture_1024();
+    let rest = amount * LMR_TT_CAPTURE_REST_1024 / 1024;
+    if tt_capture { amount - rest } else { -rest }
+}
+
+/// The table score that ends a null-window node searched to `depth`, if any.
+#[inline(always)]
+fn tt_cutoff(entry: &crate::tt::TTEntry, depth: i32, alpha: i32, beta: i32, ply: usize, halfmove: u32) -> Option<i32> {
+    // A moveless entry means this node will take the IIR ply below, so
+    // its search would be exactly as deep as an entry one ply shallower.
+    let iir = entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
+    let needed = if iir { depth - 1 } else { depth };
+    if (entry.depth as i32) < needed {
+        return None;
+    }
+    let tt_score = score_from_tt(entry.score, ply);
+    let bound_holds = match entry.bound {
+        Bound::Exact => true,
+        Bound::Lower => tt_score >= beta,
+        Bound::Upper => tt_score <= alpha,
+    };
+    (bound_holds && entry.mate_fits_clock(halfmove)).then_some(tt_score)
+}
+
 /// negamax after the draw and repetition checks.
 /// Score a tablebase WDL result; wins/losses sit below mate scores.
 fn tb_score(wdl: i32, ply: usize) -> (i32, Bound) {
@@ -1972,17 +2062,9 @@ fn negamax_body(
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
-        // A moveless entry means this node will take the IIR ply below, so
-        // its search would be exactly as deep as an entry one ply shallower.
-        let iir = entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
-        let needed = if iir { depth - 1 } else { depth };
-        if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
-            let tt_score = score_from_tt(entry.score, ply);
-            match entry.bound {
-                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                _ => {}
+        if excluded.is_none() && !pv_node {
+            if let Some(score) = tt_cutoff(&entry, depth, alpha, beta, ply, board.halfmove_clock) {
+                return score;
             }
         }
     }
@@ -2022,6 +2104,26 @@ fn negamax_body(
         }
         _ => false,
     };
+
+    // Hindsight: the parent reduced the move into this node before anyone had
+    // looked at the result. Our static eval now shows what the move did.
+    if hindsight_on() && !pv_node && excluded.is_none() && ply > 0 && search.reduction[ply - 1] >= HINDSIGHT_MIN_REDUCTION {
+        let parent = search.static_evals[ply - 1];
+        if let (Some(se), true) = (static_eval, parent != NO_EVAL) {
+            match hindsight_plies(-se - parent) {
+                // Depth 1 cannot go lower: quiescence is the parent's choice.
+                -1 if depth > 1 => {
+                    depth -= 1;
+                    // The table cutoff above was judged a ply deeper.
+                    if let Some(score) = tt_entry.and_then(|e| tt_cutoff(&e, depth, alpha, beta, ply, board.halfmove_clock)) {
+                        return score;
+                    }
+                }
+                1 => depth += 1,
+                _ => {}
+            }
+        }
+    }
 
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -2240,6 +2342,7 @@ fn negamax_body(
     );
 
     let threats = picker.threats;
+    let tt_capture = crate::tunables::lmr_tt_capture_1024() != 0 && tt_move.is_some_and(|m| is_capture_move(board, m));
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -2262,6 +2365,7 @@ fn negamax_body(
         se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2
     });
     futile_node &= node_futility <= alpha;
+    let move_limit = lmp_limit(&engine.search_params, depth, improving);
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2274,13 +2378,7 @@ fn negamax_body(
                 picker.bufs.unscored_quiets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
-                let lmp_limit = match depth {
-                    1 => engine.search_params.lmp_limit_d1,
-                    2 => engine.search_params.lmp_limit_d2,
-                    3 => engine.search_params.lmp_limit_d3,
-                    _ => usize::MAX,
-                };
-                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                if best <= -(MATE_SCORE - 1000) || idx < move_limit.max(1) {
                     best = best.max(node_futility);
                 }
             }
@@ -2399,14 +2497,10 @@ fn negamax_body(
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
-            && depth <= 3
+            && depth <= lmp_max_depth()
             && best > -(MATE_SCORE - 1000)
         {
-            let mut limit = match depth {
-                1 => engine.search_params.lmp_limit_d1,
-                2 => engine.search_params.lmp_limit_d2,
-                _ => engine.search_params.lmp_limit_d3,
-            };
+            let mut limit = move_limit;
             // Good history lets a quiet through the move-count gate later, bad
             // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
             if crate::tunables::lmp_hist_mul_16() != 0 {
@@ -2420,6 +2514,10 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
+                #[cfg(test)]
+                {
+                    search.lmp_cuts[depth as usize] += 1;
+                }
                 if crate::tunables::lmp_hist_mul_16() == 0 {
                     picker.bufs.quiets.clear();
                 }
@@ -2590,6 +2688,7 @@ fn negamax_body(
                     r += crate::tunables::lmr_all_node_slope_1024()
                         * (depth - crate::tunables::lmr_all_node_min_depth()).max(0);
                 }
+                r += tt_capture_reduction(tt_capture);
                 // Positions that were on the PV earlier reduce less
                 // (TtPvLmr1024, 0 = off).
                 if tt_pv && !pv_node {
@@ -2637,6 +2736,9 @@ fn negamax_body(
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
+            if hindsight_on() {
+                search.reduction[ply] = reduction as i8;
+            }
             score = -negamax(
                 board,
                 reduced_depth,
@@ -2652,6 +2754,9 @@ fn negamax_body(
                 Some(gives_check),
                 reduced || !cut_node,
             );
+            if hindsight_on() {
+                search.reduction[ply] = 0;
+            }
 
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
@@ -4349,6 +4454,130 @@ mod tests {
                 // the node with h8h7 available.
                 assert_eq!(score, 99, "verification depth {depth}");
             }
+        }).unwrap().join().unwrap();
+    }
+
+    /// Off, the four 22 Dec retune rules must not touch any limit, reduction or depth.
+    #[cfg(not(feature = "tune"))]
+    #[test]
+    fn retune_rules_are_off_by_default() {
+        let params = SearchParams::default();
+        for improving in [false, true] {
+            assert_eq!([1, 2, 3].map(|d| lmp_limit(&params, d, improving)), [6, 9, 13]);
+            assert!((4..=20).all(|d| lmp_limit(&params, d, improving) == usize::MAX));
+            assert_eq!(lmp_max_depth(), 3);
+            assert!(!hindsight_on());
+            assert_eq!(tt_capture_reduction(improving), 0);
+        }
+        assert!([-2 * MATE_SCORE, -500, 0, 500, 2 * MATE_SCORE].iter().all(|&s| hindsight_plies(s) == 0));
+    }
+
+    /// The retune rules at settings that act, first the rule alone, then where the
+    /// search uses it. One test, because the settings are shared by all threads:
+    /// `cargo test --features tune retune_rules_act -- --ignored`.
+    #[cfg(feature = "tune")]
+    #[ignore = "changes global settings; run alone"]
+    #[test]
+    fn retune_rules_act_where_they_should() {
+        use crate::tunables::set;
+        const OFF: [(&str, i32); 5] = [
+            ("lmpdeepstep", 512), ("lmpimprovingpct", 0), ("lmrttcapture1024", 0),
+            ("hindsightextend", 100_000), ("hindsightreduce", 100_000),
+        ];
+        fn with<T>(on: &[(&str, i32)], f: impl FnOnce() -> T) -> T {
+            OFF.iter().chain(on).for_each(|&(n, v)| assert!(set(n, v), "{n}"));
+            let out = f();
+            OFF.iter().for_each(|&(n, v)| assert!(set(n, v)));
+            out
+        }
+        struct Seen { nodes: u64, depth: i32, score: i32, search: Search }
+        /// Searches one node at ply 2 whose window starts `above` its static eval.
+        /// A given table move is stored at depth `tt.1`.
+        fn node(fen: &str, depth: i32, above: i32, width: i32, before: &dyn Fn(&mut Search, i32), tt: Option<(&str, i32)>) -> Seen {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let mut engine = EngineState::new();
+            let key = board_hash(&board, &engine.zobrist);
+            let eval = scale_static_eval(&board, engine.eval_cache.eval(&board, key), &engine.search_params);
+            if let Some((uci, d)) = tt {
+                let mv = parse_uci_move(&mut board, uci).unwrap();
+                engine.tt.store(key, d, eval, None, Bound::Upper, Some(mv), false);
+            }
+            let mut search = Search::new(None);
+            before(&mut search, eval);
+            let alpha = eval + above;
+            let score = negamax(&mut board, depth, alpha, alpha + width, 2, &mut search, &mut engine, &mut vec![key], key, None, false, None, false);
+            let depth = engine.tt.probe(key).map_or(-1, |e| e.depth as i32);
+            Seen { nodes: search.nodes, depth, score: score - eval, search }
+        }
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let params = SearchParams::default();
+            // Rules alone.
+            with(&[("lmpdeepstep", 4), ("lmpimprovingpct", 10)], || {
+                assert_eq!([1, 3, 4, 8].map(|d| lmp_limit(&params, d, false)), [5, 11, 15, 29]);
+                assert_eq!([1, 3, 4, 8].map(|d| lmp_limit(&params, d, true)), [7, 16, 22, 42]);
+                assert_eq!(lmp_limit(&params, 9, true), usize::MAX);
+            });
+            with(&[("lmrttcapture1024", 1024)], || {
+                assert_eq!((tt_capture_reduction(true), tt_capture_reduction(false)), (1024 - LMR_TT_CAPTURE_REST_1024, -LMR_TT_CAPTURE_REST_1024));
+            });
+            with(&[("hindsightextend", 0), ("hindsightreduce", 400)], || {
+                assert_eq!([1, 0, -400, -401].map(hindsight_plies), [1, 0, 0, -1]);
+            });
+
+            // Where the search uses them. Quiet middlegame with many quiet moves;
+            // the table move keeps IIR away, so nodes run at the depth given.
+            const FEN: &str = "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 9";
+            const CASTLE: Option<(&str, i32)> = Some(("e1g1", 0));
+            let plain = |_: &mut Search, _: i32| {};
+            // Depths at which the node itself stops its quiets early.
+            let cuts = |step| {
+                with(&[("lmpdeepstep", step)], || {
+                    (2..=10).filter(|&d| node(FEN, d, 40, 1, &plain, CASTLE).search.lmp_cuts[d as usize] > 0).collect::<Vec<_>>()
+                })
+            };
+            assert_eq!((cuts(0), cuts(512)), (vec![2, 3, 4, 5, 6, 7, 8], vec![2, 3]));
+            // The same node, improving or not, by the eval two plies up; quiets here all fail low.
+            let better = |s: &mut Search, e: i32| s.static_evals[0] = e - 300;
+            let worse = |s: &mut Search, e: i32| s.static_evals[0] = e + 300;
+            let n = |f: &dyn Fn(&mut Search, i32), pct| with(&[("lmpimprovingpct", pct)], || node(FEN, 2, 40, 1, f, None).nodes);
+            assert!(n(&better, 25) > n(&better, 0), "improving widens: {} {}", n(&better, 25), n(&better, 0));
+            assert!(n(&worse, 25) < n(&worse, 0), "not improving narrows: {} {}", n(&worse, 25), n(&worse, 0));
+            // A capturing table move reduces the quiets after it more.
+            let t = |v| with(&[("lmrttcapture1024", v)], || node(FEN, 6, 40, 1, &plain, Some(("d4c5", 0))).nodes);
+            assert!(t(2048) < t(0), "capture: {} {}", t(2048), t(0));
+
+            // Hindsight: a node whose parent reduced it by `red` and stood at
+            // `-eval - swing`. White is a knight up, so a wrong sign shows.
+            const WINNING: &str = "r1bq1rk1/pp2bppp/4pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 9";
+            let h = |depth, width, red: i8, swing: i32, excluded: bool, tt| {
+                with(&[("hindsightextend", 0), ("hindsightreduce", 400)], || {
+                    let set = |s: &mut Search, e: i32| {
+                        s.reduction[1] = red;
+                        s.static_evals[1] = -e - swing;
+                        s.excluded[2] = excluded.then(|| parse_uci_move(&mut { let mut b = Board::new(); b.set_fen(WINNING); b }, "e1g1").unwrap());
+                    };
+                    node(WINNING, depth, 40, width, &set, Some(("e1g1", tt)))
+                })
+            };
+            let d = |red, swing| h(3, 1, red, swing, false, 0).depth;
+            assert_eq!([d(2, 200), d(2, -200), d(2, -600), d(1, 200), d(0, -600)], [4, 3, 2, 3, 3]);
+            assert_eq!([h(1, 1, 2, -600, false, 0).depth, h(2, 1, 2, -600, false, 0).depth], [1, 1]);
+            // Shortened to the table entry's depth, the entry ends the node.
+            assert_eq!([h(3, 1, 2, -600, false, 2).nodes, h(4, 1, 2, -600, false, 2).nodes.min(2)], [1, 2]);
+            // Not at PV nodes, not in a singular verification.
+            assert_eq!([h(3, 60, 2, 200, false, 0).depth, h(3, 60, 2, -600, false, 0).depth], [3, 3]);
+            for swing in [200, -600] {
+                assert_eq!(h(5, 1, 2, swing, true, 0).nodes, h(5, 1, 0, swing, true, 0).nodes, "excluded");
+            }
+            // The parent hands its reductions down, and only during the reduced search.
+            let all = with(&[("hindsightreduce", 0)], || node(FEN, 7, 40, 1, &plain, CASTLE));
+            let off = node(FEN, 7, 40, 1, &plain, CASTLE).nodes;
+            assert!(all.nodes < off, "reductions handed down: {} of {off} nodes", all.nodes);
+            // The start position has no captures, so its last move is a reduced quiet.
+            const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+            let last = with(&[("hindsightreduce", 400)], || node(START, 6, 40, 1, &plain, None).search.reduction[2]);
+            assert_eq!(last, 0);
         }).unwrap().join().unwrap();
     }
 

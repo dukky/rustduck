@@ -1,0 +1,11 @@
+# On/off screen in OpenBench's SPSA mode, 10+0.1, Hash 256. Paste only the lines without '#'.
+# Alpha 1e-9, Gamma 1e-9 (0 is refused), A ratio 0.1, 4 pairs, 1875 iterations = 15,000 games.
+# Values hardly move (R 0.00002), so each game pair compares the two ends of every range.
+# Elo of the high end over the low end = 347.4 * (value - start) / (0.00002 * C) / games.
+# LmpDeepStep: ON is the LOW end (5), so a NEGATIVE result is good. The other two: ON is the HIGH end.
+LmpDeepStep, int, 18, 5, 31, 13, 0.00002
+LmpImprovingPct, int, 8, 0, 16, 8, 0.00002
+LmrTtCapture1024, int, 512, 0, 1024, 512, 0.00002
+# Left out, they fire too rarely (0.4% and 1.0% of nodes). ON is the LOW end for both.
+# HindsightExtend, int, 200, 0, 400, 200, 0.00002
+# HindsightReduce, int, 1400, 400, 2400, 1000, 0.00002
