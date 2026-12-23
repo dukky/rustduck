@@ -3,6 +3,14 @@
     {
       "branch": "retune-double-se-1222-r3",
       "mode": "ltc"
+    },
+    {
+      "branch": "audit-ep-key-1223",
+      "mode": "speedup"
+    },
+    {
+      "branch": "audit-see-size-1223",
+      "mode": "nonreg"
     }
   ],
   "current": {
@@ -226,6 +234,9 @@
     "1941bc50137ecb7fa1f99c3ce079f9821ecba450",
     "711f79bba2c6cbc9185d8ee6228980d3ef7e6185",
     "9a9803174da24fb04da51fddc683df56a6e19e29",
-    "61222497c4b2ab903475051fceb7f0f4ed2af912"
+    "61222497c4b2ab903475051fceb7f0f4ed2af912",
+    "7a668647b6921b834dfa6423ee7b782842de253f",
+    "21614135b460df4d40ccd5c498a447fdcee2a9ab",
+    "2e5b1283e4f5ce236bf839ecab7c5878412bd7b9"
   ]
 }
