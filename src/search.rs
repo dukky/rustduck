@@ -2181,6 +2181,7 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div;
+            crate::memdiag::kind(1);
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2257,6 +2258,7 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+                crate::memdiag::kind(2);
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -2628,6 +2630,7 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        crate::memdiag::kind(match (idx == 0, stage) { (true, Stage::Tt) => 3, (true, Stage::GoodCapture | Stage::BadCapture) => 4, (true, _) => 5, (false, Stage::PriorityQuiet) => 7, (false, Stage::Quiet) => 8, _ => 6 });
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -3056,6 +3059,7 @@ fn quiescence(
 
     prefetch_captures(key, board, &picker, engine);
 
+    let mut qfirst = true;
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
@@ -3069,6 +3073,8 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        crate::memdiag::kind(if qfirst { 9 } else { 10 });
+        qfirst = false;
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
         board.undo_move(mv, undo);
