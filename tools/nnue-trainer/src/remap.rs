@@ -168,9 +168,9 @@ mod tests {
             mixed += (want.fract() > 0.01) as usize;
         }
         assert!(mixed > 1000, "the test mixes no old blocks");
-        // Known sources: a lone king faced by nothing (old band 0), by a queen
-        // alone (9: old band 1), by everything (31: old band 3); king on g1.
-        for (new, old) in [(1, 1), (47, 17), (56, 49)] {
+        // Known sources, king on b1 or g1: faced by 0 or 3 and by 5 or 6 (old
+        // band 0), and by a queen and at least 19 more (old band 3).
+        for (new, old) in [(1, 1), (17, 1), (56, 49)] {
             assert!((out[2 * new * INPUTS] - old as f32).abs() < 1e-3, "block {new}: {}", out[2 * new * INPUTS]);
         }
     }
