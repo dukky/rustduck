@@ -185,11 +185,15 @@ def games(rehearse):
         v = {(a, b): float(c) for a, b, c in re.findall(r"^(float|plain export|fitted export) (val-g1[39]|val-t80-mar)\.bin ([\d.]+)", out, re.M)}
         for s in VALS:
             say(f"{s}: plain export {v['plain export', s]:.7f}, finer output layer {v['fitted export', s]:.7f}")
-            if v["fitted export", s] > v["plain export", s]:
-                raise Bad(f"the finer output layer is worse on {s}")
             if s in done["losses"] and abs(v["plain export", s] - float(done["losses"][s])) > 1.1e-6:
                 raise Bad(f"{s}: the weights give {v['plain export', s]}, the run's net gave {done['losses'][s]}: they are not the same net")
-        mean = (v["fitted export", "val-g19"] + v["fitted export", "val-t80-mar"]) / 2
+        kind = "fitted export"
+        if any(v["fitted export", s] > v["plain export", s] for s in VALS):     # then the export without it: nothing is assumed about it
+            kind = "plain export"
+            fine.unlink()
+            run([sys.executable, REPO / "scripts/net_pack.py", net, fine, "--hidden", "1536", "--kb", "64"])
+            say("the finer output layer is worse on a held-out set: the PLAIN export is used, and rule 1 judges it")
+        mean = (v[kind, "val-g19"] + v[kind, "val-t80-mar"]) / 2
         passed = mean <= SHIPPED - NEEDED + 1e-9
         say(f"rule 1: mean {mean:.7f}, shipped {SHIPPED}: {mean - SHIPPED:+.7f}, needed {-NEEDED:+.6f}: {'games' if passed else 'CLOSED, no games'}")
         if not passed and not rehearse:
@@ -210,7 +214,7 @@ def games(rehearse):
             raise Bad("the engine did not read the new net")
         say(f"bench {x['Nodes searched']}, hashes {x['Eval hash']} {x['NNUE eval hash']}, the same on AVX-512 and AVX2")
     write("READY.json", {"net": str(fine), "sha256": sha(fine), "network": sha(fine)[:8].upper(), "bench": x["Nodes searched"], "nnue_hash": x["NNUE eval hash"],
-                         "dev": prepared["head"], "base": prepared["base"], "mean": mean, "rule_1": passed, "rehearsal": rehearse, "seconds": round(time.time() - START)})
+                         "dev": prepared["head"], "base": prepared["base"], "mean": mean, "output_layer": kind, "rule_1": passed, "rehearsal": rehearse, "seconds": round(time.time() - START)})
     say("READY: fixed-node games can start (READY.json)")
     return True
 
