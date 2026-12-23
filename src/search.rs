@@ -1,4 +1,4 @@
-use crate::picklist::{take_best, Scored, PICK_CAP, SCORED_CAP};
+use crate::picklist::{take_best, QuietList, Scored, PICK_CAP, SCORED_CAP};
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
@@ -723,9 +723,9 @@ struct PickerBufs {
     quiets_tried: Vec<Move>,
     captures_tried: Vec<Move>,
     good_captures: Vec<Scored>,
-    priority_quiets: Vec<Scored>,
-    quiets: Vec<Scored>,
     bad_captures: Vec<Scored>,
+    priority_quiets: QuietList,
+    quiets: QuietList,
     /// Quiet moves in generation order, scored when the quiet stage starts.
     unscored_quiets: Vec<Move>,
 }
@@ -734,10 +734,12 @@ impl PickerBufs {
     /// Empty all lists and make room for as many moves as the generator can
     /// write, so `push_either` never reallocates.
     fn clear(&mut self) {
-        for v in [&mut self.good_captures, &mut self.priority_quiets, &mut self.quiets, &mut self.bad_captures] {
+        for v in [&mut self.good_captures, &mut self.bad_captures] {
             v.clear();
             v.reserve(SCORED_CAP);
         }
+        self.priority_quiets.clear();
+        self.quiets.clear();
         self.unscored_quiets.clear();
         self.unscored_quiets.reserve(PICK_CAP);
     }
@@ -905,7 +907,6 @@ impl MovePicker {
         let (killers, counter_move, pawn_slot) = (self.killers, self.counter_move, self.pawn_slot);
         let side_hist = &engine.history[color_index(side)];
         let row = cont_row(board, self.prev_move);
-        let cont_row = row.map(|r| &engine.continuation_history[r]);
         // Squares a lesser enemy piece attacks, by mover (none for pawns and
         // the king; `threatened` holds none of those either).
         let lesser = [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0];
@@ -933,21 +934,24 @@ impl MovePicker {
             unscored_quiets.clear();
             return;
         }
-        priority_quiets.clear();
-        quiets.clear();
-        let (first, second) = (priority_quiets.spare_capacity_mut(), quiets.spare_capacity_mut());
-        let (mut n_first, mut n_second) = (0, 0);
+        // No previous move: a row of zeros, so that the loop need not ask.
+        static NO_ROW: [[i16; 64]; 6] = [[0; 64]; 6];
+        let cont_row = row.map_or(&NO_ROW, |r| &engine.continuation_history[r]);
+        // Off by default, which the compiler then knows.
+        let pawn_history = crate::tunables::pawn_hist_order_pct() != 0 && pawn_slot.is_some();
+        let lists = [&mut *priority_quiets, &mut *quiets];
+        let mut n = [0usize; 2];
         for mv in unscored_quiets.drain(..) {
             let (from, to, kind) = (mv.from() as usize, mv.to() as usize, mover_kind(board, mv));
             let (tf, tt) = threat_slot(threats, mv);
             let h = side_hist[tf][tt][from][to] as i32;
-            let ch = cont_row.map_or(0, |row| row[kind][to] as i32);
+            let ch = cont_row[kind][to] as i32;
             let is_k0 = Some(mv) == killers[0];
             let is_k1 = Some(mv) == killers[1];
             let is_counter = Some(mv) == counter_move;
             // A pawn less for all but promotions: it matters in `score.max(h)`.
             let mut score = h + ch - piece_value(PieceType::Pawn);
-            if pawn_slot.is_some() {
+            if pawn_history {
                 score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
             }
             let refutation = is_k0 | is_k1 | is_counter;
@@ -970,17 +974,13 @@ impl MovePicker {
             let esc = escape * ((threatened >> from) & !(lesser[kind] >> to) & 1) as i32;
             debug_assert_eq!(esc, threat_escape_bonus(board, maps, threatened, mv, escape));
             let priority = refutation | (h > 0) | (ch > 0);
-            // Both lists get the entry; only one length moves.
-            first[n_first].write(Scored::new(mv, score + esc));
-            second[n_second].write(Scored::new(mv, score.max(h) + esc));
-            n_first += priority as usize;
-            n_second += !priority as usize;
+            // The list is an index, not a branch.
+            let list = !priority as usize;
+            lists[list].put(n[list], mv, if priority { score } else { score.max(h) } + esc);
+            n[list] += 1;
         }
-        // SAFETY: every slot below the two counts was written above.
-        unsafe {
-            priority_quiets.set_len(n_first);
-            quiets.set_len(n_second);
-        }
+        lists[0].set_len(n[0]);
+        lists[1].set_len(n[1]);
     }
 
     /// The next move comes from quiets that have not been scored yet.
@@ -998,20 +998,20 @@ impl MovePicker {
             let mut kept = 0;
             let mut order = [0u8; PICK_CAP];
             for i in 0..list.len() {
-                if keep(list[i].mv()) {
+                if keep(list.mv(i)) {
                     order[kept] = i as u8;
                     kept += 1;
                 }
             }
             let kept = &order[..kept];
             let tie = kept.iter().enumerate().any(|(n, &a)| {
-                kept[..n].iter().any(|&b| list[a as usize].score() == list[b as usize].score())
+                kept[..n].iter().any(|&b| list.score(a as usize) == list.score(b as usize))
             });
             if !tie {
                 for (n, &i) in kept.iter().enumerate() {
-                    list[n] = list[i as usize];
+                    list.put(n, list.mv(i as usize), list.score(i as usize));
                 }
-                list.truncate(kept.len());
+                list.set_len(kept.len());
             }
         }
     }
@@ -1030,9 +1030,9 @@ impl MovePicker {
         if !self.bufs.unscored_quiets.is_empty() {
             self.score_quiets(board, engine);
         }
-        take_best(&mut self.bufs.priority_quiets)
+        self.bufs.priority_quiets.take_best()
             .map(|mv| (mv, Stage::PriorityQuiet))
-            .or_else(|| take_best(&mut self.bufs.quiets).map(|mv| (mv, Stage::Quiet)))
+            .or_else(|| self.bufs.quiets.take_best().map(|mv| (mv, Stage::Quiet)))
             .or_else(|| {
                 take_best(&mut self.bufs.bad_captures).map(|mv| (mv, Stage::BadCapture))
             })
@@ -4271,7 +4271,7 @@ mod tests {
                         board.generate_legal_moves(false, &mut buf);
                         let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
                         p.score_quiets_with(&board, &engine, vector);
-                        let raw = |v: &[Scored]| v.iter().map(|e| (e.mv().raw(), e.score())).collect::<Vec<_>>();
+                        let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
                     });
                     assert_eq!(a, b, "{fen}");

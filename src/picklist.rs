@@ -28,7 +28,7 @@ impl Scored {
         Move::from_raw(self.0 as u16 | 0x8000)
     }
 
-    #[inline(always)]
+    #[cfg(test)]
     pub(crate) fn score(self) -> i32 {
         (self.0 >> 32) as i32
     }
@@ -98,6 +98,127 @@ fn first_best(list: &[Scored]) -> usize {
     }
 }
 
+/// The quiets of one stage with their scores, in two dense arrays. The word
+/// of the entry at position `i` is its score above `255 - i`, so the largest
+/// word is the first of the best scores and names its own position. Words past
+/// the end are `DEAD`, up to a whole block, so the scan needs no tail case.
+#[repr(align(64))]
+pub(crate) struct QuietList {
+    keys: [i32; QUIET_CAP],
+    moves: [u16; QUIET_CAP],
+    len: usize,
+}
+
+const BLOCK: usize = 16;
+const QUIET_CAP: usize = PICK_CAP + BLOCK;
+const DEAD: i32 = i32::MIN;
+const POS_BITS: u32 = 8;
+const _: () = assert!(PICK_CAP == 1 << POS_BITS);
+
+/// Largest size of a quiet's score: what is left above the position. The
+/// largest possible one is two histories (i16), a refutation bonus, the escape
+/// bonus and a promotion, together below a quarter of this.
+const QUIET_SCORE_MAX: i32 = (1 << (31 - POS_BITS)) - 1;
+
+impl Default for QuietList {
+    fn default() -> Self {
+        Self { keys: [DEAD; QUIET_CAP], moves: [0; QUIET_CAP], len: 0 }
+    }
+}
+
+impl QuietList {
+    #[inline(always)]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// `DEAD` marks are only needed below `len`'s block, and the next scoring
+    /// pass writes them, so emptying the list is one store.
+    #[inline(always)]
+    pub(crate) fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Put an entry at position `i` without counting it (`set_len` does).
+    #[inline(always)]
+    pub(crate) fn put(&mut self, i: usize, mv: Move, score: i32) {
+        debug_assert!(score.abs() <= QUIET_SCORE_MAX);
+        self.keys[i] = score << POS_BITS | (PICK_CAP - 1 - i) as i32;
+        self.moves[i] = mv.raw();
+    }
+
+    /// The first `n` entries, all written, are the list.
+    #[inline(always)]
+    pub(crate) fn set_len(&mut self, n: usize) {
+        self.keys[n..n + BLOCK].fill(DEAD);
+        self.len = n;
+    }
+
+    #[inline(always)]
+    pub(crate) fn mv(&self, i: usize) -> Move {
+        Move::from_raw(self.moves[i] | 0x8000)
+    }
+
+    #[inline(always)]
+    pub(crate) fn score(&self, i: usize) -> i32 {
+        self.keys[i] >> POS_BITS
+    }
+
+    /// The largest word of a non-empty list.
+    #[cfg(not(target_feature = "avx2"))]
+    #[inline(always)]
+    fn largest(&self) -> i32 {
+        let mut best = [DEAD; BLOCK];
+        for block in self.keys.chunks_exact(BLOCK).take(self.len.div_ceil(BLOCK)) {
+            for (b, &k) in best.iter_mut().zip(block) {
+                *b = (*b).max(k);
+            }
+        }
+        best.into_iter().fold(DEAD, i32::max)
+    }
+
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    fn largest(&self) -> i32 {
+        use std::arch::x86_64::*;
+        // SAFETY: AVX2 is enabled for the whole build. `keys` is aligned to
+        // 64 bytes, and the blocks holding `len <= PICK_CAP` entries are in it.
+        unsafe {
+            let p = self.keys.as_ptr() as *const __m256i;
+            let (mut a, mut b) = (_mm256_load_si256(p), _mm256_load_si256(p.add(1)));
+            let mut i = BLOCK;
+            while i < self.len {
+                a = _mm256_max_epi32(a, _mm256_load_si256(p.add(i / 8)));
+                b = _mm256_max_epi32(b, _mm256_load_si256(p.add(i / 8 + 1)));
+                i += BLOCK;
+            }
+            let m = _mm256_max_epi32(a, b);
+            let m = _mm_max_epi32(_mm256_castsi256_si128(m), _mm256_extracti128_si256::<1>(m));
+            let m = _mm_max_epi32(m, _mm_unpackhi_epi64(m, m));
+            _mm_cvtsi128_si32(_mm_max_epi32(m, _mm_shuffle_epi32::<1>(m)))
+        }
+    }
+
+    /// As `take_best` on a list of `Scored`.
+    #[inline]
+    pub(crate) fn take_best(&mut self) -> Option<Move> {
+        if self.len == 0 {
+            return None;
+        }
+        let i = PICK_CAP - 1 - (self.largest() as usize & (PICK_CAP - 1));
+        let mv = self.mv(i);
+        // The last entry fills the gap.
+        self.len -= 1;
+        let n = self.len;
+        // SAFETY: `len` was at most `PICK_CAP` (`set_len` indexes past it).
+        unsafe { std::hint::assert_unchecked(n < PICK_CAP) };
+        self.keys[i] = self.keys[n] & -(PICK_CAP as i32) | (PICK_CAP - 1 - i) as i32;
+        self.keys[n] = DEAD;
+        self.moves[i] = self.moves[n];
+        Some(mv)
+    }
+}
+
 /// What the quiet kernel needs besides the moves (see `MovePicker::score_quiets`).
 #[cfg(target_arch = "x86_64")]
 pub(crate) struct QuietInputs<'a> {
@@ -129,10 +250,8 @@ pub(crate) mod avx512 {
     /// The CPU must support avx512f and avx512bw. Every quiet's from-square
     /// must hold one of `pieces`.
     #[target_feature(enable = "avx512f,avx512bw")]
-    pub(crate) unsafe fn score(q: &QuietInputs, quiets: &[Move], first: &mut Vec<Scored>, second: &mut Vec<Scored>) {
-        first.clear();
-        second.clear();
-        assert!(quiets.len() + 8 <= first.capacity().min(second.capacity()));
+    pub(crate) unsafe fn score(q: &QuietInputs, quiets: &[Move], first: &mut QuietList, second: &mut QuietList) {
+        assert!(quiets.len() <= PICK_CAP);
         let (one, sixty3) = (_mm512_set1_epi32(1), _mm512_set1_epi32(63));
         // Lanes whose square is in `set`; `high` marks squares 32 and up.
         let has = |set: u64, high: __mmask16, sq: __m512i| {
@@ -146,6 +265,7 @@ pub(crate) mod avx512 {
         let bonus = _mm512_set_epi32(0, 0, 0, 0, 0, 0, 0, 0, b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]);
         let row = q.cont.map_or(1, |(_, row)| row);
         assert!((1..768).contains(&row));
+        let lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
         let row_start = _mm512_set1_epi32(row as i32 * 6 * 64);
         let (mut n_first, mut n_second) = (0, 0);
         for chunk in quiets.chunks(16) {
@@ -199,24 +319,21 @@ pub(crate) mod avx512 {
                 (&mut *first, &mut n_first, live & priority, score),
                 (&mut *second, &mut n_second, live & !priority, _mm512_max_epi32(score, h)),
             ] {
-                let s = _mm512_add_epi32(s, esc);
-                // (score, move) pairs of lanes 0..8 and 8..16.
-                let lo = _mm512_or_si512(_mm512_slli_epi64::<32>(_mm512_cvtepu32_epi64(_mm512_castsi512_si256(s))), _mm512_cvtepu32_epi64(_mm512_castsi512_si256(m)));
-                let (s, m) = (_mm512_extracti64x4_epi64::<1>(s), _mm512_extracti64x4_epi64::<1>(m));
-                let up = _mm512_or_si512(_mm512_slli_epi64::<32>(_mm512_cvtepu32_epi64(s)), _mm512_cvtepu32_epi64(m));
-                for (take, v) in [(take as u8, lo), ((take >> 8) as u8, up)] {
-                    // SAFETY: at most `quiets.len()` entries precede this
-                    // store of 8, and the capacity allows for 8 more.
-                    unsafe { _mm512_storeu_si512(list.as_mut_ptr().add(*n) as *mut __m512i, _mm512_maskz_compress_epi64(take, v)) };
-                    *n += take.count_ones() as usize;
+                // Scores and positions as `QuietList::put` packs them.
+                let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
+                let k = _mm512_or_si512(k, _mm512_sub_epi32(_mm512_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes));
+                let v = _mm512_cvtepi32_epi16(_mm512_maskz_compress_epi32(take, m));
+                // SAFETY: fewer than `quiets.len()` entries precede this store
+                // of 16, and the arrays have 16 more than the most quiets.
+                unsafe {
+                    _mm512_storeu_si512(list.keys.as_mut_ptr().add(*n) as *mut __m512i, k);
+                    _mm256_storeu_si256(list.moves.as_mut_ptr().add(*n) as *mut __m256i, v);
                 }
+                *n += take.count_ones() as usize;
             }
         }
-        // SAFETY: the entries below both counts were written above.
-        unsafe {
-            first.set_len(n_first);
-            second.set_len(n_second);
-        }
+        first.set_len(n_first);
+        second.set_len(n_second);
     }
 }
 
@@ -259,6 +376,36 @@ mod tests {
                     if expected.is_none() {
                         break;
                     }
+                }
+            }
+        }
+    }
+
+    /// The packed list gives the moves of a plain scan, ties included.
+    #[test]
+    fn quiet_list_takes_the_first_of_the_best() {
+        let mut seed = 5u64;
+        let mut list = QuietList::default();
+        for n in (0..70).chain(PICK_CAP - 3..=PICK_CAP) {
+            for round in 0..40 {
+                let mut want = Vec::new();
+                for i in 0..n {
+                    let r = crate::tt::splitmix64(&mut seed);
+                    let score = match round % 3 {
+                        0 => (r % 3) as i32 - 1,
+                        1 => [-QUIET_SCORE_MAX, QUIET_SCORE_MAX, 0][(r % 3) as usize],
+                        _ => (r % 200_000) as i32 - 100_000,
+                    };
+                    let mv = Move::from_raw(0x8000 | i as u16);
+                    list.put(i, mv, score);
+                    assert_eq!((list.mv(i), list.score(i)), (mv, score));
+                    want.push((mv, score));
+                }
+                list.set_len(n);
+                // Sometimes stop early, as a search does.
+                for _ in 0..if round % 5 == 0 { n / 2 } else { n + 1 } {
+                    let best = (0..want.len()).rev().max_by_key(|&i| want[i].1);
+                    assert_eq!(list.take_best(), best.map(|i| want.swap_remove(i).0));
                 }
             }
         }
