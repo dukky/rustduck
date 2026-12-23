@@ -70,6 +70,8 @@ def plan(api, gpus):
     out = []
     for gpu in gpus:
         for o in api.offers(gpu, GPUS[gpu][0], 24 * 60, FULL):
+            if re.search(r"E[57]-|GOLD [56]|Silver|EPYC 7[0-9][0-9]1", str(o.get("cpu_name")), re.I):
+                continue        # too slow to feed a 5090: the forecast is from one beside a fast desktop processor
             h = forecast(o, gpu)
             dollars = h * T.hourly(o, FULL) + T.traffic(o, FULL)
             out.append((dollars, o, gpu, h, round(h * 60 * MARGIN)))
