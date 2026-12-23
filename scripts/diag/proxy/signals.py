@@ -27,7 +27,7 @@ def one(p, k, j, tl):  # one engine's numbers on one position
     r['regret_time'] = reg(k, j, at(it, 3, tl)[4]); lo = at(it, 2, 25000); r['regret_25k'] = reg(k, j, lo[4])
     r['blunder'] = float(r['regret'] > .1)
     r['serr'] = (sig(f[1]), J); r['serr_time'] = (sig(at(it, 3, tl)[1]), J)
-    r['depth'] = f[0] + math.log(max(1.0, 1e5 / max(1, f[2]))) / math.log(1.6); a = at(it, 3, tl); r['depth_time'] = a[0] + math.log(max(1.0, tl / max(1, a[3]))) / math.log(1.6)
+    r['depth'] = f[0] + math.log(max(1.0, 2e5 / max(1, f[2]))) / math.log(1.6); a = at(it, 3, tl); r['depth_time'] = a[0] + math.log(max(1.0, tl / max(1, a[3]))) / math.log(1.6)
     r['lognps'] = (ms, f[2])
     v = [x for x in it if x[2] >= 2000]; r['growth'] = (math.log(v[-1][2] / v[0][2]) / (v[-1][0] - v[0][0])) if len(v) > 2 and v[-1][0] > v[0][0] else np.nan
     r['settle'] = float(np.mean([abs(sig(x[1]) - sig(f[1])) for x in it[-5:-1]])) if len(it) > 4 else np.nan
