@@ -3748,13 +3748,16 @@ mod tests {
         let table = build_lmr_table();
         for (depth, m) in [(3, 3), (6, 11), (12, 20), (30, 40)] {
             let base = table[depth][m];
-            let r = |q: LateQuiet| q.reduction(base, depth as i32, &p) - base;
-            assert_eq!(r(PLAIN), 0);
+            // Expected all-nodes (neither cut nor PV node), PLAIN among them,
+            // carry a depth-scaled term of their own, 0 by default.
+            let all_node = t::lmr_all_node_slope_1024() * (depth as i32 - t::lmr_all_node_min_depth()).max(0);
+            assert_eq!(PLAIN.reduction(base, depth as i32, &p), base + all_node);
+            let r = |q: LateQuiet| q.reduction(base, depth as i32, &p) - base - all_node;
             assert_eq!(r(LateQuiet { extra: true, ..PLAIN }), t::lmr_extra_1024());
             assert_eq!(r(LateQuiet { gives_check: true, ..PLAIN }), -t::lmr_check_1024());
             assert_eq!(r(LateQuiet { history: 77, ..PLAIN }), -77);
-            assert_eq!(r(LateQuiet { cut_node: true, ..PLAIN }), p.lmr_cut_node * 1024);
-            assert_eq!(r(LateQuiet { pv_node: true, ..PLAIN }), -p.lmr_pv_node * 1024);
+            assert_eq!(r(LateQuiet { cut_node: true, ..PLAIN }) + all_node, p.lmr_cut_node * 1024);
+            assert_eq!(r(LateQuiet { pv_node: true, ..PLAIN }) + all_node, -p.lmr_pv_node * 1024);
             assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
