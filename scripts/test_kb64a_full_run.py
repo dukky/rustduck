@@ -66,6 +66,7 @@ class Run(unittest.TestCase):
         q.SUB, q.BATCH, q.PARAMS, q.FACTORISER, q.NET_BYTES, q.FT_WEIGHTS = 1000, 16, 64, 8, 128, 32
         q.STALL, q.POLL, q.MIN_FREE = 2, 0.005, 0
         q.gpu_state = lambda: (self.watts, 60)
+        q.free_bytes = lambda: 40 << 30     # not this machine's
         self.watts = 150.0
         for name in ("nnue-trainer", "nnue-trainer-cuda"):
             p = t / name
