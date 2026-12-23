@@ -169,7 +169,7 @@ Commands, in order (route B):
 ```bash
 # on the desktop, once: the training data into R2 (about 2.4 hours; see the trial's README for PINS)
 python3 scripts/vast_trial/r2.py upload $PINS
-# on the machine, as root, image nvidia/cuda:12.8.1-base-ubuntu24.04, with r2.env (read key only), val/ and Hm1.bin copied to /root/kb64a
+# on the machine, as root, image nvidia/cuda:12.8.1-base-ubuntu24.04, with r2.py, r2.env (read key only), val/ and Hm1.bin copied to /root/kb64a
 apt-get update; apt-get install -y git procps curl build-essential python3 cuda-nvcc-12-8 cuda-cudart-dev-12-8 cuda-driver-dev-12-8
 curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1; . ~/.cargo/env
 cd /root/kb64a; git clone -q -b kb64a-full-prep https://github.com/dukky/rustduck.git src; git -C src log -1 --oneline   # the reviewed commit
