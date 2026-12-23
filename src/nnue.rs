@@ -34,6 +34,7 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::hugemem::HugeBuf;
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
@@ -1369,8 +1370,6 @@ pub(crate) struct Accumulator {
 }
 
 impl Accumulator {
-    const ZERO: Self = Self { v: [[0; H]; 2] };
-
     /// From scratch, for the active layout.
     #[cfg(test)]
     pub(crate) fn refresh(net: &Network, board: &Board) -> Self {
@@ -1411,7 +1410,7 @@ type PieceBBs = [[u64; 6]; 2];
 /// Finny-table entry: the accumulator of one perspective in one king
 /// context for the pieces in `bb`. Refreshing applies only the difference
 /// between `bb` and the new position, then stores the result back.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct CacheEntry {
     acc: [i16; H],
@@ -1674,12 +1673,14 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// The accumulator of each ply of `stack`, kept apart so the small
     /// per-ply records that `push_move` writes on every move stay dense
     /// (and cache-resident) instead of one per 6 KB accumulator.
-    accs: RefCell<Vec<Accumulator>>,
+    /// In huge pages, like the finny table: both are read and written by
+    /// every evaluation. `accs.len() >= stack.len()`.
+    accs: RefCell<HugeBuf<Accumulator>>,
     computed: Cell<usize>,
     top: usize,
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
-    cache: RefCell<Vec<CacheEntry>>,
+    cache: RefCell<HugeBuf<CacheEntry>>,
     _layout: PhantomData<L>,
 }
 
@@ -1694,19 +1695,16 @@ impl<L: Layout> Eq for NnueState<L> {}
 impl<L: Layout> NnueState<L> {
     pub(crate) fn new(net: Arc<Network>, board: &Board) -> Self {
         assert_eq!(net.kb, L::KB, "net has {} king buckets, layout needs {}", net.kb, L::KB);
-        let cache = if L::REFRESH {
-            vec![CacheEntry { acc: net.ft_b, bb: [[0; 6]; 2] }; 2 * L::KB * 2]
-        } else {
-            Vec::new()
-        };
+        // SAFETY (both): all-zero is a valid `CacheEntry` / `Accumulator`.
+        let mut cache = unsafe { if L::REFRESH { head::hot_table::<CacheEntry>(2 * L::KB * 2) } else { HugeBuf::zeroed(0) } };
+        cache.iter_mut().take(2 * L::KB * 2).for_each(|e| e.acc = net.ft_b);
+        let accs = unsafe { head::hot_table::<Accumulator>(1) };
         let mut v = Vec::with_capacity(256);
         v.push(Slot::EMPTY);
-        let mut a = Vec::with_capacity(256);
-        a.push(Accumulator::ZERO);
         let mut s = Self {
             net,
             stack: RefCell::new(v),
-            accs: RefCell::new(a),
+            accs: RefCell::new(accs),
             computed: Cell::new(0),
             top: 0,
             cache: RefCell::new(cache),
@@ -1716,7 +1714,13 @@ impl<L: Layout> NnueState<L> {
         s
     }
 
-    /// Rebuild from scratch and reset the stack to one entry.
+    /// Whether this state evaluates with `net`.
+    pub(crate) fn uses(&self, net: &Arc<Network>) -> bool {
+        Arc::ptr_eq(&self.net, net)
+    }
+
+    /// Rebuild from scratch and reset the stack to one entry. The finny table
+    /// stays: its entries hold for the net, whatever the position.
     pub(crate) fn refresh(&mut self, board: &Board) {
         self.top = 0;
         self.computed.set(0);
@@ -1742,7 +1746,13 @@ impl<L: Layout> NnueState<L> {
         if self.top == stack.len() {
             cold_path();
             stack.push(Slot::EMPTY);
-            self.accs.get_mut().push(Accumulator::ZERO);
+            let accs = self.accs.get_mut();
+            if self.top == accs.len() {
+                // SAFETY: all-zero is a valid `Accumulator`.
+                let mut more = unsafe { HugeBuf::zeroed(2 * accs.len()) };
+                more[..accs.len()].copy_from_slice(accs);
+                *accs = more;
+            }
         }
         let (below, above) = stack.split_at_mut(self.top);
         let slot = &mut above[0];
@@ -1929,7 +1939,7 @@ struct Dst<'a> {
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
 /// pass; a perspective marked for refresh is rebuilt from the finny table.
 #[inline(always)]
-fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<Vec<CacheEntry>>) {
+fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<HugeBuf<CacheEntry>>) {
     apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None);
 }
 
@@ -1943,7 +1953,7 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -1964,7 +1974,7 @@ fn apply_delta_i16<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -1978,7 +1988,7 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -1992,7 +2002,7 @@ fn apply_delta_pair<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2006,7 +2016,7 @@ fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2020,7 +2030,7 @@ fn apply_delta_i8<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2034,7 +2044,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     mut act: Option<&mut head::Scratch>,

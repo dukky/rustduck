@@ -6,6 +6,7 @@ mod emit;
 mod eval;
 mod evalcache;
 mod eval_params;
+mod hugebox;
 mod hugemem;
 mod movegen;
 mod nnue;
@@ -628,7 +629,14 @@ impl Board {
         if self.hce_live {
             self.eval_acc = self.recompute_eval_acc();
         }
-        self.nnue = net.map(|n| Box::new(nnue::NnueState::new(n, self)));
+        let old = self.nnue.take();
+        self.nnue = net.map(|n| match old {
+            Some(mut st) if st.uses(&n) => {
+                st.refresh(self);
+                st
+            }
+            _ => Box::new(nnue::NnueState::new(n, self)),
+        });
     }
 
     /// Keep the handcrafted accumulator live with a net attached, for the
@@ -1157,8 +1165,8 @@ struct EngineState {
     continuation_history: ContinuationHistoryTable,
     capture_history: CaptureHistoryTable,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
-    pawn_history: Box<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
-    corr: Box<search::CorrectionHistory>,
+    pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
+    corr: hugebox::HugeBox<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
     searches_since_decay: u8,
@@ -1187,7 +1195,7 @@ struct EngineState {
     /// Lazy SMP helper threads' state (Threads - 1 of them, created by the
     /// first multi-threaded `go`). Each keeps its own history, killers, eval
     /// cache and correction history across searches; only `tt` is shared.
-    helpers: Vec<EngineState>,
+    helpers: Vec<hugebox::HugeBox<EngineState>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1234,7 +1242,8 @@ impl EngineState {
             counter_moves: [[[None; 64]; 64]; 2],
             continuation_history: [[[0; 64]; 6]; 768],
             capture_history: [[[[0; 6]; 64]; 6]; 2],
-            pawn_history: Box::new([[[0; 64]; 12]; search::PAWN_HIST_SLOTS]),
+            // SAFETY: all-zero is a valid table of integers.
+            pawn_history: unsafe { hugebox::HugeBox::zeroed() },
             corr: search::CorrectionHistory::new_boxed(),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
@@ -1429,7 +1438,7 @@ fn uci_main() {
     let input = spawn_input_reader();
     let mut board = Board::new();
     board.set_startpos();
-    let mut engine = EngineState::new();
+    let mut engine = hugebox::HugeBox::new(EngineState::new());
     // Counts `go` commands in the same order the reader numbered them.
     let mut go_seq = 0u64;
 

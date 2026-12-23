@@ -162,7 +162,7 @@ impl CorrIdx {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct CorrectionHistory {
     /// [side to move][CK_* slice][key slot]
     tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
@@ -171,8 +171,9 @@ pub(crate) struct CorrectionHistory {
 }
 
 impl CorrectionHistory {
-    pub(crate) fn new_boxed() -> Box<Self> {
-        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2] })
+    pub(crate) fn new_boxed() -> crate::hugebox::HugeBox<Self> {
+        // SAFETY: all-zero is a valid table of integers.
+        unsafe { crate::hugebox::HugeBox::zeroed() }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -1553,12 +1554,12 @@ fn aspiration_search(
 /// (single-threaded ones included) probe a large stack frame on entry.
 #[inline(never)]
 #[cold]
-fn take_helpers(engine: &mut EngineState) -> Vec<EngineState> {
+fn take_helpers(engine: &mut EngineState) -> Vec<crate::hugebox::HugeBox<EngineState>> {
     let mut helpers = std::mem::take(&mut engine.helpers);
     let want = engine.threads - 1;
     helpers.truncate(want);
     while helpers.len() < want {
-        helpers.push(engine.helper_clone());
+        helpers.push(crate::hugebox::HugeBox::new(engine.helper_clone()));
     }
     for h in helpers.iter_mut() {
         engine.sync_helper(h);
