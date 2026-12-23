@@ -178,7 +178,7 @@ tunables! {
     // LMR for non-killer quiets: r -= LmrHistOffset1024 + h * LmrHistMul1024 / 16384 (1/1024
     // ply), replacing the old LmrPriority1024 step for positive-history quiets; defaults fitted
     // to match that step on average (see search.rs). LmrHistContinuous = 0 restores the old step.
-    lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
+    lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
 }
