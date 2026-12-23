@@ -645,9 +645,11 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     engine.threads = 1;
     engine.set_hash(BENCH_HASH_MB);
 
+    crate::replay::begin();
+    let fens = crate::replay::fens(BENCH_FENS.as_slice());
     let start = Instant::now();
     let mut total_nodes = 0u64;
-    for fen in BENCH_FENS {
+    for fen in &fens {
         engine.clear_for_new_game();
         handle_position(&format!("position fen {}", fen), board, engine);
         handle_go(&format!("go depth {}", depth), board, engine);
@@ -655,6 +657,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     }
     let ms = (start.elapsed().as_millis() as u64).max(1);
 
+    crate::replay::end(total_nodes);
     engine.own_book = saved_book;
     engine.threads = saved_threads;
     engine.set_hash(saved_hash);

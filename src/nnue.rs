@@ -2031,6 +2031,7 @@ impl<L: Layout> NnueState<L> {
                     } else {
                         apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     };
+                    if crate::replay::DIAG_ON { let r = crate::replay::st(); r.evals += 1; r.nnz += sc.n as u64; r.trace.push(3 << 30); }
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
                     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
                 });
@@ -2186,8 +2187,19 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
+        if crate::replay::DIAG_ON && !L::REFRESH { unreachable!() }
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
+            if crate::replay::DIAG_ON {
+                // bit 31: refresh marker with its cache entry; then the rows, bit 30.
+                let t = &mut crate::replay::st().trace;
+                let idx = pi * 2 * L::KB + k.slot();
+                t.push(1 << 31 | idx as u32);
+                for c2 in 0..2 { for ty in 0..6 {
+                    let mut x = c[idx].bb[c2][ty] ^ m.bb[c2][ty];
+                    while x != 0 { t.push(1 << 30 | feature_ck(persp, c2, ty, x.trailing_zeros() as u8, k) as u32); x &= x - 1; }
+                } }
+            }
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
@@ -2207,6 +2219,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             continue;
         }
         let f = |lane: usize| R::get(net, d.row(pi, lane, k));
+        if crate::replay::DIAG_ON { for l in 0..d.n { crate::replay::st().trace.push(d.row(pi, l, k) as u32); } }
         let (a0, s0) = (f(0), f(1));
         let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {

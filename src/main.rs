@@ -10,6 +10,7 @@ mod hugebox;
 mod hugemem;
 mod movegen;
 mod nnue;
+mod replay;
 mod picklist;
 mod psqt;
 mod search;
