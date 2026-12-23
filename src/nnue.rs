@@ -1471,6 +1471,7 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
 
 /// Room for the rows to add and to subtract in a refresh (`diff_rows`): not
 /// initialised, as zeroing it cost more than filling it.
+#[cfg(target_arch = "x86_64")]
 type RowBuf<'a, R> = [[std::mem::MaybeUninit<&'a R>; 64]; 2];
 
 /// The rows that turn `old` into `new` for perspective `persp` in king
@@ -3475,6 +3476,37 @@ mod tests {
         // ((22500*3 - 65025*2 + 400*7)/255 + 11)*400/16320 = (-234+11)*400/16320
         assert_eq!(want_w, -5);
         assert_eq!(want_b, -12);
+    }
+
+    /// The byte copy of the output weights (`head::OutW`) holds +-127 only, so
+    /// one weight of +-128 must send the net to the i16 weights: as a byte,
+    /// +128 reads as -128.
+    #[test]
+    fn output_weights_of_128_use_the_wide_path() {
+        let base = Network::random(5, 64, 100);
+        for (w, small) in [(127i16, true), (-127, true), (128, false), (-128, false)] {
+            // Neuron 3 is saturated in every position and has weight `w`.
+            let mut ft_b = base.ft_b;
+            ft_b[3] = 3000;
+            let mut out_w: Vec<i16> = base.out_w[..2 * BUCKETS].iter().flat_map(|o| o.w).collect();
+            out_w.chunks_exact_mut(H).for_each(|half| half[3] = w);
+            let net = Network::from_parts(base.ft_i16().into_owned(), ft_b, out_w, base.out_b);
+            let net = Arc::new(net.with_ft_kind(net.auto).unwrap());
+            let mut board = Board::new();
+            board.set_fen(FENS[1]);
+            board.attach_nnue(Some(net.clone()));
+            let mut legal = Vec::new();
+            board.generate_legal_moves(false, &mut legal);
+            board.make_move(legal[0]);
+            let (full, n) = (Accumulator::refresh(&net, &board), board.bb.occ_all().count_ones());
+            for stm in [Color::White, Color::Black] {
+                // The first evaluation is the fused update's, the second reads the finished accumulator.
+                let st = board.nnue.as_ref().unwrap().clone();
+                assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "weight {w}");
+                assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "weight {w}");
+            }
+            assert_eq!(net.small_out, small, "weight {w}");
+        }
     }
 
     #[test]

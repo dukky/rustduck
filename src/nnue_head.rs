@@ -1635,13 +1635,10 @@ pub(crate) mod kernels {
                                         _mm256_maskz_compress_epi16(keep, bw),
                                     );
                                     n += keep.count_ones() as usize;
-                                    bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
                                 } else {
                                     let z = _mm512_cmpeq_epi32_mask(v, lo) as usize;
                                     n = push8z(nnz, n, bv, z & 0xFF);
-                                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
-                                    n = push8z(nnz, n, bv, z >> 8);
-                                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                                    n = push8z(nnz, n, _mm_add_epi16(bv, _mm_set1_epi16(8)), z >> 8);
                                 }
                         }};
                     }
@@ -1649,6 +1646,9 @@ pub(crate) mod kernels {
                     for i in (64..HALF).step_by(64) {
                         let u = step!(i);
                         activate!(i - 64, v);
+                        // 16 chunks a step, in whichever form the flavour uses.
+                        bv = _mm_add_epi16(bv, _mm_set1_epi16(16));
+                        bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
                         v = u;
                     }
                     activate!(HALF - 64, v);
