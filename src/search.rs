@@ -717,7 +717,6 @@ fn tt_refine_eval(tt_entry: Option<crate::tt::TTEntry>, mut se: i32, ply: usize)
     se
 }
 
-#[derive(Default)]
 struct PickerBufs {
     // Share the picker lifetime and allocation pool. Only prior moves
     // need a malus, so a cutoff move never enters either list.
@@ -732,17 +731,28 @@ struct PickerBufs {
 }
 
 impl PickerBufs {
-    /// Empty all lists and make room for as many moves as the generator can
-    /// write, so `push_either` never reallocates.
+    /// Empty lists with room for as many moves as the generator can write, so
+    /// `push_either` never reallocates.
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            quiets_tried: Vec::with_capacity(PICK_CAP),
+            captures_tried: Vec::with_capacity(PICK_CAP),
+            good_captures: Vec::with_capacity(SCORED_CAP),
+            bad_captures: Vec::with_capacity(SCORED_CAP),
+            priority_quiets: QuietList::default(),
+            quiets: QuietList::default(),
+            unscored_quiets: Vec::with_capacity(PICK_CAP),
+        })
+    }
+
+    /// Empty the move lists; they keep the room `new` made.
+    #[inline(always)]
     fn clear(&mut self) {
-        for v in [&mut self.good_captures, &mut self.bad_captures] {
-            v.clear();
-            v.reserve(SCORED_CAP);
-        }
+        self.good_captures.clear();
+        self.bad_captures.clear();
         self.priority_quiets.clear();
         self.quiets.clear();
         self.unscored_quiets.clear();
-        self.unscored_quiets.reserve(PICK_CAP);
     }
 }
 
@@ -829,7 +839,7 @@ impl MovePicker {
         let params = &engine.search_params;
         let mut bufs = PICKER_BUF_POOL
             .with(|pool| pool.borrow_mut().pop())
-            .unwrap_or_default();
+            .unwrap_or_else(PickerBufs::new);
         bufs.clear();
 
         let side = board.side_to_move;
