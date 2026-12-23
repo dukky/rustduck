@@ -618,6 +618,26 @@ const _: () = assert!(HISTORY_MAX <= i16::MAX as i32);
 
 /// Linear in depth: 82% of fail highs happen at depth 1-3, where 16 * d^2
 /// gave 16..144 and barely trained the tables (search-diagnosis-2026-11-19).
+impl SearchParams {
+    /// A pruning margin (cp) under the joint scale.
+    #[inline(always)]
+    fn margin(&self, cp: i32) -> i32 {
+        cp * self.prune_margin_pct / 100
+    }
+
+    /// A move-count limit under the joint scale, never below one move.
+    #[inline(always)]
+    fn move_limit(&self, n: usize) -> usize {
+        if self.prune_margin_pct == 100 { n } else { (n * self.prune_margin_pct as usize / 100).max(1) }
+    }
+
+    /// A depth reduction under the joint scale; `r` in any unit.
+    #[inline(always)]
+    fn reduce(&self, r: i32, depth: i32) -> i32 {
+        if self.reduce_pct == 100 || depth < self.reduce_pct_min_depth { r } else { (r * self.reduce_pct).div_euclid(100) }
+    }
+}
+
 fn history_bonus(depth: i32) -> i32 {
     (crate::tunables::history_bonus_mul() * depth).min(crate::tunables::history_bonus_max())
 }
@@ -2106,7 +2126,7 @@ fn negamax_body(
             } else {
                 crate::tunables::razor_margin_d2()
             };
-            if se + margin <= alpha {
+            if se + engine.search_params.margin(margin) <= alpha {
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
         }
@@ -2124,7 +2144,7 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
-            if se - margin >= beta {
+            if se - engine.search_params.margin(margin) >= beta {
                 return se;
             }
         }
@@ -2143,7 +2163,7 @@ fn negamax_body(
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
-        if has_non_pawn && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
+        if has_non_pawn && static_eval.is_some_and(|se| se >= beta + engine.search_params.margin(crate::tunables::nmp_eval_margin())) {
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
             let old_fullmove = board.fullmove_number;
@@ -2162,7 +2182,12 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div;
+            let p = &engine.search_params;
+            // In 1/1024 ply as for the late moves, rounded to nearest.
+            let plies = p.null_reduction_base + depth / p.null_reduction_depth_div;
+            let reduction = (p.reduce((plies + 1) * crate::tunables::LMR_ONE, depth) + crate::tunables::LMR_ONE / 2)
+                .div_euclid(crate::tunables::LMR_ONE)
+                - 1;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2209,7 +2234,7 @@ fn negamax_body(
         && depth >= crate::tunables::probcut_min_depth()
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
-        let probcut_beta = beta + crate::tunables::probcut_margin();
+        let probcut_beta = beta + engine.search_params.margin(crate::tunables::probcut_margin());
         let tt_says_no = tt_entry
             .map(|e| {
                 e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
@@ -2337,7 +2362,7 @@ fn negamax_body(
         && crate::tunables::futility_hist_mul() == 0
         && crate::tunables::lmp_hist_mul_16() == 0;
     let node_futility = static_eval.map_or(i32::MAX, |se| {
-        se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2
+        se + engine.search_params.margin(crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2)
     });
     futile_node &= node_futility <= alpha;
 
@@ -2358,6 +2383,7 @@ fn negamax_body(
                     3 => engine.search_params.lmp_limit_d3,
                     _ => usize::MAX,
                 };
+                let lmp_limit = if lmp_limit == usize::MAX { lmp_limit } else { engine.search_params.move_limit(lmp_limit) };
                 if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
                     best = best.max(node_futility);
                 }
@@ -2483,6 +2509,7 @@ fn negamax_body(
                 2 => engine.search_params.lmp_limit_d2,
                 _ => engine.search_params.lmp_limit_d3,
             };
+            limit = engine.search_params.move_limit(limit);
             // Good history lets a quiet through the move-count gate later, bad
             // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
             if crate::tunables::lmp_hist_mul_16() != 0 {
@@ -2522,7 +2549,7 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2 + history_margin
+                se + engine.search_params.margin(crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2) + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -2561,7 +2588,7 @@ fn negamax_body(
             // opponent does not attack (a line opened by the move would have
             // attacked `from`), so its exchange is worth at least 0. An
             // empty map means the node did not compute one.
-            let threshold = -(crate::tunables::see_quiet_margin() * depth * depth + history_margin);
+            let threshold = -(engine.search_params.margin(crate::tunables::see_quiet_margin() * depth * depth) + history_margin);
             let attacked = picker.maps.all;
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
@@ -2586,7 +2613,7 @@ fn negamax_body(
             && !see_ge(
                 board,
                 mv,
-                -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
+                -engine.search_params.margin(crate::tunables::see_capture_margin() * depth) - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
             )
         {
             continue;
@@ -2693,6 +2720,8 @@ fn negamax_body(
                 {
                     r -= crate::tunables::lmr_child_eval_1024();
                 }
+                // The joint scale acts on the finished sum, so its adjustments scale too.
+                let r = engine.search_params.reduce(r, depth);
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA

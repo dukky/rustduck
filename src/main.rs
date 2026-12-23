@@ -1163,6 +1163,13 @@ struct SearchParams {
     tm_opponent_clock_pct: i32,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
+    /// Joint scales in percent (100 = off), to move a whole system at once:
+    /// every pruning margin and move-count limit (less = prune more), and every
+    /// depth reduction, late moves and null move (more = reduce more).
+    prune_margin_pct: i32,
+    reduce_pct: i32,
+    /// As `reduce_pct`, only for nodes at least this deep (0 = all).
+    reduce_pct_min_depth: i32,
 }
 
 impl Default for SearchParams {
@@ -1192,6 +1199,9 @@ impl Default for SearchParams {
             tm_base_pct: 107,
             tm_opponent_clock_pct: 25,
             rule50_div: 180,
+            prune_margin_pct: 100,
+            reduce_pct: 100,
+            reduce_pct_min_depth: 0,
         }
     }
 }
@@ -1515,6 +1525,10 @@ fn uci_main() {
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
+            // Joint scales: listed in every build, or match runners drop them.
+            println!("option name PruneMarginPct type spin default 100 min 30 max 300");
+            println!("option name ReducePct type spin default 100 min 30 max 300");
+            println!("option name ReducePctMinDepth type spin default 0 min 0 max 30");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).

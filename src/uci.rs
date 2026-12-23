@@ -252,6 +252,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmrmindepth" => engine.search_params.lmr_min_depth = v.clamp(1, 12),
             "lmrextradepth" => engine.search_params.lmr_extra_depth = v.clamp(1, 16),
             "tmopponentclockpct" => engine.search_params.tm_opponent_clock_pct = v.clamp(-50, 50),
+            "prunemarginpct" => engine.search_params.prune_margin_pct = v.clamp(30, 300),
+            "reducepct" => engine.search_params.reduce_pct = v.clamp(30, 300),
+            "reducepctmindepth" => engine.search_params.reduce_pct_min_depth = v.clamp(0, 30),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
             _ => {
                 // SPSA builds (`--features tune`): the table depends on two of them.
