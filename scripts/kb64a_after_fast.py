@@ -12,6 +12,7 @@ While `games` runs, this machine's OpenBench worker is stopped; it is started ag
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -167,8 +168,10 @@ def agrees(net, fix, **env):
 
 
 def games(rehearse):
-    sys.path.insert(0, str(REPO / "scripts"))
-    from head_check import rec_to_fen
+    # By its path: with scripts/ on the module path, its queue.py would hide Python's own `queue`.
+    spec = importlib.util.spec_from_file_location("head_check", REPO / "scripts/head_check.py")
+    head_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(head_check)
     found = the_net(RUN)
     if not found:
         raise Bad(f"no whole net in {RUN}")
@@ -179,9 +182,16 @@ def games(rehearse):
     say(f"net {net.name} {done['sha256'][:8]} is home and whole")
     with Worker():
         fine = W / "fine.bin"
-        out = run(["taskset", "-c", CPUS, TRAINER, "outfit", "--net", wts, "--data", W / "fit.bin", "--king-buckets", LAYOUT, "--threads", THREADS,
-                   *[x for v in VALS.values() for x in ("--val", v)], "--out", fine])
-        (W / "outfit.log").write_text(out)
+        mine, old = {"weights": sha(wts), "fit": prepared["fit"]}, W / "OUTFIT.json"
+        if old.exists() and json.loads(old.read_text()) == mine | {"fine": sha(fine) if fine.exists() else None}:
+            say("the fit of an earlier attempt is used again")
+            out = (W / "outfit.log").read_text()
+        else:
+            old.unlink(missing_ok=True)
+            out = run(["taskset", "-c", CPUS, TRAINER, "outfit", "--net", wts, "--data", W / "fit.bin", "--king-buckets", LAYOUT, "--threads", THREADS,
+                       *[x for v in VALS.values() for x in ("--val", v)], "--out", fine])
+            (W / "outfit.log").write_text(out)
+            write("OUTFIT.json", mine | {"fine": sha(fine)})
         v = {(a, b): float(c) for a, b, c in re.findall(r"^(float|plain export|fitted export) (val-g1[39]|val-t80-mar)\.bin ([\d.]+)", out, re.M)}
         for s in VALS:
             say(f"{s}: plain export {v['plain export', s]:.7f}, finer output layer {v['fitted export', s]:.7f}")
@@ -190,7 +200,7 @@ def games(rehearse):
         kind = "fitted export"
         if any(v["fitted export", s] > v["plain export", s] for s in VALS):     # then the export without it: nothing is assumed about it
             kind = "plain export"
-            fine.unlink()
+            fine = W / "plain.bin"
             run([sys.executable, REPO / "scripts/net_pack.py", net, fine, "--hidden", "1536", "--kb", "64"])
             say("the finer output layer is worse on a held-out set: the PLAIN export is used, and rule 1 judges it")
         mean = (v[kind, "val-g19"] + v[kind, "val-t80-mar"]) / 2
@@ -200,7 +210,7 @@ def games(rehearse):
             write("CLOSED.json", {"mean": mean, "shipped": SHIPPED, "net": done["sha256"]})
             return False
         with VALS["val-g19"].open("rb") as f:
-            (W / "fens.txt").write_text("".join(rec_to_fen(f.read(32)) + "\n" for _ in range(2000)))
+            (W / "fens.txt").write_text("".join(head_check.rec_to_fen(f.read(32)) + "\n" for _ in range(2000)))
         fix = fixture(fine, "fixture-fine.txt")
         with ThreadPoolExecutor(5) as pool:
             jobs = [pool.submit(agrees, fine, fix), pool.submit(agrees, fine, fix, RUSTDUCK_NO_AVX512="1"),
