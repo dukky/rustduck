@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "retune-double-se-1222-r3",
+      "mode": "ltc"
+    }
+  ],
   "current": {
     "branch": "idea-evasion-lmr-1222-r2",
     "mode": "ltc",
@@ -220,6 +225,7 @@
     "6cb9cf9be5be286c72433c06fe07a35007a2e17a",
     "1941bc50137ecb7fa1f99c3ce079f9821ecba450",
     "711f79bba2c6cbc9185d8ee6228980d3ef7e6185",
-    "9a9803174da24fb04da51fddc683df56a6e19e29"
+    "9a9803174da24fb04da51fddc683df56a6e19e29",
+    "61222497c4b2ab903475051fceb7f0f4ed2af912"
   ]
 }
