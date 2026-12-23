@@ -175,7 +175,9 @@ python3 scripts/vast_trial/trial.py full cleanup     # destroys whatever this mo
 - **What leaves the house:** the training data (private bucket), the three held-out sets (for reading the loss only; never in the bucket), `Hm1.bin`, committed code, and the storage key that can only read. The key goes through the connection's input and is deleted after the download.
 - **The rehearsal** does the same on a cheap machine within $0.50 and 40 minutes in all: the 3 smallest training files, 7 short epochs of all three stages, and it kills the trainer once to see it go on from its checkpoint.
 
-Then `scripts/kb64a_full_after.sh <main checkout>` with its defaults, from the copy at home.
+Then `scripts/kb64a_after_fast.py` on the desktop, by itself: `watch` waits for a whole net at home. Rehearsed on 23 December with the rehearsal's net: READY for fixed-node games after 4 minutes
+and 10 seconds (fit of the finer output layer 3:56, everything else 14 s, nothing is compiled), and the neuron order with every test 9 minutes later, before any timed test. If the finer
+output layer is worse than the plain export on a held-out set, the plain export is used and judged by rule 1. The older `scripts/kb64a_full_after.sh` does the same in one thread and about 70 minutes.
 
 ## What was tested, and what was not
 
