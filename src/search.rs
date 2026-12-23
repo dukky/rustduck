@@ -196,6 +196,16 @@ impl CorrectionHistory {
         sum >> CORR_WEIGHT_SHIFT
     }
 
+    /// Start loading the entries `correction` will read. A pure hint, given
+    /// before the net runs, whose evaluation then hides the loads.
+    #[inline(always)]
+    fn prefetch(&self, idx: &CorrIdx) {
+        let t = &self.tables[idx.stm];
+        for k in 0..CK_COUNT {
+            crate::tt::prefetch_line(&t[k][idx.slots[k] as usize]);
+        }
+    }
+
     /// Raw static eval -> corrected static eval.
     #[inline]
     fn apply(&self, idx: &CorrIdx, raw: i32) -> i32 {
@@ -2057,16 +2067,13 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
-    let raw_static_eval = if in_check {
-        None
-    } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
-    };
-    let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
+    let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    let raw_static_eval = corr_idx.map(|ci| {
+        engine.corr.prefetch(&ci);
+        tt_entry
+            .and_then(|entry| entry.static_eval())
+            .unwrap_or_else(|| engine.eval_cache.eval(board, key))
+    });
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -2966,19 +2973,18 @@ fn quiescence(
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
-    let raw_static_eval = if in_check {
-        None
-    } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
-    };
+    let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    let raw_static_eval = corr_idx.map(|ci| {
+        engine.corr.prefetch(&ci);
+        tt_entry
+            .and_then(|entry| entry.static_eval())
+            .unwrap_or_else(|| engine.eval_cache.eval(board, key))
+    });
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
-        .map(|raw| scale_static_eval(board, raw, &engine.search_params))
-        .map(|raw| tt_refine_eval(tt_entry, engine.corr.apply(&CorrIdx::new(board, prev_move), raw), ply));
+        .zip(corr_idx)
+        .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
+        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
