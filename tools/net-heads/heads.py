@@ -234,7 +234,7 @@ def smoke(pin, shape, gpu):
             for flag, v in (("--val", val), ("--shuffle-buffer", 1048576), ("--init", before)):
                 if flag in cmd:
                     cmd[cmd.index(flag) + 1] = str(v)
-            r = subprocess.run([*PIN_CPUS, *cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment(), cwd=d)
+            r = subprocess.run([*(PIN_CPUS if gpu else []), *cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment(), cwd=d)
             text = r.stdout + r.stderr
             (d / f"{shape}-{stage}-{kind}.log").write_text(text)
             need(r.returncode == 0 and out.stat().st_size == net_bytes(shape, 64 if stage == "arm" else 1), f"smoke {shape} {stage} {kind}: {text[-300:]}")
