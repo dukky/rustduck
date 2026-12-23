@@ -244,13 +244,13 @@ pub(crate) mod avx512 {
             v_lo = _mm512_add_epi16(v_lo, sq_lo);
             v_hi = _mm512_add_epi16(v_hi, sq_hi);
         }
-        if lo != 0 {
-            // SAFETY: writes 32 u16s at dst; dst is valid for count + 32.
-            unsafe { _mm512_storeu_si512(dst as *mut _, _mm512_maskz_compress_epi16(lo, v_lo)) };
-        }
-        if hi != 0 {
-            // SAFETY: writes 32 u16s at dst + n_lo, n_lo <= count.
-            unsafe { _mm512_storeu_si512(dst.add(n_lo) as *mut _, _mm512_maskz_compress_epi16(hi, v_hi)) };
+        // Both halves are always stored: an empty one writes scratch only, and
+        // which half has targets is hard to predict.
+        // SAFETY: each writes 32 u16s, at dst and at dst + n_lo with n_lo at
+        // most the count; dst is valid for count + 32.
+        unsafe {
+            _mm512_storeu_si512(dst as *mut _, _mm512_maskz_compress_epi16(lo, v_lo));
+            _mm512_storeu_si512(dst.add(n_lo) as *mut _, _mm512_maskz_compress_epi16(hi, v_hi));
         }
         n_lo + hi.count_ones() as usize
     }
