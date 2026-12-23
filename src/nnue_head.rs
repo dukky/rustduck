@@ -1595,48 +1595,63 @@ pub(crate) mod kernels {
                         _mm256_set1_epi16(base as i16),
                         _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
                     );
-                    for i in (0..HALF).step_by(64) {
-                        // `lane` order: the pairs i..i + 64 are lanes 2i..2i + 128.
-                        let (a0, b0) = (delta(2 * i), delta(2 * i + 32));
-                        let (a1, b1) = (delta(2 * i + 64), delta(2 * i + 96));
-                        if DOT {
-                            // c in [0, 255], |w| <= 127: c * w fits i16, madd
-                            // sums two exact i32 products; each i32 lane sums
-                            // at most 2 * HALF / 64 products of <= 255^2 * 127.
-                            for (k, (c, o)) in [(a0, 2 * i), (a1, 2 * i + 64), (b0, 2 * i + 32), (b1, 2 * i + 96)].into_iter().enumerate() {
-                                let cw = _mm512_mullo_epi16(c, ld(w.w.as_ptr().add(o)));
-                                sum[k] = if $vnni {
-                                    _mm512_dpwssd_epi32(sum[k], cw, c)
-                                } else {
-                                    _mm512_add_epi32(sum[k], _mm512_madd_epi16(cw, c))
-                                };
-                            }
-                        }
-                        // mulhrs(a << 6, b) = (64ab + 2^14) >> 15 = (ab + 256) >> 9.
-                        let x0 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(a0), b0);
-                        let x1 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(a1), b1);
-                        let v = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(x0, x1));
-                        _mm512_storeu_si512(x.as_mut_ptr().add(i) as *mut __m512i, v);
-                        // Bit j: chunk j of these 16 is all zero.
-                        if $compress {
-                            // The nonzero chunks' numbers, packed in order by
-                            // one VPCOMPRESSW (the same list push8z builds).
-                            let keep = _mm512_test_epi32_mask(v, v);
-                            debug_assert!(n + 16 <= NNZ_BUF);
-                            _mm256_storeu_si256(
-                                nnz.as_mut_ptr().add(n) as *mut __m256i,
-                                _mm256_maskz_compress_epi16(keep, bw),
-                            );
-                            n += keep.count_ones() as usize;
-                            bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
-                        } else {
-                            let z = _mm512_cmpeq_epi32_mask(v, lo) as usize;
-                            n = push8z(nnz, n, bv, z & 0xFF);
-                            bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
-                            n = push8z(nnz, n, bv, z >> 8);
-                            bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
-                        }
+                    // The next lanes are updated before the last ones are
+                    // activated, as in `update_pw_body`.
+                    macro_rules! step {
+                        ($i:expr) => {{
+                            let o = 2 * $i;
+                            [delta(o), delta(o + 32), delta(o + 64), delta(o + 96)]
+                        }};
                     }
+                    macro_rules! activate {
+                        ($at:expr, $of:expr) => {{
+                            let (i, [a0, b0, a1, b1]) = ($at, $of);
+                                if DOT {
+                                    // c in [0, 255], |w| <= 127: c * w fits i16, madd
+                                    // sums two exact i32 products; each i32 lane sums
+                                    // at most 2 * HALF / 64 products of <= 255^2 * 127.
+                                    for (k, (c, o)) in [(a0, 2 * i), (a1, 2 * i + 64), (b0, 2 * i + 32), (b1, 2 * i + 96)].into_iter().enumerate() {
+                                        let cw = _mm512_mullo_epi16(c, ld(w.w.as_ptr().add(o)));
+                                        sum[k] = if $vnni {
+                                            _mm512_dpwssd_epi32(sum[k], cw, c)
+                                        } else {
+                                            _mm512_add_epi32(sum[k], _mm512_madd_epi16(cw, c))
+                                        };
+                                    }
+                                }
+                                // mulhrs(a << 6, b) = (64ab + 2^14) >> 15 = (ab + 256) >> 9.
+                                let x0 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(a0), b0);
+                                let x1 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(a1), b1);
+                                let v = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(x0, x1));
+                                _mm512_storeu_si512(x.as_mut_ptr().add(i) as *mut __m512i, v);
+                                // Bit j: chunk j of these 16 is all zero.
+                                if $compress {
+                                    // The nonzero chunks' numbers, packed in order by
+                                    // one VPCOMPRESSW (the same list push8z builds).
+                                    let keep = _mm512_test_epi32_mask(v, v);
+                                    debug_assert!(n + 16 <= NNZ_BUF);
+                                    _mm256_storeu_si256(
+                                        nnz.as_mut_ptr().add(n) as *mut __m256i,
+                                        _mm256_maskz_compress_epi16(keep, bw),
+                                    );
+                                    n += keep.count_ones() as usize;
+                                    bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
+                                } else {
+                                    let z = _mm512_cmpeq_epi32_mask(v, lo) as usize;
+                                    n = push8z(nnz, n, bv, z & 0xFF);
+                                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                                    n = push8z(nnz, n, bv, z >> 8);
+                                    bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+                                }
+                        }};
+                    }
+                    let mut v = step!(0);
+                    for i in (64..HALF).step_by(64) {
+                        let u = step!(i);
+                        activate!(i - 64, v);
+                        v = u;
+                    }
+                    activate!(HALF - 64, v);
                     let total = if DOT {
                         let wide = |v: __m512i| {
                             _mm512_add_epi64(
