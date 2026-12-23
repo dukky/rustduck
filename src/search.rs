@@ -848,6 +848,7 @@ impl MovePicker {
         pawn_slot: Option<usize>,
         maps: Option<ThreatMaps>,
         moves: &mut Vec<Move>,
+        prefetch_key: Option<u64>,
     ) -> Self {
         let captures_only = maps.is_none();
         let maps = maps.unwrap_or_default();
@@ -897,6 +898,9 @@ impl MovePicker {
             if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
                 debug_assert!(see(board, mv) < 0);
                 continue;
+            }
+            if let Some(key) = prefetch_key {
+                prefetch_child(key, board, mv, engine);
             }
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
@@ -2236,6 +2240,7 @@ fn negamax_body(
                 None,
                 None,
                 &mut search.move_buf,
+        None,
             );
             while let Some((mv, _)) = picker.next(board, engine) {
                 if !see_ge(board, mv, see_threshold) {
@@ -2320,6 +2325,7 @@ fn negamax_body(
         pawn_slot,
         Some(maps),
         &mut search.move_buf,
+        None,
     );
 
     prefetch_captures(key, board, &picker, engine);
@@ -3041,9 +3047,12 @@ fn quiescence(
         None,
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
         &mut search.move_buf,
+        crate::emit::vector_lists().then_some(key),
     );
 
-    prefetch_captures(key, board, &picker, engine);
+    if !crate::emit::vector_lists() {
+        prefetch_captures(key, board, &picker, engine);
+    }
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
