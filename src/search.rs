@@ -1971,6 +1971,14 @@ fn tb_score(wdl: i32, ply: usize) -> (i32, Bound) {
     }
 }
 
+/// Whether a node of remaining `depth` (StaleIirDepth or more) has only an
+/// entry StaleIirGap or more plies shallower. A gap of 0 turns the rule off.
+#[inline(always)]
+fn stale_entry(depth: i32, entry_depth: i32) -> bool {
+    let gap = crate::tunables::stale_iir_gap();
+    gap > 0 && depth >= crate::tunables::stale_iir_depth() && entry_depth + gap <= depth
+}
+
 #[cold]
 #[inline(never)]
 fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usize, engine: &mut EngineState, key: u64) -> Option<i32> {
@@ -2135,7 +2143,12 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
-    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+    // The same ply comes off a deep node whose only entry is from a much
+    // shallower search: its move and bound say little about this depth. The
+    // next visit finds an entry one ply short and searches the full depth.
+    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth()
+        || excluded.is_none() && tt_entry.is_some_and(|e| stale_entry(depth, e.depth as i32))
+    {
         depth -= 1;
     }
 
@@ -4401,6 +4414,34 @@ mod tests {
                 // No alternative exists. The unrestricted TT score describes
                 // the node with h8h7 available.
                 assert_eq!(score, 99, "verification depth {depth}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn stale_entry_needs_a_deep_node_and_a_wide_gap() {
+        for (depth, entry, want) in [(9, 4, true), (9, 5, false), (8, 0, false), (20, 15, true), (20, 16, false)] {
+            assert_eq!(stale_entry(depth, entry), want, "depth {depth}, entry {entry}");
+        }
+    }
+
+    /// Call site: the depth a node stores shows whether it lost the ply.
+    #[test]
+    fn a_node_with_only_a_stale_entry_is_searched_one_ply_shallower() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            for (entry, stored) in [(4, 8), (5, 9)] {
+                let mut board = Board::new();
+                board.set_fen("8/5pk1/6p1/8/8/6P1/5PK1/8 w - - 0 1");
+                let mv = parse_uci_move(&mut board, "f2f4").unwrap();
+                let mut engine = EngineState::new();
+                let key = board_hash(&board, &engine.zobrist);
+                engine.tt.store(key, entry, 0, None, Bound::Lower, Some(mv), false);
+                let mut search = Search::new(None);
+                negamax(
+                    &mut board, 9, -INF, INF, 1, &mut search, &mut engine,
+                    &mut vec![key], key, None, true, None, false,
+                );
+                assert_eq!(engine.tt.probe(key).unwrap().depth, stored, "entry of depth {entry}");
             }
         }).unwrap().join().unwrap();
     }

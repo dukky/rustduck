@@ -181,6 +181,10 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+    // IIR also where the table entry is StaleIirGap or more plies too shallow, from
+    // depth StaleIirDepth. StaleIirGap = 0 turns it off.
+    stale_iir_gap, "StaleIirGap", 5, 0, 20;
+    stale_iir_depth, "StaleIirDepth", 9, 4, 20;
 }
 
 #[cfg(test)]
