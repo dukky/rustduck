@@ -94,6 +94,10 @@ fn load(spec: &str) -> Vec<Rec> {
             let l = l.unwrap();
             let (id, rest) = l.split_once(" | ").unwrap();
             let mut r = encode(rest).unwrap();
+            // The engine prints half net units (src/eval.rs, NNUE_EVAL_DIV);
+            // training scores are in net units.
+            let net = 2 * i16::from_le_bytes([r[24], r[25]]);
+            r[24..26].copy_from_slice(&net.to_le_bytes());
             r[28..32].copy_from_slice(&id.parse::<u32>().unwrap().to_le_bytes());
             if sel.is_empty() || part(&r) == sel {
                 v.push(r);
@@ -219,6 +223,8 @@ fn gram(a: &Args) {
     shuffle(&mut recs, &mut Rng::new(5));
     let cap: usize = a.all("cap").pop().map_or(usize::MAX, |c| c.parse().unwrap());
     let mut ev = Eval::new(&p, sh);
+    // `--rhs-only 1`: the same positions with other targets; keeps the Gram matrix.
+    let only = !a.all("rhs-only").is_empty();
     for b in a.all("buckets").pop().unwrap_or("0,1,2,3,4,5,6,7").split(',').map(|b| b.parse::<usize>().unwrap()) {
         let t0 = std::time::Instant::now();
         let mine: Vec<&Rec> = recs.iter().filter(|r| out_bucket(u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize, 8) == b).take(cap).collect();
@@ -259,7 +265,9 @@ fn gram(a: &Args) {
             before = now;
             have = true;
             n += B;
-            syrk(&x, m, &mut g);
+            if !only {
+                syrk(&x, m, &mut g);
+            }
         }
         for i in 0..m {
             for k in 0..i {
@@ -269,6 +277,11 @@ fn gram(a: &Args) {
         let nf = n.max(1) as f32;
         g.iter_mut().for_each(|v| *v /= nf);
         rhs.iter_mut().for_each(|v| *v /= nf as f64);
+        if only {
+            let (n0, old) = floats(&format!("{}.{b}", a.get("out")));
+            assert_eq!(n0, n as u64);
+            g.copy_from_slice(&old[RHS * m..]);
+        }
         if !a.all("add").is_empty() {
             let (n0, old) = floats(&format!("{}.{b}", a.get("out")));
             let f = n0 as f64 / (n0 as f64 + n as f64);
