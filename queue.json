@@ -1,10 +1,6 @@
 {
   "pending": [
     {
-      "branch": "retune-double-se-1222-r3",
-      "mode": "ltc"
-    },
-    {
       "branch": "audit-see-size-1223",
       "mode": "nonreg"
     }

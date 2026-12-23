@@ -1084,3 +1084,4 @@
 {"branch": "kb64a-engine-1223", "logged_at": "2026-12-23T14:10:50Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "61222497c4b2ab903475051fceb7f0f4ed2af912"}
 {"branch": "audit-exact-fixes-1223", "logged_at": "2026-12-23T14:18:39Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "7a668647b6921b834dfa6423ee7b782842de253f"}
 {"branch": "audit-ep-key-1223", "logged_at": "2026-12-23T14:20:38Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "fdbfb217ba2706c9de8737488953c57467f54e58"}
+{"branch": "retune-double-se-1222-r3", "logged_at": "2026-12-23T14:39:46Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
