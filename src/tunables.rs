@@ -115,6 +115,10 @@ tunables! {
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
+    // Ordering bonus for a quiet check that loses nothing by exchange (0 = off), in history
+    // units. From a logistic fit of "this quiet cuts" on 96k searched quiets: such a check is
+    // worth 11,000-14,000 of continuation history at every depth, a losing one less than nothing.
+    safe_check_bonus, "SafeCheckBonus", 12000, 0, 30000;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the

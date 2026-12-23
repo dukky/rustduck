@@ -924,9 +924,37 @@ impl MovePicker {
         self.score_quiets_with(board, engine, Kernel::best());
     }
 
-    /// `score_quiets` with the given kernel (a scalar one for pawn history).
+    /// The scores by history, then the bonus for quiet checks that lose nothing
+    /// by exchange. They join the first list, so none waits behind the ordinary
+    /// quiets. Ordering only: they are pruned and reduced as before.
     #[inline(always)]
     fn score_quiets_with(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
+        let bonus = crate::tunables::safe_check_bonus();
+        if bonus == 0 {
+            return self.score_quiets_by_history(board, engine, kernel);
+        }
+        // Moves with a check are few, and only they need an exchange evaluation.
+        let mut checks = [None; 32];
+        let mut n = 0;
+        let ci = CheckInfo::new(board);
+        for &mv in &self.bufs.unscored_quiets {
+            if ci.gives_check(board, mv) && n < checks.len() && see_ge(board, mv, 0) {
+                checks[n] = Some(mv);
+                n += 1;
+            }
+        }
+        self.score_quiets_by_history(board, engine, kernel);
+        let PickerBufs { priority_quiets, quiets, .. } = &mut **self.bufs;
+        for &mv in checks[..n].iter().flatten() {
+            if let Some(score) = quiets.remove(mv).or_else(|| priority_quiets.remove(mv)) {
+                priority_quiets.push(mv, score + bonus);
+            }
+        }
+    }
+
+    /// The quiets' scores by history, with the given kernel (a scalar one for pawn history).
+    #[inline(always)]
+    fn score_quiets_by_history(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
         #[cfg(not(target_arch = "x86_64"))]
         let _ = kernel;
         let side = board.side_to_move;
@@ -4738,6 +4766,21 @@ mod tests {
                 second.push((mv, score.max(h) + esc));
             }
         }
+        // Safe quiet checks leave their list for the end of the first one.
+        let bonus = crate::tunables::safe_check_bonus();
+        let ci = CheckInfo::new(board);
+        for &mv in moves.iter().filter(|&&mv| bonus != 0 && Some(mv) != tt && !is_tactical_move(board, mv)) {
+            if ci.gives_check(board, mv) && see(board, mv) >= 0 {
+                for from_second in [true, false] {
+                    let list = if from_second { &mut second } else { &mut first };
+                    if let Some(i) = list.iter().position(|e| e.0 == mv) {
+                        let (_, score) = list.swap_remove(i);
+                        first.push((mv, score + bonus));
+                        break;
+                    }
+                }
+            }
+        }
         let mut picks: Vec<Move> = moves.iter().copied().filter(|&mv| Some(mv) == tt).collect();
         for mut list in [good, first, second, bad] {
             while !list.is_empty() {
@@ -4818,6 +4861,40 @@ mod tests {
                 }
             }
             assert!(quiets > 50_000, "{quiets}");
+        }).unwrap().join().unwrap();
+    }
+
+    /// With empty histories a safe quiet check comes first and a losing one keeps
+    /// its place; a safe check with a bad history still precedes ordinary quiets.
+    #[test]
+    fn only_safe_quiet_checks_are_ordered_first() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            // Ra5+ is safe, Re4+ loses the rook to the king.
+            board.set_fen("8/8/8/4k3/R7/8/8/6K1 w - - 0 1");
+            let order = |board: &mut Board, engine: &EngineState| {
+                let mut buf = Vec::new();
+                board.generate_legal_moves(false, &mut buf);
+                let maps = node_threat_maps(board, &engine.search_params);
+                let mut p = MovePicker::new(board, engine, None, None, None, &[None, None], None, Some(maps), &mut buf);
+                std::iter::from_fn(|| p.next(board, engine)).map(|m| move_to_uci(m.0)).collect::<Vec<_>>()
+            };
+            let checks = |board: &mut Board| {
+                let ci = CheckInfo::new(board);
+                let mut buf = Vec::new();
+                board.generate_legal_moves(false, &mut buf);
+                buf.into_iter().filter(|&m| ci.gives_check(board, m)).map(|m| (move_to_uci(m), see(board, m) >= 0)).collect::<Vec<_>>()
+            };
+            let found = checks(&mut board);
+            let good: Vec<_> = found.iter().filter(|c| c.1).map(|c| c.0.clone()).collect();
+            let bad: Vec<_> = found.iter().filter(|c| !c.1).map(|c| c.0.clone()).collect();
+            assert!(!good.is_empty() && !bad.is_empty(), "{found:?}");
+            let got = order(&mut board, &engine);
+            assert!(got[..good.len()].iter().all(|m| good.contains(m)), "{got:?} {found:?}");
+            // A bad history moves no safe check behind an ordinary quiet.
+            engine.history.as_flattened_mut().as_flattened_mut().as_flattened_mut().as_flattened_mut().fill(-10_000);
+            let got = order(&mut board, &engine);
+            assert!(got[..good.len()].iter().all(|m| good.contains(m)), "{got:?}");
         }).unwrap().join().unwrap();
     }
 }
