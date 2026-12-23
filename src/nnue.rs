@@ -765,12 +765,14 @@ struct I8Rows {
     rows: usize,
     /// Bytes per row: H (`ROW_I8`, `ROW_I8X4`) or `I10::BYTES` (`ROW_I10`).
     stride: usize,
+    /// Unused rows after each weight set.
+    gap: usize,
 }
 
 impl I8Rows {
     fn empty() -> Self {
         // SAFETY: all-zero is a valid `Line`.
-        Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0, stride: H }
+        Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0, stride: H, gap: 0 }
     }
 
     /// Rows of `w >> shift` (shift 0 or 2); `None` unless every weight
@@ -784,7 +786,7 @@ impl I8Rows {
         // SAFETY: the buffer holds ft_w.len() bytes.
         let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut i8, ft_w.len()) };
         b.iter_mut().zip(ft_w).for_each(|(b, &w)| *b = (w >> shift) as i8);
-        Some(Self { lines, rows: ft_w.len() / H, stride: H })
+        Some(Self { lines, rows: ft_w.len() / H, stride: H, gap: 0 })
     }
 
     /// Rows straight from the packed file's i8 feature bytes, each stored
@@ -795,7 +797,20 @@ impl I8Rows {
         // SAFETY: the buffer holds bytes.len() bytes.
         let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut i8, bytes.len()) };
         b.iter_mut().zip(bytes).for_each(|(b, &x)| *b = (x as i8) << shl);
-        Self { lines, rows: bytes.len() / H, stride: H }
+        Self { lines, rows: bytes.len() / H, stride: H, gap: 0 }
+    }
+
+    /// Experiment: `SETGAP` unused rows after each weight set, so that the same feature of different
+    /// sets no longer falls into the same L2 cache set (a set is 18 * 64 KB).
+    fn space_sets(self) -> Self {
+        let gap = std::env::var("SETGAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0usize);
+        let (row, set) = (self.stride / 64, INPUTS * self.stride / 64);
+        // SAFETY: all-zero is a valid `Line`.
+        let mut lines = unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(self.lines.len() + self.rows / INPUTS * gap * row) };
+        for (d, o) in lines.chunks_mut(set + gap * row).zip(self.lines.chunks_exact(set)) {
+            d[..set].copy_from_slice(o);
+        }
+        Self { lines, gap, ..self }
     }
 
     /// Turn `ROW_I8X4` rows into paired rows of block width `w` in
@@ -862,14 +877,14 @@ impl I8Rows {
                 lo[byte] |= ((w & 3) as u8) << shift;
             }
         }
-        Some(Self { lines, rows, stride: I10::BYTES })
+        Some(Self { lines, rows, stride: I10::BYTES, gap: 0 })
     }
 
     #[inline(always)]
     fn row(&self, f: usize) -> &[i8; H] {
         assert!(f < self.rows);
-        // SAFETY: rows * stride >= rows * H bytes were allocated and f < rows.
-        unsafe { &*((self.lines.as_ptr() as *const i8).add(f * self.stride) as *const [i8; H]) }
+        // SAFETY: `space_sets` allocated (rows + sets * gap) * stride bytes, f < rows.
+        unsafe { &*((self.lines.as_ptr() as *const i8).add((f + f / INPUTS * self.gap) * self.stride) as *const [i8; H]) }
     }
 }
 
@@ -1226,7 +1241,7 @@ impl Network {
                     ft8.pair(32);
                 }
                 let mut net = Self::from_parts_kb(AlignedI16::new(&[]), kb, ft_b, out_w, out_b);
-                (net.ft8, net.ft_kind, net.auto) = (ft8, kind, kind);
+                (net.ft8, net.ft_kind, net.auto) = (ft8.space_sets(), kind, kind);
                 net
             }
             None => {
@@ -1949,8 +1964,9 @@ impl<L: Layout> NnueState<L> {
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
+            let gap = k.base / INPUTS * self.net.ft8.gap;
             for i in 0..d.n {
-                prefetch_row(rows.wrapping_add(d.row(pi, i, k) * stride));
+                prefetch_row(rows.wrapping_add((d.row(pi, i, k) + gap) * stride));
             }
         }
     }
