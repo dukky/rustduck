@@ -50,6 +50,11 @@ const _: () = assert!(H1 == 16 || H1 == 32);
 /// i32 vectors of 8 L1 sums (x86 kernels).
 #[allow(dead_code)]
 const NV: usize = H1 / 8;
+/// Chunks per step of the first-layer kernels, enough sums side by side to
+/// hide the latency of the dot-product instructions: half the neurons need
+/// twice the chunks.
+#[allow(dead_code)]
+const FLIGHT: usize = if H1 == 16 { 4 } else { 2 };
 /// Export scale of every head parameter in the trainer's net file.
 const HEAD_Q: f32 = 8192.0;
 /// Pairwise inputs per perspective, and in all.
@@ -1069,15 +1074,15 @@ pub(crate) mod kernels {
     unsafe fn l1_sdot(w: &W1, x: &[u8; N_IN], nnz: &[u16]) -> [i32; H1] {
         // SAFETY: every chunk index is < CHUNKS, so all loads are in bounds.
         unsafe {
-            // Two chunks in flight: 2 * H1 / 4 accumulators hide the sdot latency.
+            // FLIGHT chunks in flight: 16 sums hide the sdot latency.
             const NR: usize = H1 / 4;
             let z = vdupq_n_s32(0);
-            let mut acc = [[z; NR]; 2];
+            let mut acc = [[z; NR]; FLIGHT];
             let xp = x.as_ptr() as *const u32;
             let wp = w.as_ptr();
             let mut i = 0;
-            while i + 1 < nnz.len() {
-                for s in 0..2 {
+            while i + FLIGHT <= nnz.len() {
+                for s in 0..FLIGHT {
                     let c = nnz[i + s] as usize;
                     let xv = vreinterpretq_s8_u32(vdupq_n_u32(xp.add(c).read_unaligned()));
                     for g in 0..NR / 4 {
@@ -1088,13 +1093,18 @@ pub(crate) mod kernels {
                         }
                     }
                 }
-                i += 2;
+                i += FLIGHT;
             }
-            if i < nnz.len() {
-                let c = nnz[i] as usize;
+            for (s, &c) in nnz[i..].iter().enumerate() {
+                let c = c as usize;
                 let xv = vreinterpretq_s8_u32(vdupq_n_u32(xp.add(c).read_unaligned()));
                 for r in 0..NR {
-                    acc[0][r] = sdot(acc[0][r], xv, vld1q_s8(wp.add(c * H1 * 4 + 16 * r)));
+                    acc[s][r] = sdot(acc[s][r], xv, vld1q_s8(wp.add(c * H1 * 4 + 16 * r)));
+                }
+            }
+            for s in 2..FLIGHT {
+                for r in 0..NR {
+                    acc[s - 2][r] = vaddq_s32(acc[s - 2][r], acc[s][r]);
                 }
             }
             let mut out = [0i32; H1];
@@ -1163,7 +1173,7 @@ pub(crate) mod kernels {
         let w = &net.w1[b].0;
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
-        let nnz = padded::<4>(&mut list, nnz.len());
+        let nnz = padded::<{ 2 * FLIGHT }>(&mut list, nnz.len());
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available.
         unsafe {
             match vnni() {
@@ -1174,13 +1184,13 @@ pub(crate) mod kernels {
         }
     }
 
-    /// `nnz[..n]` padded with the zero chunk to a multiple of `K` (2 or 4)
+    /// `nnz[..n]` padded with the zero chunk to a multiple of `K` (2, 4 or 8)
     /// entries, the number of chunks a kernel takes per step: no remainder
     /// loop, whose branches depend on `n % K` and are mispredicted.
     #[inline(always)]
     fn padded<const K: usize>(nnz: &mut [u16; NNZ_BUF], n: usize) -> &[u16] {
-        const { assert!(K == 2 || K == 4) };
-        nnz[n..n + 4].fill(CHUNKS as u16);
+        const { assert!(K == 2 || K == 4 || K == 8) };
+        nnz[n..n + K.max(4)].fill(CHUNKS as u16);
         &nnz[..n.next_multiple_of(K)]
     }
 
@@ -1194,12 +1204,12 @@ pub(crate) mod kernels {
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<4>(nnz, n));
+                return l1_rest_v3(net, b, x, padded::<{ 2 * FLIGHT }>(nnz, n));
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, padded::<2>(nnz, n)),
-                2 => l1_rest_v2(net, b, x, padded::<2>(nnz, n)),
-                _ => l1_rest_v0(net, b, x, padded::<2>(nnz, n)),
+                1 => l1_rest_v1(net, b, x, padded::<FLIGHT>(nnz, n)),
+                2 => l1_rest_v2(net, b, x, padded::<FLIGHT>(nnz, n)),
+                _ => l1_rest_v0(net, b, x, padded::<FLIGHT>(nnz, n)),
             }
         }
     }
@@ -1238,17 +1248,18 @@ pub(crate) mod kernels {
 
     /// `l1_avx2` with zmm registers: a chunk's H1 * 4 weight bytes are
     /// H1 / 16 zmm vectors (zmm q = the ymm vectors 2q and 2q + 1), four
-    /// chunks in flight. The i32 sums are exact, so the result equals
+    /// chunks in flight (eight with H1 = 16). The i32 sums are exact, so the result equals
     /// `l1_avx2`'s in any order of the additions.
     #[inline(always)]
     unsafe fn l1_avx512(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
         const NZ: usize = NV / 2;
-        debug_assert!(nnz.len() % 4 == 0);
-        // SAFETY: the list comes from `padded::<4>`: its length is a multiple
-        // of 4 and every index is <= CHUNKS, the padding chunk of `x` and `w`,
+        const N: usize = 2 * FLIGHT;
+        debug_assert!(nnz.len() % N == 0);
+        // SAFETY: the list comes from `padded::<N>`: its length is a multiple
+        // of N and every index is <= CHUNKS, the padding chunk of `x` and `w`,
         // so all loads are in bounds; callers enable AVX512-VNNI (+F, BW).
         unsafe {
-            let mut a = [[_mm512_setzero_si512(); NZ]; 4];
+            let mut a = [[_mm512_setzero_si512(); NZ]; N];
             let xp = x as *const Input as *const i32;
             let wp = w.as_ptr() as *const __m512i;
             // Pointers, not an index: that was compiled to four instructions
@@ -1262,7 +1273,12 @@ pub(crate) mod kernels {
                         *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
                     }
                 }
-                p = p.add(4);
+                p = p.add(N);
+            }
+            for k in 4..N {
+                for q in 0..NZ {
+                    a[k - 4][q] = _mm512_add_epi32(a[k - 4][q], a[k][q]);
+                }
             }
             let s: [__m512i; NZ] =
                 std::array::from_fn(|q| _mm512_add_epi32(_mm512_add_epi32(a[0][q], a[1][q]), _mm512_add_epi32(a[2][q], a[3][q])));
@@ -2201,32 +2217,35 @@ pub(crate) mod kernels {
     /// z1 of neurons 8q..8q + 8 in vector q.
     #[inline(always)]
     unsafe fn l1_avx2<const V: u8>(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        debug_assert!(nnz.len() % 2 == 0);
-        // SAFETY: the list comes from `padded`: its length is even and every
+        debug_assert!(nnz.len() % FLIGHT == 0);
+        // SAFETY: the list comes from `padded::<FLIGHT>`, so its length is a multiple of that and every
         // index is <= CHUNKS, the padding chunk of `x` and `w`, so all loads
         // are in bounds.
         // A chunk's 4 input bytes repeat in every i32 lane; its H1 * 4
         // weight bytes are neurons 0..8 (first vector), 8..16 (second), ...
-        // Two chunks in flight (accumulators a[0] and a[1]).
+        // FLIGHT chunks in flight, each with its own sums.
         unsafe {
-            let mut a = [[_mm256_setzero_si256(); NV]; 2];
+            let mut a = [[_mm256_setzero_si256(); NV]; FLIGHT];
             let xp = x as *const Input as *const i32;
             let wp = w.as_ptr() as *const __m256i;
             // Pointers, not an index: that was compiled to four instructions
             // of loop control per step.
             let (mut p, end) = (nnz.as_ptr(), nnz.as_ptr().add(nnz.len()));
             while p != end {
-                let (c0, c1) = (*p as usize, *p.add(1) as usize);
-                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
-                let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
-                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
-                for q in 0..NV {
-                    a[0][q] = dpbusd::<V>(a[0][q], x0, _mm256_load_si256(w0.add(q)));
+                for (k, ak) in a.iter_mut().enumerate() {
+                    let c = *p.add(k) as usize;
+                    let xv = _mm256_set1_epi32(xp.add(c).read_unaligned());
+                    let wv = own_pointer(wp.add(NV * c));
+                    for (q, aq) in ak.iter_mut().enumerate() {
+                        *aq = dpbusd::<V>(*aq, xv, _mm256_load_si256(wv.add(q)));
+                    }
                 }
+                p = p.add(FLIGHT);
+            }
+            for k in 2..FLIGHT {
                 for q in 0..NV {
-                    a[1][q] = dpbusd::<V>(a[1][q], x1, _mm256_load_si256(w1.add(q)));
+                    a[k - 2][q] = _mm256_add_epi32(a[k - 2][q], a[k][q]);
                 }
-                p = p.add(2);
             }
             std::array::from_fn(|q| _mm256_add_epi32(a[0][q], a[1][q]))
         }
@@ -2336,7 +2355,7 @@ pub(crate) mod kernels {
         let mut v = vec![scalar::l1(net, b, x, nnz)];
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
-        let nnz = padded::<4>(&mut list, nnz.len());
+        let nnz = padded::<{ 2 * FLIGHT }>(&mut list, nnz.len());
         if avx2() {
             // SAFETY: as in `l1`.
             unsafe {
