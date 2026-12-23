@@ -1464,6 +1464,8 @@ fn uci_main() {
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
+            // Test branch only: the match runner drops options an engine does not list.
+            println!("option name LmrOwnSide1024 type spin default 0 min -1024 max 1024");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
@@ -1485,7 +1487,6 @@ fn uci_main() {
                 println!("option name LmrMinDepth type spin default 3 min 1 max 12");
                 println!("option name LmrNotImproving type spin default 0 min 0 max 3");
                 println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
-                println!("option name LmrOwnSide1024 type spin default 0 min -1024 max 1024");
                 println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");
