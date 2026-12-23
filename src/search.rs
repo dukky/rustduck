@@ -2295,6 +2295,8 @@ fn negamax_body(
         se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2
     });
     futile_node &= node_futility <= alpha;
+    // The quiet whose table entries were requested early, and its key.
+    let mut ahead: Option<(Move, u64)> = None;
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2327,7 +2329,10 @@ fn negamax_body(
         }
         // Start the child's TT/eval-cache loads before the pruning checks
         // and make_move; the exact-key prefetch below covers the rest.
-        let early = prefetch_child(key, board, mv, engine);
+        let early = match ahead {
+            Some((next, child)) if next == mv => child,
+            _ => prefetch_child(key, board, mv, engine),
+        };
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
@@ -2561,9 +2566,7 @@ fn negamax_body(
         // Only on CPUs with the AVX-512 kernels, which can have many more
         // loads under way: on a Broadwell server it cost 0.5-1%.
         if crate::emit::vector_lists() {
-            if let Some(next) = picker.peek(stage) {
-                prefetch_child(key, board, next, engine);
-            }
+            ahead = picker.peek(stage).map(|next| (next, prefetch_child(key, board, next, engine)));
         }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
