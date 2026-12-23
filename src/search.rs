@@ -2210,9 +2210,10 @@ fn negamax_body(
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
         let probcut_beta = beta + crate::tunables::probcut_margin();
+        // Only an upper or exact bound can say the score stays below probcut_beta.
         let tt_says_no = tt_entry
             .map(|e| {
-                e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
+                e.bound != Bound::Lower && e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
             })
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
@@ -4401,6 +4402,31 @@ mod tests {
                 // No alternative exists. The unrestricted TT score describes
                 // the node with h8h7 available.
                 assert_eq!(score, 99, "verification depth {depth}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    /// A table entry below the ProbCut bound skips ProbCut only if it limits
+    /// the score from above. A ProbCut cutoff leaves an entry 3 plies short
+    /// of the node; a full search of the node leaves one at its depth.
+    #[test]
+    fn probcut_is_not_skipped_for_a_lower_bound() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            for (bound, expected_depth) in [(Bound::Lower, 5), (Bound::Upper, 8), (Bound::Exact, 8)] {
+                let (mut board, mut engine) = (Board::new(), EngineState::new());
+                engine.set_hash(1);
+                board.set_fen("k7/pp6/8/3q4/8/8/PP6/K2R4 w - - 0 1");
+                let key = board_hash(&board, &engine.zobrist);
+                let quiet = parse_uci_move(&mut board, "a2a3").unwrap();
+                engine.tt.store(key, 5, 50, Some(0), bound, Some(quiet), false);
+                let mut search = Search::new(None);
+                let score = negamax(
+                    &mut board, 8, 99, 100, 1, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, None, true,
+                );
+                let entry = engine.tt.probe(key).unwrap();
+                assert!(score >= 100 && entry.bound == Bound::Lower);
+                assert_eq!(entry.depth as i32, expected_depth, "table bound {}", bound as u8);
             }
         }).unwrap().join().unwrap();
     }
