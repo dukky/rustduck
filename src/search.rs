@@ -2033,7 +2033,8 @@ fn negamax_body(
         search.se_ext[ply + 1] = search.se_ext[ply];
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
-    if in_check {
+    let extended = in_check && (engine.search_params.check_ext_max_depth == 99 || depth < engine.search_params.check_ext_max_depth);
+    if extended {
         cold_path();
         depth += 1;
     }
@@ -2426,7 +2427,7 @@ fn negamax_body(
                     // it again: take it off here so it counts once.
                     let s = negamax(
                         board,
-                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
+                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - extended as i32,
                         singular_beta - 1,
                         singular_beta,
                         ply,

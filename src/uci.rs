@@ -254,6 +254,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "tmopponentclockpct" => engine.search_params.tm_opponent_clock_pct = v.clamp(-50, 50),
             "prunemarginpct" => engine.search_params.prune_margin_pct = v.clamp(30, 300),
             "reducepct" => engine.search_params.reduce_pct = v.clamp(30, 300),
+            "checkextmaxdepth" => engine.search_params.check_ext_max_depth = v.clamp(0, 99),
             "reducepctmindepth" => engine.search_params.reduce_pct_min_depth = v.clamp(0, 30),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
             _ => {

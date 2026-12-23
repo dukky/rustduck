@@ -1170,6 +1170,9 @@ struct SearchParams {
     reduce_pct: i32,
     /// As `reduce_pct`, only for nodes at least this deep (0 = all).
     reduce_pct_min_depth: i32,
+    /// Check extension: a node in check is searched one ply deeper from this
+    /// remaining depth down (99 = always, 0 = never).
+    check_ext_max_depth: i32,
 }
 
 impl Default for SearchParams {
@@ -1202,6 +1205,7 @@ impl Default for SearchParams {
             prune_margin_pct: 100,
             reduce_pct: 100,
             reduce_pct_min_depth: 0,
+            check_ext_max_depth: 99,
         }
     }
 }
@@ -1529,6 +1533,7 @@ fn uci_main() {
             println!("option name PruneMarginPct type spin default 100 min 30 max 300");
             println!("option name ReducePct type spin default 100 min 30 max 300");
             println!("option name ReducePctMinDepth type spin default 0 min 0 max 30");
+            println!("option name CheckExtMaxDepth type spin default 99 min 0 max 99");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
