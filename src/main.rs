@@ -1570,6 +1570,15 @@ fn uci_main() {
             syzygy::handle_tbprobe(&mut board, &engine);
             continue;
         }
+        if let Some(r) = cmd.strip_prefix("ntrates ") {
+            let _ = search::NT_RATE.set(r.split_whitespace().map(|x| x.parse().unwrap()).collect());
+            continue;
+        }
+        if cmd == "ntstat" {
+            let v: Vec<u64> = search::NT_N.iter().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+            println!("ntstat {v:?}");
+            continue;
+        }
         if cmd.starts_with("bench") {
             handle_bench(cmd, &mut board, &mut engine);
             continue;

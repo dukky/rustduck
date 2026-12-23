@@ -1612,6 +1612,17 @@ fn helper_search(
     search.flush_nodes();
 }
 
+// Diagnostics: settings 1-3 follow the table (3 = child labels only), 4-5 are 1-2 at random nodes at the rates below.
+pub(crate) static NT_N: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64]; // [cut][depth bucket][eligible, flips, right]
+pub(crate) static NT_RATE: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new(); // [cut * 8 + bucket]
+fn nt_bucket(depth: i32) -> usize { (depth - 6).clamp(0, 7) as usize }
+fn nt_random(cut: bool, key: u64, depth: i32) -> bool {
+    let mut h = key ^ (depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h = (h ^ h >> 31).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 32;
+    ((h & 0xFFFF_FFFF) as f64) < NT_RATE.get().unwrap()[usize::from(cut) * 8 + nt_bucket(depth)] * 4294967296.0
+}
+
 /// Remaining depth from which a table bound may correct the expected node type.
 const NODE_TYPE_TT_MIN_DEPTH: i32 = 6;
 /// How far below beta an upper bound must be to call an expected cut node wrong.
@@ -2038,17 +2049,22 @@ fn negamax_body(
     // The corrected node type, used from the move loop on: `lmr_cut_node` for
     // this node's reductions, `child_cut_node` for the labels of its children.
     let (mut lmr_cut_node, mut child_cut_node) = (cut_node, cut_node);
+    let (mut nt_slot, mut nt_flip) = (usize::MAX, false);
     let mode = if cut_node { engine.search_params.node_type_tt_cut } else { engine.search_params.node_type_tt_all };
     if mode > 0
         && !pv_node
         && excluded.is_none()
         && depth >= NODE_TYPE_TT_MIN_DEPTH
         && beta.abs() < MATE_SCORE - 1000
-        && tt_entry.is_some_and(|e| table_contradicts(cut_node, e.bound, score_from_tt(e.score, ply), beta))
     {
-        lmr_cut_node = !cut_node;
-        if mode > 1 {
-            child_cut_node = !cut_node;
+        nt_slot = usize::from(cut_node) * 32 + nt_bucket(depth) * 4;
+        let flip = if mode > 3 { nt_random(cut_node, key, depth) } else {
+            tt_entry.is_some_and(|e| table_contradicts(cut_node, e.bound, score_from_tt(e.score, ply), beta))
+        };
+        if flip {
+            nt_flip = true;
+            if mode != 3 { lmr_cut_node = !cut_node; }
+            if mode != 1 && mode != 4 { child_cut_node = !cut_node; }
         }
     }
 
@@ -2304,6 +2320,10 @@ fn negamax_body(
         &mut search.move_buf,
     );
 
+    if nt_slot != usize::MAX {
+        NT_N[nt_slot].fetch_add(1, Ordering::Relaxed);
+        NT_N[nt_slot + 1].fetch_add(u64::from(nt_flip), Ordering::Relaxed);
+    }
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -4383,7 +4403,7 @@ mod tests {
             (false, Lower, 100, true), (false, Exact, 150, true), (false, Lower, 99, false), (false, Upper, 150, false),
             (true, Upper, 80, true), (true, Exact, 0, true), (true, Upper, 81, false), (true, Lower, 0, false),
         ] {
-            assert_eq!(table_contradicts(cut, bound, score, 100), want, "{cut} {bound:?} {score}");
+            assert_eq!(table_contradicts(cut, bound, score, 100), want, "{cut} {score}");
         }
     }
 
@@ -4405,7 +4425,8 @@ mod tests {
                 handle_go("go depth 13", &mut board, &mut engine);
                 nodes.push(engine.last_search_nodes);
             }
-            assert_eq!(nodes[0], nodes.pop().unwrap());
+            let off_again = nodes.pop();
+            assert_eq!(off_again, nodes.first().copied());
             nodes.sort_unstable();
             nodes.dedup();
             assert_eq!(nodes.len(), 5, "{nodes:?}");
