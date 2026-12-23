@@ -62,7 +62,8 @@ pool)   # the sample as ready-shuffled 32-byte records: training from it needs n
 bullet) # the public trainer Bullet at a pinned commit, with our benchmark program around it
     set -e
     apt-get install -y -qq --no-install-recommends git cuda-nvrtc-dev-$CUDA libcublas-dev-$CUDA > /dev/null
-    export CUDA_PATH=/usr/local/cuda
+    # libcuda itself comes with the driver; the stub is for the linker only.
+    export CUDA_PATH=/usr/local/cuda RUSTFLAGS="-C target-cpu=native -L native=/usr/local/cuda/lib64/stubs"
     cargo test --release --locked --manifest-path src/scripts/vast_trial/bullet-bench/Cargo.toml
     cargo build --release --locked --manifest-path src/scripts/vast_trial/bullet-bench/Cargo.toml
     cp tgt/release/bullet-bench .

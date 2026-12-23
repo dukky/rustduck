@@ -672,7 +672,7 @@ def bullet_lines(res):
     if "ours-f32" in b and "bullet-f32" in b:
         same, best = b["ours-f32"]["rate"] / b["bullet-f32"]["rate"], b["ours-half"]["rate"] / b["bullet-f32"]["rate"]
         out.append(f"   Ours is {same:.2f} times Bullet at full precision, {best:.2f} times with our half precision; Bullet documents no half-precision option. "
-                   "On the GTX 1080 Ti: 1.6 to 1.9 times (12 December, plainer layouts)")
+                   "On the GTX 1080 Ti: 2.9 and 3.2 times (23 December)")
         if best < 0.95:
             out.append(f"   OURS IS SLOWER on this card. What limits ours: {limit(res)}")
     return out

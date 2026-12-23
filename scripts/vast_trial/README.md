@@ -109,7 +109,10 @@ it. `bullet-bench/` is our own small program around it; the machine downloads Bu
 - It comes last, after all our own measurements, and is skipped if fewer than 12 minutes are left.
 - If ours is slower, the report repeats what limits ours.
 
-@@BULLET@@
+**On our GTX 1080 Ti** (23 December, 150 W, 30 to 42 s each, GPU busy 99-100% for both): ours 0.92M positions/s with `--half` and 0.82M in f32; Bullet 0.284M with
+the shared block and 0.312M without. So ours is 2.9 times as fast in f32 and 3.2 times with `--half`. On 12 December it was 1.6 to 1.9 times with
+plainer layouts. This says little about a modern card: Bullet is made for those, and our way of writing the net in Bullet may not be its fastest.
+Only the paid run can answer that.
 
 ## Forecast
 
