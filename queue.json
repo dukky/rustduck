@@ -5,10 +5,6 @@
       "mode": "ltc"
     },
     {
-      "branch": "audit-ep-key-1223",
-      "mode": "speedup"
-    },
-    {
       "branch": "audit-see-size-1223",
       "mode": "nonreg"
     }
@@ -237,6 +233,7 @@
     "61222497c4b2ab903475051fceb7f0f4ed2af912",
     "7a668647b6921b834dfa6423ee7b782842de253f",
     "21614135b460df4d40ccd5c498a447fdcee2a9ab",
-    "2e5b1283e4f5ce236bf839ecab7c5878412bd7b9"
+    "2e5b1283e4f5ce236bf839ecab7c5878412bd7b9",
+    "fdbfb217ba2706c9de8737488953c57467f54e58"
   ]
 }
