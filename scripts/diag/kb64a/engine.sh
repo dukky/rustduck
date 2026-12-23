@@ -7,9 +7,9 @@ git fetch -q --depth 2 https://github.com/dukky/rustduck.git kb64a-engine-1223; 
 git -C new log -1 --oneline; git -C old log -1 --oneline; grep -m1 "model name" /proc/cpuinfo
 show() { grep -E "Eval hash|NNUE hash|hash|Nodes searched|NNUE SIMD|passed|FAIL|fail" | grep -v "^info depth"; }
 for flags in "" "-C target-cpu=x86-64-v3" "-C target-cpu=native"; do for d in old new; do
-  (cd $d; RUSTFLAGS="$flags" CARGO_TARGET_DIR=$PWD/t cargo build --release 2>&1 | grep -E "^error|warning: unused"; for no in "" 1; do echo "== $d [$flags] NO_AVX512=$no"; (eval $Q) | env ${no:+NO_AVX512=1} t/release/rustduck | show; done)
+  (cd $d; RUSTFLAGS="$flags" CARGO_TARGET_DIR=$PWD/t cargo build --release 2>&1 | grep -E "^error|warning: unused"; for no in "" 1; do echo "== $d [$flags] NO_AVX512=$no"; (eval $Q) | env ${no:+RUSTDUCK_NO_AVX512=1} t/release/rustduck | show; done)
 done; done
-for flags in "" "-C target-cpu=x86-64-v3" "-C target-cpu=native"; do for no in "" 1; do echo "== tests [$flags] NO_AVX512=$no"; (cd new; env ${no:+NO_AVX512=1} RUSTFLAGS="$flags" CARGO_TARGET_DIR=$PWD/t cargo test --release 2>&1 | grep -E "^test result|FAILED|panicked|^error"); done; done
+for flags in "" "-C target-cpu=x86-64-v3" "-C target-cpu=native"; do for no in "" 1; do echo "== tests [$flags] NO_AVX512=$no"; (cd new; env ${no:+RUSTDUCK_NO_AVX512=1} RUSTFLAGS="$flags" CARGO_TARGET_DIR=$PWD/t cargo test --release 2>&1 | grep -E "^test result|FAILED|panicked|^error"); done; done
 for f in "" "--features h1-32"; do echo "== trainer $f"; (cd new; cargo test --release $f --manifest-path tools/nnue-trainer/Cargo.toml 2>&1 | grep -E "^test result|FAILED|panicked|^error"); done
 (cd new; python3 scripts/test_netloop.py 2>&1 | tail -2)
 if [ "$SHARD" = 0 ]; then
