@@ -6,7 +6,7 @@ same data files, sizes and rates. Small nets (hidden 128, `minifit`). First a co
 `a-full` = kb64-a continued (route B, 32 GPU hours at full size), `remap` = kb64-a from the stage-1 s4 rows (route A, 12 hours).
 The same positions in the same order for all nets of a seed. Seeds 1 and 2.
 
-Rules, fixed before any number (23 Dec, 09:40 UTC):
+Rules, fixed before any number (23 Dec, 09:25 UTC, pushed before the first run started):
 - **Valid** if `a-full` beats `ship` by more than 2 standard errors on val-g19 and on val-t80-mar, in both seeds.
 - **Route A** if `remap` beats `ship` by more than 2 standard errors on both sets in both seeds and keeps at least half of `a-full`'s mean gain
   on each set (mean of the seeds). **Otherwise route B** is the only one worth a big run.
