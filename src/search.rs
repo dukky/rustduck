@@ -313,6 +313,8 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+/// The late move reduction before any adjustment, by depth and move index, in
+/// 1/1024 ply (`tunables::LMR_ONE`).
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
@@ -356,11 +358,11 @@ pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
                 }
                 result
             };
-            // Base reduction: ln(d) * ln(m) / 2.0
-            // Defaults 2000 / 500: ln d * ln m / 2.0 + 0.5 exactly (both divisions are exact).
+            // ln d * ln m / div + base, kept in 1/1024 ply: the terms added at
+            // the node could not tip the final rounding from a whole-ply table.
             let div = crate::tunables::lmr_table_div() as f64 / 1000.0;
             let base = crate::tunables::lmr_table_base() as f64 / 1000.0;
-            table[d][m] = (ln_d * ln_m / div + base) as i32;
+            table[d][m] = ((ln_d * ln_m / div + base) * crate::tunables::LMR_ONE as f64).round() as i32;
         }
     }
     table
@@ -713,6 +715,59 @@ fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Bo
 // shifts its threshold by capture history / tunables::capture_history_see_div():
 // a losing capture that has often cut is kept to a deeper SEE loss, one that
 // keeps failing is pruned sooner (at the default 64 the bound is worth 256 cp).
+
+/// What late move reductions look at for one quiet move.
+struct LateQuiet {
+    /// Deep and late enough for the extra term.
+    extra: bool,
+    gives_check: bool,
+    /// The refutation or history term, in 1/1024 ply.
+    history: i32,
+    cut_node: bool,
+    pv_node: bool,
+    /// The position was on the principal variation before (not a PV node now).
+    was_pv: bool,
+    improving: bool,
+    /// The move's static result already reaches (nearly) alpha.
+    near_alpha: bool,
+}
+
+impl LateQuiet {
+    /// The reduction in 1/1024 ply: `base`, the table's value, and every term
+    /// in the same unit. Rounded only by `whole_plies`.
+    #[inline(always)]
+    fn reduction(&self, base: i32, depth: i32, p: &SearchParams) -> i32 {
+        use crate::tunables as t;
+        let when = |on: bool, term: i32| if on { term } else { 0 };
+        let mut r = base;
+        r += when(self.extra, t::lmr_extra_1024());
+        // Quiet checks are more forcing than ordinary quiets, so they are
+        // reduced less rather than exempt.
+        r -= when(self.gives_check, t::lmr_check_1024());
+        r -= self.history;
+        // Node type: expected cut nodes reduce more, PV nodes less.
+        r += when(self.cut_node, p.lmr_cut_node * t::LMR_ONE);
+        r -= when(self.pv_node, p.lmr_pv_node * t::LMR_ONE);
+        r += when(
+            !self.pv_node && !self.cut_node,
+            t::lmr_all_node_slope_1024() * (depth - t::lmr_all_node_min_depth()).max(0),
+        );
+        r -= when(self.was_pv, t::tt_pv_lmr_1024());
+        r += when(!self.improving, p.lmr_not_improving * t::LMR_ONE + t::lmr_not_improving_1024());
+        // This is where a reduction hides a fail high.
+        r -= when(self.near_alpha, t::lmr_child_eval_1024());
+        r
+    }
+}
+
+/// A reduction in 1/1024 ply as whole plies, leaving at least one ply to search
+/// (`max(0)`: LmrMinDepth = 1 allows depth-1 nodes).
+#[inline(always)]
+fn whole_plies(r: i32, depth: i32) -> i32 {
+    (r + crate::tunables::lmr_round_1024())
+        .div_euclid(crate::tunables::LMR_ONE)
+        .clamp(0, (depth - 2).max(0))
+}
 
 fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) -> Option<Move> {
     prev_move.and_then(|mv| engine.counter_moves[color_index(side)][mv.from() as usize][mv.to() as usize])
@@ -2635,69 +2690,34 @@ fn negamax_body(
             {
                 let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
                 let m = idx.min(LMR_MAX_MOVES - 1);
-                // Fractional: 1/1024 ply (tunables::LMR_ONE), rounded once below.
-                let mut r = engine.lmr_table[d][m] * crate::tunables::LMR_ONE;
-                if depth >= engine.search_params.lmr_extra_depth && idx >= engine.search_params.lmr_extra_move_index {
-                    r += crate::tunables::lmr_extra_1024();
-                }
-                // Quiet checks are more forcing than ordinary quiets, so they
-                // are reduced one ply less rather than exempt from LMR.
-                if gives_check {
-                    r -= crate::tunables::lmr_check_1024();
-                }
-                // Killers and the counter-move reduce LmrPriority1024 less, as
-                // before. Every other quiet gets a continuous history term in
-                // place of the old step (LmrPriority1024 off when main or
-                // continuation history was > 0): r -= LmrHistOffset1024 +
-                // (main + cont history) * LmrHistMul1024 / HIST_UNIT. The
-                // defaults are an OLS fit of that step on the history sum over
-                // 935k LMR'd non-killer quiets (bench at depth 15: mean step
-                // 172/1024, offset 293, slope 1067 per HIST_UNIT; rounded to
-                // 288 and 1024), so the mean reduction matches the old step at
-                // depth ~15; shallower searches (smaller histories) reduce
-                // somewhat less on average. LmrHistContinuous = 0 restores the
-                // old step exactly.
-                if prune_exempt {
-                    r -= crate::tunables::lmr_priority_1024();
+                // Killers and the counter-move are reduced LmrPriority1024 less,
+                // and so are quiets with positive main or continuation history.
+                // LmrHistContinuous = 1 replaces that history step by
+                // LmrHistOffset1024 + (main + cont history) * LmrHistMul1024 / HIST_UNIT,
+                // an OLS fit of the step on the history sum over 935k late quiets.
+                let history = if prune_exempt {
+                    crate::tunables::lmr_priority_1024()
                 } else if crate::tunables::lmr_hist_continuous() != 0 {
-                    r -= crate::tunables::lmr_hist_offset_1024()
-                        + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT;
+                    crate::tunables::lmr_hist_offset_1024()
+                        + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT
                 } else if quiet_history > 0 || quiet_continuation > 0 {
-                    r -= crate::tunables::lmr_priority_1024();
-                }
-                // Node type: expected cut nodes reduce more, PV nodes less.
-                if cut_node {
-                    r += engine.search_params.lmr_cut_node * crate::tunables::LMR_ONE;
-                }
-                if pv_node {
-                    r -= engine.search_params.lmr_pv_node * crate::tunables::LMR_ONE;
-                }
-                if !pv_node && !cut_node {
-                    r += crate::tunables::lmr_all_node_slope_1024()
-                        * (depth - crate::tunables::lmr_all_node_min_depth()).max(0);
-                }
-                // Positions that were on the PV earlier reduce less
-                // (TtPvLmr1024, 0 = off).
-                if tt_pv && !pv_node {
-                    r -= crate::tunables::tt_pv_lmr_1024();
-                }
-                // Reduce more when our static eval is not improving.
-                if !improving {
-                    r += engine.search_params.lmr_not_improving * crate::tunables::LMR_ONE + crate::tunables::lmr_not_improving_1024();
-                }
-                // A move whose static result already reaches (nearly) alpha is
-                // where a reduction hides a fail high: reduce it one ply less.
-                // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
-                    r -= crate::tunables::lmr_child_eval_1024();
-                }
-                // Round once; with whole-ply terms any offset in 0..1024 is exact.
-                let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
-                // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
-                // ranges) a depth-1 node gives clamp(0, -1), which panics.
-                r.clamp(0, (depth - 2).max(0))
+                    crate::tunables::lmr_priority_1024()
+                } else {
+                    0
+                };
+                let late = LateQuiet {
+                    extra: depth >= engine.search_params.lmr_extra_depth && idx >= engine.search_params.lmr_extra_move_index,
+                    gives_check,
+                    history,
+                    cut_node,
+                    pv_node,
+                    was_pv: tt_pv && !pv_node,
+                    improving,
+                    // The child evaluates itself from the same cache entry anyway.
+                    near_alpha: !gives_check
+                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                };
+                whole_plies(late.reduction(engine.lmr_table[d][m], depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2708,15 +2728,14 @@ fn negamax_body(
             {
                 let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
                 let m = idx.min(LMR_MAX_MOVES - 1);
-                let mut r = engine.lmr_table[d][m] * crate::tunables::lmr_capture_1024();
+                let mut r = engine.lmr_table[d][m] * crate::tunables::lmr_capture_1024() / crate::tunables::LMR_ONE;
                 if gives_check {
                     r -= crate::tunables::lmr_check_1024();
                 }
                 if cut_node {
                     r += engine.search_params.lmr_cut_node * crate::tunables::LMR_ONE;
                 }
-                let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
-                r.clamp(0, (depth - 2).max(0))
+                whole_plies(r, depth)
             } else {
                 0
             };
@@ -3716,6 +3735,57 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
 mod tests {
     use super::*;
     use std::thread;
+
+    const PLAIN: LateQuiet = LateQuiet {
+        extra: false, gives_check: false, history: 0, cut_node: false,
+        pv_node: false, was_pv: false, improving: true, near_alpha: false,
+    };
+
+    #[test]
+    fn lmr_terms_move_the_total_by_their_own_amount() {
+        use crate::tunables as t;
+        let p = SearchParams::default();
+        let table = build_lmr_table();
+        for (depth, m) in [(3, 3), (6, 11), (12, 20), (30, 40)] {
+            let base = table[depth][m];
+            let r = |q: LateQuiet| q.reduction(base, depth as i32, &p) - base;
+            assert_eq!(r(PLAIN), 0);
+            assert_eq!(r(LateQuiet { extra: true, ..PLAIN }), t::lmr_extra_1024());
+            assert_eq!(r(LateQuiet { gives_check: true, ..PLAIN }), -t::lmr_check_1024());
+            assert_eq!(r(LateQuiet { history: 77, ..PLAIN }), -77);
+            assert_eq!(r(LateQuiet { cut_node: true, ..PLAIN }), p.lmr_cut_node * 1024);
+            assert_eq!(r(LateQuiet { pv_node: true, ..PLAIN }), -p.lmr_pv_node * 1024);
+            assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
+            assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
+            assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
+        }
+    }
+
+    /// A term of x / 1024 ply must change the whole-ply reduction for about
+    /// x in 1024 of the (depth, move) pairs. With the table rounded to whole
+    /// plies it changed all of them or none.
+    #[test]
+    fn lmr_small_terms_survive_the_rounding() {
+        let table = build_lmr_table();
+        let mut cells = 0;
+        let mut moved = [0; 3];
+        for depth in 6..40usize {
+            for m in 3..LMR_MAX_MOVES {
+                // Far from both clamps, so only the rounding is tested.
+                let base = table[depth][m] + 20 * 1024;
+                let plies = |r: i32| whole_plies(r, 64);
+                cells += 1;
+                for (k, x) in [crate::tunables::lmr_not_improving_1024(), 64, 512].into_iter().enumerate() {
+                    moved[k] += plies(base + x) - plies(base);
+                }
+            }
+        }
+        for (k, x) in [crate::tunables::lmr_not_improving_1024(), 64, 512].into_iter().enumerate() {
+            let expected = cells * x / 1024;
+            assert!((moved[k] - expected).abs() <= cells / 40, "term {x}: {} of {cells}, expected {expected}", moved[k]);
+        }
+    }
+
 
     #[test]
     fn clock_limits_honour_movestogo() {
