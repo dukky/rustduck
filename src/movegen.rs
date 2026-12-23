@@ -698,9 +698,19 @@ pub(crate) struct CheckInfo {
     ortho: u64,
 }
 
+/// The squares from which each piece kind (`kind_index`) of the side to move
+/// attacks the king on `k`: a move there gives check directly.
+#[inline(always)]
+pub(crate) fn direct_check_squares(board: &Board, k: usize) -> [u64; 6] {
+    use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+    let occ = board.bb.occ_all();
+    let (b_att, r_att) = (bishop_attacks(k, occ), rook_attacks(k, occ));
+    [PAWN_ATTACKERS[color_index(board.side_to_move)][k], KNIGHT_ATTACKS[k], b_att, r_att, b_att | r_att, 0]
+}
+
 impl CheckInfo {
     pub(crate) fn new(board: &Board) -> Self {
-        use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        use crate::bitboard::{bishop_attacks, rook_attacks};
 
         let c = color_index(board.side_to_move);
         let bb = &board.bb;
@@ -712,8 +722,7 @@ impl CheckInfo {
         };
         let k = king as usize;
         let occ = bb.occ_all();
-        let (b_att, r_att) = (bishop_attacks(k, occ), rook_attacks(k, occ));
-        let check_squares = [PAWN_ATTACKERS[c][k], KNIGHT_ATTACKS[k], b_att, r_att, b_att | r_att, 0];
+        let check_squares = direct_check_squares(board, k);
 
         // Our sliders on an empty-board line with the king; a lone own piece
         // between one of them and the king is a discovered-check candidate.

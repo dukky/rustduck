@@ -63,7 +63,7 @@ impl TTEntry {
 //   0..17  move (pack_move; 0 = none)
 //  17..33  score (i16)
 //  33..49  static eval (i16; i16::MIN = none)
-//  49..57  depth + 1 (u8; 0 = empty slot)
+//  49..57  depth + 2 (u8; 0 = empty slot, 1 = QS_DEPTH_NO_CHECKS)
 //  57..59  bound
 //  59..63  age (4 bits)
 //  63      was on the PV (sticky for the same position)
@@ -123,6 +123,18 @@ fn bits_to_bound(raw: u64) -> Bound {
     }
 }
 
+/// Depth of a quiescence result that tried no quiet checks. Depth 0 did, or
+/// had none to try.
+pub(crate) const QS_DEPTH_NO_CHECKS: i32 = -1;
+/// `data_depth` of an empty slot.
+const EMPTY_DEPTH: i32 = -2;
+
+/// What an entry keeps of a depth.
+#[inline]
+fn stored_depth(depth: i32) -> i32 {
+    depth.clamp(QS_DEPTH_NO_CHECKS, 253)
+}
+
 fn pack_data(
     depth: i32,
     score: i32,
@@ -137,10 +149,10 @@ fn pack_data(
     let se = static_eval
         .unwrap_or(i16::MIN as i32)
         .clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16 as u64;
-    let depth1 = (depth.clamp(0, 254) + 1) as u64;
+    let depth2 = (stored_depth(depth) - EMPTY_DEPTH) as u64;
     mv | (score << 17)
         | (se << 33)
-        | (depth1 << 49)
+        | (depth2 << 49)
         | (bound_to_bits(bound) << 57)
         | (((age & AGE_MASK) as u64) << 59)
         | ((pv as u64) << 63)
@@ -148,7 +160,7 @@ fn pack_data(
 
 #[inline]
 fn data_depth(data: u64) -> i32 {
-    ((data >> 49) & 0xff) as i32 - 1
+    ((data >> 49) & 0xff) as i32 + EMPTY_DEPTH
 }
 
 #[inline]
@@ -237,7 +249,7 @@ impl TransTable {
         for slot in self.bucket(key).slots.iter() {
             let data = slot.data.load(Ordering::Relaxed);
             let check = slot.key.load(Ordering::Relaxed);
-            if check ^ data == key && data_depth(data) >= 0 {
+            if check ^ data == key && data_depth(data) != EMPTY_DEPTH {
                 return Some(unpack_data(data));
             }
         }
@@ -267,7 +279,7 @@ impl TransTable {
         for (i, slot) in bucket.slots.iter().enumerate() {
             let data = slot.data.load(Ordering::Relaxed);
             let depth_i = data_depth(data);
-            if depth_i < 0 {
+            if depth_i == EMPTY_DEPTH {
                 if victim_value > i32::MIN {
                     victim = i;
                     victim_data = data;
@@ -299,7 +311,7 @@ impl TransTable {
         let replace = !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
-            || depth.clamp(0, 254) + 4 > data_depth(victim_data);
+            || stored_depth(depth) + 4 > data_depth(victim_data);
 
         if replace {
             // Keep the old best move when the new search found none.

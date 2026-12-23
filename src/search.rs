@@ -2,6 +2,7 @@ use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
+use crate::tt::QS_DEPTH_NO_CHECKS;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -2919,6 +2920,65 @@ fn no_king_or_pawn_move(board: &mut Board, moves: &mut Vec<Move>) -> bool {
     moves.is_empty()
 }
 
+/// Most quiet checks one quiescence node tries.
+const QS_MAX_CHECKS: usize = 16;
+
+/// The quiet moves that check the king from their new square and lose nothing by
+/// exchange, the table move first. `moves` is scratch space.
+#[inline(never)]
+fn safe_quiet_checks(board: &mut Board, tt_move: Option<Move>, moves: &mut Vec<Move>, out: &mut [Option<Move>; QS_MAX_CHECKS]) {
+    let Some(king) = board.king_square(board.side_to_move.opposite()) else { return };
+    let squares = crate::movegen::direct_check_squares(board, king as usize);
+    if !quiet_check_in_reach(board) {
+        return;
+    }
+    board.generate_legal_moves(false, moves);
+    let mut n = 0;
+    for &mv in moves.iter() {
+        if n < out.len()
+            && squares[mover_kind(board, mv)] >> mv.to() & 1 != 0
+            && mv.raw() & 0x7000 == 0
+            && !is_tactical_move(board, mv)
+            && see_ge(board, mv, 0)
+        {
+            out[n] = Some(mv);
+            if Some(mv) == tt_move {
+                out.swap(0, n);
+            }
+            n += 1;
+        }
+    }
+}
+
+/// Whether some piece has an empty square in reach from which it would attack
+/// the king. Ignores pins, so it can only save the move generation.
+fn quiet_check_in_reach(board: &Board) -> bool {
+    use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS};
+    let Some(king) = board.king_square(board.side_to_move.opposite()) else { return false };
+    let squares = crate::movegen::direct_check_squares(board, king as usize);
+    let own = &board.bb.pieces[color_index(board.side_to_move)];
+    let occ = board.bb.occ_all();
+    let any = |mut set: u64, reach: &dyn Fn(usize) -> u64| {
+        while set != 0 {
+            if reach(set.trailing_zeros() as usize) & !occ != 0 {
+                return true;
+            }
+            set &= set - 1;
+        }
+        false
+    };
+    // Pawns one or two steps behind a square that checks.
+    let behind = if board.side_to_move == Color::White {
+        squares[0] >> 8 | squares[0] >> 16
+    } else {
+        squares[0] << 8 | squares[0] << 16
+    };
+    own[0] & behind != 0
+        || any(own[1], &|s| KNIGHT_ATTACKS[s] & squares[1])
+        || any(own[2] | own[4], &|s| bishop_attacks(s, occ) & if own[4] >> s & 1 != 0 { squares[4] } else { squares[2] })
+        || any(own[3] | own[4], &|s| rook_attacks(s, occ) & if own[4] >> s & 1 != 0 { squares[4] } else { squares[3] })
+}
+
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -2966,11 +3026,17 @@ fn quiescence(
     }
 
     let alpha_orig = alpha;
+    // Only the first ply below the main search tries quiet checks, and only
+    // results that did (or are of a node in check, which searches every
+    // evasion either way) may answer for it from the table.
+    let checks_on = crate::tunables::qs_checks() != 0;
+    let mut try_checks = checks_on && handoff.as_ref().is_some_and(|h| !h.in_check);
+    let needed = if checks_on && !try_checks { QS_DEPTH_NO_CHECKS } else { 0 };
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
-        if entry.depth >= 0 {
+        if entry.depth as i32 >= needed {
             // `.max(floor)`: an available repetition draw bounds the node
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
@@ -2984,6 +3050,7 @@ fn quiescence(
     }
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    let own_depth = if checks_on && !try_checks && !in_check { QS_DEPTH_NO_CHECKS } else { 0 };
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
     let raw_static_eval = corr_idx.map(|ci| {
@@ -3022,7 +3089,10 @@ fn quiescence(
         if stalemated(board, &mut search.move_buf) {
             return 0;
         }
-        return best;
+        if !try_checks {
+            return best;
+        }
+        search.move_buf.clear();
     }
     let mut picker = MovePicker::new(
         board,
@@ -3038,7 +3108,28 @@ fn quiescence(
 
     prefetch_captures(key, board, &picker, engine);
 
-    while let Some((mv, stage)) = picker.next(board, engine) {
+    let mut checks = [None; QS_MAX_CHECKS];
+    let mut next_check = 0;
+    loop {
+        let (mv, stage) = match picker.next(board, engine) {
+            Some(next) => next,
+            None => {
+                if try_checks {
+                    try_checks = false;
+                    // Far below alpha a check rarely helps. As in move futility,
+                    // the bound must then allow for what was not tried.
+                    let reach = static_eval.map_or(INF, |se| se + crate::tunables::qs_check_margin());
+                    if reach > alpha {
+                        safe_quiet_checks(board, tt_move, &mut search.move_buf, &mut checks);
+                    } else if quiet_check_in_reach(board) {
+                        best = best.max(reach);
+                    }
+                }
+                let Some(&Some(mv)) = checks.get(next_check) else { break };
+                next_check += 1;
+                (mv, Stage::Quiet)
+            }
+        };
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
@@ -3065,7 +3156,7 @@ fn quiescence(
                 .tt
                 .store(
                     key,
-                    0,
+                    own_depth,
                     score_to_tt(score, ply),
                     raw_static_eval,
                     Bound::Lower,
@@ -3087,7 +3178,7 @@ fn quiescence(
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine
         .tt
-        .store(key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);
+        .store(key, own_depth, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);
     best
 }
 
@@ -4818,6 +4909,58 @@ mod tests {
                 }
             }
             assert!(quiets > 50_000, "{quiets}");
+        }).unwrap().join().unwrap();
+    }
+
+    /// Entered from the main search, quiescence tries safe quiet checks after the
+    /// captures; deeper it does not. A result without checks does not answer for
+    /// one with them, the other way round it does.
+    #[test]
+    fn first_quiescence_ply_tries_safe_quiet_checks() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            // Nf6+ wins the queen; the one capture, Nxb6, loses the knight.
+            board.set_fen("6k1/p2q1p1p/1p6/3N4/8/8/5PPP/6K1 w - - 0 1");
+            let key = board_hash(&board, &engine.zobrist);
+            let margin = crate::tunables::qs_check_margin();
+            let beta = scale_static_eval(&board, eval_for_side(&board), &engine.search_params) + margin;
+            let mut run = |engine: &mut EngineState, first: bool| {
+                let mut search = Search::new(None);
+                let score = quiescence(
+                    &mut board, beta - 1, beta, &mut search, engine, &mut vec![key], key, 2,
+                    first.then_some(AfterNegamax { in_check: false }), None,
+                );
+                let entry = engine.tt.probe(key).unwrap();
+                (score >= beta, entry.depth as i32, entry.best.map(move_to_uci))
+            };
+            let fork = Some("d5f6".to_string());
+            assert_eq!(run(&mut engine, false), (false, QS_DEPTH_NO_CHECKS, None));
+            assert_eq!(run(&mut engine, true), (true, 0, fork.clone()), "the entry without checks must not answer");
+            assert_eq!(run(&mut engine, false), (true, 0, fork), "the entry with checks answers");
+
+            // Far below alpha the check is not tried, and the bound says so.
+            board.set_fen("8/8/8/4k3/R7/8/8/6K1 w - - 0 1");
+            let key = board_hash(&board, &engine.zobrist);
+            let se = scale_static_eval(&board, eval_for_side(&board), &engine.search_params);
+            for (alpha, tried) in [(se + margin - 1, true), (se + margin, false)] {
+                let (mut engine, mut search) = (EngineState::new(), Search::new(None));
+                let score = quiescence(
+                    &mut board, alpha, alpha + 1, &mut search, &mut engine, &mut vec![key], key, 2,
+                    Some(AfterNegamax { in_check: false }), None,
+                );
+                assert!(score <= alpha);
+                assert_eq!((search.nodes > 0, score == se + margin), (tried, !tried), "score {score}, eval {se}");
+            }
+
+            // Re4+ only loses the rook.
+            board.set_fen("8/8/8/2p1k3/R7/8/8/6K1 w - - 0 1");
+            let mut out = [None; QS_MAX_CHECKS];
+            safe_quiet_checks(&mut board, None, &mut Vec::new(), &mut out);
+            assert_eq!(out, [None; QS_MAX_CHECKS]);
+            // Ra5+ is safe.
+            board.set_fen("8/8/8/4k3/R7/8/8/6K1 w - - 0 1");
+            safe_quiet_checks(&mut board, None, &mut Vec::new(), &mut out);
+            assert_eq!(out.iter().flatten().map(|&m| move_to_uci(m)).collect::<Vec<_>>(), ["a4a5"]);
         }).unwrap().join().unwrap();
     }
 }
