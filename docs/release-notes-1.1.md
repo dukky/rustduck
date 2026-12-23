@@ -100,7 +100,7 @@ and opponents, so an official rating may differ, quite possibly downward.
 
 ## Credits and licences
 
-- Rustduck: Apache License 2.0. No code was copied from other engines; see `CREDITS.md` and `docs/provenance-review.md`.
+- Rustduck: Apache License 2.0. As far as our reviews have found, it contains no code copied from other engines; see `CREDITS.md` and `docs/provenance-review.md`.
 - **Training data notice:** the embedded network is a Produced Work, trained on Rustduck's own self-play games and in
   part on the Leela Chess Zero training data (test80 run, 2024), which is (c) its contributors and made available under
   the [Open Database License 1.0](http://opendatacommons.org/licenses/odbl/1.0/); rights in its individual contents

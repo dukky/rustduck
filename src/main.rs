@@ -1234,10 +1234,14 @@ impl EngineState {
         let zobrist = Zobrist::new();
         let book_style = BookStyle::Normal;
         let opening_book = build_opening_book(&zobrist, book_style, None);
+        // Where 2 MB pages are scarce (`hugemem`), the first tables get them:
+        // the net and the eval cache come before the bigger hash table.
+        let nnue_net = Some(std::sync::Arc::new(nnue::Network::embedded()));
+        let eval_cache = evalcache::EvalCache::new();
         Self {
             zobrist,
             tt: TransTable::new(hash_mb),
-            eval_cache: evalcache::EvalCache::new(),
+            eval_cache,
             history: [[[[[0; 64]; 64]; 2]; 2]; 2],
             counter_moves: [[[None; 64]; 64]; 2],
             continuation_history: [[[0; 64]; 6]; 768],
@@ -1259,9 +1263,7 @@ impl EngineState {
             position_history: Vec::new(),
             last_search_nodes: 0,
             move_overhead: 10,
-            nnue_net: Some(std::sync::Arc::new(
-                nnue::Network::embedded(),
-            )),
+            nnue_net,
             use_nnue: true,
             ft_store: nnue::FT_AUTO,
             syzygy: None,

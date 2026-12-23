@@ -7,6 +7,7 @@
 //! default, or `[always]`). With 4 KB pages nearly every TT probe misses the
 //! TLB. Pure performance: contents and lookups are unchanged, and a refused
 //! hint (THP off, no free huge pages, other OS) just leaves 4 KB pages.
+//! Pages refused at first are asked for again (`collapse_huge`).
 //!
 //! On Windows the same buffers are taken from `VirtualAlloc(MEM_LARGE_PAGES)`
 //! when the user holds the "Lock pages in memory" right (enabled for the
@@ -82,6 +83,9 @@ impl<T> HugeBuf<T> {
         }
         // SAFETY: `p` is valid for `bytes` writes.
         unsafe { std::ptr::write_bytes(p, 0, bytes) };
+        if bytes >= HUGE {
+            collapse_huge(p, bytes);
+        }
         Self { ptr: NonNull::new(p as *mut T).unwrap(), len, layout, large: false }
     }
 }
@@ -170,10 +174,12 @@ impl<T> HashTable<T> {
 }
 
 #[cfg(target_os = "linux")]
+extern "C" {
+    fn madvise(addr: *mut std::ffi::c_void, len: usize, advice: i32) -> i32;
+}
+
+#[cfg(target_os = "linux")]
 fn advise_huge(ptr: *mut u8, bytes: usize) {
-    extern "C" {
-        fn madvise(addr: *mut std::ffi::c_void, len: usize, advice: i32) -> i32;
-    }
     const MADV_HUGEPAGE: i32 = 14;
     // SAFETY: [ptr, ptr + bytes) is a live allocation starting on a 2 MB
     // boundary (the advised range is rounded down into it); madvise only
@@ -182,6 +188,45 @@ fn advise_huge(ptr: *mut u8, bytes: usize) {
         madvise(ptr as *mut std::ffi::c_void, bytes / HUGE * HUGE, MADV_HUGEPAGE);
     }
 }
+
+/// Ask again for the 2 MB pages the first write did not get. When other
+/// programs' file cache has fragmented the memory, the kernel often gives
+/// 4 KB pages at first, but finds more 2 MB ones when asked again
+/// (`MADV_COLLAPSE`, Linux 6.1; older kernels refuse and nothing changes).
+/// Contents are kept. Off when the system has huge pages set to `never`.
+#[cfg(target_os = "linux")]
+fn collapse_huge(ptr: *mut u8, bytes: usize) {
+    const MADV_COLLAPSE: i32 = 25;
+    const EINVAL: i32 = 22;
+    const PASSES: usize = 6;
+    let collapse = |start: usize, len: usize| {
+        // SAFETY: the range is whole 2 MB pages of a live allocation that
+        // starts on a 2 MB boundary; the call keeps the contents, and
+        // failure is harmless.
+        let r = unsafe { madvise(ptr.add(start) as *mut std::ffi::c_void, len, MADV_COLLAPSE) };
+        if r == 0 { Ok(()) } else { Err(std::io::Error::last_os_error().raw_os_error()) }
+    };
+    let never = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled")
+        .map_or(true, |s| s.contains("[never]"));
+    let pages = bytes / HUGE;
+    // One call when every page is large already, the usual case.
+    if never || matches!(collapse(0, pages * HUGE), Ok(()) | Err(Some(EINVAL))) {
+        return;
+    }
+    // A failed call stops at its first refusal, so go page by page, and
+    // again for as long as that helps.
+    let mut missing = pages;
+    for _ in 0..PASSES {
+        let left = (0..pages).filter(|&i| collapse(i * HUGE, HUGE).is_err()).count();
+        if left == 0 || left == missing {
+            return;
+        }
+        missing = left;
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn collapse_huge(_ptr: *mut u8, _bytes: usize) {}
 
 #[cfg(not(target_os = "linux"))]
 fn advise_huge(_ptr: *mut u8, _bytes: usize) {}
@@ -304,5 +349,30 @@ fn large_free(ptr: *mut u8) {
     // SAFETY: `ptr` came from VirtualAlloc in `large_alloc`.
     unsafe {
         win::VirtualFree(ptr as *mut std::ffi::c_void, 0, win::MEM_RELEASE);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// Collapsing pages first written as 4 KB ones keeps their contents,
+    /// whether or not the kernel supports it or finds free 2 MB pages.
+    #[test]
+    fn collapse_keeps_contents() {
+        const MADV_NOHUGEPAGE: i32 = 15;
+        let layout = Layout::from_size_align(3 * HUGE + 4096, HUGE).unwrap();
+        // SAFETY: nonzero size; every access stays inside the allocation.
+        unsafe {
+            let p = alloc(layout);
+            assert!(!p.is_null());
+            madvise(p as *mut std::ffi::c_void, 3 * HUGE, MADV_NOHUGEPAGE);
+            let words = std::slice::from_raw_parts_mut(p as *mut u64, layout.size() / 8);
+            words.iter_mut().enumerate().for_each(|(i, w)| *w = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            advise_huge(p, layout.size());
+            collapse_huge(p, layout.size());
+            assert!(words.iter().enumerate().all(|(i, &w)| w == (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)));
+            dealloc(p, layout);
+        }
     }
 }

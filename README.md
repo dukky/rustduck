@@ -130,12 +130,14 @@ Silicon a plain `cargo build --release` is just as fast.
 
 ## How it is developed
 
-Every engine change goes through a branch and a statistical game test (SPRT) against the current `main`
-on GitHub Actions; only passing changes are merged, by an automated merge queue. Absolute strength comes
-from the anchor ladder described above. Other engines are used as test opponents and as sources of broad,
-published ideas only; no code, formulas or constants are taken from them ([`CREDITS.md`](CREDITS.md),
-[`docs/provenance-review.md`](docs/provenance-review.md)). Process: [`docs/development.md`](docs/development.md);
-contributor and agent notes: [`AGENTS.md`](AGENTS.md).
+Changes meant to alter how the engine plays go through a branch and a statistical game test (SPRT) against the
+current `main` on GitHub Actions, and an automated merge queue merges those that pass. Speed-ups and small fixes
+that leave the benchmark search identical (same node count, same evaluations) are not game-tested one by one; they
+have to pass that identity check and the test suite. Matches against the last release measure the combined effect.
+Absolute strength comes from the anchor ladder described above. Other engines are used as test opponents and as
+sources of broad, published ideas only; no code, formulas or constants are taken from them
+([`CREDITS.md`](CREDITS.md), [`docs/provenance-review.md`](docs/provenance-review.md)). Process:
+[`docs/development.md`](docs/development.md); contributor and agent notes: [`AGENTS.md`](AGENTS.md).
 
 ### AI disclosure
 
@@ -145,5 +147,5 @@ nearly all code, experiments and documentation have been written by Anthropic's 
 Code, as the `Co-Authored-By` trailers in the git history record. Its maintainer, dukky, directs the work:
 sets the goals and priorities, decides what to try and what ships, points the agents at where to look
 (published literature, peer engines as benchmarks), and regularly checks the work and keeps it on course.
-Every engine change is accepted or rejected by statistical game testing (SPRT) on GitHub Actions, not by
-review alone, and the engine's strength numbers come from games against independently rated engines.
+Changes to how the engine plays are accepted or rejected by statistical game testing (SPRT) on GitHub
+Actions, not by review alone, and the engine's strength numbers come from games against independently rated engines.

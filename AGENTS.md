@@ -19,7 +19,7 @@ never to do, and a backlog of precisely specified ideas.
 
 ## Development workflow (read first)
 `docs/development.md` is the authoritative process: `main` is the champion,
-every engine change goes through a branch + SPRT on GitHub Actions
+every change that alters play goes through a branch + SPRT on GitHub Actions
 (`python3 scripts/ci.py sprt <branch>`), and a `Bench: <nodes>` commit trailer
 is required whenever the `bench` node count changes (CI enforces it). The
 local gauntlet commands below are for quick sanity checks only, not acceptance.
@@ -45,7 +45,7 @@ local gauntlet commands below are for quick sanity checks only, not acceptance.
 - `src/movegen.rs` — move generation, attack detection, UCI move parsing/helpers
 - `src/search.rs` — search, pruning, move ordering, SEE
 - `src/tt.rs` — zobrist hashing + transposition table
-- `src/cycle.rs` — upcoming-repetition (cycle) detection, clean-room implementation
+- `src/cycle.rs` — upcoming-repetition (cycle) detection, our own implementation
 - `src/uci.rs` — UCI/perft/selftest handlers
 - `scripts/gauntlet.py` — gauntlet runner vs Stockfish or other UCI engines
 - `scripts/bench.py` — benchmark runner across fixed positions

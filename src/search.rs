@@ -1086,6 +1086,18 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
     child
 }
 
+/// Start loading the table entries behind all good captures of a new picker:
+/// there are few, and most of them are searched unless the first cuts off.
+/// Only on Apple's CPUs, which can have many loads under way.
+#[inline(always)]
+fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &EngineState) {
+    if cfg!(target_vendor = "apple") {
+        for e in &picker.bufs.good_captures {
+            prefetch_child(key, board, e.mv(), engine);
+        }
+    }
+}
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -2268,6 +2280,8 @@ fn negamax_body(
         &mut search.move_buf,
     );
 
+    prefetch_captures(key, board, &picker, engine);
+
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2545,9 +2559,10 @@ fn negamax_body(
 
         // Let the next quiet's entries arrive while this move is searched: the
         // request at the top of the loop comes too late to hide main memory.
-        // Only on CPUs with the AVX-512 kernels, which can have many more
-        // loads under way: on a Broadwell server it cost 0.5-1%.
-        if crate::emit::vector_lists() {
+        // Only on Apple's CPUs (-3% time) and those with the AVX-512 kernels,
+        // which can have many more loads under way: on a Broadwell server it
+        // cost 0.5-1%.
+        if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
             if let Some(next) = picker.peek(stage) {
                 prefetch_child(key, board, next, engine);
             }
@@ -2986,6 +3001,8 @@ fn quiescence(
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
         &mut search.move_buf,
     );
+
+    prefetch_captures(key, board, &picker, engine);
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.

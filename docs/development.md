@@ -6,14 +6,17 @@ sanity; GitHub Actions (public repo, free) does every strength measurement.
 
 ## The rules
 
-1. **`main` is the champion.** Every commit on `main` that changes search or
-   eval has passed an SPRT against the `main` it was merged onto. Gains
+1. **`main` is the champion.** Every change meant to alter search or
+   eval has passed an SPRT against the `main` it was merged onto. Changes that
+   leave `bench` and the evaluation hash identical (speed-ups and small fixes)
+   merge through the `speedup` lane without games; "bench identical" covers 13
+   positions, so a fix may still change play elsewhere. Gains
    compound because each candidate must beat the *latest* champion, so a patch
    that undoes an earlier gain fails its own test.
 2. **Engine changes go through a branch and an SPRT.** No change is accepted
    on a local gauntlet, a hunch, or a short match.
 3. **The bench count is the signature of search behavior.** `bench` searches 13
-   fixed positions at fixed depth. Same count means the engine plays identically;
+   fixed positions at fixed depth. Same count means the search is unchanged on those positions;
    a different count means behavior changed and the commit needs a
    `Bench: <nodes>` trailer. CI enforces this on every push.
 4. **Every result is logged**, pass or fail, in `tests/sprt-log.jsonl` and

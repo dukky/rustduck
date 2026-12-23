@@ -7,9 +7,9 @@ what was found, what changed and what is still open. It summarises the internal 
 
 ## What was checked and how
 
-All engine code was written for this project; no code was copied from other engines. Because most of
-it was written by AI coding agents (see the README's AI disclosure), we also checked the *values* in
-the code: an agent can reproduce a well-known engine's constants from memory without copying a line.
+All engine code was written for this project. As far as our reviews have found, no released version contains code
+copied from another engine. Because most of it was written by AI coding agents (see the README's AI disclosure), we
+also checked the *values* in the code: an agent can reproduce a well-known engine's constants from memory without copying a line.
 The review went through the search's distinctive formulas and numbers, compared them with published
 descriptions (Chess Programming Wiki, papers) and with well-known public engines, and sorted each into:
 
@@ -81,9 +81,10 @@ history -15.1 and -10.8 at short time control; SE lost at long time control). Th
 
 ## Other components
 
-Upcoming-repetition detection (`src/cycle.rs`) and the Syzygy prober (`src/syzygy.rs`) are clean-room
-implementations from public descriptions; how each was established is in their headers and
-`docs/syzygy-format.md`. The NNUE architecture, trainers and data pipeline are our own; training data
+Upcoming-repetition detection (`src/cycle.rs`) is our own implementation from a public description, and the Syzygy
+prober (`src/syzygy.rs`) a clean-room one; how each was established is in their headers and `docs/syzygy-format.md`.
+The kernels, trainers and data pipeline of the NNUE are our own. Its input weights chosen by material follow an idea
+published by Triumviratus, in our own implementation (added after 1.0; see `CREDITS.md`). Training data
 sources and licences are in `CREDITS.md`.
 
 ## Open items

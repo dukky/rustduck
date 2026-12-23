@@ -345,7 +345,12 @@ static SLIDER_ATTACKS: [u64; SLIDER_TABLE_SIZE] = build_slider_table();
 #[inline(always)]
 fn magic_lookup(m: &Magic, occ: u64) -> u64 {
     let idx = m.offset as usize + ((occ & m.mask).wrapping_mul(m.magic) >> m.shift) as usize;
-    SLIDER_ATTACKS[idx]
+    debug_assert!(idx < SLIDER_TABLE_SIZE);
+    // SAFETY: every `Magic` comes from `build_magics`, where the shifted
+    // product has as many bits as `mask`, and `offset + 2^bits` is at most
+    // the table size (`fill_table`, run at compile time, writes every such
+    // index with a bounds check).
+    unsafe { *SLIDER_ATTACKS.get_unchecked(idx) }
 }
 
 /// Sliding attacks from `sq` over occupancy `occ` along diagonal rays.

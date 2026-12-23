@@ -1470,14 +1470,14 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
 
 /// Room for the rows to add and to subtract in a refresh (`diff_rows`): not
 /// initialised, as zeroing it cost more than filling it.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 type RowBuf<'a, R> = [[std::mem::MaybeUninit<&'a R>; 64]; 2];
 
 /// The rows that turn `old` into `new` for perspective `persp` in king
 /// context `k`, in `buf`: (rows to add, rows to subtract).
 /// Piece kinds are read from four bit planes over the changed squares, so
 /// the only data-dependent branches are the ends of the two loops.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 fn diff_rows<'a, 'b, R: FtRow>(
     net: &'a Network,
@@ -1519,10 +1519,10 @@ fn diff_rows<'a, 'b, R: FtRow>(
     unsafe { (std::slice::from_raw_parts(buf[0].as_ptr().cast(), n[0]), std::slice::from_raw_parts(buf[1].as_ptr().cast(), n[1])) }
 }
 
-/// `refresh_cached` by the one-pass x86 kernel; with `act` also the head's
+/// `refresh_cached` by the one-pass kernel; with `act` also the head's
 /// L1 input and (`EVAL`) output sum of the result. `None` (nothing done)
 /// when the row type or the CPU has no such kernel.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn refresh_fused<const EVAL: bool, R: FtRow>(
@@ -2094,7 +2094,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let half = if persp == stm { 0 } else { 1 };
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
                 if let Some(x) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut()) {
@@ -3431,7 +3431,7 @@ mod tests {
 
     /// `diff_rows` names exactly the rows `feature_ck` does, for random
     /// placements (up to 32 pieces), both perspectives, buckets and mirrors.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn diff_rows_matches_feature_ck() {
         let net = Network::embedded();
