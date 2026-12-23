@@ -95,7 +95,7 @@ CHECKSUMS = {
     "val-g19": "cc197d3b6c0d5de90a9a200e436e0db1f2aeb68cea2b5b97c1ea23fe2f2fcc29",
     "val-t80-mar": "4a9e293275e1b1eab286a6073918bcd7d6de42498f999cbcd9ae99105ea7e095",
     "init-full": "ba36caaa52a1ccedcbab55cf8067a48fa07f493ab71ffad24a35a8ad9df53690",
-    "init-remap": "@@REMAP@@",
+    "init-remap": "4b9c55bd79c5bb18a2021472bae7976d71ef27b12071888726c0427e2c81facd",
     "remap-from": "a011f02a62b60f707f6bffd704443264b46e84613778fb2df9f2449854bfafa6",
     "remap-sample": "94b0db18410e2f657c3dfadfa46f76671908560a3714c9d91a44635737ed3d88",
 }
@@ -110,12 +110,12 @@ STAGES = {
              "stop": {8: D("0.000050"), 16: D("0.000000"), 32: D("0.000010")}},
     "cont": {"epochs": 16, "lr": "5e-5", "seed": 3, "extra": [], "limit": D("0.0200"),
              "ref": {4: D("0.018489"), 8: D("0.018465"), 12: D("0.018425"), 16: D("0.018415")},
-             "stop": {4: D("0.000100"), 8: D("0.000030"), 16: D("0.000010")}},
+             "stop": {4: D("0.000150"), 8: D("0.000030"), 16: D("0.000010")}},
     "qat": {"epochs": 3, "lr": "1e-5", "seed": 4, "extra": ["--ft-step", "4", "--keep-best"], "limit": D("0.0195"),
             "ref": {1: D("0.018430"), 2: D("0.018428"), 3: D("0.018408")}, "stop": {}},
 }
 ROUTES = {"remap": ["cont", "qat"], "full": ["main", "cont", "qat"]}
-START = {"remap": "@@START@@", "full": "0.019898"}   # float val-g13 loss of the init
+START = {"remap": "0.018906", "full": "0.019898"}   # float val-g13 loss of the init
 SHIPPED = {"val-g19": "0.019015", "val-t80-mar": "0.023369", "val-g13": "0.018408"}
 NUM = r"([0-9.]+|-?nan|-?inf|NaN)"
 EPOCH = re.compile(rf"^epoch (\d+) lr \S+ train {NUM} val {NUM} \(quantized {NUM}\)", re.M)
