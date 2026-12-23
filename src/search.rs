@@ -603,7 +603,38 @@ const _: () = assert!(HISTORY_MAX <= i16::MAX as i32);
 /// Linear in depth: 82% of fail highs happen at depth 1-3, where 16 * d^2
 /// gave 16..144 and barely trained the tables (search-diagnosis-2026-11-19).
 fn history_bonus(depth: i32) -> i32 {
-    (crate::tunables::history_bonus_mul() * depth).min(crate::tunables::history_bonus_max())
+    let b = (crate::tunables::history_bonus_mul() * depth).min(crate::tunables::history_bonus_max());
+    if crate::policy_prior::noisy() { b * 101 / 100 } else { b }
+}
+
+/// What the ordering prior says at a node (policy_prior.rs).
+#[derive(Copy, Clone)]
+pub(crate) struct Oracle {
+    pub first: Option<Move>,
+    pub no_singular: bool,
+    pub after_tt: bool,
+}
+
+/// The oracle's own search of a node: separate engine, `Search` and board.
+pub(crate) fn oracle_search(board: &mut Board, engine: &mut EngineState, depth: i32, key: u64, rep: &[u64]) -> (Option<Move>, u64) {
+    let mut search = Search::new(None);
+    let mut root_moves = Vec::new();
+    board.generate_legal_moves(false, &mut root_moves);
+    if root_moves.is_empty() {
+        return (None, 0);
+    }
+    engine.tt.new_search();
+    let mut rep = rep.to_vec();
+    let (mut best, mut score) = (None, -INF);
+    for d in 1..=depth {
+        let (s, m, done) = aspiration_search(board, d, score, key, &mut search, engine, &mut root_moves, &mut rep);
+        if !done {
+            break;
+        }
+        score = s;
+        best = m.or(best);
+    }
+    (best, search.nodes)
 }
 
 /// "Gravity" update: h += delta - h * |delta| / HISTORY_MAX. Large values
@@ -1664,6 +1695,13 @@ fn search_root(
         &engine.history,
     );
 
+    let po = crate::policy_prior::prior(board, key, depth, true, true, rep_stack, tt_move, root_moves);
+    if let Some(m) = po.first {
+        if let Some(i) = root_moves.iter().position(|&x| x == m) {
+            root_moves[..=i].rotate_right(1);
+        }
+    }
+
     let mut best_move = None;
     let mut best_score = -INF;
     if search.root_nodes.is_empty() {
@@ -1789,6 +1827,9 @@ fn search_root(
     // only the highest of upper bounds, so keep the stored move (the last
     // iteration's best), which the re-search then orders first.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
+    if tt_best.is_some() {
+        crate::policy_prior::finished(depth, true, tt_move.is_some(), tt_best == root_moves.first().copied());
+    }
     if !search.restricted_root {
         engine.tt.store(key, depth, score_to_tt(best_score, 0), None, bound, tt_best, true);
     }
@@ -2227,6 +2268,11 @@ fn negamax_body(
         }
         return 0;
     }
+    let po = if excluded.is_none() {
+        crate::policy_prior::prior(board, key, depth, pv_node, false, rep_stack, tt_move, &search.move_buf)
+    } else {
+        Oracle { first: None, no_singular: false, after_tt: false }
+    };
     let mut picker = MovePicker::new(
         board,
         engine,
@@ -2238,6 +2284,8 @@ fn negamax_body(
         Some(maps),
         &mut search.move_buf,
     );
+    let mut po_pending = po.first.is_some();
+    let mut first_searched: Option<Move> = None;
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -2285,8 +2333,17 @@ fn negamax_body(
                 }
             }
         }
-        let Some((mv, stage)) = picker.next(board, engine) else {
-            break;
+        let (mv, stage) = if po_pending && (!po.after_tt || picker.tt_yielded || picker.tt_move.is_none()) {
+            po_pending = false;
+            (po.first.unwrap(), Stage::Tt)
+        } else {
+            let Some((mv, stage)) = picker.next(board, engine) else {
+                break;
+            };
+            if Some(mv) == po.first {
+                continue;
+            }
+            (mv, stage)
         };
         if Some(mv) == excluded {
             cold_path();
@@ -2308,7 +2365,7 @@ fn negamax_body(
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
             i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
-        if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
+        if stage == Stage::Tt && idx == 0 && !po.no_singular && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             cold_path();
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
@@ -2521,6 +2578,7 @@ fn negamax_body(
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }
+        first_searched = first_searched.or(Some(mv));
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
@@ -2741,6 +2799,9 @@ fn negamax_body(
                     }
                 }
             }
+            if pv_node {
+                crate::policy_prior::finished(depth, false, tt_move.is_some(), best_move == first_searched);
+            }
             if excluded.is_none() {
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
@@ -2783,6 +2844,9 @@ fn negamax_body(
     // fail-high moves (docs/search-diagnosis-2026-11-19.md). Store none, so
     // the slot keeps an older proven move or the next visit orders afresh.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
+    if pv_node && tt_best.is_some() {
+        crate::policy_prior::finished(depth, false, tt_move.is_some(), best_move == first_searched);
+    }
     engine
         .tt
         .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);

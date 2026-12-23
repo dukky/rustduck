@@ -645,6 +645,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     engine.threads = 1;
     engine.set_hash(BENCH_HASH_MB);
 
+    crate::policy_prior::from_env();
     let start = Instant::now();
     let mut total_nodes = 0u64;
     for fen in BENCH_FENS {

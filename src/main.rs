@@ -10,6 +10,7 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod picklist;
+mod policy_prior;
 mod psqt;
 mod search;
 mod syzygy;
@@ -1558,6 +1559,10 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        if cmd.starts_with("ppolicy") {
+            policy_prior::handle(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("bench") {
