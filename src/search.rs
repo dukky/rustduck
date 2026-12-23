@@ -613,6 +613,8 @@ pub(crate) struct Oracle {
     pub first: Option<Move>,
     pub no_singular: bool,
     pub after_tt: bool,
+    /// The prior's move, used or not (for the counters).
+    pub said: Option<Move>,
 }
 
 /// The oracle's own search of a node: separate engine, `Search` and board.
@@ -1828,7 +1830,7 @@ fn search_root(
     // iteration's best), which the re-search then orders first.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     if tt_best.is_some() {
-        crate::policy_prior::finished(depth, true, tt_move.is_some(), tt_best == root_moves.first().copied());
+        crate::policy_prior::finished(depth, true, tt_move.is_some(), tt_best == root_moves.first().copied(), best_move, po.said);
     }
     if !search.restricted_root {
         engine.tt.store(key, depth, score_to_tt(best_score, 0), None, bound, tt_best, true);
@@ -2271,7 +2273,7 @@ fn negamax_body(
     let po = if excluded.is_none() {
         crate::policy_prior::prior(board, key, depth, pv_node, false, rep_stack, tt_move, &search.move_buf)
     } else {
-        Oracle { first: None, no_singular: false, after_tt: false }
+        Oracle { first: None, no_singular: false, after_tt: false, said: None }
     };
     let mut picker = MovePicker::new(
         board,
@@ -2800,7 +2802,7 @@ fn negamax_body(
                 }
             }
             if pv_node {
-                crate::policy_prior::finished(depth, false, tt_move.is_some(), best_move == first_searched);
+                crate::policy_prior::finished(depth, false, tt_move.is_some(), best_move == first_searched, best_move, po.said);
             }
             if excluded.is_none() {
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
@@ -2845,7 +2847,7 @@ fn negamax_body(
     // the slot keeps an older proven move or the next visit orders afresh.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     if pv_node && tt_best.is_some() {
-        crate::policy_prior::finished(depth, false, tt_move.is_some(), best_move == first_searched);
+        crate::policy_prior::finished(depth, false, tt_move.is_some(), best_move == first_searched, best_move, po.said);
     }
     engine
         .tt
