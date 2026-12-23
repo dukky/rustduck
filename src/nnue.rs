@@ -1831,14 +1831,11 @@ impl<L: Layout> NnueState<L> {
         }
     }
 
-    /// Start loading the feature rows the pending update of the current
-    /// ply will read (when it is the only pending one). A pure hint.
+    /// Start loading the feature rows the current ply's own update will read
+    /// (a refresh finds its rows later). A pure hint.
     #[inline]
     pub(crate) fn prefetch_pending(&self) {
         let stack = self.stack.borrow();
-        if stack[self.top - 1].valid.get() != BOTH {
-            return;
-        }
         let slot = &stack[self.top];
         let (rows, stride) = self.net.row_layout();
         let d = &slot.delta;
