@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -1.718,
+  "llr": -2.299,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    2,
-    223,
-    483,
-    205,
+    4,
+    304,
+    641,
+    284,
     3
   ],
-  "pairs": 916,
-  "games": 1832,
-  "elo": -3.03,
+  "pairs": 1236,
+  "games": 2472,
+  "elo": -3.09,
   "elo_ci95": [
-    -10.9,
-    4.83
+    -9.93,
+    3.74
   ],
   "test_id": "q-idea-evasion-lmr-1222-r2-1223-1225",
   "candidate": "idea-evasion-lmr-1222-r2",
@@ -27,10 +27,10 @@
   "candidate_sha": "5fb437758885629bffed663ab293ca006adb1d9d",
   "base_sha": "a959e73eb6186cb474fae7ac7a27a10aa181ad67",
   "tc": "60+0.6",
-  "wave": 4,
+  "wave": 5,
   "final": false,
-  "shard_logs": 10,
-  "updated_at": "2026-12-23T17:41:39+00:00",
+  "shard_logs": 5,
+  "updated_at": "2026-12-23T19:32:36+00:00",
   "history": [
     {
       "test_id": "q-idea-evasion-lmr-1222-r2-1223-1225",
@@ -143,6 +143,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-23T17:41:39+00:00"
+    },
+    {
+      "test_id": "q-idea-evasion-lmr-1222-r2-1223-1225",
+      "wave": 5,
+      "games": 2472,
+      "llr": -2.299,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -3.09,
+      "elo_ci95": [
+        -9.93,
+        3.74
+      ],
+      "ptnml": [
+        4,
+        304,
+        641,
+        284,
+        3
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-23T19:32:36+00:00"
     }
   ]
 }
