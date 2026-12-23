@@ -106,6 +106,9 @@ tunables! {
     razor_margin_d2, "RazorMarginD2", 226, 0, 700;
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    // Null move: one ply more per NmpGapDiv cp of static eval above beta, at most NmpGapMaxR.
+    nmp_gap_div, "NmpGapDiv", 200, 1, 1000;
+    nmp_gap_max_r, "NmpGapMaxR", 3, 0, 6;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 192, 0, 2048;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra
@@ -181,6 +184,15 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 1, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1080, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 321, -1024, 2048;
+
+    // ---- Quiet-history context.
+    // Eval-change history: when a node is reached by a quiet move, the mover's main quiet
+    // history for that move gets (gain * EvalHistMul16 / 16 + EvalHistOffset) clamped to
+    // +-EvalHistMax, where gain = how much the move raised the mover's corrected static eval.
+    // A publicly known technique (known from public engine discussions); form and constants are ours.
+    eval_hist_mul_16, "EvalHistMul16", 32, 0, 256;
+    eval_hist_offset, "EvalHistOffset", 128, -512, 512;
+    eval_hist_max, "EvalHistMax", 768, 0, 2048;
 }
 
 #[cfg(test)]

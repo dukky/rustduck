@@ -237,13 +237,19 @@ impl QuietList {
     }
 }
 
+/// A continuation-layout table and a row of it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) type Row<'a> = Option<(&'a [[[i16; 64]; 6]; 768], usize)>;
+
 /// What the quiet kernel needs besides the moves (see `MovePicker::score_quiets`).
 #[cfg(target_arch = "x86_64")]
 pub(crate) struct QuietInputs<'a> {
     pub(crate) hist: &'a [[[[i16; 64]; 64]; 2]; 2],
     /// The continuation table and the previous move's row in it (never 0:
     /// that is a white pawn on a1).
-    pub(crate) cont: Option<(&'a [[[i16; 64]; 6]; 768], usize)>,
+    pub(crate) cont: Row<'a>,
+    /// Likewise for the follow-up table. It adds to the score only.
+    pub(crate) followup: Row<'a>,
     /// The mover's pieces by kind.
     pub(crate) pieces: &'a [u64; 6],
     pub(crate) threats: u64,
@@ -327,7 +333,8 @@ pub(crate) mod avx2 {
         let len = quiets.len();
         assert!(len <= PICK_CAP && quiets.capacity() >= len + 16);
         let p = q.pieces;
-        let row = q.cont.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
+        let start = |row: Row| row.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
+        let (row, followup) = (start(q.cont), start(q.followup));
         let hist = q.hist.as_ptr() as *const i16;
         let plain = q.kind_bonus[0];
         // SAFETY: AVX2 is enabled for the whole build. The moves are loaded
@@ -375,7 +382,7 @@ pub(crate) mod avx2 {
                     let low = _mm_set_epi16(e(7), e(6), e(5), e(4), e(3), e(2), e(1), e(0));
                     _mm256_set_m128i(_mm_set_epi16(e(15), e(14), e(13), e(12), e(11), e(10), e(9), e(8)), low)
                 };
-                let (h, ch) = (read(hist, &his.0), read(row, &cis.0));
+                let (h, ch, fu) = (read(hist, &his.0), read(row, &cis.0), read(followup, &cis.0));
 
                 let refutation = _mm256_or_si256(
                     _mm256_or_si256(_mm256_cmpeq_epi16(m, refutations[0]), _mm256_cmpeq_epi16(m, refutations[1])),
@@ -412,7 +419,7 @@ pub(crate) mod avx2 {
                     let part = |v: __m256i| if half == 0 { _mm256_castsi256_si128(v) } else { _mm256_extracti128_si256::<1>(v) };
                     let wide = |v: __m256i| _mm256_cvtepi16_epi32(part(v));
                     let (h, priority) = (wide(h), wide(priority));
-                    let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
+                    let s = _mm256_add_epi32(_mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), wide(fu)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
                     let s = _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority);
                     let s = _mm256_add_epi32(s, _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape)));
                     let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
@@ -443,6 +450,25 @@ pub(crate) mod avx512 {
     use super::*;
     use std::arch::x86_64::*;
 
+    /// The entries of `row` for each lane's mover and destination, 0 without a
+    /// row and in the lanes that are not `live`.
+    ///
+    /// # Safety
+    /// The CPU must support avx512f. The row number must be 1 to 767, `kind`
+    /// below 6 and `to` below 64 in every live lane.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    unsafe fn row_scores(row: Row, live: __mmask16, kind: __m512i, to: __m512i) -> __m512i {
+        let zero = _mm512_setzero_si512();
+        let Some((table, row)) = row else { return zero };
+        let i = _mm512_or_si512(_mm512_slli_epi32::<6>(kind), to);
+        let i = _mm512_add_epi32(i, _mm512_set1_epi32(row as i32 * 6 * 64));
+        // As for the main history, each read starts one entry early.
+        // SAFETY: the indices are in 384..768 * 384, so reads stay in the table.
+        let v = unsafe { _mm512_mask_i32gather_epi32::<2>(zero, live, i, (table.as_ptr() as *const i16).wrapping_sub(1) as *const i32) };
+        _mm512_srai_epi32::<16>(v)
+    }
+
     /// Score `quiets` into `first` (refutations and moves with a positive
     /// history) and `second` (the rest), 16 at a time.
     ///
@@ -463,10 +489,8 @@ pub(crate) mod avx512 {
         let lesser = _mm512_set_epi64(l[7] as i64, l[6] as i64, l[5] as i64, l[4] as i64, l[3] as i64, l[2] as i64, l[1] as i64, l[0] as i64);
         let b = &q.kind_bonus;
         let bonus = _mm512_set_epi32(0, 0, 0, 0, 0, 0, 0, 0, b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]);
-        let row = q.cont.map_or(1, |(_, row)| row);
-        assert!((1..768).contains(&row));
+        assert!([q.cont, q.followup].iter().flatten().all(|&(_, row)| (1..768).contains(&row)));
         let lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
-        let row_start = _mm512_set1_epi32(row as i32 * 6 * 64);
         let (mut n_first, mut n_second) = (0, 0);
         for chunk in quiets.chunks(16) {
             let live = (u32::MAX >> (32 - chunk.len())) as __mmask16;
@@ -491,18 +515,11 @@ pub(crate) mod avx512 {
             // never 0 (a move from a1 to a1), so all reads are inside it.
             let h = unsafe { _mm512_mask_i32gather_epi32::<2>(zero, live, hi, (q.hist.as_ptr() as *const i16).wrapping_sub(1) as *const i32) };
             let h = _mm512_srai_epi32::<16>(h);
-            let ch = match q.cont {
-                Some((table, _)) => {
-                    let ci = _mm512_add_epi32(_mm512_or_si512(_mm512_slli_epi32::<6>(kind), to), row_start);
-                    // SAFETY: rows 1 to 767 (checked above) of 6 * 64 entries,
-                    // so the indices are in 384..768 * 384.
-                    let v = unsafe { _mm512_mask_i32gather_epi32::<2>(zero, live, ci, (table.as_ptr() as *const i16).wrapping_sub(1) as *const i32) };
-                    _mm512_srai_epi32::<16>(v)
-                }
-                None => zero,
-            };
+            // SAFETY: `kind` and `to` give 0..6 * 64, the rows are checked above.
+            let ch = unsafe { row_scores(q.cont, live, kind, to) };
+            let fu = unsafe { row_scores(q.followup, live, kind, to) };
 
-            let mut score = _mm512_add_epi32(_mm512_add_epi32(h, ch), _mm512_permutexvar_epi32(_mm512_and_si512(_mm512_srli_epi32::<12>(m), _mm512_set1_epi32(7)), bonus));
+            let mut score = _mm512_add_epi32(_mm512_add_epi32(_mm512_add_epi32(h, ch), fu), _mm512_permutexvar_epi32(_mm512_and_si512(_mm512_srli_epi32::<12>(m), _mm512_set1_epi32(7)), bonus));
             let mut refutation: __mmask16 = 0;
             for (mv, add) in q.refutations {
                 let k = _mm512_cmpeq_epi32_mask(m, _mm512_set1_epi32(mv as i32)) & !refutation;
