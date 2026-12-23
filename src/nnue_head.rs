@@ -1772,41 +1772,45 @@ pub(crate) mod kernels {
                     _mm256_cvtepi8_epi16(_mm_loadu_si128((*$r as *const T as *const u8).add($o) as *const __m128i))
                 };
             }
-            // Paired rows (`I8x4Pair`): `$a` and `$s` hold the same lanes of an
-            // added and a subtracted row, byte 128 = weight 0.
-            let none = _mm256_set1_epi8(-128);
-            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
-            macro_rules! bytes {
-                ($r:expr, $o:expr) => {
-                    _mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i)
-                };
+            // Paired rows (`I8x4Pair`): one list of (added, subtracted) rows, the
+            // shorter side filled up with the zero row, so each walk is one loop.
+            let mut pairs = [std::mem::MaybeUninit::<[*const u8; 2]>::uninit(); 64];
+            let m = if T::PAIR != 0 { adds.len().max(subs.len()) } else { 0 };
+            assert!(m <= pairs.len());
+            for (k, p) in pairs[..m].iter_mut().enumerate() {
+                let row = |r: &[&T]| r.get(k).map_or_else(|| T::zero_row() as *const T, |&r| r as *const T) as *const u8;
+                p.write([row(adds), row(subs)]);
             }
-            // One pair of rows on 128 lanes, `$a` and `$s` being their
-            // `$q`-th 32 bytes, as `ftp::x86::pairs256`.
+            let pairs = std::slice::from_raw_parts(pairs.as_ptr().cast::<[*const u8; 2]>(), m);
+            const LOOK_AHEAD: usize = 256;
+            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            // The `$q`-th 32 bytes of a pair of rows, as `ftp::x86::pairs256`.
+            // Written out for each `$q`: as a loop it was unrolled in some
+            // builds and kept the sums in memory in others.
             macro_rules! pair {
-                ($d:ident, $q:ident, $a:expr, $s:expr) => {
-                    for $q in 0..4 {
-                        let (a, s) = ($a, $s);
-                        $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
-                        $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
-                    }
-                };
+                ($d:ident, $a:ident, $s:ident, $($q:literal)*) => {$(
+                    let a = _mm256_load_si256($a.add(32 * $q) as *const __m256i);
+                    let s = _mm256_load_si256($s.add(32 * $q) as *const __m256i);
+                    $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
+                    $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
+                )*};
             }
             // 128 lanes (64 pairs) per walk over the rows: as many sums as fit
             // the registers, so the row loops run as few times as possible.
             for i in (0..HALF).step_by(64) {
                 let mut d = [lo; 8];
                 if T::PAIR != 0 {
-                    // The longer list's extra rows go with zero weights.
-                    let m = adds.len().min(subs.len());
-                    for (a, s) in adds.iter().zip(subs) {
-                        pair!(d, q, bytes!(a, 2 * i + 32 * q), bytes!(s, 2 * i + 32 * q));
-                    }
-                    for a in &adds[m..] {
-                        pair!(d, q, bytes!(a, 2 * i + 32 * q), none);
-                    }
-                    for s in &subs[m..] {
-                        pair!(d, q, none, bytes!(s, 2 * i + 32 * q));
+                    for &[a, s] in pairs {
+                        // Ask for each row's lines two steps ahead: with a dozen
+                        // rows at once the hardware prefetcher keeps up on Zen 5
+                        // but not on Intel servers. Past a row's end it is a
+                        // harmless hint.
+                        for r in [a, s] {
+                            _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + LOOK_AHEAD) as *const i8);
+                            _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + LOOK_AHEAD + 64) as *const i8);
+                        }
+                        let (a, s) = (a.add(2 * i), s.add(2 * i));
+                        pair!(d, a, s, 0 1 2 3);
                     }
                 } else {
                     for r in adds {
