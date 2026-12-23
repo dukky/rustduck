@@ -1391,6 +1391,11 @@ impl EngineState {
         for e in cont.iter_mut() {
             *e /= 2;
         }
+        if search::pawn_order_weight() != 0 {
+            for e in self.pawn_history.as_flattened_mut().as_flattened_mut() {
+                *e /= 2;
+            }
+        }
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
         }

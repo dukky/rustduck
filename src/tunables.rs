@@ -118,9 +118,11 @@ tunables! {
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
-    // table is then neither read nor written).
-    pawn_hist_order_pct, "PawnHistOrderPct", 0, 0, 200;
-    pawn_hist_coupled_pct, "PawnHistCoupledPct", 0, 0, 200;
+    // table is then neither read nor written). 100 = the weight of the other two
+    // histories; a logistic fit of "this quiet cuts" gives it 0.65-0.97 per 16384
+    // next to 1.0-1.3 for continuation and -0.2 to 0.95 for main history.
+    pawn_hist_order_pct, "PawnHistOrderPct", 100, 0, 200;
+    pawn_hist_coupled_pct, "PawnHistCoupledPct", 100, 0, 200;
     // LMR for captures (not the TT move): the quiet table scaled by
     // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
     // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1
