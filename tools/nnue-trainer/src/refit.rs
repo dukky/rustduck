@@ -180,7 +180,22 @@ fn targets(r: &Rec) -> [f32; 2] {
     [sigmoid(s / SCALE), w]
 }
 
+/// `net.bin` or `net.bin+tail.f32`: the refitted parameters (linear output,
+/// biases, small head layers) then come from the trainer's float weights
+/// (a checkpoint's from the feature biases on).
 fn load_shipped(path: &str) -> (Vec<u8>, [u8; 8], Vec<f32>, Shape, &'static KingLayout) {
+    if let Some((net, tail)) = path.split_once('+') {
+        let (plain, shifts, mut p, sh, kl) = load_shipped(net);
+        let t: Vec<f32> = std::fs::read(tail).unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(t.len(), sh.len() - sh.ft_b());
+        for b in 0..8 {
+            for i in (0..lay(sh).m).map(|i| at(sh, b, i)).chain([head_offs(sh, b)[5]]) {
+                assert!((p[i] - t[i - sh.ft_b()]).abs() < 0.05, "parameter {i}: {} {}", p[i], t[i - sh.ft_b()]);
+                p[i] = t[i - sh.ft_b()];
+            }
+        }
+        return (plain, shifts, p, sh, kl);
+    }
     let kl = KingLayout::by_name("kb16m-s4");
     let bytes = std::fs::read(path).unwrap();
     let (_, sh) = load_net(Path::new(path), 8, kl.kb());
@@ -191,7 +206,8 @@ fn load_shipped(path: &str) -> (Vec<u8>, [u8; 8], Vec<f32>, Shape, &'static King
 
 const RHS: usize = 4; // score, result, residuals of another position, targets of another position
 
-/// `--net N --data SPEC --out PREFIX [--cap positions per bucket]`
+/// `--net N --data SPEC --out PREFIX [--cap positions per bucket] [--add 1]`
+/// (`--add`: on top of the sums already in PREFIX).
 fn gram(a: &Args) {
     let (_, _, p, sh, kl) = load_shipped(a.get("net"));
     let l = lay(sh);
@@ -250,6 +266,13 @@ fn gram(a: &Args) {
         let nf = n.max(1) as f32;
         g.iter_mut().for_each(|v| *v /= nf);
         rhs.iter_mut().for_each(|v| *v /= nf as f64);
+        if !a.all("add").is_empty() {
+            let (n0, old) = floats(&format!("{}.{b}", a.get("out")));
+            let f = n0 as f64 / (n0 as f64 + n as f64);
+            rhs.iter_mut().zip(&old).for_each(|(v, o)| *v += f * (*o as f64 - *v));
+            g.iter_mut().zip(&old[RHS * m..]).for_each(|(v, o)| *v += f as f32 * (*o - *v));
+            n += n0 as usize;
+        }
         let mut f = BufWriter::new(File::create(format!("{}.{b}", a.get("out"))).unwrap());
         f.write_all(&(n as u64).to_le_bytes()).unwrap();
         rhs.iter().for_each(|v| f.write_all(&(*v as f32).to_le_bytes()).unwrap());
@@ -508,6 +531,7 @@ fn score(a: &Args) {
         let recs = load(spec);
         let mut ev = Eval::new(&p, sh);
         let mut t = Tally::new(k);
+        let mut tb: Vec<Tally> = (0..8).map(|_| Tally::new(k)).collect();
         let mut out = vec![0.0f32; k];
         for (i, r) in recs.iter().enumerate() {
             let s = decode(r, 0.5, 8, false, kl);
@@ -538,10 +562,14 @@ fn score(a: &Args) {
             }
             let id = if spec.contains(".txt") { opening(r) } else { (i / 64) as u32 };
             t.add(id, r, sigmoid(o0), &out);
+            tb[b].add(id, r, sigmoid(o0), &out);
         }
         println!("== {spec}: {}\n{:<44} change x 1e-6 +- s.e.: scores, results, mean target", t.head(), "");
         for (i, c) in c.iter().enumerate() {
             println!("{:<44}{}", c.name, t.line(i));
+            if a.all("by-bucket").iter().any(|x| **x == c.name) {
+                (0..8).for_each(|b| println!("    bucket {b} n {:<32}{}", tb[b].n.iter().sum::<f64>(), tb[b].line(i)));
+            }
         }
     }
 }
@@ -612,16 +640,20 @@ fn cmp(a: &Args) {
         let mut ev = Eval::new(&p, sh);
         let mut es: Vec<Eval> = others.iter().map(|q| Eval::new(q, sh)).collect();
         let mut t = Tally::new(es.len());
+        let mut tb: Vec<Tally> = (0..8).map(|_| Tally::new(es.len())).collect();
         let mut out = vec![0.0f32; es.len()];
         for (i, r) in recs.iter().enumerate() {
             let s = decode(r, 0.5, 8, false, kl);
             let p0 = sigmoid(ev.run(&s));
             out.iter_mut().zip(&mut es).for_each(|(o, e)| *o = sigmoid(e.run(&s)));
-            t.add(if spec.contains(".txt") { opening(r) } else { (i / 64) as u32 }, r, p0, &out);
+            let id = if spec.contains(".txt") { opening(r) } else { (i / 64) as u32 };
+            t.add(id, r, p0, &out);
+            tb[s.bucket].add(id, r, p0, &out);
         }
         println!("== {spec}: {}", t.head());
         for (i, n) in names.iter().enumerate() {
             println!("{n:<44}{}", t.line(i));
+            (0..8).for_each(|b| println!("    bucket {b} n {:<32}{}", tb[b].n.iter().sum::<f64>(), tb[b].line(i)));
         }
     }
 }
