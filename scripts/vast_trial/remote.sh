@@ -16,6 +16,7 @@ start)
     name=$2; shift 2
     rm -f "out/$name.rc"
     nohup setsid bash "$0" step "$name" "$@" > "out/$name.log" 2>&1 < /dev/null &
+    echo $! > "out/$name.pid"
     ;;
 step)
     name=$2; shift 2

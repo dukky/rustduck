@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("RUSTDUCK_TRIAL_DIR", "~/agent-runs/vast-trial")).expanduser()
 KEY = Path("~/.config/rustduck/vast-key").expanduser()
 API = "https://console.vast.ai/api"
-LABEL = "rustduck-trial-"
+LABEL = "gpu-trial-"
 IMAGE = "nvidia/cuda:12.8.1-base-ubuntu24.04"
 LIMIT = 2.00                # dollars, all runs together; --limit can only lower it
 DISK = 32                   # GB
@@ -347,6 +347,8 @@ class Machine:
             (self.folder / f"{name}.{ext}").write_text(texts[ext] if rc == 0 else "")
         t = texts["time"].split()[-3:]
         self.res["steps"][name] = {"rc": code, "real_user_sys": [float(x) for x in t] if len(t) == 3 else None}
+        if code is None:
+            self.sh.run(f"kill -9 -- -$(cat /root/trial/out/{name}.pid)")       # must not disturb the next step
         if code != "0":
             raise Stop(f"{name} " + ("ran too long" if code is None else f"failed ({code})") + f": {texts['log'][-300:]}")
         return texts["log"]
