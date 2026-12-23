@@ -2395,12 +2395,21 @@ fn negamax_body(
             Stage::GoodCapture | Stage::BadCapture => false,
             Stage::PriorityQuiet | Stage::Quiet => true,
         };
-        let quiet_history = if quiet {
+        // The histories are read only for what uses them: reductions, and
+        // the prunes when their history terms are switched on.
+        let history_used = quiet
+            && ((!in_check
+                && depth >= engine.search_params.lmr_min_depth
+                && idx >= engine.search_params.lmr_min_move_index)
+                || crate::tunables::lmp_hist_mul_16() != 0
+                || crate::tunables::futility_hist_mul() != 0
+                || crate::tunables::see_quiet_hist_mul() != 0);
+        let quiet_history = if history_used {
             history_score(&engine.history, side, threats, mv)
         } else {
             0
         };
-        let quiet_continuation = if quiet {
+        let quiet_continuation = if history_used {
             continuation_history_score(engine, board, prev_move, mv)
         } else {
             0
@@ -2417,7 +2426,7 @@ fn negamax_body(
         // HIST_UNIT = the per-table history bound, the unit of the coefficients.
         let coupled_history = quiet_history
             + quiet_continuation
-            + if quiet && pawn_slot.is_some() {
+            + if history_used && pawn_slot.is_some() {
                 pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_coupled_pct() / 100
             } else {
                 0
