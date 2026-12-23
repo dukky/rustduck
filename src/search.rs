@@ -2311,6 +2311,8 @@ fn negamax_body(
         se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2
     });
     futile_node &= node_futility <= alpha;
+    let _ = futile_node;
+    let mut futile_node = false; // DIAG: no bulk shortcuts
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2439,6 +2441,40 @@ fn negamax_body(
                 0
             };
 
+        if diag::on() && quiet && !prune_exempt && !in_check && beta - alpha <= 1 && idx > 0 && best > -(MATE_SCORE - 1000) && depth <= 8 {
+            let lim = match depth {
+                1 => engine.search_params.lmp_limit_d1,
+                2 => engine.search_params.lmp_limit_d2,
+                3 => engine.search_params.lmp_limit_d3,
+                _ => usize::MAX,
+            };
+            let lmp = idx >= lim.max(1);
+            let chk = check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv);
+            let fut = node_futility <= alpha && !chk;
+            if lmp || fut {
+                let rate = diag::pruned_rate(board, mv);
+                if diag::hit(rate) {
+                    let mut out = [0i32; 4];
+                    let info = diag::info(board, mv, picker.maps.all);
+                    for (k, d) in [(0usize, depth - 1), (1, depth + 1)] {
+                        let r = diag::forked(|| {
+                            search.node_limit = search.nodes + 300_000;
+                            let undo = board.make_move(mv);
+                            let ck = prefetched_child_key(early, key, board, mv, undo, engine);
+                            rep_stack.push(ck);
+                            let g = board.is_in_check(board.side_to_move);
+                            let n0 = search.nodes;
+                            let v = -negamax(board, d, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, ck, Some(mv), true, Some(g), !cut_node);
+                            (if search.stop { -1 } else { (v > alpha) as i32 }, (search.nodes - n0) as i32)
+                        });
+                        out[2 * k] = r.0; out[2 * k + 1] = r.1;
+                    }
+                    println!("Z {} {} {} {} {} {} {} {} {} {} | {:?}", rate, if lmp { 2 + fut as i32 * 2 } else { 3 }, depth, if lmp { idx.min(lim - 1) } else { idx }, coupled_history, chk as u8,
+                        alpha - static_eval.unwrap_or(0), see(board, mv), info, idx, out);
+                }
+            }
+        }
+
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2468,7 +2504,6 @@ fn negamax_body(
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
                 if crate::tunables::lmp_hist_mul_16() == 0 {
-                    picker.bufs.quiets.clear();
                 }
                 continue;
             }
@@ -2536,7 +2571,30 @@ fn negamax_body(
             let attacked = picker.maps.all;
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
-            if !safe && !see_ge(board, mv, threshold) {
+            let dg_fail = !safe && !see_ge(board, mv, threshold);
+            if diag::on() {
+                if let Some(w) = diag::sample(board, mv, dg_fail) {
+                    let mut out = [0i32; 4];
+                    let info = diag::info(board, mv, attacked);
+                    let chk = check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv);
+                    for (k, d) in [(0usize, depth - 1), (1, depth + 1)] {
+                        let r = diag::forked(|| {
+                            search.node_limit = search.nodes + 300_000;
+                            let undo = board.make_move(mv);
+                            let ck = prefetched_child_key(early, key, board, mv, undo, engine);
+                            rep_stack.push(ck);
+                            let g = board.is_in_check(board.side_to_move);
+                            let n0 = search.nodes;
+                            let v = -negamax(board, d, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, ck, Some(mv), true, Some(g), !cut_node);
+                            (if search.stop { -1 } else { (v > alpha) as i32 }, (search.nodes - n0) as i32)
+                        });
+                        out[2 * k] = r.0; out[2 * k + 1] = r.1;
+                    }
+                    println!("Z {} {} {} {} {} {} {} {} {} | {:?}", w, dg_fail as u8, depth, idx, coupled_history, chk as u8,
+                        alpha - static_eval.unwrap_or(0), see(board, mv), format!("{} {}", info, idx), out);
+                }
+            }
+            if dg_fail {
                 continue;
             }
         }
@@ -4765,5 +4823,104 @@ mod tests {
             }
             assert!(quiets > 50_000, "{quiets}");
         }).unwrap().join().unwrap();
+    }
+}
+
+mod diag {
+    use super::*;
+    use std::cell::Cell;
+    extern "C" {
+        fn fork() -> i32;
+        fn pipe(fds: *mut i32) -> i32;
+        fn read(fd: i32, b: *mut u8, n: usize) -> isize;
+        fn write(fd: i32, b: *const u8, n: usize) -> isize;
+        fn close(fd: i32) -> i32;
+        fn waitpid(p: i32, s: *mut i32, o: i32) -> i32;
+        fn _exit(c: i32) -> !;
+    }
+    thread_local! { static INCHILD: Cell<bool> = const { Cell::new(false) }; static RNG: Cell<u64> = const { Cell::new(0) }; }
+    // DIAG = unpruned non-pawn, unpruned pawn, pruned pawn, minor, rook, queen, king rates, seed
+    fn cfg() -> &'static Vec<f64> {
+        static C: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+        C.get_or_init(|| std::env::var("DIAG").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect())
+    }
+    pub fn on() -> bool { cfg().len() == 8 && !INCHILD.with(|c| c.get()) }
+    fn kind(b: &Board, mv: Move) -> usize { b.squares[mv.from() as usize].map_or(0, |p| crate::bitboard::kind_index(p.kind)) }
+    fn rel(white: bool, sq: i32) -> i32 { let r = sq >> 3; if white { r + 1 } else { 8 - r } }
+    /// piece, relative to-rank, from attacked, cheapest attacker of to (0-5, 9 none), defended, enemy pieces hit by the pawn, passed on to, pieces
+    pub fn info(b: &Board, mv: Move, attacked: u64) -> String {
+        use crate::bitboard::*;
+        let w = b.side_to_move == Color::White;
+        let (us, t) = (if w { 0 } else { 1 }, mv.to() as usize);
+        let pc = &b.bb.pieces;
+        let occ = (b.bb.occ[0] | b.bb.occ[1]) & !(1u64 << mv.from()) | 1u64 << t;
+        let att = |c: usize| -> [u64; 6] {
+            let p = &pc[c];
+            let (d, o) = (bishop_attacks(t, occ), rook_attacks(t, occ));
+            [PAWN_ATTACKERS[c][t] & p[0], KNIGHT_ATTACKS[t] & p[1], d & p[2], o & p[3], (d | o) & p[4], KING_ATTACKS[t] & p[5]]
+        };
+        let cheap = att(us ^ 1).iter().position(|&x| x != 0).unwrap_or(9);
+        let def = att(us).iter().any(|&x| x & !(1u64 << mv.from()) != 0);
+        let k = kind(b, mv);
+        let (f, tr) = ((t & 7) as i32, rel(w, t as i32));
+        let mut hits = 0;
+        let mut pass = k == 0;
+        for s in 0..64usize {
+            let bit = 1u64 << s;
+            let (sf, sr) = ((s & 7) as i32, rel(w, s as i32));
+            if k == 0 && (sf - f).abs() == 1 && sr == tr + 1 && (pc[us ^ 1][1] | pc[us ^ 1][2] | pc[us ^ 1][3] | pc[us ^ 1][4]) & bit != 0 { hits += 1; }
+            if pc[us ^ 1][0] & bit != 0 && (sf - f).abs() <= 1 && sr > tr { pass = false; }
+        }
+        let ph: u32 = (0..2).map(|c| pc[c][1..5].iter().map(|x| x.count_ones()).sum::<u32>()).sum();
+        format!("{} {} {} {} {} {} {} {}", k, tr, (attacked >> mv.from() & 1), cheap, def as u8, hits, pass as u8, ph)
+    }
+    pub fn sample(b: &Board, mv: Move, fail: bool) -> Option<f64> {
+        let g = cfg();
+        let p = match (fail, kind(b, mv)) { (false, 0) => g[1], (false, _) => g[0], (true, 0) => g[2], (true, 1 | 2) => g[3], _ => 0.0 };
+        let mut x = RNG.with(|r| r.get());
+        if x == 0 { x = 0x9E3779B97F4A7C15u64.wrapping_mul(g[7] as u64 + 1); }
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        RNG.with(|r| r.set(x));
+        ((x >> 11) as f64 / ((1u64 << 53) as f64) < p).then_some(p)
+    }
+    pub fn pruned_rate(b: &Board, mv: Move) -> f64 {
+        let t = mv.to() as i32;
+        let w = b.side_to_move == Color::White;
+        if kind(b, mv) == 0 && (5..=7).contains(&rel(w, t)) && see_ge(b, mv, 0) {
+            let f = t & 7;
+            let e = b.bb.pieces[if w { 1 } else { 0 }][0];
+            if (0..64).all(|s| e >> s & 1 == 0 || ((s & 7) - f).abs() > 1 || rel(w, s) <= rel(w, t)) { return cfg()[5]; }
+        }
+        cfg()[6]
+    }
+    pub fn hit(p: f64) -> bool {
+        let mut x = RNG.with(|r| r.get());
+        if x == 0 { x = 0x9E3779B97F4A7C15u64.wrapping_mul(cfg()[7] as u64 + 1); }
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        RNG.with(|r| r.set(x));
+        ((x >> 11) as f64 / ((1u64 << 53) as f64)) < p
+    }
+    pub fn forked(f: impl FnOnce() -> (i32, i32)) -> (i32, i32) {
+        unsafe {
+            let mut fd = [0i32; 2];
+            assert!(pipe(fd.as_mut_ptr()) == 0);
+            let pid = fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                INCHILD.with(|c| c.set(true));
+                let r = f();
+                let b = [r.0, r.1];
+                write(fd[1], b.as_ptr() as *const u8, 8);
+                _exit(0);
+            }
+            close(fd[1]);
+            let mut b = [-1i32; 2];
+            let n = read(fd[0], b.as_mut_ptr() as *mut u8, 8);
+            close(fd[0]);
+            let mut st = 0;
+            waitpid(pid, &mut st, 0);
+            if n != 8 { return (-2, 0); }
+            (b[0], b[1])
+        }
     }
 }
