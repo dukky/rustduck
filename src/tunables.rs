@@ -108,6 +108,14 @@ tunables! {
     razor_margin_d2, "RazorMarginD2", 226, 0, 700;
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
+    // Null-move reduction, 1/1024 ply: base, and per ply of depth. They stand in for
+    // NullReductionBase / NullReductionDepthDiv, whose steps of 1 are too coarse to tune.
+    nmp_base_1024, "NmpBase1024", 4096, 1024, 7168;
+    nmp_depth_mul_1024, "NmpDepthMul1024", 256, 64, 640;
+    // LMR at expected cut nodes, 1/1024 ply (stands in for LmrCutNode, a whole number of plies).
+    lmr_cut_node_1024, "LmrCutNode1024", 2048, 0, 4096;
+    // Reverse futility: the margin shrinks by this many percent when the static eval improves.
+    rfp_improving_pct, "RfpImprovingPct", 25, 0, 80;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
     lmr_not_improving_1024, "LmrNotImproving1024", 295, 0, 2048;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra
@@ -150,6 +158,15 @@ tunables! {
     // iteration scales the soft target by ScoreDropExtendPct / 100.
     score_drop_margin, "ScoreDropMargin", 40, 10, 150;
     score_drop_extend_pct, "ScoreDropExtendPct", 125, 100, 250;
+    // Time management: soft-target scale in percent by how many iterations the
+    // best move has held (search.rs STABILITY_SCALE), and the hard limit as a
+    // percentage of the soft target (HARD_LIMIT_FACTOR * 100).
+    tm_stab0, "TmStab0", 150, 80, 250;
+    tm_stab1, "TmStab1", 120, 60, 220;
+    tm_stab2, "TmStab2", 100, 50, 200;
+    tm_stab3, "TmStab3", 85, 40, 180;
+    tm_stab4, "TmStab4", 70, 30, 160;
+    tm_hard_pct, "TmHardPct", 300, 150, 600;
     // Correction history (search.rs CorrectionHistory): entry bound, bonus = residual * depth / div,
     // weights out of 1024 per table.
     corr_limit, "CorrLimit", 1107, 256, 4096;
