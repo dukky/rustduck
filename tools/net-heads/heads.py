@@ -22,7 +22,11 @@ CTL = {1: ("0.019353", "0.023776"), 2: ("0.019370", "0.023795")}  # val-g19, val
 SHAPES = {  # trainer folder, --head, first layer width
     "h16": (W / "bin16", "pairwise", 16),
     "skip": (A / "ne-kbband/bin", "pairwise-skip", 32),
+    "ctl": (A / "ne-kbband/bin", "pairwise", 32),  # only for the check of the source list
 }
+# Epoch 1 of the control's warm start (gpu-jobs/block2/Hplain.log, 6 Dec): train, val, quantized val. The trainer is
+# deterministic, so the same files, order, seed and schedule must give these digits again.
+KNOWN = (0.026889, 0.021328, 0.021355)
 BASE = ["--hidden", "1536", "--buckets", "8", "--threads", "2", "--stream-stride", "4", "--loader-threads", "0"]
 CHAIN = BASE + ["--epoch-size", "400000000", "--seed", "1"]
 STAGES = {
@@ -32,7 +36,7 @@ STAGES = {
                    "--factorise", "--lr", "2e-4", "--lr-end", "1e-6", "--wdl-skip", "4", "--lambda", "0.5"],
 }
 LOCKS = []  # open lock files, inherited by the trainers: the GPU stays taken if this script dies
-ORDER = [("h16", "smoke", 0), ("skip", "smoke", 0), ("h16", "plain", 1), ("h16", "m1", 1), ("h16", "arm", 1), ("h16", "arm", 2),
+ORDER = [("ctl", "check", 0), ("h16", "smoke", 0), ("skip", "smoke", 0), ("h16", "plain", 1), ("h16", "m1", 1), ("h16", "arm", 1), ("h16", "arm", 2),
          ("skip", "plain", 1), ("skip", "m1", 1), ("skip", "arm", 1)]
 PIN_CPUS = ["nice", "-n", "19", "ionice", "-c", "3", "taskset", "-c", "4-7"]
 
@@ -177,6 +181,27 @@ def stage_run(pin, shape, stage, seed):
         say(rec["line"], "summary.txt")
 
 
+def check(pin):
+    """Six minutes: the first of the control's ten warm-start epochs once more, to show that the rebuilt list of 122 files is right."""
+    if (W / "check.txt").exists():
+        return
+    d = R / "check"
+    d.mkdir(exist_ok=True)
+    env = environment()
+    del env["NNUE_CUDA_HEAD_CH"]  # block2.sh had the default
+    cmd = command(pin, "ctl", "plain", 1, d / "net.bin", True, ["--max-batches", "24415"])  # 400M positions, then the epoch's line
+    r = subprocess.run([*PIN_CPUS, *cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd=d, pass_fds=LOCKS)
+    (R / "check.log").write_text(r.stdout + r.stderr)
+    for f in d.iterdir():
+        f.unlink()
+    m = re.search(r"^epoch 1 .* train (\S+) val (\S+) \(quantized (\S+)\)", r.stdout, re.M)
+    need(r.returncode == 0 and m, f"check: trainer exit {r.returncode}, see run/check.log")
+    gap = max(abs(float(x) - y) for x, y in zip(m.groups(), KNOWN))
+    say(f"control's warm start, epoch 1: {m.groups()}, on 6 Dec {KNOWN}: " + ("the same" if gap < 1.5e-6 else f"NOT THE SAME, by up to {gap:.6f}"), "summary.txt")
+    need(gap <= 3e-4, "the control's warm start does not come out again: other data or another trainer")
+    (W / "check.txt").write_text(str(gap))
+
+
 def run(pin_file, want):
     os.umask(0o077)
     raw = Path(pin_file).read_bytes()
@@ -210,13 +235,16 @@ def run(pin_file, want):
         if shape in bad:
             continue
         try:
-            if stage != "smoke":
+            if stage == "check":
+                check(pin)
+            elif stage != "smoke":
                 stage_run(pin, shape, stage, seed)
             elif not (R / f"{shape}-m1/done.json").exists():
                 smoke(pin, shape, True)
         except (SystemExit, OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
             bad.add(shape)  # the other shape can still run
             say(f"{shape} FAILED at {stage} seed {seed}: {e}", "summary.txt")
+            need(stage != "check", "nothing trained: the warm starts would not be comparable")
     say(f"ALL DONE, failed: {sorted(bad) or 'none'}")
 
 

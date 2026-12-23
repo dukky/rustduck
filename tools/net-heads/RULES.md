@@ -4,6 +4,7 @@
 `h16` (first small layer 16 wide, not 32), seeds 1 and 2, against `ctl-s1` and `ctl-s2`;
 `skip` (no linear output beside the small layers, one of the 32 neurons goes straight to the output), seed 1, against `ctl-s1`.
 Each shape gets its own warm start, made like the control's (`block2.sh`: 122 sources, 10 + 1 epochs of 400M, seed 1).
+First, 6 minutes: epoch 1 of the control's own warm start again; it must give the losses of 6 Dec (same digits expected, more than 0.0003 off stops the night).
 
 **Speed.** `head-cost.sh time` in a quiet window (net evaluations replayed from a tape, so all builds search one tree).
 Valid if |dup| + its interval is at most 1.5% on both paths. r = the mean of the AVX-512 and AVX2 log changes in cycles per node.
