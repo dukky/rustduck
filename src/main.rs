@@ -12,6 +12,7 @@ mod movegen;
 mod nnue;
 mod picklist;
 mod psqt;
+mod diag;
 mod search;
 mod syzygy;
 mod tt;

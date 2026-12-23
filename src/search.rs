@@ -1523,6 +1523,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    crate::diag::dump();
+    crate::diag::clear();
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1737,6 +1739,7 @@ fn search_root(
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
 
+        let dm0 = crate::diag::on(if idx == 0 { crate::diag::ROOT1 } else { 0 });
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -1815,6 +1818,7 @@ fn search_root(
             }
         }
 
+        crate::diag::off(dm0);
         rep_stack.pop();
         board.undo_move(mv, undo);
         search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
@@ -1902,6 +1906,7 @@ fn negamax(
     cut_node: bool,
 ) -> i32 {
     search.nodes += 1;
+    { let d = crate::diag::g(); d.any[d.mask as usize] += 1; }
     if search.should_stop() {
         cold_path();
         return 0;
@@ -2046,6 +2051,19 @@ fn negamax_body(
         }
     }
 
+    if excluded.is_none() {
+        let d = crate::diag::g();
+        let dd = depth.min(31) as usize;
+        d.ty[if pv_node { 0 } else if cut_node { 1 } else { 2 }][dd] += 1;
+        if !pv_node {
+            let k = match tt_entry {
+                None => 0,
+                Some(e) if e.best.is_none() => 1,
+                Some(e) => match depth - e.depth as i32 { i32::MIN..=0 => 6, 1 => 2, 2 => 3, 3..=4 => 4, _ => 5 },
+            };
+            d.tt[dd][k] += 1;
+        }
+    }
     // Syzygy WDL probe (off unless SyzygyPath is set): only right after a
     // zeroing move, where the tables' 50-move semantics are exact, and not at
     // the root (root moves are filtered with DTZ instead).
@@ -2146,6 +2164,7 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div;
+            let dm = crate::diag::on(crate::diag::NULL);
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2161,6 +2180,7 @@ fn negamax_body(
                 None,
                 !cut_node,
             );
+            crate::diag::off(dm);
             rep_stack.pop();
             search.null_idx = null_idx_before;
 
@@ -2222,6 +2242,7 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+                let dm = crate::diag::on(crate::diag::PC);
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -2251,6 +2272,7 @@ fn negamax_body(
                         !cut_node,
                     );
                 }
+                crate::diag::off(dm);
                 rep_stack.pop();
                 board.undo_move(mv, undo);
                 if search.stop {
@@ -2381,6 +2403,7 @@ fn negamax_body(
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
+                    let dm = crate::diag::on(crate::diag::SE);
                     let s = negamax(
                         board,
                         (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
@@ -2396,6 +2419,7 @@ fn negamax_body(
                         Some(in_check),
                         cut_node,
                     );
+                    crate::diag::off(dm);
                     search.excluded[ply] = None;
                     if search.stop {
                         return 0;
@@ -2594,6 +2618,7 @@ fn negamax_body(
         let gives_check = board.is_in_check(board.side_to_move);
 
         let mut score;
+        let dm0 = crate::diag::on(if extension > 0 { crate::diag::EXT } else { 0 } | if in_check { crate::diag::CHK } else { 0 });
         if idx == 0 {
             score = -negamax(
                 board,
@@ -2705,6 +2730,9 @@ fn negamax_body(
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
+            let dn = search.nodes;
+            let dm = crate::diag::on(if reduced { crate::diag::RED } else { 0 });
+            let (dd, db) = (depth.min(31) as usize, match idx { 0..=3 => 0, 4..=7 => 1, 8..=15 => 2, _ => 3 });
 
             score = -negamax(
                 board,
@@ -2722,7 +2750,11 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            crate::diag::off(dm);
+            if reduced { let l = &mut crate::diag::g().lmr[dd][db]; l[0] += 1; l[3] += search.nodes - dn; }
             if reduced && score > alpha && !search.stop {
+                let dn = search.nodes;
+                let dm = crate::diag::on(crate::diag::RES);
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2738,9 +2770,12 @@ fn negamax_body(
                     Some(gives_check),
                     !cut_node,
                 );
+                crate::diag::off(dm);
+                let l = &mut crate::diag::g().lmr[dd][db]; l[1] += 1; l[2] += u64::from(score > alpha); l[4] += search.nodes - dn;
             }
 
             if score > alpha && score < beta && !search.stop {
+                let dm = crate::diag::on(crate::diag::PVR);
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2756,9 +2791,11 @@ fn negamax_body(
                     Some(gives_check),
                     false,
                 );
+                crate::diag::off(dm);
             }
         }
 
+        crate::diag::off(dm0);
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -2916,8 +2953,10 @@ fn quiescence(
     prev_move: Option<Move>,
 ) -> i32 {
     // A handoff is the position negamax already counted: count it once.
+    crate::diag::g().qs += 1;
     if handoff.is_none() {
         search.nodes += 1;
+        let d = crate::diag::g(); d.any[d.mask as usize] += 1;
     }
     if search.should_stop() {
         cold_path();
