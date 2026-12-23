@@ -86,7 +86,11 @@ pub(crate) fn split_tactical(moves: &mut Vec<Move>, quiets: &mut Vec<Move>, them
         let (tactical, quiet) = if avx512::available() {
             avx512::split(src, dst, n, them, skip)
         } else {
-            split_scalar(src, dst, n, them, skip)
+            #[cfg(target_feature = "avx2")]
+            let lists = split_avx2(src, dst, n, them, skip);
+            #[cfg(not(target_feature = "avx2"))]
+            let lists = split_scalar(src, dst, n, them, skip);
+            lists
         };
         #[cfg(not(target_arch = "x86_64"))]
         let (tactical, quiet) = split_scalar(src, dst, n, them, skip);
@@ -118,6 +122,61 @@ unsafe fn split_scalar(src: *mut u16, dst: *mut u16, n: usize, them: u64, skip: 
         }
     }
     (tactical, quiet)
+}
+
+/// `split_scalar`, 16 moves at a time. Few moves are tactical, so the quiets
+/// between them are copied in runs, one store each.
+///
+/// # Safety
+/// `src` must hold `n` moves with 16 more slots allocated, and `dst` have
+/// room for `n + 16`.
+#[cfg(target_feature = "avx2")]
+#[inline]
+unsafe fn split_avx2(src: *mut u16, dst: *mut u16, n: usize, them: u64, skip: u16) -> (usize, usize) {
+    use std::arch::x86_64::*;
+    // SAFETY: AVX2 is enabled for the whole build. Loads read at most 16
+    // slots from a move of the list, stores write 16 from a count of at most
+    // the moves already read, all inside the slack stated above. The writes to
+    // `src` go to slots of moves already read.
+    unsafe {
+        let them = _mm256_set1_epi64x(them as i64);
+        let bits = _mm256_set1_epi64x(0x8040_2010_0804_0201u64 as i64);
+        // Shuffle indices with bit 7 set in the upper byte, which reads as 0.
+        let (seven, zero_top) = (_mm256_set1_epi16(7), _mm256_set1_epi16(0x8000u16 as i16));
+        let (kinds, special) = (_mm256_set1_epi16(0x6000), _mm256_set1_epi16(0x4000));
+        let skip = _mm256_set1_epi16(skip as i16);
+        let (mut tactical, mut quiet, mut base) = (0, 0, 0);
+        while base < n {
+            let m = _mm256_loadu_si256(src.add(base) as *const __m256i);
+            // Byte `to / 8` of `them`, and bit `to % 8`.
+            let byte = _mm256_shuffle_epi8(them, _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16::<9>(m), seven), zero_top));
+            let bit = _mm256_shuffle_epi8(bits, _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16::<6>(m), seven), zero_top));
+            let capture = _mm256_cmpeq_epi16(_mm256_and_si256(byte, bit), bit);
+            // Kinds 4 and 5: queen promotion, en passant.
+            let t = _mm256_or_si256(capture, _mm256_cmpeq_epi16(_mm256_and_si256(m, kinds), special));
+            let gone = _mm256_cmpeq_epi16(m, skip);
+            let count = (n - base).min(16);
+            // Two mask bits per move.
+            let live = (u32::MAX as u64 >> (32 - 2 * count)) as u32;
+            let gone = _mm256_movemask_epi8(gone) as u32 & live;
+            let t = _mm256_movemask_epi8(t) as u32 & live & !gone;
+            let (mut stops, mut start) = ((t | gone) & 0x5555_5555, 0);
+            while stops != 0 {
+                let i = stops.trailing_zeros() as usize / 2;
+                let mv = *src.add(base + i);
+                _mm256_storeu_si256(dst.add(quiet) as *mut __m256i, _mm256_loadu_si256(src.add(base + start) as *const __m256i));
+                quiet += i - start;
+                *src.add(tactical) = mv;
+                tactical += (t >> (2 * i) & 1) as usize;
+                start = i + 1;
+                stops &= stops - 1;
+            }
+            _mm256_storeu_si256(dst.add(quiet) as *mut __m256i, _mm256_loadu_si256(src.add(base + start) as *const __m256i));
+            quiet += count - start;
+            base += 16;
+        }
+        (tactical, quiet)
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -310,6 +369,15 @@ mod tests {
                 // SAFETY: both hold `n` slots.
                 let (t, q) = unsafe { split_scalar(src.as_mut_ptr(), dst.as_mut_ptr(), n, them, skip.unwrap_or(0)) };
                 assert_eq!((&src[..t], &dst[..q]), (&want_t[..], &want_q[..]));
+
+                #[cfg(target_feature = "avx2")]
+                {
+                    let (mut src, mut dst) = (all.clone(), vec![0u16; n + 16]);
+                    src.resize(n + 16, 0);
+                    // SAFETY: both hold `n + 16` slots.
+                    let (t, q) = unsafe { split_avx2(src.as_mut_ptr(), dst.as_mut_ptr(), n, them, skip.unwrap_or(0)) };
+                    assert_eq!((&src[..t], &dst[..q]), (&want_t[..], &want_q[..]));
+                }
             }
         }
     }
