@@ -156,6 +156,7 @@ tunables! {
     corr_weight_nonpawn, "CorrWeightNonPawn", 50, 0, 256;
     corr_weight_minor, "CorrWeightMinor", 47, 0, 256;
     corr_weight_cont, "CorrWeightCont", 42, 0, 256;
+    corr_weight_threat, "CorrWeightThreat", 48, 0, 256;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
     capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
     capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;

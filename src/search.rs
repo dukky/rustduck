@@ -43,7 +43,10 @@ const NO_EVAL: i32 = i32::MIN;
 //   - pawn structure (CK_PAWN),
 //   - non-pawn pieces (N, B, R, Q, K) of white, and of black (CK_NONPAWN),
 //   - knights + bishops + kings of both colours (CK_MINOR),
-//   - continuation: the previous move's piece and to-square.
+//   - continuation: the previous move's piece and to-square,
+//   - threats: which squares hold a piece of the side to move that the opponent
+//     attacks. Main search only: quiescence has no threat map to reuse.
+//     Idea: chessprogramming.org, "Static Evaluation Correction History".
 //
 // Keys: hashed from the bitboards at the node (`CorrIdx::new`), not kept in
 // make/undo. Each (colour, kind) bitboard is folded and multiplied by its own
@@ -79,9 +82,9 @@ const CK_NONPAWN: [usize; 2] = [1, 2];
 const CK_MINOR: usize = 3;
 const CK_COUNT: usize = 4;
 // Weights out of 2^CORR_WEIGHT_SHIFT, by CK_* slot: pawn, non-pawn white,
-// non-pawn black, minor; then continuation. Conservative: a table can
+// non-pawn black, minor; then continuation and threats. Conservative: a table can
 // move the eval by at most weight * CorrLimit / 2^CORR_WEIGHT_SHIFT cp.
-// Defaults 64, 56, 56, 40 and continuation 40 (tunables CorrWeight*).
+// All are tunables (CorrWeight*).
 #[inline(always)]
 fn corr_weights() -> [i32; CK_COUNT] {
     let np = crate::tunables::corr_weight_nonpawn();
@@ -132,6 +135,21 @@ fn corr_keys(bb: &crate::bitboard::BoardBB) -> [u64; CK_COUNT] {
     keys
 }
 
+/// Slots of the threat table: a quarter of the others, because replaying our own
+/// searches offline lost under 2% of the table's gain at this size.
+const THREAT_CORR_BITS: u32 = 12;
+const THREAT_CORR_SIZE: usize = 1 << THREAT_CORR_BITS;
+/// Odd multiplier for the threatened-piece set (random, like CK_MUL).
+const THREAT_MUL: u64 = 0xB5D93E8C6A1F4D27;
+
+/// Table slot of the set of side-to-move pieces the opponent attacks. `None`
+/// for an empty attack map: the threat features are off and none was computed.
+#[inline(always)]
+fn corr_threat_slot(board: &Board, attacked: u64) -> Option<u16> {
+    let set = attacked & board.bb.occ[color_index(board.side_to_move)];
+    (attacked != 0).then(|| ((set ^ (set >> 29)).wrapping_mul(THREAT_MUL) >> (64 - THREAT_CORR_BITS)) as u16)
+}
+
 /// Where a node's correction lives: computed once per node, reused by the update.
 #[derive(Copy, Clone)]
 pub(crate) struct CorrIdx {
@@ -139,6 +157,8 @@ pub(crate) struct CorrIdx {
     slots: [u16; CK_COUNT],
     /// piece_index(moved piece) * 64 + to of the move that led here.
     cont: Option<u16>,
+    /// `corr_threat_slot`; `None` in quiescence and at the root.
+    threat: Option<u16>,
 }
 
 impl CorrIdx {
@@ -158,7 +178,15 @@ impl CorrIdx {
                 (keys[3] >> (64 - CORR_BITS)) as u16,
             ],
             cont,
+            threat: None,
         }
+    }
+
+    /// Adds the threat table, from the opponent's attack map at this node.
+    #[inline(always)]
+    fn with_threats(mut self, board: &Board, attacked: u64) -> Self {
+        self.threat = corr_threat_slot(board, attacked);
+        self
     }
 }
 
@@ -168,16 +196,19 @@ pub(crate) struct CorrectionHistory {
     tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
     /// [side to move][piece_index(moved piece) * 64 + to]
     cont: [[i16; 12 * 64]; 2],
+    /// [side to move][corr_threat_slot]
+    threat: [[i16; THREAT_CORR_SIZE]; 2],
 }
 
 impl CorrectionHistory {
     pub(crate) fn new_boxed() -> Box<Self> {
-        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2] })
+        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2], threat: [[0; THREAT_CORR_SIZE]; 2] })
     }
 
     pub(crate) fn clear(&mut self) {
         self.tables.as_flattened_mut().as_flattened_mut().fill(0);
         self.cont.as_flattened_mut().fill(0);
+        self.threat.as_flattened_mut().fill(0);
     }
 
     /// Correction in centipawns for the side to move.
@@ -191,6 +222,9 @@ impl CorrectionHistory {
         }
         if let Some(i) = idx.cont {
             sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
+        }
+        if let Some(i) = idx.threat {
+            sum += crate::tunables::corr_weight_threat() * self.threat[idx.stm][i as usize] as i32;
         }
         sum >> CORR_WEIGHT_SHIFT
     }
@@ -217,6 +251,9 @@ impl CorrectionHistory {
         }
         if let Some(i) = idx.cont {
             gravity(&mut self.cont[idx.stm][i as usize], bonus);
+        }
+        if let Some(i) = idx.threat {
+            gravity(&mut self.threat[idx.stm][i as usize], bonus);
         }
     }
 }
@@ -2037,7 +2074,9 @@ fn negamax_body(
                 .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
         )
     };
-    let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
+    // The opponent's attacks: a correction key here, move ordering further down.
+    let eval_maps = raw_static_eval.map(|_| node_threat_maps(board, &engine.search_params));
+    let corr_idx = eval_maps.map(|m| CorrIdx::new(board, prev_move).with_threats(board, m.all));
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -2246,7 +2285,7 @@ fn negamax_body(
     let pawn_slot = pawn_slot(board);
     // All enemy attacks together also settle the king's moves in the generator
     // (an empty map means none was computed: the threat features are off).
-    let maps = node_threat_maps(board, &engine.search_params);
+    let maps = eval_maps.unwrap_or_else(|| node_threat_maps(board, &engine.search_params));
     board.generate_legal_moves_with(false, (maps.all != 0).then_some(maps.all), &mut search.move_buf);
     if search.move_buf.is_empty() {
         cold_path();
@@ -3790,6 +3829,100 @@ mod tests {
                 }
             }
         }
+    }
+
+    const THREAT_CORR_FENS: [&str; 5] = [
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3",
+        "rn1qkbnr/pp3ppp/4p1b1/3p4/3NP3/2N3P1/PPP2PBP/R1BQK2R b KQkq e3 0 7",
+        "r2n1b1r/pppq1kpp/4bp2/3n4/3P4/2N2N2/PP2BPPP/R1BQR1K1 w - - 0 12",
+        "r1b1kbnr/pp3ppp/4p3/3pq3/8/4P3/PPP1BPPP/RNBQ1RK1 w kq - 0 9",
+    ];
+
+    /// The slot the threat table must use, square by square from the rules.
+    fn threat_slot_from_rules(board: &Board) -> u16 {
+        let us = board.side_to_move;
+        let mut set = 0u64;
+        for sq in 0..64u8 {
+            let ours = board.squares[sq as usize].is_some_and(|p| p.color == us);
+            if ours && crate::movegen::is_square_attacked(board, sq, us.opposite()) {
+                set |= 1 << sq;
+            }
+        }
+        ((set ^ (set >> 29)).wrapping_mul(THREAT_MUL) >> (64 - THREAT_CORR_BITS)) as u16
+    }
+
+    #[test]
+    fn corr_threat_key_is_the_set_of_our_attacked_pieces() {
+        let slot = |fen: &str| {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let maps = threat_maps(&board, board.side_to_move.opposite());
+            let got = corr_threat_slot(&board, maps.all).expect("the enemy king always attacks something");
+            assert_eq!(got, threat_slot_from_rules(&board), "{fen}");
+            got
+        };
+        THREAT_CORR_FENS.map(slot);
+        let base = slot("4k3/8/2n5/8/3P4/8/PP6/4K3 w - - 0 1");
+        // The same attacked set from another attacker, or with other unattacked pieces.
+        assert_eq!(base, slot("3rk3/8/8/8/3P4/8/PP6/4K3 w - - 0 1"));
+        assert_eq!(base, slot("4k3/8/2n5/8/3P4/8/6PP/4K3 w - - 0 1"));
+        // Another set: nothing attacked, a different square, the other side's view.
+        assert_ne!(base, slot("4k3/8/n7/8/3P4/8/PP6/4K3 w - - 0 1"));
+        assert_ne!(base, slot("4k3/8/2n5/4P3/8/8/PP6/4K3 w - - 0 1"));
+        assert_ne!(base, slot("4k3/8/2n5/8/3P4/8/PP6/4K3 b - - 0 1"));
+        assert_eq!(corr_threat_slot(&Board::new(), 0), None);
+    }
+
+    /// Reads and writes stay in the entry's own side and slot, move the eval
+    /// towards the score, and a new game forgets them.
+    #[test]
+    fn corr_threat_table_learns_by_side_and_slot_and_clears() {
+        thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            let mut engine = EngineState::new();
+            let idx = |stm, threat| CorrIdx { stm, slots: [0; CK_COUNT], cont: None, threat };
+            let only_threat = |c: &CorrectionHistory, stm, slot| {
+                c.correction(&idx(stm, Some(slot))) - c.correction(&idx(stm, None))
+            };
+            for _ in 0..50 {
+                engine.corr.update(&idx(0, Some(7)), 10, 300);
+                engine.corr.update(&idx(1, Some(9)), 10, -300);
+            }
+            assert!(only_threat(&engine.corr, 0, 7) > 20);
+            assert!(only_threat(&engine.corr, 1, 9) < -20);
+            for (stm, slot) in [(0, 9), (1, 7), (0, 8)] {
+                assert_eq!(only_threat(&engine.corr, stm, slot), 0, "{stm} {slot}");
+            }
+            engine.corr.update(&idx(0, None), 10, 300);
+            assert_eq!(engine.corr.threat.as_flattened().iter().filter(|&&e| e != 0).count(), 2);
+            engine.clear_for_new_game();
+            assert!(engine.corr.threat.as_flattened().iter().all(|&e| e == 0));
+        }).unwrap().join().unwrap();
+    }
+
+    /// A one-ply search corrects one main-search node: its entry, no other.
+    #[test]
+    fn search_updates_the_threat_entry_of_the_node_it_finished() {
+        thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            let mut engine = EngineState::new();
+            let mut updated = 0;
+            for fen in THREAT_CORR_FENS {
+                let mut board = Board::new();
+                board.set_fen(fen);
+                engine.clear_for_new_game();
+                let key = board_hash(&board, &engine.zobrist);
+                negamax(
+                    &mut board, 1, -INF, INF, 1, &mut Search::new(None), &mut engine,
+                    &mut vec![key], key, None, false, None, false,
+                );
+                let want = color_index(board.side_to_move) * THREAT_CORR_SIZE + threat_slot_from_rules(&board) as usize;
+                for (i, _) in engine.corr.threat.as_flattened().iter().enumerate().filter(|(_, &e)| e != 0) {
+                    assert_eq!(i, want, "{fen}");
+                    updated += 1;
+                }
+            }
+            assert!(updated >= 2, "{updated}");
+        }).unwrap().join().unwrap();
     }
 
     /// Keys from the incrementally kept bitboards equal keys from scratch
