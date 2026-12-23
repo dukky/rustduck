@@ -5,8 +5,10 @@
 """
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -234,6 +236,71 @@ class Case(test_trial.Case):
         self.vast.faults["lost answer"] = 1
         self.assertEqual(self.go()["result"], 0)
         self.assertEqual(sum(m == "PUT" and "/asks/" in p for m, p, _ in self.vast.log), 1)
+
+    def test_too_slow_ends_early(self):
+        lines = "".join(f"progress 9.0% {i}00M/68333M pos, RATEM pos/s (last 60 s), 9.99M pos/s overall, ETA 1:00 UTC (5 min), train 0.017\n" for i in range(5))
+        run = Shell.run
+        for rate, want in (("2.00", "too slow"), ("5.50", "")):
+            Shell.run = lambda s, c, timeout=60: (0, lines.replace("RATE", rate)) if "^progress" in c else run(s, c, timeout)
+            try:
+                t = self.t
+                r = self.go(minutes=300)
+            finally:
+                Shell.run = run
+            if want:
+                self.assertIn(want, r["result"])
+                self.assertEqual((r["trained"], r["destroyed"], self.vast.machines), (False, True, {}))
+                self.assertLess(self.t - t, 3600)
+            else:
+                self.assertEqual(r["result"], 0)
+
+    def test_copies_stay_within_the_booked_traffic(self):
+        pull = Shell.pull
+
+        def big(s, folder, out, have):      # every copy moves 1.2 GB and the last ones always fail
+            full.kb64a_pull.moved += 1_200_000_000
+            if s.ended():
+                raise OSError("arrived damaged")
+            return pull(s, folder, out, have)
+        Shell.pull = big
+        try:
+            r = full_run(self, 1200, minutes=900)
+        finally:
+            Shell.pull = pull
+        self.assertEqual((r["result"], r["destroyed"]), ("deadline", True))
+        sent = json.loads((self.dir / "f0/state.json").read_text())["sent"]
+        self.assertTrue(20e9 < sent < 26.3e9, sent)
+
+    def test_dearer_than_offered(self):
+        inst = T.Api.instance
+        T.Api.instance = lambda s, i: (lambda x: x and x | {"dph_total": 0.9})(inst(s, i))
+        try:
+            r = self.go()
+        finally:
+            T.Api.instance = inst
+        self.assertIn("an hour", r["result"])
+        self.assertEqual((r["trained"], self.vast.machines), (False, {}))
+
+    def test_rehearsal_command(self):
+        """Its epochs stay whole and only the shuffle buffer shrinks (the two numbers are equal)."""
+        spec = importlib.util.spec_from_file_location("kb64a_full_run", full.HERE.parent / "kb64a_full_run.py")
+        q = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(q)
+        (self.dir / "sources.list").write_text("a\nb\nc\n")
+        for x in "abc":
+            (self.dir / x).write_text(x)
+        q.MACHINES["rented"]["manifest"] = self.dir / "sources.list"
+        q.main = lambda: 0
+        old = sys.modules.get("kb64a_full_run")
+        sys.modules["kb64a_full_run"] = q
+        try:
+            with self.assertRaises(SystemExit):
+                runpy.run_path(str(full.HERE.parent / "kb64a_rehearsal.py"))
+        finally:
+            sys.modules["kb64a_full_run"] = old
+        c = q.command({"inputs": {"gpu": {"path": "g"}, "val-g13": {"path": "v"}}, "sources": []}, "main", [], "o")
+        self.assertEqual((c[c.index("--epoch-size") + 1], c[c.index("--shuffle-buffer") + 1]), (str(q.SUB), "1048576"))
+        self.assertGreater(q.SUB, 1 << 25)
 
     # -------- money before renting
 

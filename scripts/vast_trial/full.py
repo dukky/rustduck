@@ -18,8 +18,10 @@ import argparse
 import fcntl
 import hashlib
 import json
+import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -36,7 +38,7 @@ PREFIX = "gpu-full-"        # not the trial's: its cleanup must never touch this
 # Disk in GB; traffic in GB down (data 128, image, compiler) and up (checkpoints and nets home); highest $/GB;
 # reliability; Mbit/s down; GPU memory in MB.
 FULL = T.Limits(PREFIX, 200, (140.0, 25.0), 0.03, 0.99, 800, 23000)
-SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 6.0), 0.01, 0.98, 300, 11000)
+SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 10.0), 0.01, 0.98, 300, 11000)
 REHEARSAL_CAP, REHEARSAL_MINUTES = 0.50, 40
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
@@ -46,6 +48,8 @@ DATA_GB = 127.8
 MARGIN = 1.25
 HOUR_VALUE = 0.20           # dollars: how much dearer a machine may be per hour it saves
 PULL_EVERY = 1800
+KEEP = {False: 5e9, True: 2e9}   # bytes of the booked traffic up that only the final files may use; by `small`
+SLOW_AFTER = 1200           # seconds of training before its speed is judged
 LAST = 900                  # seconds before the deadline: the last copy home, then the end
 BOX = "/root/trial/kb64a"   # /root/kb64a is a link to it
 
@@ -132,6 +136,8 @@ class Machine(T.Machine):
     def __init__(self, *a, home=None, **kw):
         super().__init__(*a, **kw)
         self.home, self.hash, self.begun = home, None, set()
+        self.sent = 0           # bytes copied home so far
+        self.judged = False     # whether the speed was looked at; never on attach, where the first stage may be over
 
     @property
     def script(self):
@@ -165,6 +171,32 @@ class Machine(T.Machine):
         rc, out = self.sh.run(f"cd {BOX}; if [ -e run/full/ended ]; then echo ended; elif grep -qs full_remote.sh /proc/$(cat go.pid)/cmdline; then echo runs; else echo gone; fi")
         return out.strip() if rc == 0 and out.strip() in ("ended", "runs", "gone") else None
 
+    def copy(self, have, final):
+        """Copies home within the traffic that was booked. None: the run goes on."""
+        room = (SMALL if self.small else FULL).traffic[1] * 1e9 - (0 if final else KEEP[self.small]) - self.sent
+        if room <= 0:
+            if final:
+                raise T.Stop("the booked traffic is used up; copy the files by hand before the deadline")
+            T.say("no more copies of checkpoints: the rest of the booked traffic is for the net")
+            return None
+        before = kb64a_pull.moved
+        try:
+            return self.sh.pull(f"{BOX}/run/full", self.home, have)
+        finally:
+            self.sent += kb64a_pull.moved - before
+            save(self.folder, sent=self.sent)
+
+    def too_slow(self):
+        """None while the speed is unknown, else '' or why the run cannot end before the deadline."""
+        rc, out = self.sh.run(f"cd {BOX}/run/full && grep -h '^progress' main.log* | tail -5")
+        rows = re.findall(r"% (\d+)M/\d+M pos, ([\d.]+)M pos/s \(last", out) if rc == 0 else []
+        if len(rows) < 5:
+            return None
+        rate = statistics.median(float(r) for _, r in rows)
+        hours = (sum(POSITIONS) / 1e6 - int(rows[-1][0])) / max(rate, 0.01) / 3600
+        left = (self.left() - LAST) / 3600
+        return f"too slow: {rate:.2f}M positions/s needs {hours:.1f} hours more, {left:.1f} are left" if hours > left else ""
+
     def missing(self, code):
         """What is not home yet, although the run has ended."""
         bad = [n for n in ("summary.log", "ended") if not (self.home / n).exists()]
@@ -185,6 +217,7 @@ class Machine(T.Machine):
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "ended").unlink(missing_ok=True)
         have, last, starts, lost, woken, killed = {}, T.now(), 0, 0, 0, not self.small
+        begun, judged, hold, fails = T.now(), self.small or self.judged, 0, 0      # after a failed copy: wait 1, 2, 4 ... 30 minutes
         while self.left() > LAST:
             T.sleep(20 if self.small else 60)
             try:
@@ -206,7 +239,7 @@ class Machine(T.Machine):
                     continue
                 if st == "gone":
                     if starts >= 3:
-                        self.sh.pull(f"{BOX}/run/full", self.home, have)
+                        self.copy(have, True)
                         return "the launcher keeps dying"
                     starts += 1
                     T.say("the launcher is not running; starting it again from its checkpoint")
@@ -215,8 +248,15 @@ class Machine(T.Machine):
                 if not killed and self.sh.run(f"[ -e {BOX}/run/full/main.safe.ckpt ] && pkill -9 -f '[n]nue-trainer-cuda train'")[0] == 0:
                     killed = True
                     T.say("killed the trainer on purpose")
-                if st == "ended" or T.now() - last >= (60 if self.small else PULL_EVERY):
-                    code = self.sh.pull(f"{BOX}/run/full", self.home, have)
+                if not judged and st == "runs" and T.now() - begun >= SLOW_AFTER:
+                    slow = self.too_slow()
+                    judged = slow is not None
+                    if slow:
+                        return slow
+                if T.now() >= hold and (st == "ended" or T.now() - last >= (60 if self.small else PULL_EVERY)):
+                    fails += 1
+                    hold = T.now() + min(1800, 60 * 2 ** (fails - 1))
+                    code = self.copy(have, st == "ended")
                     last = T.now()
                     if code is not None:
                         bad = self.missing(code)
@@ -224,13 +264,15 @@ class Machine(T.Machine):
                             return code
                         T.say(f"not home yet: {bad}")
                         have.clear()
+                    else:
+                        fails = hold = 0
             except T.Interrupted:
                 raise
             except Exception as e:      # the network, Vast, a damaged copy: try again; the deadline ends it
                 T.say(f"PROBLEM, trying again: {type(e).__name__} {e}")
         T.say("the deadline is near: the last copy home")
         try:
-            self.sh.pull(f"{BOX}/run/full", self.home, have)
+            self.copy(have, True)
         except T.Interrupted:
             raise
         except Exception as e:
@@ -280,7 +322,7 @@ def guard(api, ledger, folder, m, dog, row):
     T.say(f"the run ended: {result}")
     gone = finish(api, ledger, row["label"], m, dog, row["price"], row["traffic"], row["start"])
     save(folder, phase="ended", result=result, destroyed=gone)
-    return {"result": result, "destroyed": gone, "trained": True, "cost_at_most": ledger.rows[row["label"]]}
+    return {"result": result, "destroyed": gone, "trained": not str(result).startswith("too slow"), "cost_at_most": ledger.rows[row["label"]]}
 
 
 def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, make_shell=Shell, watchdog=T.start_watchdog, key_file=T.KEY):
@@ -299,7 +341,9 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
         m.id = T.rent(api, offer, label, shell.pubkey, deadline, lim)
         T.say(f"rented {gpu} at ${price:.2f}/h: machine {m.id}; it ends at {time.strftime('%d %b %H:%M', time.gmtime(deadline))} UTC at the latest")
         save(folder, id=m.id)
-        m.wait_up(900)
+        inst = m.wait_up(900)
+        if float(inst.get("dph_total") or 0) > price * 1.02 + 0.005:
+            raise T.Stop(f"the machine costs ${float(inst['dph_total']):.3f} an hour, the offer said ${price:.3f}")
         m.prepare(payload, read_key)
         m.start()
         row = save(folder, phase="training", hash=m.hash)
@@ -363,12 +407,12 @@ def order(a, small):
     print("card      $/hour  hours  forecast  worst case  Mbit/s  place")
     for _, o, gpu, h, minutes in rows[:8]:
         print(f"{gpu:9} {T.hourly(o, lim):6.2f} {h:6.1f}   ${h * T.hourly(o, lim) + T.traffic(o, lim):6.2f}     ${T.worst(o, minutes, lim):6.2f}  {o['inet_down']:6.0f}  {o.get('geolocation')}")
-    credit = float(api.credit())
+    credit, spent = float(api.credit()), ledger.total()
     print(f"Spent by this mode so far, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}. Credit: ${credit:.2f}")
 
     def fits(o, minutes):
         w = T.worst(o, minutes, lim)
-        return ledger.total() + w <= ledger.limit and w + 0.10 <= credit
+        return ledger.total() + w <= ledger.limit and w + 0.10 <= credit - (ledger.total() - spent)
 
     good = [x for x in rows if fits(x[1], x[4])]
     if not good:
@@ -417,7 +461,8 @@ def attach(a, make_shell=Shell, watchdog=T.start_watchdog):
     p, row = rows[-1]
     api, ledger = connect_api(a.key_file), ledger_for(row["small"])
     m = Machine(api, make_shell(p.parent), row.get("id"), row["deadline"], p.parent, {}, home=Path(row["home"]))
-    m.small, m.hash = row["small"], row.get("hash")
+    m.small, m.hash, m.sent = row["small"], row.get("hash"), row.get("sent", 0)
+    m.judged = True
     dog = watchdog(row["label"], row["deadline"] + 60, a.key_file)
     T.set_signals()
     if row["phase"] == "setup":     # stopped before the training began: nothing to keep

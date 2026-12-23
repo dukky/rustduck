@@ -20,6 +20,8 @@ import time
 # Checkpoints first: a log may be ahead of its checkpoint, never behind.
 WANTED = [r"\w+\.safe\.ckpt", r"main\.e32\.bin|cont\.e16\.bin", r"qat\.e\d+\.(bin|wts)", r"\w+\.log\d*", r"\w+\.json", r"ended"]
 
+moved = 0       # bytes that arrived, whole files or not: traffic costs money
+
 
 def say(text):
     print(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + text, flush=True)
@@ -34,6 +36,7 @@ def remote(ssh, command, timeout=120):
 
 def fetch(ssh, folder, name, out):
     """A hard link holds the file still while the launcher replaces it."""
+    global moved
     pin = f".pull-{name}"
     want = remote(ssh, f"cd {folder} && ln -f {name} {pin} && sha256sum {pin}", 600).split()[0]
     part, h = out / (name + ".part"), hashlib.sha256()
@@ -41,6 +44,7 @@ def fetch(ssh, folder, name, out):
     try:
         with part.open("wb") as f:
             while b := p.stdout.read(1 << 20):
+                moved += len(b)
                 h.update(b)
                 f.write(b)
             f.flush()

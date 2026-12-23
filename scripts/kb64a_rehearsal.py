@@ -12,10 +12,19 @@ assert len(listed) == 3
 q.CHECKSUMS["sources"] = hashlib.sha256("".join(f"{p.resolve().name} {p.stat().st_size}\n" for p in listed).encode()).hexdigest()
 q.__file__ = str(Path(__file__).resolve())
 q.SUB = 1 << 26
+q.POLL = 5              # an epoch may last 30 s; the launcher must see each one before the next overwrites its checkpoint
 q.MIN_FREE = 8 * 1024 ** 3
 for name, epochs in (("main", 3), ("cont", 2), ("qat", 2)):
     q.STAGES[name].update(epochs=epochs, ref={}, stop={}, limit=q.D("0.03"))
 q.SHIPPED = {"val-g13": q.SHIPPED["val-g13"]}
 real = q.command
-q.command = lambda *a, **k: ["1048576" if x == "67108864" else x for x in real(*a, **k)]
+
+
+def command(*a, **k):
+    c = real(*a, **k)
+    c[c.index("--shuffle-buffer") + 1] = "1048576"      # by name: SUB is the same number as the real buffer
+    return c
+
+
+q.command = command
 sys.exit(q.main())
