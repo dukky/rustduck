@@ -3398,6 +3398,27 @@ const SEE_QUEEN_ORDER: &[(bool, usize)] = &[
     (false, 2),
 ];
 
+/// The piece of `mine` (attackers of `t` by one side, `p` its pieces by kind)
+/// that takes next, and its value: the least valuable kind, found without a
+/// branch per kind.
+#[inline(always)]
+fn least_valuable(mine: u64, p: &[u64; 6], t: usize) -> (u64, i32) {
+    const VALUES: [i32; 8] = [100, 320, 330, 500, 900, 20_000, 0, 0];
+    let mut kinds = 1 << 6;
+    for (k, &b) in p.iter().enumerate() {
+        kinds |= ((mine & b != 0) as u32) << k;
+    }
+    let k = kinds.trailing_zeros() as usize;
+    let cands = if k < 6 { mine & p[k] } else { mine };
+    // Several sliders of a kind: the order of the rays decides which.
+    let bit = if cands & (cands - 1) != 0 && (2..=4).contains(&k) {
+        pick_slider(cands, t, [SEE_BISHOP_ORDER, SEE_ROOK_ORDER, SEE_QUEEN_ORDER][k - 2])
+    } else {
+        cands & cands.wrapping_neg()
+    };
+    (bit, VALUES[k])
+}
+
 /// Static exchange evaluation with a bitboard attackers-to-square set:
 /// all attackers are computed once, x-rays are added by recomputing slider
 /// attacks after any non-knight attacker leaves its square, and the least
@@ -3488,39 +3509,13 @@ fn see(board: &Board, mv: Move) -> i32 {
             break;
         }
 
-        let p = &pc[c];
-        let (bit, kind) = if mine & p[0] != 0 {
-            let b = mine & p[0];
-            (b & b.wrapping_neg(), PieceType::Pawn)
-        } else if mine & p[1] != 0 {
-            let b = mine & p[1];
-            (b & b.wrapping_neg(), PieceType::Knight)
-        } else if mine & p[2] != 0 {
-            (pick_slider(mine & p[2], t, SEE_BISHOP_ORDER), PieceType::Bishop)
-        } else if mine & p[3] != 0 {
-            (pick_slider(mine & p[3], t, SEE_ROOK_ORDER), PieceType::Rook)
-        } else if mine & p[4] != 0 {
-            (pick_slider(mine & p[4], t, SEE_QUEEN_ORDER), PieceType::Queen)
-        } else {
-            let b = mine & p[5];
-            (b & b.wrapping_neg(), PieceType::King)
-        };
-
+        let (bit, value) = least_valuable(mine, &pc[c], t);
         occ &= !bit;
-        match kind {
-            PieceType::Pawn | PieceType::Bishop => {
-                attackers |= bishop_attacks(t, occ) & diag_sliders;
-            }
-            PieceType::Rook => attackers |= rook_attacks(t, occ) & ortho_sliders,
-            // The king is adjacent to the target, so it can uncover a
-            // slider on any line.
-            PieceType::Queen | PieceType::King => {
-                attackers |= (bishop_attacks(t, occ) & diag_sliders)
-                    | (rook_attacks(t, occ) & ortho_sliders);
-            }
-            PieceType::Knight => {}
-        }
-        occupant_value = piece_value(kind);
+        // Any piece but a knight can uncover a slider behind it. Which kind
+        // left is hard to predict, so both lines are looked up again; for
+        // the ones it did not stand on that changes nothing.
+        attackers |= (bishop_attacks(t, occ) & diag_sliders) | (rook_attacks(t, occ) & ortho_sliders);
+        occupant_value = value;
         side = side.opposite();
     }
 
@@ -3623,37 +3618,13 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         ge = !ge;
         bound = -bound;
 
-        let p = &pc[c];
-        let (bit, kind) = if mine & p[0] != 0 {
-            let b = mine & p[0];
-            (b & b.wrapping_neg(), PieceType::Pawn)
-        } else if mine & p[1] != 0 {
-            let b = mine & p[1];
-            (b & b.wrapping_neg(), PieceType::Knight)
-        } else if mine & p[2] != 0 {
-            (pick_slider(mine & p[2], t, SEE_BISHOP_ORDER), PieceType::Bishop)
-        } else if mine & p[3] != 0 {
-            (pick_slider(mine & p[3], t, SEE_ROOK_ORDER), PieceType::Rook)
-        } else if mine & p[4] != 0 {
-            (pick_slider(mine & p[4], t, SEE_QUEEN_ORDER), PieceType::Queen)
-        } else {
-            let b = mine & p[5];
-            (b & b.wrapping_neg(), PieceType::King)
-        };
-
+        let (bit, value) = least_valuable(mine, &pc[c], t);
         occ &= !bit;
-        match kind {
-            PieceType::Pawn | PieceType::Bishop => {
-                attackers |= bishop_attacks(t, occ) & diag_sliders;
-            }
-            PieceType::Rook => attackers |= rook_attacks(t, occ) & ortho_sliders,
-            PieceType::Queen | PieceType::King => {
-                attackers |= (bishop_attacks(t, occ) & diag_sliders)
-                    | (rook_attacks(t, occ) & ortho_sliders);
-            }
-            PieceType::Knight => {}
-        }
-        occupant_value = piece_value(kind);
+        // Any piece but a knight can uncover a slider behind it. Which kind
+        // left is hard to predict, so both lines are looked up again; for
+        // the ones it did not stand on that changes nothing.
+        attackers |= (bishop_attacks(t, occ) & diag_sliders) | (rook_attacks(t, occ) & ortho_sliders);
+        occupant_value = value;
         side = side.opposite();
     }
     !ge
