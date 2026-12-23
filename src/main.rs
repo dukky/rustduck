@@ -1203,6 +1203,9 @@ struct EngineState {
     history: HistoryTable,
     counter_moves: CounterMoveTable,
     continuation_history: ContinuationHistoryTable,
+    /// Follow-up history: quiet history keyed on the side to move's own previous
+    /// move (two plies up), laid out as `continuation_history`.
+    followup_history: hugebox::HugeBox<ContinuationHistoryTable>,
     capture_history: CaptureHistoryTable,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
     pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
@@ -1287,6 +1290,8 @@ impl EngineState {
             history: [[[[[0; 64]; 64]; 2]; 2]; 2],
             counter_moves: [[[None; 64]; 64]; 2],
             continuation_history: [[[0; 64]; 6]; 768],
+            // SAFETY: all-zero is a valid table of integers.
+            followup_history: unsafe { hugebox::HugeBox::zeroed() },
             capture_history: [[[[0; 6]; 64]; 6]; 2],
             // SAFETY: all-zero is a valid table of integers.
             pawn_history: unsafe { hugebox::HugeBox::zeroed() },
@@ -1354,6 +1359,7 @@ impl EngineState {
         self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
         self.counter_moves = [[[None; 64]; 64]; 2];
         self.continuation_history = [[[0; 64]; 6]; 768];
+        self.followup_history.as_flattened_mut().as_flattened_mut().fill(0);
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
@@ -1391,6 +1397,9 @@ impl EngineState {
         for e in cont.iter_mut() {
             *e /= 2;
         }
+        for e in self.followup_history.as_flattened_mut().as_flattened_mut() {
+            *e /= 2;
+        }
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
         }
@@ -1419,6 +1428,7 @@ impl EngineState {
             history: self.history,
             counter_moves: self.counter_moves,
             continuation_history: self.continuation_history,
+            followup_history: self.followup_history.clone(),
             capture_history: self.capture_history,
             pawn_history: self.pawn_history.clone(),
             corr: self.corr.clone(),
