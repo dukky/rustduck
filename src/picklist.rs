@@ -105,7 +105,8 @@ fn first_best(list: &[Scored]) -> usize {
 #[repr(align(64))]
 pub(crate) struct QuietList {
     keys: [i32; QUIET_CAP],
-    moves: [u16; QUIET_CAP],
+    /// As words too, so that one shuffle orders both arrays.
+    moves: [u32; QUIET_CAP],
     len: usize,
 }
 
@@ -144,7 +145,7 @@ impl QuietList {
     pub(crate) fn put(&mut self, i: usize, mv: Move, score: i32) {
         debug_assert!(score.abs() <= QUIET_SCORE_MAX);
         self.keys[i] = score << POS_BITS | (PICK_CAP - 1 - i) as i32;
-        self.moves[i] = mv.raw();
+        self.moves[i] = mv.raw() as u32;
     }
 
     /// The first `n` entries, all written, are the list.
@@ -156,7 +157,7 @@ impl QuietList {
 
     #[inline(always)]
     pub(crate) fn mv(&self, i: usize) -> Move {
-        Move::from_raw(self.moves[i] | 0x8000)
+        Move::from_raw(self.moves[i] as u16 | 0x8000)
     }
 
     #[inline(always)]
@@ -237,6 +238,188 @@ pub(crate) struct QuietInputs<'a> {
     /// Added per move kind (`Move` bits 12..15) and to every move.
     pub(crate) kind_bonus: [i32; 8],
 }
+
+/// How the quiets are scored. Every kernel gives the same lists.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Kernel {
+    Scalar,
+    #[cfg(target_feature = "avx2")]
+    Avx2,
+    #[cfg(target_arch = "x86_64")]
+    Avx512,
+}
+
+impl Kernel {
+    /// The fastest one here.
+    #[inline(always)]
+    pub(crate) fn best() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        if crate::emit::vector_lists() {
+            return Kernel::Avx512;
+        }
+        #[cfg(target_feature = "avx2")]
+        return Kernel::Avx2;
+        #[cfg(not(target_feature = "avx2"))]
+        Kernel::Scalar
+    }
+
+    /// Every one that runs here.
+    #[cfg(test)]
+    pub(crate) fn all() -> Vec<Self> {
+        let mut all = vec![Kernel::Scalar];
+        #[cfg(target_feature = "avx2")]
+        all.push(Kernel::Avx2);
+        #[cfg(target_arch = "x86_64")]
+        if crate::emit::vector_lists() {
+            all.push(Kernel::Avx512);
+        }
+        all
+    }
+}
+
+#[cfg(target_feature = "avx2")]
+pub(crate) mod avx2 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    #[repr(align(32))]
+    struct Aligned<T>(T);
+
+    /// For each mask of eight lanes the numbers of its lanes, in order: the
+    /// shuffle that moves them to the front.
+    static FRONT: [u64; 256] = {
+        let mut t = [0u64; 256];
+        let mut mask = 0;
+        while mask < 256 {
+            let (mut lane, mut n) = (0, 0);
+            while lane < 8 {
+                if mask >> lane & 1 != 0 {
+                    t[mask] |= lane << (8 * n);
+                    n += 1;
+                }
+                lane += 1;
+            }
+            mask += 1;
+        }
+        t
+    };
+
+    /// As `avx512::score`: 16 quiets at a time, the two histories read one
+    /// entry after the other (gathers are slow on many of these CPUs).
+    pub(crate) fn score(q: &QuietInputs, quiets: &Vec<Move>, first: &mut QuietList, second: &mut QuietList) {
+        let len = quiets.len();
+        assert!(len <= PICK_CAP && quiets.capacity() >= len + 16);
+        let p = q.pieces;
+        let row = q.cont.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
+        let hist = q.hist.as_ptr() as *const i16;
+        let plain = q.kind_bonus[0];
+        // SAFETY: AVX2 is enabled for the whole build. The moves are loaded
+        // from inside the vector's allocation. Whatever a lane past the end
+        // holds, its squares are below 64 and its piece kind below 6 (`pieces`
+        // are disjoint), so the history indices are below 4 * 4096 and 6 * 64,
+        // the sizes of the two tables. Fewer than `len` entries precede a
+        // store of eight, and the lists have 16 more than the most quiets.
+        unsafe {
+            let bytes = |set: u64| _mm256_set1_epi64x(set as i64);
+            let has = |set: __m256i, (byte, bit): (__m256i, __m256i)| _mm256_cmpeq_epi16(_mm256_and_si256(_mm256_shuffle_epi8(set, byte), bit), bit);
+            let word = |v: i16| _mm256_set1_epi16(v);
+            let bits = bytes(0x8040_2010_0804_0201);
+            // The byte of a set that holds a square, and its bit there. Bit 7
+            // of an index makes the upper byte of the lane 0.
+            let square = |sq: __m256i| {
+                let top = word(0x8000u16 as i16);
+                (_mm256_or_si256(_mm256_srli_epi16::<3>(sq), top), _mm256_shuffle_epi8(bits, _mm256_or_si256(_mm256_and_si256(sq, word(7)), top)))
+            };
+            let (odd, two, four) = (bytes(p[1] | p[3] | p[5]), bytes(p[2] | p[3]), bytes(p[4] | p[5]));
+            let (threats, threatened) = (bytes(q.threats), bytes(q.threatened));
+            let (by_pawn, by_minor, by_rook) = (bytes(q.lesser[1]), bytes(q.lesser[3]), bytes(q.lesser[4]));
+            let refutations = q.refutations.map(|(mv, _)| word(mv as i16));
+            let zero = _mm256_setzero_si256();
+            let lanes = _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0);
+            let (mut n_first, mut n_second) = (0, 0);
+            let mut base = 0;
+            while base < len {
+                let m = _mm256_loadu_si256(quiets.as_ptr().add(base) as *const __m256i);
+                let from = _mm256_and_si256(m, word(63));
+                let to = _mm256_and_si256(_mm256_srli_epi16::<6>(m), word(63));
+                let (f, t) = (square(from), square(to));
+                let kind = _mm256_or_si256(
+                    _mm256_or_si256(_mm256_and_si256(has(odd, f), word(1)), _mm256_and_si256(has(two, f), word(2))),
+                    _mm256_and_si256(has(four, f), word(4)),
+                );
+                let attacked = _mm256_or_si256(_mm256_and_si256(has(threats, f), word(1 << 13)), _mm256_and_si256(has(threats, t), word(1 << 12)));
+                let hi = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi16::<6>(from), to), attacked);
+                let ci = _mm256_or_si256(_mm256_slli_epi16::<6>(kind), to);
+                let (mut his, mut cis) = (Aligned([0u16; 16]), Aligned([0u16; 16]));
+                _mm256_store_si256(his.0.as_mut_ptr() as *mut __m256i, hi);
+                _mm256_store_si256(cis.0.as_mut_ptr() as *mut __m256i, ci);
+                let read = |table: *const i16, at: &[u16; 16]| {
+                    let e = |i: usize| *table.add(at[i] as usize);
+                    let low = _mm_set_epi16(e(7), e(6), e(5), e(4), e(3), e(2), e(1), e(0));
+                    _mm256_set_m128i(_mm_set_epi16(e(15), e(14), e(13), e(12), e(11), e(10), e(9), e(8)), low)
+                };
+                let (h, ch) = (read(hist, &his.0), read(row, &cis.0));
+
+                let refutation = _mm256_or_si256(
+                    _mm256_or_si256(_mm256_cmpeq_epi16(m, refutations[0]), _mm256_cmpeq_epi16(m, refutations[1])),
+                    _mm256_cmpeq_epi16(m, refutations[2]),
+                );
+                let priority = _mm256_or_si256(refutation, _mm256_or_si256(_mm256_cmpgt_epi16(h, zero), _mm256_cmpgt_epi16(ch, zero)));
+                // Only knights, bishops, rooks and queens are `threatened`.
+                let (rook, queen) = (_mm256_cmpeq_epi16(kind, word(3)), _mm256_cmpeq_epi16(kind, word(4)));
+                let still = _mm256_blendv_epi8(_mm256_blendv_epi8(has(by_pawn, t), has(by_minor, t), rook), has(by_rook, t), queen);
+                let escapes = _mm256_andnot_si256(still, has(threatened, f));
+
+                let count = (len - base).min(16);
+                let mut add = [zero; 2];
+                let ordinary = _mm256_andnot_si256(refutation, _mm256_cmpeq_epi16(_mm256_and_si256(m, word(0x7000)), zero));
+                let mut special = !(_mm256_movemask_epi8(ordinary) as u32) as u64 & ((1 << (2 * count)) - 1) & 0x5555_5555;
+                if special != 0 {
+                    crate::cold_path();
+                    let mut extra = Aligned([0i32; 16]);
+                    while special != 0 {
+                        let i = special.trailing_zeros() as usize / 2;
+                        special &= special - 1;
+                        let mv = quiets[base + i].raw();
+                        extra.0[i] = q.kind_bonus[(mv >> 12 & 7) as usize] - plain
+                            + q.refutations.iter().find(|r| r.0 == mv).map_or(0, |r| r.1);
+                    }
+                    let e = extra.0.as_ptr() as *const __m256i;
+                    add = [_mm256_load_si256(e), _mm256_load_si256(e.add(1))];
+                }
+
+                for (half, add) in add.into_iter().enumerate() {
+                    if half * 8 >= count {
+                        break;
+                    }
+                    let part = |v: __m256i| if half == 0 { _mm256_castsi256_si128(v) } else { _mm256_extracti128_si256::<1>(v) };
+                    let wide = |v: __m256i| _mm256_cvtepi16_epi32(part(v));
+                    let (h, priority) = (wide(h), wide(priority));
+                    let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
+                    let s = _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority);
+                    let s = _mm256_add_epi32(s, _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape)));
+                    let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
+                    let live = if count - half * 8 >= 8 { 0xff } else { (1usize << (count - half * 8)) - 1 };
+                    let take = _mm256_movemask_ps(_mm256_castsi256_ps(priority)) as usize;
+                    for (list, n, take) in [(&mut *first, &mut n_first, take & live), (&mut *second, &mut n_second, !take & live)] {
+                        let front = _mm256_cvtepu8_epi32(_mm_loadl_epi64(&FRONT[take] as *const u64 as *const __m128i));
+                        let at = _mm256_sub_epi32(_mm256_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes);
+                        let k = _mm256_or_si256(_mm256_permutevar8x32_epi32(k, front), at);
+                        _mm256_storeu_si256(list.keys.as_mut_ptr().add(*n) as *mut __m256i, k);
+                        _mm256_storeu_si256(list.moves.as_mut_ptr().add(*n) as *mut __m256i, _mm256_permutevar8x32_epi32(m, front));
+                        *n += take.count_ones() as usize;
+                    }
+                }
+                base += 16;
+            }
+            first.set_len(n_first);
+            second.set_len(n_second);
+        }
+    }
+}
+
+/// The continuation history when there is no previous move.
+pub(crate) static NO_ROW: [[i16; 64]; 6] = [[0; 64]; 6];
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod avx512 {
@@ -322,12 +505,12 @@ pub(crate) mod avx512 {
                 // Scores and positions as `QuietList::put` packs them.
                 let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
                 let k = _mm512_or_si512(k, _mm512_sub_epi32(_mm512_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes));
-                let v = _mm512_cvtepi32_epi16(_mm512_maskz_compress_epi32(take, m));
+                let v = _mm512_maskz_compress_epi32(take, m);
                 // SAFETY: fewer than `quiets.len()` entries precede this store
                 // of 16, and the arrays have 16 more than the most quiets.
                 unsafe {
                     _mm512_storeu_si512(list.keys.as_mut_ptr().add(*n) as *mut __m512i, k);
-                    _mm256_storeu_si256(list.moves.as_mut_ptr().add(*n) as *mut __m256i, v);
+                    _mm512_storeu_si512(list.moves.as_mut_ptr().add(*n) as *mut __m512i, v);
                 }
                 *n += take.count_ones() as usize;
             }

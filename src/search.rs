@@ -1,4 +1,4 @@
-use crate::picklist::{take_best, QuietList, Scored, PICK_CAP, SCORED_CAP};
+use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP};
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
@@ -892,15 +892,17 @@ impl MovePicker {
     /// Score the quiet moves with the history as it is now (after the
     /// earlier stages' searches). The scores are `quiet_stage_score` /
     /// `is_priority_quiet` with each history table read once per move.
+    /// Out of line: most calls of `next` do not come here.
+    #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
-        self.score_quiets_with(board, engine, crate::emit::vector_lists());
+        self.score_quiets_with(board, engine, Kernel::best());
     }
 
-    /// `score_quiets`, with the vector kernel if `vector` (and x86-64).
+    /// `score_quiets` with the given kernel (a scalar one for pawn history).
     #[inline(always)]
-    fn score_quiets_with(&mut self, board: &Board, engine: &EngineState, vector: bool) {
+    fn score_quiets_with(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
         #[cfg(not(target_arch = "x86_64"))]
-        let _ = vector;
+        let _ = kernel;
         let side = board.side_to_move;
         let (threats, maps, threatened) = (self.threats, &self.maps, self.threatened);
         let escape = engine.search_params.threat_escape_bonus;
@@ -912,7 +914,7 @@ impl MovePicker {
         let lesser = [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0];
         let PickerBufs { priority_quiets, quiets, unscored_quiets, .. } = &mut **self.bufs;
         #[cfg(target_arch = "x86_64")]
-        if pawn_slot.is_none() && vector {
+        if pawn_slot.is_none() && kernel != Kernel::Scalar {
             // What the scalar loop below adds for promotions and castling.
             let value = |kind| piece_value(kind) - piece_value(PieceType::Pawn);
             let plain = -piece_value(PieceType::Pawn);
@@ -930,13 +932,17 @@ impl MovePicker {
             };
             // SAFETY: `vector_lists` covers the features, and quiets are moves
             // of the side to move's pieces.
-            unsafe { crate::picklist::avx512::score(&inputs, unscored_quiets, priority_quiets, quiets) };
+            match kernel {
+                Kernel::Avx512 => unsafe { crate::picklist::avx512::score(&inputs, unscored_quiets, priority_quiets, quiets) },
+                #[cfg(target_feature = "avx2")]
+                Kernel::Avx2 => crate::picklist::avx2::score(&inputs, unscored_quiets, priority_quiets, quiets),
+                Kernel::Scalar => unreachable!(),
+            }
             unscored_quiets.clear();
             return;
         }
         // No previous move: a row of zeros, so that the loop need not ask.
-        static NO_ROW: [[i16; 64]; 6] = [[0; 64]; 6];
-        let cont_row = row.map_or(&NO_ROW, |r| &engine.continuation_history[r]);
+        let cont_row = row.map_or(&crate::picklist::NO_ROW, |r| &engine.continuation_history[r]);
         // Off by default, which the compiler then knows.
         let pawn_history = crate::tunables::pawn_hist_order_pct() != 0 && pawn_slot.is_some();
         let lists = [&mut *priority_quiets, &mut *quiets];
@@ -4241,9 +4247,6 @@ mod tests {
     }
 
     fn vector_quiet_scores_match_scalar_body() {
-        if !crate::emit::vector_lists() {
-            return;
-        }
         let (mut board, mut engine) = (Board::new(), EngineState::new());
         let mut seed = 3u64;
         let mut rnd = move || crate::tt::splitmix64(&mut seed);
@@ -4267,15 +4270,15 @@ mod tests {
                     }
                     let mut pick = || (rnd() % 2 == 0).then(|| legal[rnd() as usize % legal.len()]);
                     let (tt, counter, killers) = (pick(), pick(), [pick(), pick()]);
-                    let [a, b] = [true, false].map(|vector| {
+                    let lists = Kernel::all().into_iter().map(|kernel| {
                         board.generate_legal_moves(false, &mut buf);
                         let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
-                        p.score_quiets_with(&board, &engine, vector);
+                        p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
-                    });
-                    assert_eq!(a, b, "{fen}");
-                    scored += a.0.len() + a.1.len();
+                    }).collect::<Vec<_>>();
+                    assert!(lists.iter().all(|l| *l == lists[0]), "{fen}");
+                    scored += lists[0].0.len() + lists[0].1.len();
                     let mv = legal[rnd() as usize % legal.len()];
                     board.make_move(mv);
                     prev = Some(mv);
@@ -4576,11 +4579,11 @@ mod tests {
             board.generate_legal_moves(false, &mut moves);
             assert_eq!(moves.len(), 249);
             let maps = node_threat_maps(&board, &engine.search_params);
-            for vector in [crate::emit::vector_lists(), false] {
+            for kernel in Kernel::all() {
                 let mut left = moves.clone();
                 let mut picker = MovePicker::new(&board, &engine, None, None, None, &[None, None], None, Some(maps), &mut left);
                 assert_eq!(picker.bufs.unscored_quiets.len(), 249);
-                picker.score_quiets_with(&board, &engine, vector);
+                picker.score_quiets_with(&board, &engine, kernel);
                 assert_eq!(std::iter::from_fn(|| picker.next(&board, &engine)).count(), 249);
             }
             let key = board_hash(&board, &engine.zobrist);
@@ -4690,12 +4693,12 @@ mod tests {
                             let (tt, counter, killers) = (any(), any(), [any(), any()]);
                             let maps = (!captures_only).then(|| node_threat_maps(&board, &engine.search_params));
                             let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps);
-                            for vector in [crate::emit::vector_lists(), false] {
+                            for kernel in Kernel::all() {
                                 let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
-                                quiets += picker.bufs.unscored_quiets.len();
-                                picker.score_quiets_with(&board, &engine, vector);
+                                quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
+                                picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();
-                                assert!(got == want, "{fen} captures_only={captures_only} vector={vector} mode={mode}");
+                                assert!(got == want, "{fen} captures_only={captures_only} {kernel:?} mode={mode}");
                             }
                         }
                         let mut moves = Vec::new();
@@ -4709,7 +4712,7 @@ mod tests {
                     }
                 }
             }
-            assert!(quiets > 100_000, "{quiets}");
+            assert!(quiets > 50_000, "{quiets}");
         }).unwrap().join().unwrap();
     }
 }
