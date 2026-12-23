@@ -166,7 +166,7 @@ python3 scripts/vast_trial/trial.py full cleanup     # destroys whatever this mo
 
 - **Money.** `--cap` has no default. It covers everything this mode ever rents. Before renting, the worst case is booked: price with a 200 GB disk until the deadline plus 5 minutes, and 140 GB down and 25 GB up at the
   offer's traffic price. If the cap or the credit does not cover it, nothing is rented. A machine that is not confirmed destroyed keeps its worst case on the books.
-- **Choice.** Least dollars for the whole run, traffic included, with an hour saved counted as $0.20. Not from China, at least 800 Mbit/s, 99% reliability, traffic at most $0.03 per GB, no more than $0.90 an hour (5090) or $0.60 (4090).
+- **Choice.** Least dollars for the whole run: price x (set-up, download at half the promised speed, training) plus all the traffic; the list shows that total. Not from China, at least 800 Mbit/s, 99% reliability, traffic at most $0.03 per GB, no more than $0.90 an hour (5090) or $0.60 (4090).
 - **Deadline:** the forecast plus 25%. Four things end the machine: this script, a watchdog process on the desktop, the timer on the machine (it must prove that it reaches Vast before anything is sent), and
   Vast itself when the credit is used up. The watchdog does not survive a reboot of the desktop; `attach` starts a new one, and the machine's own timer needs neither.
 - **Not destroyed too early.** Any failure before training destroys the machine at once. Once it trains, checkpoints, logs and nets come home every 30 minutes with checksums, and it is destroyed when the run has ended *and* the net at

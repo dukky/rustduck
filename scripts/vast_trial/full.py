@@ -46,7 +46,6 @@ CHEAP = {g: 0.40 for g in ("RTX 3060", "RTX 3080", "RTX 3090", "RTX 4070", "RTX 
 POSITIONS = [launcher.STAGES[x]["epochs"] * launcher.SUB for x in ("main", "cont", "qat")]
 DATA_GB = 127.8
 MARGIN = 1.25
-HOUR_VALUE = 0.20           # dollars: how much dearer a machine may be per hour it saves
 PULL_EVERY = 1800
 KEEP = {False: 5e9, True: 2e9}   # bytes of the booked traffic up that only the final files may use; by `small`
 SLOW_AFTER = 1200           # seconds of training before its speed is judged
@@ -66,14 +65,15 @@ def forecast(o, gpu):
 
 
 def plan(api, gpus):
-    """Suitable offers as (value, offer, gpu, hours, minutes to the deadline), best first."""
+    """Suitable offers as (dollars, offer, gpu, hours, minutes to the deadline), least total cost first: price x (set-up, download and
+    training) + all the traffic. The price per hour alone would choose wrongly: 128 GB cost $0.17 to $1.54 on 23 December."""
     out = []
     for gpu in gpus:
         for o in api.offers(gpu, GPUS[gpu][0], 24 * 60, FULL):
             h = forecast(o, gpu)
             dollars = h * T.hourly(o, FULL) + T.traffic(o, FULL)
-            out.append((dollars + h * HOUR_VALUE, o, gpu, h, round(h * 60 * MARGIN)))
-    return sorted(out, key=lambda x: x[0])
+            out.append((dollars, o, gpu, h, round(h * 60 * MARGIN)))
+    return sorted(out, key=lambda x: (x[0], x[3]))
 
 
 def rehearsal_plan(api, gpus):
@@ -404,9 +404,9 @@ def order(a, small):
     rows = (rehearsal_plan if small else plan)(api, gpus)
     if not rows:
         raise T.Stop("no suitable machine now")
-    print("card      $/hour  hours  forecast  worst case  Mbit/s  place")
+    print("card      $/hour  hours  traffic    total  worst case  Mbit/s  place, processor        (least total first)")
     for _, o, gpu, h, minutes in rows[:8]:
-        print(f"{gpu:9} {T.hourly(o, lim):6.2f} {h:6.1f}   ${h * T.hourly(o, lim) + T.traffic(o, lim):6.2f}     ${T.worst(o, minutes, lim):6.2f}  {o['inet_down']:6.0f}  {o.get('geolocation')}")
+        print(f"{gpu:9} {T.hourly(o, lim):6.2f} {h:6.1f}  ${T.traffic(o, lim):6.2f}  ${h * T.hourly(o, lim) + T.traffic(o, lim):6.2f}     ${T.worst(o, minutes, lim):6.2f}  {o['inet_down']:6.0f}  {o.get('geolocation')}, {o.get('cpu_name')}")
     credit, spent = float(api.credit()), ledger.total()
     print(f"Spent by this mode so far, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}. Credit: ${credit:.2f}")
 

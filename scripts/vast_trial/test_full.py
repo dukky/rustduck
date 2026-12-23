@@ -328,6 +328,19 @@ class Case(test_trial.Case):
         self.vast.offers = [BIG | {"id": 1, "dph_total": 0.39, "inet_down_cost": 0.03}, BIG | {"id": 2, "dph_total": 0.42, "inet_down_cost": 0.0}]
         self.assertEqual([x[1]["id"] for x in full.plan(self.api, ["RTX 4090"])], [2, 1])
 
+    def test_least_total_cost_first(self):
+        """Not the least price per hour: the data and the time to fetch it count, and the list shows the total."""
+        cheap = {"dph_total": 0.30, "dph_base": 0.2, "storage_cost": 0.1}
+        self.vast.offers = [BIG | cheap | {"id": 1, "inet_down_cost": 0.012, "inet_up_cost": 0.012, "inet_down": 8000},
+                            BIG | cheap | {"id": 2, "dph_total": 0.34, "inet_down_cost": 0.0013, "inet_up_cost": 0.0013, "inet_down": 8000},
+                            BIG | cheap | {"id": 3, "dph_total": 0.34, "inet_down_cost": 0.0013, "inet_up_cost": 0.0013, "inet_down": 900}]
+        rows = full.plan(self.api, ["RTX 4090"])
+        self.assertEqual([x[1]["id"] for x in rows], [2, 3, 1])
+        dollars, o, _, h, _ = rows[0]
+        self.assertAlmostEqual(dollars, h * 0.34 + 165 * 0.0013)
+        rc, text = self.cli("run", "--cap", "9", "--gpu", "RTX 4090")
+        self.assertIn(f"${dollars:6.2f}", text.split("least total first")[1].splitlines()[1])
+
     def test_bad_offers(self):
         bad = [{"gpu_ram": 12000}, {"inet_down": 400}, {"inet_down_cost": 0.05}, {"reliability": 0.98}, {"duration": 90000}, {"dph_total": 0.7}, {"geolocation": "Sichuan, CN"},
                {"storage_cost": 2.0}, {"verification": "unverified"}, {"is_bid": True}]
