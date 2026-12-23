@@ -108,6 +108,8 @@ pub(crate) struct QuietList {
     /// As words too, so that one shuffle orders both arrays.
     moves: [u32; QUIET_CAP],
     len: usize,
+    /// The largest word if `peek` has found it since the last change, or `DEAD`.
+    ahead: i32,
 }
 
 const BLOCK: usize = 16;
@@ -123,7 +125,7 @@ const QUIET_SCORE_MAX: i32 = (1 << (31 - POS_BITS)) - 1;
 
 impl Default for QuietList {
     fn default() -> Self {
-        Self { keys: [DEAD; QUIET_CAP], moves: [0; QUIET_CAP], len: 0 }
+        Self { keys: [DEAD; QUIET_CAP], moves: [0; QUIET_CAP], len: 0, ahead: DEAD }
     }
 }
 
@@ -138,6 +140,7 @@ impl QuietList {
     #[inline(always)]
     pub(crate) fn clear(&mut self) {
         self.len = 0;
+        self.ahead = DEAD;
     }
 
     /// Put an entry at position `i` without counting it (`set_len` does).
@@ -153,6 +156,7 @@ impl QuietList {
     pub(crate) fn set_len(&mut self, n: usize) {
         self.keys[n..n + BLOCK].fill(DEAD);
         self.len = n;
+        self.ahead = DEAD;
     }
 
     #[inline(always)]
@@ -200,13 +204,26 @@ impl QuietList {
         }
     }
 
+    /// The move `take_best` gives next if the list stays as it is. The scan
+    /// is not wasted: `take_best` then starts from its result.
+    #[inline]
+    pub(crate) fn peek(&mut self) -> Option<Move> {
+        if self.len == 0 {
+            return None;
+        }
+        self.ahead = self.largest();
+        Some(self.mv(PICK_CAP - 1 - (self.ahead as usize & (PICK_CAP - 1))))
+    }
+
     /// As `take_best` on a list of `Scored`.
     #[inline]
     pub(crate) fn take_best(&mut self) -> Option<Move> {
         if self.len == 0 {
             return None;
         }
-        let i = PICK_CAP - 1 - (self.largest() as usize & (PICK_CAP - 1));
+        let best = if self.ahead == DEAD { self.largest() } else { self.ahead };
+        self.ahead = DEAD;
+        let i = PICK_CAP - 1 - (best as usize & (PICK_CAP - 1));
         let mv = self.mv(i);
         // The last entry fills the gap.
         self.len -= 1;
@@ -588,6 +605,9 @@ mod tests {
                 // Sometimes stop early, as a search does.
                 for _ in 0..if round % 5 == 0 { n / 2 } else { n + 1 } {
                     let best = (0..want.len()).rev().max_by_key(|&i| want[i].1);
+                    if crate::tt::splitmix64(&mut seed) % 2 == 0 {
+                        assert_eq!(list.peek(), best.map(|i| want[i].0));
+                    }
                     assert_eq!(list.take_best(), best.map(|i| want.swap_remove(i).0));
                 }
             }
