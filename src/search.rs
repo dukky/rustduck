@@ -2079,6 +2079,15 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
+    // The null move's child is probed almost as soon as it is made, so its
+    // entries are requested here: the net's evaluation then hides the loads.
+    let try_null = allow_null && excluded.is_none() && depth >= 3 && !in_check && !pv_node;
+    if try_null {
+        let child_key = null_move_hash(key, board.en_passant, &engine.zobrist);
+        engine.tt.prefetch(child_key);
+        engine.eval_cache.prefetch(child_key);
+    }
+
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
@@ -2139,7 +2148,7 @@ fn negamax_body(
         depth -= 1;
     }
 
-    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
+    if try_null && depth >= 3 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
@@ -2157,8 +2166,6 @@ fn negamax_body(
             }
 
             let child_key = null_move_hash(key, old_ep, &engine.zobrist);
-            engine.tt.prefetch(child_key);
-            engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
