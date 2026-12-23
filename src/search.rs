@@ -14,8 +14,10 @@ const DEFAULT_MOVES_TO_GO: u64 = 20;
 /// Upper bound on a GUI-sent `movestogo` (repeating controls such as 40/15).
 const MAX_MOVES_TO_GO: u64 = 80;
 // The hard limit (checked mid-iteration) is this multiple of the soft target.
+#[allow(dead_code)]
 const HARD_LIMIT_FACTOR: u64 = 3;
 // Soft-target scale in percent by how many iterations the best move has held.
+#[allow(dead_code)]
 const STABILITY_SCALE: [u64; 5] = [150, 120, 100, 85, 70];
 // A score drop of more than tunables::score_drop_margin() cp since the last
 // iteration scales the soft target by tunables::score_drop_extend_pct() percent.
@@ -746,7 +748,7 @@ impl LateQuiet {
         r -= when(self.gives_check, t::lmr_check_1024());
         r -= self.history;
         // Node type: expected cut nodes reduce more, PV nodes less.
-        r += when(self.cut_node, p.lmr_cut_node * t::LMR_ONE);
+        r += when(self.cut_node, t::lmr_cut_node_1024());
         r -= when(self.pv_node, p.lmr_pv_node * t::LMR_ONE);
         r += when(
             !self.pv_node && !self.cut_node,
@@ -1535,7 +1537,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             if let Some(soft) = soft_ms {
-                let scale = STABILITY_SCALE[stable_iterations.min(STABILITY_SCALE.len() - 1)];
+                let scale = match stable_iterations {
+                    0 => crate::tunables::tm_stab0(),
+                    1 => crate::tunables::tm_stab1(),
+                    2 => crate::tunables::tm_stab2(),
+                    3 => crate::tunables::tm_stab3(),
+                    _ => crate::tunables::tm_stab4(),
+                } as u64;
                 let mut target = soft * scale / 100;
                 if d >= 4 && best_score < prev_score - crate::tunables::score_drop_margin() {
                     target = target * crate::tunables::score_drop_extend_pct() as u64 / 100;
@@ -1741,7 +1749,7 @@ fn clock_limits(
     let mtg = movestogo.map_or(DEFAULT_MOVES_TO_GO, |m| m.clamp(1, MAX_MOVES_TO_GO));
     let cap = if mtg == 1 { usable * 4 / 5 } else { usable / 2 };
     let soft = ((usable / mtg + inc) * base_pct / 100).min(cap).max(1);
-    let hard = (soft * HARD_LIMIT_FACTOR).min(usable * 4 / 5).max(soft);
+    let hard = (soft * crate::tunables::tm_hard_pct() as u64 / 100).min(usable * 4 / 5).max(soft);
     let Some((opp_time, opp_inc)) = opponent_clock else {
         return (soft, hard);
     };
@@ -2177,7 +2185,7 @@ fn negamax_body(
                 d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
             };
             if improving {
-                margin -= margin / 4;
+                margin -= margin * crate::tunables::rfp_improving_pct() / 100;
             }
             if se - margin >= beta {
                 return se;
@@ -2217,7 +2225,8 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div;
+            // NmpBase1024 + depth * NmpDepthMul1024, in 1/1024 ply (4096 and 256: 4 + depth / 4).
+            let reduction = (crate::tunables::nmp_base_1024() + depth * crate::tunables::nmp_depth_mul_1024()) >> 10;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2733,7 +2742,7 @@ fn negamax_body(
                     r -= crate::tunables::lmr_check_1024();
                 }
                 if cut_node {
-                    r += engine.search_params.lmr_cut_node * crate::tunables::LMR_ONE;
+                    r += crate::tunables::lmr_cut_node_1024();
                 }
                 whole_plies(r, depth)
             } else {
