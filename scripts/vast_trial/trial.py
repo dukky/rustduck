@@ -6,6 +6,7 @@
   trial.py reference         the same check on this machine's own GPU (about 3 minutes)
   trial.py cleanup           destroys every machine this script ever labelled
   trial.py report <folder>   prints the result of an earlier run again
+  trial.py full ...          the full-size kb64-a run, with money limits of its own (full.py; `trial.py full --help`)
 
 A machine is destroyed by four independent things: this script when it ends for any reason, a watchdog process on this
 computer, a timer on the machine itself, and Vast when the credit is used up.
@@ -40,6 +41,21 @@ GPUS = {                    # highest price per hour with disk, and minutes unti
     "RTX 4090": (0.60, 50),
     "RTX 5090": (0.90, 48),
 }
+
+
+class Limits:
+    """What a machine may be. TRIAL, the default everywhere, is the trial's; the full run (full.py) has its own."""
+
+    def __init__(self, label=LABEL, disk=DISK, traffic=TRAFFIC, traffic_price=MAX_TRAFFIC_PRICE, reliability=0.98, inet_down=200, gpu_ram=0):
+        self.label, self.disk, self.traffic, self.traffic_price = label, disk, traffic, traffic_price
+        self.reliability, self.inet_down, self.gpu_ram = reliability, inet_down, gpu_ram      # Mbit/s, MB
+
+    def seconds(self, minutes):
+        """How long the offer must last."""
+        return max(86400, 2 * 60 * minutes)
+
+
+TRIAL = Limits()
 FILES = ("NOTICE.txt", "check.bin", "init.bin", "sample.rfp", "speed.rfp", "src.tar")
 LAYOUTS = ("kb16m-q4", "kb64-a")
 # CPU against GPU on the desktop: at most 2 millionths in any loss, in six starts of real nets (8 batches).
@@ -109,16 +125,16 @@ class Api:
         u = self.call("GET", "/v0/users/current/")
         return u.get("credit", u.get("balance"))
 
-    def offers(self, gpu, cap, minutes):
-        body = {"limit": 100, "order": [["dph_total", "asc"]], "allocated_storage": DISK,
+    def offers(self, gpu, cap, minutes, lim=TRIAL):
+        body = {"limit": 100, "order": [["dph_total", "asc"]], "allocated_storage": lim.disk,
                 "verified": {"eq": True}, "rentable": {"eq": True}, "rented": {"eq": False}, "num_gpus": {"eq": 1},
-                "gpu_name": {"in": [gpu, gpu.replace(" ", "_")]}, "dph_total": {"lte": cap}, "disk_space": {"gte": DISK},
-                "reliability": {"gte": 0.98}, "cuda_max_good": {"gte": 12.8}, "direct_port_count": {"gte": 1},
-                "duration": {"gte": 86400}}
+                "gpu_name": {"in": [gpu, gpu.replace(" ", "_")]}, "dph_total": {"lte": cap}, "disk_space": {"gte": lim.disk},
+                "reliability": {"gte": lim.reliability}, "cuda_max_good": {"gte": 12.8}, "direct_port_count": {"gte": 1},
+                "duration": {"gte": lim.seconds(minutes)}}
         found = self.call("POST", "/v0/bundles/", body).get("offers") or []
         # The filters again, on what came back: a field Vast ignores must not rent the wrong machine.
-        good = [o for o in found if suitable(o, gpu, cap, minutes)]
-        return sorted(good, key=lambda o: (hourly(o), -o.get("reliability", 0)))
+        good = [o for o in found if suitable(o, gpu, cap, minutes, lim)]
+        return sorted(good, key=lambda o: (hourly(o, lim), -o.get("reliability", 0)))
 
     def instance(self, iid):
         """The machine's record, or None if it no longer exists."""
@@ -154,27 +170,27 @@ class Api:
         return False
 
 
-def hourly(o):
+def hourly(o, lim=TRIAL):
     """Price per hour with our disk, whichever way of counting is dearer."""
-    return max(float(o["dph_total"]), float(o.get("dph_base") or 0) + float(o.get("storage_cost") or 0) * DISK / 730)
+    return max(float(o["dph_total"]), float(o.get("dph_base") or 0) + float(o.get("storage_cost") or 0) * lim.disk / 730)
 
 
-def worst(o, minutes):
+def worst(o, minutes, lim=TRIAL):
     """Dollars if everything goes wrong: the full time plus 5 minutes for the last safeguards, and all the traffic."""
-    return hourly(o) * (minutes + 5) / 60 + traffic(o)
+    return hourly(o, lim) * (minutes + 5) / 60 + traffic(o, lim)
 
 
-def traffic(o):
-    return TRAFFIC[0] * float(o.get("inet_down_cost") or 0) + TRAFFIC[1] * float(o.get("inet_up_cost") or 0)
+def traffic(o, lim=TRIAL):
+    return lim.traffic[0] * float(o.get("inet_down_cost") or 0) + lim.traffic[1] * float(o.get("inet_up_cost") or 0)
 
 
-def suitable(o, gpu, cap, minutes):
-    return (str(o.get("gpu_name", "")).replace("_", " ") == gpu and o.get("num_gpus") == 1 and hourly(o) <= cap
+def suitable(o, gpu, cap, minutes, lim=TRIAL):
+    return (str(o.get("gpu_name", "")).replace("_", " ") == gpu and o.get("num_gpus") == 1 and hourly(o, lim) <= cap
             and o.get("verification") == "verified" and o.get("rentable") is not False and not o.get("rented") and not o.get("is_bid")
-            and float(o.get("cuda_max_good") or 0) >= 12.8 and float(o.get("reliability") or o.get("reliability2") or 0) >= 0.98
+            and float(o.get("cuda_max_good") or 0) >= 12.8 and float(o.get("reliability") or o.get("reliability2") or 0) >= lim.reliability
             and float(o.get("cpu_cores_effective") or 0) >= 12 and float(o.get("disk_bw") or 0) >= 500 and float(o.get("cpu_ram") or 0) >= 24000
-            and float(o.get("inet_down") or 0) >= 200 and max(float(o.get("inet_down_cost") or 0), float(o.get("inet_up_cost") or 0)) <= MAX_TRAFFIC_PRICE
-            and float(o.get("duration") or 0) >= 86400
+            and float(o.get("inet_down") or 0) >= lim.inet_down and max(float(o.get("inet_down_cost") or 0), float(o.get("inet_up_cost") or 0)) <= lim.traffic_price
+            and float(o.get("duration") or 0) >= lim.seconds(minutes) and float(o.get("gpu_ram") or 0) >= lim.gpu_ram
             # From China the machine cannot reach Vast, so its own timer never arms (23 December, first 4090).
             and not str(o.get("geolocation") or "").strip().endswith("CN"))
 
@@ -523,8 +539,8 @@ class Machine:
 class Ledger:
     """What all runs together may have cost. A machine counts with its worst case until it is known to be gone."""
 
-    def __init__(self, path, limit):
-        self.path, self.limit = path, min(limit, LIMIT)
+    def __init__(self, path, limit, top=LIMIT):
+        self.path, self.limit = path, min(limit, top)
         self.rows = json.loads(path.read_text()) if path.exists() else {}
 
     def total(self):
@@ -542,9 +558,9 @@ class Ledger:
         tmp.replace(self.path)
 
 
-def rent(api, offer, label, pubkey, deadline):
+def rent(api, offer, label, pubkey, deadline, lim=TRIAL):
     """The machine's number. If the answer to the order is lost, the machine is looked for by its label."""
-    body = {"image": IMAGE, "disk": DISK, "label": label, "runtype": "ssh_direct", "target_state": "running", "cancel_unavail": True,
+    body = {"image": IMAGE, "disk": lim.disk, "label": label, "runtype": "ssh_direct", "target_state": "running", "cancel_unavail": True,
             "onstart": onstart(pubkey, deadline)}
     try:
         return int(api.call("PUT", f"/v0/asks/{offer['id']}/", body, tries=1)["new_contract"])
@@ -875,6 +891,9 @@ def cleanup(a):
 
 
 def main():
+    if sys.argv[1:2] == ["full"]:
+        import full
+        return full.main(sys.argv[2:])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = {n: sub.add_parser(n) for n in ("run", "reference", "cleanup", "watchdog", "report")}

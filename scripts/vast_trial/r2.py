@@ -307,9 +307,12 @@ def upload(r2, files, state, workers):
 
 # ---------------------------------------------------------------- the rented machine
 
-def download(r2, out, workers):
+def download(r2, out, workers, smallest=None):
     man = json.loads(r2.call("GET", "MANIFEST.json")[2])
     part, files = man["part"], man["files"]
+    if smallest:        # a rehearsal: the few smallest, in the order of training
+        few = sorted(files, key=lambda k: files[k]["bytes"])[:smallest]
+        files = {k: f for k, f in files.items() if k in few}
     out.mkdir(parents=True, exist_ok=True)
     for key in files:
         if key.startswith("/") or ".." in key.split("/"):
@@ -393,6 +396,7 @@ def main():
     s["upload"].add_argument("--workers", type=int, default=4)
     s["download"].add_argument("--out", type=Path, required=True)
     s["download"].add_argument("--workers", type=int, default=12)
+    s["download"].add_argument("--smallest", type=int, help="only this many files, for a rehearsal")
     a = p.parse_args()
     if a.cmd == "plan":
         files = sources(a.pin)
@@ -421,7 +425,7 @@ def main():
         v, everything = read_env(a.env_file, "READ")
         if any("WRITE" in k for k in everything):
             raise SystemExit("this file holds the write key too; a rented machine must only get the output of `read-env`")
-        download(R2(*v), a.out, a.workers)
+        download(R2(*v), a.out, a.workers, a.smallest)
 
 
 if __name__ == "__main__":

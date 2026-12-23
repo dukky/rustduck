@@ -186,6 +186,12 @@ class Case(unittest.TestCase):
         self.up()
         self.assertIn("MANIFEST.json", self.store.objects)
 
+    def test_smallest_files_for_a_rehearsal(self):
+        self.up()
+        r2.download(self.r, self.dir / "out", 3, smallest=2)
+        self.assertEqual((self.dir / "out/sources.list").read_text().split(), ["local/D1.rfp", "t80/t80-2024-01-jan.rfp"])
+        self.assertFalse((self.dir / "out/pool8.rfp").exists())
+
     def test_download_goes_on_and_repairs(self):
         self.up()
         out = self.dir / "out"

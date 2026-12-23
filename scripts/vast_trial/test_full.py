@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Offline tests of full.py: a pretend Vast, a pretend machine and a pretend run. Rents nothing, needs no key.
+
+  python3 scripts/vast_trial/test_full.py
+"""
+import contextlib
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import full  # noqa: E402
+import test_trial  # noqa: E402
+import trial as T  # noqa: E402
+
+BIG = test_trial.OFFER | {"gpu_ram": 24564, "duration": 1e7, "inet_down": 2000}
+NET = b"the net"
+
+
+class Shell:
+    """A machine whose run ends after `minutes`; files appear at home when they are pulled."""
+    pubkey = "ssh-ed25519 AAAA full"
+
+    def __init__(self, case, minutes=60, code=0, fail=None, raises=None, damaged=0, reboots=0, pin="a" * 64 + "  pin.json"):
+        self.c, self.minutes, self.code, self.fail, self.raises, self.damaged, self.reboots, self.pin = case, minutes, code, fail, raises, damaged, reboots, pin
+        self.at, self.begun, self.starts, self.pulls, self.kills, self.secrets, self.steps = None, None, 0, 0, 0, [], []
+
+    def connect(self, inst):
+        self.at = ("h", 1)
+        return True
+
+    def put(self, folder, names, timeout):
+        return self.fail != "put"
+
+    def secret(self, text, path):
+        self.secrets.append(path)
+        return self.fail != "secret"
+
+    def ended(self):
+        return self.begun is not None and T.now() - self.begun > self.minutes * 60
+
+    def run(self, command, timeout=60):
+        if self.raises and self.raises in command:
+            self.raises = None
+            raise T.Interrupted("signal 15")
+        if "armed" in command:
+            return 0, f"{int(T.now())}\n{int(T.now())}\n"
+        if "remote.sh start" in command:
+            self.steps.append(command.split("start ")[1].split()[0])
+        if command.startswith("cat /root/trial/out/"):
+            name, ext = command.rsplit("/", 1)[1].rsplit(".", 1)
+            return 0, {"rc": "1" if name == self.fail else "0", "log": self.pin if name == "pin" else "", "time": "", "gpu": "", "load": ""}[ext]
+        if "echo runs" in command:
+            if self.reboots and T.now() - self.begun > 600:
+                self.reboots -= 1
+                return 0, "gone\n"
+            return 0, "ended\n" if self.ended() else "runs\n"
+        if "pkill" in command:
+            self.kills += 1
+            return 0, ""
+        if "nohup setsid" in command:
+            if self.fail == "start":
+                return 1, "no"
+            self.starts += 1
+            self.begun = T.now()
+        return 0, ""
+
+    def pull(self, folder, out, have):
+        self.pulls += 1
+        if self.damaged:
+            self.damaged -= 1
+            raise OSError("arrived damaged")
+        (out / "main.safe.ckpt").write_bytes(b"c")
+        (out / "summary.log").write_text("cont: start --resume x\n")
+        if not self.ended():
+            return None
+        if self.code == 0:
+            (out / "qat.e2.bin").write_bytes(self.c.net)
+            (out / "qat.e2.wts").write_bytes(b"w")
+            (out / "done.json").write_text(json.dumps({"net": "/root/kb64a/run/full/qat.e2.bin", "sha256": hashlib.sha256(NET).hexdigest()}))
+        (out / "ended").write_text(str(self.code))
+        return self.code
+
+
+class Case(test_trial.Case):
+    # The parent's tests are not run again here (see load_tests); its pretend Vast is.
+    def setUp(self):
+        super().setUp()
+        self.net = NET
+        self.home = self.dir / "home"
+        self.vast.offers = [dict(BIG)]
+        self.keep = T.STATE, T.Api
+        T.STATE = self.dir / "state"
+        self.ledger = T.Ledger(self.dir / "l.json", 90, 90)
+        self.folders = 0
+
+    def tearDown(self):
+        T.STATE, T.Api = self.keep
+        super().tearDown()
+
+    def go(self, lim=full.FULL, minutes=600, ledger=None, **kw):
+        self.shell = Shell(self, **kw)
+        return full.use(self.api, BIG, "RTX 4090", minutes, lim, ledger or self.ledger, self.folder(), self.dir, "R2=secret-read\n", self.home,
+                        make_shell=lambda f: self.shell, watchdog=self.dog)
+
+    def folder(self):
+        self.folders += 1
+        return self.dir / f"f{self.folders - 1}"
+
+    def spent(self):
+        return sum(self.ledger.rows.values())
+
+    def test_whole_run(self):
+        r = self.go()
+        self.assertEqual((r["result"], r["destroyed"], self.vast.machines, self.dogs[0].ended), (0, True, {}, True))
+        self.assertEqual(self.shell.steps, ["build", "download", "pin"])
+        self.assertEqual((self.shell.starts, self.shell.kills), (1, 0))
+        self.assertTrue(2 <= self.shell.pulls <= 4, self.shell.pulls)        # every 30 minutes and at the end
+        order = next(b for m, p, b in self.vast.log if m == "PUT" and "/asks/" in p)
+        self.assertEqual((order["disk"], order["label"].startswith("gpu-full-")), (200, True))
+        self.assertAlmostEqual(self.at, 1_800_000_000 + 600 * 60 + 60)      # the watchdog's time
+        self.assertIn(str(1_800_000_000 + 600 * 60), order["onstart"])      # the machine's own timer
+        everything = json.dumps(self.vast.log) + "".join(p.read_text() for p in self.dir.glob("f0/*.json"))
+        self.assertNotIn("secret-read", everything)
+        self.assertAlmostEqual(self.spent(), T.hourly(BIG, full.FULL) * (self.t - 1_800_000_000) / 3600 + T.traffic(BIG, full.FULL), 1)
+
+    def test_failure_before_training_destroys_at_once(self):
+        for fail in ("put", "build", "download", "pin", "secret", "start"):
+            with self.subTest(fail):
+                t = self.t
+                r = self.go(fail=fail)
+                self.assertEqual((r["trained"], r["destroyed"], self.vast.machines), (False, True, {}))
+                self.assertLess(self.t - t, 600)
+        self.assertFalse(self.go(pin="nothing")["trained"])
+
+    def test_signal_in_the_setup_destroys(self):
+        for at in ("tar xf src.tar", "start build"):
+            with self.subTest(at), self.assertRaises(T.Interrupted):
+                self.go(raises=at)
+            self.assertEqual(self.vast.machines, {})
+
+    def test_never_destroyed_before_the_net_is_home(self):
+        self.net = b"another net"       # what arrives is not what done.json says
+        seen = []
+        old = self.tick
+
+        def tick(s):
+            old(s)
+            seen.append((T.now(), len(self.vast.machines)))
+            if T.now() > 1_800_000_000 + 3 * 3600:
+                self.net = NET
+        T.sleep = tick
+        r = self.go()
+        self.assertEqual(r["result"], 0)
+        self.assertTrue(all(n == 1 for t, n in seen if 1_800_000_000 + 600 < t < 1_800_000_000 + 3 * 3600))
+        self.assertGreater(self.t, 1_800_000_000 + 3 * 3600)
+
+    def test_deadline_destroys_whatever_is_missing(self):
+        for kw in ({"minutes": 1e6}, {"damaged": 10 ** 9}):
+            with self.subTest(kw):
+                t = self.t
+                r = full_run(self, 120, **kw)
+                self.assertEqual((r["result"], r["destroyed"], self.vast.machines), ("deadline", True, {}))
+                self.assertLess(self.t - t, 120 * 60)       # before the machine's timer and the watchdog
+                self.assertGreater(self.t - t, 100 * 60)
+
+    def test_damaged_copies_and_reboots(self):
+        r = self.go(damaged=3)
+        self.assertEqual((r["result"], r["destroyed"]), (0, True))
+        r = self.go(reboots=2)
+        self.assertEqual((r["result"], self.shell.starts), (0, 3))
+        r = self.go(reboots=99)
+        self.assertEqual((r["result"], r["destroyed"], self.vast.machines), ("the launcher keeps dying", True, {}))
+
+    def test_stop_rule_and_crash_are_copied_home_then_destroyed(self):
+        for code in (3, 1):
+            r = self.go(code=code)
+            self.assertEqual((r["result"], r["destroyed"], self.vast.machines), (code, True, {}))
+            self.assertEqual((self.home / "ended").read_text(), str(code))
+
+    def test_stopped_script_leaves_it_training_and_attach_goes_on(self):
+        with self.assertRaises(full.Left):
+            self.go(raises="echo runs")
+        self.assertEqual((len(self.vast.machines), self.dogs[0].ended), (1, False))      # trains; the watchdog stays
+        self.assertAlmostEqual(self.spent(), T.worst(BIG, 600, full.FULL), 3)              # the worst case stays booked
+        top = T.STATE / "results-full/x"
+        top.mkdir(parents=True)
+        (self.dir / "f0").rename(top / "0")
+        key = self.key()
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = full.attach(type("A", (), {"key_file": key}), make_shell=lambda f: self.shell, watchdog=self.dog)
+            self.assertEqual((rc, self.vast.machines, len(self.dogs)), (0, {}, 2))
+            with self.assertRaises(T.Stop):
+                full.attach(type("A", (), {"key_file": key}), make_shell=lambda f: self.shell, watchdog=self.dog)
+        self.assertGreater(json.loads((T.STATE / "ledger-full.json").read_text()).popitem()[1], 0)
+
+    def test_attach_after_a_stop_in_the_setup_destroys(self):
+        self.vast.machines[7] = {"id": 7, "label": "gpu-full-1-4090", "actual_status": "running"}
+        p = T.STATE / "results-full/x/0"
+        p.mkdir(parents=True)
+        full.save(p, phase="setup", label="gpu-full-1-4090", start=self.t, deadline=self.t + 9999, price=0.4, traffic=1, small=False, home=str(self.home))
+        self.assertEqual(full.attach(type("A", (), {"key_file": self.key()}), make_shell=lambda f: Shell(self), watchdog=self.dog), 1)
+        self.assertEqual(self.vast.machines, {})
+
+    def test_not_confirmed_destroyed_is_loud_and_stays_booked(self):
+        self.vast.faults["destroy fails"] = 10000
+        r = self.go()
+        self.assertFalse(r["destroyed"])
+        self.assertFalse(self.dogs[0].ended)
+        self.assertAlmostEqual(self.spent(), T.worst(BIG, 600, full.FULL), 3)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(full.verdict(r, self.home, False), 3)
+
+    def test_machine_vanishes(self):
+        shell_run = Shell.run
+
+        def run(s, command, timeout=60):
+            if "echo runs" in command:
+                self.vast.machines.clear()
+            return shell_run(s, command, timeout)
+        Shell.run = run
+        try:
+            r = self.go()
+        finally:
+            Shell.run = shell_run
+        self.assertEqual((r["result"], r["destroyed"]), ("the machine is gone", True))
+
+    def test_lost_answer_to_the_order(self):
+        self.vast.faults["lost answer"] = 1
+        self.assertEqual(self.go()["result"], 0)
+        self.assertEqual(sum(m == "PUT" and "/asks/" in p for m, p, _ in self.vast.log), 1)
+
+    # -------- money before renting
+
+    def test_cap_holds(self):
+        w = T.worst(BIG, 600, full.FULL)
+        small = T.Ledger(self.dir / "m.json", w - 0.01, w - 0.01)
+        with self.assertRaises(T.Stop):
+            self.go(ledger=small)
+        self.assertEqual((self.vast.log, self.dogs), ([], []))
+        ok = T.Ledger(self.dir / "m.json", w + 0.01, w + 0.01)
+        self.go(ledger=ok, fail="build")
+        self.assertLess(ok.total(), 0.2)        # it never fetched the data
+        with self.assertRaises(T.Stop):         # what the first machine cost counts
+            self.go(ledger=ok)
+
+    def test_worst_case_counts_disk_data_and_deadline(self):
+        o = BIG | {"dph_total": 0.40, "dph_base": 0.38, "storage_cost": 0.365, "inet_down_cost": 0.02, "inet_up_cost": 0.02}
+        self.assertAlmostEqual(T.hourly(o, full.FULL), 0.48)        # 200 GB at $0.365 a month
+        self.assertAlmostEqual(T.worst(o, 600, full.FULL), 0.48 * 605 / 60 + 165 * 0.02)
+        _, _, _, h, minutes = full.plan(self.api, ["RTX 4090"])[0]
+        self.assertAlmostEqual(minutes, h * 75, delta=1)            # forecast plus 25%
+        self.assertTrue(9 < h < 12, h)
+
+    def test_traffic_price_counts_in_the_choice(self):
+        self.vast.offers = [BIG | {"id": 1, "dph_total": 0.39, "inet_down_cost": 0.03}, BIG | {"id": 2, "dph_total": 0.42, "inet_down_cost": 0.0}]
+        self.assertEqual([x[1]["id"] for x in full.plan(self.api, ["RTX 4090"])], [2, 1])
+
+    def test_bad_offers(self):
+        bad = [{"gpu_ram": 12000}, {"inet_down": 400}, {"inet_down_cost": 0.05}, {"reliability": 0.98}, {"duration": 90000}, {"dph_total": 0.7}, {"geolocation": "Sichuan, CN"},
+               {"storage_cost": 2.0}, {"verification": "unverified"}, {"is_bid": True}]
+        self.vast.offers = [BIG | b for b in bad]
+        self.assertEqual(full.plan(self.api, ["RTX 4090"]), [])
+
+    def test_rehearsal_fits_half_a_dollar(self):
+        dearest = BIG | {"dph_total": 0.40, "dph_base": 0.1, "inet_down_cost": 0.01, "inet_up_cost": 0.01}
+        self.assertLess(T.worst(dearest, full.REHEARSAL_MINUTES, full.SMALL), full.REHEARSAL_CAP)
+        self.assertEqual(full.SMALL.traffic_price, 0.01)
+        with self.assertRaises(T.Stop):
+            full.ledger_for(True, 0.51)
+
+    def test_rehearsal_kills_the_trainer_once(self):
+        r = full_run(self, 40, lim=full.SMALL, ledger=T.Ledger(self.dir / "s.json", 0.5, 0.5), minutes=8)
+        self.assertEqual((r["result"], self.shell.kills, self.vast.machines), (0, 1, {}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(full.verdict(r, self.home, True), 1)       # no second log: the retry was not seen
+            (self.home / "main.log2").write_text("")
+            self.assertEqual(full.verdict(r, self.home, True), 0)
+
+    def key(self):
+        key = self.dir / "key"
+        key.write_text("secret-key\n")
+        key.chmod(0o600)
+        api = self.keep[1]
+        T.Api = lambda k: api(k, self.vast.base)
+        return key
+
+    def cli(self, *a):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                rc = full.main([*a, "--key-file", str(self.key())])
+            except SystemExit as e:
+                rc = e.code
+        return rc, out.getvalue() + err.getvalue()
+
+    def test_command_line(self):
+        self.assertEqual(self.cli("run")[0], 2)                         # no cap, no run
+        self.assertIn("--cap", self.cli("rehearse", "--rent")[1])
+        rc, text = self.cli("run", "--cap", "9")
+        self.assertEqual(rc, 1)
+        self.assertIn("credit", text)                                   # $5 of credit does not cover the worst case
+        rc, text = self.cli("run", "--cap", "2")
+        self.assertEqual(rc, 1)
+        self.vast.offers = [BIG | {"dph_total": 0.20, "dph_base": 0.1, "inet_down_cost": 0.001, "inet_up_cost": 0.001}]
+        rc, text = self.cli("run", "--cap", "4.5")
+        self.assertEqual(rc, 0, text)
+        self.assertIn("nothing rented", text)
+        self.vast.offers = [BIG | {"inet_down_cost": 0.005, "inet_up_cost": 0.005, "dph_total": 0.3, "dph_base": 0.2}]
+        rc, text = self.cli("rehearse", "--cap", "0.5", "--gpu", "RTX 4090")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.cli("rehearse", "--cap", "0.6")[0], 1)
+        self.assertEqual(self.cli("run", "--cap", "9", "--gpu", "RTX 3060")[0], 1)
+        self.assertFalse([x for x in self.vast.log if x[0] in ("PUT", "DELETE")])
+        self.vast.machines[5] = {"id": 5, "label": "gpu-full-1-4090"}
+        self.vast.machines[6] = {"id": 6, "label": "gpu-trial-1-4090"}
+        self.assertIn("exists", self.cli("run", "--cap", "4.5")[1])
+        self.assertEqual(self.cli("cleanup")[0], 0)
+        self.assertEqual(list(self.vast.machines), [6])                 # the trial's machine is not ours
+
+    def test_the_trial_keeps_its_limits(self):
+        self.assertEqual((T.LIMIT, T.DISK, T.TRAFFIC, T.MAX_TRAFFIC_PRICE, T.LABEL), (2.0, 32, (5.0, 0.5), 0.03, "gpu-trial-"))
+        self.assertEqual(T.GPUS, {"RTX 4090": (0.60, 50), "RTX 5090": (0.90, 48)})
+        self.assertEqual(T.Ledger(self.dir / "t.json", 99).limit, 2)
+        self.assertEqual((T.TRIAL.disk, T.TRIAL.seconds(50)), (32, 86400))
+        self.assertFalse(full.PREFIX.startswith(T.LABEL) or T.LABEL.startswith(full.PREFIX))
+
+    # -------- the machine's side
+
+    def test_data_in_storage_is_checked(self):
+        files = {"a/x.rfp": {"bytes": 5}, "y.rfp": {"bytes": 6}}
+        store = type("S", (), {"call": lambda *a: (200, {}, json.dumps({"files": files}).encode())})()
+        with self.assertRaises(T.Stop):
+            full.stored_data(store)
+        old, full.launcher.CHECKSUMS["sources"] = full.launcher.CHECKSUMS["sources"], hashlib.sha256(b"x.rfp 5\ny.rfp 6\n").hexdigest()
+        try:
+            full.stored_data(store)
+        finally:
+            full.launcher.CHECKSUMS["sources"] = old
+
+    def test_go_retries_a_crash_and_not_a_stop_rule(self):
+        text = (full.HERE / "full_remote.sh").read_text().replace("/root/kb64a", "$BOX").replace("sleep 60", ":")
+        box = self.dir / "box"
+        box.mkdir()
+        (box / "r.sh").write_text(text)
+        for codes, want, runs in (("1 1 0", 0, 3), ("3 0 0", 3, 1), ("1 1 1", 1, 3), ("0 0 0", 0, 1), ("1 3 0", 3, 2), ("143 0 0", 143, 1)):
+            (box / "l.py").write_text(f"import sys\nc='{codes}'.split()\n"
+                                      "p='n'\ntry: n=int(open(p).read())\nexcept OSError: n=0\nopen(p,'w').write(str(n+1))\nsys.exit(int(c[n]))\n")
+            (box / "n").unlink(missing_ok=True)
+            subprocess.run(["bash", str(box / "r.sh"), "go", "hash", "l.py"], env={"BOX": str(box), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(box)}, check=True)
+            self.assertEqual((int((box / "run/full/ended").read_text()), int((box / "n").read_text())), (want, runs), codes)
+
+
+def full_run(case, limit, lim=full.FULL, ledger=None, **kw):
+    """`use` with a deadline of `limit` minutes; the words in kw belong to the pretend machine."""
+    case.shell = Shell(case, **kw)
+    return full.use(case.api, BIG | {"inet_down_cost": 0.005, "inet_up_cost": 0.005}, "RTX 4090", limit, lim, ledger or case.ledger, case.folder(), case.dir, "k", case.home,
+                    make_shell=lambda f: case.shell, watchdog=case.dog)
+
+
+def load_tests(loader, tests, pattern):
+    s = unittest.TestSuite()
+    s.addTests(Case(n) for n in Case.__dict__ if n.startswith("test_"))
+    return s
+
+
+if __name__ == "__main__":
+    unittest.main()

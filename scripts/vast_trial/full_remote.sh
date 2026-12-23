@@ -1,0 +1,40 @@
+#!/bin/bash
+# The full run's steps on the rented machine, in /root/kb64a (a link to /root/trial/kb64a). Called by full.py.
+set -euo pipefail
+export HOME=${HOME:-/root} DEBIAN_FRONTEND=noninteractive
+export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
+cd /root/kb64a
+RUST=1.99.1 CUDA=12-8        # the desktop's
+case $1 in
+build)
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl procps python3 \
+        cuda-nvcc-$CUDA cuda-cudart-dev-$CUDA cuda-driver-dev-$CUDA > /dev/null
+    command -v cargo > /dev/null || curl -sSf --retry 3 https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain $RUST
+    export RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=$PWD/tgt NVCC
+    NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1)
+    for t in nnue-trainer nnue-trainer-cuda; do
+        cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml
+        cp tgt/release/$t .
+    done
+    ;;
+download)   # [number of files, smallest first: the rehearsal]
+    python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data ${2:+--smallest $2}
+    rm -f r2.env
+    ;;
+pin)        # <launcher>: checks every input
+    python3 "$2" prepare --machine rented --route full > pin.json
+    sha256sum pin.json
+    ;;
+go)         # <hash> <launcher>: a crash (exit 1) is tried again twice, a stop rule (3) is not
+    mkdir -p run/full
+    rm -f run/full/ended
+    for i in 1 2 3; do
+        rc=0; python3 "$3" run --pin pin.json --pin-sha256 "$2" || rc=$?
+        [ $rc = 1 ] || break
+        [ $i = 3 ] || sleep 60
+    done
+    echo $rc > run/full/ended.tmp; mv run/full/ended.tmp run/full/ended
+    ;;
+*) echo "unknown step $1"; exit 64 ;;
+esac
