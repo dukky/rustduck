@@ -1088,10 +1088,11 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
 
 /// Start loading the table entries behind all good captures of a new picker:
 /// there are few, and most of them are searched unless the first cuts off.
-/// Only on Apple's CPUs, which can have many loads under way.
+/// Only on CPUs that can have many loads under way (see the quiets' prefetch
+/// in `negamax_body`).
 #[inline(always)]
 fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &EngineState) {
-    if cfg!(target_vendor = "apple") {
+    if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
         for e in &picker.bufs.good_captures {
             prefetch_child(key, board, e.mv(), engine);
         }
