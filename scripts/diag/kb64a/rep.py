@@ -1,5 +1,7 @@
-"""A net that evaluates the same under every 64-block layout: block 17 of a net copied into all 64."""
+"""The compact net SRC with its block B copied into all 64: it evaluates the same under every 64-block layout, so every layout searches the same tree.
+usage: rep.py SRC DST B"""
 import sys
 b = open(sys.argv[1], "rb").read()
-n = 768 * 1536 * 2
-open(sys.argv[2], "wb").write(b[17 * n:18 * n] * 64 + b[64 * n:])
+k, n = int(sys.argv[3]), 768 * 1536
+assert b[:4] == b"RDN8"
+open(sys.argv[2], "wb").write(b[:8] + b[8 + k * n:8 + (k + 1) * n] * 64 + b[8 + 64 * n:])
