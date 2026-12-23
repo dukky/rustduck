@@ -65,7 +65,7 @@ MACHINES = {
         "smi": "nvidia-smi",
         "libraries": "",
         "prefix": [],
-        "threads": 4, "loader-threads": 6,                  # nets are byte-identical for any number of threads
+        "threads": 4, "loader-threads": 8,                  # as in the rented trial; the desktop's 2 and 0 halve the speed there
         "watts": None,
         "binaries": False,                                  # built there: their source is checked instead
     },

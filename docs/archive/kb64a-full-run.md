@@ -4,7 +4,7 @@
 
 ## The decision, on one page
 
-**Recommendation: train it from the start (route B) on a rented RTX 4090: about 9 hours and roughly $8.** On our own GTX 1080 Ti the same run takes about 33
+**Recommendation: train it from the start (route B) on a rented RTX 4090: about 9 hours and roughly $4 of machine time, plus traffic.** On our own GTX 1080 Ti the same run takes about 33
 hours, three nights. The 12-hour shortcut (route A), which begins from the shipped net's own weights, failed the test written for it and is not recommended.
 Renting for this is your decision; it needs the training data in R2 first, and the trial's final report.
 
@@ -26,7 +26,7 @@ rule after seeing a number. The reason to accept it: seed 2's games were decided
 | | **B: from the start (recommended)** | A: from the shipped net's weights |
 |---|---|---|
 | GPU time on a rented RTX 4090 (speed measured today, 12:18 UTC) | **about 9 hours**, plus 1 to 2 for data and setup | about 3 hours, plus the same |
-| Its cost at the trial's price cap of $0.60 an hour, plus $1 to $2 of traffic | **about $7 to $8** | about $4 |
+| Its machine time in dollars at the trial's price (traffic for 128 GB, $1 to $4, comes on top) | **about $4** | about $1.50 |
 | GPU time on our 1080 Ti | about 33 hours (three nights) | about 12 hours |
 | Energy of the card at 150 W (the PC not included) | 4.9 kWh | 1.7 kWh |
 | Expected at 10+0.1 | **about +5.5 Elo (-4 to +15)** | about +2 (-7 to +11) |
@@ -163,7 +163,24 @@ of route B. With the desktop's thread settings it reached only 1.59, which is wh
 
 It also needs `procps` (for `pgrep`) and about 200 GB of disk, and someone must copy `run/<route>/*.safe.ckpt` home about every hour (a checkpoint is written every 11 minutes there): the launcher does not. Then
 `RUN_SSH="ssh root@<machine>" RUN_DIR=/root/kb64a/run scripts/kb64a_full_after.sh <main checkout>`.
-**Not tested on a rented machine**, only its settings, with a stand-in trainer and in the server rehearsals below.
+
+Commands, in order (route B):
+
+```bash
+# on the desktop, once: the training data into R2 (about 2.4 hours; see the trial's README for PINS)
+python3 scripts/vast_trial/r2.py upload $PINS
+# on the machine, as root, image nvidia/cuda:12.8.1-base-ubuntu24.04, with r2.env (read key only), val/ and Hm1.bin copied to /root/kb64a
+apt-get update; apt-get install -y git procps curl build-essential python3 cuda-nvcc-12-8 cuda-cudart-dev-12-8 cuda-driver-dev-12-8
+curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1; . ~/.cargo/env
+cd /root/kb64a; git clone -q -b kb64a-full-prep https://github.com/dukky/rustduck.git src; git -C src log -1 --oneline   # the reviewed commit
+export NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1) RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=/root/kb64a/tgt
+for t in nnue-trainer nnue-trainer-cuda; do cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml; cp tgt/release/$t .; done
+python3 r2.py download --env-file r2.env --out data
+python3 src/scripts/kb64a_full_run.py prepare --machine rented --route full > pin.json; sha256sum pin.json
+nohup setsid python3 src/scripts/kb64a_full_run.py run --pin pin.json --pin-sha256 <hash> >> run.out 2>&1 < /dev/null &
+```
+
+The trial tested stopping a machine and going on from a checkpoint; it works. **Not tested on a rented machine**, only its settings, with a stand-in trainer and in the server rehearsals below.
 
 ## What was tested, and what was not
 
@@ -174,7 +191,7 @@ It also needs `procps` (for `pgrep`) and about 200 GB of disk, and someone must 
   the 8-bit stage to the final losses. It found one real fault, now fixed and tested: a speed printed as 0.00M positions a second ended the run (the `kb16m-q4` launcher
   still has it). In route B the loss ceiling stopped the barely trained rehearsal net once, as it should; it was raised for the rehearsal and the run went on.
 - The after-script on that server, from the rehearsal's net to a finished local branch: finer output layer, rule 1 (correctly "closed" for this poor net), engine against trainer
-  (at most 0.52 centipawns apart, all head tests pass on the 8-bit net), new neuron order, 124 engine tests, perft 8 of 8, bench. About 70 minutes. On a server it needs a git name and
+  (at most 0.52 centipawns apart, all head tests pass on the 8-bit net), new neuron order (every new net needs its own: the after-script always refits it), 124 engine tests, perft 8 of 8, bench. About 70 minutes. On a server it needs a git name and
   email in the environment (`GIT_AUTHOR_NAME` and so on).
 - The GTX 1080 Ti gave the CPU trainer's losses for this layout and these binaries (within 0.000002, rented-GPU trial, 23 December).
 - **Not tested:** the GPU part of this launcher (its own smoke test does that in the first two minutes), the desktop commands above, and the whole on a rented machine.
