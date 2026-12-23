@@ -1,15 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "stack-1222-r2",
-    "mode": "ltc",
-    "test_id": "q-stack-1222-r2-1222-2309",
-    "sha": "351cbe6361e9b2c2ddb596e874a39f6b51f31e18",
-    "base_sha": "380eb8c9e6ff6f74e1d07c1ef43fd837b1ec8bde",
-    "started": "2026-12-22T23:09:40Z",
-    "bench": 123699,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
