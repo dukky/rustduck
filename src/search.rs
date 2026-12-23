@@ -2,6 +2,7 @@ use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
+use crate::parts::{lmr_freq, Part};
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -259,7 +260,7 @@ fn update_correction(
     bound: Bound,
 ) {
     // Tablebase and mate scores say who wins, not how far the eval is off.
-    if best.abs() >= syzygy::TB_WIN - MAX_PLY as i32 {
+    if !engine.search_params.parts.on(Part::Correction) || best.abs() >= syzygy::TB_WIN - MAX_PLY as i32 {
         return;
     }
     if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
@@ -661,6 +662,9 @@ fn apply_pawn_history_delta(engine: &mut EngineState, board: &Board, slot: Optio
 }
 
 fn apply_history_delta(engine: &mut EngineState, side: Color, threats: u64, mv: Move, delta: i32) {
+    if !engine.search_params.parts.on(Part::History) {
+        return;
+    }
     let (tf, tt) = threat_slot(threats, mv);
     let h = &mut engine.history[color_index(side)][tf][tt][mv.from() as usize][mv.to() as usize];
     apply_gravity(h, delta);
@@ -673,6 +677,9 @@ fn apply_continuation_history_delta(
     mv: Move,
     delta: i32,
 ) {
+    if !engine.search_params.parts.on(Part::ContHistory) {
+        return;
+    }
     let Some(row) = cont_row(board, prev_move) else {
         return;
     };
@@ -703,6 +710,9 @@ fn capture_history_score(engine: &EngineState, side: Color, board: &Board, mv: M
 }
 
 fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Board, mv: Move, delta: i32) {
+    if !engine.search_params.parts.on(Part::CaptureHistory) {
+        return;
+    }
     let (m, t, v) = capture_slot(board, mv);
     apply_gravity(&mut engine.capture_history[color_index(side)][m][t][v], delta);
 }
@@ -847,9 +857,11 @@ impl MovePicker {
         killers: &[Option<Move>; 2],
         pawn_slot: Option<usize>,
         maps: Option<ThreatMaps>,
+        keep_losing: bool,
         moves: &mut Vec<Move>,
     ) -> Self {
-        let captures_only = maps.is_none();
+        // Discard losing captures (both capture-only callers do).
+        let captures_only = maps.is_none() && !keep_losing;
         let maps = maps.unwrap_or_default();
         let params = &engine.search_params;
         let mut bufs = PICKER_BUF_POOL
@@ -1566,7 +1578,7 @@ fn aspiration_search(
     // depth >= 4 (the main thread already passed depth 3) has no score yet;
     // a window around -INF would take ~16k trivial fail-high re-searches,
     // 60 cp at a time, to climb back to real scores.
-    if d >= 4 && prev_score > -INF {
+    if d >= 4 && prev_score > -INF && engine.search_params.parts.on(Part::Aspiration) {
         alpha = prev_score - crate::tunables::aspiration_window();
         beta = prev_score + crate::tunables::aspiration_window();
     }
@@ -1775,7 +1787,7 @@ fn search_root(
                 false,
             );
         } else {
-            let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH {
+            let reduction = if idx >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH && engine.search_params.parts.on(Part::RootLmr) {
                 ROOT_LMR_REDUCTION
             } else {
                 0
@@ -2013,7 +2025,8 @@ fn negamax_body(
         search.se_ext[ply + 1] = search.se_ext[ply];
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
-    if in_check {
+    let check_ext = in_check && engine.search_params.parts.on(Part::CheckExt);
+    if check_ext {
         cold_path();
         depth += 1;
     }
@@ -2053,9 +2066,9 @@ fn negamax_body(
         tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
         // its search would be exactly as deep as an entry one ply shallower.
-        let iir = entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
+        let iir = engine.search_params.parts.on(Part::Iir) && entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
         let needed = if iir { depth - 1 } else { depth };
-        if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
+        if excluded.is_none() && !pv_node && entry.depth as i32 >= needed && engine.search_params.parts.on(Part::TtCutoff) {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
                 Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
@@ -2089,7 +2102,7 @@ fn negamax_body(
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
-    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
+    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry.filter(|_| engine.search_params.parts.on(Part::TtEval)), ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -2100,7 +2113,7 @@ fn negamax_body(
     };
 
     if let Some(se) = static_eval {
-        if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
+        if excluded.is_none() && beta - alpha <= 1 && depth <= 2 && engine.search_params.parts.on(Part::Razoring) {
             let margin = if depth == 1 {
                 crate::tunables::razor_margin_d1()
             } else {
@@ -2114,6 +2127,7 @@ fn negamax_body(
         if excluded.is_none()
             && beta - alpha <= 1
             && depth <= RFP_MAX_DEPTH
+            && engine.search_params.parts.on(Part::RevFutility)
             && beta.abs() < MATE_SCORE - 1000
         {
             let mut margin = match depth {
@@ -2135,11 +2149,11 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
-    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() && engine.search_params.parts.on(Part::Iir) {
         depth -= 1;
     }
 
-    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
+    if allow_null && engine.search_params.parts.on(Part::NullMove) && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
@@ -2207,6 +2221,7 @@ fn negamax_body(
         && excluded.is_none()
         && beta - alpha <= 1
         && depth >= crate::tunables::probcut_min_depth()
+        && engine.search_params.parts.on(Part::ProbCut)
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
     {
         let probcut_beta = beta + crate::tunables::probcut_margin();
@@ -2228,6 +2243,7 @@ fn negamax_body(
                 &[None, None],
                 None,
                 None,
+                false,
                 &mut search.move_buf,
             );
             while let Some((mv, _)) = picker.next(board, engine) {
@@ -2312,6 +2328,7 @@ fn negamax_body(
         &killers,
         pawn_slot,
         Some(maps),
+        false,
         &mut search.move_buf,
     );
 
@@ -2331,7 +2348,8 @@ fn negamax_body(
     // a move has been searched, either no ordinary quiet passes or all do.
     // Where none does, only quiet checks, killers and the counter move are
     // left to look at, so the others need no scoring, selection or prefetch.
-    let mut futile_node = !in_check
+    let mut futile_node = engine.search_params.parts.on(Part::Futility)
+        && !in_check
         && beta - alpha <= 1
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
@@ -2358,7 +2376,7 @@ fn negamax_body(
                     3 => engine.search_params.lmp_limit_d3,
                     _ => usize::MAX,
                 };
-                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) || !engine.search_params.parts.on(Part::MoveCount) {
                     best = best.max(node_futility);
                 }
             }
@@ -2384,7 +2402,7 @@ fn negamax_body(
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
             i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
-        if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
+        if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() && engine.search_params.parts.on(Part::Singular) {
             cold_path();
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
@@ -2400,7 +2418,7 @@ fn negamax_body(
                     // it again: take it off here so it counts once.
                     let s = negamax(
                         board,
-                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
+                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - check_ext as i32,
                         singular_beta - 1,
                         singular_beta,
                         ply,
@@ -2418,13 +2436,13 @@ fn negamax_body(
                         return 0;
                     }
                     if s < singular_beta {
-                        extension = 1;
-                    } else if singular_beta >= beta && beta - alpha <= 1 {
+                        extension = i32::from(engine.search_params.parts.on(Part::SingularExt));
+                    } else if singular_beta >= beta && beta - alpha <= 1 && engine.search_params.parts.on(Part::MultiCut) {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
                         return singular_beta
                             - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
-                    } else if tt_score >= beta {
+                    } else if tt_score >= beta && engine.search_params.parts.on(Part::NegativeExt) {
                         // Negative extension: not singular, and the TT score
                         // already beats beta, so an alternative likely cuts too.
                         extension = -engine.search_params.se_negative_extension;
@@ -2476,6 +2494,7 @@ fn negamax_body(
             && !in_check
             && beta - alpha <= 1
             && depth <= 3
+            && engine.search_params.parts.on(Part::MoveCount)
             && best > -(MATE_SCORE - 1000)
         {
             let mut limit = match depth {
@@ -2512,6 +2531,7 @@ fn negamax_body(
             && !in_check
             && beta - alpha <= 1
             && depth <= crate::tunables::futility_max_depth()
+            && engine.search_params.parts.on(Part::Futility)
             && idx > 0
         {
             // Good history widens the margin (harder to prune), bad history narrows it.
@@ -2550,6 +2570,7 @@ fn negamax_body(
             && beta - alpha <= 1
             && idx > 0
             && depth <= crate::tunables::see_quiet_max_depth()
+            && engine.search_params.parts.on(Part::SeeQuiet)
             && best > -(MATE_SCORE - 1000)
         {
             let history_margin = if crate::tunables::see_quiet_hist_mul() != 0 {
@@ -2581,6 +2602,7 @@ fn negamax_body(
                     .is_some_and(|p| matches!(p.kind, PieceType::Knight | PieceType::Bishop)))
             && beta - alpha <= 1
             && depth <= crate::tunables::see_capture_max_depth()
+            && engine.search_params.parts.on(Part::SeeCapture)
             && idx > 0
             && best > -(MATE_SCORE - 1000)
             && !see_ge(
@@ -2630,6 +2652,7 @@ fn negamax_body(
         } else {
             let reduction = if quiet
                 && !in_check
+                && engine.search_params.parts.on(Part::Lmr)
                 && depth >= engine.search_params.lmr_min_depth
                 && idx >= engine.search_params.lmr_min_move_index
             {
@@ -2657,18 +2680,29 @@ fn negamax_body(
                 // depth ~15; shallower searches (smaller histories) reduce
                 // somewhat less on average. LmrHistContinuous = 0 restores the
                 // old step exactly.
+                let parts = engine.search_params.parts;
                 if prune_exempt {
-                    r -= crate::tunables::lmr_priority_1024();
+                    r -= parts.term(child_key, Part::LmrRefutation, true, crate::tunables::lmr_priority_1024(), lmr_freq::REFUTATION);
                 } else if crate::tunables::lmr_hist_continuous() != 0 {
                     r -= crate::tunables::lmr_hist_offset_1024()
                         + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT;
-                } else if quiet_history > 0 || quiet_continuation > 0 {
-                    r -= crate::tunables::lmr_priority_1024();
+                } else {
+                    r -= parts.term(
+                        child_key,
+                        Part::LmrHistory,
+                        quiet_history > 0 || quiet_continuation > 0,
+                        crate::tunables::lmr_priority_1024(),
+                        lmr_freq::HISTORY,
+                    );
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
-                if cut_node {
-                    r += engine.search_params.lmr_cut_node * crate::tunables::LMR_ONE;
-                }
+                r += parts.term(
+                    child_key,
+                    Part::LmrCutNode,
+                    cut_node,
+                    engine.search_params.lmr_cut_node * crate::tunables::LMR_ONE,
+                    lmr_freq::CUT_NODE,
+                );
                 if pv_node {
                     r -= engine.search_params.lmr_pv_node * crate::tunables::LMR_ONE;
                 }
@@ -2678,21 +2712,26 @@ fn negamax_body(
                 }
                 // Positions that were on the PV earlier reduce less
                 // (TtPvLmr1024, 0 = off).
-                if tt_pv && !pv_node {
-                    r -= crate::tunables::tt_pv_lmr_1024();
-                }
+                r -= parts.term(child_key, Part::LmrTtPv, tt_pv && !pv_node, crate::tunables::tt_pv_lmr_1024(), lmr_freq::TT_PV);
                 // Reduce more when our static eval is not improving.
-                if !improving {
-                    r += engine.search_params.lmr_not_improving * crate::tunables::LMR_ONE + crate::tunables::lmr_not_improving_1024();
-                }
+                r += parts.term(
+                    child_key,
+                    Part::LmrImproving,
+                    !improving,
+                    engine.search_params.lmr_not_improving * crate::tunables::LMR_ONE + crate::tunables::lmr_not_improving_1024(),
+                    lmr_freq::IMPROVING,
+                );
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
-                    r -= crate::tunables::lmr_child_eval_1024();
-                }
+                r -= parts.term(
+                    child_key,
+                    Part::LmrChildEval,
+                    !gives_check
+                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    crate::tunables::lmr_child_eval_1024(),
+                    lmr_freq::CHILD_EVAL,
+                );
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
                 // `max(0)`: with LmrMinDepth = 1 (inside the UCI and SPSA
@@ -2808,11 +2847,11 @@ fn negamax_body(
                 }
             }
             if quiet {
-                if let Some(prev) = prev_move {
+                if let Some(prev) = prev_move.filter(|_| engine.search_params.parts.on(Part::CounterMove)) {
                     engine.counter_moves[color_index(side)][prev.from() as usize][prev.to() as usize] =
                         Some(mv);
                 }
-                if search.killers[ply][0] != Some(mv) {
+                if search.killers[ply][0] != Some(mv) && engine.search_params.parts.on(Part::Killers) {
                     search.killers[ply][1] = search.killers[ply][0];
                     search.killers[ply][0] = Some(mv);
                 }
@@ -2970,7 +3009,7 @@ fn quiescence(
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
-        if entry.depth >= 0 {
+        if entry.depth >= 0 && engine.search_params.parts.on(Part::QsTt) {
             // `.max(floor)`: an available repetition draw bounds the node
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
@@ -2984,6 +3023,7 @@ fn quiescence(
     }
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    let keep_losing = !engine.search_params.parts.on(Part::QsSee);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
     let raw_static_eval = corr_idx.map(|ci| {
@@ -2996,7 +3036,7 @@ fn quiescence(
     let static_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
-        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply));
+        .map(|(raw, ci)| tt_refine_eval(tt_entry.filter(|_| engine.search_params.parts.on(Part::TtEval)), engine.corr.apply(&ci, raw), ply));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3033,6 +3073,7 @@ fn quiescence(
         &[None, None],
         None,
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
+        keep_losing,
         &mut search.move_buf,
     );
 
@@ -3040,7 +3081,7 @@ fn quiescence(
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
-        if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
+        if !in_check && stage == Stage::Tt && engine.search_params.parts.on(Part::QsSee) && !see_ge(board, mv, 0) {
             continue;
         }
         let early = prefetch_child(key, board, mv, engine);
@@ -4322,7 +4363,7 @@ mod tests {
                     let (tt, counter, killers) = (pick(), pick(), [pick(), pick()]);
                     let lists = Kernel::all().into_iter().map(|kernel| {
                         board.generate_legal_moves(false, &mut buf);
-                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
+                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), false, &mut buf);
                         p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
@@ -4350,7 +4391,7 @@ mod tests {
             let mut pick = |board: &mut Board, tt, captures_only| {
                 board.generate_legal_moves(captures_only, &mut buf);
                 assert!(!buf.is_empty());
-                MovePicker::new(board, &engine, tt, None, None, &[None, None], None, (!captures_only).then(|| node_threat_maps(board, &engine.search_params)), &mut buf)
+                MovePicker::new(board, &engine, tt, None, None, &[None, None], None, (!captures_only).then(|| node_threat_maps(board, &engine.search_params)), false, &mut buf)
             };
             let mut captures = pick(&mut board, None, true);
             assert!(captures.next(&board, &engine).is_none());
@@ -4686,7 +4727,7 @@ mod tests {
             let maps = node_threat_maps(&board, &engine.search_params);
             for kernel in Kernel::all() {
                 let mut left = moves.clone();
-                let mut picker = MovePicker::new(&board, &engine, None, None, None, &[None, None], None, Some(maps), &mut left);
+                let mut picker = MovePicker::new(&board, &engine, None, None, None, &[None, None], None, Some(maps), false, &mut left);
                 assert_eq!(picker.bufs.unscored_quiets.len(), 249);
                 picker.score_quiets_with(&board, &engine, kernel);
                 assert_eq!(std::iter::from_fn(|| picker.next(&board, &engine)).count(), 249);
@@ -4799,7 +4840,7 @@ mod tests {
                             let maps = (!captures_only).then(|| node_threat_maps(&board, &engine.search_params));
                             let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps);
                             for kernel in Kernel::all() {
-                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
+                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, false, &mut moves.clone());
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();

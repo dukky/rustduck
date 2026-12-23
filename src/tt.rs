@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub(crate) enum Bound {
@@ -88,6 +88,8 @@ struct Bucket {
 struct TransTableInner {
     buckets: crate::hugemem::HashTable<Bucket>,
     current_age: AtomicU8,
+    /// Measuring switch `PartTtReplace` = 0.
+    always_replace: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -198,6 +200,7 @@ impl TransTable {
                 // SAFETY: a Bucket is atomics only; all-zero = Bucket::default().
                 buckets: unsafe { crate::hugemem::HashTable::zeroed(n) },
                 current_age: AtomicU8::new(0),
+                always_replace: AtomicBool::new(false),
             }),
         }
     }
@@ -210,6 +213,14 @@ impl TransTable {
             }
         }
         self.inner.current_age.store(0, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_always_replace(&self, on: bool) {
+        self.inner.always_replace.store(on, Ordering::Relaxed);
+    }
+
+    pub(crate) fn always_replace(&self) -> bool {
+        self.inner.always_replace.load(Ordering::Relaxed)
     }
 
     pub(crate) fn new_search(&mut self) {
@@ -296,7 +307,13 @@ impl TransTable {
         // matches Stockfish's value; our own Elo grid measured 2 and 6 as no
         // better, so it stays. The age weight below (10) comes from that grid.
         // See docs/provenance-review.md items 2a-2c.
-        let replace = !same_key
+        // Always replace: a slot picked by key bits the bucket index does not use much.
+        let always = self.always_replace();
+        if always && !same_key {
+            victim = (key >> 61) as usize % bucket.slots.len();
+        }
+        let replace = always
+            || !same_key
             || bound == Bound::Exact
             || data_age(victim_data) != current_age
             || depth.clamp(0, 254) + 4 > data_depth(victim_data);

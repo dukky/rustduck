@@ -230,6 +230,21 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         return;
     }
 
+    if n.starts_with("part") {
+        if let Ok(v) = value.trim().parse::<i32>() {
+            engine.search_params.parts.set(&n, v);
+            // The threat terms already have their own parameters.
+            if n == "partthreatorder" {
+                let d = SearchParams::default();
+                let on = v != 0;
+                engine.search_params.threat_history = on && d.threat_history;
+                engine.search_params.threat_escape_bonus = if on { d.threat_escape_bonus } else { 0 };
+            }
+            engine.tt.set_always_replace(!engine.search_params.parts.on(crate::parts::Part::TtReplace));
+        }
+        return;
+    }
+
     if let Ok(v) = value.trim().parse::<i32>() {
         match n.as_str() {
             "senegativeextension" => engine.search_params.se_negative_extension = v.clamp(0, 3),

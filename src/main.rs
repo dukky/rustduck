@@ -10,6 +10,7 @@ mod hugebox;
 mod hugemem;
 mod movegen;
 mod nnue;
+mod parts;
 mod picklist;
 mod psqt;
 mod search;
@@ -1163,6 +1164,8 @@ struct SearchParams {
     tm_opponent_clock_pct: i32,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
+    /// Measuring switches for whole parts of the search (all on).
+    parts: parts::Parts,
 }
 
 impl Default for SearchParams {
@@ -1192,6 +1195,7 @@ impl Default for SearchParams {
             tm_base_pct: 107,
             tm_opponent_clock_pct: 25,
             rule50_div: 180,
+            parts: parts::Parts::default(),
         }
     }
 }
@@ -1332,6 +1336,7 @@ impl EngineState {
         self.helpers.clear();
         self.tt = TransTable::new(1);
         self.tt = TransTable::new(self.hash_mb);
+        self.tt.set_always_replace(!self.search_params.parts.on(parts::Part::TtReplace));
     }
 
     fn set_threads(&mut self, threads: usize) {
@@ -1515,6 +1520,7 @@ fn uci_main() {
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
+            parts::Parts::print_uci_options();
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
