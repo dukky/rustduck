@@ -1103,6 +1103,12 @@ struct SearchParams {
     // Extra LMR plies for quiets at nodes whose static eval is not improving.
     lmr_not_improving: i32,
     lmr_min_move_index: usize,
+    // Expected node type corrected by a too-shallow table bound (search.rs
+    // table_contradicts): expected all-nodes with a lower bound, expected cut
+    // nodes with an upper one. 0 = off, 1 = this node's reductions only,
+    // 2 = the labels its moves pass on to their children as well.
+    node_type_tt_all: i32,
+    node_type_tt_cut: i32,
     lmr_extra_depth: i32,
     lmr_extra_move_index: usize,
     // Node-fraction time management, see NODE_TM_MIN_DEPTH in search.rs.
@@ -1137,6 +1143,8 @@ impl Default for SearchParams {
             lmr_min_depth: 3,
             lmr_not_improving: 0,
             lmr_min_move_index: 3,
+            node_type_tt_all: 0,
+            node_type_tt_cut: 0,
             lmr_extra_depth: 5,
             lmr_extra_move_index: 7,
             node_tm_base: 175,
@@ -1481,6 +1489,8 @@ fn uci_main() {
                 println!("option name LmrMinDepth type spin default 3 min 1 max 12");
                 println!("option name LmrNotImproving type spin default 0 min 0 max 3");
                 println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
+                println!("option name NodeTypeTtAll type spin default 0 min 0 max 2");
+                println!("option name NodeTypeTtCut type spin default 0 min 0 max 2");
                 println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
                 println!("option name NodeTmBase type spin default 175 min 110 max 300");

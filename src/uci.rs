@@ -250,6 +250,8 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "nullreductiondepthdiv" => engine.search_params.null_reduction_depth_div = v.clamp(1, 12),
             "lmrnotimproving" => engine.search_params.lmr_not_improving = v.clamp(0, 3),
             "lmrmindepth" => engine.search_params.lmr_min_depth = v.clamp(1, 12),
+            "nodetypettall" => engine.search_params.node_type_tt_all = v.clamp(0, 2),
+            "nodetypettcut" => engine.search_params.node_type_tt_cut = v.clamp(0, 2),
             "lmrextradepth" => engine.search_params.lmr_extra_depth = v.clamp(1, 16),
             "tmopponentclockpct" => engine.search_params.tm_opponent_clock_pct = v.clamp(-50, 50),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),

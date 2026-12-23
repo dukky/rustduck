@@ -25,6 +25,9 @@ If you believe something is missing or wrong, please open an issue.
   Björnsson and Tony Marsland ([wiki](https://www.chessprogramming.org/Multi-Cut)). Ours follows the common
   Stockfish-style form (search the node again without the table move), with the negative extension
   described [on TalkChess](https://talkchess.com/viewtopic.php?t=82750); see also the parameters below.
+- **Expected node type from the hash table** (`NodeTypeTtAll`, `NodeTypeTtCut`, off by default): the Chess Programming
+  Wiki names a table probe as one way to set it ([Node Types](https://www.chessprogramming.org/Node_Types)); the rule,
+  its depth and its margin come from our own measurements.
 - **Static exchange evaluation**: the swap-list algorithm described on the
   [Chess Programming Wiki](https://www.chessprogramming.org/SEE_-_The_Swap_Algorithm).
 - **Threat-escape bonus** (quiets that take a piece away from a cheaper attacker are tried earlier): known from
