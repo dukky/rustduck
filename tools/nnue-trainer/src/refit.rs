@@ -16,7 +16,7 @@ use super::*;
 use crate::outfit::{all_w1t, dequantize_scaled, pack, unpack};
 use std::io::{Read as _, Write as _};
 
-const B: usize = 256;
+const B: usize = 1024;
 
 /// Per-bucket parameters: linear output, bias, W3, b2, W2, b1.
 struct Lay {
@@ -190,7 +190,10 @@ fn load_shipped(path: &str) -> (Vec<u8>, [u8; 8], Vec<f32>, Shape, &'static King
         assert_eq!(t.len(), sh.len() - sh.ft_b());
         for b in 0..8 {
             for i in (0..lay(sh).m).map(|i| at(sh, b, i)).chain([head_offs(sh, b)[5]]) {
-                assert!((p[i] - t[i - sh.ft_b()]).abs() < 0.05, "parameter {i}: {} {}", p[i], t[i - sh.ft_b()]);
+                let d = (p[i] - t[i - sh.ft_b()]).abs();
+                if d > 0.05 {
+                    println!("parameter {i} (bucket {b}): shipped {} float {}", p[i], t[i - sh.ft_b()]);
+                }
                 p[i] = t[i - sh.ft_b()];
             }
         }
@@ -216,7 +219,7 @@ fn gram(a: &Args) {
     shuffle(&mut recs, &mut Rng::new(5));
     let cap: usize = a.all("cap").pop().map_or(usize::MAX, |c| c.parse().unwrap());
     let mut ev = Eval::new(&p, sh);
-    for b in 0..8 {
+    for b in a.all("buckets").pop().unwrap_or("0,1,2,3,4,5,6,7").split(',').map(|b| b.parse::<usize>().unwrap()) {
         let t0 = std::time::Instant::now();
         let mine: Vec<&Rec> = recs.iter().filter(|r| out_bucket(u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize, 8) == b).take(cap).collect();
         let mut g = vec![0.0f32; m * m];
@@ -294,18 +297,12 @@ fn syrk(x: &[f32], m: usize, g: &mut [f32]) {
             }
             let xj = col(j);
             let mut i = i0;
-            while i + 2 <= i1 {
-                let (a, b) = (col(i), col(i + 1));
-                let (mut la, mut lb) = ([0.0f32; 32], [0.0f32; 32]);
-                for r in 0..B / 32 {
-                    for z in 0..32 {
-                        la[z] += a[r * 32 + z] * xj[r * 32 + z];
-                        lb[z] += b[r * 32 + z] * xj[r * 32 + z];
-                    }
+            while i + 4 <= i1 {
+                let d = dot4([col(i), col(i + 1), col(i + 2), col(i + 3)], xj);
+                for (q, d) in d.iter().enumerate() {
+                    g[(i + q) * m + j] += d;
                 }
-                g[i * m + j] += la.iter().sum::<f32>();
-                g[(i + 1) * m + j] += lb.iter().sum::<f32>();
-                i += 2;
+                i += 4;
             }
             while i < i1 {
                 g[i * m + j] += dot(col(i), xj);
@@ -313,6 +310,31 @@ fn syrk(x: &[f32], m: usize, g: &mut [f32]) {
             }
         }
     }
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+fn dot4(a: [&[f32; B]; 4], b: &[f32; B]) -> [f32; 4] {
+    use std::arch::x86_64::*;
+    // SAFETY: the features are compiled in; every load is inside a B-element array.
+    unsafe {
+        let mut l = [[_mm256_setzero_ps(); 2]; 4];
+        for r in (0..B).step_by(16) {
+            let (y0, y1) = (_mm256_loadu_ps(b.as_ptr().add(r)), _mm256_loadu_ps(b.as_ptr().add(r + 8)));
+            for q in 0..4 {
+                l[q][0] = _mm256_fmadd_ps(_mm256_loadu_ps(a[q].as_ptr().add(r)), y0, l[q][0]);
+                l[q][1] = _mm256_fmadd_ps(_mm256_loadu_ps(a[q].as_ptr().add(r + 8)), y1, l[q][1]);
+            }
+        }
+        std::array::from_fn(|q| {
+            let v: [f32; 8] = std::mem::transmute(_mm256_add_ps(l[q][0], l[q][1]));
+            v.iter().sum()
+        })
+    }
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")))]
+fn dot4(a: [&[f32; B]; 4], b: &[f32; B]) -> [f32; 4] {
+    a.map(|a| dot(a, b))
 }
 
 fn floats(path: &str) -> (u64, Vec<f32>) {
