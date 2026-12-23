@@ -2145,6 +2145,7 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
+            margin = margin * if cut_node { engine.search_params.rfp_cut_pct } else { engine.search_params.rfp_all_pct } / 100;
             if se - engine.search_params.margin(margin) >= beta {
                 return se;
             }

@@ -255,6 +255,8 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "prunemarginpct" => engine.search_params.prune_margin_pct = v.clamp(30, 300),
             "reducepct" => engine.search_params.reduce_pct = v.clamp(30, 300),
             "checkextmaxdepth" => engine.search_params.check_ext_max_depth = v.clamp(0, 99),
+            "rfpcutpct" => engine.search_params.rfp_cut_pct = v.clamp(20, 300),
+            "rfpallpct" => engine.search_params.rfp_all_pct = v.clamp(20, 300),
             "reducepctmindepth" => engine.search_params.reduce_pct_min_depth = v.clamp(0, 30),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
             _ => {

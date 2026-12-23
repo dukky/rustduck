@@ -1173,6 +1173,9 @@ struct SearchParams {
     /// Check extension: a node in check is searched one ply deeper from this
     /// remaining depth down (99 = always, 0 = never).
     check_ext_max_depth: i32,
+    /// Reverse futility margin in percent at expected cut nodes and at the rest.
+    rfp_cut_pct: i32,
+    rfp_all_pct: i32,
 }
 
 impl Default for SearchParams {
@@ -1206,6 +1209,8 @@ impl Default for SearchParams {
             reduce_pct: 100,
             reduce_pct_min_depth: 0,
             check_ext_max_depth: 99,
+            rfp_cut_pct: 100,
+            rfp_all_pct: 100,
         }
     }
 }
@@ -1534,6 +1539,8 @@ fn uci_main() {
             println!("option name ReducePct type spin default 100 min 30 max 300");
             println!("option name ReducePctMinDepth type spin default 0 min 0 max 30");
             println!("option name CheckExtMaxDepth type spin default 99 min 0 max 99");
+            println!("option name RfpCutPct type spin default 100 min 20 max 300");
+            println!("option name RfpAllPct type spin default 100 min 20 max 300");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
