@@ -646,6 +646,14 @@ fn pawn_slot(board: &Board) -> Option<usize> {
     Some((corr_keys(&board.bb)[CK_PAWN] >> 54) as usize % PAWN_HIST_SLOTS)
 }
 
+/// PawnHistOrderPct in 1/64, as every scoring kernel applies it. On (not 0),
+/// quiets are ordered by the one sum of their histories; off, they are split
+/// into two lists by the signs of the main and continuation histories.
+#[inline(always)]
+pub(crate) fn pawn_order_weight() -> i32 {
+    crate::tunables::pawn_hist_order_pct() * 64 / 100
+}
+
 #[inline]
 fn pawn_history_score(engine: &EngineState, board: &Board, slot: Option<usize>, mv: Move) -> i32 {
     match (slot, board.squares[mv.from() as usize]) {
@@ -924,7 +932,7 @@ impl MovePicker {
         self.score_quiets_with(board, engine, Kernel::best());
     }
 
-    /// `score_quiets` with the given kernel (a scalar one for pawn history).
+    /// `score_quiets` with the given kernel.
     #[inline(always)]
     fn score_quiets_with(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
         #[cfg(not(target_arch = "x86_64"))]
@@ -935,12 +943,14 @@ impl MovePicker {
         let (killers, counter_move, pawn_slot) = (self.killers, self.counter_move, self.pawn_slot);
         let side_hist = &engine.history[color_index(side)];
         let row = cont_row(board, self.prev_move);
+        let first_kind = crate::tt::piece_index(Piece { color: side, kind: PieceType::Pawn });
+        let pawn_row: Option<&[[i16; 64]; 6]> = pawn_slot.and_then(|s| engine.pawn_history[s][first_kind..].first_chunk());
         // Squares a lesser enemy piece attacks, by mover (none for pawns and
         // the king; `threatened` holds none of those either).
         let lesser = [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0];
         let PickerBufs { priority_quiets, quiets, unscored_quiets, .. } = &mut **self.bufs;
         #[cfg(target_arch = "x86_64")]
-        if pawn_slot.is_none() && kernel != Kernel::Scalar {
+        if kernel != Kernel::Scalar {
             // What the scalar loop below adds for promotions and castling.
             let value = |kind| piece_value(kind) - piece_value(PieceType::Pawn);
             let plain = -piece_value(PieceType::Pawn);
@@ -948,6 +958,7 @@ impl MovePicker {
             let inputs = QuietInputs {
                 hist: side_hist,
                 cont: row.map(|r| (&engine.continuation_history, r)),
+                pawn: pawn_row,
                 pieces: &board.bb.pieces[color_index(side)],
                 threats,
                 threatened,
@@ -969,8 +980,8 @@ impl MovePicker {
         }
         // No previous move: a row of zeros, so that the loop need not ask.
         let cont_row = row.map_or(&crate::picklist::NO_ROW, |r| &engine.continuation_history[r]);
-        // Off by default, which the compiler then knows.
-        let pawn_history = crate::tunables::pawn_hist_order_pct() != 0 && pawn_slot.is_some();
+        let pawn_row = pawn_row.unwrap_or(&crate::picklist::NO_ROW);
+        let sum_order = pawn_order_weight() != 0;
         let lists = [&mut *priority_quiets, &mut *quiets];
         let mut n = [0usize; 2];
         for mv in unscored_quiets.drain(..) {
@@ -983,8 +994,8 @@ impl MovePicker {
             let is_counter = Some(mv) == counter_move;
             // A pawn less for all but promotions: it matters in `score.max(h)`.
             let mut score = h + ch - piece_value(PieceType::Pawn);
-            if pawn_history {
-                score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
+            if sum_order {
+                score += pawn_row[kind][to] as i32 * pawn_order_weight() >> 6;
             }
             let refutation = is_k0 | is_k1 | is_counter;
             // One rarely taken branch for everything that is not an ordinary move.
@@ -1005,10 +1016,12 @@ impl MovePicker {
             // As `threat_escape_bonus`, without a branch.
             let esc = escape * ((threatened >> from) & !(lesser[kind] >> to) & 1) as i32;
             debug_assert_eq!(esc, threat_escape_bonus(board, maps, threatened, mv, escape));
-            let priority = refutation | (h > 0) | (ch > 0);
+            // With the split by single tables the second list ignored all but the
+            // main history, so a bad pawn history changed nothing there.
+            let priority = if sum_order { refutation | (score + esc > 0) } else { refutation | (h > 0) | (ch > 0) };
             // The list is an index, not a branch.
             let list = !priority as usize;
-            lists[list].put(n[list], mv, if priority { score } else { score.max(h) } + esc);
+            lists[list].put(n[list], mv, if priority | sum_order { score } else { score.max(h) } + esc);
             n[list] += 1;
         }
         lists[0].set_len(n[0]);
@@ -2450,6 +2463,7 @@ fn negamax_body(
         } else {
             0
         };
+        let quiet_pawn = if quiet { pawn_history_score(engine, board, pawn_slot, mv) } else { 0 };
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
         let prune_exempt = quiet
@@ -2462,11 +2476,7 @@ fn negamax_body(
         // HIST_UNIT = the per-table history bound, the unit of the coefficients.
         let coupled_history = quiet_history
             + quiet_continuation
-            + if quiet && pawn_slot.is_some() {
-                pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_coupled_pct() / 100
-            } else {
-                0
-            };
+            + quiet_pawn * crate::tunables::pawn_hist_coupled_pct() / 100;
 
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
@@ -2664,6 +2674,11 @@ fn negamax_body(
                         + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT;
                 } else if quiet_history > 0 || quiet_continuation > 0 {
                     r -= crate::tunables::lmr_priority_1024();
+                }
+                // Its own term beside the step: it tells more about the late quiets
+                // than letting a positive entry count for the step does.
+                if !prune_exempt {
+                    r -= quiet_pawn * crate::tunables::pawn_hist_lmr_1024() / HIST_UNIT;
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
@@ -4307,6 +4322,9 @@ mod tests {
         for h in engine.continuation_history.as_flattened_mut().as_flattened_mut() {
             *h = [0, -((rnd() % 16_385) as i16), 16_384][(rnd() % 3) as usize];
         }
+        for h in engine.pawn_history.as_flattened_mut().as_flattened_mut() {
+            *h = (rnd() % 32_769) as i32 as i16;
+        }
         let (mut buf, mut scored) = (Vec::new(), 0);
         for fen in crate::uci::BENCH_FENS {
             for _ in 0..6 {
@@ -4320,9 +4338,11 @@ mod tests {
                     }
                     let mut pick = || (rnd() % 2 == 0).then(|| legal[rnd() as usize % legal.len()]);
                     let (tt, counter, killers) = (pick(), pick(), [pick(), pick()]);
+                    let slot = [None, Some(0), Some(PAWN_HIST_SLOTS - 1), Some(rnd() as usize % PAWN_HIST_SLOTS)][rnd() as usize % 4]
+                        .filter(|_| pawn_order_weight() != 0);
                     let lists = Kernel::all().into_iter().map(|kernel| {
                         board.generate_legal_moves(false, &mut buf);
-                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
+                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, slot, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
                         p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
@@ -4706,7 +4726,7 @@ mod tests {
     /// the lists were vectorised: the moves come out in the same order.
     fn picks_by_plain_scan(
         board: &Board, engine: &EngineState, moves: &[Move], tt: Option<Move>, counter: Option<Move>,
-        prev: Option<Move>, killers: &[Option<Move>; 2], maps: Option<ThreatMaps>,
+        prev: Option<Move>, slot: Option<usize>, killers: &[Option<Move>; 2], maps: Option<ThreatMaps>,
     ) -> Vec<Move> {
         let (side, params) = (board.side_to_move, &engine.search_params);
         let captures_only = maps.is_none();
@@ -4730,9 +4750,13 @@ mod tests {
             let ch = continuation_history_score(engine, board, prev, mv);
             let refutation = [(killers[0], 30_000), (counter, 20_000), (killers[1], 10_000)].iter().find(|r| r.0 == Some(mv)).map(|r| r.1);
             let promotion = mv.promotion().map_or(0, piece_value) - piece_value(PieceType::Pawn);
-            let score = h + ch + refutation.unwrap_or(0) + if mv.is_castle() { 10 } else { 0 } + promotion;
+            let weight = pawn_order_weight();
+            let ph = pawn_history_score(engine, board, slot, mv) * weight >> 6;
+            let score = h + ch + ph + refutation.unwrap_or(0) + if mv.is_castle() { 10 } else { 0 } + promotion;
             let esc = threat_escape_bonus(board, &maps, threatened, mv, escape);
-            if refutation.is_some() || h > 0 || ch > 0 {
+            if weight != 0 {
+                if refutation.is_some() || score + esc > 0 { &mut first } else { &mut second }.push((mv, score + esc));
+            } else if refutation.is_some() || h > 0 || ch > 0 {
                 first.push((mv, score + esc));
             } else {
                 second.push((mv, score.max(h) + esc));
@@ -4779,6 +4803,7 @@ mod tests {
                 };
                 engine.history.iter_mut().flatten().flatten().flatten().flatten().for_each(|h| *h = value());
                 engine.continuation_history.iter_mut().flatten().flatten().for_each(|h| *h = value());
+                engine.pawn_history.iter_mut().flatten().flatten().for_each(|h| *h = value());
                 engine.capture_history.iter_mut().flatten().flatten().flatten().for_each(|h| *h = value());
                 for fen in crate::uci::BENCH_FENS.iter().chain(&special) {
                     board.set_fen(fen);
@@ -4797,9 +4822,11 @@ mod tests {
                             };
                             let (tt, counter, killers) = (any(), any(), [any(), any()]);
                             let maps = (!captures_only).then(|| node_threat_maps(&board, &engine.search_params));
-                            let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps);
+                            let slot = [None, Some(0), Some(PAWN_HIST_SLOTS - 1), Some(rnd() as usize % PAWN_HIST_SLOTS)][rnd() as usize % 4]
+                                .filter(|_| pawn_order_weight() != 0);
+                            let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, slot, &killers, maps);
                             for kernel in Kernel::all() {
-                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
+                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, slot, maps, &mut moves.clone());
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();
@@ -4819,5 +4846,67 @@ mod tests {
             }
             assert!(quiets > 50_000, "{quiets}");
         }).unwrap().join().unwrap();
+    }
+
+    /// A node reads and trains the pawn-structure slot of its own position and
+    /// side, and good and bad entries both order the quiets.
+    #[test]
+    fn pawn_history_orders_and_learns_at_the_node() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            // Ra8 mates. Every other quiet has only a bad pawn history, so the
+            // mate comes first; by the main history alone all are equal.
+            board.set_fen("6k1/5ppp/8/8/8/8/8/R6K w - - 0 1");
+            let slot = pawn_slot(&board).expect("pawn history is on");
+            let index = |kind| crate::tt::piece_index(Piece { color: Color::White, kind });
+            let (rook, king) = (index(PieceType::Rook), index(PieceType::King));
+            engine.pawn_history[slot][king] = [-500; 64];
+            engine.pawn_history[slot][rook] = [-500; 64];
+            engine.pawn_history[slot][rook][56] = 0;
+            let mut want = engine.pawn_history[slot];
+            let key = board_hash(&board, &engine.zobrist);
+            let beta = MATE_SCORE - 100;
+            let score = negamax(
+                &mut board, 1, beta - 2, beta, 2, &mut Search::new(None), &mut engine,
+                &mut vec![key], key, None, false, None, false,
+            );
+            assert!(score >= beta);
+            want[rook][56] = history_bonus(1) as i16;
+            assert_eq!(engine.pawn_history[slot], want, "only the mate was tried, and it gained");
+            engine.decay_history();
+            assert_eq!(engine.pawn_history[slot][king][0], -250, "ages like the other histories");
+        }).unwrap().join().unwrap();
+    }
+
+    /// The LMR term reads the pawn history: with the same entry for every quiet
+    /// the order stays, and good entries leave late moves deeper than bad ones.
+    #[test]
+    fn pawn_history_steers_the_reductions() {
+        let depths = |entry: i16| {
+            thread::Builder::new().stack_size(16 << 20).spawn(move || {
+                let (mut board, mut engine) = (Board::new(), EngineState::new());
+                // Pawns only: no null move. The window is out of reach, so every
+                // move fails low and the node trains nothing.
+                board.set_fen("4k3/1p3p2/8/8/8/8/1PP2PP1/4K3 w - - 0 1");
+                let slot = pawn_slot(&board).expect("pawn history is on");
+                // White's half: Black's entries belong to other moves.
+                engine.pawn_history[slot][..6].as_flattened_mut().fill(entry);
+                let key = board_hash(&board, &engine.zobrist);
+                negamax(
+                    &mut board, 14, 5000, 5001, 2, &mut Search::new(None), &mut engine,
+                    &mut vec![key], key, None, false, None, false,
+                );
+                let mut legal = Vec::new();
+                board.generate_legal_moves(false, &mut legal);
+                legal.into_iter().map(|mv| {
+                    let undo = board.make_move(mv);
+                    let depth = engine.tt.probe(board_hash(&board, &engine.zobrist)).map_or(-1, |e| i32::from(e.depth));
+                    board.undo_move(mv, undo);
+                    depth
+                }).sum::<i32>()
+            }).unwrap().join().unwrap()
+        };
+        let (bad, new, good) = (depths(-16_384), depths(0), depths(16_384));
+        assert!(bad < new && new < good, "{bad} {new} {good}");
     }
 }

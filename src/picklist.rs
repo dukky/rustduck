@@ -244,6 +244,9 @@ pub(crate) struct QuietInputs<'a> {
     /// The continuation table and the previous move's row in it (never 0:
     /// that is a white pawn on a1).
     pub(crate) cont: Option<(&'a [[[i16; 64]; 6]; 768], usize)>,
+    /// Entries of the pawn-structure history for this node and side (None with
+    /// that history off).
+    pub(crate) pawn: Option<&'a [[i16; 64]; 6]>,
     /// The mover's pieces by kind.
     pub(crate) pieces: &'a [u64; 6],
     pub(crate) threats: u64,
@@ -328,6 +331,9 @@ pub(crate) mod avx2 {
         assert!(len <= PICK_CAP && quiets.capacity() >= len + 16);
         let p = q.pieces;
         let row = q.cont.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
+        let pawn_row = q.pawn.map_or(NO_ROW.as_ptr(), |row| row.as_ptr()) as *const i16;
+        let weight = crate::search::pawn_order_weight();
+        let sum_order = weight != 0;
         let hist = q.hist.as_ptr() as *const i16;
         let plain = q.kind_bonus[0];
         // SAFETY: AVX2 is enabled for the whole build. The moves are loaded
@@ -376,6 +382,7 @@ pub(crate) mod avx2 {
                     _mm256_set_m128i(_mm_set_epi16(e(15), e(14), e(13), e(12), e(11), e(10), e(9), e(8)), low)
                 };
                 let (h, ch) = (read(hist, &his.0), read(row, &cis.0));
+                let ph = if sum_order { read(pawn_row, &cis.0) } else { zero };
 
                 let refutation = _mm256_or_si256(
                     _mm256_or_si256(_mm256_cmpeq_epi16(m, refutations[0]), _mm256_cmpeq_epi16(m, refutations[1])),
@@ -411,10 +418,17 @@ pub(crate) mod avx2 {
                     }
                     let part = |v: __m256i| if half == 0 { _mm256_castsi256_si128(v) } else { _mm256_extracti128_si256::<1>(v) };
                     let wide = |v: __m256i| _mm256_cvtepi16_epi32(part(v));
-                    let (h, priority) = (wide(h), wide(priority));
+                    let h = wide(h);
                     let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
-                    let s = _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority);
-                    let s = _mm256_add_epi32(s, _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape)));
+                    let escape = _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape));
+                    let (s, priority) = if sum_order {
+                        let ph = _mm256_srai_epi32::<6>(_mm256_mullo_epi32(wide(ph), _mm256_set1_epi32(weight)));
+                        let s = _mm256_add_epi32(_mm256_add_epi32(s, ph), escape);
+                        (s, _mm256_or_si256(wide(refutation), _mm256_cmpgt_epi32(s, zero)))
+                    } else {
+                        let priority = wide(priority);
+                        (_mm256_add_epi32(_mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority), escape), priority)
+                    };
                     let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
                     let live = if count - half * 8 >= 8 { 0xff } else { (1usize << (count - half * 8)) - 1 };
                     let take = _mm256_movemask_ps(_mm256_castsi256_ps(priority)) as usize;
@@ -465,6 +479,8 @@ pub(crate) mod avx512 {
         let bonus = _mm512_set_epi32(0, 0, 0, 0, 0, 0, 0, 0, b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]);
         let row = q.cont.map_or(1, |(_, row)| row);
         assert!((1..768).contains(&row));
+        let weight = crate::search::pawn_order_weight();
+        let sum_order = weight != 0;
         let lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
         let row_start = _mm512_set1_epi32(row as i32 * 6 * 64);
         let (mut n_first, mut n_second) = (0, 0);
@@ -514,10 +530,27 @@ pub(crate) mod avx512 {
             let safe = _mm512_testn_epi32_mask(_mm512_rorv_epi32(_mm512_permutexvar_epi32(word, lesser), to), one);
             let esc = _mm512_maskz_set1_epi32(safe & has(q.threatened, from_high, from), q.escape);
 
-            let priority = refutation | _mm512_cmpgt_epi32_mask(h, zero) | _mm512_cmpgt_epi32_mask(ch, zero);
+            if let (true, Some(pawn)) = (sum_order, q.pawn) {
+                // This row can be the table's first, so each read ends, not
+                // starts, at its entry's neighbour: the shifts drop the upper half.
+                let pi = _mm512_or_si512(_mm512_slli_epi32::<6>(kind), to);
+                // The last entry (king to h8) has no neighbour in the row.
+                let last = _mm512_cmpeq_epi32_mask(pi, _mm512_set1_epi32(6 * 64 - 1));
+                // SAFETY: the indices are below 6 * 64 - 1 in the lanes read.
+                let v = unsafe { _mm512_mask_i32gather_epi32::<2>(zero, live & !last, pi, pawn.as_ptr() as *const i32) };
+                let v = _mm512_srai_epi32::<16>(_mm512_slli_epi32::<16>(v));
+                let v = _mm512_mask_set1_epi32(v, live & last, pawn[5][63] as i32);
+                let ph = _mm512_srai_epi32::<6>(_mm512_mullo_epi32(v, _mm512_set1_epi32(weight)));
+                score = _mm512_add_epi32(score, ph);
+            }
+            let priority = if sum_order {
+                refutation | _mm512_cmpgt_epi32_mask(_mm512_add_epi32(score, esc), zero)
+            } else {
+                refutation | _mm512_cmpgt_epi32_mask(h, zero) | _mm512_cmpgt_epi32_mask(ch, zero)
+            };
             for (list, n, take, s) in [
                 (&mut *first, &mut n_first, live & priority, score),
-                (&mut *second, &mut n_second, live & !priority, _mm512_max_epi32(score, h)),
+                (&mut *second, &mut n_second, live & !priority, if sum_order { score } else { _mm512_max_epi32(score, h) }),
             ] {
                 // Scores and positions as `QuietList::put` packs them.
                 let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
