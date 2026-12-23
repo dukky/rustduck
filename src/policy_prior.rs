@@ -5,7 +5,7 @@
 //! cleared engine and prints one line per arm. Arm = `source:scope:acc:flags`
 //!   source n = none
 //!          s = per-node search: the best move of a separate search of the same
-//!              node, MARGIN plies deeper, by an engine with its own TT, histories,
+//!              node, 2 plies deeper (`z`: to the same depth), by an engine with its own TT, histories,
 //!              eval cache and node count
 //!          t = read-only TT of a `tt-depth` search of the root position
 //!          f = file: a policy's move per position (`PP_FILE`: "<key> <uci>...")
@@ -24,13 +24,11 @@ use crate::search::Oracle;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-pub(crate) const MARGIN: i32 = 2;
-
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(crate) enum Src { None, Search, Table, File }
 
 #[derive(Copy, Clone)]
-pub(crate) struct Cfg { pub src: Src, pub scope: u8, pub acc: u64, pub flags: u8 }
+pub(crate) struct Cfg { pub src: Src, pub scope: u8, pub acc: u64, pub flags: u8, pub margin: i32 }
 
 /// Per depth bucket (1-3, 4-7, 8+): PV nodes finished with a proven best move.
 #[derive(Clone, Default)]
@@ -57,7 +55,7 @@ pub(crate) struct State {
 }
 
 thread_local! {
-    pub(crate) static CFG: Cell<Cfg> = const { Cell::new(Cfg { src: Src::None, scope: 0, acc: 100, flags: 0 }) };
+    pub(crate) static CFG: Cell<Cfg> = const { Cell::new(Cfg { src: Src::None, scope: 0, acc: 100, flags: 0, margin: 2 }) };
     /// Set while the oracle searches: no hooks, no counters.
     pub(crate) static INSIDE: Cell<bool> = const { Cell::new(false) };
     pub(crate) static STATS_ON: Cell<bool> = const { Cell::new(false) };
@@ -78,8 +76,8 @@ pub(crate) fn parse(arm: &str) -> Cfg {
     let p: Vec<&str> = arm.split(':').collect();
     let n = |i: usize, d: u64| p.get(i).and_then(|x| x.parse().ok()).unwrap_or(d);
     Cfg {
-        src: match p[0] { "s" => Src::Search, "t" => Src::Table, "f" => Src::File, _ => Src::None },
-        scope: n(1, 0) as u8, acc: n(2, 100), flags: n(3, 0) as u8,
+        src: match p[0] { "s" | "z" => Src::Search, "t" => Src::Table, "f" => Src::File, _ => Src::None },
+        scope: n(1, 0) as u8, acc: n(2, 100), flags: n(3, 0) as u8, margin: if p[0] == "z" { 0 } else { 2 },
     }
 }
 
@@ -97,7 +95,7 @@ pub(crate) fn prior(board: &Board, key: u64, depth: i32, pv: bool, root: bool, r
     let here = match c.scope { 1 => root, 2 => pv || root, 3 => true, 4 => pv && !root, _ => false };
     if !here && c.scope != 0 { return off; }
     let mut mv = match c.src {
-        Src::Search => searched(board, key, depth + MARGIN, rep),
+        Src::Search => searched(board, key, depth + c.margin, rep),
         Src::Table => STATE.with(|s| s.borrow().table.as_ref().and_then(|t| t.probe(key)).filter(|e| e.depth as i32 >= depth).and_then(|e| e.best)),
         Src::File => STATE.with(|s| s.borrow().file.get(&key).and_then(|l| l.iter().find_map(|u| moves.iter().copied().find(|&m| move_to_uci(m) == *u)))),
         Src::None => None,
@@ -224,10 +222,11 @@ pub(crate) fn handle(cmd: &str, board: &mut Board, engine: &mut EngineState) {
         let tt = std::mem::replace(&mut engine.tt, TransTable::new(1));
         STATE.with(|s| s.borrow_mut().table = Some(tt));
     }
-    fresh_oracle();
     STATS_ON.with(|s| s.set(true));
     for arm in &t[3..] {
-        CFG.with(|c| c.set(parse(arm)));
+        let cfg = parse(arm);
+        CFG.with(|c| c.set(cfg));
+        if cfg.src == Src::Search { fresh_oracle(); }
         STATE.with(|s| s.borrow_mut().st = Stats::default());
         engine.set_hash(32);
         engine.clear_for_new_game();
