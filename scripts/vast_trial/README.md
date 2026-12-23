@@ -10,6 +10,7 @@ The trial rents one RTX 4090 and then, if the limit allows, one RTX 5090, for ab
 2. How many positions per second at full size (H1536, `kb16m-q4` and `kb64-a`), and what limits it: GPU, CPU or data reading?
 3. So how many hours and dollars for the 12-hour and the 32-hour route ([plan](https://github.com/dukky/rustduck/blob/q4-full-prep/docs/archive/q4-full-run.md))?
 4. Does a stopped machine go on from its checkpoint?
+5. How does our trainer's speed compare with Bullet's, the public NNUE trainer, on a modern card?
 
 ## The owner's steps (about 10 minutes)
 
@@ -43,7 +44,7 @@ The rented GPU is compared with our CPU trainer and with our own 1080 Ti (`refer
 
 - **Limit $2 for all runs together**, kept in `ledger.json`. Before renting, the worst case (highest hourly price, full time plus 5 minutes, all
   traffic) is booked; if it does not fit, nothing is rented. After the machine is gone the real time replaces it.
-- Price caps with disk: $0.60/h for a 4090 and 50 minutes, $0.90/h for a 5090 and 40 minutes. Together at most about $1.50.
+- Price caps with disk: $0.60/h for a 4090 and 50 minutes, $0.90/h for a 5090 and 40 minutes. Together at most about $1.56.
 - Only verified on-demand machines with one GPU, 12 CPU threads, 24 GB memory, a disk of 500 MB/s, 98% reliability and traffic at $0.03/GB or less.
 - **A machine is destroyed by four independent things:** the script, when it ends for any reason (error, Ctrl-C, timeout); a watchdog process on the
   desktop; a timer on the machine, which must prove that it can reach Vast before any work starts; and Vast, when the credit is gone. The trial
@@ -59,7 +60,7 @@ The rented GPU is compared with our CPU trainer and with our own 1080 Ti (`refer
 | `sample.rfp` | 151 MB | 25 million more, drawn the same way, for the check, the resume test and the from-memory run |
 | `check.bin` | 2 MB | 65,536 other positions from the same sources, for comparing losses |
 | `init.bin` | 3 MB | the small net of our own that full-size training starts from |
-| `src.tar` | 0.6 MB | the two trainers, the licence and `remote.sh`, all public already |
+| `src.tar` | 0.6 MB | the two trainers, the Bullet benchmark program, the licence and `remote.sh`, all public already |
 | `NOTICE.txt` | | the Open Database License notice for the Lc0 part |
 
 The script refuses to run if the folder holds anything else. No held-out set is sent, no key, no name, no log. The machine's
@@ -71,7 +72,11 @@ sample, so its cost is the real one. With 25 million positions it would hold eac
 more than the buffer, and more bytes than most servers' caches. The chunks come from all 116 sources in the real proportions, so unpacking
 and the features touched match the real mix (6.0 bytes per position in both).
 
-@@DESKTOP@@
+**Checked on our GTX 1080 Ti** (23 December, 150 W): `kb64-a` with the sample 0.897M +- 0.003 positions/s over 120 s; the real `kb64-a` runs on the full
+data 0.90M in their first minutes, so 0.3% apart (3% was allowed). Batches from memory: 0.900M, so at home the data side costs nothing. The figure
+of 1.11M from 21 December is no yardstick: that build had a head of 16 instead of 32. The same net shape as now, without the factoriser, gave
+1.02M with the sample; the real second stage averaged 0.99M over 9.6 hours, epoch ends included. No GPU faster than ours has been tried, so whether the CPU side
+keeps up with a 5090 is exactly what the from-memory run will show.
 
 What the sample cannot show is the disk, because it stays in memory. The disk is measured on its own and compared with what the full data
 needs: about 27 bytes per position trained (6 bytes each, and every chunk is read four times), so 110 MB/s at 4 million positions per second.
@@ -91,6 +96,20 @@ Byte-identical nets are reported too. They are a bonus, not required: another GP
 
 For question 4: the checkpoint must be the same file after the stop, the start loss after resuming must equal the last loss before it (to one
 millionth), and the end must be within 200 millionths of a run without the stop (the data order changes at a resume, as at home).
+
+## Ours against Bullet
+
+[Bullet](https://github.com/jw1912/bullet) (MIT) is used unmodified at commit d8a6bee (27 November 2026), through its public API as its examples show
+it. `bullet-bench/` is our own small program around it; the machine downloads Bullet itself. Speed only, no claim about the quality of nets.
+
+- **The same for both:** H1536, the 64 blocks of `kb16m-q4`, 8 output buckets, linear output plus pairwise head (1536 -> 32 -> 32 -> 1), batch 16,384, AdamW,
+  the same ready-shuffled 32-byte records from memory, no positions skipped.
+- **Runs:** ours with and without `--half`; Bullet in f32 with and without the shared (factoriser) block. Bullet's documentation and examples show no
+  half-precision option, so it has no such run.
+- It comes last, after all our own measurements, and is skipped if fewer than 12 minutes are left.
+- If ours is slower, the report repeats what limits ours.
+
+@@BULLET@@
 
 ## Forecast
 
@@ -136,4 +155,8 @@ answers, a machine that never starts or does not come back, destroy requests tha
 `python3 scripts/vast_trial/test_r2.py`: a pretend R2 that checks every signature, with curl's own signing as the independent check; stops and
 restarts both ways, damaged and cut answers, held-out files under other names, the rights of the two keys.
 
-@@REHEARSAL@@
+**Rehearsed on one of our servers (23 December)** in the real container image, over real ssh, against the pretend Vast: the start script, the timer, the whole
+build (70 s), the check, stop and start, and the machine destroying itself all worked. The CPU trainer stood in for the GPU there. The trainer
+commands and the reading of their logs were tried on the 1080 Ti.
+
+**Not tested:** Vast itself (its answers are taken from its documentation), a GPU newer than the 1080 Ti, and downloading from the real R2.

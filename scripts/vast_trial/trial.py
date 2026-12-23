@@ -34,7 +34,7 @@ LABEL = "gpu-trial-"
 IMAGE = "nvidia/cuda:12.8.1-base-ubuntu24.04"
 LIMIT = 2.00                # dollars, all runs together; --limit can only lower it
 DISK = 32                   # GB
-TRAFFIC = (4.0, 0.5)        # GB down and up, generous: image, packages, compiler, sample; logs back
+TRAFFIC = (5.0, 0.5)        # GB down and up, generous: image, packages, compiler, sample; logs back
 MAX_TRAFFIC_PRICE = 0.03    # $/GB
 GPUS = {                    # highest price per hour with disk, and minutes until the machine is gone whatever happens
     "RTX 4090": (0.60, 50),
@@ -48,6 +48,7 @@ MAIN, CONT, QAT = 8 * 8.54e9, 4 * 8.54e9, 3 * 2.14e9     # positions per stage (
 DESKTOP = {"main": 0.90e6, "h12": 11.6, "h32": 32.4}     # positions/s and hours on the GTX 1080 Ti
 QAT_SLOWER = 0.95           # speed of the last stage against the second, on the desktop
 FULL_GB = 128
+BULLET_MINUTES = 12         # what the comparison with Bullet may need; with less left it is skipped
 
 NUM = r"([0-9.]+)"
 START = re.compile(rf"^start val loss {NUM} \(quantized {NUM}\)", re.M)
@@ -242,10 +243,10 @@ class Ssh:
             tar.kill()
 
 
-def trainer(layout, *more, half=True, exe="./nnue-trainer-cuda", factorise=True, prof=False, data="sample.rfp"):
+def trainer(layout, *more, half=True, exe="./nnue-trainer-cuda", factorise=True, prof=False, data="sample.rfp", skip=4):
     env = ["env", "NNUE_CUDA_HEAD_CH=1024", "NNUE_PROGRESS_SECS=5"] + (["NNUE_CUDA_PROF=1"] if prof else [])
     return [*env, exe, "train", "--data", data, "--val", "check.bin", *([] if data == "pool.bin" else ["--stream-stride", "4"]), "--hidden", "1536", "--buckets", "8",
-            "--head", "pairwise", "--batch", "16384", "--wdl-skip", "4", "--lambda", "0.5", "--seed", "1", "--lr", "2e-4", "--lr-end", "1e-6",
+            "--head", "pairwise", "--batch", "16384", "--wdl-skip", str(skip), "--lambda", "0.5", "--seed", "1", "--lr", "2e-4", "--lr-end", "1e-6",
             "--king-buckets", layout, *(["--factorise"] if factorise else []), *(["--half"] if half else []), *map(str, more)]
 
 
@@ -478,6 +479,31 @@ class Machine:
         out["verdict"] = "resumes" if ok else "DOES NOT RESUME CLEANLY"
         say(f"stop and start: {out['verdict']}")
 
+    def bullet(self):
+        """Our trainer against Bullet: same shape, same ready records from memory, no positions skipped. Speed only."""
+        if self.left() < 60 * BULLET_MINUTES:
+            self.res["bullet"] = {"skipped": f"only {self.left() / 60:.0f} minutes were left"}
+            say("Bullet skipped: " + self.res["bullet"]["skipped"])
+            return
+        out = self.res["bullet"] = {}
+        out["version"] = re.findall(r"bullet[^#\s]*#([0-9a-f]{40})", self.step("bullet-build", ["bash", "remote.sh", "bullet"], 360))[:1]
+        wall = (self.res.get("profile_memory") or {}).get("wall") or 5
+        # Ours first; Bullet with and without the shared (factoriser) block, which its example adds in a different way.
+        for name, half in (("ours-half", True), ("ours-f32", False)):
+            args = ["--init", "init.bin", "--epochs", 4, "--epoch-size", 1707750000, "--threads", 4, "--loader-threads", 0,
+                    "--max-batches", max(2000, min(40000, round(55000 / wall))), "--checkpoint", "/dev/null", "--out", f"out/{name}.bin"]
+            log = self.step(name, trainer(LAYOUTS[0], *args, half=half, data="pool.bin", skip=0), 240)
+            self.sh.run(f"rm -f /root/trial/out/{name}.*bin")
+            out[name] = {"rate": speed(log)[0], **gpu_log((self.folder / f"{name}.gpu").read_text())}
+        for name, factoriser in (("bullet-f32", 1), ("bullet-f32-no-factoriser", 0)):
+            log = self.step(name, ["env", "LD_LIBRARY_PATH=/usr/local/cuda/lib64", "./bullet-bench", "pool.bin", 25, 40, factoriser], 150)
+            rows = re.findall(r"^bullet ([0-9.]+)M pos/s over", log, re.M)
+            if "bullet-bench: done" not in log or not rows:
+                raise Stop(f"{name} gave no speed")
+            out[name] = {"rate": float(rows[-1]) * 1e6, **gpu_log((self.folder / f"{name}.gpu").read_text())}
+        for name in ("ours-half", "ours-f32", "bullet-f32", "bullet-f32-no-factoriser"):
+            say(f"{name}: {out[name]['rate'] / 1e6:.2f}M positions/s")
+
     def end_itself(self):
         """The machine's own way to destroy itself, tried for real."""
         self.sh.run("touch /root/trial/destroy-now")
@@ -560,6 +586,7 @@ def use(api, offer, gpu, minutes, ledger, folder, payload, manifest, reference, 
         m.attempt("the speeds", m.speeds, offer["cpu_cores_effective"])
         m.attempt("disk and network", m.feeds)
         m.attempt("stop and start", m.resume)
+        m.attempt("the comparison with Bullet", m.bullet)
         m.attempt("self-destruction", m.end_itself)
     except (Stop, ApiError, Interrupted) as e:
         say(f"PROBLEM: {e}")
@@ -633,6 +660,24 @@ def limit(res):
     return text
 
 
+def bullet_lines(res):
+    b = res.get("bullet")
+    if not b or "skipped" in b:
+        return [f"5. Bullet: {b['skipped'] if b else 'not done'}"]
+    out = [f"5. Against Bullet {(b.get('version') or ['?'])[0][:12]} (unmodified; H1536, 64 blocks as kb16m-q4, 8 output buckets, pairwise head, batch 16384, records from memory):"]
+    names = [n for n in ("ours-half", "ours-f32", "bullet-f32", "bullet-f32-no-factoriser") if n in b]
+    for n in names:
+        x = b[n]
+        out.append(f"   {n}: {x['rate'] / 1e6:.2f}M positions/s, GPU busy {x.get('busy', 0):.0f}%, {x.get('watts', 0):.0f} W, memory at {x.get('memory_clock', 0):.0f} MHz")
+    if "ours-f32" in b and "bullet-f32" in b:
+        same, best = b["ours-f32"]["rate"] / b["bullet-f32"]["rate"], b["ours-half"]["rate"] / b["bullet-f32"]["rate"]
+        out.append(f"   Ours is {same:.2f} times Bullet at full precision, {best:.2f} times with our half precision; Bullet documents no half-precision option. "
+                   "On the GTX 1080 Ti: 1.6 to 1.9 times (12 December, plainer layouts)")
+        if best < 0.95:
+            out.append(f"   OURS IS SLOWER on this card. What limits ours: {limit(res)}")
+    return out
+
+
 def report(results):
     out = []
     for r in results:
@@ -659,6 +704,7 @@ def report(results):
             out.append(f"   Fetching the {FULL_GB} GB of data once: {FULL_GB * 1000 / r['net_mb_s'] / 3600:.1f} hours at the measured {r['net_mb_s']:.0f} MB/s")
         out.append(f"4. Stop and start: {r.get('resume', {}).get('verdict', 'not done')}")
         out.append(f"   The machine's own timer can destroy it: {r.get('destroyed_itself', 'not tried')}")
+        out += bullet_lines(r)
         out += [f"   problem: {x}" for x in r["problems"]]
     return "\n".join(out)
 

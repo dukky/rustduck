@@ -120,6 +120,10 @@ class Shell:
             return CHECK
         if name.startswith("profile"):
             return "prof 1500 batches: gpu 4.500 ms/batch = forward 1.0; host prep 1.000 ms, host wait 3.000 ms; wall 5.000 ms/batch\n"
+        if name == "bullet-build":
+            return 'source = "git+https://github.com/jw1912/bullet?rev=d8a6#' + "d" * 40 + '"\n'
+        if name.startswith("bullet"):
+            return "bullet 1.900M pos/s over 5.0 s\nbullet 5.000M pos/s over 40.0 s\nbullet-bench: done\n"
         if name in ("disk", "net"):
             return "2000000000 bytes copied, 1 s, 2.0 GB/s\n" if name == "disk" else "download 100000000 bytes/s, 5 bytes\n"
         if name.startswith("resume"):
@@ -199,18 +203,31 @@ class Case(unittest.TestCase):
         self.assertLess(self.ledger.total(), 0.5)
         r["prices"] = [0.4, 0.45, 0.6]
         text = trial.report([r])
-        for want in ("Agrees with desktop: YES", "4.4 times the 1080 Ti", "Limited by: the GPU; batches from memory are +0.0% faster", "300 of 450 W, memory at 10501 MHz", "Stop and start: resumes", "12-hour route: 2.8 hours"):
+        for want in ("Agrees with desktop: YES", "4.4 times the 1080 Ti", "Limited by: the GPU; batches from memory are +0.0% faster", "300 of 450 W, memory at 10501 MHz", "Stop and start: resumes", "12-hour route: 2.8 hours", "Against Bullet dddddddddddd", "0.80 times Bullet", "OURS IS SLOWER"):
             self.assertIn(want, text)
         self.assertNotIn("secret-key", json.dumps(r) + text)
 
     def test_destroyed_after_every_kind_of_failure(self):
-        steps = ["build", "check-kb64-a-8", "profile", "q4-main", "disk", "resume-first", "resume-second"]
+        steps = ["build", "check-kb64-a-8", "profile", "q4-main", "disk", "resume-first", "resume-second", "bullet-build", "bullet-f32"]
         for kw in [{"fail": [s]} for s in steps] + [{"hang": [s]} for s in steps] + [{"own_timer": False}, {"armed": False}]:
             with self.subTest(kw):
                 r = self.use(**kw)
                 self.assertEqual((self.vast.machines, r["destroyed"]), ({}, True))
                 self.assertTrue(r["problems"])
                 self.assertLess(r["minutes"], 51)
+
+    def test_bullet_cannot_cost_our_results(self):
+        r = self.use(fail=["bullet-build"])
+        self.assertEqual((r["resume"]["verdict"], len(r["speed"]), r["destroyed_itself"]), ("resumes", 5, True))
+        self.assertEqual(len(r["problems"]), 1)
+        keep, trial.BULLET_MINUTES = trial.BULLET_MINUTES, 50
+        try:
+            r = self.use()
+        finally:
+            trial.BULLET_MINUTES = keep
+        self.assertIn("minutes were left", trial.report([r]))
+        self.assertFalse([x for x in self.shell.steps if "bullet" in x])
+        self.assertEqual(r["problems"], [])
 
     def test_signal_stops_everything_and_destroys(self):
         for at in ("tar xOf", "start check", "start profile", "destroy-now"):

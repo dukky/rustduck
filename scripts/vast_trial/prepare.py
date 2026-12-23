@@ -126,7 +126,7 @@ def main():
     big = write(a.out / "speed.rfp", pick(paths, a.speed_positions, a.total_positions, random.Random(20261224), set()))
     (a.out / "NOTICE.txt").write_text(NOTICE)
     subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", "-o", str(a.out.resolve() / "src.tar"), "HEAD",
-                    "tools/nnue-trainer", "tools/nnue-trainer-cuda", "LICENSE", "scripts/vast_trial/remote.sh"], check=True)
+                    "tools/nnue-trainer", "tools/nnue-trainer-cuda", "LICENSE", "scripts/vast_trial/remote.sh", "scripts/vast_trial/bullet-bench"], check=True)
     with tarfile.open(a.out / "src.tar") as t:
         names = t.getnames()
     files = sorted(p for p in a.out.iterdir())

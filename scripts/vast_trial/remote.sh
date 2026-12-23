@@ -1,12 +1,13 @@
 #!/bin/bash
 # Runs on the rented machine as root, in the folder with the uploaded files. Called by trial.py, one step at a time:
 #   remote.sh start <name> <command...>   runs a step in the background; <name>.log, <name>.time, <name>.rc say how it went
-#   remote.sh build | pool | disk | net   the steps that are not a plain trainer run
+#   remote.sh build | pool | bullet | disk | net   the steps that are not a plain trainer run
 set -uo pipefail
 cd "$(dirname "$0")"
 T=$PWD
 mkdir -p out
 export HOME=${HOME:-/root} DEBIAN_FRONTEND=noninteractive
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$T/tgt
 RUST=1.99.1    # the desktop's
 CUDA=12-8      # the desktop's; the newest toolkit that still knows its GTX 1080 Ti, so both build the same kernels
@@ -57,6 +58,15 @@ pool)   # the sample as ready-shuffled 32-byte records: training from it needs n
     ./nnue-trainer shuffle --out pool.bin pool.tmp
     rm pool.tmp
     cat pool.bin > /dev/null
+    ;;
+bullet) # the public trainer Bullet at a pinned commit, with our benchmark program around it
+    set -e
+    apt-get install -y -qq --no-install-recommends git cuda-nvrtc-dev-$CUDA libcublas-dev-$CUDA > /dev/null
+    export CUDA_PATH=/usr/local/cuda
+    cargo test --release --locked --manifest-path src/scripts/vast_trial/bullet-bench/Cargo.toml
+    cargo build --release --locked --manifest-path src/scripts/vast_trial/bullet-bench/Cargo.toml
+    cp tgt/release/bullet-bench .
+    grep -A2 'name = "bullet-trainer"' src/scripts/vast_trial/bullet-bench/Cargo.lock
     ;;
 disk)   # MB/s of direct reads, 16 MB at a time, of a file that is not in memory
     set -e
