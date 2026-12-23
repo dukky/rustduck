@@ -1026,7 +1026,7 @@ pub(crate) struct Network {
     kb: usize,
     ft_b: [i16; H],
     /// Bucket b's weights are `out_w[2b]` (stm half) and `out_w[2b + 1]`.
-    out_w: Vec<head::OutW>,
+    out_w: crate::hugemem::HugeBuf<head::OutW>,
     out_b: [i16; BUCKETS],
     /// The value of one step of bucket b's `out_w`, in steps of 1 / `QB`:
     /// `2^-shift`, from the compact file's header (1 for a plain file).
@@ -1180,13 +1180,18 @@ impl Network {
     fn from_parts_kb(ft_w: AlignedI16, kb: usize, ft_b: [i16; H], out_w: Vec<i16>, out_b: [i16; BUCKETS]) -> Self {
         assert_eq!(out_w.len(), BUCKETS * 2 * H);
         let small_out = out_w.iter().all(|w| (-127..=127).contains(w));
+        // SAFETY: all-zero is a valid `OutW` (integer arrays).
+        let mut hot_w = unsafe { head::hot_table::<head::OutW>(2 * BUCKETS) };
+        for (o, w) in hot_w.iter_mut().zip(out_w.chunks_exact(H)) {
+            *o = head::OutW::new(w);
+        }
         // HEAD: a zero head (output 0) until the caller supplies one.
         let head = HEAD.then(|| Box::new(head::HeadNet::from_words(vec![0; head::HEAD_WORDS])));
         Self {
             ft_w,
             kb,
             ft_b,
-            out_w: out_w.chunks_exact(H).map(head::OutW::new).collect(),
+            out_w: hot_w,
             out_b,
             out_scale: [1.0; BUCKETS],
             small_out,
@@ -1280,7 +1285,7 @@ impl Network {
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(net_bytes(self.kb));
         let ft = self.ft_i16();
-        let out_w = self.out_w.iter().flat_map(|o| o.w);
+        let out_w = self.out_w[..2 * BUCKETS].iter().flat_map(|o| o.w);
         let mut all: Vec<i16> = ft.iter().copied().chain(self.ft_b).chain(out_w).collect();
         // Back from `head::lane` order to the file's.
         for row in all.chunks_exact_mut(H) {
@@ -4096,7 +4101,7 @@ mod tests {
         // Outside i10: i16. (`ft_i16`: an i10 net holds no i16 copy.)
         let mut w = wide.ft_i16().to_vec();
         w[3] = 512;
-        let wide = Network::from_parts(w, wide.ft_b, wide.out_w.iter().flat_map(|o| o.w).collect(), wide.out_b);
+        let wide = Network::from_parts(w, wide.ft_b, wide.out_w[..2 * BUCKETS].iter().flat_map(|o| o.w).collect(), wide.out_b);
         assert_eq!((wide.ft_kind(), wide.ft_kind_for(FT_AUTO)), (ROW_I16, ROW_I16));
     }
 

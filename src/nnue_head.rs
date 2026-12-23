@@ -101,14 +101,26 @@ pub(crate) const fn slot(i: usize) -> usize {
 /// W1 of one bucket, chunk-major: `.0[c*H1*4 + k*4 + j]` = W1q[k][4c + j],
 /// so a chunk's weights are one 64-byte line (two with H1 = 32).
 #[repr(C, align(64))]
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct W1Bucket(W1);
+
+/// `n` zeroed elements of a table every evaluation reads. The buffer is
+/// 2 MB even if the table is smaller, as only then it gets a huge page
+/// (`HugeBuf`). On 4 KB pages the head's tables took ~15 TLB entries per
+/// evaluation, which cost 1-2% on a virtual server.
+///
+/// # Safety
+/// The all-zero bit pattern must be a valid `T`.
+pub(crate) unsafe fn hot_table<T>(n: usize) -> crate::hugemem::HugeBuf<T> {
+    // SAFETY: passed on to the caller.
+    unsafe { crate::hugemem::HugeBuf::zeroed(n.max((2usize << 20).div_ceil(std::mem::size_of::<T>()))) }
+}
 
 /// ... and one chunk of zeros, which pads the list of nonzero chunks
 /// (`padded`) so the x86 kernels need no remainder loop.
 type W1 = [i8; (CHUNKS + 1) * H1 * 4];
 
-/// W1 of one bucket split as `w + fix` for the AVX2 kernel that adds the
+/// W1 of one bucket split as `w + fix` (`w` is `HeadNet::w1[BUCKETS + b]`) for the AVX2 kernel that adds the
 /// products of two chunks in i16 before widening them (`l1_avx2_merged`).
 ///
 /// Invariant (`Merged::new`): for any two different chunks of `w`, the
@@ -122,7 +134,6 @@ type W1 = [i8; (CHUNKS + 1) * H1 * 4];
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone)]
 struct Merged {
-    w: W1Bucket,
     fix: Vec<Fix>,
 }
 
@@ -144,10 +155,11 @@ impl Merged {
     /// and a broadcast): such a bucket keeps the plain kernel.
     const MAX_FIX: usize = 16;
 
-    fn new(w1: &W1Bucket) -> Option<Self> {
+    /// The split of `w1`; its `w` part goes to `w`.
+    fn new(w1: &W1Bucket, w: &mut W1Bucket) -> Option<Self> {
         const ROW: usize = H1 * 4;
         let part = |w: i8, neg: bool| if neg { -(w as i32) } else { w as i32 }.max(0);
-        let mut m = Self { w: w1.clone(), fix: Vec::new() };
+        *w = *w1;
         let mut fix = std::collections::BTreeMap::new();
         for neg in [false, true] {
             // The largest and second-largest pair sum over the chunks.
@@ -158,7 +170,7 @@ impl Merged {
                     *t = if v > t.0 { (v, t.0) } else { (t.0, t.1.max(v)) };
                 }
             }
-            for (c, row) in m.w.0.chunks_exact_mut(ROW).enumerate() {
+            for (c, row) in w.0.chunks_exact_mut(ROW).enumerate() {
                 for (i, (t, p)) in top.iter().zip(row.chunks_exact_mut(2)).enumerate() {
                     // Either only the largest is above half of PAIR_MAX (then
                     // it gets what the second leaves), or all are cut to half.
@@ -179,8 +191,7 @@ impl Merged {
         if fix.len() > Self::MAX_FIX && !cfg!(test) {
             return None;
         }
-        m.fix = fix.into_iter().map(|((c, q), w)| Fix { w, c, q }).collect();
-        Some(m)
+        Some(Self { fix: fix.into_iter().map(|((c, q), w)| Fix { w, c, q }).collect() })
     }
 }
 
@@ -197,7 +208,7 @@ impl Input {
 
 /// The linear output weights of one bucket for one perspective.
 #[repr(C, align(64))]
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct OutW {
     pub(crate) w: [i16; H],
     /// `w` in bytes for the 256-bit kernels, which read half the cache lines
@@ -254,7 +265,8 @@ pub(crate) struct HeadNet {
     b2: [[f32; H2]; BUCKETS],
     w3: [[f32; H2]; BUCKETS],
     b3: [f32; BUCKETS],
-    w1: Vec<W1Bucket>,
+    /// Bucket `b`'s weights, then from `BUCKETS` on the `w` parts of `merged`.
+    w1: crate::hugemem::HugeBuf<W1Bucket>,
     /// Per bucket, on CPUs whose L1 kernel is `l1_avx2::<0>` (else empty).
     #[cfg(target_arch = "x86_64")]
     merged: Vec<Option<Merged>>,
@@ -273,7 +285,8 @@ impl HeadNet {
     pub(crate) fn from_words(raw: Vec<i16>) -> Self {
         assert_eq!(raw.len(), HEAD_WORDS);
         let mut h = Self {
-            w1: vec![W1Bucket([0; (CHUNKS + 1) * H1 * 4]); BUCKETS],
+            // SAFETY: all-zero is a valid array of i8.
+            w1: unsafe { hot_table(2 * BUCKETS) },
             #[cfg(target_arch = "x86_64")]
             merged: Vec::new(),
             b1: [[0.0; H1]; BUCKETS],
@@ -315,7 +328,8 @@ impl HeadNet {
         }
         #[cfg(target_arch = "x86_64")]
         if cfg!(test) || kernels::merges() {
-            h.merged = h.w1.iter().map(Merged::new).collect();
+            let (w1, w) = h.w1.split_at_mut(BUCKETS);
+            h.merged = w1.iter().zip(w).map(|(w1, w)| Merged::new(w1, w)).collect();
         }
         h.raw = raw;
         h
@@ -1090,7 +1104,7 @@ pub(crate) mod kernels {
         // SAFETY: AVX2 is enabled.
         unsafe {
             let z1 = match net.merged.get(b) {
-                Some(Some(m)) => l1_avx2_merged(m, x, nnz),
+                Some(Some(m)) => l1_avx2_merged(&net.w1[BUCKETS + b].0, m, x, nnz),
                 _ => l1_avx2::<0>(&net.w1[b].0, x, nnz),
             };
             net.rest_avx2_v::<false>(b, z1)
@@ -2098,7 +2112,7 @@ pub(crate) mod kernels {
     /// widening multiply: three multiplies per two chunks instead of four.
     /// Exact by the invariant of `Merged`.
     #[inline(always)]
-    unsafe fn l1_avx2_merged(m: &Merged, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
+    unsafe fn l1_avx2_merged(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
         debug_assert!(nnz.len() % 2 == 0);
         // SAFETY: the list comes from `padded`: its length is even and every
         // index is <= CHUNKS, the padding chunk of `x` and `w` (a fix's is
@@ -2109,7 +2123,7 @@ pub(crate) mod kernels {
             let ones = _mm256_set1_epi16(1);
             let mut a = [_mm256_setzero_si256(); NV];
             let xp = x as *const Input as *const i32;
-            let wp = m.w.0.as_ptr() as *const __m256i;
+            let wp = w.as_ptr() as *const __m256i;
             // Pointers, not an index: that was compiled to four instructions
             // of loop control per step.
             let (mut p, end) = (nnz.as_ptr(), nnz.as_ptr().add(nnz.len()));
@@ -2135,9 +2149,9 @@ pub(crate) mod kernels {
 
     #[cfg(test)]
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_merged(m: &Merged, x: &Input, nnz: &[u16]) -> [i32; H1] {
+    unsafe fn l1_merged(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX2 is enabled.
-        unsafe { store_z1(l1_avx2_merged(m, x, nnz)) }
+        unsafe { store_z1(l1_avx2_merged(w, m, x, nnz)) }
     }
 
     /// Every fused-update flavour this machine can run, as
@@ -2203,7 +2217,7 @@ pub(crate) mod kernels {
             // SAFETY: as in `l1`.
             unsafe {
                 v.push(l1_v0(w, x, nnz));
-                v.push(l1_merged(net.merged[b].as_ref().unwrap(), x, nnz));
+                v.push(l1_merged(&net.w1[BUCKETS + b].0, net.merged[b].as_ref().unwrap(), x, nnz));
                 if is_x86_feature_detected!("avxvnni") {
                     v.push(l1_v1(w, x, nnz));
                 }
@@ -2537,8 +2551,8 @@ mod tests {
         heads.extend(crate::nnue::Network::embedded().head.as_deref().cloned());
         for (h, head) in heads.iter().enumerate() {
             for b in 0..BUCKETS {
-                let m = head.merged[b].as_ref().unwrap();
-                let mut sum: Vec<i32> = m.w.0.iter().map(|&w| w as i32).collect();
+                let (m, w) = (head.merged[b].as_ref().unwrap(), &head.w1[BUCKETS + b].0);
+                let mut sum: Vec<i32> = w.iter().map(|&w| w as i32).collect();
                 for f in &m.fix {
                     for (j, &w) in f.w.iter().enumerate() {
                         sum[f.c * H1 * 4 + f.q * 32 + j] += w as i32;
@@ -2547,7 +2561,7 @@ mod tests {
                 assert!(sum.iter().zip(&head.w1[b].0).all(|(s, w)| *s == *w as i32), "net {h} bucket {b}: split is not exact");
                 for sign in [1, -1] {
                     for o in (0..H1 * 4).step_by(2) {
-                        let part = |i: usize| (sign * m.w.0[i] as i32).max(0);
+                        let part = |i: usize| (sign * w[i] as i32).max(0);
                         let mut v: Vec<i32> = (0..CHUNKS).map(|c| part(c * H1 * 4 + o) + part(c * H1 * 4 + o + 1)).collect();
                         v.sort_unstable();
                         assert!(127 * (v[CHUNKS - 1] + v[CHUNKS - 2]) <= i16::MAX as i32, "net {h} bucket {b} lane {o}");
