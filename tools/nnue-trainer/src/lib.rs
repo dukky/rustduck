@@ -74,6 +74,7 @@
 pub mod batch;
 pub mod packed;
 mod outfit;
+mod refit;
 mod simd;
 pub mod stream;
 
@@ -3207,6 +3208,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "rescale" => cmd_rescale(rest),
         "sample" => outfit::cmd_sample(rest),
         "outfit" => outfit::cmd_outfit(rest),
+        "refit" => refit::cmd(rest),
         "pack" => packed::cmd_pack(rest),
         "unpack" => packed::cmd_unpack(rest),
         "shuffle-check" => stream::cmd_shuffle_check(rest),

@@ -306,18 +306,18 @@ pub fn cmd_outfit(args: &[String]) {
     }
 }
 
-struct Fit {
-    k: Vec<i32>,
+pub(crate) struct Fit {
+    pub(crate) k: Vec<i32>,
     /// Change of the bias, output units.
-    bias: f64,
+    pub(crate) bias: f64,
     /// Objective after rounding, after descent, after the kicks.
-    obj: [f64; 3],
+    pub(crate) obj: [f64; 3],
     moved: usize,
 }
 
 /// Minimises `d' G d` over `d = u k - w`, integers |k| <= 127, and a real
 /// last coordinate (the bias change).
-fn fit_integers(gram: &[f64], m: usize, w: &[f32], u: f64, kicks: usize, seed: u64) -> Fit {
+pub(crate) fn fit_integers(gram: &[f64], m: usize, w: &[f32], u: f64, kicks: usize, seed: u64) -> Fit {
     let n = m - 1;
     let row = |i: usize| &gram[i * m..(i + 1) * m];
     let k0: Vec<i32> = w.iter().map(|&w| (w as f64 / u).round().clamp(-127.0, 127.0) as i32).collect();
