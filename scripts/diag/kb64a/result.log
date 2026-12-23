@@ -1,0 +1,114 @@
+Selecting previously unselected package libbabeltrace1:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 214573 files and directories currently installed.)
+Preparing to unpack .../0-libbabeltrace1_1.5.11-5build1_amd64v3.deb ...
+Unpacking libbabeltrace1:amd64 (1.5.11-5build1) ...
+Selecting previously unselected package libsource-highlight-common.
+Preparing to unpack .../1-libsource-highlight-common_3.1.9-4.3build2_all.deb ...
+Unpacking libsource-highlight-common (3.1.9-4.3build2) ...
+Selecting previously unselected package libsource-highlight4t64:amd64.
+Preparing to unpack .../2-libsource-highlight4t64_3.1.9-4.3build2_amd64v3.deb ...
+Unpacking libsource-highlight4t64:amd64 (3.1.9-4.3build2) ...
+Selecting previously unselected package gdb.
+Preparing to unpack .../3-gdb_17.1-2ubuntu1_amd64v3.deb ...
+Unpacking gdb (17.1-2ubuntu1) ...
+Selecting previously unselected package libc6-dbg:amd64.
+Preparing to unpack .../4-libc6-dbg_2.43-2ubuntu2.8_amd64v3.deb ...
+Unpacking libc6-dbg:amd64 (2.43-2ubuntu2.8) ...
+Selecting previously unselected package valgrind.
+Preparing to unpack .../5-valgrind_1%3a3.26.0-0ubuntu1_amd64v3.deb ...
+Unpacking valgrind (1:3.26.0-0ubuntu1) ...
+Setting up libsource-highlight-common (3.1.9-4.3build2) ...
+Setting up libc6-dbg:amd64 (2.43-2ubuntu2.8) ...
+Setting up libbabeltrace1:amd64 (1.5.11-5build1) ...
+Setting up valgrind (1:3.26.0-0ubuntu1) ...
+Setting up libsource-highlight4t64:amd64 (3.1.9-4.3build2) ...
+Setting up gdb (17.1-2ubuntu1) ...
+Processing triggers for man-db (2.13.1-1build1) ...
+Not building database; man-db/auto-update is not 'true'.
+Processing triggers for libc-bin (2.43-2ubuntu2.8) ...
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+    Finished `release` profile [optimized] target(s) in 35.12s
+    Finished `release` profile [optimized] target(s) in 18.44s
+    Finished `release` profile [optimized] target(s) in 18.28s
+    Finished `release` profile [optimized] target(s) in 17.97s
+    Finished `release` profile [optimized] target(s) in 17.81s
+    Finished `release` profile [optimized] target(s) in 18.08s
+    Finished `release` profile [optimized] target(s) in 17.57s
+    Finished `release` profile [optimized] target(s) in 17.77s
+    Finished `release` profile [optimized] target(s) in 17.72s
+    Finished `release` profile [optimized] target(s) in 17.74s
+    Finished `release` profile [optimized] target(s) in 17.88s
+    Finished `release` profile [optimized] target(s) in 18.13s
+    Finished `release` profile [optimized] target(s) in 17.89s
+    Finished `release` profile [optimized] target(s) in 17.90s
+    Finished `release` profile [optimized] target(s) in 17.99s
+    Finished `release` profile [optimized] target(s) in 18.20s
+refresh net17 d10 KB16M_S4 DIAG [394652, 32319, 218625] 289699 nodes 1386119 nps 
+refresh net17 d10 KB64_A DIAG [394652, 33551, 223186] 289699 nodes 1322826 nps 
+refresh net17 d10 KB16M_Q4 DIAG [394652, 33413, 222807] 289699 nodes 1293299 nps 
+refresh net17 d10 KB64_L5 DIAG [394652, 22005, 144391] 289699 nodes 1360089 nps 
+refresh net17 d13 KB16M_S4 DIAG [1831406, 172835, 1175809] 1319681 nodes 1576679 nps 
+refresh net17 d13 KB64_A DIAG [1831406, 177136, 1181875] 1319681 nodes 1572921 nps 
+refresh net17 d13 KB16M_Q4 DIAG [1831406, 177024, 1185654] 1319681 nodes 1572921 nps 
+refresh net17 d13 KB64_L5 DIAG [1831406, 113939, 757399] 1319681 nodes 1631249 nps 
+refresh net17 d16 KB16M_S4 DIAG [6082234, 541022, 3707087] 4314441 nodes 1603881 nps 
+refresh net17 d16 KB64_A DIAG [6082234, 563910, 3796617] 4314441 nodes 1613478 nps 
+refresh net17 d16 KB16M_Q4 DIAG [6082234, 562653, 3801715] 4314441 nodes 1603285 nps 
+refresh net17 d16 KB64_L5 DIAG [6082234, 354798, 2381932] 4314441 nodes 1640471 nps 
+refresh net17 d18 KB16M_S4 DIAG [16767222, 1576849, 10833782] 11654073 nodes 1572112 nps 
+refresh net17 d18 KB64_A DIAG [16767222, 1631374, 11018626] 11654073 nodes 1562836 nps 
+refresh net17 d18 KB16M_Q4 DIAG [16767222, 1634767, 11069601] 11654073 nodes 1556158 nps 
+refresh net17 d18 KB64_L5 DIAG [16767222, 1020716, 6874909] 11654073 nodes 1652591 nps 
+refresh net50 d10 KB16M_S4 DIAG [313840, 32009, 215688] 236609 nodes 1329264 nps 
+refresh net50 d10 KB64_A DIAG [313840, 32413, 213997] 236609 nodes 1300049 nps 
+refresh net50 d10 KB16M_Q4 DIAG [313840, 32198, 212952] 236609 nodes 1383678 nps 
+refresh net50 d10 KB64_L5 DIAG [313840, 24717, 161607] 236609 nodes 1497525 nps 
+refresh net50 d13 KB16M_S4 DIAG [1861688, 189910, 1301782] 1337806 nodes 1585078 nps 
+refresh net50 d13 KB64_A DIAG [1861688, 185600, 1246262] 1337806 nodes 1583202 nps 
+refresh net50 d13 KB16M_Q4 DIAG [1861688, 183073, 1234548] 1337806 nodes 1600246 nps 
+refresh net50 d13 KB64_L5 DIAG [1861688, 147350, 989715] 1337806 nodes 1606009 nps 
+refresh net50 d16 KB16M_S4 DIAG [6958716, 713159, 4850543] 4976566 nodes 1638645 nps 
+refresh net50 d16 KB64_A DIAG [6958716, 708913, 4746101] 4976566 nodes 1641347 nps 
+refresh net50 d16 KB16M_Q4 DIAG [6958716, 703891, 4730865] 4976566 nodes 1635414 nps 
+refresh net50 d16 KB64_L5 DIAG [6958716, 537429, 3583808] 4976566 nodes 1666632 nps 
+refresh net50 d18 KB16M_S4 DIAG [15771602, 1623018, 11116730] 11294461 nodes 1611882 nps 
+refresh net50 d18 KB64_A DIAG [15771602, 1606918, 10832859] 11294461 nodes 1643787 nps 
+refresh net50 d18 KB16M_Q4 DIAG [15771602, 1592486, 10779260] 11294461 nodes 1648585 nps 
+refresh net50 d18 KB64_L5 DIAG [15771602, 1186503, 7986508] 11294461 nodes 1684734 nps 
+valgrind net17 d1 KB16M_S4 1061 nodes 1762 nps I refs: 1,942,858,226 D1 misses: 33,142,489 ( 5,333,141 rd + 27,809,348 wr) LL misses: 32,159,930 ( 4,864,915 rd + 27,295,015 wr) 
+valgrind net17 d1 KB64_A 1061 nodes 1765 nps I refs: 1,942,892,193 D1 misses: 33,141,177 ( 5,332,066 rd + 27,809,111 wr) LL misses: 32,161,681 ( 4,866,648 rd + 27,295,033 wr) 
+valgrind net17 d1 KB16M_Q4 1061 nodes 1777 nps I refs: 1,942,892,388 D1 misses: 33,140,345 ( 5,331,557 rd + 27,808,788 wr) LL misses: 32,161,426 ( 4,866,371 rd + 27,295,055 wr) 
+valgrind net17 d1 KB64_L5 1061 nodes 1756 nps I refs: 1,942,703,511 D1 misses: 33,131,553 ( 5,323,023 rd + 27,808,530 wr) LL misses: 32,152,475 ( 4,857,454 rd + 27,295,021 wr) 
+valgrind net17 d9 KB16M_S4 128669 nodes 21201 nps I refs: 2,644,228,065 D1 misses: 72,244,808 ( 37,066,450 rd + 35,178,358 wr) LL misses: 32,690,890 ( 5,439,892 rd + 27,250,998 wr) 
+valgrind net17 d9 KB64_A 128669 nodes 21459 nps I refs: 2,645,796,155 D1 misses: 72,232,896 ( 37,096,652 rd + 35,136,244 wr) LL misses: 32,722,599 ( 5,471,261 rd + 27,251,338 wr) 
+valgrind net17 d9 KB16M_Q4 128669 nodes 21455 nps I refs: 2,645,712,222 D1 misses: 72,226,734 ( 37,091,735 rd + 35,134,999 wr) LL misses: 32,720,985 ( 5,469,624 rd + 27,251,361 wr) 
+valgrind net17 d9 KB64_L5 128669 nodes 21741 nps I refs: 2,637,842,679 D1 misses: 71,446,138 ( 36,335,866 rd + 35,110,272 wr) LL misses: 32,622,681 ( 5,372,567 rd + 27,250,114 wr) 
+valgrind net17 d13 KB16M_S4 1319681 nodes 21866 nps I refs: 9,607,066,836 D1 misses: 475,513,254 ( 365,029,529 rd + 110,483,725 wr) LL misses: 34,768,859 ( 7,735,206 rd + 27,033,653 wr) 
+valgrind net17 d13 KB64_A 1319681 nodes 21942 nps I refs: 9,626,152,200 D1 misses: 475,570,505 ( 365,049,399 rd + 110,521,106 wr) LL misses: 34,815,983 ( 7,774,489 rd + 27,041,494 wr) 
+valgrind net17 d13 KB16M_Q4 1319681 nodes 22001 nps I refs: 9,627,906,244 D1 misses: 475,860,589 ( 365,321,864 rd + 110,538,725 wr) LL misses: 34,887,074 ( 7,843,556 rd + 27,043,518 wr) 
+valgrind net17 d13 KB64_L5 1319681 nodes 22459 nps I refs: 9,513,587,073 D1 misses: 463,492,009 ( 353,595,843 rd + 109,896,166 wr) LL misses: 34,459,287 ( 7,461,760 rd + 26,997,527 wr) 
+valgrind net50 d1 KB16M_S4 1188 nodes 1931 nps I refs: 1,943,792,316 D1 misses: 33,189,234 ( 5,372,715 rd + 27,816,519 wr) LL misses: 32,169,180 ( 4,873,425 rd + 27,295,755 wr) 
+valgrind net50 d1 KB64_A 1188 nodes 1963 nps I refs: 1,943,843,044 D1 misses: 33,190,369 ( 5,373,681 rd + 27,816,688 wr) LL misses: 32,172,905 ( 4,877,174 rd + 27,295,731 wr) 
+valgrind net50 d1 KB16M_Q4 1188 nodes 1957 nps I refs: 1,943,849,334 D1 misses: 33,190,907 ( 5,374,241 rd + 27,816,666 wr) LL misses: 32,173,209 ( 4,877,437 rd + 27,295,772 wr) 
+valgrind net50 d1 KB64_L5 1188 nodes 1944 nps I refs: 1,943,469,458 D1 misses: 33,163,896 ( 5,349,138 rd + 27,814,758 wr) LL misses: 32,156,282 ( 4,860,533 rd + 27,295,749 wr) 
+valgrind net50 d9 KB16M_S4 134067 nodes 21704 nps I refs: 2,653,231,659 D1 misses: 71,322,010 ( 36,312,933 rd + 35,009,077 wr) LL misses: 32,743,869 ( 5,492,075 rd + 27,251,794 wr) 
+valgrind net50 d9 KB64_A 134067 nodes 21732 nps I refs: 2,655,311,084 D1 misses: 71,283,857 ( 36,327,871 rd + 34,955,986 wr) LL misses: 32,775,598 ( 5,522,926 rd + 27,252,672 wr) 
+valgrind net50 d9 KB16M_Q4 134067 nodes 21842 nps I refs: 2,655,241,943 D1 misses: 71,277,231 ( 36,321,215 rd + 34,956,016 wr) LL misses: 32,772,244 ( 5,519,738 rd + 27,252,506 wr) 
+valgrind net50 d9 KB64_L5 134067 nodes 22259 nps I refs: 2,646,283,731 D1 misses: 70,462,722 ( 35,524,472 rd + 34,938,250 wr) LL misses: 32,670,617 ( 5,419,733 rd + 27,250,884 wr) 
+valgrind net50 d13 KB16M_S4 1337806 nodes 21819 nps I refs: 9,591,274,135 D1 misses: 460,942,846 ( 353,018,628 rd + 107,924,218 wr) LL misses: 34,808,712 ( 7,769,842 rd + 27,038,870 wr) 
+valgrind net50 d13 KB64_A 1337806 nodes 21783 nps I refs: 9,594,812,808 D1 misses: 458,843,967 ( 351,134,418 rd + 107,709,549 wr) LL misses: 34,898,420 ( 7,845,953 rd + 27,052,467 wr) 
+valgrind net50 d13 KB16M_Q4 1337806 nodes 21938 nps I refs: 9,592,427,610 D1 misses: 458,560,504 ( 350,905,766 rd + 107,654,738 wr) LL misses: 34,859,977 ( 7,813,576 rd + 27,046,401 wr) 
+valgrind net50 d13 KB64_L5 1337806 nodes 22297 nps I refs: 9,525,872,724 D1 misses: 451,867,981 ( 344,312,092 rd + 107,555,889 wr) LL misses: 34,741,683 ( 7,717,999 rd + 27,023,684 wr) 
+RUNDONE
