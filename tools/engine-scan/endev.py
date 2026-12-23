@@ -1,0 +1,6 @@
+import sys; sys.path.insert(0,'.'); from uci import E
+T={'KBP wrong corner, king in front':'8/8/2b5/p3k3/8/2K5/8/8 b - - 0 1','KBP wrong 2':'7k/8/8/6KP/8/3B4/8/8 w - - 0 1','KBPP both h wrong':'6k1/8/7P/7P/4BK2/8/8/8 w - - 0 1','KR v KB':'8/8/3k4/3b4/8/3KR3/8/8 w - - 0 1','KR v KN':'8/8/3kn3/8/8/3KR3/8/8 w - - 0 1','KRN v KR':'8/8/3k4/3r4/8/3KR3/3N4/8 w - - 0 1','KRB v KR':'8/8/3k4/3r4/8/3KR3/3B4/8 w - - 0 1','KBN v KB':'8/3b4/3k4/8/8/3KN3/3B4/8 w - - 0 1','KBN v K':'8/8/3k4/8/8/3KN3/3B4/8 w - - 0 1','KQ v KRP?':'8/8/8/8/3Q4/8/2kp4/4K3 w - - 0 1','KNN v KN':'8/3n4/3k4/8/8/3KN3/3N4/8 w - - 0 1','OCB 2 pawns up':'8/5k2/3b4/8/2P1PK2/3B4/8/8 w - - 0 1','KRP v KR philidor':'4k3/8/r7/8/4P3/4K3/8/7R w - - 0 1','KQ v KP a7':'8/P7/1K6/8/8/8/3q2k1/8 b - - 0 1','KP rook pawn':'k7/8/8/K7/P7/8/8/8 w - - 0 1','KQ v KR':'8/8/3k4/3r4/8/8/3K4/3Q4 w - - 0 1','KBB v KN':'8/3n4/3k4/8/8/3KB3/3B4/8 w - - 0 1'}
+e=E('./base',{'Hash':64}); sf=E('/opt/homebrew/bin/stockfish',{'Hash':64})
+for k,f in T.items():
+    e.new(); m,i=e.go('position fen '+f,'nodes 1000000'); sf.new(); sm,si=sf.go('position fen '+f,'nodes 1000000')
+    print('%-32s rd %6d (d1 %6d) depth %d %s | sf %6d d%d %s'%(k,i[-1]['score'],i[0]['score'],i[-1]['depth'],m,si[-1]['score'],si[-1]['depth'],sm))
