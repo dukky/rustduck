@@ -1085,3 +1085,4 @@
 {"branch": "audit-exact-fixes-1223", "logged_at": "2026-12-23T14:18:39Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "7a668647b6921b834dfa6423ee7b782842de253f"}
 {"branch": "audit-ep-key-1223", "logged_at": "2026-12-23T14:20:38Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "fdbfb217ba2706c9de8737488953c57467f54e58"}
 {"branch": "retune-double-se-1222-r3", "logged_at": "2026-12-23T14:39:46Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "speed5-search-r2", "logged_at": "2026-12-23T16:36:38Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "50ee8e0cc00a26f60a467120e76112219305bca1"}
