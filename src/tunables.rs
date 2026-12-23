@@ -84,6 +84,10 @@ tunables! {
     see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 91, 40, 200;
+    // Reverse futility margin in % by expected node type. At the same margin the cut is wrong four
+    // to five times as often at expected all-nodes (depth + 2 checks, 23 Dec). Both 100 = off.
+    rfp_cut_pct, "RfpCutPct", 70, 20, 300;
+    rfp_all_pct, "RfpAllPct", 130, 20, 300;
     // Root aspiration half-window (widened by 2x this per fail).
     aspiration_window, "AspirationWindow", 30, 10, 100;
     // History bonus = min(mul * depth, max).

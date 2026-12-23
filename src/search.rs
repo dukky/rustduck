@@ -616,6 +616,22 @@ const _: () = assert!(HISTORY_MAX <= i16::MAX as i32);
 /// likely when the move's static result is within 25 cp of alpha or above
 /// (0.7-2.0%) than when it is 100+ cp below (0.005-0.1%).
 
+/// Reverse futility margin: how far the static eval must stand above beta for
+/// a null-window node to return at once. Wider where the parent expects this
+/// node to fail low: an eval above beta contradicts that, and is often wrong.
+#[inline(always)]
+fn rfp_margin(depth: i32, improving: bool, cut_node: bool, p: &SearchParams) -> i32 {
+    let mut margin = match depth {
+        1 => p.reverse_futility_margin_d1,
+        2 => p.reverse_futility_margin_d2,
+        d => p.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+    };
+    if improving {
+        margin -= margin / 4;
+    }
+    margin * if cut_node { crate::tunables::rfp_cut_pct() } else { crate::tunables::rfp_all_pct() } / 100
+}
+
 /// Linear in depth: 82% of fail highs happen at depth 1-3, where 16 * d^2
 /// gave 16..144 and barely trained the tables (search-diagnosis-2026-11-19).
 fn history_bonus(depth: i32) -> i32 {
@@ -2116,15 +2132,7 @@ fn negamax_body(
             && depth <= RFP_MAX_DEPTH
             && beta.abs() < MATE_SCORE - 1000
         {
-            let mut margin = match depth {
-                1 => engine.search_params.reverse_futility_margin_d1,
-                2 => engine.search_params.reverse_futility_margin_d2,
-                d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
-            };
-            if improving {
-                margin -= margin / 4;
-            }
-            if se - margin >= beta {
+            if se - rfp_margin(depth, improving, cut_node, &engine.search_params) >= beta {
                 return se;
             }
         }
@@ -4401,6 +4409,38 @@ mod tests {
                 // No alternative exists. The unrestricted TT score describes
                 // the node with h8h7 available.
                 assert_eq!(score, 99, "verification depth {depth}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn reverse_futility_margin_depends_on_the_expected_node_type() {
+        let p = SearchParams::default();
+        for depth in 1..=RFP_MAX_DEPTH {
+            for improving in [false, true] {
+                let (cut, all) = (rfp_margin(depth, improving, true, &p), rfp_margin(depth, improving, false, &p));
+                assert!(0 < cut && cut < all, "depth {depth}: {cut} {all}");
+            }
+        }
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            // Eval above beta by a gap between the two margins: the search
+            // must return at once where it expects a cut, and only there.
+            for depth in 1..=RFP_MAX_DEPTH {
+                let gap = (rfp_margin(depth, false, true, &p) + rfp_margin(depth, false, false, &p)) / 2;
+                let nodes = |cut_node| {
+                    let (mut board, mut engine) = (Board::new(), EngineState::new());
+                    engine.set_hash(1);
+                    board.set_fen(crate::uci::BENCH_FENS[0]);
+                    board.attach_nnue(engine.active_net());
+                    let key = board_hash(&board, &engine.zobrist);
+                    let raw = engine.eval_cache.eval(&board, key);
+                    let beta = scale_static_eval(&board, raw, &engine.search_params) - gap;
+                    let mut search = Search::new(None);
+                    negamax(&mut board, depth, beta - 1, beta, 1, &mut search, &mut engine, &mut vec![key], key, None, false, None, cut_node);
+                    search.nodes
+                };
+                assert_eq!(nodes(true), 1, "depth {depth}, expected cut node");
+                assert!(nodes(false) > 1, "depth {depth}, expected all-node");
             }
         }).unwrap().join().unwrap();
     }
