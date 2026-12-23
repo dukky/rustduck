@@ -119,6 +119,15 @@ tunables! {
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the
     // table is then neither read nor written).
+    // Follow-up history (keyed on the side to move's own previous move), weights in 1/64:
+    // in the quiet ordering score, and in the history sum that LMR reads. With
+    // FollowupWeight64 on, quiets are ordered by one sum of their histories; 0 = off
+    // (no table reads or writes, and the old split of quiets into two lists).
+    // 64 = the weight of the other two histories. A logistic fit of "this quiet cuts"
+    // on 140k searched quiets gives the follow-up entry the largest weight of the three
+    // at every depth: 1.1, 1.6 and 2.1 per 16384 at depths 1-2, 3-5 and 6+.
+    followup_weight_64, "FollowupWeight64", 64, 0, 128;
+    followup_lmr_64, "FollowupLmr64", 64, 0, 128;
     pawn_hist_order_pct, "PawnHistOrderPct", 0, 0, 200;
     pawn_hist_coupled_pct, "PawnHistCoupledPct", 0, 0, 200;
     // LMR for captures (not the TT move): the quiet table scaled by
