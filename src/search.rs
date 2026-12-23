@@ -838,6 +838,8 @@ struct MovePicker {
     pawn_slot: Option<usize>,
     /// Follow-up history row, set by the caller before the quiet stage.
     followup_row: Option<usize>,
+    /// The same for the history at four plies.
+    ply4_row: Option<usize>,
 }
 
 impl Drop for MovePicker {
@@ -891,6 +893,7 @@ impl MovePicker {
             prev_move,
             pawn_slot,
             followup_row: None,
+            ply4_row: None,
         };
 
         let b = &mut **picker.bufs;
@@ -968,6 +971,7 @@ impl MovePicker {
                 hist: side_hist,
                 cont: row.map(|r| (&engine.continuation_history, r)),
                 followup: self.followup_row.map(|r| (&*engine.followup_history, r)),
+                ply4: self.ply4_row.map(|r| (&*engine.ply4_history, r)),
                 pieces: &board.bb.pieces[color_index(side)],
                 threats,
                 threatened,
@@ -990,6 +994,7 @@ impl MovePicker {
         // No previous move: a row of zeros, so that the loop need not ask.
         let cont_row = row.map_or(&crate::picklist::NO_ROW, |r| &engine.continuation_history[r]);
         let followup_row = self.followup_row.map_or(&crate::picklist::NO_ROW, |r| &engine.followup_history[r]);
+        let ply4_row = self.ply4_row.map_or(&crate::picklist::NO_ROW, |r| &engine.ply4_history[r]);
         // One list order by the sum of the histories (see tunables::followup_weight_64).
         let sum_order = crate::tunables::followup_weight_64() != 0;
         // Off by default, which the compiler then knows.
@@ -1011,6 +1016,7 @@ impl MovePicker {
             }
             if sum_order {
                 score += followup_row[kind][to] as i32 * crate::tunables::followup_weight_64() >> 6;
+                score += ply4_row[kind][to] as i32 * crate::tunables::ply4_weight_64() >> 6;
             }
             let refutation = is_k0 | is_k1 | is_counter;
             // One rarely taken branch for everything that is not an ordinary move.
@@ -2353,6 +2359,9 @@ fn negamax_body(
     // The side to move's own previous move, two plies up.
     let followup_row = if crate::tunables::followup_weight_64() != 0 && ply > 0 { search.rows[ply - 1].map(usize::from) } else { None };
     picker.followup_row = followup_row;
+    // And its move before that, four plies up.
+    let ply4_row = if followup_row.is_some() && crate::tunables::ply4_weight_64() != 0 && ply > 2 { search.rows[ply - 3].map(usize::from) } else { None };
+    picker.ply4_row = ply4_row;
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -2486,6 +2495,10 @@ fn negamax_body(
             continuation_history_score(engine, board, prev_move, mv)
         } else {
             0
+        };
+        let quiet_ply4 = match ply4_row {
+            Some(row) if quiet => engine.ply4_history[row][mover_kind(board, mv)][mv.to() as usize] as i32,
+            _ => 0,
         };
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
@@ -2709,7 +2722,7 @@ fn negamax_body(
                 // Its own term beside the step: it tells more about the late quiets
                 // than letting a positive entry count for the step does.
                 if !prune_exempt {
-                    r -= quiet_followup * crate::tunables::followup_lmr_1024() / HIST_UNIT;
+                    r -= (quiet_followup * crate::tunables::followup_lmr_1024() + quiet_ply4 * crate::tunables::ply4_lmr_1024()) / HIST_UNIT;
                 }
                 // Node type: expected cut nodes reduce more, PV nodes less.
                 if cut_node {
@@ -2868,6 +2881,9 @@ fn negamax_body(
                 if let Some(row) = followup_row {
                     apply_followup_history_delta(engine, board, row, mv, cont_bonus);
                 }
+                if let Some(row) = ply4_row {
+                    apply_gravity(&mut engine.ply4_history[row][mover_kind(board, mv)][mv.to() as usize], cont_bonus);
+                }
                 for tried in picker.bufs.quiets_tried.iter().copied() {
                     if tried != mv {
                         apply_history_delta(engine, side, threats, tried, -malus);
@@ -2875,6 +2891,9 @@ fn negamax_body(
                         apply_pawn_history_delta(engine, board, pawn_slot, tried, -malus);
                         if let Some(row) = followup_row {
                             apply_followup_history_delta(engine, board, row, tried, -cont_malus);
+                        }
+                        if let Some(row) = ply4_row {
+                            apply_gravity(&mut engine.ply4_history[row][mover_kind(board, tried)][tried.to() as usize], -cont_malus);
                         }
                     }
                 }
@@ -4362,6 +4381,9 @@ mod tests {
         for h in engine.followup_history.as_flattened_mut().as_flattened_mut() {
             *h = (rnd() % 32_769) as i32 as i16;
         }
+        for h in engine.ply4_history.as_flattened_mut().as_flattened_mut() {
+            *h = (rnd() % 32_769) as i32 as i16;
+        }
         let (mut buf, mut scored) = (Vec::new(), 0);
         for fen in crate::uci::BENCH_FENS {
             for _ in 0..6 {
@@ -4381,6 +4403,7 @@ mod tests {
                         board.generate_legal_moves(false, &mut buf);
                         let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
                         p.followup_row = followup;
+                        p.ply4_row = followup.map(|r| 768 - r);
                         p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
@@ -4764,7 +4787,7 @@ mod tests {
     /// the lists were vectorised: the moves come out in the same order.
     fn picks_by_plain_scan(
         board: &Board, engine: &EngineState, moves: &[Move], tt: Option<Move>, counter: Option<Move>,
-        prev: Option<Move>, followup: Option<usize>, killers: &[Option<Move>; 2], maps: Option<ThreatMaps>,
+        prev: Option<Move>, followup: Option<usize>, ply4: Option<usize>, killers: &[Option<Move>; 2], maps: Option<ThreatMaps>,
     ) -> Vec<Move> {
         let (side, params) = (board.side_to_move, &engine.search_params);
         let captures_only = maps.is_none();
@@ -4790,7 +4813,8 @@ mod tests {
             let promotion = mv.promotion().map_or(0, piece_value) - piece_value(PieceType::Pawn);
             let weight = crate::tunables::followup_weight_64();
             let fu = followup.map_or(0, |row| followup_history_score(engine, board, row, mv) * weight >> 6);
-            let score = h + ch + fu + refutation.unwrap_or(0) + if mv.is_castle() { 10 } else { 0 } + promotion;
+            let p4 = ply4.map_or(0, |row| engine.ply4_history[row][mover_kind(board, mv)][mv.to() as usize] as i32 * crate::tunables::ply4_weight_64() >> 6);
+            let score = h + ch + fu + p4 + refutation.unwrap_or(0) + if mv.is_castle() { 10 } else { 0 } + promotion;
             let esc = threat_escape_bonus(board, &maps, threatened, mv, escape);
             if weight != 0 {
                 if refutation.is_some() || score + esc > 0 { &mut first } else { &mut second }.push((mv, score + esc));
@@ -4842,6 +4866,7 @@ mod tests {
                 engine.history.iter_mut().flatten().flatten().flatten().flatten().for_each(|h| *h = value());
                 engine.continuation_history.iter_mut().flatten().flatten().for_each(|h| *h = value());
                 engine.followup_history.iter_mut().flatten().flatten().for_each(|h| *h = value());
+                engine.ply4_history.iter_mut().flatten().flatten().for_each(|h| *h = value());
                 engine.capture_history.iter_mut().flatten().flatten().flatten().for_each(|h| *h = value());
                 for fen in crate::uci::BENCH_FENS.iter().chain(&special) {
                     board.set_fen(fen);
@@ -4863,10 +4888,12 @@ mod tests {
                             // Only with the switch on does a node have a row.
                             let on = crate::tunables::followup_weight_64() != 0;
                             let followup = [None, Some(1), Some(767), Some(1 + rnd() as usize % 767)][rnd() as usize % 4].filter(|_| on);
-                            let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, followup, &killers, maps);
+                            let ply4 = [None, Some(767), Some(1 + rnd() as usize % 767)][rnd() as usize % 3].filter(|_| followup.is_some());
+                            let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, followup, ply4, &killers, maps);
                             for kernel in Kernel::all() {
                                 let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
                                 picker.followup_row = followup;
+                                picker.ply4_row = ply4;
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();
@@ -4961,5 +4988,68 @@ mod tests {
         };
         let (bad, new, good) = (depths(-16_384), depths(0), depths(16_384));
         assert!(bad < new && new < good, "{bad} {new} {good}");
+    }
+
+    /// The history at four plies orders the quiets and learns like the follow-up
+    /// history: quiets that failed first lose, the cutting one gains.
+    #[test]
+    fn ply4_history_orders_and_learns() {
+        thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let (mut board, mut engine) = (Board::new(), EngineState::new());
+            // Ra8 mates; Kg1 and then Ra8 are put before the other quiets.
+            board.set_fen("6k1/5ppp/8/8/8/8/8/R6K w - - 0 1");
+            let (rook, king) = (PieceType::Rook as usize, PieceType::King as usize);
+            engine.ply4_history[700][king][6] = 1000;
+            engine.ply4_history[700][rook][56] = 500;
+            let mut want = engine.ply4_history[700];
+            let key = board_hash(&board, &engine.zobrist);
+            let mut search = Search::new(None);
+            search.rows[1] = Some(700);
+            search.rows[3] = Some(5); // the follow-up row, empty
+            let beta = MATE_SCORE - 100;
+            let score = negamax(
+                &mut board, 1, beta - 2, beta, 4, &mut search, &mut engine,
+                &mut vec![key], key, None, false, None, false,
+            );
+            assert!(score >= beta);
+            let bonus = history_bonus(1) * crate::tunables::cont_history_pct() / 100;
+            let malus = history_bonus(1) * crate::tunables::history_malus_pct() / 100 * crate::tunables::cont_history_pct() / 100;
+            apply_gravity(&mut want[king][6], -malus);
+            apply_gravity(&mut want[rook][56], bonus);
+            assert!(want[king][6] < 1000 && want[rook][56] > 500);
+            assert_eq!(engine.ply4_history[700], want);
+        }).unwrap().join().unwrap();
+    }
+
+    /// LMR reads the history at four plies too: with the same entry for every
+    /// quiet the order stays, and good entries leave late moves deeper than bad ones.
+    #[test]
+    fn ply4_history_steers_the_reductions() {
+        let depths = |entry: i16| {
+            thread::Builder::new().stack_size(16 << 20).spawn(move || {
+                let (mut board, mut engine) = (Board::new(), EngineState::new());
+                // Pawns only: no null move. The window is out of reach, so every
+                // move fails low and the node trains nothing.
+                board.set_fen("4k3/1p3p2/8/8/8/8/1PP2PP1/4K3 w - - 0 1");
+                engine.ply4_history[700].as_flattened_mut().fill(entry);
+                let mut search = Search::new(None);
+                (search.rows[1], search.rows[3]) = (Some(700), Some(5));
+                let key = board_hash(&board, &engine.zobrist);
+                negamax(
+                    &mut board, 14, 5000, 5001, 4, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, None, false,
+                );
+                let mut legal = Vec::new();
+                board.generate_legal_moves(false, &mut legal);
+                legal.into_iter().map(|mv| {
+                    let undo = board.make_move(mv);
+                    let depth = engine.tt.probe(board_hash(&board, &engine.zobrist)).map_or(-1, |e| i32::from(e.depth));
+                    board.undo_move(mv, undo);
+                    depth
+                }).sum::<i32>()
+            }).unwrap().join().unwrap()
+        };
+        let (bad, new, good) = (depths(-16_384), depths(0), depths(16_384));
+        assert!(bad < new && new <= good, "{bad} {new} {good}");
     }
 }

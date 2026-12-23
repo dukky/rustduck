@@ -115,10 +115,6 @@ tunables! {
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
     tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
-    // Pawn-structure history (quiet moves by piece and destination, per pawn
-    // structure slot): weight in quiet ordering and in the coupled history the
-    // pruning and LMR terms read, in % of the table value. Both 0 = off (the
-    // table is then neither read nor written).
     // Follow-up history (keyed on the side to move's own previous move). FollowupWeight64: its
     // weight in the quiet ordering score in 1/64, where 64 = the weight of the other two
     // histories; on, quiets are ordered by the one sum of their histories, 0 = all of it off (no
@@ -129,6 +125,17 @@ tunables! {
     // bad one. Fitted beside the LmrPriority step it is worth 2.4 +-0.5 steps, i.e. 2900 +-600.
     followup_weight_64, "FollowupWeight64", 64, 0, 128;
     followup_lmr_1024, "FollowupLmr1024", 2048, 0, 4096;
+    // Continuation history at four plies (the side to move's move before its previous one),
+    // like the follow-up history and only with it: weight in the ordering sum (1/64, 0 = off)
+    // and in LMR (1/1024 ply at a full entry). In a logistic fit on 219k searched quiets it adds
+    // 0.66, 0.72 and 0.52 per 16384 beside all the others, about what the follow-up entry adds.
+    // Its LMR worth beside the step and the follow-up term: 860 +-240.
+    ply4_weight_64, "Ply4Weight64", 64, 0, 128;
+    ply4_lmr_1024, "Ply4Lmr1024", 800, 0, 4096;
+    // Pawn-structure history (quiet moves by piece and destination, per pawn
+    // structure slot): weight in quiet ordering and in the coupled history the
+    // pruning and LMR terms read, in % of the table value. Both 0 = off (the
+    // table is then neither read nor written).
     pawn_hist_order_pct, "PawnHistOrderPct", 0, 0, 200;
     pawn_hist_coupled_pct, "PawnHistCoupledPct", 0, 0, 200;
     // LMR for captures (not the TT move): the quiet table scaled by

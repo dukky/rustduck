@@ -246,6 +246,8 @@ pub(crate) struct QuietInputs<'a> {
     pub(crate) cont: Option<(&'a [[[i16; 64]; 6]; 768], usize)>,
     /// Likewise for the follow-up table (None too when that history is off).
     pub(crate) followup: Option<(&'a [[[i16; 64]; 6]; 768], usize)>,
+    /// Likewise at four plies.
+    pub(crate) ply4: Option<(&'a [[[i16; 64]; 6]; 768], usize)>,
     /// The mover's pieces by kind.
     pub(crate) pieces: &'a [u64; 6],
     pub(crate) threats: u64,
@@ -332,6 +334,8 @@ pub(crate) mod avx2 {
         let row = q.cont.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
         let followup_row = q.followup.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
         let weight = crate::tunables::followup_weight_64();
+        let ply4_row = q.ply4.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
+        let ply4_weight = crate::tunables::ply4_weight_64();
         let sum_order = weight != 0;
         let hist = q.hist.as_ptr() as *const i16;
         let plain = q.kind_bonus[0];
@@ -382,6 +386,7 @@ pub(crate) mod avx2 {
                 };
                 let (h, ch) = (read(hist, &his.0), read(row, &cis.0));
                 let fu = if sum_order && q.followup.is_some() { read(followup_row, &cis.0) } else { zero };
+                let p4 = if sum_order && ply4_weight != 0 && q.ply4.is_some() { read(ply4_row, &cis.0) } else { zero };
 
                 let refutation = _mm256_or_si256(
                     _mm256_or_si256(_mm256_cmpeq_epi16(m, refutations[0]), _mm256_cmpeq_epi16(m, refutations[1])),
@@ -421,8 +426,9 @@ pub(crate) mod avx2 {
                     let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
                     let escape = _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape));
                     let (s, priority) = if sum_order {
-                        let fu = _mm256_srai_epi32::<6>(_mm256_mullo_epi32(wide(fu), _mm256_set1_epi32(weight)));
-                        let s = _mm256_add_epi32(_mm256_add_epi32(s, fu), escape);
+                        let weigh = |v, w| _mm256_srai_epi32::<6>(_mm256_mullo_epi32(wide(v), _mm256_set1_epi32(w)));
+                        let s = _mm256_add_epi32(s, _mm256_add_epi32(weigh(fu, weight), weigh(p4, ply4_weight)));
+                        let s = _mm256_add_epi32(s, escape);
                         (s, _mm256_or_si256(wide(refutation), _mm256_cmpgt_epi32(s, zero)))
                     } else {
                         let priority = wide(priority);
@@ -480,7 +486,9 @@ pub(crate) mod avx512 {
         assert!((1..768).contains(&row));
         let weight = crate::tunables::followup_weight_64();
         let sum_order = weight != 0;
-        assert!(q.followup.is_none_or(|(_, row)| (1..768).contains(&row)));
+        assert!([q.followup, q.ply4].iter().flatten().all(|&(_, row)| (1..768).contains(&row)));
+        // The first table counts with the follow-up weight, the second with its own.
+        let two = [(q.followup, weight), (q.ply4, crate::tunables::ply4_weight_64())];
         let lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
         let row_start = _mm512_set1_epi32(row as i32 * 6 * 64);
         let (mut n_first, mut n_second) = (0, 0);
@@ -531,7 +539,8 @@ pub(crate) mod avx512 {
             let esc = _mm512_maskz_set1_epi32(safe & has(q.threatened, from_high, from), q.escape);
 
             if sum_order {
-                if let Some((table, row)) = q.followup {
+                for (table, weight) in two {
+                    let (Some((table, row)), true) = (table, weight != 0) else { continue };
                     let fi = _mm512_add_epi32(_mm512_or_si512(_mm512_slli_epi32::<6>(kind), to), _mm512_set1_epi32(row as i32 * 6 * 64));
                     // SAFETY: as for the continuation table, rows checked above.
                     let v = unsafe { _mm512_mask_i32gather_epi32::<2>(zero, live, fi, (table.as_ptr() as *const i16).wrapping_sub(1) as *const i32) };
