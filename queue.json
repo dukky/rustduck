@@ -1,18 +1,9 @@
 {
   "pending": [],
-  "current": {
-    "branch": "audit-see-size-1223",
-    "mode": "nonreg",
-    "test_id": "q-audit-see-size-1223-1224-0247",
-    "sha": "5b976e56aec5dbf1d3f7201a19bda40dbaf0e73f",
-    "base_sha": "8447317b207993527250c04e5a79b536e70e3a1d",
-    "started": "2026-12-24T02:47:24Z",
-    "bench": 124112,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
-  "merges_since_check": 3,
-  "merges_since_ladder": 3,
+  "merges_since_check": 4,
+  "merges_since_ladder": 4,
   "next_seed": 611,
   "consecutive_bursts": 0,
   "identical_merges": [
