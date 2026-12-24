@@ -443,6 +443,7 @@ class Case(test_trial.Case):
                 self.assertIn("not empty", self.split_cli("--shape", "later", "--cap", "1.3")[1])
                 (self.dir / "kb64a-both").rename(self.dir / "moved")
                 (T.STATE / "ledger-split.json").unlink()
+                (T.STATE / "results-full").rename(self.dir / "results-1")      # the pretend runs take no real time, the folder's name is a second
             else:
                 self.assertEqual((rc, shell.steps), (1, ["build", "download"]), text)
                 self.assertIn("nobody named a shape", text)
