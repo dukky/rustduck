@@ -14,6 +14,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--nodes", type=int, default=100000)
 ap.add_argument("--hash", type=int, default=64)
 ap.add_argument("--rate", type=int, default=2000)
+ap.add_argument("--impact", default="")  # e.g. "50 200": see lmrprobe::configure
 ap.add_argument("--first", type=int, default=0)
 ap.add_argument("--step", type=int, default=1)
 ap.add_argument("--games", type=int, default=10**9)
@@ -29,7 +30,7 @@ class Eng:
         self.out = out
         self.p = subprocess.Popen([a.engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                   env=dict(os.environ, LMRPROBE_OUT=out))
-        self.send(f"setoption name Hash value {a.hash}\nucinewgame\nlmrprobe {a.rate} {seed}")
+        self.send(f"setoption name Hash value {a.hash}\nucinewgame\nlmrprobe {a.rate} {seed} {a.impact}")
 
     def send(self, s):
         self.p.stdin.write(s + "\n")

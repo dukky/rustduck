@@ -1531,6 +1531,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             completed_depth = d;
+            #[cfg(feature = "lmrprobe")]
+            crate::lmrprobe::iteration_done(d, best_score, &best_move.map(move_to_uci).unwrap_or_default(), search.nodes);
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
             }
@@ -2025,11 +2027,14 @@ fn negamax(
         (alpha, floor) = (0, 0);
     }
     // One call site, so the body is inlined and its 13 arguments stay put.
-    negamax_body(
+    let score = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
     )
-    .max(floor)
+    .max(floor);
+    #[cfg(feature = "lmrprobe")]
+    crate::lmrprobe::returned(ply, alpha, beta, score, cut_node, search.nodes, search.stop);
+    score
 }
 
 /// negamax after the draw and repetition checks.
@@ -2726,7 +2731,8 @@ fn negamax_body(
         } else {
             #[cfg(feature = "lmrprobe")]
             let mut raw_r = i32::MIN;
-            let reduction = if quiet
+            #[cfg_attr(not(feature = "lmrprobe"), allow(unused_mut))]
+            let mut reduction = if quiet
                 && !in_check
                 && depth >= engine.search_params.lmr_min_depth
                 && idx >= engine.search_params.lmr_min_move_index
@@ -2786,15 +2792,15 @@ fn negamax_body(
             } else {
                 0
             };
-            let reduced = reduction > 0;
-            let reduced_depth = (depth - 1 - reduction).max(0);
             #[cfg(feature = "lmrprobe")]
             {
                 search.probe_red[ply + 1] = reduction;
             }
             #[cfg(feature = "lmrprobe")]
-            if let Some(id) = (raw_r != i32::MIN && !search.stop && ply + 2 < MAX_PLY).then(|| crate::lmrprobe::sample(depth)).flatten() {
-                crate::lmrprobe::in_child(|| {
+            let probed = (raw_r != i32::MIN && !search.stop && ply + 2 < MAX_PLY).then(|| crate::lmrprobe::sample(depth)).flatten();
+            #[cfg(feature = "lmrprobe")]
+            if let Some(id) = probed {
+                let event = crate::lmrprobe::in_child(|| {
                     let bound = |b: Bound| match b { Bound::Exact => 1, Bound::Lower => 2, Bound::Upper => 3 };
                     let tt = |e: Option<crate::tt::TTEntry>, p: usize| e.map_or((0, 0, 0, 0), |e| {
                         (bound(e.bound), e.depth as i32, score_from_tt(e.score, p), e.best.is_some() as i32)
@@ -2854,34 +2860,56 @@ fn negamax_body(
                     }
                     line.push('\n');
                     crate::lmrprobe::row(&line);
-                    // Arms: full depth, as chosen, one ply less, one ply more.
-                    let mut arms = vec![0, reduction, reduction - 1, reduction + 1];
-                    arms.retain(|&r| (0..=(depth - 2).max(0)).contains(&r));
-                    arms.sort_unstable();
-                    arms.dedup();
-                    for r in arms {
-                        crate::lmrprobe::in_child(|| {
-                            search.deadline = None;
-                            search.node_limit = search.nodes + crate::lmrprobe::ARM_NODES;
-                            let start = search.nodes;
-                            let s = -negamax(board, depth - 1 - r, -alpha - 1, -alpha, ply + 1, search, engine,
-                                rep_stack, child_key, Some(mv), true, Some(gives_check), r > 0 || !cut_node);
-                            let n = search.nodes - start;
-                            let gave_up = search.stop;
-                            // A fail high at full depth is confirmed one ply deeper.
-                            let mut deeper = 0;
-                            if r == 0 && s > alpha && !gave_up {
-                                deeper = -negamax(board, depth, -alpha - 1, -alpha, ply + 1, search, engine,
-                                    rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node) - alpha;
-                                if search.stop {
-                                    deeper = 0;
-                                }
+                    // Arms: full depth for all; every reduction for those that beat
+                    // alpha there and every 16th other one. The running search is
+                    // the arm as chosen.
+                    let mut arm = |r: i32| {
+                        search.deadline = None;
+                        search.node_limit = search.nodes + crate::lmrprobe::ARM_NODES;
+                        let start = search.nodes;
+                        let s = -negamax(board, depth - 1 - r, -alpha - 1, -alpha, ply + 1, search, engine,
+                            rep_stack, child_key, Some(mv), true, Some(gives_check), r > 0 || !cut_node);
+                        let n = search.nodes - start;
+                        let gave_up = search.stop;
+                        // A fail high at full depth is confirmed one ply deeper.
+                        let mut deeper = 0;
+                        if r == 0 && s > alpha && !gave_up {
+                            deeper = -negamax(board, depth, -alpha - 1, -alpha, ply + 1, search, engine,
+                                rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node) - alpha;
+                            if search.stop {
+                                deeper = 0;
                             }
-                            crate::lmrprobe::row(&format!("A {id} {r} {} {n} {} {deeper}\n", s - alpha, gave_up as u8));
-                        });
+                        }
+                        crate::lmrprobe::row(&format!("A {id} {r} {} {n} {} {deeper}\n", s - alpha, gave_up as u8));
+                        i32::from(s > alpha && !gave_up)
+                    };
+                    let high = crate::lmrprobe::in_child(|| arm(0));
+                    if high == 1 || id % 16 == 0 {
+                        for r in (1..=(depth - 2).clamp(0, 11)).filter(|&r| r != reduction) {
+                            crate::lmrprobe::in_child(|| arm(r));
+                        }
                     }
+                    high
                 });
+                // The rest of this iteration, once as it is and once with this
+                // move searched to full depth at once.
+                if reduction > 0 && crate::lmrprobe::wants_impact(event == 1) {
+                    for full in [false, true] {
+                        if crate::lmrprobe::impact_child(id, full, ply, search.nodes) {
+                            search.deadline = None;
+                            search.node_limit = search.nodes + 4 * crate::lmrprobe::ARM_NODES;
+                            if full {
+                                reduction = 0;
+                            }
+                            break;
+                        }
+                    }
+                }
             }
+            #[cfg(feature = "lmrprobe")]
+            let probe_start = search.nodes;
+            let reduced = reduction > 0;
+            let reduced_depth = (depth - 1 - reduction).max(0);
 
             score = -negamax(
                 board,
@@ -2901,6 +2929,9 @@ fn negamax_body(
 
             #[cfg(feature = "lmrprobe")]
             {
+                if let (Some(id), true) = (probed, reduction > 0) {
+                    crate::lmrprobe::row(&format!("A {id} {reduction} {} {} {} 0\n", score - alpha, search.nodes - probe_start, search.stop as u8));
+                }
                 sib[5] += u64::from(reduced && score > alpha);
                 search.probe_red[ply + 1] = 0;
             }
