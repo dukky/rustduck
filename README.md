@@ -43,13 +43,13 @@ En Croissant, ...) as a UCI engine. It has no window of its own.
 
 | Your machine | File |
 |---|---|
-| Windows / Linux PC with AVX2 (Intel 2013+ Core, AMD Ryzen; most PCs) | `windows-x86-64-v3.exe` / `linux-x86-64-v3` |
-| Older x86-64 PC without AVX2 (or v3 will not start) | `windows-x86-64-v2.exe` / `linux-x86-64-v2` |
+| Windows / Linux PC with AVX2 (Intel 2013+ Core, AMD Ryzen; most PCs) | `windows-avx2.exe` / `linux-avx2` |
+| Older x86-64 PC without AVX2 (only if `avx2` will not start) | `windows-compat.exe` / `linux-compat` |
 | Mac with Apple Silicon (M1 and later) | `macos-arm64` |
 | Intel Mac | `macos-x86-64` |
 | Linux on ARM64, 64-bit OS (Raspberry Pi 4/5, Graviton, Ampere) | `linux-aarch64` |
 
-There is no separate AVX-512 build: the `v3` binary detects AVX-512 and VNNI (including the 256-bit
+There is no separate AVX-512 build: the `avx2` file detects AVX-512 and VNNI (including the 256-bit
 AVX-VNNI of Intel 12th gen and later) at startup and uses them when the CPU has them, for example Intel
 Ice/Tiger/Rocket Lake and Xeon Scalable, AMD Zen 4/5.
 `bench` prints the kernel in use (`NNUE SIMD`).
@@ -95,8 +95,8 @@ usual default) or `[always]`.
   thread (short time control); 8 or more threads work but have not been measured yet.
 - **Hash:** 1-2048 MB (default 256). Each search
   thread also uses a 32 MB evaluation cache, and the embedded net takes about 76 MB (40 MB in 1.0).
-- **Which binary:** `x86-64-v3` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
-  `x86-64-v2` for older ones. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
+- **Which binary:** `avx2` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
+  `compat` only for CPUs without AVX2. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
   there is no separate AVX-512 binary; `bench` prints the one in use (`NNUE SIMD`).
 - **Large pages:** on Linux the engine asks for transparent huge pages. On Windows, 1.1 and later use large
   pages if your account has the "Lock pages in memory" right, and work without it.

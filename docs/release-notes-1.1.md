@@ -16,12 +16,13 @@ this paragraph and "DRAFT". For another build, see "If another build is released
 
 | Your machine | File (`rustduck-1.1-...`) |
 |---|---|
-| Windows / Linux PC from 2013 on (Intel Haswell and later, every AMD Ryzen): **most testers** | `windows-x86-64-v3.exe` / `linux-x86-64-v3` |
-| Older x86-64 PC without AVX2 (needs SSE4.2 and POPCNT) | `windows-x86-64-v2.exe` / `linux-x86-64-v2` |
+| Windows / Linux PC from 2013 on (Intel Haswell and later, every AMD Ryzen): **most testers** | `windows-avx2.exe` / `linux-avx2` |
+| Only for x86-64 PCs without AVX2 (needs SSE4.2 and POPCNT) | `windows-compat.exe` / `linux-compat` |
 | Mac with Apple Silicon / Intel Mac | `macos-arm64` / `macos-x86-64` |
 | Linux on 64-bit ARM | `linux-aarch64` |
 
-There is no separate AVX-512 build: every x86-64 file picks the fastest network code your CPU can run when it starts.
+There is no separate AVX-512 file: the `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files were
+called `x86-64-v3` (now `avx2`) and `x86-64-v2` (now `compat`).
 
 Check a download:
 1. Compare its SHA-256 with `SHA256SUMS` (Linux `sha256sum -c SHA256SUMS --ignore-missing`, macOS
@@ -60,7 +61,7 @@ Check a download:
 - The last round of this work, on 23 and 24 December, cut the time per position by 9.5% (AVX2) and 10.1% (AVX-512) on
   a Ryzen 9600X and by 11.7% on a busy Intel server (AVX2). The new network then costs about 1%. We have no
   sound figure for the whole gain since 1.0, nor for ARM processors.
-- The two `x86-64-v3` files are built with profile-guided optimisation: the compiler uses a trial run to arrange the
+- The two `avx2` files are built with profile-guided optimisation: the compiler uses a trial run to arrange the
   code. {{Confirm for both files in the workflow's build table, or say which one is a plain build.}}
 - Windows can use large memory pages, which speeds up memory access, if your account has the "Lock pages in memory"
   right. The engine says in an `info string` whether it got them. Without the right it works as before.

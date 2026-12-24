@@ -18,16 +18,16 @@ binaries; few build from source. A submission should point them at one page:
 
   | File (`<name>-<version>-...`) | Platform | CPU requirement |
   |---|---|---|
-  | `windows-x86-64-v3.exe` | Windows | AVX2/BMI2 (Haswell, Zen 1 or newer) |
-  | `windows-x86-64-v2.exe` | Windows | POPCNT/SSE4.2 (most CPUs since 2009) |
-  | `linux-x86-64-v3` | Linux | AVX2/BMI2 |
-  | `linux-x86-64-v2` | Linux | POPCNT/SSE4.2 |
+  | `windows-avx2.exe` | Windows | AVX2/BMI2 (Haswell, Zen 1 or newer) |
+  | `windows-compat.exe` | Windows | POPCNT/SSE4.2 (most CPUs since 2009) |
+  | `linux-avx2` | Linux | AVX2/BMI2 |
+  | `linux-compat` | Linux | POPCNT/SSE4.2 |
   | `linux-aarch64` | Linux ARM64 | none |
   | `macos-arm64` | macOS, Apple Silicon | none |
   | `macos-x86-64` | macOS, Intel | AVX2 (every Mac on a supported macOS) |
 
-  `<name>` is Cargo.toml's package name. Testers should prefer `v3`, falling
-  back to `v2` if it will not start. AVX-512/VNNI kernels are chosen at
+  `<name>` is Cargo.toml's package name. Testers should prefer `avx2`, falling
+  back to `compat` if it will not start. AVX-512/VNNI kernels are chosen at
   runtime, so there is no separate AVX-512 binary. The UCI loop runs on an
   8 MB-stack thread (Windows gives the main thread only 1 MB); the Windows
   builds are also linked with `/STACK:8388608`.
@@ -125,7 +125,7 @@ Before release day:
 - [ ] Trial build of the release branch. The last one was for 88045c3c, before the new network. It starts 27 jobs and took
       8 minutes on an idle queue, so it waits for the rating run:
       `gh workflow run release.yml --ref release-1.1-prep-1224 -f version=1.1-rc`
-- [ ] Owner, with the trial's Windows v3 file: add it to a GUI, analyse and stop, play one game at 40 moves in 15 minutes
+- [ ] Owner, with the trial's Windows `avx2` file: add it to a GUI, analyse and stop, play one game at 40 moves in 15 minutes
       and one with 4 threads.
 
 ### Release day, build e5678c94
@@ -141,13 +141,13 @@ Run in the main checkout.
    git switch release-1.1-prep-1224
    grep -nE '\[(RATING|LOW|HIGH|GAMES|ATTEMPT)\]|\{\{|DRAFT' README.md docs/release-notes-1.1.md docs/release-1.1-*.md
    ```
-   If there was no trial build, assume profile-guided v3 files and check that in step 5.
+   If there was no trial build, assume profile-guided `avx2` files and check that in step 5.
 3. After the owner's yes, bring it to `main`. The diff must be empty and the bench 131490:
    ```bash
    git switch main && git pull --ff-only && git merge --no-ff release-1.1-prep-1224
    git diff --stat e5678c94 HEAD -- src net
    cargo test --release && python3 scripts/check_bench.py
-   git push origin main
+   git push git@github.com:dukky/rustduck.git main   # SSH: the branch changes release.yml
    ```
    If the diff is not empty, `main` has moved on: do not push the merge; tag the branch in step 4 instead
    (`git tag -a v1.1 -m "Rustduck 1.1" release-1.1-prep-1224`).
@@ -156,7 +156,7 @@ Run in the main checkout.
    git tag -a v1.1 -m "Rustduck 1.1" && git push origin v1.1
    gh run list --workflow release.yml --limit 1
    ```
-5. Check the draft: 7 binaries and `SHA256SUMS`, every bench 131490, both v3 files "profile-guided build". Put the page
+5. Check the draft: 7 binaries and `SHA256SUMS`, every bench 131490, both `avx2` files "profile-guided build". Put the page
    text above the build table:
    ```bash
    gh release view v1.1 --json body -q .body > /tmp/table.md
@@ -225,10 +225,10 @@ gave 3713 [3700, 3725], and 1,500 games on the same play that night gave 3695. S
   1.6 more on attempt 3.
 - Publish the ordinary 95% interval, the attempt number and every failed attempt.
 
-### Profile-guided v3 builds
-The v3 files are built with a profile (`scripts/build-pgo.sh`), which needs a runner that has every SIMD path. The
+### Profile-guided `avx2` files
+The `avx2` files are built with a profile (`scripts/build-pgo.sh`), which needs a runner that has every SIMD path. The
 workflow tries 8 Linux and 12 Windows runners. On 22 Dec 2 of 5 and 1 of 5 fitted; at those (rough) rates all tries fail
-about 2% and 7% of the time, and the plain v3 build ships instead, with a warning. `bench` and `evalhash` of the profiled
+about 2% and 7% of the time, and the plain build ships instead, with a warning. `bench` and `evalhash` of the profiled
 file must equal the plain build's, or its job fails. If the draft says "plain, not PGO" for a file, delete the draft and
 use "Re-run all jobs" on the run, or accept the plain file (2-4% slower).
 
