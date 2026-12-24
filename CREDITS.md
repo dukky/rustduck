@@ -42,12 +42,12 @@ If you believe something is missing or wrong, please open an issue.
 - **Transposition-table replacement**: the age-penalised, depth-preferred scheme is textbook. Its same-key slack of 4 plies
   matches Stockfish's value and was kept after our own Elo grid found 2 and 6 no better; its age weight
   (10) comes from that grid (see `docs/provenance-review.md`, items 2a-2c).
-- **Singular extension parameters**: the technique is textbook (see above). Its margin and minimum depth are
-  tuned by our own SPSA; its TT-depth requirement, verification depth, multi-cut return and negative
-  extension originally matched one public engine's code of about 2020. We measured them one at a time in our
-  own grid. Rustduck 1.0 shipped two of them changed (verification depth and TT-depth requirement), but
-  neither change held up in longer tests, so in 1.1 all four are back at their original values, now kept on
-  our own measurements (`docs/provenance-review.md`, items 3d, 4l, 5a and 5g).
+- **Singular extension parameters**: the technique is textbook (see above). All six originally matched one
+  public engine's code of about 2020. In 1.1 two of them have moved by our own SPSA: the margin (from 2 to 1.75 cp per
+  ply of depth) and the minimum depth (from 8 to 7). The other four have their original values: TT-depth
+  requirement (3 plies), verification depth, multi-cut return and negative extension (1 ply). We measured these four
+  one at a time in our own grid. Rustduck 1.0 shipped the first two of the four changed; both changes were undone
+  after longer tests of the groups they belonged to (`docs/provenance-review.md`, items 3d, 4l, 5a, 5g and 5h).
 - **Correction history** (learned corrections to the static eval, keyed by slices of the position): a
   publicly described technique used by several open-source engines (we have not established who first
   published it; corrections welcome). Our tables, update rule and SPSA-tuned weights are our own
