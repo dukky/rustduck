@@ -1,0 +1,16 @@
+COLD LIST (written before counts, before reading any notes)
+A LMR child eval wasted (child then exits on TT/draw)         3% of net evals
+B accumulator passes for a ply read only once, never evaluated 20% of passes (two plies could be one pass, rows cancel)
+C quiets generated, never looked at (TT move/capture cut)     45% of main nodes
+D picker SEE for captures never yielded                       60% of picker SEE
+E SEE asked twice same move same node (bad caps, probcut, qs tt) 10% of SEE
+F make/undo of children that return at once on TT/draw        20% of makes
+G threat maps unused                                          40% of maps
+H upcoming-repetition scans that find nothing                 99%+
+I check test repeated by legal_state                          100% of generations
+J child prefetches never probed                               50%
+K nodes from LMR re-search                                    5%
+L quiets scored but never yielded                             70%
+M net evals repeated after eviction                           3%
+N qs stand pat that decided nothing                           15% of qs evals
+O razor/handoff: probe+eval+corr done twice                   5% of nodes

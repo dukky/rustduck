@@ -893,14 +893,39 @@ impl MovePicker {
             lost[3] = guarded & (v[0] | v[1] | v[2]);
             lost[4] = guarded & (v[0] | v[1] | v[2] | v[3]);
         }
+        let kind_of = |mv: Move| if mv.is_en_passant() { 1 } else { board.squares[mv.to() as usize].map_or(0, |p| match p.kind { PieceType::Pawn => 1, PieceType::Knight | PieceType::Bishop => 2, PieceType::Rook => 3, _ => 4 }) };
+        let mut tier = [0u32; 5];
+        for &mv in moves.iter() { if (lost[mover_kind(board, mv)] >> mv.to()) & 1 == 0 { tier[kind_of(mv)] += 1; } }
+        if !captures_only && picker.tt_move.is_some() { crate::cnt!("see.main_at_ttmove_nodes", moves.len()); }
         for mv in moves.iter().copied() {
             if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
+                cnt!("see.picker_skipped_lost");
                 debug_assert!(see(board, mv) < 0);
                 continue;
             }
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
             let see_score = see(board, mv);
+            {
+                let alone = tier[kind_of(mv)] == 1;
+                let at = board.squares[mv.from() as usize].map_or(0, |p| piece_value(p.kind));
+                let vi = board.squares[mv.to() as usize].map_or(if mv.is_en_passant() { 100 } else { 0 }, |p| piece_value(p.kind));
+                let sure = mv.promotion().is_none() && vi >= at;
+                let plain = mv.promotion().is_none() && !mv.is_en_passant();
+                let free = plain && picker.maps.all != 0 && picker.maps.all & (1 << mv.from() | 1 << mv.to()) == 0;
+                assert!(!free || see_score == vi);
+                if !captures_only { match (free, alone && sure) { (true, _) => crate::cnt!("known.main.free"), (_, true) => crate::cnt!("known.main.alone_sure_notfree"), _ => crate::cnt!("known.main.need_see") }
+                    if !free && !(alone && sure) && picker.tt_move.is_some() { crate::cnt!("known.main.need_see_at_ttmove_node"); } }
+                assert!(!sure || see_score >= 0);
+                match (captures_only, alone, sure) {
+                    (true, true, true) => crate::cnt!("tier.qs.alone_sure"), (true, true, false) => crate::cnt!("tier.qs.alone_unsure"),
+                    (true, false, true) => crate::cnt!("tier.qs.shared_sure"), (true, false, false) => crate::cnt!("tier.qs.shared_unsure"),
+                    (false, true, true) => crate::cnt!("tier.main.alone_sure"), (false, true, false) => crate::cnt!("tier.main.alone_unsure"),
+                    (false, false, true) => crate::cnt!("tier.main.shared_sure"), (false, false, false) => crate::cnt!("tier.main.shared_unsure"),
+                }
+                if !alone && !sure && see_score < 0 && captures_only { crate::cnt!("tier.qs.shared_unsure_losing"); }
+            }
+            if captures_only { cnt!("see.picker_qs_probcut"); } else { cnt!("see.picker_main"); }
             // Both capture-only callers discard the entire losing stage.
             // TT moves above still use the caller's own SEE threshold.
             if captures_only && see_score < 0 {
@@ -1105,6 +1130,7 @@ fn prefetched_child_key(early: u64, key: u64, board: &Board, mv: Move, undo: Und
 /// be made (nor be legal). Returns the key they are requested for.
 #[inline(always)]
 fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u64 {
+    crate::cnt!("prefetch.child");
     let child = approx_child_hash(key, board, mv, &engine.zobrist);
     engine.tt.prefetch(child);
     engine.eval_cache.prefetch(child);
@@ -1903,6 +1929,8 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+use crate::cnt;
+use crate::count::{self, exit, Exit, Why};
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -1928,6 +1956,8 @@ fn negamax(
         );
     }
     search.nodes += 1;
+    exit(Exit::Other);
+    cnt!("nm.calls");
     if search.should_stop() {
         cold_path();
         return 0;
@@ -1938,16 +1968,20 @@ fn negamax(
         return eval_for_side(board);
     }
 
+    exit(Exit::Draw);
     if board.halfmove_clock >= 100 {
         return fifty_move_score(board, ply);
     }
+    if board.halfmove_clock >= 4 { cnt!("rep.nm.scans"); cnt!("rep.nm.steps", (board.halfmove_clock as usize / 2).min(rep_stack.len() / 2)); }
     if is_repetition(rep_stack, key, board.halfmove_clock) {
+        cnt!("rep.nm.hits");
         return 0;
     }
     if is_insufficient_material(board) {
         return insufficient_material_score(board, ply);
     }
     let (mut alpha, mut floor) = (alpha, -INF);
+    if alpha < 0 { cnt!("cyc.nm.asked"); let l = (board.halfmove_clock as usize).min(rep_stack.len() - 1 - search.null_idx); if l >= 3 { cnt!("cyc.nm.scans"); cnt!("cyc.nm.steps", (l - 1) / 2); } }
     if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
         if beta <= 0 {
             return 0;
@@ -1957,8 +1991,10 @@ fn negamax(
         // A fail-low value below 0 would tell the parent its opponent cannot
         // draw here and could cut it off wrongly. The TT keeps the unclamped
         // bound (the draw is path-dependent, the subtree's bound is not).
+        cnt!("cyc.nm.hits");
         (alpha, floor) = (0, 0);
     }
+    exit(Exit::Other);
     // One call site, so the body is inlined and its 13 arguments stay put.
     negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
@@ -2044,6 +2080,7 @@ fn negamax_body(
     let excluded = search.excluded[ply];
     if depth <= 0 {
         if excluded.is_none() {
+            cnt!("nm.to_qs");
             return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
         }
         depth = 1;
@@ -2064,9 +2101,9 @@ fn negamax_body(
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => { exit(Exit::TtCut); cnt!("nm.ttcut"); if in_check { cnt!("nm.ttcut_incheck"); } else if entry.depth as i32 > needed { cnt!("nm.ttcut_deeper"); } return tt_score },
+                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => { exit(Exit::TtCut); cnt!("nm.ttcut"); if in_check { cnt!("nm.ttcut_incheck"); } else if entry.depth as i32 > needed { cnt!("nm.ttcut_deeper"); } return tt_score },
+                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => { exit(Exit::TtCut); cnt!("nm.ttcut"); if in_check { cnt!("nm.ttcut_incheck"); } else if entry.depth as i32 > needed { cnt!("nm.ttcut_deeper"); } return tt_score },
                 _ => {}
             }
         }
@@ -2095,12 +2132,18 @@ fn negamax_body(
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    if in_check { cnt!("nm.incheck"); } else { cnt!("nm.evals"); }
+    if excluded.is_some() { cnt!("nm.singular_nodes"); }
+    let net0 = count::NET.get();
+    count::WHY.set(Why::Main);
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
             .and_then(|entry| entry.static_eval())
+            .map(|e| { cnt!("nm.eval_from_tt"); e })
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    let fresh = count::NET.get() != net0;
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -2122,6 +2165,7 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
+                cnt!("nm.razor"); if fresh { cnt!("net.use.nm_razor"); }
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
         }
@@ -2140,6 +2184,8 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             if se - margin >= beta {
+                cnt!("nm.rfp"); if fresh { cnt!("net.use.nm_rfp"); }
+                exit(Exit::Rfp);
                 return se;
             }
         }
@@ -2171,6 +2217,7 @@ fn negamax_body(
                 board.fullmove_number = board.fullmove_number.saturating_add(1);
             }
 
+            cnt!("nm.null_tried");
             let child_key = null_move_hash(key, old_ep, &engine.zobrist);
             if !crate::emit::vector_lists() {
                 engine.tt.prefetch(child_key);
@@ -2210,6 +2257,8 @@ fn negamax_body(
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
+                cnt!("nm.nullcut"); if fresh { cnt!("net.use.nm_nullcut"); }
+                exit(Exit::Null);
                 return if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
             }
         }
@@ -2235,6 +2284,7 @@ fn negamax_body(
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             cold_path();
             let see_threshold = probcut_beta - se;
+            cnt!("probcut.nodes");
             board.generate_legal_moves(true, &mut search.move_buf);
             let mut picker = MovePicker::new(
                 board,
@@ -2248,9 +2298,11 @@ fn negamax_body(
                 &mut search.move_buf,
             );
             while let Some((mv, _)) = picker.next(board, engine) {
+                cnt!("see.repeat_probcut");
                 if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
+                cnt!("probcut.searched");
                 let undo = board.make_move(mv);
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
@@ -2291,6 +2343,8 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    cnt!("probcut.cut");
+                    exit(Exit::Probcut);
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2311,10 +2365,16 @@ fn negamax_body(
     let pawn_slot = pawn_slot(board);
     // All enemy attacks together also settle the king's moves in the generator
     // (an empty map means none was computed: the threat features are off).
+    cnt!("main.nodes");
+    if tt_move.is_some() { cnt!("main.nodes_with_ttmove"); }
+    if fresh { cnt!("net.use.nm_main"); }
+    if depth <= 2 { cnt!("main.nodes_d1_2"); }
+    count::main_gen(key);
     let maps = node_threat_maps(board, &engine.search_params);
     board.generate_legal_moves_with(false, (maps.all != 0).then_some(maps.all), &mut search.move_buf);
     if search.move_buf.is_empty() {
         cold_path();
+        exit(Exit::NoMoves);
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
@@ -2333,6 +2393,14 @@ fn negamax_body(
     );
 
     prefetch_captures(key, board, &picker, engine);
+    let n_caps = search.move_buf.len();
+    let n_quiets = picker.bufs.unscored_quiets.len();
+    cnt!("main.quiets_generated", n_quiets);
+    cnt!("main.prefetch_captures", picker.bufs.good_captures.len());
+    let mut last_stage = 0usize; // 1 tt, 2 good capture, 3 quiets, 4 bad captures
+    let (mut quiets_yielded, mut caps_yielded) = (0u64, 0u64);
+    let mut scored = false;
+    let _ = n_caps;
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -2366,6 +2434,7 @@ fn negamax_body(
                 m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
             };
             if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
+                cnt!("main.futile_all_dropped", picker.bufs.unscored_quiets.len()); cnt!("main.futile_nodes");
                 picker.bufs.unscored_quiets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
@@ -2380,13 +2449,17 @@ fn negamax_body(
                 }
             }
         }
+        if picker.quiets_next() && !scored { scored = true; cnt!("main.nodes_scoring_quiets"); cnt!("main.quiets_scored", picker.bufs.unscored_quiets.len()); }
         let Some((mv, stage)) = picker.next(board, engine) else {
             break;
         };
+        last_stage = match stage { Stage::Tt => 1, Stage::GoodCapture => 2, Stage::PriorityQuiet | Stage::Quiet => 3, Stage::BadCapture => 4 };
+        if last_stage == 3 { quiets_yielded += 1; } else if last_stage != 1 { caps_yielded += 1; }
         if Some(mv) == excluded {
             cold_path();
             continue;
         }
+        cnt!("main.moves_yielded");
         // Start the child's TT/eval-cache loads before the pruning checks
         // and make_move; the exact-key prefetch below covers the rest.
         let early = prefetch_child(key, board, mv, engine);
@@ -2411,6 +2484,7 @@ fn negamax_body(
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    cnt!("main.singular_tests");
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
@@ -2582,7 +2656,9 @@ fn negamax_body(
             let attacked = picker.maps.all;
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
+            if !safe { cnt!("see.quiet"); } else { cnt!("see.quiet_skipped_safe"); }
             if !safe && !see_ge(board, mv, threshold) {
+                cnt!("see.quiet_pruned");
                 continue;
             }
         }
@@ -2600,7 +2676,7 @@ fn negamax_body(
             && depth <= crate::tunables::see_capture_max_depth()
             && idx > 0
             && best > -(MATE_SCORE - 1000)
-            && !see_ge(
+            && !see_ge_counted(
                 board,
                 mv,
                 -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
@@ -2623,9 +2699,11 @@ fn negamax_body(
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
+            st.mark(1 | 2 * engine.eval_cache.holds(child_key) as u8 | 4 * board.is_in_check(board.side_to_move) as u8);
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        cnt!("make.main"); let (mut lmr_fresh, mut lmr_moot) = (false, false);
 
         let mut score;
         if idx == 0 {
@@ -2705,10 +2783,18 @@ fn negamax_body(
                 // A move whose static result already reaches (nearly) alpha is
                 // where a reduction hides a fail high: reduce it one ply less.
                 // The child evaluates itself from the same cache entry anyway.
-                if !gives_check
-                    && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin()
-                {
-                    r -= crate::tunables::lmr_child_eval_1024();
+                if !gives_check {
+                    cnt!("lmrchild.asked");
+                    count::WHY.set(Why::LmrChild);
+                    let n0 = count::NET.get();
+                    if let Some(e) = engine.tt.probe(child_key).and_then(|e| e.static_eval()) { let _ = e; cnt!("lmrchild.tt_had_it"); }
+                    let v = -engine.eval_cache.eval(board, child_key);
+                    lmr_fresh = count::NET.get() != n0;
+                    let fin = |r: i32| (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE).clamp(0, (depth - 2).max(0));
+                    if fin(r) == fin(r - crate::tunables::lmr_child_eval_1024()) { cnt!("lmrchild.cannot_matter"); if lmr_fresh { cnt!("lmrchild.cannot_matter_fresh"); lmr_moot = true; } }
+                    if v > alpha - crate::tunables::lmr_child_eval_margin() {
+                        r -= crate::tunables::lmr_child_eval_1024();
+                    }
                 }
                 // Round once; with whole-ply terms any offset in 0..1024 is exact.
                 let r = (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE);
@@ -2756,7 +2842,12 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            if lmr_fresh {
+                cnt!("lmrchild.fresh");
+                if matches!(count::EXIT.get(), Exit::TtCut | Exit::Draw) { cnt!("lmrchild.fresh_then_child_ttcut_or_draw"); if lmr_moot { cnt!("lmrchild.pure_waste"); } }
+            }
             if reduced && score > alpha && !search.stop {
+                cnt!("make.lmr_researches");
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2775,6 +2866,7 @@ fn negamax_body(
             }
 
             if score > alpha && score < beta && !search.stop {
+                cnt!("make.pv_researches");
                 score = -negamax(
                     board,
                     depth - 1,
@@ -2793,6 +2885,7 @@ fn negamax_body(
             }
         }
 
+        count::child_done("main");
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -2858,6 +2951,11 @@ fn negamax_body(
                     tt_pv,
                 );
             }
+            exit(Exit::Main);
+            match last_stage { 1 => { cnt!("main.cut_at_ttmove"); cnt!("main.cut_at_ttmove_see", picker.bufs.good_captures.len() + picker.bufs.bad_captures.len()); cnt!("main.cut_at_ttmove_unused_quiets", n_quiets); }, 2 => { cnt!("main.cut_at_goodcapture"); cnt!("main.cut_at_goodcapture_unused_quiets", n_quiets); }
+                3 => cnt!("main.cut_at_quiet"), _ => cnt!("main.cut_at_badcapture") }
+            if last_stage < 3 && !quiet { cnt!("main.threatmaps_not_read"); }
+            cnt!("main.quiets_yielded", quiets_yielded); cnt!("main.caps_yielded", caps_yielded);
             return alpha;
         }
         if quiet {
@@ -2868,6 +2966,9 @@ fn negamax_body(
         idx += 1;
     }
 
+    exit(Exit::Main);
+    cnt!("main.no_cut");
+    cnt!("main.quiets_yielded", quiets_yielded); cnt!("main.caps_yielded", caps_yielded);
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -2914,6 +3015,7 @@ struct AfterNegamax {
 /// 98% of the stalemates met in searches of recorded games.
 #[inline]
 fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
+    crate::cnt!("qs.stalemate_asked");
     let own = &board.bb.pieces[color_index(board.side_to_move)];
     own[1] | own[2] | own[3] | own[4] == 0 && no_king_or_pawn_move(board, moves)
 }
@@ -2921,6 +3023,7 @@ fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
 #[cold]
 #[inline(never)]
 fn no_king_or_pawn_move(board: &mut Board, moves: &mut Vec<Move>) -> bool {
+    crate::cnt!("qs.stalemate_worked");
     let us = board.side_to_move;
     let Some(king) = board.king_square(us) else { return false };
     let mut escapes = crate::bitboard::KING_ATTACKS[king as usize] & !board.bb.occ[color_index(us)];
@@ -2954,9 +3057,12 @@ fn quiescence(
         return rules::quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
     }
     // A handoff is the position negamax already counted: count it once.
+    let handed = handoff.is_some();
     if handoff.is_none() {
         search.nodes += 1;
+        exit(Exit::Other);
     }
+    cnt!("qs.calls");
     if search.should_stop() {
         cold_path();
         return 0;
@@ -2964,10 +3070,12 @@ fn quiescence(
 
     let mut floor = -INF;
     if handoff.is_none() {
+        exit(Exit::Draw);
         if board.halfmove_clock >= 100 {
             return fifty_move_score(board, ply);
         }
 
+        if board.halfmove_clock >= 4 { cnt!("rep.qs.scans"); cnt!("rep.qs.steps", (board.halfmove_clock as usize / 2).min(rep_stack.len() / 2)); }
         if is_repetition(rep_stack, key, board.halfmove_clock) {
             return 0;
         }
@@ -2984,6 +3092,7 @@ fn quiescence(
                 return alpha;
             }
         }
+        exit(Exit::Other);
     }
 
     let alpha_orig = alpha;
@@ -2996,9 +3105,9 @@ fn quiescence(
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
-                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
+                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => { exit(Exit::TtCut); if handed { cnt!("qs.ttcut_handed"); } else { cnt!("qs.ttcut"); } return tt_score.max(floor) },
+                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => { exit(Exit::TtCut); if handed { cnt!("qs.ttcut_handed"); } else { cnt!("qs.ttcut"); } return tt_score.max(floor) },
+                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => { exit(Exit::TtCut); if handed { cnt!("qs.ttcut_handed"); } else { cnt!("qs.ttcut"); } return tt_score.max(floor) },
                 _ => {}
             }
         }
@@ -3007,12 +3116,17 @@ fn quiescence(
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    if in_check { cnt!("qs.incheck"); } else { cnt!("qs.evals"); }
+    let net0 = count::NET.get();
+    count::WHY.set(Why::Qs);
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
             .and_then(|entry| entry.static_eval())
+            .map(|e| { cnt!("qs.eval_from_tt"); e })
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    let fresh = count::NET.get() != net0;
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .zip(corr_idx)
@@ -3024,6 +3138,8 @@ fn quiescence(
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
+            cnt!("qs.standpat_cut"); if fresh { cnt!("net.use.qs_standpat_cut"); }
+            exit(Exit::StandPat);
             if stalemated(board, &mut search.move_buf) {
                 return 0;
             }
@@ -3031,12 +3147,19 @@ fn quiescence(
         }
         best = best.max(stand_pat);
         if stand_pat > alpha {
+            if fresh { cnt!("net.use.qs_raised_alpha"); }
             alpha = stand_pat;
         }
     }
 
     board.generate_legal_moves(!in_check, &mut search.move_buf);
+    cnt!("qs.gen");
+    if !in_check && search.move_buf.is_empty() { cnt!("qs.gen_no_captures"); }
+    let n_gen = search.move_buf.len();
+    let sp = static_eval;
     if search.move_buf.is_empty() {
+        exit(Exit::NoMoves);
+        if fresh && best <= alpha_orig { cnt!("net.use.qs_value_only"); }
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
@@ -3070,20 +3193,32 @@ fn quiescence(
         prefetch_captures(key, board, &picker, engine);
     }
 
+    if in_check { cnt!("qs.evasion_nodes"); cnt!("qs.evasions", n_gen); } else {
+        cnt!("qs.capnodes"); cnt!("qs.caps", n_gen);
+        cnt!("qs.good_caps", picker.bufs.good_captures.len() + picker.tt_move.is_some() as usize);
+        if picker.bufs.good_captures.is_empty() && picker.tt_move.is_none() { cnt!("qs.capnodes_nothing_to_search"); }
+        if picker.tt_move.is_some() { cnt!("qs.capnodes_with_ttmove"); }
+    }
+    let mut n_yield = 0u64;
     while let Some((mv, stage)) = picker.next(board, engine) {
+        n_yield += 1;
+        if !in_check && stage == Stage::Tt { cnt!("see.qs_ttmove"); }
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
         }
         let early = prefetch_child(key, board, mv, engine);
 
+        let mv_is_plain_capture = is_capture_move(board, mv) && !mv.is_en_passant();
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
+            st.mark(1 | 2 * engine.eval_cache.holds(child_key) as u8 | 4 * board.is_in_check(board.side_to_move) as u8);
         }
         rep_stack.push(child_key);
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
+        cnt!("make.qs"); count::child_done("qs"); if mv_is_plain_capture { cnt!("make.qs.capture"); if matches!(count::EXIT.get(), Exit::TtCut) { cnt!("make.qs.capture_child_ttcut"); } }
         rep_stack.pop();
         board.undo_move(mv, undo);
 
@@ -3093,6 +3228,9 @@ fn quiescence(
         }
 
         if score >= beta {
+            exit(Exit::Main);
+            if !in_check { cnt!("qs.cut"); cnt!("qs.cut_yielded", n_yield); if n_yield == 1 { cnt!("qs.cut_first"); } }
+            if fresh && sp.is_some_and(|v| v <= alpha_orig) { cnt!("net.use.qs_none_capture_cut"); }
             engine
                 .tt
                 .store(
@@ -3113,6 +3251,9 @@ fn quiescence(
         }
     }
 
+    exit(Exit::Main);
+    if !in_check { cnt!("qs.nocut"); cnt!("qs.nocut_yielded", n_yield); }
+    if fresh && sp.is_some_and(|v| v <= alpha_orig) { if sp.is_some_and(|v| v < best) { cnt!("net.use.qs_none_capture_better"); } else { cnt!("net.use.qs_value_only"); } }
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
     let best = if best == -INF { alpha } else { best };
@@ -3561,6 +3702,10 @@ fn see(board: &Board, mv: Move) -> i32 {
 /// as much of the swap list as the answer needs. The value at each ply is
 /// `min(gain[d], -A[d + 1])`, so the test alternates between
 /// `gain >= bound` and `gain <= bound`, flipping the bound's sign every ply.
+fn see_ge_counted(board: &Board, mv: Move, threshold: i32) -> bool {
+    crate::cnt!("see.repeat_badcapture");
+    see_ge(board, mv, threshold)
+}
 fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
     use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
 

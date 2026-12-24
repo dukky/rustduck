@@ -78,11 +78,13 @@ impl EvalCache {
         let _ = ptr;
     }
 
+    pub(crate) fn holds(&self, key: u64) -> bool { self.entries.at(key).get(key).is_some() }
+
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
         match self.entries.at(key).get(key) {
-            Some(eval) => eval,
+            Some(eval) => { crate::cnt!("evalcache.hit"); eval }
             None => self.miss(board, key),
         }
     }
@@ -95,6 +97,7 @@ impl EvalCache {
         // too, so they are memoised the same way (the cache is cleared
         // whenever the evaluator changes). The search consumes side-to-move
         // evals, which is what the net gives.
+        crate::count::net_eval(key); crate::count::placement(board);
         let eval = match &board.nnue {
             Some(st) => nnue_for_side(board, st),
             None => eval_for_side_cached(board, &mut self.pawns),

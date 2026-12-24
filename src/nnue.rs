@@ -1734,6 +1734,11 @@ struct Slot {
     refresh: [bool; 2],
     /// Which perspectives of this ply's accumulator are computed (bit `pi`).
     valid: Cell<u8>,
+    /// Counting: times read as a source, and whether evaluated itself; how it was computed.
+    reads: Cell<[u32; 2]>,
+    evald: Cell<bool>,
+    mark: Cell<u8>,
+    inter: Cell<u8>,
     bb: PieceBBs,
 }
 
@@ -1743,6 +1748,10 @@ impl Slot {
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
         valid: Cell::new(0),
+        reads: Cell::new([0; 2]),
+        evald: Cell::new(false),
+        mark: Cell::new(0),
+        inter: Cell::new(0),
         bb: [[0; 6]; 2],
     };
 
@@ -1859,6 +1868,7 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        slot.reads.set([0; 2]); slot.evald.set(false); slot.mark.set(0); slot.inter.set(0);
         if L::REFRESH {
             let delta = &slot.delta;
             slot.ctx = below[self.top - 1].ctx;
@@ -1955,9 +1965,33 @@ impl<L: Layout> NnueState<L> {
         }
     }
 
+    pub(crate) fn mark(&self, v: u8) { self.stack.borrow()[self.top].mark.set(v); }
     /// Called by `undo_move`.
     #[inline]
     pub(crate) fn pop(&mut self) {
+        {
+            let st = self.stack.borrow();
+            let m = &st[self.top];
+            crate::cnt!("acc.plies");
+            let mk = m.mark.get();
+            if mk != 0 {
+                let used = m.valid.get() != 0;
+                match (mk & 4 != 0, mk & 2 != 0, used) {
+                    (true, _, true) => crate::cnt!("rows.incheck_used"), (true, _, false) => crate::cnt!("rows.incheck_unused"),
+                    (false, true, true) => crate::cnt!("rows.evalcached_used"), (false, true, false) => crate::cnt!("rows.evalcached_unused"),
+                    (false, false, true) => crate::cnt!("rows.notcached_used"), (false, false, false) => crate::cnt!("rows.notcached_unused"),
+                }
+            }
+            if m.valid.get() != 0 { crate::cnt!("acc.plies_computed"); } else { crate::cnt!("acc.plies_never_computed"); }
+            for pi in 0..2 {
+                if m.inter.get() >> pi & 1 != 0 {
+                    crate::cnt!("acc.inter");
+                    if m.refresh[pi] { crate::cnt!("acc.inter_refresh"); }
+                    if m.evald.get() { crate::cnt!("acc.inter_later_evaluated"); }
+                    else { match m.reads.get()[pi] { 0 => crate::cnt!("acc.inter_read0"), 1 => { crate::cnt!("acc.inter_read1"); if !m.refresh[pi] { crate::cnt!("acc.inter_read1_plain"); } }, 2 => crate::cnt!("acc.inter_read2"), _ => crate::cnt!("acc.inter_read3plus") } }
+                }
+            }
+        }
         self.top -= 1;
     }
 
@@ -1989,6 +2023,10 @@ impl<L: Layout> NnueState<L> {
         let mut accs = self.accs.borrow_mut();
         for k in first[0].min(first[1])..=target {
             let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
+            for pi in 0..2 { if pis >> pi & 1 != 0 {
+                stack[k].inter.set(stack[k].inter.get() | if k < self.top { 1 << pi } else { 0 });
+                if L::REFRESH && stack[k].refresh[pi] { crate::cnt!("acc.pass.refresh"); } else { crate::cnt!("acc.pass.update"); let mut r = stack[k-1].reads.get(); r[pi] += 1; stack[k-1].reads.set(r); }
+            } }
             let (lo, hi) = accs.split_at_mut(k);
             apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0] }, &self.cache, pis);
             stack[k].valid.set(stack[k].valid.get() | pis);
@@ -2017,6 +2055,9 @@ impl<L: Layout> NnueState<L> {
                 }
             }
             m.valid.set(BOTH);
+            m.evald.set(true);
+            crate::cnt!("acc.eval_fused");
+            for pi in 0..2 { if L::REFRESH && m.refresh[pi] { crate::cnt!("acc.pass.refresh"); } else { crate::cnt!("acc.pass.update"); let mut r = stack[k].reads.get(); r[pi] += 1; stack[k].reads.set(r); } }
             let b = bucket(pieces);
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
@@ -2038,6 +2079,9 @@ impl<L: Layout> NnueState<L> {
             let sum = apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, None, BOTH);
             return finish(net, b, sum);
         }
+        crate::cnt!("acc.eval_separate");
+        if m.valid.get() == BOTH { crate::cnt!("acc.eval_acc_was_ready"); }
+        m.evald.set(true);
         drop(stack);
         self.materialise();
         let accs = self.accs.borrow();

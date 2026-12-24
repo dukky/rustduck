@@ -5,6 +5,7 @@ mod datagen;
 mod emit;
 mod eval;
 mod evalcache;
+mod count;
 mod eval_params;
 mod hugebox;
 mod hugemem;
@@ -1560,6 +1561,7 @@ fn uci_main() {
         if cmd == "ucinewgame" {
             board.set_startpos();
             engine.clear_for_new_game();
+            count::new_game(); count::new_game2();
             continue;
         }
         if cmd.starts_with("setoption") {
@@ -1573,6 +1575,7 @@ fn uci_main() {
         if cmd == "go" || cmd.starts_with("go ") {
             go_seq += 1;
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
+            count::new_go();
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
@@ -1615,6 +1618,7 @@ fn uci_main() {
             syzygy::handle_tbprobe(&mut board, &engine);
             continue;
         }
+        if cmd == "counts" { count::dump(); flush_stdout(); continue; }
         if cmd.starts_with("bench") {
             handle_bench(cmd, &mut board, &mut engine);
             continue;
