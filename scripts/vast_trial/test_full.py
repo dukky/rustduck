@@ -529,6 +529,12 @@ class Case(test_trial.Case):
         self.assertEqual((rc, "  2 XX" in text, "  1 XX" in text), (0, True, False), text)
         self.assertFalse([b for m, p, b in self.vast.log if p == "/v0/bundles/" and b.get("type") == "bid" and "dph_total" in b])
         self.assertNotIn("  2 XX", self.split_cli("--cap", "2.70")[1])        # 0.918 only for the named one
+        self.assertIn("No machine", self.split_cli("--cap", "2.70", "--bid", "0.05")[1])      # under every minimum: refused, not raised
+        T.STATE.mkdir(parents=True, exist_ok=True)
+        held = full.alone()
+        self.assertIn("Dry run", self.split_cli("--cap", "2.70")[1])
+        self.assertIn("being watched already", self.split_cli("--cap", "2.70", "--rent")[1])
+        held.close()
         self.assertIn("Machine 3 is not offered", self.split_cli("--cap", "2.70", "--machine", "3")[1])
         real = self.vast.answer
         self.vast.answer = lambda m, p, *a: (200, {"credit": 1.0}) if p.startswith("/v0/users/current") else real(m, p, *a)

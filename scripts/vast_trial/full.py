@@ -132,6 +132,8 @@ def split_plan(api, gpus, dollars, done, stages, lim, bid=None, extra=0.0):
         for o in found.values():
             if re.search(r"E[57]-|GOLD [56]|Silver|EPYC 7[0-9][0-9]1", str(o.get("cpu_name")), re.I):
                 continue
+            if bid and lim.bid and bid < float(o["min_bid"]) + 0.005:
+                continue        # a named bid is never raised
             rows = []
             for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5, 1.6, 1.7, 1.85, 2.0)]):
                 minutes = money_minutes(x, dollars, lim)
@@ -745,7 +747,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     whole = sum(POSITIONS[:stages])
     home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.AGENTS / f"kb64a-{a.shape}/full"
     api = connect_api(a.key_file)
-    lock = alone()
+    lock = alone() if a.rent else None      # a dry run must not stand in the way of an order
     if api.labelled(PREFIX):
         raise T.Stop("a machine of this mode exists: use attach, or cleanup")
     used = home.exists() and any(home.iterdir())
