@@ -50,6 +50,7 @@ SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
 SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 2.70, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
 RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
+REFUSALS = 24               # orders that Vast refuses, or looks for a named machine in between, before the tool gives up
 SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape; without the small net's warm start
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
@@ -612,10 +613,12 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
         problem = e
     finally:
         if not trains:
-            # Before the download only the image and the compiler were fetched, as in the trial.
-            fetched = extra if "download" in m.begun else T.traffic(offer)
+            # Before the download only the image and the compiler were fetched, as in the trial; nothing after a refused order.
+            fetched = extra if "download" in m.begun else 0 if str(problem).startswith("renting refused") else T.traffic(offer)
             gone = finish(api, ledger, label, m, dog, price, fetched, t0)
             save(folder, phase="ended", result=str(problem), destroyed=gone)
+            if gone and str(problem).startswith("renting refused"):
+                dog.terminate()     # a clear no: there is nothing to guard
             if job and m.home:
                 over(m.home, problem, gone)
     if isinstance(problem, T.Interrupted):
@@ -760,7 +763,16 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         raise T.Stop(f"no measured speed or price for {gpus}")
     only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, a.reliability or lim.reliability, lim.inet_down, lim.gpu_ram, lim.bid)
     only.machine = a.machine
-    seen, r, top, read_key, commit = set(), None, None, None, None
+    seen, r, top, turn, refused = set(), None, None, 0, 0
+    if a.rent:      # everything slow comes before the offers are read: a cheap one lasts seconds
+        values, _ = r2.read_env(r2.ENV, "READ")
+        stored_data(r2.R2(*values))
+        read_key = "".join(f"{n}={x}\n" for n, x in zip(("R2_ACCOUNT_ID", "R2_READ_KEY_ID", "R2_READ_SECRET"), values))
+        payload = T.STATE / "split-payload"
+        commit = make_payload(payload, True)
+        T.set_signals()
+        top = T.STATE / "results-full" / time.strftime("%Y%m%d-%H%M%S")
+        print(f"Code: commit {commit}. Logs and state: {top}", flush=True)
 
     if a.rent:
         (T.STATE / "split-shape").unlink(missing_ok=True)       # an old one must not name this run's shape
@@ -770,7 +782,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     def money():
         return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT, SPLIT_REHEARSAL if small else SPLIT_CAP)
 
-    for turn in range(1 if small else a.machines):
+    while turn < (1 if small else a.machines):
         if not small and turn and (T.STATE / "split-shape").exists() and launcher.ready((T.STATE / "split-shape").read_text().strip()):        # an earlier machine was lost after a shape was named
             a.shape, later = (T.STATE / "split-shape").read_text().strip(), False
             launcher.use("desktop", a.shape)
@@ -782,6 +794,10 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         rows = rehearsal_plan(api, gpus, lim) if small else split_plan(api, gpus, dollars, done, stages, only if a.machine and turn == 0 else lim, a.bid, 0.45 if a.arm and turn == 0 else 0.0)
         rows = [x for x in rows if x[1].get("machine_id") not in seen and T.worst(x[1], x[4], lim) <= dollars and (small or x[0] >= min(WORTH, whole - done))]
         print(f"At home: {done / 1e9:.1f} of {whole / 1e9:.1f} billion positions. Spent, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}. Credit: ${float(api.credit()):.2f}. Usable now: ${dollars:.2f}")
+        if not rows and a.machine and turn == 0 and 0 < refused < REFUSALS:
+            refused += 1        # its last offer went away a moment ago; the host's next one may come
+            T.sleep(5)
+            continue
         if not rows:
             print(f"Machine {a.machine} is not offered now, or not worth it." if a.machine and turn == 0 else "No machine is worth its set-up within this money.")
             break
@@ -793,23 +809,19 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         if not a.rent:
             print("Dry run: nothing rented. The first line would be taken.")
             return 0
-        if top is None:
-            values, _ = r2.read_env(r2.ENV, "READ")
-            stored_data(r2.R2(*values))
-            read_key = "".join(f"{n}={x}\n" for n, x in zip(("R2_ACCOUNT_ID", "R2_READ_KEY_ID", "R2_READ_SECRET"), values))
-            payload = T.STATE / "split-payload"
-            commit = make_payload(payload, True)
-            T.set_signals()
-            top = T.STATE / "results-full" / time.strftime("%Y%m%d-%H%M%S")
-            print(f"Code: commit {commit}. Logs and state: {top}", flush=True)
         if not small and home and home.exists():
             add_progress(payload, home)
         _, o, gpu, _, minutes = rows[0]
-        seen.add(o.get("machine_id"))
         job = {"shape": None if later else a.shape, "last": "main" if stages == 1 and not small else None, "arm": a.arm and not small and turn == 0, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
-        r = use(api, o, gpu, minutes, lim, ledger, top / str(turn), payload, read_key, None if later else home, make_shell, watchdog, a.key_file, job)
+        r = use(api, o, gpu, minutes, lim, ledger, top / f"{turn}-{refused}", payload, read_key, None if later else home, make_shell, watchdog, a.key_file, job)
         if not r["destroyed"]:
             break
+        if str(r["result"]).startswith("renting refused") and refused < REFUSALS:      # somebody was faster; read the offers again
+            refused += 1
+            T.sleep(2)
+            continue
+        seen.add(o.get("machine_id"))
+        turn += 1
         if r["trained"] and r["result"] not in ("interrupted", "the machine is gone", "the launcher keeps dying"):
             break
     del lock

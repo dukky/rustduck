@@ -521,6 +521,27 @@ class Case(test_trial.Case):
             else:
                 self.assertIn("warm start is not ready", text)
 
+    def test_refused_order_is_repeated_and_costs_nothing(self):
+        self.vast.offers = [BIG | {"id": 1, "machine_id": 1, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        self.addCleanup(setattr, full.launcher, "checkpoint_seen", full.launcher.checkpoint_seen)
+        full.launcher.checkpoint_seen = lambda p, s: 20_000_000_000
+        a = ("--cap", "1.3", "--gpu", "RTX 4090", "--rent", "--machines", "1", "--machine", "1")
+        self.vast.faults["taken"] = 3
+        rc, text = self.split_cli(*a, shells=[Shell(self, minutes=1e6) for _ in range(4)])
+        self.assertEqual((rc, len([m for m, p, _ in self.vast.log if m == "PUT" and "/asks/" in p])), (0, 4), text)
+        self.assertEqual(sorted(json.loads((T.STATE / "ledger-split.json").read_text()).values())[:-1], [0, 0, 0])
+        self.assertTrue(all(d.ended for d in self.dogs))
+        self.assertEqual(self.vast.machines, {})
+        (self.dir / "kb64a-skip").rename(self.dir / "moved")
+        (T.STATE / "results-full").rename(self.dir / "results-1")
+        (T.STATE / "ledger-split.json").unlink()
+        self.vast.faults["taken"] = 1000
+        t = self.t
+        rc, text = self.split_cli(*a, shells=[Shell(self) for _ in range(40)])
+        self.assertEqual((rc, self.vast.machines), (1, {}), text)
+        self.assertLess(self.t - t, 1200)
+        self.assertEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 0)
+
     def test_named_machine_and_credit(self):
         cheap = BIG | {"inet_down_cost": 0.002, "inet_up_cost": 0.002}
         self.vast.offers = [cheap | {"id": 1, "machine_id": 1, "min_bid": 0.1}, cheap | {"id": 2, "machine_id": 2, "min_bid": 0.25, "reliability": 0.918}]
