@@ -2182,7 +2182,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     #[cfg(target_arch = "x86_64")]
     if pis == BOTH && !(L::REFRESH && m.refresh[1]) && head::kernels::pw512() != 0 {
         // The second perspective's rows load while the first is updated. Only
-        // on Zen 5: Broadwell, with far fewer loads under way, lost 0.5%.
+        // on Zen 5: Broadwell, with far fewer loads under way, did not gain.
         let k = if L::REFRESH { m.ctx[1] } else { KingCtx::ZERO };
         for i in 0..d.n {
             prefetch_row_tail(R::get(net, d.row(1, i, k)) as *const R as *const u8, std::mem::size_of::<R>());
