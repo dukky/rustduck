@@ -188,7 +188,10 @@ pub(crate) fn prefetch_line<T>(r: &T) {
 
 impl TransTable {
     pub(crate) fn new(megabytes: usize) -> Self {
-        let bytes = megabytes.max(1) * 1024 * 1024;
+        Self::with_bytes(megabytes.max(1) * 1024 * 1024)
+    }
+
+    pub(crate) fn with_bytes(bytes: usize) -> Self {
         let bucket_size = std::mem::size_of::<Bucket>();
         // Round down so the table never exceeds the requested size.
         let n = (bytes / bucket_size).max(1);

@@ -134,6 +134,14 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         }
         return;
     }
+    if let ("smallhashkb" | "noconthist" | "corrbits", Ok(v)) = (n.as_str(), value.trim().parse::<usize>()) {
+        match n.as_str() {
+            "smallhashkb" => engine.set_small_hash(v),
+            "noconthist" => engine.set_no_cont_hist(v != 0),
+            _ => engine.set_corr_bits(v.min(14) as u32),
+        }
+        return;
+    }
     if n == "threads" {
         if let Ok(threads) = value.trim().parse::<usize>() {
             engine.set_threads(threads);
