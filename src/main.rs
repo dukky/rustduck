@@ -8,6 +8,8 @@ mod evalcache;
 mod eval_params;
 mod hugebox;
 mod hugemem;
+#[cfg(feature = "lmrprobe")]
+mod lmrprobe;
 mod movegen;
 mod nnue;
 mod picklist;
@@ -1556,6 +1558,11 @@ fn uci_main() {
             }
             println!("readyok");
             flush_stdout();
+            continue;
+        }
+        #[cfg(feature = "lmrprobe")]
+        if let Some(args) = cmd.strip_prefix("lmrprobe ") {
+            lmrprobe::configure(args);
             continue;
         }
         if cmd == "ucinewgame" {

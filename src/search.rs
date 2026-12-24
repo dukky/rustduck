@@ -413,6 +413,12 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    /// Reduction each node was searched with, and how its last search ended
+    /// (0 unknown or static, 1 cut by its first move, 2 by a later one, 3 failed low).
+    #[cfg(feature = "lmrprobe")]
+    probe_red: [i32; MAX_PLY + 1],
+    #[cfg(feature = "lmrprobe")]
+    probe_end: [u8; MAX_PLY + 1],
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -453,6 +459,10 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            #[cfg(feature = "lmrprobe")]
+            probe_red: [0; MAX_PLY + 1],
+            #[cfg(feature = "lmrprobe")]
+            probe_end: [0; MAX_PLY + 1],
         }
     }
 
@@ -2398,6 +2408,12 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    // First child's nodes, later children's nodes and number, children refuted
+    // by a second or later reply, children refuted at once, re-searches.
+    #[cfg(feature = "lmrprobe")]
+    let mut sib = [0u64; 6];
+    #[cfg(feature = "lmrprobe")]
+    let mut first_score = 0;
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2683,6 +2699,13 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        #[cfg(feature = "lmrprobe")]
+        let nodes_before = search.nodes;
+        #[cfg(feature = "lmrprobe")]
+        {
+            search.probe_end[ply + 1] = 0;
+            search.probe_red[ply + 1] = 0;
+        }
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2701,6 +2724,8 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
+            #[cfg(feature = "lmrprobe")]
+            let mut raw_r = i32::MIN;
             let reduction = if quiet
                 && !in_check
                 && depth >= engine.search_params.lmr_min_depth
@@ -2735,6 +2760,10 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
+                #[cfg(feature = "lmrprobe")]
+                {
+                    raw_r = late.reduction(engine.lmr_table[d][m], depth, &engine.search_params);
+                }
                 whole_plies(late.reduction(engine.lmr_table[d][m], depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
@@ -2759,6 +2788,100 @@ fn negamax_body(
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
+            #[cfg(feature = "lmrprobe")]
+            {
+                search.probe_red[ply + 1] = reduction;
+            }
+            #[cfg(feature = "lmrprobe")]
+            if let Some(id) = (raw_r != i32::MIN && !search.stop && ply + 2 < MAX_PLY).then(|| crate::lmrprobe::sample(depth)).flatten() {
+                crate::lmrprobe::in_child(|| {
+                    let bound = |b: Bound| match b { Bound::Exact => 1, Bound::Lower => 2, Bound::Upper => 3 };
+                    let tt = |e: Option<crate::tt::TTEntry>, p: usize| e.map_or((0, 0, 0, 0), |e| {
+                        (bound(e.bound), e.depth as i32, score_from_tt(e.score, p), e.best.is_some() as i32)
+                    });
+                    let child_eval = -engine.eval_cache.eval(board, child_key);
+                    let own = tt(tt_entry, ply);
+                    let below = tt(engine.tt.probe(child_key), ply + 1);
+                    let opp = board.side_to_move;
+                    let own_piece = |m: Option<Move>| m.is_some_and(|m| board.squares[m.from() as usize].is_some_and(|p| p.color == opp));
+                    let ready_reply = [
+                        own_piece(counter_move_for(engine, opp, Some(mv))) as i32,
+                        own_piece(search.killers[ply + 1][0]) as i32,
+                    ];
+                    // The best history of a quiet reply, and how many replies there are.
+                    let reply_maps = node_threat_maps(board, &engine.search_params);
+                    let reply_threats = history_threats(&reply_maps, &engine.search_params);
+                    let mut replies = Vec::new();
+                    board.generate_legal_moves(false, &mut replies);
+                    let reply_hist = replies.iter().filter(|&&m| !is_tactical_move(board, m))
+                        .map(|&m| history_score(&engine.history, opp, reply_threats, m) + continuation_history_score(engine, board, Some(mv), m))
+                        .max().unwrap_or(-40000);
+                    let from = 1u64 << mv.from();
+                    let to = 1u64 << mv.to();
+                    let mover = board.squares[mv.to() as usize].map_or(PieceType::Pawn, |p| p.kind);
+                    let lesser = picker.maps.by_lesser(mover);
+                    let mut see = 0;
+                    let mut own_moves = Vec::new();
+                    board.undo_move(mv, undo);
+                    for t in [-300, -100, 0] {
+                        see += see_ge(board, mv, t) as i32;
+                    }
+                    let tt_kind = tt_move.map_or(0, |m| 1 + is_tactical_move(board, m) as i32);
+                    let prev_tactical = prev_move.map_or(2, |_| i32::from(board.halfmove_clock == 0));
+                    board.generate_legal_moves(false, &mut own_moves);
+                    let undo2 = board.make_move(mv);
+                    debug_assert!(undo2.halfmove_clock == undo.halfmove_clock);
+                    let prior = if ply >= 2 { search.static_evals[ply - 2] } else { NO_EVAL };
+                    let opp_prior = if ply >= 1 { search.static_evals[ply - 1] } else { NO_EVAL };
+                    let cols = [
+                        ply as i32, depth, idx as i32, reduction, raw_r, cut_node as i32, pv_node as i32, tt_pv as i32,
+                        improving as i32, gives_check as i32, prune_exempt as i32, quiet_history, quiet_continuation,
+                        alpha, best, first_score, static_eval.unwrap_or(NO_EVAL), raw_static_eval.unwrap_or(NO_EVAL),
+                        corr_eval.unwrap_or(NO_EVAL), child_eval, prior, opp_prior, tt_kind, own.0, own.1, own.2,
+                        below.0, below.1, below.2, below.3, ready_reply[0], ready_reply[1], reply_hist, replies.len() as i32,
+                        own_moves.len() as i32, sib[0].min(1 << 30) as i32, sib[1].min(1 << 30) as i32, sib[2] as i32,
+                        sib[3] as i32, sib[4] as i32, sib[5] as i32, (alpha > alpha_orig) as i32,
+                        i32::from(picker.maps.all & from != 0), i32::from(picker.maps.all & to != 0),
+                        i32::from(lesser & from != 0), i32::from(lesser & to != 0), see, mover as i32,
+                        search.probe_red[ply], prev_tactical, prev_move.is_none() as i32, excluded.is_some() as i32,
+                        board.bb.occ_all().count_ones() as i32, board.halfmove_clock as i32, search.nodes.min(1 << 30) as i32,
+                        search.killers[ply].iter().filter(|k| k.is_some()).count() as i32,
+                    ];
+                    let mut line = format!("S {id} {}", crate::lmrprobe::rate_at(depth));
+                    for c in cols {
+                        line.push(' ');
+                        line.push_str(&c.to_string());
+                    }
+                    line.push('\n');
+                    crate::lmrprobe::row(&line);
+                    // Arms: full depth, as chosen, one ply less, one ply more.
+                    let mut arms = vec![0, reduction, reduction - 1, reduction + 1];
+                    arms.retain(|&r| (0..=(depth - 2).max(0)).contains(&r));
+                    arms.sort_unstable();
+                    arms.dedup();
+                    for r in arms {
+                        crate::lmrprobe::in_child(|| {
+                            search.deadline = None;
+                            search.node_limit = search.nodes + crate::lmrprobe::ARM_NODES;
+                            let start = search.nodes;
+                            let s = -negamax(board, depth - 1 - r, -alpha - 1, -alpha, ply + 1, search, engine,
+                                rep_stack, child_key, Some(mv), true, Some(gives_check), r > 0 || !cut_node);
+                            let n = search.nodes - start;
+                            let gave_up = search.stop;
+                            // A fail high at full depth is confirmed one ply deeper.
+                            let mut deeper = 0;
+                            if r == 0 && s > alpha && !gave_up {
+                                deeper = -negamax(board, depth, -alpha - 1, -alpha, ply + 1, search, engine,
+                                    rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node) - alpha;
+                                if search.stop {
+                                    deeper = 0;
+                                }
+                            }
+                            crate::lmrprobe::row(&format!("A {id} {r} {} {n} {} {deeper}\n", s - alpha, gave_up as u8));
+                        });
+                    }
+                });
+            }
 
             score = -negamax(
                 board,
@@ -2776,6 +2899,11 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            #[cfg(feature = "lmrprobe")]
+            {
+                sib[5] += u64::from(reduced && score > alpha);
+                search.probe_red[ply + 1] = 0;
+            }
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2821,6 +2949,19 @@ fn negamax_body(
             return 0;
         }
 
+        #[cfg(feature = "lmrprobe")]
+        {
+            let spent = search.nodes - nodes_before;
+            if idx == 0 {
+                sib[0] = spent;
+                first_score = score;
+            } else {
+                sib[1] += spent;
+                sib[2] += 1;
+            }
+            sib[3] += u64::from(search.probe_end[ply + 1] == 2);
+            sib[4] += u64::from(search.probe_end[ply + 1] == 1);
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -2829,6 +2970,10 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            #[cfg(feature = "lmrprobe")]
+            {
+                search.probe_end[ply] = if idx == 0 { 1 } else { 2 };
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2893,6 +3038,10 @@ fn negamax_body(
         return if best == -INF { alpha } else { best };
     }
 
+    #[cfg(feature = "lmrprobe")]
+    {
+        search.probe_end[ply] = 3;
+    }
     let bound = if best <= alpha_orig {
         Bound::Upper
     } else {
