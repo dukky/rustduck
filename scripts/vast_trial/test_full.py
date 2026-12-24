@@ -365,6 +365,12 @@ class Case(test_trial.Case):
         self.assertTrue(5000 + 1500 <= self.t - t <= 5000 + 1500 + 200, self.t - t)
         self.assertTrue((self.home / "main.safe.ckpt").exists())
 
+    def test_machine_stopped_before_the_setup_is_asked_for_again(self):
+        self.vast.faults["status"] = "exited"       # the pretend Vast starts it when asked
+        r = self.part()
+        self.assertEqual((r["result"], self.vast.machines), (0, {}))
+        self.assertTrue([1 for m, p, b in self.vast.log if m == "PUT" and "/asks/" not in p and b == {"state": "running"}])
+
     def test_unreachable_machine_does_not_cost_money_for_hours(self):
         t, run = self.t, Shell.run
         Shell.run = lambda s, c, timeout=60: (255, "") if "echo runs" in c and self.t - t > 5000 else run(s, c, timeout)

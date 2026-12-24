@@ -281,6 +281,25 @@ class Machine(T.Machine):
         """Seconds before the deadline when the last copy home begins."""
         return LAST if not self.job else max(300, min(LAST, 2 * self.slowest + 180))
 
+    def wait_up(self, limit, since=0):
+        """An interruptible machine may be stopped before anything was sent to it: ask for it again, as `watch` does later."""
+        if not self.job:
+            return super().wait_up(limit, since)
+        end = T.now() + limit
+        while True:
+            try:
+                return super().wait_up(min(120, end - T.now()), since)
+            except T.Stop as e:
+                if T.now() >= end or "not usable after" not in str(e):
+                    raise
+                inst = self.api.instance(self.id)
+                if inst and inst.get("actual_status") in ("exited", "stopped"):
+                    T.say("the machine was stopped; asking for a start")
+                    try:
+                        self.api.call("PUT", f"/v0/instances/{self.id}/", {"state": "running"})
+                    except T.ApiError as x:
+                        T.say(f"not now: {x}")
+
     def prepare(self, payload, read_key):
         T.say("sending the files")
         if not self.sh.put(payload, ["remote.sh", "kb64a"], min(1800, self.left() - 60)):
