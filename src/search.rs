@@ -716,6 +716,20 @@ fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Bo
 // a losing capture that has often cut is kept to a deeper SEE loss, one that
 // keeps failing is pruned sooner (at the default 64 the bound is worth 256 cp).
 
+/// Non-pawn material of both sides (minor 3, rook 5, queen 9; 62 at the start)
+/// against 40, held to 22 either way.
+const FULL_SPAN: i32 = 22;
+fn fullness(board: &Board) -> i32 {
+    let count = |kind: usize| (board.bb.pieces[0][kind] | board.bb.pieces[1][kind]).count_ones() as i32;
+    (3 * (count(1) + count(2)) + 5 * count(3) + 9 * count(4) - 40).clamp(-FULL_SPAN, FULL_SPAN)
+}
+
+/// `margin` with MarginFullPct % more on a full board and as much less on an empty one.
+#[inline(always)]
+fn by_fullness(margin: i32, full: i32) -> i32 {
+    margin + margin * crate::tunables::margin_full_pct() * full / (100 * FULL_SPAN)
+}
+
 /// What late move reductions look at for one quiet move.
 struct LateQuiet {
     /// Deep and late enough for the extra term.
@@ -2169,6 +2183,7 @@ fn negamax_body(
         _ => false,
     };
 
+    let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
@@ -2194,6 +2209,7 @@ fn negamax_body(
             if improving {
                 margin -= margin / 4;
             }
+            margin = by_fullness(margin, full);
             if se - margin >= beta {
                 return se;
             }
@@ -2410,7 +2426,7 @@ fn negamax_body(
         && crate::tunables::futility_hist_mul() == 0
         && crate::tunables::lmp_hist_mul_16() == 0;
     let node_futility = static_eval.map_or(i32::MAX, |se| {
-        se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2
+        se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
 
@@ -2595,7 +2611,7 @@ fn negamax_body(
                 0
             };
             let futility_value = static_eval.map_or(i32::MAX, |se| {
-                se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2 + history_margin
+                se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full) + history_margin
             });
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -2735,7 +2751,7 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m], depth, &engine.search_params), depth)
+                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -3743,6 +3759,23 @@ mod tests {
         extra: false, gives_check: false, history: 0, cut_node: false,
         pv_node: false, was_pv: false, improving: true, near_alpha: false,
     };
+
+    #[test]
+    fn fullness_counts_the_pieces_of_both_sides() {
+        for (fen, want) in [
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 22),
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 13),
+            ("r3kb1r/pppppppp/8/8/8/8/PPPPPPPP/R1BQK2R b KQkq - 0 1", -5),
+            ("4k3/pppppppp/8/8/8/8/PPPPPPPP/4K3 w - - 0 1", -22),
+        ] {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            assert_eq!(fullness(&board), want, "{fen}");
+        }
+        for full in [-22, 0, 7, 22] {
+            assert_eq!(by_fullness(200, full), 200 + 2 * crate::tunables::margin_full_pct() * full / 22);
+        }
+    }
 
     #[test]
     fn lmr_terms_move_the_total_by_their_own_amount() {

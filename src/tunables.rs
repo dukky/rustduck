@@ -100,6 +100,11 @@ tunables! {
     lmr_priority_1024, "LmrPriority1024", 1040, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
+    // By how full the board is (`fullness` in search.rs), 0 = off: extra LMR in 1/1024 ply, and
+    // the reverse futility and futility margins in percent, both as added on a full board and
+    // taken away on an empty one.
+    lmr_full_1024, "LmrFull1024", 0, -2048, 2048;
+    margin_full_pct, "MarginFullPct", 0, -80, 80;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
