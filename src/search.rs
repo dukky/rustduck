@@ -320,10 +320,7 @@ const ROOT_LMR_REDUCTION: i32 = 1;
 /// 1M nodes (within 0.1 ply). The mean of the margins drifts with the length of
 /// the search: at depth 6 and up, 100k nodes are reduced 0.1 to 0.2 ply more and
 /// 4M nodes up to 0.2 ply less.
-const LMR_MARGIN_CENTRE: [[f64; 6]; 2] = [
-    [5015.0, -10432.0, 5939.0, -970.0, 852.0, -434.0],
-    [556.0, -2338.0, 1128.0, -128.0, 952.0, -441.0],
-];
+const LMR_MARGIN_CENTRE: [[f64; 6]; 2] = [[0.0; 6]; 2];
 
 /// The late move reduction before any adjustment, by depth and move index, in
 /// 1/1024 ply (`tunables::LMR_ONE`).
