@@ -15,7 +15,7 @@ machine itself, and by Vast when the credit is used up. Before training starts a
 script destroys it only when the run has ended and everything is home with matching checksums, or at the deadline (forecast
 plus 25%). If this script is stopped meanwhile, training goes on, the other safeguards stay, and `attach` takes over.
 
-`split` (docs/kb64a-split-run.md) has its own ledger and never more than $2.70 in all. The deadline is where the money ends, so being cut off is
+`split` (docs/kb64a-split-run.md) has its own ledger and never more than $5.60 in all. The deadline is where the money ends, so being cut off is
 normal: a checkpoint comes home every 20 minutes and once more before the deadline, and our own GPU goes on from it. We pay our own bid. A machine that
 is paused for 25 minutes is destroyed; the next one then goes on from the checkpoint at home, if the money still buys enough.
 """
@@ -48,7 +48,7 @@ SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 10.0), 0.01, 0.98, 300, 11000)
 REHEARSAL_CAP, REHEARSAL_MINUTES = 0.50, 40
 SPLIT = {bid: T.Limits(PREFIX + "split-", 170, (140.0, 26.0), 0.03, 0.98, 400, 23000, bid) for bid in (True, False)}
 SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
-SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 2.70, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
+SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 5.60, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
 RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
 EXTENDED_CAP = 4.80         # dollars: the most that `extend` accepts as a new cap
@@ -765,6 +765,12 @@ def order(a, small):
     return verdict(r, home, small)
 
 
+def training():
+    """Machines of `split` that train, as (state file, state)."""
+    rows = [(p, json.loads(p.read_text())) for p in sorted((T.STATE / "results-full").glob("*/*/state.json"))]
+    return [(p, r) for p, r in rows if r["phase"] == "training" and r.get("job")]
+
+
 def m_home(top, home):
     """Where the newest machine's run is at home: the shape may have been named or changed while it was rented."""
     rows = sorted(top.glob("*/state.json")) if top else []
@@ -802,7 +808,11 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     api = connect_api(a.key_file)
     lock = alone() if a.rent else None      # a dry run must not stand in the way of an order
     if api.labelled(PREFIX):
-        raise T.Stop("a machine of this mode exists: use attach, or cleanup")
+        if a.rent:
+            raise T.Stop("a machine of this mode exists: use attach, end or cleanup")
+        for p, row in training():       # what an order could use once that machine is given back
+            ledger.rows[row["label"]] = row["price"] * (T.now() - row["start"]) / 3600 + row["traffic"]
+            print(f"Machine {row['id']} still trains; this counts it as given back now, at ${ledger.rows[row['label']]:.2f}.")
     used = begun_at(home)
     if (home / "pin.json").exists() and json.loads((home / "pin.json").read_text()).get("machine") == "desktop":
         raise T.Stop(f"the desktop has taken {home} over already")
@@ -830,7 +840,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             (T.STATE / "split-shape").write_text(a.shape)
 
     def money():
-        return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT, SPLIT_REHEARSAL if small else SPLIT_CAP)
+        return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT - a.reserve, SPLIT_REHEARSAL if small else SPLIT_CAP)
 
     while turn < (1 if small else a.machines):
         if not small and turn and (T.STATE / "split-shape").exists() and launcher.ready((T.STATE / "split-shape").read_text().strip()):        # an earlier machine was lost after a shape was named
@@ -971,8 +981,7 @@ def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=o
     """More time for a training machine after a top-up. The script that watches it must have been stopped (kill -INT); this one takes over.
     The machine's own timer comes last, in `watch`, as soon as the machine runs and answers; until then the old time counts for the last copy too."""
     lock = alone() if a.go else None
-    rows = [(p, json.loads(p.read_text())) for p in sorted((T.STATE / "results-full").glob("*/*/state.json"))]
-    rows = [(p, r) for p, r in rows if r["phase"] == "training" and r.get("job")]
+    rows = training()
     if len(rows) != 1:
         raise T.Stop(f"{len(rows)} training machines, one expected")
     p, row = rows[0]
@@ -1014,6 +1023,41 @@ def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=o
     return attach(a, make_shell, lambda *x: dog)
 
 
+def end(a, make_shell=Shell, old_dogs=dogs, kill=os.kill):
+    """Gives a training machine back: brings its newest checkpoint home if it runs at this moment, destroys it and books what it cost.
+    The script that watches it must have been stopped first (kill -INT)."""
+    lock = alone()
+    rows = training()
+    if len(rows) != 1:
+        raise T.Stop(f"{len(rows)} training machines, one expected")
+    p, row = rows[0]
+    api, ledger = connect_api(a.key_file), ledger_for(False, split=True)
+    m = Machine(api, make_shell(p.parent), row["id"], T.now() + 1800, p.parent, {}, home=Path(row["home"]))
+    m.job, m.sent = row["job"], row.get("sent", 0)
+    launcher.use("desktop", m.job["shape"])
+    before = at_home(m.home)
+    T.set_signals()
+    inst = api.instance(row["id"])
+    if inst and inst.get("actual_status") == "running" and m.sh.connect(inst):
+        T.say("it runs: the newest checkpoint home first")
+        try:
+            m.copy({}, True)
+        except T.Interrupted:
+            raise Left("stopped before anything was destroyed") from None
+        except Exception as e:      # the checkpoint that is at home already stays
+            T.say(f"PROBLEM: {type(e).__name__} {e}")
+    else:
+        T.say("it does not run: what is at home counts")
+    guards = old_dogs(row["label"])
+    dog = type("Dogs", (), {"terminate": lambda self: [kill(i, signal.SIGTERM) for i in guards]})()
+    gone = finish(api, ledger, row["label"], m, dog, row["price"], row["traffic"], row["start"])
+    save(p.parent, phase="ended", result="given back", destroyed=gone)
+    over(m.home, "given back", gone)
+    print(f"At home: {at_home(m.home) / 1e9:.1f} billion positions (before: {before / 1e9:.1f}). Spent, at most: ${ledger.total():.2f}. Machine {'destroyed' if gone else 'NOT CONFIRMED DESTROYED'}.")
+    del lock
+    return 0 if gone else 3
+
+
 def cleanup(a):
     api = connect_api(a.key_file)
     found = api.labelled(PREFIX)
@@ -1027,7 +1071,7 @@ def cleanup(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="trial.py full", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = {n: sub.add_parser(n) for n in ("run", "rehearse", "split", "extend", "attach", "cleanup")}
+    s = {n: sub.add_parser(n) for n in ("run", "rehearse", "split", "extend", "end", "attach", "cleanup")}
     for x in s.values():
         x.add_argument("--key-file", type=Path, default=T.KEY)
     for n in ("run", "rehearse", "split"):
@@ -1047,6 +1091,7 @@ def main(argv):
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
     x.add_argument("--arm", action="store_true", help="first the 1/10-scale net with both changes, seed 1 (about 25 minutes)")
     x.add_argument("--machine", type=int, help="this Vast machine first; any other only if it is lost")
+    x.add_argument("--reserve", type=float, default=0.0, help="dollars of the credit that belong to something else")
     x.add_argument("--reliability", type=float, help="the least reliability of the machine named with --machine (default 0.98, as for all)")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
     x.add_argument("--queue", action="store_true", help="order also if the machine cannot start at once; it is destroyed if it does not run within 15 minutes")
@@ -1055,7 +1100,7 @@ def main(argv):
     x.add_argument("--rehearse", action="store_true", help=f"a cheap machine, three small files, seven short epochs: at most ${SPLIT_REHEARSAL:.2f} of the same money")
     a = p.parse_args(argv)
     try:
-        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "shape": lambda: name_shape(a), "extend": lambda: extend(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
+        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "shape": lambda: name_shape(a), "extend": lambda: extend(a), "end": lambda: end(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
     except Left as e:
         print(f"LEFT RUNNING. {e}", file=sys.stderr)
         return 5

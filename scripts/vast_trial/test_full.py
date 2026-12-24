@@ -711,6 +711,57 @@ class Case(test_trial.Case):
                 self.assertEqual((r.returncode, "moved" in r.stdout, ["guard.sh" in x for x in args]), (5, False, [True]), r.stderr)
             self.assertNotIn("DELETE", (box / "calls").read_text())
 
+    def test_end_then_go_on_with_an_on_demand_machine(self):
+        self.addCleanup(setattr, full.launcher, "checkpoint_seen", full.launcher.checkpoint_seen)
+        full.launcher.checkpoint_seen = lambda p, s: int(p.read_bytes() or 0)
+        self.addCleanup(setattr, full.launcher, "AGENTS", full.launcher.AGENTS)
+        full.launcher.AGENTS = self.dir
+        pull, seen = Shell.pull, [23_000_000_000]
+        self.addCleanup(setattr, Shell, "pull", pull)
+
+        def copy(s, folder, out, have):
+            s.pulls += 1
+            (out / "main.safe.ckpt").write_text(str(seen[0]))
+            (out / "main.log1").write_text("x")
+            (out / "pin.json").write_text('{"machine": "rented"}')
+        Shell.pull = copy
+        for paused in (False, True):
+            self.home = self.dir / "kb64a-skip/full"
+            n = self.folders
+            with self.assertRaises(full.Left):
+                self.part(minutes=300, raises="echo runs")
+            top = T.STATE / f"results-full/x{paused}"
+            top.mkdir(parents=True)
+            (self.dir / f"f{n}").rename(top / "0")
+            copy(self.shell, None, self.home, None)
+            pulls, killed = self.shell.pulls, []
+            (T.STATE / "ledger-split.json").write_text(json.dumps(self.ledger.rows))
+            seen[0] += 4_000_000_000
+            for m in self.vast.machines.values():
+                m["actual_status"] = "exited" if paused else "running"
+            self.t += 3600
+            shell = self.shell
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = full.end(type("A", (), {"key_file": self.key()}), make_shell=lambda f: shell, old_dogs=lambda l: [77], kill=lambda i, s: killed.append(i))
+            self.assertEqual((rc, self.vast.machines, killed, shell.pulls - pulls), (0, {}, [77], 0 if paused else 1), out.getvalue())
+            self.assertIn("23.0 billion" if paused and seen[0] == 27_000_000_000 else f"{(seen[0] - (4e9 if paused else 0)) / 1e9:.1f} billion", out.getvalue())
+            self.assertLess(json.loads((T.STATE / "ledger-split.json").read_text()).popitem()[1], 1.2)     # what it cost, not the worst case
+        self.vast.offers = [BIG | {"id": 9, "machine_id": 9, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        n = len(self.vast.log)
+        real = self.vast.answer
+        self.vast.answer = lambda m, p, *x: (200, {"credit": 6.5}) if p.startswith("/v0/users/current") else real(m, p, *x)
+        a = ("--on-demand", "--machine", "9", "--machines", "1", "--cap", "5.40", "--reserve", "0.5", "--gpu", "RTX 4090")
+        self.assertIn("not empty", self.split_cli(*a)[1])
+        shell = Shell(self, minutes=1e6)
+        rc, text = self.split_cli(*a, "--go-on", "--rent", shells=[shell])
+        self.assertEqual((rc, self.vast.machines), (0, {}), text)
+        order = next(b for m, p, b in self.vast.log[n:] if m == "PUT" and "/asks/" in p)
+        self.assertNotIn("price", order)
+        sent = T.STATE / "split-payload/kb64a/run/full"
+        self.assertEqual(sorted(x.name for x in sent.iterdir()), ["main.log1", "main.safe.ckpt"])
+        self.assertLessEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 5.40)
+
     def test_named_machine_and_credit(self):
         cheap = BIG | {"inet_down_cost": 0.002, "inet_up_cost": 0.002}
         self.vast.offers = [cheap | {"id": 1, "machine_id": 1, "min_bid": 0.1}, cheap | {"id": 2, "machine_id": 2, "min_bid": 0.25, "reliability": 0.918}]
@@ -734,7 +785,7 @@ class Case(test_trial.Case):
         self.vast.offers = [BIG | {"id": n, "machine_id": n, "min_bid": 0.2 + n / 100, "inet_down_cost": 0.002, "inet_up_cost": 0.002} for n in (1, 2, 3)]
         rc, text = self.split_cli("--cap", "2.70")
         self.assertEqual((rc, "Dry run" in text), (0, True), text)
-        self.assertEqual(self.split_cli("--cap", "2.71")[0], 1)
+        self.assertEqual(self.split_cli("--cap", "5.61")[0], 1)
         self.assertIn("No machine", self.split_cli("--cap", "0.40")[1])
         self.assertFalse([x for x in self.vast.log if x[0] in ("PUT", "DELETE")])
         home = self.dir / "kb64a-skip/full"
