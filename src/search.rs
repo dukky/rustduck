@@ -168,6 +168,8 @@ pub(crate) struct CorrectionHistory {
     tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
     /// [side to move][piece_index(moved piece) * 64 + to]
     cont: [[i16; 12 * 64]; 2],
+    /// Test option `CorrBits`: slots are the top 14 - drop bits of the key (0 = all).
+    drop: u32,
 }
 
 impl CorrectionHistory {
@@ -181,6 +183,12 @@ impl CorrectionHistory {
         self.cont.as_flattened_mut().fill(0);
     }
 
+    /// `CorrBits`: 2^bits slots a table, 0 = the normal size. Empties the tables.
+    pub(crate) fn set_bits(&mut self, bits: u32) {
+        self.drop = if bits == 0 { 0 } else { CORR_BITS - bits.min(CORR_BITS) };
+        self.clear();
+    }
+
     /// Correction in centipawns for the side to move.
     #[inline]
     fn correction(&self, idx: &CorrIdx) -> i32 {
@@ -188,7 +196,7 @@ impl CorrectionHistory {
         let weights = corr_weights();
         let mut sum = 0i32;
         for k in 0..CK_COUNT {
-            sum += weights[k] * t[k][idx.slots[k] as usize] as i32;
+            sum += weights[k] * t[k][(idx.slots[k] >> self.drop) as usize] as i32;
         }
         if let Some(i) = idx.cont {
             sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
@@ -202,7 +210,7 @@ impl CorrectionHistory {
     fn prefetch(&self, idx: &CorrIdx) {
         let t = &self.tables[idx.stm];
         for k in 0..CK_COUNT {
-            crate::tt::prefetch_line(&t[k][idx.slots[k] as usize]);
+            crate::tt::prefetch_line(&t[k][(idx.slots[k] >> self.drop) as usize]);
         }
     }
 
@@ -224,7 +232,7 @@ impl CorrectionHistory {
         }
         let t = &mut self.tables[idx.stm];
         for k in 0..CK_COUNT {
-            gravity(&mut t[k][idx.slots[k] as usize], bonus);
+            gravity(&mut t[k][(idx.slots[k] >> self.drop) as usize], bonus);
         }
         if let Some(i) = idx.cont {
             gravity(&mut self.cont[idx.stm][i as usize], bonus);
@@ -673,6 +681,9 @@ fn apply_continuation_history_delta(
     mv: Move,
     delta: i32,
 ) {
+    if engine.no_cont_hist {
+        return;
+    }
     let Some(row) = cont_row(board, prev_move) else {
         return;
     };

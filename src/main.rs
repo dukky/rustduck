@@ -1212,6 +1212,10 @@ struct EngineState {
     searches_since_decay: u8,
     threads: usize,
     hash_mb: usize,
+    /// Test option `SmallHashKB`: the table's size in KB instead of `Hash` (0 = off).
+    small_hash_kb: usize,
+    /// Test option `NoContHist`: continuation history is never written, so it reads 0.
+    no_cont_hist: bool,
     opening_book: Vec<BookEntry>,
     own_book: bool,
     book_style: BookStyle,
@@ -1296,6 +1300,8 @@ impl EngineState {
             searches_since_decay: 0,
             threads: 1,
             hash_mb,
+            small_hash_kb: 0,
+            no_cont_hist: false,
             opening_book,
             // CCRL and most testers use their own opening books; an engine
             // book left on by default can be measured instead of the engine.
@@ -1331,7 +1337,28 @@ impl EngineState {
         // one, so the two never coexist (helpers hold handles too).
         self.helpers.clear();
         self.tt = TransTable::new(1);
-        self.tt = TransTable::new(self.hash_mb);
+        self.tt = match self.small_hash_kb {
+            0 => TransTable::new(self.hash_mb),
+            kb => TransTable::with_bytes(kb * 1024),
+        };
+    }
+
+    /// `SmallHashKB`: holds whatever `Hash` says, set before or after it.
+    fn set_small_hash(&mut self, kb: usize) {
+        self.small_hash_kb = kb.min(1024);
+        self.set_hash(self.hash_mb);
+    }
+
+    /// `NoContHist` and `CorrBits` empty the tables they change.
+    fn set_no_cont_hist(&mut self, off: bool) {
+        self.no_cont_hist = off;
+        self.continuation_history = [[[0; 64]; 6]; 768];
+        self.helpers.clear();
+    }
+
+    fn set_corr_bits(&mut self, bits: u32) {
+        self.corr.set_bits(bits);
+        self.helpers.clear();
     }
 
     fn set_threads(&mut self, threads: usize) {
@@ -1427,6 +1454,8 @@ impl EngineState {
             searches_since_decay: 0,
             threads: 1,
             hash_mb: self.hash_mb,
+            small_hash_kb: self.small_hash_kb,
+            no_cont_hist: self.no_cont_hist,
             opening_book: Vec::new(),
             own_book: false,
             book_style: self.book_style,
@@ -1504,6 +1533,9 @@ fn uci_main() {
             println!("id name Rustduck {version}");
             println!("id author dukky");
             println!("option name Hash type spin default 256 min 1 max 2048");
+            println!("option name SmallHashKB type spin default 0 min 0 max 1024");
+            println!("option name NoContHist type spin default 0 min 0 max 1");
+            println!("option name CorrBits type spin default 0 min 0 max 14");
             println!("option name Threads type spin default 1 min 1 max 32");
             println!("option name Clear Hash type button");
             println!("option name Move Overhead type spin default 10 min 0 max 5000");
