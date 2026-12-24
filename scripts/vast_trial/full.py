@@ -51,7 +51,7 @@ SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
 SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 2.70, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
 RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
-EXTENDED_CAP = 4.00         # dollars: the most that `extend` accepts as a new cap
+EXTENDED_CAP = 4.80         # dollars: the most that `extend` accepts as a new cap
 REFUSALS = 24               # orders that Vast refuses, or looks for a named machine in between, before the tool gives up
 SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape; without the small net's warm start
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
@@ -268,7 +268,8 @@ class Machine(T.Machine):
         self.home, self.hash, self.begun = home, None, set()
         self.sent = 0           # bytes copied home so far
         self.job = None         # `split`: {"shape": ..., "last": the last stage or None}
-        self.extended = False
+        self.box = self.first = None        # `extend`: the time of the machine's own timer now and at first; `deadline` may be later
+        self.timer_due, self.timer_next = False, 0
         self.slowest = 0        # seconds of the slowest copy home
         self.judged = False     # whether the speed was looked at; never on attach, where the first stage may be over
 
@@ -302,6 +303,23 @@ class Machine(T.Machine):
                         self.api.call("PUT", f"/v0/instances/{self.id}/", {"state": "running"})
                     except T.ApiError as x:
                         T.say(f"not now: {x}")
+
+    def left(self):
+        """Until the earliest of the timers: the last copy must be home before any of them destroys the machine."""
+        return min(self.deadline, self.box or self.deadline) - T.now()
+
+    def timer(self):
+        """Moves the machine's own timer to the new deadline, as often as it takes. Until then the old time counts."""
+        if not self.timer_due or T.now() < self.timer_next:
+            return
+        self.timer_next = T.now() + 120
+        try:
+            move_timer(self.sh, self.deadline)
+            self.box, self.timer_due = self.deadline, False
+            save(self.folder, box=self.box)
+            T.say(f"the machine's own timer is at {time.strftime('%H:%M', time.gmtime(self.deadline))} UTC now")
+        except T.Stop as e:
+            T.say(f"PROBLEM, trying again: {e}")
 
     def prepare(self, payload, read_key):
         T.say("sending the files")
@@ -514,6 +532,11 @@ class Machine(T.Machine):
                     self.sh.connect(inst)
                     continue
                 quiet = None
+                if st == "gone" and self.first:         # it was restarted: look after its timer again
+                    self.timer_due, self.timer_next = True, 0
+                    if T.now() < self.first - LAST:
+                        self.box = self.first
+                self.timer()
                 if self.wanted():
                     failed += 1
                     if failed > 3:
@@ -526,8 +549,6 @@ class Machine(T.Machine):
                         self.copy(have, True)
                         return "the launcher keeps dying"
                     starts += 1
-                    if self.extended:       # after a restart the machine has its first timer again
-                        move_timer(self.sh, self.deadline)
                     T.say("the launcher is not running; starting it again from its checkpoint")
                     self.start()
                     continue
@@ -890,7 +911,10 @@ def attach(a, make_shell=Shell, watchdog=T.start_watchdog):
     api, ledger = connect_api(a.key_file), ledger_for(row["small"], split=bool(row.get("job")))
     m = Machine(api, make_shell(p.parent), row.get("id"), row["deadline"], p.parent, {}, home=Path(row["home"]))
     m.small, m.hash, m.sent = row["small"], row.get("hash"), row.get("sent", 0)
-    m.judged, m.job, m.extended = True, row.get("job"), row.get("extended", False)
+    m.judged, m.job = True, row.get("job")
+    if row.get("first"):
+        m.first, m.box = row["first"], row["box"]
+        m.timer_due = m.box != m.deadline
     if m.job and m.job["shape"]:
         launcher.use("desktop", m.job["shape"])
     dog = watchdog(row["label"], row["deadline"] + 60, a.key_file)
@@ -922,15 +946,19 @@ rm -f armed
 ( export $(tr '\0' '\n' < /proc/$1/environ | grep '^CONTAINER_'); nohup setsid bash $new > guard-new.log 2>&1 < /dev/null & )
 for i in $(seq 40); do [ -s armed ] && break; sleep 1; done
 [ -s armed ] && pgrep -f "^bash $new" > /dev/null || { pkill -f "^bash $new"; exit 5; }
-kill $old; sleep 1; echo moved"""
+kill $old; sleep 1; echo moved
+# Vast's /.launch runs this file again at every start of the machine.
+sed -i -E 's/-lt [0-9]+ []]/-lt @NEW@ ]/' /root/onstart.sh && grep -q -- '-lt @NEW@ ]' /root/onstart.sh && echo kept"""
 
 
 def move_timer(shell, deadline):
-    """The machine's own timer gets another time: the new one must run and reach Vast before the old one is stopped. A restart of the
-    machine brings the first timer back; `watch` moves it again."""
+    """The machine's own timer gets another time: the new one must run and reach Vast before the old one is stopped. The machine's
+    start script gets it too, so that a pause does not bring the first timer back. Can be repeated at will."""
     rc, out = shell.run(TIMER.replace("@NEW@", str(int(deadline))), 100)
     if rc or "moved" not in out:
         raise T.Stop(f"the machine's timer was not moved ({rc}); the old one still counts")
+    if "kept" not in out:
+        T.say("WARNING: the machine's start script has the old time; if the machine is paused after it, it will destroy itself at its start")
 
 
 def dogs(label):
@@ -941,7 +969,7 @@ def dogs(label):
 
 def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=os.kill):
     """More time for a training machine after a top-up. The script that watches it must have been stopped (kill -INT); this one takes over.
-    Every step leaves the earliest of the old times in force until all of them are moved."""
+    The machine's own timer comes last, in `watch`, as soon as the machine runs and answers; until then the old time counts for the last copy too."""
     lock = alone() if a.go else None
     rows = [(p, json.loads(p.read_text())) for p in sorted((T.STATE / "results-full").glob("*/*/state.json"))]
     rows = [(p, r) for p, r in rows if r["phase"] == "training" and r.get("job")]
@@ -963,19 +991,16 @@ def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=o
     if not a.go:
         print("Nothing changed; --go does it.")
         return 0
-    shell = make_shell(p.parent)
-    inst = api.instance(row["id"])
-    if not inst or inst.get("actual_status") != "running" or not shell.connect(inst):
-        raise T.Stop("the machine does not run or does not answer")
-    ledger.set(row["label"], worst)
     old = old_dogs(row["label"])
-    move_timer(shell, new)
+    ledger.set(row["label"], worst)
     dog = watchdog(row["label"], new + 60, a.key_file)
-    save(p.parent, deadline=new, extended=True)
+    first = row.get("first", row["deadline"])
+    save(p.parent, deadline=new, first=first, box=row.get("box", row["deadline"]))
     for i in old:
         kill(i, signal.SIGTERM)
-    T.say(f"extended to {time.strftime('%H:%M', time.gmtime(new))} UTC")
-    del lock
+    T.say(f"deadline and watchdog are at {time.strftime('%H:%M', time.gmtime(new))} UTC now; the machine's own timer follows as soon as it answers")
+    if lock:
+        lock.close()
     return attach(a, make_shell, lambda *x: dog)
 
 
