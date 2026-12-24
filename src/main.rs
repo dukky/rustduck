@@ -1169,16 +1169,16 @@ struct SearchParams {
 impl Default for SearchParams {
     fn default() -> Self {
         Self {
-            futility_margin_d1: 78,
+            futility_margin_d1: 75,
             reverse_futility_margin_d1: 43,
-            reverse_futility_margin_d2: 82,
-            reverse_futility_margin_d3: 257,
-            null_reduction_base_1024: 4096,
-            null_reduction_depth_1024: 256,
+            reverse_futility_margin_d2: 90,
+            reverse_futility_margin_d3: 249,
+            null_reduction_base_1024: 4608,
+            null_reduction_depth_1024: 259,
             threat_history: true,
             threat_escape_bonus: 8085,
             lmp_limit_d1: 6,
-            lmr_cut_node_1024: 2048,
+            lmr_cut_node_1024: 2240,
             lmr_pv_node: 0,
             se_negative_extension: 1,
             lmp_limit_d2: 9,
@@ -1188,9 +1188,9 @@ impl Default for SearchParams {
             lmr_min_move_index: 3,
             lmr_extra_depth: 5,
             lmr_extra_move_index: 7,
-            node_tm_base: 175,
+            node_tm_base: 168,
             node_tm_scale: 75,
-            tm_base_pct: 107,
+            tm_base_pct: 120,
             tm_opponent_clock_pct: 25,
             rule50_div: 180,
         }
@@ -1520,16 +1520,16 @@ fn uci_main() {
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
             if cfg!(feature = "tune") {
-                println!("option name FutilityMarginD1 type spin default 78 min 0 max 500");
+                println!("option name FutilityMarginD1 type spin default 75 min 0 max 500");
                 println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
-                println!("option name ReverseFutilityMarginD2 type spin default 82 min 0 max 700");
-                println!("option name ReverseFutilityMarginD3 type spin default 257 min 0 max 900");
-                println!("option name NmpBase1024 type spin default 4096 min 1024 max 7168");
+                println!("option name ReverseFutilityMarginD2 type spin default 90 min 0 max 700");
+                println!("option name ReverseFutilityMarginD3 type spin default 249 min 0 max 900");
+                println!("option name NmpBase1024 type spin default 4608 min 1024 max 7168");
                 println!("option name ThreatHistory type check default true");
                 println!("option name ThreatEscapeBonus type spin default 8085 min 0 max 30000");
-                println!("option name NmpDepthMul1024 type spin default 256 min 64 max 640");
+                println!("option name NmpDepthMul1024 type spin default 259 min 64 max 640");
                 println!("option name LmpLimitD1 type spin default 6 min 0 max 24");
-                println!("option name LmrCutNode1024 type spin default 2048 min 0 max 4096");
+                println!("option name LmrCutNode1024 type spin default 2240 min 0 max 4096");
                 println!("option name LmrPvNode type spin default 0 min 0 max 4");
                 println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
                 println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
@@ -1539,9 +1539,9 @@ fn uci_main() {
                 println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
                 println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
                 println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
-                println!("option name NodeTmBase type spin default 175 min 110 max 300");
+                println!("option name NodeTmBase type spin default 168 min 110 max 300");
                 println!("option name NodeTmScale type spin default 75 min 50 max 300");
-                println!("option name TmBasePct type spin default 107 min 50 max 200");
+                println!("option name TmBasePct type spin default 120 min 50 max 200");
                 println!("option name TmOpponentClockPct type spin default 25 min -50 max 50");
                 println!("option name Rule50Div type spin default 180 min 101 max 2000");
                 tunables::print_uci_options();

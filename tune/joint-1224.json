@@ -1,0 +1,97 @@
+{
+ "openbench_test": 139,
+ "games": 20076,
+ "base": "c7523902",
+ "params": {
+  "AspirationWindow": {
+   "before": 30,
+   "tuned": 21.4835,
+   "used": 21
+  },
+  "LmrTableDiv": {
+   "before": 1882,
+   "tuned": 1940.5268,
+   "used": 1940
+  },
+  "LmrTableBase": {
+   "before": -272,
+   "tuned": -261.5905,
+   "used": -260
+  },
+  "LmrNotImproving1024": {
+   "before": 295,
+   "tuned": 304.5472,
+   "used": 304
+  },
+  "LmrCutNode1024": {
+   "before": 2048,
+   "tuned": 2242.0109,
+   "used": 2240
+  },
+  "LmrPriority1024": {
+   "before": 1205,
+   "tuned": 1040.6046,
+   "used": 1040
+  },
+  "NmpBase1024": {
+   "before": 4096,
+   "tuned": 4604.0943,
+   "used": 4608
+  },
+  "NmpDepthMul1024": {
+   "before": 256,
+   "tuned": 259.0456,
+   "used": 259
+  },
+  "ReverseFutilityMarginD2": {
+   "before": 82,
+   "tuned": 89.8858,
+   "used": 90
+  },
+  "ReverseFutilityMarginD3": {
+   "before": 257,
+   "tuned": 248.5575,
+   "used": 249
+  },
+  "FutilityMarginD1": {
+   "before": 78,
+   "tuned": 74.75,
+   "used": 75
+  },
+  "LmpLimitD2": {
+   "before": 9,
+   "tuned": 9.0878,
+   "used": 9
+  },
+  "SeeQuietMargin": {
+   "before": 19,
+   "tuned": 16.5923,
+   "used": 17
+  },
+  "SeMarginPerDepth16": {
+   "before": 32,
+   "tuned": 27.945,
+   "used": 28
+  },
+  "HistoryBonusMul": {
+   "before": 160,
+   "tuned": 154.1267,
+   "used": 154
+  },
+  "CorrLimit": {
+   "before": 1107,
+   "tuned": 1104.9406,
+   "used": 1105
+  },
+  "TmBasePct": {
+   "before": 107,
+   "tuned": 120.2681,
+   "used": 120
+  },
+  "NodeTmBase": {
+   "before": 175,
+   "tuned": 168.2863,
+   "used": 168
+  }
+ }
+}
