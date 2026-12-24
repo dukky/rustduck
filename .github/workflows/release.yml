@@ -12,7 +12,8 @@ name: Release
 #   AVX-512 runners (the v4 tier ships only if it measures faster).
 #
 # The engine name comes from Cargo.toml's `[package] name`, so a rename is a
-# one-line change there. Files are named <name>-<version>-<os>-<tier>[.exe].
+# one-line change there. Files are named <name>-<version>-<os>-<tier>[.exe];
+# tier `avx2` is built for x86-64-v3, `compat` for x86-64-v2.
 # See README.md ("Download and run") and docs/ccrl-submission.md.
 
 on:
@@ -46,10 +47,10 @@ jobs:
           # 27 Nov 2026, bench 15, 10 interleaved rounds) v4 was +0.4..+1.7% over
           # v3 against an A/A of -0.6..+0.6%, i.e. ~+0.75%: not worth a binary
           # that crashes on CPUs without AVX-512.
-          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v2, cpu: x86-64-v2, ext: .exe }
-          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe }
-          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v2, cpu: x86-64-v2, ext: "" }
-          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: x86-64-v3, cpu: x86-64-v3, ext: "" }
+          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: compat, cpu: x86-64-v2, ext: .exe }
+          - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe }
+          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: compat, cpu: x86-64-v2, ext: "" }
+          - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: avx2, cpu: x86-64-v3, ext: "" }
           # ARM: NEON (and dotprod where the CPU reports it) need no tiers.
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux,   tier: aarch64,   cpu: "",        ext: "" }
           - { runner: macos-latest,     target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "" }
@@ -58,26 +59,26 @@ jobs:
           # Profile-guided v3 builds (scripts/build-pgo.sh, about 3% less time per node). They need a
           # runner whose CPU can run every SIMD path (22 Dec 2026: 2 of 5 Linux and 1 of 5 Windows tries), hence many
           # tries: the others skip, and `collect` ships the first one built, else the plain v3.
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 1 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 2 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 3 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 4 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 5 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 6 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 7 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: x86-64-v3, cpu: x86-64-v3, ext: "", pgo: 8 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 1 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 2 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 3 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 4 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 5 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 6 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 7 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 8 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 9 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 10 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 11 }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: x86-64-v3, cpu: x86-64-v3, ext: .exe, pgo: 12 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 1 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 2 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 3 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 4 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 5 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 6 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 7 }
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os: linux, tier: avx2, cpu: x86-64-v3, ext: "", pgo: 8 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 1 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 2 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 3 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 4 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 5 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 6 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 7 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 8 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 9 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 10 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 11 }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os: windows, tier: avx2, cpu: x86-64-v3, ext: .exe, pgo: 12 }
     env:
       RUSTUP_TOOLCHAIN: 1.100.1   # pinned, so a release can be rebuilt; the runners' stable on 22 Dec 2026
     defaults:
@@ -234,7 +235,7 @@ jobs:
             case "$d" in all/pgo-*) ;; *) cp "$d"* out/ ;; esac
           done
           for os in linux windows; do
-            f=$(basename out/*-"$os"-x86-64-v3*.bench.md .bench.md)
+            f=$(basename out/*-"$os"-avx2*.bench.md .bench.md)
             test -f "out/$f"
             pgo=""
             for d in all/pgo-"$os"-*/; do [ -d "$d" ] && { pgo=$d; break; }; done
@@ -333,9 +334,9 @@ jobs:
             echo
             echo "UCI chess engine. Pick a binary (details in the README, \"Download and run\"):"
             echo
-            echo "- \`x86-64-v3\`: AVX2/BMI2 (Intel Haswell 2013+, AMD Zen 1+). The one to use on most PCs."
+            echo "- \`avx2\`: AVX2/BMI2 (Intel Haswell 2013+, AMD Zen 1+). The one to use on most PCs."
             echo "  AVX-512 and VNNI are used automatically on CPUs that have them."
-            echo "- \`x86-64-v2\`: older x86-64 CPUs without AVX2 (needs SSE4.2/POPCNT)."
+            echo "- \`compat\`: only for x86-64 CPUs without AVX2 (needs SSE4.2/POPCNT)."
             echo "- \`aarch64\` (Linux ARM64), \`macos-arm64\` (Apple Silicon), \`macos-x86-64\` (Intel Macs)."
             echo
             echo "Bench (\`bench\` UCI command; the node count is the build signature and must match across binaries):"
