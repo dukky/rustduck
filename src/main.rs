@@ -1409,11 +1409,11 @@ impl EngineState {
     /// Before a search: learn from the last one, and give the board and the caches the weights in use.
     fn update_online(&mut self, board: &mut Board, hard: Option<Duration>) {
         self.tt_evals = self.online.mode != 1;
-        if self.online.before_search(hard) {
+        if self.online.before_search(self.nnue_net.as_deref().and_then(|n| n.head()), hard) {
             self.eval_cache.set_salt(self.eval_cache.salt().wrapping_add(0x9E37_79B9_7F4A_7C15));
         }
         if let Some(st) = board.nnue.as_mut() {
-            st.set_online(self.online.weights.clone());
+            st.set_head(self.online.head.clone());
         }
     }
 

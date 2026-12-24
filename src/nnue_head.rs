@@ -78,7 +78,9 @@ const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
 /// i16 words the head adds to the net file.
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).
-const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+pub(crate) const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+/// How much finer the straight neuron's weights are in a corrected head.
+pub(crate) const FINE: i32 = 4;
 /// L1 neurons that feed L2.
 const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
@@ -284,6 +286,10 @@ pub(crate) struct HeadNet {
     /// Per bucket, on CPUs whose L1 kernel is `l1_avx2::<0>` (else empty).
     #[cfg(target_arch = "x86_64")]
     merged: Vec<Option<Merged>>,
+    /// 1 / the scale of the straight neuron's sum (SKIP), and per bucket what its weights could not hold: (input
+    /// byte, rest of the weight). `Z1_DIV` and nothing except in a `corrected` head.
+    skip_inv: f32,
+    over: [Vec<(usize, i32)>; BUCKETS],
     /// The file words, for `to_bytes`.
     raw: Vec<i16>,
 }
@@ -308,6 +314,8 @@ impl HeadNet {
             b2: [[0.0; H2]; BUCKETS],
             w3: [[0.0; H2]; BUCKETS],
             b3: [0.0; BUCKETS],
+            skip_inv: 1.0 / Z1_DIV,
+            over: Default::default(),
             raw: Vec::new(),
         };
         let f = |v: i16| v as f32 / HEAD_Q;
@@ -349,6 +357,43 @@ impl HeadNet {
         h
     }
 
+    /// The same head with a correction (`online.rs`) in the weights of the neuron that goes straight to the output:
+    /// `d` for the side to move's inputs, and against the opponent's, in steps of a weight / `FINE`. That neuron's
+    /// weights are few above 31, so all are taken `FINE` times as large and its sum divided by as much later; what
+    /// does not fit in 8 bits goes to `over`. An evaluation costs what it did but for those few.
+    pub(crate) fn corrected(&self, d: &[i32; HALF]) -> Self {
+        assert!(SKIP);
+        let mut h = Self {
+            skip_inv: 1.0 / (Z1_DIV * FINE as f32),
+            over: Default::default(),
+            // SAFETY: all-zero is a valid array of i8.
+            w1: unsafe { hot_table(2 * BUCKETS) },
+            #[cfg(target_arch = "x86_64")]
+            merged: Vec::new(),
+            raw: Vec::new(),
+            ..*self
+        };
+        h.w1[..BUCKETS].copy_from_slice(&self.w1[..BUCKETS]);
+        for (w1, over) in h.w1[..BUCKETS].iter_mut().zip(&mut h.over) {
+            for (i, &d) in d.iter().enumerate() {
+                for (p, d) in [(slot(i), d), (slot(HALF + i), -d)] {
+                    let w = &mut w1.0[p / 4 * H1 * 4 + (H1 - 1) * 4 + p % 4];
+                    let full = *w as i32 * FINE + d;
+                    *w = full.clamp(-127, 127) as i8;
+                    if *w as i32 != full {
+                        over.push((p, full - *w as i32));
+                    }
+                }
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        if !self.merged.is_empty() {
+            let (w1, w) = h.w1.split_at_mut(BUCKETS);
+            h.merged = w1.iter().zip(w).map(|(w1, w)| Merged::new(w1, w)).collect();
+        }
+        h
+    }
+
     #[allow(dead_code)] // to_bytes (tests)
     pub(crate) fn words(&self) -> &[i16] {
         &self.raw
@@ -379,23 +424,33 @@ impl HeadNet {
     #[inline(always)]
     fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
         #[cfg(target_arch = "x86_64")]
-        return kernels::l1_rest(self, b, x, nnz, n);
+        let y = kernels::l1_rest(self, b, x, nnz, n);
         #[cfg(not(target_arch = "x86_64"))]
-        {
+        let y = {
             let z1 = kernels::l1(self, b, x, &nnz[..n]);
             self.rest_fast(b, &z1)
+        };
+        self.with_over(b, x, y)
+    }
+
+    #[inline(always)]
+    fn with_over(&self, b: usize, x: &Input, y: f32) -> f32 {
+        let over = &self.over[b];
+        if over.is_empty() {
+            return y;
         }
+        y + over.iter().map(|&(p, w)| x.0[p] as i32 * w).sum::<i32>() as f32 * self.skip_inv
     }
 
     /// Scalar twin of `forward` (tests).
     #[cfg(test)]
-    fn forward_scalar(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> f32 {
+    pub(crate) fn forward_scalar(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> f32 {
         let mut x = Input::new([0; N_IN]);
         let mut nnz = [0u16; NNZ_BUF];
         let n = scalar::activate(us, &mut x.0[..HALF], 0, &mut nnz, 0);
         let n = scalar::activate(them, &mut x.0[HALF..], HALF / 4, &mut nnz, n);
         let z1 = scalar::l1(self, b, &x, &nnz[..n]);
-        self.rest(b, &z1)
+        self.with_over(b, &x, self.rest(b, &z1))
     }
 
     /// `rest`, explicitly vectorised where available (bit-identical; the
@@ -497,7 +552,7 @@ impl HeadNet {
             let s = _mm_cvtss_f32(h) + _mm_cvtss_f32(_mm_shuffle_ps::<1>(h, h));
             let mut out = self.b3[b] + s;
             if SKIP {
-                out += _mm256_extract_epi32::<7>(z1[NV - 1]) as f32 * (1.0 / Z1_DIV) + self.b1[b][H1 - 1];
+                out += _mm256_extract_epi32::<7>(z1[NV - 1]) as f32 * self.skip_inv + self.b1[b][H1 - 1];
             }
             out
         }
@@ -564,7 +619,7 @@ impl HeadNet {
             let s = vget_lane_f32::<0>(v2) + vget_lane_f32::<1>(v2);
             let mut out = self.b3[b] + s;
             if SKIP {
-                out += z1[H1 - 1] as f32 * (1.0 / Z1_DIV) + self.b1[b][H1 - 1];
+                out += z1[H1 - 1] as f32 * self.skip_inv + self.b1[b][H1 - 1];
             }
             out
         }
@@ -604,7 +659,7 @@ impl HeadNet {
         }
         let mut out = self.b3[b] + t[0];
         if SKIP {
-            out += z[H1 - 1];
+            out += z1[H1 - 1] as f32 * self.skip_inv + self.b1[b][H1 - 1];
         }
         out
     }

@@ -1153,6 +1153,10 @@ fn to_lanes<T: Copy + Default>(rows: &mut [T]) {
 mod layout;
 
 impl Network {
+    pub(crate) fn head(&self) -> Option<&head::HeadNet> {
+        self.head.as_deref()
+    }
+
     /// Only the built-in net uses the calibrated order. External files
     /// and trainer round trips retain their original order.
     pub(crate) fn embedded() -> Self {
@@ -1778,8 +1782,8 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
     cache: RefCell<HugeBuf<CacheEntry>>,
-    /// A correction added to the net's output (`NetOnline`).
-    online: Option<Arc<crate::online::Weights>>,
+    /// The head to use instead of the net's own (`NetOnline`: the same one with a correction in its weights).
+    own_head: Option<Arc<head::HeadNet>>,
     _layout: PhantomData<L>,
 }
 
@@ -1806,7 +1810,7 @@ impl<L: Layout> NnueState<L> {
             accs: RefCell::new(accs),
             top: 0,
             cache: RefCell::new(cache),
-            online: None,
+            own_head: None,
             _layout: PhantomData,
         };
         s.refresh(board);
@@ -1842,8 +1846,16 @@ impl<L: Layout> NnueState<L> {
         self.accs.borrow()[self.top]
     }
 
-    pub(crate) fn set_online(&mut self, w: Option<Arc<crate::online::Weights>>) {
-        self.online = w;
+    pub(crate) fn set_head(&mut self, h: Option<Arc<head::HeadNet>>) {
+        self.own_head = h;
+    }
+
+    #[inline(always)]
+    fn head(&self) -> &head::HeadNet {
+        match &self.own_head {
+            None => self.net.head.as_ref().expect("HEAD net without head"),
+            Some(h) => h,
+        }
     }
 
     /// `f` on the head's input for the current position, the side to move's half first.
@@ -2013,16 +2025,6 @@ impl<L: Layout> NnueState<L> {
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
-        let v = self.evaluate_net(stm, pieces);
-        match &self.online {
-            None => v,
-            // The evaluation leaves the head's input in this thread's scratch.
-            Some(w) => (v + head::with_scratch(|s| w.term(&s.x.0))).clamp(-EVAL_LIMIT, EVAL_LIMIT),
-        }
-    }
-
-    #[inline(always)]
-    fn evaluate_net(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2055,7 +2057,7 @@ impl<L: Layout> NnueState<L> {
                     } else {
                         apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     };
-                    let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
+                    let h = self.head().forward_scratch(b, sc);
                     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
                 });
             }
@@ -2065,6 +2067,12 @@ impl<L: Layout> NnueState<L> {
         drop(stack);
         self.materialise();
         let accs = self.accs.borrow();
+        if HEAD {
+            let b = bucket(pieces);
+            let (us, them) = (&accs[self.top].v[stm as usize], &accs[self.top].v[stm.opposite() as usize]);
+            let sum = if head::SKIP { 0 } else { output_sum(net, b, us, them) };
+            return head::finish(net.out_b[b], net.out_scale[b], sum, self.head().forward(b, us, them), EVAL_LIMIT);
+        }
         evaluate_acc(net, &accs[self.top], stm, pieces)
     }
 }

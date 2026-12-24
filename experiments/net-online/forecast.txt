@@ -1,0 +1,7 @@
+Forecast for NetOnline=1 against NetOnline=0, written 24 December 2026 before any OpenBench game.
+Same build on both sides, the version frozen in the commit that adds this file.
+
+100,000 nodes a move, 4,000 games: +0.5 Elo measured, 80% interval -5 to +6. Chance of +4 or more: about 12%.
+  A search of 100,000 nodes gives few labels (200-2,400 in one line of play), so the correction is only 1-2 cp there.
+60+0.6: -1 Elo, 80% interval -8 to +6. Chance of more than 0: about 40%.
+  More labels (corrections of about 13 cp at 1M nodes a move offline), against 3.5% more time for the same nodes.

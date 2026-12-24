@@ -270,7 +270,7 @@ fn update_correction(
         Bound::Upper if best >= corr_eval => return,
         _ => {}
     }
-    engine.online.learn(board, depth, best, corr_eval);
+    engine.online.note(board, depth, best, corr_eval);
     engine.corr.update(idx, depth, best - corr_eval);
 }
 
@@ -1493,7 +1493,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             .map(|h| {
                 let mut b = board.clone_with_net_state(h.net_state.take());
                 if let Some(st) = b.nnue.as_mut() {
-                    st.set_online(engine.online.weights.clone());
+                    st.set_head(engine.online.head.clone());
                 }
                 (b, rep_stack.clone(), root_moves.clone())
             })

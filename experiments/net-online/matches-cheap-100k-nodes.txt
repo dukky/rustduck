@@ -1,0 +1,4 @@
+Played with the correction as a separate term in 1/4096 cp. The frozen build keeps it in the weights of the head's
+straight neuron, in steps of 0.006 cp: the same strength of correction, other rounding, not played again.
+free labels, gradient steps, all of the correction: 150 pairs [1, 41, 71, 34, 3] Elo -3.5 [-25.2, 18.3]
+the same, half of it (kept): 150 pairs [0, 35, 75, 39, 1] Elo 6.9 [-13.1, 27.1]
