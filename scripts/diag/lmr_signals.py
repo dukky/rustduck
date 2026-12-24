@@ -32,4 +32,5 @@ def load(prefix, all_arms=False):
                                    "m_s", "m_n", "m_stop", "side"] +
                                   ([f"{c}{k}" for c in "sn" for k in range(12)] if all_arms else [])).astype(np.float64))
     d = pd.concat(parts, ignore_index=True)
+    d["cs"] = -d.cs  # the row has the child's view; everything else is the mover's
     return d[d.f_s.notna() & d.r_s.notna() & (d.f_stop == 0) & (d.r_stop == 0)].reset_index(drop=True)

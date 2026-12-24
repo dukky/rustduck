@@ -8,6 +8,7 @@ mod evalcache;
 mod eval_params;
 mod hugebox;
 mod hugemem;
+mod lmr_net;
 #[cfg(feature = "lmrprobe")]
 mod lmrprobe;
 mod movegen;
@@ -31,7 +32,7 @@ use eval::eval_for_side;
 #[cfg(test)]
 use movegen::{generate_pseudo_moves, is_square_attacked_occ};
 use movegen::{generate_legal_moves_fused, in_bounds, is_square_attacked, piece_attacks, move_to_uci, parse_square, parse_uci_move};
-use search::{build_lmr_centres, build_lmr_table, handle_go};
+use search::{build_lmr_centres, build_lmr_logs, build_lmr_table, handle_go};
 use tt::{approx_child_hash, board_hash, child_hash, null_move_hash, score_from_tt, score_to_tt, Bound, TransTable, Zobrist};
 use uci::{flush_stdout, handle_bench, handle_divide, handle_evalhash, spawn_input_reader, handle_perft, handle_perft_test, handle_position, handle_selftest, handle_setoption};
 
@@ -1146,7 +1147,7 @@ struct SearchParams {
     // LMR adjustments by node type: + at expected cut nodes (1/1024 ply), - at PV nodes (plies).
     lmr_cut_node_1024: i32,
     /// Reductions from two eval margins: 0 off, 1 on top of the other terms, 2 instead of them,
-    /// 3 no margins, the cut-node ply spread over every late quiet.
+    /// 3 no margins, the cut-node ply spread over every late quiet, 4 the net in lmr_net.rs.
     lmr_form: i32,
     lmr_pv_node: i32,
     lmp_limit_d2: usize,
@@ -1216,7 +1217,8 @@ struct EngineState {
     corr: hugebox::HugeBox<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
-    lmr_centres: [[[i32; 64]; 64]; 3],
+    lmr_centres: [[[i32; 64]; 64]; 4],
+    lmr_logs: [i32; 64],
     searches_since_decay: u8,
     threads: usize,
     hash_mb: usize,
@@ -1302,6 +1304,7 @@ impl EngineState {
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
             lmr_centres: build_lmr_centres(),
+            lmr_logs: build_lmr_logs(),
             searches_since_decay: 0,
             threads: 1,
             hash_mb,
@@ -1434,6 +1437,7 @@ impl EngineState {
             search_params: self.search_params,
             lmr_table: self.lmr_table,
             lmr_centres: self.lmr_centres,
+            lmr_logs: self.lmr_logs,
             searches_since_decay: 0,
             threads: 1,
             hash_mb: self.hash_mb,
@@ -1462,6 +1466,7 @@ impl EngineState {
         h.search_params = self.search_params;
         h.lmr_table = self.lmr_table;
         h.lmr_centres = self.lmr_centres;
+        h.lmr_logs = self.lmr_logs;
         h.hash_mb = self.hash_mb;
         h.position_history.clone_from(&self.position_history);
         h.move_overhead = self.move_overhead;
@@ -1527,7 +1532,7 @@ fn uci_main() {
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
             // Under test, so listed in every build (a match runner drops options it is not told of).
-            println!("option name LmrForm type spin default 0 min 0 max 3");
+            println!("option name LmrForm type spin default 0 min 0 max 4");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).

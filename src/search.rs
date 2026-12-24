@@ -336,7 +336,7 @@ fn ln_int(n: usize) -> f64 {
 }
 
 /// Other late move reductions (option LmrForm; 0 = off, 1 and 2 use two margins,
-/// 3 has no cut-node term).
+/// 3 has no cut-node term, 4 is a small net).
 ///
 /// Whether a reduced quiet would beat alpha at full depth is told mostly by two
 /// numbers: the static evals after and before the move, both against alpha. The
@@ -357,12 +357,17 @@ pub(crate) struct LmrForm {
     cut_node: i32,
 }
 
-pub(crate) const LMR_FORMS: [LmrForm; 3] = [
+/// LmrForm 4: the net in `lmr_net.rs` instead of every term.
+const LMR_FORM_NET: i32 = 4;
+
+pub(crate) const LMR_FORMS: [LmrForm; 4] = [
     LmrForm { slopes: [-983, 0, 1751, -2243], centre: [340, 147, -312, 60], keep_terms: true, cut_node: 1 },
     LmrForm { slopes: [-2499, -1024, 2243, -1219], centre: [3469, -1929, -1303, 631], keep_terms: false, cut_node: 0 },
     // No margins: the cut-node ply goes to every late quiet instead, at an
     // unchanged number of nodes.
     LmrForm { slopes: [0; 4], centre: [666, 0, 0, 0], keep_terms: true, cut_node: 0 },
+    // For the net (its slopes are not used).
+    LmrForm { slopes: [0; 4], centre: crate::lmr_net::CENTRE, keep_terms: false, cut_node: 0 },
 ];
 
 impl LmrForm {
@@ -387,6 +392,11 @@ pub(crate) fn build_lmr_centres() -> [[[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; LMR
         }
     }
     t
+}
+
+/// ln n in 1/1024, for the reduction net.
+pub(crate) fn build_lmr_logs() -> [i32; LMR_MAX_DEPTH] {
+    std::array::from_fn(|n| if n == 0 { 0 } else { (ln_int(n) * 1024.0).round() as i32 })
 }
 
 /// The late move reduction before any adjustment, by depth and move index, in
@@ -2444,6 +2454,7 @@ fn negamax_body(
     prefetch_captures(key, board, &picker, engine);
 
     let threats = picker.threats;
+    let tt_tactical = engine.search_params.lmr_form == LMR_FORM_NET && tt_move.is_some_and(|m| is_tactical_move(board, m));
     let mut best = -INF;
     let mut best_move = None;
     let side = board.side_to_move;
@@ -2734,6 +2745,13 @@ fn negamax_body(
                 prefetch_child(key, board, next, engine);
             }
         }
+        // For the reduction net: does the exchange on the target square lose?
+        let loses = quiet
+            && engine.search_params.lmr_form == LMR_FORM_NET
+            && !in_check
+            && depth >= engine.search_params.lmr_min_depth
+            && idx >= engine.search_params.lmr_min_move_index;
+        let loses = [loses && !see_ge(board, mv, 0), loses && !see_ge(board, mv, -300)];
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2809,7 +2827,31 @@ fn negamax_body(
                     raw_r = late.reduction(engine.lmr_table[d][m], depth, &engine.search_params);
                 }
                 let mut r = late.reduction(engine.lmr_table[d][m], depth, &engine.search_params);
-                if let (Some(n), Some(node)) = ((engine.search_params.lmr_form as usize).checked_sub(1), static_eval) {
+                if let (LMR_FORM_NET, Some(node)) = (engine.search_params.lmr_form, static_eval) {
+                    let entry = engine.tt.probe(child_key).map(|e| (e.bound, -score_from_tt(e.score, ply + 1)));
+                    let inputs = crate::lmr_net::Inputs {
+                        child: -engine.eval_cache.eval(board, child_key),
+                        node,
+                        alpha,
+                        best,
+                        cut_node,
+                        pv_node,
+                        was_pv: tt_pv && !pv_node,
+                        improving,
+                        gives_check,
+                        history: quiet_history + quiet_continuation,
+                        hash_none: tt_move.is_none(),
+                        hash_capture: tt_tactical,
+                        loses: loses[0],
+                        loses_piece: loses[1],
+                        table_low: entry.is_some_and(|(_, s)| s <= alpha),
+                        table_high: entry.is_some_and(|(b, s)| s > alpha && !matches!(b, Bound::Lower)),
+                        table_score: entry.map(|(_, s)| s),
+                        correction: corr_eval.zip(raw_static_eval).map_or(0, |(c, r)| c - r),
+                    };
+                    let (ln_d, ln_m) = (engine.lmr_logs[d], engine.lmr_logs[m]);
+                    r = engine.lmr_centres[3][d][m] + crate::lmr_net::output(&inputs, ln_d, ln_m);
+                } else if let (Some(n), Some(node)) = ((engine.search_params.lmr_form as usize).checked_sub(1), static_eval) {
                     let form = &LMR_FORMS[n];
                     if !form.keep_terms {
                         r = engine.lmr_table[d][m] + if late.extra { crate::tunables::lmr_extra_1024() } else { 0 };
@@ -3998,7 +4040,7 @@ mod tests {
 
     #[test]
     fn lmr_form_margins_by_hand() {
-        let [add, replace, spread] = &LMR_FORMS;
+        let [add, replace, spread, _] = &LMR_FORMS;
         // 50 cp below alpha after the move, 20 cp above it before the move.
         assert_eq!(add.margins(-30, 40, 20), (50 * 983 - 20 * 2243) / 100);
         // Clamped at 300 below and at 100 (move) and 150 (node) above.
