@@ -2179,6 +2179,38 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     let m = dst.m;
     let d = &m.delta;
     let mut sum = 0i64;
+    #[cfg(target_arch = "x86_64")]
+    if pis == BOTH && !(L::REFRESH && m.refresh[1]) {
+        use std::arch::x86_64::*;
+        // SAFETY: prefetches are hints that never fault or write memory.
+        unsafe {
+            if crate::memopt(4) {
+                let k = if L::REFRESH { m.ctx[1] } else { KingCtx::ZERO };
+                for i in 0..d.n {
+                    let r = R::get(net, d.row(1, i, k)) as *const R as *const u8;
+                    for o in (128..std::mem::size_of::<R>()).step_by(64) {
+                        _mm_prefetch::<_MM_HINT_T1>(r.wrapping_add(o) as *const i8);
+                    }
+                }
+            }
+            if crate::memopt(64) {
+                let k = if L::REFRESH { m.ctx[1] } else { KingCtx::ZERO };
+                for i in 0..d.n {
+                    let r = R::get(net, d.row(1, i, k)) as *const R as *const u8;
+                    for o in (128..std::mem::size_of::<R>()).step_by(64) {
+                        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(o) as *const i8);
+                    }
+                }
+            }
+            if crate::memopt(128) {
+                let (a, b) = (src.v[1].as_ptr() as *const i8, dst.acc.v[1].as_ptr() as *const i8);
+                for o in (0..H * 2).step_by(64) {
+                    _mm_prefetch::<_MM_HINT_T0>(a.wrapping_add(o));
+                    _mm_prefetch::<_MM_HINT_ET0>(b.wrapping_add(o));
+                }
+            }
+        }
+    }
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
         if !EVAL && pis >> pi & 1 == 0 {
             continue;

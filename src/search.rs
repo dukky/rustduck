@@ -1115,6 +1115,15 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
     child
 }
 
+#[inline(always)]
+fn prefetch_child_t(key: u64, board: &Board, mv: Move, engine: &EngineState) {
+    let child = approx_child_hash(key, board, mv, &engine.zobrist);
+    engine.tt.prefetch(child);
+    if !crate::memopt(16) {
+        engine.eval_cache.prefetch(child);
+    }
+}
+
 /// Start loading the table entries behind all good captures of a new picker:
 /// there are few, and most of them are searched unless the first cuts off.
 /// Only on CPUs that can have many loads under way (see the quiets' prefetch
@@ -1123,7 +1132,7 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
 fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &EngineState) {
     if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
         for e in &picker.bufs.good_captures {
-            prefetch_child(key, board, e.mv(), engine);
+            prefetch_child_t(key, board, e.mv(), engine);
         }
     }
 }
@@ -2086,7 +2095,7 @@ fn negamax_body(
     // The null move's child is probed almost as soon as it is made, so its
     // entries are requested here: the net's evaluation then hides the loads.
     let try_null = allow_null && excluded.is_none() && depth >= 3 && !in_check && !pv_node;
-    if try_null {
+    if try_null && crate::memopt(1) {
         let child_key = null_move_hash(key, board.en_passant, &engine.zobrist);
         engine.tt.prefetch(child_key);
         engine.eval_cache.prefetch(child_key);
@@ -2170,6 +2179,10 @@ fn negamax_body(
             }
 
             let child_key = null_move_hash(key, old_ep, &engine.zobrist);
+            if !crate::memopt(1) {
+                engine.tt.prefetch(child_key);
+                engine.eval_cache.prefetch(child_key);
+            }
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
@@ -2306,6 +2319,20 @@ fn negamax_body(
     let pawn_slot = pawn_slot(board);
     // All enemy attacks together also settle the king's moves in the generator
     // (an empty map means none was computed: the threat features are off).
+    if crate::memopt(8) {
+        if let Some(row) = cont_row(board, prev_move) {
+            let t = &engine.continuation_history[row];
+            for k in 0..6 {
+                crate::tt::prefetch_line(&t[k][0]);
+                crate::tt::prefetch_line(&t[k][32]);
+            }
+        }
+    }
+    if crate::memopt(32) {
+        if let Some(mv) = tt_move {
+            prefetch_child(key, board, mv, engine);
+        }
+    }
     let maps = node_threat_maps(board, &engine.search_params);
     board.generate_legal_moves_with(false, (maps.all != 0).then_some(maps.all), &mut search.move_buf);
     if search.move_buf.is_empty() {
@@ -2612,7 +2639,7 @@ fn negamax_body(
         // cost 0.5-1%.
         if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
             if let Some(next) = picker.peek(stage) {
-                prefetch_child(key, board, next, engine);
+                prefetch_child_t(key, board, next, engine);
             }
         }
         let undo = board.make_move(mv);
@@ -3027,6 +3054,11 @@ fn quiescence(
         }
     }
 
+    if crate::memopt(32) {
+        if let Some(mv) = tt_move {
+            prefetch_child(key, board, mv, engine);
+        }
+    }
     board.generate_legal_moves(!in_check, &mut search.move_buf);
     if search.move_buf.is_empty() {
         if in_check {
@@ -3047,10 +3079,10 @@ fn quiescence(
         None,
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
         &mut search.move_buf,
-        crate::emit::vector_lists().then_some(key),
+        crate::memopt(2).then_some(key),
     );
 
-    if !crate::emit::vector_lists() {
+    if !crate::memopt(2) {
         prefetch_captures(key, board, &picker, engine);
     }
 

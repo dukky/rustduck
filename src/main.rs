@@ -1196,6 +1196,13 @@ impl Default for SearchParams {
     }
 }
 
+/// Trial switches (diagnostic branch only), set by the UCI command `memopt <mask>`.
+static MEMOPT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[inline(always)]
+fn memopt(bit: u32) -> bool {
+    MEMOPT.load(std::sync::atomic::Ordering::Relaxed) & bit != 0
+}
+
 struct EngineState {
     zobrist: Zobrist,
     tt: TransTable,
@@ -1577,6 +1584,10 @@ fn uci_main() {
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
+            continue;
+        }
+        if let Some(m) = cmd.strip_prefix("memopt ") {
+            MEMOPT.store(m.trim().parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
             continue;
         }
         if cmd == "perfttest" {
