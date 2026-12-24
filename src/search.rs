@@ -1582,6 +1582,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    #[cfg(feature = "skipcount")]
+    crate::skipcount::searched(engine.last_search_nodes);
     // Include unfinished iterations and the helpers' final batches. A separate
     // line without depth keeps the completed-depth curve and PV intact.
     if engine.last_search_nodes != reported_nodes
@@ -2683,6 +2685,8 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        #[cfg(feature = "skipcount")]
+        let evals_before = crate::skipcount::C.with_borrow(|c| c.evals);
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2759,6 +2763,27 @@ fn negamax_body(
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
+            // Not a first move, in check, a check, a PV node, a killer or counter
+            // move, a singular test, nor near a mate score.
+            #[cfg(feature = "skipcount")]
+            let counted = (quiet && !prune_exempt && !in_check && !gives_check && beta - alpha <= 1 && excluded.is_none() && !search.stop
+                && best > -(MATE_SCORE - 1000) && alpha.abs() < MATE_SCORE - 1000).then(|| {
+                let entry = engine.tt.probe(child_key);
+                // The child would evaluate itself anyway, so this counts for it.
+                let eval = -entry.and_then(|e| e.static_eval()).unwrap_or_else(|| engine.eval_cache.eval(board, child_key));
+                let q = crate::skipcount::Quiet {
+                    rd: reduced_depth, idx, cut_node, eval, alpha,
+                    entry: entry.map(|e| (e.depth as i32, -score_from_tt(e.score, ply + 1), match e.bound { Bound::Exact => 1, Bound::Upper => 2, Bound::Lower => 3 })),
+                };
+                let t = crate::skipcount::enter(&q, search.nodes, evals_before);
+                let full = t.3.then(|| crate::skipcount::in_child(|| {
+                    search.deadline = None;
+                    search.node_limit = search.nodes + 400_000;
+                    let s = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                    s > alpha && !search.stop
+                }));
+                (q, t, full)
+            });
 
             score = -negamax(
                 board,
@@ -2810,6 +2835,10 @@ fn negamax_body(
                     Some(gives_check),
                     false,
                 );
+            }
+            #[cfg(feature = "skipcount")]
+            if let Some((q, t, full)) = counted {
+                crate::skipcount::leave(&q, t, search.nodes, score > alpha && !search.stop, full);
             }
         }
 

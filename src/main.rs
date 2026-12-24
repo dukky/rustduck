@@ -8,6 +8,8 @@ mod evalcache;
 mod eval_params;
 mod hugebox;
 mod hugemem;
+#[cfg(feature = "skipcount")]
+mod skipcount;
 mod movegen;
 mod nnue;
 mod picklist;
@@ -1557,6 +1559,15 @@ fn uci_main() {
             println!("readyok");
             flush_stdout();
             continue;
+        }
+        #[cfg(feature = "skipcount")]
+        if let Some(args) = cmd.strip_prefix("skipcount ") {
+            skipcount::configure(args);
+            continue;
+        }
+        #[cfg(feature = "skipcount")]
+        if cmd == "quit" {
+            skipcount::dump();
         }
         if cmd == "ucinewgame" {
             board.set_startpos();
