@@ -9,8 +9,9 @@
   shipped run's flags, seeds and rates, plus `--npm-skip 30:0.407,54:0,63:0.634`.
 - **Comparison:** the shipped net (896a4da1), which has the same main stage and the old mix.
 - **No loss gate.** Losses per band are reported. The run stops by itself only if the val-g13 loss is broken or 0.0004 above the shipped run's at half of cont.
-- **Games:** straight to timed games against main's net, 8,000 at 10+0.1, fixed length. If main's net has changed by then, the shipped net 896a4da1 is the one to play
-  against. What the result has to be for a merge is still to be fixed before the games.
+- **Games:** 8,000 at 10+0.1, fixed length, against the net of 896a4da1 in the same engine build: only the net differs. Always that comparison, also if main has moved
+  on by then, because only it isolates the mix.
+- **Merge rule** (coordinator, 24 Dec, before the start): point estimate at +3 Elo or better = the usual GitHub gate for nets, and that gate alone decides the merge. Below +3 = closed.
 - **What it can tell:** only what the mix does in the last 37% of the training. A net trained with it from the start may gain more or less.
 
 ## What was settled
@@ -26,7 +27,8 @@
 - **Time:** about 11 to 13 hours, not measured. Known rates on this card: 0.96M a second for the same shape in the 1/10 main stage, 0.89M for the wider arms with the option. The go script
   measures it first (3 minutes) and writes the forecast to `run.out`.
 - **Disk:** at most about 4 GB more on `/` (checkpoint, its safe copy and a copy in the making 2.7 GB, nets and weights up to 1.5 GB). The launcher wants 25 GB free to start a stage;
-  `/` had 26 GB on 24 Dec. `kb64a-both/full/main.safe.ckpt` and `cont.safe.ckpt` (1.8 GB) belong to a finished run and could go to D first.
+  `/` had 26 GB on 24 Dec. If it is short at the start, tell the coordinator the file names: `~/agent-runs/kb64a-both/full/main.safe.ckpt`
+  (0.9 GB) and `~/agent-runs/kb64a-both/full/cont.safe.ckpt` (0.9 GB) belong to a finished run. They stay where they are for now.
 
 ## Commands
 
