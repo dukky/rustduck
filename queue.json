@@ -1,6 +1,17 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "combo-1224",
+    "mode": "ltc",
+    "expect": 12.0,
+    "front": true,
+    "test_id": "q-combo-1224-1224-1723",
+    "sha": "1e5d06952b96b8f398ea965e194c1ca7587cb0b2",
+    "base_sha": "6760e4c198036abac3158ff79e59cc4d181cb47b",
+    "started": "2026-12-24T17:23:57Z",
+    "bench": 124337,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
