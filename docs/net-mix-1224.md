@@ -56,3 +56,16 @@ Loss against the control `a-s1`, 95% intervals over blocks of positions (they do
 
 Games: engine 54b8bd2b on both sides (branch `games-kb64-a-1223`), only the net differs. Bench 120258 with `mix-s1`, 148903 with `a-s1`.
 Engine against trainer on 2,000 positions: mean 0.253 cp, max 0.52.
+
+## Games, seed 1 (OpenBench 159): +6.4 Elo [+0.3, +12.5], 4,006 games at 100k nodes against `a-s1`
+
+At or above 0, so seed 2 follows.
+
+## Seed 2, `mix-s2`: rules fixed before its training (24 Dec, 23:15 UTC)
+
+- Same command as `mix-s1` with `--seed 2`; control `a-s2` (same trainer binary, sources, warm start and flags as `a-s1`; only the seed differs).
+- **No loss gate.** The losses per band are reported and decide nothing.
+- 4,000 games at 100k fixed nodes against `a-s2`, fixed length.
+- **Pooled over both seeds (about 8,000 games) at +3 Elo or better: candidate for the next full-size net.** Below +3: not a candidate.
+- Two seeds measure the spread between seeds only roughly; the pooled interval counts game noise, not seed noise.
+- Run script: `scripts/diag/net_mix_run_s2.sh`. It takes the card after the SPSA tune and before that tune's confirmation match.
