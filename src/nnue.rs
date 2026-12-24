@@ -2179,6 +2179,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     let m = dst.m;
     let d = &m.delta;
     let mut sum = 0i64;
+    #[cfg(target_arch = "x86_64")]
+    if pis == BOTH && !(L::REFRESH && m.refresh[1]) && head::kernels::pw512() != 0 {
+        // The second perspective's rows load while the first is updated. Only
+        // on Zen 5: Broadwell, with far fewer loads under way, lost 0.5%.
+        let k = if L::REFRESH { m.ctx[1] } else { KingCtx::ZERO };
+        for i in 0..d.n {
+            prefetch_row_tail(R::get(net, d.row(1, i, k)) as *const R as *const u8, std::mem::size_of::<R>());
+        }
+    }
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
         if !EVAL && pis >> pi & 1 == 0 {
             continue;
@@ -2266,6 +2275,16 @@ fn prefetch_row(p: *const u8) {
         }
         #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         let _ = line;
+    }
+}
+
+/// Request the lines of a feature row that `prefetch_row` left out.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn prefetch_row_tail(p: *const u8, bytes: usize) {
+    for i in (PREFETCH_BYTES..bytes).step_by(PREFETCH_STRIDE) {
+        // SAFETY: a prefetch is a hint that never faults or writes memory.
+        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.wrapping_add(i) as *const i8) };
     }
 }
 

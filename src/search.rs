@@ -838,6 +838,8 @@ impl MovePicker {
     /// `Option`, so that it is built where it stays: moving it out of an `Option` reads
     /// fields that were just written one by one back with wide loads, which
     /// stalls on the store buffer.
+    /// With `load_children` (the node's key), the table entries behind each
+    /// capture are requested before its exchange is worked out.
     fn new(
         board: &Board,
         engine: &EngineState,
@@ -848,6 +850,7 @@ impl MovePicker {
         pawn_slot: Option<usize>,
         maps: Option<ThreatMaps>,
         moves: &mut Vec<Move>,
+        load_children: Option<u64>,
     ) -> Self {
         let captures_only = maps.is_none();
         let maps = maps.unwrap_or_default();
@@ -897,6 +900,9 @@ impl MovePicker {
             if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
                 debug_assert!(see(board, mv) < 0);
                 continue;
+            }
+            if let Some(key) = load_children {
+                prefetch_child(key, board, mv, engine);
             }
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
@@ -2082,6 +2088,15 @@ fn negamax_body(
         }
     }
 
+    // The null move's child is probed almost as soon as it is made, so its
+    // entries are requested here: the net's evaluation then hides the loads.
+    let try_null = allow_null && excluded.is_none() && depth >= 3 && !in_check && !pv_node;
+    if try_null {
+        let child_key = null_move_hash(key, board.en_passant, &engine.zobrist);
+        engine.tt.prefetch(child_key);
+        engine.eval_cache.prefetch(child_key);
+    }
+
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
@@ -2145,7 +2160,8 @@ fn negamax_body(
         depth -= 1;
     }
 
-    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
+    // `depth` may be one less than where `try_null` was set (IIR).
+    if try_null && depth >= 3 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
@@ -2163,8 +2179,6 @@ fn negamax_body(
             }
 
             let child_key = null_move_hash(key, old_ep, &engine.zobrist);
-            engine.tt.prefetch(child_key);
-            engine.eval_cache.prefetch(child_key);
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
@@ -2235,6 +2249,7 @@ fn negamax_body(
                 None,
                 None,
                 &mut search.move_buf,
+                None,
             );
             while let Some((mv, _)) = picker.next(board, engine) {
                 if !see_ge(board, mv, see_threshold) {
@@ -2319,6 +2334,7 @@ fn negamax_body(
         pawn_slot,
         Some(maps),
         &mut search.move_buf,
+        None,
     );
 
     prefetch_captures(key, board, &picker, engine);
@@ -3034,6 +3050,9 @@ fn quiescence(
         }
         return best;
     }
+    // The first capture is made, and its child probed, right after the picker
+    // is built. Not on Apple's CPUs, where this has not been timed.
+    let early = crate::emit::vector_lists();
     let mut picker = MovePicker::new(
         board,
         engine,
@@ -3044,9 +3063,12 @@ fn quiescence(
         None,
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
         &mut search.move_buf,
+        early.then_some(key),
     );
 
-    prefetch_captures(key, board, &picker, engine);
+    if !early {
+        prefetch_captures(key, board, &picker, engine);
+    }
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
@@ -4337,7 +4359,7 @@ mod tests {
                     let (tt, counter, killers) = (pick(), pick(), [pick(), pick()]);
                     let lists = Kernel::all().into_iter().map(|kernel| {
                         board.generate_legal_moves(false, &mut buf);
-                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
+                        let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf, None);
                         p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
@@ -4365,7 +4387,7 @@ mod tests {
             let mut pick = |board: &mut Board, tt, captures_only| {
                 board.generate_legal_moves(captures_only, &mut buf);
                 assert!(!buf.is_empty());
-                MovePicker::new(board, &engine, tt, None, None, &[None, None], None, (!captures_only).then(|| node_threat_maps(board, &engine.search_params)), &mut buf)
+                MovePicker::new(board, &engine, tt, None, None, &[None, None], None, (!captures_only).then(|| node_threat_maps(board, &engine.search_params)), &mut buf, None)
             };
             let mut captures = pick(&mut board, None, true);
             assert!(captures.next(&board, &engine).is_none());
@@ -4701,7 +4723,7 @@ mod tests {
             let maps = node_threat_maps(&board, &engine.search_params);
             for kernel in Kernel::all() {
                 let mut left = moves.clone();
-                let mut picker = MovePicker::new(&board, &engine, None, None, None, &[None, None], None, Some(maps), &mut left);
+                let mut picker = MovePicker::new(&board, &engine, None, None, None, &[None, None], None, Some(maps), &mut left, None);
                 assert_eq!(picker.bufs.unscored_quiets.len(), 249);
                 picker.score_quiets_with(&board, &engine, kernel);
                 assert_eq!(std::iter::from_fn(|| picker.next(&board, &engine)).count(), 249);
@@ -4814,7 +4836,7 @@ mod tests {
                             let maps = (!captures_only).then(|| node_threat_maps(&board, &engine.search_params));
                             let want = picks_by_plain_scan(&board, &engine, &moves, tt, counter, prev, &killers, maps);
                             for kernel in Kernel::all() {
-                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
+                                let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone(), None);
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();
