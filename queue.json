@@ -1,13 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "main",
-    "mode": "ladder",
-    "test_id": "q-ladder-1224-2130",
-    "sha": "dd1056acf1159192aaf064a4f935461446f2d454",
-    "base_sha": "dd1056acf1159192aaf064a4f935461446f2d454",
-    "started": "2026-12-24T21:30:07Z"
-  },
+  "current": null,
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 0,
   "merges_since_ladder": 0,
