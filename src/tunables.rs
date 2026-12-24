@@ -100,6 +100,12 @@ tunables! {
     lmr_priority_1024, "LmrPriority1024", 1040, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
+    // LMR by two static evals against alpha, after the move and before it, in 1/1024 ply per
+    // 128 cp (see `eval_margins` in search.rs). `LMR_MARGIN_CENTRE` belongs to these slopes, so a
+    // tune of them needs LmrTableBase beside them to hold the mean.
+    lmr_child_below, "LmrChildBelow", -1258, -4096, 4096;
+    lmr_node_below, "LmrNodeBelow", 2241, -4096, 4096;
+    lmr_node_above, "LmrNodeAbove", -2871, -4096, 4096;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:

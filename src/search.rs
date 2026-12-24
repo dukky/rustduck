@@ -313,10 +313,23 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+/// Takes the mean of `eval_margins` back out, so the margins move depth between
+/// moves: factors of 1, x, x^2, x^3, y and x y for x = ln d (d at most 19) and
+/// y = ln m, in 1/1024 ply, at expected cut and all nodes and at PV nodes. Fitted
+/// so that whole plies, as played, keep their mean at each depth in searches of
+/// 1M nodes (within 0.1 ply). The mean of the margins drifts with the length of
+/// the search: at depth 6 and up, 100k nodes are reduced 0.1 to 0.2 ply more and
+/// 4M nodes up to 0.2 ply less.
+const LMR_MARGIN_CENTRE: [[f64; 6]; 2] = [
+    [5015.0, -10432.0, 5939.0, -970.0, 852.0, -434.0],
+    [556.0, -2338.0, 1128.0, -128.0, 952.0, -441.0],
+];
+
 /// The late move reduction before any adjustment, by depth and move index, in
 /// 1/1024 ply (`tunables::LMR_ONE`).
-pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
-    let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
+pub(crate) fn build_lmr_table() -> [[[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; 2] {
+    const LN_19: f64 = 2.944_438_979_166_44;
+    let mut tables = [[[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; 2];
     for d in 1..LMR_MAX_DEPTH {
         for m in 1..LMR_MAX_MOVES {
             let ln_d = {
@@ -362,10 +375,14 @@ pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
             // the node could not tip the final rounding from a whole-ply table.
             let div = crate::tunables::lmr_table_div() as f64 / 1000.0;
             let base = crate::tunables::lmr_table_base() as f64 / 1000.0;
-            table[d][m] = ((ln_d * ln_m / div + base) * crate::tunables::LMR_ONE as f64).round() as i32;
+            let plain = ((ln_d * ln_m / div + base) * crate::tunables::LMR_ONE as f64).round() as i32;
+            for (table, [a, b, c, e, f, g]) in tables.iter_mut().zip(LMR_MARGIN_CENTRE) {
+                let x = if d > 19 { LN_19 } else { ln_d };
+                table[d][m] = plain + (a + x * (b + x * (c + x * e)) + ln_m * (f + x * g)).round() as i32;
+            }
         }
     }
-    table
+    tables
 }
 
 // Per-thread datagen hooks: QUIET_SEARCH suppresses `info` output from
@@ -716,6 +733,23 @@ fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Bo
 // a losing capture that has often cut is kept to a deeper SEE loss, one that
 // keeps failing is pruned sooner (at the default 64 the bound is worth 256 cp).
 
+/// The part of a late quiet's reduction that depends on two static evals, both
+/// against alpha and from the mover's side, in 1/1024 ply. Reduced more the
+/// further the position after the move falls below alpha; less the further the
+/// node itself is on either side of it. Fitted on 2,089 reduced quiets from our
+/// own 100k-node games that beat alpha at full depth, each searched at every
+/// reduction from the same state, for the fewest missed at an equal number of
+/// nodes; it missed 13% fewer than before in games not used for the fit.
+#[inline(always)]
+fn eval_margins(child: i32, node: i32, alpha: i32) -> i32 {
+    use crate::tunables as t;
+    let (child, node) = (child - alpha, node - alpha);
+    (child.clamp(-300, 0) * t::lmr_child_below()
+        + node.clamp(-300, 0) * t::lmr_node_below()
+        + node.clamp(0, 150) * t::lmr_node_above())
+        >> 7
+}
+
 /// What late move reductions look at for one quiet move.
 struct LateQuiet {
     /// Deep and late enough for the extra term.
@@ -730,6 +764,8 @@ struct LateQuiet {
     improving: bool,
     /// The move's static result already reaches (nearly) alpha.
     near_alpha: bool,
+    /// `eval_margins` of the move.
+    margins: i32,
 }
 
 impl LateQuiet {
@@ -739,7 +775,7 @@ impl LateQuiet {
     fn reduction(&self, base: i32, depth: i32, p: &SearchParams) -> i32 {
         use crate::tunables as t;
         let when = |on: bool, term: i32| if on { term } else { 0 };
-        let mut r = base;
+        let mut r = base + self.margins;
         r += when(self.extra, t::lmr_extra_1024());
         // Quiet checks are more forcing than ordinary quiets, so they are
         // reduced less rather than exempt.
@@ -2723,6 +2759,10 @@ fn negamax_body(
                 } else {
                     0
                 };
+                // The child evaluates itself from the same cache entry anyway,
+                // except in check: there the node's own eval stands in for it.
+                let node_eval = static_eval.unwrap_or(alpha);
+                let child_eval = if gives_check { node_eval } else { -engine.eval_cache.eval(board, child_key) };
                 let late = LateQuiet {
                     extra: depth >= engine.search_params.lmr_extra_depth && idx >= engine.search_params.lmr_extra_move_index,
                     gives_check,
@@ -2731,11 +2771,13 @@ fn negamax_body(
                     pv_node,
                     was_pv: tt_pv && !pv_node,
                     improving,
-                    // The child evaluates itself from the same cache entry anyway.
-                    near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    near_alpha: !gives_check && child_eval > alpha - crate::tunables::lmr_child_eval_margin(),
+                    margins: eval_margins(child_eval, node_eval, alpha),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m], depth, &engine.search_params), depth)
+                let plies = whole_plies(late.reduction(engine.lmr_table[pv_node as usize][d][m], depth, &engine.search_params), depth);
+                #[cfg(test)]
+                margin_level::note(engine, &late, pv_node, d, m, depth, plies);
+                plies
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2746,7 +2788,7 @@ fn negamax_body(
             {
                 let d = (depth as usize).min(LMR_MAX_DEPTH - 1);
                 let m = idx.min(LMR_MAX_MOVES - 1);
-                let mut r = engine.lmr_table[d][m] * crate::tunables::lmr_capture_1024() / crate::tunables::LMR_ONE;
+                let mut r = engine.lmr_table[pv_node as usize][d][m] * crate::tunables::lmr_capture_1024() / crate::tunables::LMR_ONE;
                 if gives_check {
                     r -= crate::tunables::lmr_check_1024();
                 }
@@ -3729,6 +3771,34 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
     }
 }
 
+/// Whole plies the eval margins and their centring add to late quiets in a real
+/// search, by node type and depth.
+#[cfg(test)]
+mod margin_level {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// (sum, count) by PV node and depth.
+        static SUMS: RefCell<[[(i64, i64); LMR_MAX_DEPTH]; 2]> = const { RefCell::new([[(0, 0); LMR_MAX_DEPTH]; 2]) };
+    }
+
+    pub(super) fn note(engine: &EngineState, late: &LateQuiet, pv: bool, d: usize, m: usize, depth: i32, plies: i32) {
+        let t = |x: f64| x * crate::tunables::LMR_ONE as f64;
+        let ln = |n: usize| (n as f64).ln();
+        let plain = ln(d) * ln(m) * 1000.0 / crate::tunables::lmr_table_div() as f64 + crate::tunables::lmr_table_base() as f64 / 1000.0;
+        let before = LateQuiet { margins: 0, ..*late }.reduction(t(plain).round() as i32, depth, &engine.search_params);
+        SUMS.with_borrow_mut(|s| {
+            let cell = &mut s[pv as usize][d];
+            *cell = (cell.0 + (plies - whole_plies(before, depth)) as i64, cell.1 + 1);
+        });
+    }
+
+    pub(super) fn take() -> [[(i64, i64); LMR_MAX_DEPTH]; 2] {
+        SUMS.replace([[(0, 0); LMR_MAX_DEPTH]; 2])
+    }
+}
+
 /// What each search rule promises, checked in recorded searches.
 #[cfg(test)]
 #[path = "search_rules.rs"]
@@ -3741,7 +3811,7 @@ mod tests {
 
     const PLAIN: LateQuiet = LateQuiet {
         extra: false, gives_check: false, history: 0, cut_node: false,
-        pv_node: false, was_pv: false, improving: true, near_alpha: false,
+        pv_node: false, was_pv: false, improving: true, near_alpha: false, margins: 0,
     };
 
     #[test]
@@ -3750,7 +3820,7 @@ mod tests {
         let p = SearchParams::default();
         let table = build_lmr_table();
         for (depth, m) in [(3, 3), (6, 11), (12, 20), (30, 40)] {
-            let base = table[depth][m];
+            let base = table[0][depth][m];
             // Expected all-nodes (neither cut nor PV node), PLAIN among them,
             // carry a depth-scaled term of their own, 0 by default.
             let all_node = t::lmr_all_node_slope_1024() * (depth as i32 - t::lmr_all_node_min_depth()).max(0);
@@ -3764,6 +3834,26 @@ mod tests {
             assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
+            assert_eq!(r(LateQuiet { margins: -91, ..PLAIN }), -91);
+        }
+    }
+
+    /// Slopes, clamps and signs, for a mover on either side of zero.
+    #[test]
+    fn eval_margins_by_hand() {
+        use crate::tunables as t;
+        let (cb, nb, na) = (t::lmr_child_below(), t::lmr_node_below(), t::lmr_node_above());
+        for alpha in [-500, 0, 30] {
+            let m = |child: i32, node: i32| eval_margins(alpha + child, alpha + node, alpha);
+            assert_eq!(m(0, 0), 0);
+            assert_eq!(m(-128, 0), -cb);
+            assert_eq!(m(0, -128), -nb);
+            assert_eq!(m(0, 128), na);
+            assert_eq!(m(500, 0), 0, "a child above alpha adds nothing");
+            assert_eq!(m(-300, -300), m(-9999, -9999));
+            assert_eq!(m(0, 150), m(0, 9999));
+            // The whole range stays within a few plies, far from overflow.
+            assert!(m(-300, 150).abs() < 8 * 1024 && m(-300, -300).abs() < 8 * 1024);
         }
     }
 
@@ -3778,7 +3868,7 @@ mod tests {
         for depth in 6..40usize {
             for m in 3..LMR_MAX_MOVES {
                 // Far from both clamps, so only the rounding is tested.
-                let base = table[depth][m] + 20 * 1024;
+                let base = table[0][depth][m] + 20 * 1024;
                 let plies = |r: i32| whole_plies(r, 64);
                 cells += 1;
                 for (k, x) in [crate::tunables::lmr_not_improving_1024(), 64, 512].into_iter().enumerate() {

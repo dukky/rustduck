@@ -1209,7 +1209,8 @@ struct EngineState {
     pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
     corr: hugebox::HugeBox<search::CorrectionHistory>,
     search_params: SearchParams,
-    lmr_table: [[i32; 64]; 64],
+    /// By node type (1 = PV), depth and move index.
+    lmr_table: [[[i32; 64]; 64]; 2],
     searches_since_decay: u8,
     threads: usize,
     hash_mb: usize,

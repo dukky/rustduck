@@ -687,16 +687,58 @@ fn moves_of_a_position_once_on_the_principal_variation_are_reduced_less() {
     assert_reduced_more(depth, 1, stored(false), stored(true));
 }
 
+/// The eval margins move reductions between late quiets; over a search they must
+/// not add any at a depth, at PV nodes least of all (centred on 100k-node searches
+/// and all node types at once, PV nodes got 0.4 to 1 ply more).
+#[test]
+fn eval_margins_keep_the_mean_reduction_of_each_depth() {
+    let _rule = Rule("Late reductions by eval margins keep their mean at each depth.");
+    let sums = big_stack(|| {
+        let mut rig = Rig::new(QUIET);
+        rig.engine.set_hash(16);
+        for fen in MIDDLEGAMES {
+            rig.set(fen);
+            for depth in 1..=LEVEL_DEPTH {
+                rig.negamax(depth, -INF, INF, 0);
+            }
+        }
+        margin_level::take()
+    });
+    for (pv, sums) in sums.iter().enumerate() {
+        for depths in [3..=5usize, 6..=8, 9..=12] {
+            let (sum, count) = sums[depths.clone()].iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            assert!(count > 300, "only {count} late quiets at depth {depths:?}, PV {pv}");
+            let mean = sum as f64 / count as f64;
+            println!("PV {pv} depth {depths:?}: {mean:+.3} plies over {count}");
+            assert!(mean.abs() < 0.25, "{mean:+.3} plies at depth {depths:?}, PV {pv}");
+        }
+    }
+}
+
+const LEVEL_DEPTH: i32 = 15;
+const MIDDLEGAMES: [&str; 8] = [
+    "r1bq1rk1/pppn1ppp/3bpn2/3p4/2PP4/2N1PN2/PPQ2PPP/R1B1KB1R w KQ - 2 8",
+    "4rrk1/pp1n3p/3q2pQ/2p1pb2/2PP4/2P3N1/P2B2PP/4RRK1 b - - 7 19",
+    "r3r1k1/2p2ppp/p1p1bn2/8/1q2P3/2NPQN2/PPP3PP/R4RK1 b - - 2 15",
+    "r1bqkb1r/1p2pppp/p1np1n2/8/3NP3/2N1B3/PPP2PPP/R2QKB1R w KQkq - 0 7",
+    "r2q1rk1/1b1nbppp/pp1ppn2/8/2PNP3/1PN1BP2/P2QB1PP/R4RK1 w - - 0 13",
+    "r1b2rk1/pp2ppbp/2n3p1/q7/3PP3/2P1BN2/P2Q1PPP/2R1KB1R b K - 3 12",
+    "2rq1rk1/pb2bppp/1p2pn2/3n4/3P4/P1NB1N2/1P2QPPP/R1BR2K1 w - - 2 14",
+    "8/2p5/3p4/KP5r/1R3pk1/4P1p1/5P2/8 w - - 0 1",
+];
+
 #[test]
 #[ignore = "describes today's search rule"]
 fn a_later_move_is_reduced_at_least_as_much_and_a_check_less() {
     let _rule = Rule("Later moves are reduced more, checks less.");
     big_stack(|| {
         let table = build_lmr_table();
-        // Row and column 0 are unused zeros; the first real values may be negative.
-        for d in 2..LMR_MAX_DEPTH {
-            for m in 2..LMR_MAX_MOVES {
-                assert!(table[d][m] >= table[d - 1][m] && table[d][m] >= table[d][m - 1], "depth {d} move {m}");
+        // From the first depth and move index that are reduced; values may be negative.
+        // The centring of the eval margins may fall by a hair (1/32 ply) from depth to depth.
+        const DIP: i32 = 32;
+        for (table, d) in table.iter().flat_map(|t| (4..LMR_MAX_DEPTH).map(move |d| (t, d))) {
+            for m in 4..LMR_MAX_MOVES {
+                assert!(table[d][m] + DIP >= table[d - 1][m] && table[d][m] >= table[d][m - 1], "depth {d} move {m}");
             }
         }
         let mut rig = Rig::new(QUIET);
