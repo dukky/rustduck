@@ -344,6 +344,8 @@ class Machine(T.Machine):
         """Another shape than the one that trains, named with `trial.py full shape NAME`; None if there is no wish."""
         p = T.STATE / "split-shape"
         name = p.read_text().strip() if self.job and not self.small and p.exists() else None
+        if name and not launcher.ready(name):       # go on training until it is there
+            return None
         return name if name != (self.job or {}).get("shape") else None
 
     def switch(self, shape, have):
@@ -377,11 +379,12 @@ class Machine(T.Machine):
         if not self.job["shape"]:
             T.say("waiting for the shape: trial.py full shape NAME")
             end = min(T.now() + SHAPE_WAIT, self.deadline - 3600)
-            while not (T.STATE / "split-shape").exists():
+            p = T.STATE / "split-shape"
+            while not p.exists() or not launcher.ready(p.read_text().strip()):
                 if T.now() > end:
-                    raise T.Stop("nobody named a shape")
+                    raise T.Stop("the warm start is not ready" if p.exists() else "nobody named a shape")
                 T.sleep(10)
-            self.job = self.job | {"shape": (T.STATE / "split-shape").read_text().strip()}
+            self.job = self.job | {"shape": p.read_text().strip()}
             launcher.use("desktop", self.job["shape"])
             self.home = launcher.ROOT / "full"
             save(self.folder, job=self.job, home=str(self.home))
@@ -724,17 +727,23 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full"]
     if later and (small or a.go_on):
         raise T.Stop("a rehearsal and --go-on need the shape now")
-    for n in shapes if later else []:
+    pending = not later and not launcher.ready(a.shape)      # named, but its warm start is still being trained: it is sent after the download
+    if pending and (small or a.go_on):
+        raise T.Stop(f"the warm start of {a.shape} is not ready")
+    if pending:
+        print(f"The warm start of {a.shape} is not there yet; the machine waits for it after the download, {SHAPE_WAIT // 60} minutes at most.")
+    for n in shapes if later else [a.shape] if pending else []:
         full = launcher.AGENTS / f"kb64a-{n}/full"
         if full.exists() and any(full.iterdir()):
             raise T.Stop(f"{full} is not empty; move it away first")
+    later = later or pending
     if not later:
         launcher.use("desktop", a.shape)
         if launcher.sha256(launcher.SHAPES[a.shape]["init"]) != launcher.facts(a.shape)[0]:
             raise T.Stop(f"{launcher.SHAPES[a.shape]['init']} is not the reviewed file")
     stages = 1 if a.stages == "main" else 3
     whole = sum(POSITIONS[:stages])
-    home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.ROOT / "full"      # with `later` an empty one, until the shape is named
+    home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.AGENTS / f"kb64a-{a.shape}/full"
     api = connect_api(a.key_file)
     lock = alone()
     if api.labelled(PREFIX):
@@ -747,18 +756,20 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     gpus = a.gpu or list(CHEAP if small else GPUS)
     if set(gpus) - set(CHEAP if small else GPUS):
         raise T.Stop(f"no measured speed or price for {gpus}")
-    only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, 0.90, lim.inet_down, lim.gpu_ram, lim.bid)    # the owner's choice
+    only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, a.reliability or lim.reliability, lim.inet_down, lim.gpu_ram, lim.bid)
     only.machine = a.machine
     seen, r, top, read_key, commit = set(), None, None, None, None
 
     if a.rent:
         (T.STATE / "split-shape").unlink(missing_ok=True)       # an old one must not name this run's shape
+        if pending:
+            (T.STATE / "split-shape").write_text(a.shape)
 
     def money():
         return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT, SPLIT_REHEARSAL if small else SPLIT_CAP)
 
     for turn in range(1 if small else a.machines):
-        if not small and (T.STATE / "split-shape").exists() and turn:        # an earlier machine was lost after a shape was named
+        if not small and turn and (T.STATE / "split-shape").exists() and launcher.ready((T.STATE / "split-shape").read_text().strip()):        # an earlier machine was lost after a shape was named
             a.shape, later = (T.STATE / "split-shape").read_text().strip(), False
             launcher.use("desktop", a.shape)
             home = launcher.ROOT / "full"
@@ -884,7 +895,8 @@ def main(argv):
     x.add_argument("--stages", choices=("main", "all"), default="all", help="end after the first stage, or go on as far as the money lasts (default)")
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
     x.add_argument("--arm", action="store_true", help="first the 1/10-scale net with both changes, seed 1 (about 25 minutes)")
-    x.add_argument("--machine", type=int, help="this Vast machine first, with a reliability of 0.90 or more; any other only if it is lost")
+    x.add_argument("--machine", type=int, help="this Vast machine first; any other only if it is lost")
+    x.add_argument("--reliability", type=float, help="the least reliability of the machine named with --machine (default 0.98, as for all)")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
     x.add_argument("--go-on", action="store_true", help="continue the run that is at home already")
     x.add_argument("--machines", type=int, default=5, help="orders one after another at most, if machines are lost or refused (default 5)")

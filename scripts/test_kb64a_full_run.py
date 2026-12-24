@@ -121,6 +121,7 @@ class Run(unittest.TestCase):
                 q.SHAPES[name].pop(k)
             (t / "inits").mkdir(exist_ok=True)
             (t / "inits/both.json").write_text(json.dumps({"sha256": q.sha256(t / name), "val_g13_quantized": "0.018700"}))
+            (t / "done.json").write_text((t / "inits/both.json").read_text())
 
     def rented(self, name, fault=None, **kw):
         """A rented run, and what came home of it."""

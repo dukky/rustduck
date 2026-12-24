@@ -16,7 +16,7 @@ Stages: main 68.3, cont 34.2, qat 6.4 billion positions, 108.9 in all.
 ```bash
 F="python3 -u scripts/vast_trial/trial.py full"
 $F split --shape skip --cap 2.70                        # dry run: offers, bids, worst cost, positions; rents nothing
-$F split --shape skip --cap 2.70 --machine ID           # dry run for one machine (accepts a reliability of 0.90 for it)
+$F split --shape skip --cap 2.70 --machine ID           # dry run for one machine
 nohup setsid $F split --shape skip --cap 2.70 --machine ID --machines 1 --rent > ~/agent-runs/vast-trial/split.log 2>&1 < /dev/null &
 $F shape both                                           # another shape on the same machine, at any time
 nohup setsid $F attach >> ~/agent-runs/vast-trial/split.log 2>&1 < /dev/null &        # the script or the desktop stopped
@@ -24,6 +24,7 @@ $F cleanup                                              # destroys everything th
 ```
 
 - `--shape later`: rent, build and download first; name the shape with `$F shape NAME`. Without a name within 40 minutes the machine is destroyed.
+- A shape whose warm start is still being trained may be named: the machine waits for it after the download, 40 minutes at most.
 - `--stages main` ends after the first stage. The default goes on as far as the money lasts.
 - `--machines 1`: a lost or refused machine is not replaced. Without it up to five orders follow one another, within the same cap.
 - A lost run goes on with `split ... --go-on --rent` on another machine, from the checkpoint at home.

@@ -209,10 +209,14 @@ def facts(shape):
     s = SHAPES[shape]
     if "sha256" in s:
         return s["sha256"], s["start"]
-    path = next((x for x in (RENTED / f"inits/{shape}.json", s["init"].with_name("done.json")) if x.exists()), None)
-    need(path, f"the warm start of {shape} is not ready ({s['init']})")
+    path = RENTED / f"inits/{shape}.json" if M is MACHINES["rented"] else s["init"].with_name("done.json")
+    need(path.exists(), f"the warm start of {shape} is not ready ({s['init']})")
     d = json.loads(path.read_text())
     return d["sha256"], d["val_g13_quantized"]
+
+
+def ready(shape):
+    return "sha256" in SHAPES[shape] or SHAPES[shape]["init"].with_name("done.json").exists()
 
 
 def use(machine, shape="full"):

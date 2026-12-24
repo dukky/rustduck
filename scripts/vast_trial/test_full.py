@@ -491,10 +491,41 @@ class Case(test_trial.Case):
             (T.STATE / "ledger-split.json").unlink()
             (T.STATE / "results-full").rename(self.dir / f"results-{fail}")
 
+    def test_warm_start_that_is_still_in_training(self):
+        self.vast.offers = [BIG | {"id": 1, "machine_id": 1, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        self.addCleanup(setattr, full.launcher, "checkpoint_seen", full.launcher.checkpoint_seen)
+        full.launcher.checkpoint_seen = lambda p, s: 20_000_000_000
+        made = self.dir / "both-m1/done.json"
+        text0 = made.read_text()
+        for comes in (True, False):
+            made.unlink(missing_ok=True)
+            rc, text = self.split_cli("--shape", "both", "--cap", "1.3")
+            self.assertEqual((rc, "Dry run" in text, "not there yet" in text), (0, True, True), text)
+            shell, t, old = Shell(self, minutes=1e6), self.t, self.tick
+
+            def tick(s):
+                old(s)
+                if comes and self.vast.machines and self.t - t > 1000 and not made.exists():
+                    self.assertEqual(shell.steps, ["build", "download"])
+                    made.write_text(text0)
+            T.sleep = tick
+            rc, text = self.split_cli("--shape", "both", "--cap", "1.3", "--gpu", "RTX 4090", "--rent", "--machines", "1", shells=[shell])
+            T.sleep = old
+            self.assertEqual(self.vast.machines, {})
+            self.assertEqual((rc, shell.steps), (0, ["build", "download", "choose", "pin"]) if comes else (1, ["build", "download"]), text)
+            if comes:
+                self.assertTrue((self.dir / "kb64a-both/full/main.safe.ckpt").exists())
+                (self.dir / "kb64a-both").rename(self.dir / "moved")
+                (T.STATE / "ledger-split.json").unlink()
+                (T.STATE / "results-full").rename(self.dir / "results-1")
+            else:
+                self.assertIn("warm start is not ready", text)
+
     def test_named_machine_and_credit(self):
         cheap = BIG | {"inet_down_cost": 0.002, "inet_up_cost": 0.002}
         self.vast.offers = [cheap | {"id": 1, "machine_id": 1, "min_bid": 0.1}, cheap | {"id": 2, "machine_id": 2, "min_bid": 0.25, "reliability": 0.918}]
-        rc, text = self.split_cli("--cap", "2.70", "--machine", "2")
+        self.assertIn("Machine 2 is not offered", self.split_cli("--cap", "2.70", "--machine", "2")[1])      # 0.918 is under the floor
+        rc, text = self.split_cli("--cap", "2.70", "--machine", "2", "--reliability", "0.9")
         self.assertEqual((rc, "  2 XX" in text, "  1 XX" in text), (0, True, False), text)
         self.assertNotIn("  2 XX", self.split_cli("--cap", "2.70")[1])        # 0.918 only for the named one
         self.assertIn("Machine 3 is not offered", self.split_cli("--cap", "2.70", "--machine", "3")[1])
