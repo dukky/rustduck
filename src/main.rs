@@ -1145,7 +1145,8 @@ struct SearchParams {
     lmp_limit_d1: usize,
     // LMR adjustments by node type: + at expected cut nodes (1/1024 ply), - at PV nodes (plies).
     lmr_cut_node_1024: i32,
-    /// Reductions from two eval margins: 0 off, 1 on top of the other terms, 2 instead of them.
+    /// Reductions from two eval margins: 0 off, 1 on top of the other terms, 2 instead of them,
+    /// 3 no margins, the cut-node ply spread over every late quiet.
     lmr_form: i32,
     lmr_pv_node: i32,
     lmp_limit_d2: usize,
@@ -1215,7 +1216,7 @@ struct EngineState {
     corr: hugebox::HugeBox<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
-    lmr_centres: [[[i32; 64]; 64]; 2],
+    lmr_centres: [[[i32; 64]; 64]; 3],
     searches_since_decay: u8,
     threads: usize,
     hash_mb: usize,
@@ -1526,7 +1527,7 @@ fn uci_main() {
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
             // Under test, so listed in every build (a match runner drops options it is not told of).
-            println!("option name LmrForm type spin default 0 min 0 max 2");
+            println!("option name LmrForm type spin default 0 min 0 max 3");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).

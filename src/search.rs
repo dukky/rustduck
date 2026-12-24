@@ -335,7 +335,8 @@ fn ln_int(n: usize) -> f64 {
     result
 }
 
-/// Reductions from two margins (option LmrForm; 0 = off, the rule above).
+/// Other late move reductions (option LmrForm; 0 = off, 1 and 2 use two margins,
+/// 3 has no cut-node term).
 ///
 /// Whether a reduced quiet would beat alpha at full depth is told mostly by two
 /// numbers: the static evals after and before the move, both against alpha. The
@@ -352,11 +353,16 @@ pub(crate) struct LmrForm {
     /// Keep the other terms (history, cut node, PV mark, ...) or replace all but
     /// `extra`, which depends on depth and move number only.
     keep_terms: bool,
+    /// The share of the cut-node term that is kept (0 or 1).
+    cut_node: i32,
 }
 
-pub(crate) const LMR_FORMS: [LmrForm; 2] = [
-    LmrForm { slopes: [-983, 0, 1751, -2243], centre: [340, 147, -312, 60], keep_terms: true },
-    LmrForm { slopes: [-2499, -1024, 2243, -1219], centre: [3469, -1929, -1303, 631], keep_terms: false },
+pub(crate) const LMR_FORMS: [LmrForm; 3] = [
+    LmrForm { slopes: [-983, 0, 1751, -2243], centre: [340, 147, -312, 60], keep_terms: true, cut_node: 1 },
+    LmrForm { slopes: [-2499, -1024, 2243, -1219], centre: [3469, -1929, -1303, 631], keep_terms: false, cut_node: 0 },
+    // No margins: the cut-node ply goes to every late quiet instead, at an
+    // unchanged number of nodes.
+    LmrForm { slopes: [0; 4], centre: [666, 0, 0, 0], keep_terms: true, cut_node: 0 },
 ];
 
 impl LmrForm {
@@ -369,8 +375,8 @@ impl LmrForm {
 }
 
 /// `LmrForm::centre` by depth and move index.
-pub(crate) fn build_lmr_centres() -> [[[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; 2] {
-    let mut t = [[[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; 2];
+pub(crate) fn build_lmr_centres() -> [[[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; LMR_FORMS.len()] {
+    let mut t = [[[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; LMR_FORMS.len()];
     for (table, form) in t.iter_mut().zip(&LMR_FORMS) {
         let [a, b, c, e] = form.centre.map(f64::from);
         for d in 1..LMR_MAX_DEPTH {
@@ -2808,6 +2814,9 @@ fn negamax_body(
                     if !form.keep_terms {
                         r = engine.lmr_table[d][m] + if late.extra { crate::tunables::lmr_extra_1024() } else { 0 };
                     }
+                    if form.keep_terms && form.cut_node == 0 && cut_node {
+                        r -= engine.search_params.lmr_cut_node_1024;
+                    }
                     r += engine.lmr_centres[n][d][m] + form.margins(-engine.eval_cache.eval(board, child_key), node, alpha);
                 }
                 whole_plies(r, depth)
@@ -3985,6 +3994,18 @@ mod tests {
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
         }
+    }
+
+    #[test]
+    fn lmr_form_margins_by_hand() {
+        let [add, replace, spread] = &LMR_FORMS;
+        // 50 cp below alpha after the move, 20 cp above it before the move.
+        assert_eq!(add.margins(-30, 40, 20), (50 * 983 - 20 * 2243) / 100);
+        // Clamped at 300 below and at 100 (move) and 150 (node) above.
+        assert_eq!(replace.margins(-900, -900, 0), 3 * (2499 - 2243));
+        assert_eq!(replace.margins(900, 900, 0), -1024 - 1219 * 3 / 2);
+        assert_eq!(spread.margins(-30, 40, 20), 0);
+        assert!(build_lmr_centres()[2][1..].iter().all(|row| row[1..].iter().all(|&c| c == 666)));
     }
 
     /// A term of x / 1024 ply must change the whole-ply reduction for about
