@@ -580,7 +580,7 @@ class Case(test_trial.Case):
         self.assertLess(self.t - t, 1200)
         self.assertEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 0)
 
-    def extended(self, timer, cap=3.70, pause=()):
+    def extended(self, timer, cap=3.70, pause=(), bid=None):
         """A training machine whose script was stopped, then `extend --go`. `timer(n)`: the answer to the n-th try to move the timer on it."""
         t = self.t
         with self.assertRaises(full.Left):
@@ -611,10 +611,18 @@ class Case(test_trial.Case):
             for m in self.vast.machines.values():
                 m["actual_status"] = "exited" if pause and pause[0] < self.t - t < pause[1] else "running"
         T.sleep = paused
-        a = type("A", (), {"key_file": self.key(), "cap": cap, "hours": None, "go": False})
+        a = type("A", (), {"key_file": self.key(), "cap": cap, "hours": None, "go": False, "bid": bid})
         kw = dict(make_shell=lambda f: old, watchdog=self.dog, old_dogs=lambda l: [4242], kill=lambda i, s: killed.append(i))
         put = self.vast.answer
-        self.vast.answer = lambda m, p, *x: (200, {"credit": 5.5}) if p.startswith("/v0/users/current") else (200, {"success": True}) if m == "PUT" and "/asks/" not in p else put(m, p, *x)
+        self.bids = []
+
+        def answer(m, p, body, auth):
+            if p.startswith("/v0/users/current"):
+                return 200, {"credit": 5.5}
+            if "bid_price" in p:
+                self.bids.append(body)
+            return (200, {"success": True}) if m == "PUT" and "/asks/" not in p else put(m, p, body, auth)
+        self.vast.answer = answer
         n = len(self.dogs)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(full.extend(a, **kw), 0)
@@ -627,7 +635,7 @@ class Case(test_trial.Case):
             full.extend(a, **kw)
         now = json.loads(state.read_text())
         self.assertEqual((killed, len(self.dogs), self.dogs[-1].ended, self.vast.machines, now["phase"]), ([4242], n + 1, True, {}, "ended"))
-        self.assertLessEqual(now["deadline"] - t, (cap - row["traffic"]) / row["price"] * 3600)
+        self.assertLessEqual(now["deadline"] - t, (cap - now["traffic"]) / now["price"] * 3600 + 1)
         self.assertLessEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), cap)
         return row, now, tries
 
@@ -636,6 +644,18 @@ class Case(test_trial.Case):
         self.assertGreater(now["deadline"], row["deadline"] + 3600)
         self.assertTrue(row["deadline"] < self.t < now["deadline"])       # it trained past the old deadline and ended before the new one
         self.assertEqual((now["box"], len(tries)), (now["deadline"], 1))
+
+    def test_extend_with_a_higher_bid(self):
+        inst = T.Api.instance
+        T.Api.instance = lambda s, i: (lambda x: x and x | {"dph_base": 0.3})(inst(s, i))
+        self.addCleanup(setattr, T.Api, "instance", inst)
+        row, now, tries = self.extended(lambda n: (0, "moved\nkept\n"), bid=0.4)
+        bids = [b for m, p, b in self.vast.log if "bid_price" in p] or self.bids
+        self.assertEqual([b["price"] for b in bids], [0.4])
+        self.assertAlmostEqual(now["price"], row["price"] + 0.1)
+        # the past at the old price, the rest at the new one
+        at, end = tries[0], now["deadline"]
+        self.assertAlmostEqual(now["price"] * (end - row["start"]) / 3600 + now["traffic"], row["price"] * (at - row["start"]) / 3600 + now["price"] * (end - at) / 3600 + row["traffic"], delta=0.02)
 
     def test_extend_with_a_timer_that_stays(self):
         row, now, tries = self.extended(lambda n: (5, ""))

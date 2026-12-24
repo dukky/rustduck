@@ -979,9 +979,16 @@ def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=o
     api, ledger = connect_api(a.key_file), T.Ledger(T.STATE / "ledger-split.json", a.cap, EXTENDED_CAP)
     if a.cap > EXTENDED_CAP:
         raise T.Stop(f"${EXTENDED_CAP:.2f} at most, not ${a.cap:.2f}")
-    others, credit, now = ledger.total() - ledger.rows[row["label"]], float(api.credit()), T.now()
+    now, traffic = T.now(), row["traffic"]
+    if a.bid:       # from now on another price; what is past stays at the old one, so it goes into the fixed part
+        disk = row["price"] - float((api.instance(row["id"]) or {}).get("dph_base") or 0)
+        if not 0 <= disk < 0.2 or a.bid + disk <= row["price"] or a.bid > GPUS[row["gpu"]][0]:
+            raise T.Stop(f"a bid of ${a.bid:.3f} is not above the present one, or above ${GPUS[row['gpu']][0]:.2f}, or the machine does not tell its price")
+        row = row | {"price": a.bid + disk, "traffic": traffic - (a.bid + disk - row["price"]) * (now - row["start"]) / 3600}
+        print(f"Bid ${a.bid:.3f}, with the disk ${row['price']:.3f} an hour from now on.")
+    others, credit, now = ledger.total() - ledger.rows[row["label"]], float(api.credit()), now
     by_cap = row["start"] + ((ledger.limit - others - row["traffic"]) / row["price"] * 60 - 5) * 60
-    by_credit = now + ((credit - SPLIT_CREDIT - row["traffic"]) / row["price"] * 60 - 5) * 60       # all the traffic again: careful
+    by_credit = now + ((credit - SPLIT_CREDIT - traffic) / row["price"] * 60 - 5) * 60       # all the traffic again: careful
     new = min(by_cap, by_credit, now + a.hours * 3600 if a.hours else 1e18)
     if new < row["deadline"] + 600:
         raise T.Stop(f"no more time to win: the cap allows {time.strftime('%H:%M', time.gmtime(by_cap))}, the credit of ${credit:.2f} {time.strftime('%H:%M', time.gmtime(by_credit))}, "
@@ -993,9 +1000,12 @@ def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=o
         return 0
     old = old_dogs(row["label"])
     ledger.set(row["label"], worst)
+    if a.bid:
+        api.call("PUT", f"/v0/instances/bid_price/{row['id']}/", {"client_id": "me", "price": a.bid})
+        T.say(f"the bid is ${a.bid:.3f} now")
     dog = watchdog(row["label"], new + 60, a.key_file)
     first = row.get("first", row["deadline"])
-    save(p.parent, deadline=new, first=first, box=row.get("box", row["deadline"]))
+    save(p.parent, price=row["price"], traffic=row["traffic"], deadline=new, first=first, box=row.get("box", row["deadline"]))
     for i in old:
         kill(i, signal.SIGTERM)
     T.say(f"deadline and watchdog are at {time.strftime('%H:%M', time.gmtime(new))} UTC now; the machine's own timer follows as soon as it answers")
@@ -1027,6 +1037,7 @@ def main(argv):
     s["rehearse"].add_argument("--early", action="store_true", help="before the upload is complete: with three small files that are there already")
     x = s["extend"]
     x.add_argument("--cap", type=float, required=True, help="the new cap in dollars for everything `split` rented")
+    x.add_argument("--bid", type=float, help="also raise the bid: dollars per hour without the disk")
     x.add_argument("--hours", type=float, help="from now, if less than the money allows")
     x.add_argument("--go", action="store_true", help="really move the deadline, then go on watching")
     x = s["split"]
