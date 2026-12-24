@@ -14,7 +14,46 @@ extern "C" {
     fn _exit(code: i32) -> !;
 }
 
-pub(crate) const RULES: usize = 40;
+pub(crate) const RULES: usize = SHAPES.len();
+/// (plies short at most, margin, margin per ply short, unreduced child depth at least).
+pub(crate) const SHAPES: [(i32, i32, i32, i32); 36] = [
+    (4, 25, 0, 3),
+    (4, 50, 0, 3),
+    (4, 75, 0, 3),
+    (4, 0, 10, 3),
+    (4, 20, 10, 3),
+    (4, 0, 20, 3),
+    (6, 25, 0, 3),
+    (6, 50, 0, 3),
+    (6, 75, 0, 3),
+    (6, 0, 10, 3),
+    (6, 20, 10, 3),
+    (6, 0, 20, 3),
+    (8, 25, 0, 3),
+    (8, 50, 0, 3),
+    (8, 75, 0, 3),
+    (8, 0, 10, 3),
+    (8, 20, 10, 3),
+    (8, 0, 20, 3),
+    (99, 25, 0, 3),
+    (99, 50, 0, 3),
+    (99, 75, 0, 3),
+    (99, 0, 10, 3),
+    (99, 20, 10, 3),
+    (99, 0, 20, 3),
+    (6, 50, 0, 1),
+    (6, 50, 0, 2),
+    (6, 50, 0, 5),
+    (6, 50, 0, 7),
+    (6, 50, 0, 9),
+    (8, 0, 10, 2),
+    (8, 0, 10, 5),
+    (8, 0, 10, 7),
+    (3, 50, 0, 3),
+    (3, 25, 0, 3),
+    (5, 50, 0, 3),
+    (5, 0, 10, 3),
+];
 /// Lower edges of the "below alpha by" bins, in cp.
 pub(crate) const EDGES: [i32; 9] = [0, 25, 50, 75, 100, 150, 200, 300, 450];
 
@@ -55,6 +94,7 @@ thread_local! {
 pub(crate) struct Quiet {
     /// Depth the child is about to be searched at, and the move index.
     pub(crate) rd: i32,
+    pub(crate) full: i32,
     pub(crate) idx: usize,
     pub(crate) cut_node: bool,
     /// Child entry: depth, score from the mover's side, bound from the mover's
@@ -82,28 +122,27 @@ fn state(q: &Quiet) -> (u8, i32) {
 
 /// Which rules skip the move.
 fn fires(c: &mut Counts, q: &Quiet) -> u64 {
-    let (st, margin) = state(q);
+    let (st, _) = state(q);
     let mut bits = 0u64;
     let mut n = 0;
     let mut rule = |on: bool| {
         bits |= u64::from(on) << n;
         n += 1;
     };
-    // 0-11: the entry says low, at most 1, 2, 4 or any plies short, by 0, 50, 100.
-    for short in [1u8, 2, 4, 8] {
-        for m in [0, 50, 100] {
-            rule((4..=3 + short).contains(&st) && margin >= m);
+    // The entry is an upper bound below alpha; n plies short of the unreduced
+    // depth; skipped if n is at most `far` and the margin at least a + b n.
+    if let Some((d, sc, b)) = q.entry {
+        let (n, m) = (q.full - d, q.alpha - sc);
+        let ok = b != 2 && m >= 0 && d >= 1;
+        for (far, a, b, from) in SHAPES {
+            rule(ok && n <= far && m >= a + b * n.max(0) && q.full >= from);
+        }
+    } else {
+        for _ in SHAPES {
+            rule(false);
         }
     }
-    // 12-14: any proof of low, deep enough ones (one node each) included.
-    for m in [0, 50, 100] {
-        rule(st >= 3 && margin >= m);
-    }
-    // 15: rule 9 from the fourth move on. 16: entry of depth 1 or more only.
-    rule(st >= 4 && q.idx >= 3);
-    rule(st >= 4 && q.entry.is_some_and(|e| e.0 >= 1));
-    // 17: every eligible quiet.
-    rule(true);
+    let _ = st;
     let rd = q.rd.clamp(0, 15) as usize;
     for t in &c.evals_at {
         rule(q.alpha - q.eval >= t[rd]);
@@ -113,7 +152,7 @@ fn fires(c: &mut Counts, q: &Quiet) -> u64 {
         c.rng ^= c.rng >> 7;
         c.rng ^= c.rng << 17;
         let hit = (c.rng.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 24) % 1_000_000 < c.random[i];
-        bits |= u64::from(hit) << (18 + c.evals_at.len() + i);
+        bits |= u64::from(hit) << (SHAPES.len() + c.evals_at.len() + i);
     }
     bits
 }

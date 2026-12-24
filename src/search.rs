@@ -2772,7 +2772,7 @@ fn negamax_body(
                 // The child would evaluate itself anyway, so this counts for it.
                 let eval = -entry.and_then(|e| e.static_eval()).unwrap_or_else(|| engine.eval_cache.eval(board, child_key));
                 let q = crate::skipcount::Quiet {
-                    rd: reduced_depth, idx, cut_node, eval, alpha,
+                    rd: reduced_depth, full: depth - 1, idx, cut_node, eval, alpha,
                     entry: entry.map(|e| (e.depth as i32, -score_from_tt(e.score, ply + 1), match e.bound { Bound::Exact => 1, Bound::Upper => 2, Bound::Lower => 3 })),
                 };
                 let t = crate::skipcount::enter(&q, search.nodes, evals_before);
