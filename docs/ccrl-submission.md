@@ -2,7 +2,7 @@
 
 What CCRL testers need from the engine (Rustduck; crate and binary
 `rustduck`, repository `dukky/rustduck`, formerly `dukky/rustfish`), how to cut a release that gives it to
-them, and what is left before the next one. Updated 22 Dec 2026.
+them, and what is left before the next one. Updated 24 Dec 2026.
 
 Rustduck 1.0 shipped on 13 Dec 2026. The next release is 1.1: see "Release 1.1" below; its notes are
 drafted in [`release-notes-1.1.md`](release-notes-1.1.md).
@@ -112,21 +112,83 @@ options above. `setoption` still accepts them in every build; SPSA builds
 ## Release 1.1
 
 ### Checklist
-Before the ladder:
-- [ ] The release build branch (`release-1.1-prep`) reviewed and merged. It touches a workflow: push over SSH.
-- [ ] A build chosen and written down in `plan.md`: full SHA, games, attempt number and pass rule (below).
+Texts: [`release-notes-1.1.md`](release-notes-1.1.md) (full notes), [`release-1.1-page.md`](release-1.1-page.md)
+(release page) and [`release-1.1-forum.md`](release-1.1-forum.md) (announcement). Everything is on
+`release-1.1-prep-1224`: the measured engine `e5678c94`, version 1.1.0, bench 131490. A tag only makes a draft; nothing
+publishes itself.
 
-After a ladder that passes:
-1. Fill in `docs/release-notes-1.1.md`; re-read `git log v1.0..` for anything merged since it was drafted.
-2. One release commit, on top of the measured commit or a later one with the same engine (`src/`, `net/`): Cargo.toml and
-   Cargo.lock `1.1.0` (prints `Rustduck 1.1`; the workflow refuses a tag that does not match), README strength, the notes.
-   `bench` must not move.
-3. `cargo test --release`, and a dry run: `gh workflow run release.yml --ref main -f version=1.1-rc`.
-4. Owner, with the dry run's Windows v3 file: add it to a GUI, analyse and stop, play one game with a repeating
-   `movestogo` control (40/15) and one with 4 threads.
-5. Owner: tag, check the draft, paste the release notes above its build table, publish.
-6. Add the row to `docs/releases.json` (the dashboard reads it), set README and `plan.md` to 1.1, tell the CCRL testers
-   (owner).
+Before release day:
+- [x] Version, notes, credits and provenance (24 Dec). Tests, perft, bench and a few games passed on an M3.
+- [ ] Rating run [51573042658](https://github.com/dukky/rustduck/actions/runs/51573042658), attempt 1: 95% lower bound at
+      least 3700.
+- [ ] Owner: may the joint tune ship without a long match (60+0.6) of its own?
+- [ ] Trial build of the release branch. The last one was for 88045c3c, before the new network. It starts 27 jobs and took
+      8 minutes on an idle queue, so it waits for the rating run:
+      `gh workflow run release.yml --ref release-1.1-prep-1224 -f version=1.1-rc`
+- [ ] Owner, with the trial's Windows v3 file: add it to a GUI, analyse and stop, play one game at 40 moves in 15 minutes
+      and one with 4 threads.
+
+### Release day, build e5678c94
+Run in the main checkout.
+
+1. Read the result; the run's artifact has the numbers for the row in `tests/ladder-log.jsonl`:
+   ```bash
+   gh run view 51573042658
+   gh run download 51573042658 -n ccrl-ladder-results -D /tmp/rating-1.1
+   ```
+2. Fill in the texts on the branch, commit with `[skip ci]`, push. The second command must print nothing:
+   ```bash
+   git switch release-1.1-prep-1224
+   grep -nE '\[(RATING|LOW|HIGH|GAMES|ATTEMPT)\]|\{\{|DRAFT' README.md docs/release-notes-1.1.md docs/release-1.1-*.md
+   ```
+   If there was no trial build, assume profile-guided v3 files and check that in step 5.
+3. After the owner's yes, bring it to `main`. The diff must be empty and the bench 131490:
+   ```bash
+   git switch main && git pull --ff-only && git merge --no-ff release-1.1-prep-1224
+   git diff --stat e5678c94 HEAD -- src net
+   cargo test --release && python3 scripts/check_bench.py
+   git push origin main
+   ```
+   If the diff is not empty, `main` has moved on: do not push the merge; tag the branch in step 4 instead
+   (`git tag -a v1.1 -m "Rustduck 1.1" release-1.1-prep-1224`).
+4. Tag (owner). This builds and drafts, about 8 minutes, and does not publish:
+   ```bash
+   git tag -a v1.1 -m "Rustduck 1.1" && git push origin v1.1
+   gh run list --workflow release.yml --limit 1
+   ```
+5. Check the draft: 7 binaries and `SHA256SUMS`, every bench 131490, both v3 files "profile-guided build". Put the page
+   text above the build table:
+   ```bash
+   gh release view v1.1 --json body -q .body > /tmp/table.md
+   cat docs/release-1.1-page.md /tmp/table.md > /tmp/body.md
+   gh release edit v1.1 --title "Rustduck 1.1" --notes-file /tmp/body.md
+   ```
+6. Publish (owner): `gh release edit v1.1 --draft=false --latest`
+7. Afterwards: a row in `docs/releases.json` (the dashboard reads it), the rating row, `plan.md`, the announcement (owner).
+
+If a build fails, no draft appears. Delete the tag, fix, tag again:
+`git push --delete origin v1.1 && git tag -d v1.1`.
+
+### If another build is released
+For example a build with a newer network, a day later.
+
+1. Choose the build, write its full SHA, games and pass rule in `plan.md` before the run, then rate it (200 games against
+   each of 15 opponents = 3,000):
+   `python3 scripts/ci.py ladder --sha <full sha> --games 200`
+   This is attempt 2: see "Repeats" below for the stricter bound proposed, which the owner has not decided. Publish both
+   results.
+2. Move the release commits onto it, then set the new bench number (the third command prints it) and SHA where the last
+   one finds the old ones:
+   ```bash
+   git switch -c release-1.1-prep-r3 <full sha>
+   git cherry-pick e5678c94..release-1.1-prep-1224
+   cargo build --release && printf 'bench\nquit\n' | ./target/release/rustduck | grep 'Nodes searched'
+   grep -rnE '131490|e5678c94' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
+   ```
+   Commit with a `Bench: <nodes>` line. The workflow compares every binary with the newest such line.
+3. Re-read `git log e5678c94..<sha>` and correct the network lines, the file size, the credits (does the shape or the
+   data come from a new source?) and the provenance table.
+4. Trial build, owner's Windows check, then the steps above with the new branch and SHA.
 
 ### The deciding ladder
 Registered 21 Dec: one CCRL ladder on a build chosen before the run, 1,500 games, Hash 256, the queue's 15 anchors;
@@ -174,7 +236,7 @@ use "Re-run all jobs" on the run, or accept the plain file (2-4% slower).
 1. Make sure `main` is green (CI) and the commit you want is on it.
 2. Tag it and push the tag (owner):
    ```bash
-   git tag v1.1
+   git tag -a v1.1 -m "Rustduck 1.1"
    git push origin v1.1
    ```
 3. The `Release` workflow builds the seven binaries and smoke-tests each:
