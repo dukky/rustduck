@@ -179,7 +179,17 @@ extern "C" {
 }
 
 #[cfg(target_os = "linux")]
+fn small_pages(bytes: usize) -> bool {
+    // Diagnostic: RUSTDUCK_SMALL names buffers to keep on 4 KB pages.
+    let kind = match bytes >> 20 { 200.. => 't', 40..=199 => 'n', 32..=39 => 'e', _ => 'o' };
+    std::env::var("RUSTDUCK_SMALL").is_ok_and(|v| v.contains(kind))
+}
+
+#[cfg(target_os = "linux")]
 fn advise_huge(ptr: *mut u8, bytes: usize) {
+    if small_pages(bytes) {
+        return;
+    }
     const MADV_HUGEPAGE: i32 = 14;
     // SAFETY: [ptr, ptr + bytes) is a live allocation starting on a 2 MB
     // boundary (the advised range is rounded down into it); madvise only
@@ -196,6 +206,12 @@ fn advise_huge(ptr: *mut u8, bytes: usize) {
 /// Contents are kept. Off when the system has huge pages set to `never`.
 #[cfg(target_os = "linux")]
 fn collapse_huge(ptr: *mut u8, bytes: usize) {
+    if small_pages(bytes) {
+        return;
+    }
+    if std::env::var("RUSTDUCK_SMALL").is_ok_and(|v| v.contains('?')) {
+        eprintln!("buffer {} MB", bytes >> 20);
+    }
     const MADV_COLLAPSE: i32 = 25;
     const EINVAL: i32 = 22;
     const PASSES: usize = 6;
