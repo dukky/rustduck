@@ -133,6 +133,8 @@ class Api:
                 "gpu_name": {"in": [gpu, gpu.replace(" ", "_")]}, "dph_total": {"lte": cap}, "disk_space": {"gte": lim.disk},
                 "reliability": {"gte": lim.reliability}, "cuda_max_good": {"gte": 12.8}, "direct_port_count": {"gte": 1},
                 "duration": {"gte": lim.seconds(minutes)}} | ({"type": "bid"} if lim.bid else {}) | ({"machine_id": {"eq": lim.machine}} if lim.machine else {})
+        if lim.bid:     # Vast compares this field with the on-demand price, also in a search for bids; `suitable` below checks ours
+            del body["dph_total"]
         found = self.call("POST", "/v0/bundles/", body).get("offers") or []
         if lim.bid:
             found = [at_bid(o, 1.1 * float(o["min_bid"]), lim) for o in found if float(o.get("min_bid") or 0) > 0]

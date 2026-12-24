@@ -527,6 +527,7 @@ class Case(test_trial.Case):
         self.assertIn("Machine 2 is not offered", self.split_cli("--cap", "2.70", "--machine", "2")[1])      # 0.918 is under the floor
         rc, text = self.split_cli("--cap", "2.70", "--machine", "2", "--reliability", "0.9")
         self.assertEqual((rc, "  2 XX" in text, "  1 XX" in text), (0, True, False), text)
+        self.assertFalse([b for m, p, b in self.vast.log if p == "/v0/bundles/" and b.get("type") == "bid" and "dph_total" in b])
         self.assertNotIn("  2 XX", self.split_cli("--cap", "2.70")[1])        # 0.918 only for the named one
         self.assertIn("Machine 3 is not offered", self.split_cli("--cap", "2.70", "--machine", "3")[1])
         real = self.vast.answer
