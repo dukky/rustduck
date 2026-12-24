@@ -411,15 +411,42 @@ class Case(test_trial.Case):
         """The whole command with a pretend R2, payload and machines; returns (code, text)."""
         shells = list(shells)
         keep = full.make_payload, full.stored_data, full.r2.read_env, full.launcher.AGENTS, full.T.KEY
-        full.make_payload = lambda folder: (folder / "kb64a").mkdir(parents=True, exist_ok=True) or "c0"
+        full.make_payload = lambda folder, shapes=None: (folder / "kb64a").mkdir(parents=True, exist_ok=True) or "c0"
         full.stored_data, full.r2.read_env, full.launcher.AGENTS = lambda s: None, lambda *x: (("a", "b", "c"), None), self.dir
         real = full.split
         full.split = lambda a: real(a, make_shell=lambda f: shells.pop(0), watchdog=self.dog)
         try:
-            return self.cli("split", "--shape", "skip", *a)
+            return self.cli("split", *(() if "--shape" in a else ("--shape", "skip")), *a)
         finally:
             full.make_payload, full.stored_data, full.r2.read_env, full.launcher.AGENTS, full.T.KEY = keep
             full.split = real
+
+    def test_shape_named_during_the_download(self):
+        self.addCleanup(setattr, full.launcher, "checkpoint_seen", full.launcher.checkpoint_seen)
+        full.launcher.checkpoint_seen = lambda p, s: 20_000_000_000
+        self.vast.offers = [BIG | {"id": 1, "machine_id": 1, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        for name in ("both", None):
+            shell, t, old = Shell(self, minutes=1e6), self.t, self.tick
+
+            def tick(s):
+                old(s)
+                if name and self.t - t > 1000 and not (T.STATE / "split-shape").exists():
+                    self.assertEqual(self.vast.machines and "choose" not in shell.steps, True)
+                    self.assertEqual(full.main(["shape", name]), 0)
+            T.sleep = tick
+            rc, text = self.split_cli("--shape", "later", "--cap", "1.3", "--gpu", "RTX 4090", "--rent", "--machines", "1", shells=[shell])
+            T.sleep = old
+            self.assertEqual(self.vast.machines, {})
+            if name:
+                self.assertEqual((rc, shell.steps), (0, ["build", "download", "choose", "pin"]), text)
+                self.assertTrue(json.loads((self.dir / "kb64a-both/full/rental-over.json").read_text())["destroyed"])
+                self.assertIn("not empty", self.split_cli("--shape", "later", "--cap", "1.3")[1])
+                (self.dir / "kb64a-both").rename(self.dir / "moved")
+                (T.STATE / "ledger-split.json").unlink()
+            else:
+                self.assertEqual((rc, shell.steps), (1, ["build", "download"]), text)
+                self.assertIn("nobody named a shape", text)
+                self.assertLess(self.t - t, 3600)
 
     def test_split_command(self):
         self.vast.offers = [BIG | {"id": n, "machine_id": n, "min_bid": 0.2 + n / 100, "inet_down_cost": 0.002, "inet_up_cost": 0.002} for n in (1, 2, 3)]

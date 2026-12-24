@@ -6,7 +6,7 @@ export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
 cd /root/kb64a
 RUST=1.99.1 CUDA=12-8        # the desktop's
 case $1 in
-build)      # [first layer width: 32, or 16 without the feature]
+build)      # [both]: with a 32-wide first layer; "both": also with 16, side by side until `choose`
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl procps python3 \
         cuda-nvcc-$CUDA cuda-cudart-dev-$CUDA cuda-driver-dev-$CUDA > /dev/null
@@ -14,9 +14,18 @@ build)      # [first layer width: 32, or 16 without the feature]
     export RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=$PWD/tgt NVCC
     NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1)
     for t in nnue-trainer nnue-trainer-cuda; do
-        cargo build --release --locked $([ "${2:-32}" = 16 ] || echo --features h1-32) --manifest-path src/tools/$t/Cargo.toml
+        cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml
         cp tgt/release/$t .
     done
+    [ "${2:-}" = both ] || exit 0
+    mkdir -p bin32 bin16; mv nnue-trainer nnue-trainer-cuda bin32/
+    for t in nnue-trainer nnue-trainer-cuda; do
+        cargo build --release --locked --manifest-path src/tools/$t/Cargo.toml
+        cp tgt/release/$t bin16/
+    done
+    ;;
+choose)     # <shape> <first layer width>
+    cp inits/$2.bin Hm1.bin; cp bin$3/nnue-trainer bin$3/nnue-trainer-cuda .
     ;;
 download)   # [number of files, smallest first: the rehearsal]
     python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data ${2:+--smallest $2} $([ ! -e MANIFEST.json ] || echo --manifest MANIFEST.json)

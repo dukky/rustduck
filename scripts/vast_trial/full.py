@@ -50,6 +50,7 @@ SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
 SPLIT_CAP, SPLIT_REHEARSAL = 2.60, 0.25     # dollars: everything `split` ever rents, rehearsals included; one rehearsal
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
 RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
+SHAPE_WAIT = 2400           # seconds on a paid machine without a shape
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
@@ -209,7 +210,7 @@ def over(home, result, gone):
     launcher.write_json(home / "rental-over.json", {"result": str(result), "destroyed": gone})
 
 
-def make_payload(folder):
+def make_payload(folder, shapes=None):
     """Everything for the machine except the data and the key. Only committed code leaves the house."""
     repo = HERE.parents[1]
     git = ["git", "-C", str(repo)]
@@ -221,10 +222,16 @@ def make_payload(folder):
     subprocess.run([*git, "archive", "-o", str(folder / "kb64a/src.tar"), "--prefix=src/", "HEAD", "scripts", "tools"], check=True)
     shutil.copy(HERE / "remote.sh", folder / "remote.sh")
     home = launcher.M
-    for key, name in (("val-g13", "val/val-g13.bin"), ("val-g19", "val/val-g19.bin"), ("val-t80-mar", "val/val-t80-mar.bin"), ("init-full", "Hm1.bin")):
+    for key, name in [("val-g13", "val/val-g13.bin"), ("val-g19", "val/val-g19.bin"), ("val-t80-mar", "val/val-t80-mar.bin")] + ([] if shapes else [("init-full", "Hm1.bin")]):
         shutil.copy(home[key], folder / "kb64a" / name)
         if launcher.sha256(folder / "kb64a" / name) != launcher.CHECKSUMS[key]:
             raise T.Stop(f"{home[key]} is not the reviewed file")
+    for shape in shapes or ():
+        row = launcher.SHAPES[shape]
+        (folder / "kb64a/inits").mkdir(exist_ok=True)
+        if not row["init"].exists() or launcher.sha256(row["init"]) != row["sha256"]:
+            raise T.Stop(f"{row['init']} is missing or not the reviewed file")
+        shutil.copy(row["init"], folder / f"kb64a/inits/{shape}.bin")
     return commit
 
 
@@ -278,15 +285,34 @@ class Machine(T.Machine):
         if rc:
             raise T.Stop("unpacking failed")
         do = f"{BOX}/src/scripts/vast_trial/full_remote.sh"
-        self.step("build", ["bash", do, "build", *([str(launcher.SHAPES[self.job["shape"]]["h1"])] if self.job else [])], 1200)
+        self.step("build", ["bash", do, "build", *(["both"] if self.job else [])], 1200)
         if not self.sh.secret(read_key, f"{BOX}/r2.env"):
             raise T.Stop("sending the read key failed")
         self.begun.add("download")
         self.step("download", ["bash", do, "download", *(["3"] if self.small else [])], 600 if self.small else self.job["download"] if self.job else 3 * 3600)
+        if self.job:
+            self.choose()
+            self.step("choose", ["bash", do, "choose", self.job["shape"], launcher.SHAPES[self.job["shape"]]["h1"]], 120)
         log = self.step("pin", ["bash", do, "pin", self.script, *(["--shape", self.job["shape"]] if self.job else [])], 1200)
         self.hash = log.split()[-2] if log.split()[-1:] == ["pin.json"] else ""
         if len(self.hash) != 64:
             raise T.Stop(f"no pin: {log[-300:]}")
+
+    def choose(self):
+        """With `--shape later` the shape is named while the data arrives (`trial.py full shape NAME`). Nothing before this depends on it."""
+        if not self.job["shape"]:
+            T.say("waiting for the shape: trial.py full shape NAME")
+            end = min(T.now() + SHAPE_WAIT, self.deadline - 3600)
+            while not (T.STATE / "split-shape").exists():
+                if T.now() > end:
+                    raise T.Stop("nobody named a shape")
+                T.sleep(10)
+            self.job = self.job | {"shape": (T.STATE / "split-shape").read_text().strip()}
+            launcher.use("desktop", self.job["shape"])
+            self.home = launcher.ROOT / "full"
+            save(self.folder, job=self.job, home=str(self.home))
+            T.say(f"the shape is {self.job['shape']}")
+        (self.home / "rental-over.json").unlink(missing_ok=True)
 
     def start(self):
         more = f" --last {self.job['last']}" if self.job and self.job["last"] else ""
@@ -481,8 +507,6 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
     price, extra = T.hourly(offer, lim), T.traffic(offer, lim)
     m = Machine(api, shell, None, deadline, folder, {}, home=home)
     m.small, m.job = lim.label == SMALL.label, job
-    if job:
-        (home / "rental-over.json").unlink(missing_ok=True)
     row = save(folder, phase="setup", label=label, gpu=gpu, start=t0, deadline=deadline, price=price, traffic=extra, small=m.small, home=str(home), job=job)
     dog, trains, problem = watchdog(label, deadline + 60, key_file), False, None
     try:
@@ -506,8 +530,8 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
             fetched = extra if "download" in m.begun else T.traffic(offer)
             gone = finish(api, ledger, label, m, dog, price, fetched, t0)
             save(folder, phase="ended", result=str(problem), destroyed=gone)
-            if job:
-                over(home, problem, gone)
+            if job and m.home:
+                over(m.home, problem, gone)
     if isinstance(problem, T.Interrupted):
         raise problem
     if problem:
@@ -606,12 +630,16 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     """The first machine and, when one is lost, the next, until the stages are done or the money is."""
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
     ledger = ledger_for(small, a.cap, True)
-    launcher.use("desktop", a.shape)
-    if a.shape == "full":
-        raise T.Stop("the net of 23 December is done; choose another shape")
+    later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full"]
+    if later and (small or a.go_on):
+        raise T.Stop("a rehearsal and --go-on need the shape now")
+    for n in shapes if later else [a.shape]:
+        launcher.use("desktop", n)
+        if later and (launcher.ROOT / "full").exists() and any((launcher.ROOT / "full").iterdir()):
+            raise T.Stop(f"{launcher.ROOT / 'full'} is not empty; move it away first")
     stages = 1 if a.stages == "main" else 3
     whole = sum(POSITIONS[:stages])
-    home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.ROOT / "full"
+    home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.ROOT / "full"      # with `later` an empty one, until the shape is named
     api = connect_api(a.key_file)
     lock = alone()
     if api.labelled(PREFIX):
@@ -630,7 +658,11 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         return min(ledger.limit - ledger.total(), float(api.credit()) - 0.10, SPLIT_REHEARSAL if small else SPLIT_CAP)
 
     for turn in range(1 if small else a.machines):
-        done, dollars = 0 if small else at_home(home), money()
+        if later and (T.STATE / "split-shape").exists():        # an earlier machine was lost after it was named
+            a.shape, later = (T.STATE / "split-shape").read_text().strip(), False
+            launcher.use("desktop", a.shape)
+            home = launcher.ROOT / "full"
+        done, dollars = 0 if small or later else at_home(home), money()
         if done >= whole:
             print("Everything asked for is at home already.")
             return 0
@@ -653,21 +685,25 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             stored_data(r2.R2(*values))
             read_key = "".join(f"{n}={x}\n" for n, x in zip(("R2_ACCOUNT_ID", "R2_READ_KEY_ID", "R2_READ_SECRET"), values))
             payload = T.STATE / "split-payload"
-            commit = make_payload(payload)
+            commit = make_payload(payload, shapes if later else [a.shape])
+            (T.STATE / "split-shape").unlink(missing_ok=True)
             T.set_signals()
             top = T.STATE / "results-full" / time.strftime("%Y%m%d-%H%M%S")
             print(f"Code: commit {commit}. Logs and state: {top}", flush=True)
-        if not small and home.exists():
+        if not small and home and home.exists():
             add_progress(payload, home)
         _, o, gpu, _, minutes = rows[0]
         seen.add(o.get("machine_id"))
-        job = {"shape": a.shape, "last": "main" if stages == 1 and not small else None, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
-        r = use(api, o, gpu, minutes, lim, ledger, top / str(turn), payload, read_key, home, make_shell, watchdog, a.key_file, job)
+        job = {"shape": None if later else a.shape, "last": "main" if stages == 1 and not small else None, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
+        r = use(api, o, gpu, minutes, lim, ledger, top / str(turn), payload, read_key, None if later else home, make_shell, watchdog, a.key_file, job)
         if not r["destroyed"]:
             break
         if r["trained"] and r["result"] not in ("interrupted", "the machine is gone", "the launcher keeps dying"):
             break
     del lock
+    if later and (T.STATE / "split-shape").exists():
+        launcher.use("desktop", (T.STATE / "split-shape").read_text().strip())
+        home = launcher.ROOT / "full"
     if r is None:
         return 1
     code = verdict(r, home, small)
@@ -700,19 +736,28 @@ def attach(a, make_shell=Shell, watchdog=T.start_watchdog):
     m = Machine(api, make_shell(p.parent), row.get("id"), row["deadline"], p.parent, {}, home=Path(row["home"]))
     m.small, m.hash, m.sent = row["small"], row.get("hash"), row.get("sent", 0)
     m.judged, m.job = True, row.get("job")
-    if m.job:
+    if m.job and m.job["shape"]:
         launcher.use("desktop", m.job["shape"])
     dog = watchdog(row["label"], row["deadline"] + 60, a.key_file)
     T.set_signals()
     if row["phase"] == "setup":     # stopped before the training began: nothing to keep
         gone = finish(api, ledger, row["label"], m, dog, row["price"], row["traffic"], row["start"])
         save(p.parent, phase="ended", result="stopped in the setup", destroyed=gone)
-        if m.job:
+        if m.job and m.job["shape"]:
             over(m.home, "stopped in the setup", gone)
         return 1 if gone else 3
     r = guard(api, ledger, p.parent, m, dog, row)
     del lock
     return verdict(r, m.home, m.small)
+
+
+def name_shape(a):
+    """For a run started with `--shape later`."""
+    tmp = T.STATE / "split-shape.tmp"
+    tmp.write_text(a.name)
+    tmp.replace(T.STATE / "split-shape")
+    print(f"The waiting machine will train {a.name}.")
+    return 0
 
 
 def cleanup(a):
@@ -737,7 +782,8 @@ def main(argv):
         s[n].add_argument("--gpu", action="append", help="only this card (may be repeated)")
     s["rehearse"].add_argument("--early", action="store_true", help="before the upload is complete: with three small files that are there already")
     x = s["split"]
-    x.add_argument("--shape", choices=[n for n in launcher.SHAPES if n != "full"], required=True)
+    x.add_argument("--shape", choices=[n for n in launcher.SHAPES if n != "full"] + ["later"], required=True, help="later: named during the download with `trial.py full shape NAME`")
+    sub.add_parser("shape").add_argument("name", choices=[n for n in launcher.SHAPES if n != "full"])
     x.add_argument("--stages", choices=("main", "all"), default="all", help="end after the first stage, or go on as far as the money lasts (default)")
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
@@ -746,7 +792,7 @@ def main(argv):
     x.add_argument("--rehearse", action="store_true", help=f"a cheap machine, three small files, seven short epochs: at most ${SPLIT_REHEARSAL:.2f} of the same money")
     a = p.parse_args(argv)
     try:
-        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
+        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "shape": lambda: name_shape(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
     except Left as e:
         print(f"LEFT RUNNING. {e}", file=sys.stderr)
         return 5
