@@ -121,77 +121,70 @@ pub(crate) unsafe fn hot_table<T>(n: usize) -> crate::hugemem::HugeBuf<T> {
 type W1 = [i8; (CHUNKS + 1) * H1 * 4];
 
 /// W1 of one bucket split as `w + fix` (`w` is `HeadNet::w1[BUCKETS + b]`) for the AVX2 kernel that adds the
-/// products of two chunks in i16 before widening them (`l1_avx2_merged`).
+/// products of `k` chunks in i16 before widening them (`l1_avx2_merged`).
 ///
-/// Invariant (`Merged::new`): for any two different chunks of `w`, the
+/// Invariant (`Merged::split`): for any `k` different chunks of `w`, the
 /// adjacent weights `(w[0], w[1])` that `maddubs` sums into one i16 lane have
-/// positive parts summing to at most `PAIR_MAX` over both chunks, and
+/// positive parts summing to at most `PAIR_MAX` over these chunks, and
 /// negative parts likewise. With inputs in 0..=127 every partial sum of such
 /// a lane is then within +-127 * 258 = +-32766: no saturation, no overflow.
-/// Few weights are too large for that (0-6 vectors per bucket of the
-/// December 2026 net, 46 and 106 in the two outer buckets); what is cut off
-/// them is in `fix`, added on its own.
+/// Few weights are too large for that; they are in `fix`, added on its own.
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone)]
 struct Merged {
-    fix: Vec<Fix>,
+    k: usize,
+    /// The weights taken out for neurons `8q..8q + 8`, per `q`.
+    fix: [Vec<Fix>; NV],
 }
 
-/// The cut-off parts of chunk `c`'s weights for neurons `8q..8q + 8`.
+/// The weights taken out of chunk `c`, for 8 neurons.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(32))]
 #[derive(Clone)]
 struct Fix {
     w: [i8; 32],
     c: usize,
-    q: usize,
 }
 
 #[cfg(target_arch = "x86_64")]
 impl Merged {
     const PAIR_MAX: i32 = i16::MAX as i32 / 127;
-    /// More corrections than this cost more than merging saves (a pair of
-    /// chunks saves `NV` multiply-adds, ~35 pairs per eval; a fix costs two
-    /// and a broadcast): such a bucket keeps the plain kernel.
-    const MAX_FIX: usize = 16;
+    /// More fixes than this cost more than merging saves. With 105 nonzero
+    /// chunks, four at a time instead of two save `NV * 26` multiply-adds, and
+    /// two instead of one `NV * 52`; a fix costs two and a broadcast. (The
+    /// December 2026 net: 0-10 fixes in the buckets merged by four.)
+    const MAX_FIX: usize = 6 * NV;
 
-    /// The split of `w1`; its `w` part goes to `w`.
+    /// The split to use for `w1` (its `w` part goes to `w`), if any pays.
     fn new(w1: &W1Bucket, w: &mut W1Bucket) -> Option<Self> {
+        [4, 2].into_iter().map(|k| Self::split(k, w1, w)).find(|m| m.fix.iter().map(Vec::len).sum::<usize>() <= Self::MAX_FIX)
+    }
+
+    /// The split of `w1` for `k` chunks at a time; its `w` part goes to `w`.
+    fn split(k: usize, w1: &W1Bucket, w: &mut W1Bucket) -> Self {
         const ROW: usize = H1 * 4;
-        let part = |w: i8, neg: bool| if neg { -(w as i32) } else { w as i32 }.max(0);
         *w = *w1;
-        let mut fix = std::collections::BTreeMap::new();
-        for neg in [false, true] {
-            // The largest and second-largest pair sum over the chunks.
-            let mut top = [(0i32, 0i32); ROW / 2];
-            for row in w1.0.chunks_exact(ROW) {
-                for (t, p) in top.iter_mut().zip(row.chunks_exact(2)) {
-                    let v = part(p[0], neg) + part(p[1], neg);
-                    *t = if v > t.0 { (v, t.0) } else { (t.0, t.1.max(v)) };
-                }
-            }
-            for (c, row) in w.0.chunks_exact_mut(ROW).enumerate() {
-                for (i, (t, p)) in top.iter().zip(row.chunks_exact_mut(2)).enumerate() {
-                    // Either only the largest is above half of PAIR_MAX (then
-                    // it gets what the second leaves), or all are cut to half.
-                    let cap = Self::PAIR_MAX - t.1.min(Self::PAIR_MAX / 2);
-                    let mut over = part(p[0], neg) + part(p[1], neg) - cap;
-                    for (j, w) in p.iter_mut().enumerate() {
-                        let cut = over.min(part(*w, neg));
-                        if cut > 0 {
-                            let cut8 = if neg { -cut } else { cut } as i8;
-                            *w -= cut8;
-                            fix.entry((c, i / 16)).or_insert([0i8; 32])[2 * (i % 16) + j] += cut8;
-                            over -= cut;
+        let mut fix: [std::collections::BTreeMap<usize, [i8; 32]>; NV] = Default::default();
+        for i in (0..ROW).step_by(2) {
+            for neg in [false, true] {
+                let part = |w: i8| if neg { -(w as i32) } else { w as i32 }.max(0);
+                let mut by_size: Vec<(i32, usize)> =
+                    w1.0.chunks_exact(ROW).enumerate().map(|(c, row)| (part(row[i]) + part(row[i + 1]), c)).collect();
+                by_size.sort_unstable_by(|a, b| b.cmp(a));
+                // Take out the fewest: the largest, until the next `k` fit.
+                let fits = |n: &usize| by_size[*n..].iter().take(k).map(|v| v.0).sum::<i32>() <= Self::PAIR_MAX;
+                let n = (0..).find(fits).unwrap();
+                for &(_, c) in &by_size[..n] {
+                    for j in i..i + 2 {
+                        let v = &mut w.0[c * ROW + j];
+                        if part(*v) > 0 {
+                            fix[j / 32].entry(c).or_insert([0; 32])[j % 32] = std::mem::take(v);
                         }
                     }
                 }
             }
         }
-        if fix.len() > Self::MAX_FIX && !cfg!(test) {
-            return None;
-        }
-        Some(Self { fix: fix.into_iter().map(|((c, q), w)| Fix { w, c, q }).collect() })
+        Self { k, fix: fix.map(|f| f.into_iter().map(|(c, w)| Fix { w, c }).collect()) }
     }
 }
 
@@ -341,7 +334,7 @@ impl HeadNet {
             debug_assert!(it.next().is_none());
         }
         #[cfg(target_arch = "x86_64")]
-        if cfg!(test) || kernels::merges() {
+        if kernels::merges() {
             let (w1, w) = h.w1.split_at_mut(BUCKETS);
             h.merged = w1.iter().zip(w).map(|(w1, w)| Merged::new(w1, w)).collect();
         }
@@ -1199,18 +1192,19 @@ pub(crate) mod kernels {
             match vnni() {
                 1 => l1_rest_v1(net, b, x, padded::<2>(nnz, n)),
                 2 => l1_rest_v2(net, b, x, padded::<2>(nnz, n)),
-                _ => l1_rest_v0(net, b, x, padded::<2>(nnz, n)),
+                _ => l1_rest_v0(net, b, x, nnz, n),
             }
         }
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
         // SAFETY: AVX2 is enabled.
         unsafe {
             let z1 = match net.merged.get(b) {
-                Some(Some(m)) => l1_avx2_merged(&net.w1[BUCKETS + b].0, m, x, nnz),
-                _ => l1_avx2::<0>(&net.w1[b].0, x, nnz),
+                Some(Some(m)) if m.k == 4 => l1_avx2_merged::<4>(&net.w1[BUCKETS + b].0, m, x, padded::<4>(nnz, n)),
+                Some(Some(m)) => l1_avx2_merged::<2>(&net.w1[BUCKETS + b].0, m, x, padded::<2>(nnz, n)),
+                _ => l1_avx2::<0>(&net.w1[b].0, x, padded::<2>(nnz, n)),
             };
             net.rest_avx2_v::<false>(b, z1)
         }
@@ -2239,17 +2233,18 @@ pub(crate) mod kernels {
         }
     }
 
-    /// `l1_avx2::<0>` with the i16 products of two chunks added before the
-    /// widening multiply: three multiplies per two chunks instead of four.
-    /// Exact by the invariant of `Merged`.
+    /// `l1_avx2::<0>` with the i16 products of `K` chunks (2 or 4) added
+    /// before the widening multiply: `K + 1` multiplies instead of `2 * K`,
+    /// all on one port of Intel cores before Skylake. Exact by the invariant
+    /// of `Merged`.
     #[inline(always)]
-    unsafe fn l1_avx2_merged(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        debug_assert!(nnz.len() % 2 == 0);
-        // SAFETY: the list comes from `padded`: its length is even and every
-        // index is <= CHUNKS, the padding chunk of `x` and `w` (a fix's is
-        // < CHUNKS by `Merged::new`), so all loads are in bounds; callers
-        // enable AVX2. The chunks of `nnz` are all different (the padding one
-        // adds zero).
+    unsafe fn l1_avx2_merged<const K: usize>(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
+        debug_assert!(nnz.len() % K == 0 && m.k == K);
+        // SAFETY: the list comes from `padded::<K>`: its length is a multiple
+        // of K and every index is <= CHUNKS, the padding chunk of `x` and `w`
+        // (a fix's is < CHUNKS by `Merged::split`), so all loads are in bounds;
+        // callers enable AVX2. The chunks of `nnz` are all different (the
+        // padding one adds zero).
         unsafe {
             let ones = _mm256_set1_epi16(1);
             let mut a = [_mm256_setzero_si256(); NV];
@@ -2259,30 +2254,42 @@ pub(crate) mod kernels {
             // of loop control per step.
             let (mut p, end) = (nnz.as_ptr(), nnz.as_ptr().add(nnz.len()));
             while p != end {
-                let (c0, c1) = (*p as usize, *p.add(1) as usize);
-                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
-                let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
-                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
-                for (q, a) in a.iter_mut().enumerate() {
-                    let p0 = _mm256_maddubs_epi16(x0, _mm256_load_si256(w0.add(q)));
-                    let p1 = _mm256_maddubs_epi16(x1, _mm256_load_si256(w1.add(q)));
-                    *a = _mm256_add_epi32(*a, _mm256_madd_epi16(_mm256_add_epi16(p0, p1), ones));
+                let mut s = [_mm256_setzero_si256(); NV];
+                for k in 0..K {
+                    let c = *p.add(k) as usize;
+                    let xv = _mm256_set1_epi32(xp.add(c).read_unaligned());
+                    let w = own_pointer(wp.add(NV * c));
+                    for (q, s) in s.iter_mut().enumerate() {
+                        let y = _mm256_maddubs_epi16(xv, _mm256_load_si256(w.add(q)));
+                        *s = if k == 0 { y } else { _mm256_add_epi16(*s, y) };
+                    }
                 }
-                p = p.add(2);
+                for (a, s) in a.iter_mut().zip(s) {
+                    *a = _mm256_add_epi32(*a, _mm256_madd_epi16(s, ones));
+                }
+                p = p.add(K);
             }
-            for f in &m.fix {
-                let xv = _mm256_set1_epi32(xp.add(f.c).read_unaligned());
-                a[f.q] = dp0(a[f.q], xv, _mm256_load_si256(f.w.as_ptr() as *const __m256i));
+            for (a, fix) in a.iter_mut().zip(&m.fix) {
+                for f in fix {
+                    let xv = _mm256_set1_epi32(xp.add(f.c).read_unaligned());
+                    *a = dp0(*a, xv, _mm256_load_si256(f.w.as_ptr() as *const __m256i));
+                }
             }
             a
         }
     }
 
+    /// The merging kernel on W1 split for 4 and for 2 chunks (tests).
     #[cfg(test)]
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_merged(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [i32; H1] {
+    unsafe fn l1_merged(w: &W1, m: &Merged, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> [i32; H1] {
         // SAFETY: AVX2 is enabled.
-        unsafe { store_z1(l1_avx2_merged(w, m, x, nnz)) }
+        unsafe {
+            store_z1(match m.k {
+                4 => l1_avx2_merged::<4>(w, m, x, padded::<4>(nnz, n)),
+                _ => l1_avx2_merged::<2>(w, m, x, padded::<2>(nnz, n)),
+            })
+        }
     }
 
     /// Every fused-update flavour this machine can run, as
@@ -2338,17 +2345,22 @@ pub(crate) mod kernels {
 
     /// The L1 kernel flavours on this machine (tests).
     #[cfg(test)]
-    pub(crate) fn l1_all(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> Vec<[i32; H1]> {
+    pub(super) fn l1_all(net: &HeadNet, b: usize, splits: &[(Box<W1Bucket>, Merged)], x: &Input, nnz: &[u16]) -> Vec<[i32; H1]> {
         let w = &net.w1[b].0;
         let mut v = vec![scalar::l1(net, b, x, nnz)];
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
+        if avx2() {
+            for (w, m) in splits {
+                // SAFETY: as in `l1`.
+                v.push(unsafe { l1_merged(&w.0, m, x, &mut list, nnz.len()) });
+            }
+        }
         let nnz = padded::<4>(&mut list, nnz.len());
         if avx2() {
             // SAFETY: as in `l1`.
             unsafe {
                 v.push(l1_v0(w, x, nnz));
-                v.push(l1_merged(&net.w1[BUCKETS + b].0, net.merged[b].as_ref().unwrap(), x, nnz));
                 if is_x86_feature_detected!("avxvnni") {
                     v.push(l1_v1(w, x, nnz));
                 }
@@ -2659,10 +2671,23 @@ mod tests {
         check_refresh::<I8x4Pair<32>>(paired::<32>);
     }
 
+    /// W1 of bucket `b` split for 4 and for 2 chunks.
+    #[cfg(target_arch = "x86_64")]
+    fn splits(head: &HeadNet, b: usize) -> Vec<(Box<W1Bucket>, Merged)> {
+        [4, 2]
+            .map(|k| {
+                let mut w = Box::new(head.w1[b]);
+                let m = Merged::split(k, &head.w1[b], &mut w);
+                (w, m)
+            })
+            .into()
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn l1_flavours_agree() {
         let head = HeadNet::from_words(random_words(9));
+        let splits: Vec<_> = (0..BUCKETS).map(|b| splits(&head, b)).collect();
         let mut r = rng(5);
         for t in 0..50 {
             let (us, them) = (random_acc(&mut r, 60), random_acc(&mut r, 80));
@@ -2670,7 +2695,7 @@ mod tests {
             let mut nnz = [0u16; NNZ_BUF];
             let n = scalar::activate(&us, &mut x.0[..HALF], 0, &mut nnz, 0);
             let n = scalar::activate(&them, &mut x.0[HALF..], HALF / 4, &mut nnz, n);
-            let all = kernels::l1_all(&head, t % BUCKETS, &x, &nnz[..n]);
+            let all = kernels::l1_all(&head, t % BUCKETS, &splits[t % BUCKETS], &x, &nnz[..n]);
             assert!(all.iter().all(|z| *z == all[0]), "case {t}: {} flavours disagree", all.len());
         }
     }
@@ -2690,21 +2715,27 @@ mod tests {
         heads.extend(crate::nnue::Network::embedded().head.as_deref().cloned());
         for (h, head) in heads.iter().enumerate() {
             for b in 0..BUCKETS {
-                let (m, w) = (head.merged[b].as_ref().unwrap(), &head.w1[BUCKETS + b].0);
-                let mut sum: Vec<i32> = w.iter().map(|&w| w as i32).collect();
-                for f in &m.fix {
-                    for (j, &w) in f.w.iter().enumerate() {
-                        sum[f.c * H1 * 4 + f.q * 32 + j] += w as i32;
+                let splits = splits(head, b);
+                for (w, m) in &splits {
+                    let mut sum: Vec<i32> = w.0.iter().map(|&w| w as i32).collect();
+                    for (q, f) in m.fix.iter().enumerate().flat_map(|(q, f)| f.iter().map(move |f| (q, f))) {
+                        for (j, &w) in f.w.iter().enumerate() {
+                            sum[f.c * H1 * 4 + q * 32 + j] += w as i32;
+                        }
+                    }
+                    assert!(sum.iter().zip(&head.w1[b].0).all(|(s, w)| *s == *w as i32), "net {h} bucket {b}: split is not exact");
+                    for sign in [1, -1] {
+                        for o in (0..H1 * 4).step_by(2) {
+                            let part = |i: usize| (sign * w.0[i] as i32).max(0);
+                            let mut v: Vec<i32> = (0..CHUNKS).map(|c| part(c * H1 * 4 + o) + part(c * H1 * 4 + o + 1)).collect();
+                            v.sort_unstable();
+                            assert!(127 * v[CHUNKS - m.k..].iter().sum::<i32>() <= i16::MAX as i32, "net {h} bucket {b} lane {o}");
+                        }
                     }
                 }
-                assert!(sum.iter().zip(&head.w1[b].0).all(|(s, w)| *s == *w as i32), "net {h} bucket {b}: split is not exact");
-                for sign in [1, -1] {
-                    for o in (0..H1 * 4).step_by(2) {
-                        let part = |i: usize| (sign * w[i] as i32).max(0);
-                        let mut v: Vec<i32> = (0..CHUNKS).map(|c| part(c * H1 * 4 + o) + part(c * H1 * 4 + o + 1)).collect();
-                        v.sort_unstable();
-                        assert!(127 * (v[CHUNKS - 1] + v[CHUNKS - 2]) <= i16::MAX as i32, "net {h} bucket {b} lane {o}");
-                    }
+                if h == 2 && kernels::merges() {
+                    let f = |m: &Merged| (m.k, m.fix.iter().map(Vec::len).sum::<usize>());
+                    eprintln!("embedded net, bucket {b}: (chunks, fixes) {:?}, used {:?}", splits.iter().map(|s| f(&s.1)).collect::<Vec<_>>(), head.merged[b].as_ref().map(f));
                 }
                 if !kernels::avx2() {
                     continue;
@@ -2729,10 +2760,10 @@ mod tests {
                             for &c in &order[n..] {
                                 y.0[4 * c..4 * c + 4].fill(0);
                             }
-                            let all = kernels::l1_all(head, b, &y, &nnz);
+                            let all = kernels::l1_all(head, b, &splits, &y, &nnz);
                             assert!(all.iter().all(|z| *z == all[0]), "net {h} bucket {b} neuron {k} sign {sign}");
                             nnz.reverse();
-                            assert_eq!(kernels::l1_all(head, b, &y, &nnz)[2], all[0]);
+                            assert!(kernels::l1_all(head, b, &splits, &y, &nnz).iter().all(|z| *z == all[0]));
                         }
                     }
                 }
