@@ -34,3 +34,25 @@ Loss predicted games poorly for data changes before (0.24, plan.md), so passing 
 Expected: +3 Elo, range -6 to +12 (judgement).
 
 Losses per band: `scripts/diag/net_band_loss.py`. Run script: `scripts/diag/net_mix_run.sh`.
+
+## Result, seed 1 (24 Dec, 22:00 UTC): passes both rules, the first only just
+
+Trained 19:44-21:55 UTC, 6.83B positions, 0.88M a second. Mix after dropping: 48.1% below 30, 35.9% at 30-53, 16.0% at 54+. The option-off check passed on the
+GPU (200 batches, byte-identical). Net sha256 5a6d9082...
+
+Loss against the control `a-s1`, 95% intervals over blocks of positions (they do not include seed noise):
+
+| set | 0-15 | 16-29 | 30-53 | 54+ | all | weighted by use |
+|---|---|---|---|---|---|---|
+| val-g19 (decides) | +0.32% +-0.32 | +0.18% +-0.31 | **-0.63% +-0.25** | +0.19% +-0.21 | -0.03% +-0.13 | **-0.21% +-0.15** |
+| val-g13 | -0.02% +-0.60 | +0.13% +-0.36 | -0.59% +-0.32 | +0.02% +-0.23 | -0.15% +-0.16 | -0.28% +-0.19 |
+| T80 March | +0.48% +-0.32 | +0.14% +-0.20 | -0.61% +-0.15 | +0.09% +-0.07 | -0.05% +-0.07 | -0.21% +-0.09 |
+
+- Rule 1: -0.210% against the required -0.2%. Rule 2: -0.63% against -0.3%. Verdict: play the 4,000 games.
+- What the loss can tell: the band we trained more is better on all three sets, by several times the one seed difference we have (+0.1%); no other band is
+  worse by more than 0.5%; the whole-set loss did not rise.
+- What it cannot tell: whether the net plays better. Weighted by use the gain is about twice one seed difference, and data-mix changes have been predicted
+  poorly by loss. On val-g19 the other three bands are each slightly worse.
+
+Games: engine 54b8bd2b on both sides (branch `games-kb64-a-1223`), only the net differs. Bench 120258 with `mix-s1`, 148903 with `a-s1`.
+Engine against trainer on 2,000 positions: mean 0.253 cp, max 0.52.
