@@ -1588,6 +1588,7 @@ fn uci_main() {
         }
         if let Some(m) = cmd.strip_prefix("memopt ") {
             MEMOPT.store(m.trim().parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
+            println!("memopt {}", m.trim());
             continue;
         }
         if cmd == "perfttest" {
