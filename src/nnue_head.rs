@@ -1997,6 +1997,13 @@ pub(crate) mod kernels {
             }
             for i in (0..HALF).step_by(64) {
                 let o = [2 * i, 2 * i + 64, 2 * i + 32, 2 * i + 96]; // `lane` order
+                if crate::memopt(1024) {
+                    for r in adds.iter().chain(subs) {
+                        let p = (*r as *const T as *const i8).wrapping_add(2 * i + 256);
+                        _mm_prefetch::<_MM_HINT_T0>(p);
+                        _mm_prefetch::<_MM_HINT_T0>(p.wrapping_add(64));
+                    }
+                }
                 let mut d = [lo; 4];
                 for r in adds {
                     d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));

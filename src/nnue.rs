@@ -1627,6 +1627,17 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<i64> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
+    #[cfg(target_arch = "x86_64")]
+    if crate::memopt(512) {
+        use std::arch::x86_64::*;
+        // All rows' first quarters, before the pass that walks them side by side.
+        for r in adds.iter().chain(subs) {
+            for o in (0..std::mem::size_of::<R>() / 4).step_by(64) {
+                // SAFETY: a hint.
+                unsafe { _mm_prefetch::<_MM_HINT_T0>((*r as *const R as *const i8).wrapping_add(o)) };
+            }
+        }
+    }
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
@@ -2198,6 +2209,16 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
                 for i in 0..d.n {
                     let r = R::get(net, d.row(1, i, k)) as *const R as *const u8;
                     for o in (128..std::mem::size_of::<R>()).step_by(64) {
+                        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(o) as *const i8);
+                    }
+                }
+            }
+            if crate::memopt(256) && !(L::REFRESH && m.refresh[0]) {
+                // The first perspective's rows from 512 bytes on.
+                let k = if L::REFRESH { m.ctx[0] } else { KingCtx::ZERO };
+                for i in 0..d.n {
+                    let r = R::get(net, d.row(0, i, k)) as *const R as *const u8;
+                    for o in (512..std::mem::size_of::<R>()).step_by(64) {
                         _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(o) as *const i8);
                     }
                 }
