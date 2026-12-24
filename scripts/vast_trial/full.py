@@ -763,7 +763,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         raise T.Stop(f"no measured speed or price for {gpus}")
     only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, a.reliability or lim.reliability, lim.inet_down, lim.gpu_ram, lim.bid)
     only.machine = a.machine
-    seen, r, top, turn, refused = set(), None, None, 0, 0
+    seen, no, r, top, turn, refused = set(), set(), None, None, 0, 0       # machines that were lost; offers that were refused
     if a.rent:      # everything slow comes before the offers are read: a cheap one lasts seconds
         values, _ = r2.read_env(r2.ENV, "READ")
         stored_data(r2.R2(*values))
@@ -792,7 +792,9 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             print("Everything asked for is at home already.")
             return 0
         rows = rehearsal_plan(api, gpus, lim) if small else split_plan(api, gpus, dollars, done, stages, only if a.machine and turn == 0 else lim, a.bid, 0.45 if a.arm and turn == 0 else 0.0)
-        rows = [x for x in rows if x[1].get("machine_id") not in seen and T.worst(x[1], x[4], lim) <= dollars and (small or x[0] >= min(WORTH, whole - done))]
+        fresh = [x for x in rows if x[1]["id"] not in no]      # the same machine often has another offer; the list may be stale for a while
+        no = no if fresh else set()
+        rows = [x for x in fresh or rows if x[1].get("machine_id") not in seen and T.worst(x[1], x[4], lim) <= dollars and (small or x[0] >= min(WORTH, whole - done))]
         print(f"At home: {done / 1e9:.1f} of {whole / 1e9:.1f} billion positions. Spent, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}. Credit: ${float(api.credit()):.2f}. Usable now: ${dollars:.2f}")
         if not rows and a.machine and turn == 0 and 0 < refused < REFUSALS:
             refused += 1        # its last offer went away a moment ago; the host's next one may come
@@ -818,6 +820,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             break
         if str(r["result"]).startswith("renting refused") and refused < REFUSALS:      # somebody was faster; read the offers again
             refused += 1
+            no.add(o["id"])
             T.sleep(2)
             continue
         seen.add(o.get("machine_id"))
