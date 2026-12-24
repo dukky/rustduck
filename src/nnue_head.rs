@@ -40,7 +40,7 @@ use super::{FtRow, BUCKETS, H, QA, QB, SCALE};
 
 /// Nets from `--head pairwise-skip` (no linear output; L1 neuron 15 is
 /// the skip). Must match the net: the file sizes are the same.
-pub(crate) const SKIP: bool = false;
+pub(crate) const SKIP: bool = true;
 
 /// L1 width: 16 (every net so far) or 32 (`nnue-trainer --features h1-32`
 /// nets; a different file size). Every kernel handles both.
