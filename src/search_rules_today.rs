@@ -349,10 +349,14 @@ fn a_capture_that_loses_little_for_the_depth_is_still_tried() {
 #[test]
 #[ignore = "describes today's search rule"]
 fn a_sound_quiet_is_skipped_only_when_the_eval_is_below_alpha_and_it_gives_no_check() {
-    let _rule = Rule("Apart from the move count, a sound quiet is skipped only when the eval is below alpha and it gives no check.");
+    let _rule = Rule("Apart from the move count and the table, a sound quiet is skipped only when the eval is below alpha and it gives no check.");
     let (mut futile, mut checks) = (0, 0);
     every_node_of(trees_without_move_count_prune(), |t, id, n| {
         let Some(p) = exhausted(t, id, n) else { return false };
+        // From here on an entry of the child may refute a quiet as well.
+        if t.move_depth(id, &p) >= crate::tunables::skip_entry_min_depth() {
+            return false;
+        }
         let board = n.position.board();
         let info = CheckInfo::new(&board);
         checks += p.tried.iter().any(|t| info.gives_check(&board, t.mv)) as usize;

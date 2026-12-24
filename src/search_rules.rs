@@ -935,6 +935,73 @@ fn every_node_leaves_board_path_and_marks_as_it_found_them() {
     }
 }
 
+// ---- Moves not searched because of their child's entry ---------------------
+
+/// The quiets searched at a null window with an entry (move, depth, score
+/// from the mover's side, the child's bound) in the table, and the depth its
+/// moves count from.
+fn quiets_with_entry(rig: &mut Rig, fen: &str, depth: i32, alpha: i32, entry: Option<(Move, i32, i32, Bound)>) -> (Vec<Move>, i32) {
+    rig.set(fen);
+    if let Some((mv, d, score, bound)) = entry {
+        let undo = rig.board.make_move(mv);
+        let key = board_hash(&rig.board, &rig.engine.zobrist);
+        rig.board.undo_move(mv, undo);
+        // The table holds the child's view.
+        rig.engine.tt.store(key, d, -score, None, bound, None, false);
+    }
+    let t = Tree { name: String::new(), nodes: record(|| { rig.negamax_as(depth, alpha, alpha + 1, 4, false); }) };
+    let p = t.parts(0);
+    (p.tried.iter().map(|m| m.mv).collect(), t.move_depth(0, &p))
+}
+
+#[test]
+fn a_late_quiet_is_skipped_only_for_a_fresh_enough_proof_of_failing_low() {
+    let plies = crate::tunables::skip_entry_plies();
+    // Deep enough for the rule and past the depths where futility drops quiets.
+    let asked = (crate::tunables::skip_entry_min_depth() + 1).max(plies + 4).max(12);
+    let margin = crate::tunables::skip_entry_margin() + 16 * crate::tunables::skip_entry_ply_margin();
+    big_stack(|| {
+        let mut rig = Rig::new(QUIET);
+        let alpha = 2000; // so that every move fails low
+        let fen = "r1bq1rk1/pppn1ppp/3bpn2/3p4/2PP4/2N1PN2/PPQ2PPP/R1B1KB1R w KQ - 2 8";
+        let (tried, depth) = quiets_with_entry(&mut rig, fen, asked, alpha, None);
+        rig.set(fen);
+        let info = CheckInfo::new(&rig.board);
+        // A piece move, so that the clock runs on.
+        let plain = |m: Move| {
+            !is_tactical_move(&rig.board, m) && !info.gives_check(&rig.board, m) && mover_kind(&rig.board, m) != PieceType::Pawn as usize
+        };
+        let late = *tried.iter().rev().find(|&&m| plain(m)).unwrap();
+        let mut searched = |(d, score, bound), fen: &str| quiets_with_entry(&mut rig, fen, asked, alpha, Some((late, d, score, bound))).0.contains(&late);
+        let low = alpha - margin - 1;
+        assert!(!searched((depth - 1, low, Bound::Lower), fen), "a deep proof");
+        assert!(!searched((depth - 1 - plies, low, Bound::Lower), fen), "a proof just deep enough");
+        assert!(searched((depth - 2 - plies, low, Bound::Lower), fen), "too shallow");
+        assert!(searched((depth - 2, alpha - crate::tunables::skip_entry_margin() + 1, Bound::Lower), fen), "too close to alpha");
+        assert!(searched((depth - 2, low, Bound::Upper), fen), "the wrong bound");
+        assert!(searched((depth - 2, low, Bound::Lower), &fen.replace("- 2 8", "- 92 80")), "near the fifty-move limit");
+    });
+}
+
+/// A side that is lost but can repeat has a draw, whatever the table says of
+/// the repeating move.
+#[test]
+fn a_repeating_move_is_worth_a_draw_despite_a_refutation_in_the_table() {
+    big_stack(|| {
+        // Black is a queen down and shuffles; Kg8-h8 repeats the first position.
+        let mut rig = Rig::new("7k/6pp/8/8/8/8/3Q2PP/6K1 w - - 0 1");
+        rig.play(&["g1f1", "h8g8", "f1g1"]);
+        let mv = parse_uci_move(&mut rig.board, "g8h8").unwrap();
+        let undo = rig.board.make_move(mv);
+        let key = board_hash(&rig.board, &rig.engine.zobrist);
+        rig.board.undo_move(mv, undo);
+        for depth in [8, 12] {
+            rig.engine.tt.store(key, 30, 900, None, Bound::Lower, None, false);
+            assert!(rig.negamax_as(depth, -300, -299, 4, false) >= 0, "depth {depth}");
+        }
+    });
+}
+
 // ---- Pruning, reductions, extensions ---------------------------------------
 
 /// Checked with limits of 0, which the UCI options allow.

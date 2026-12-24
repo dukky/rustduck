@@ -102,6 +102,14 @@ tunables! {
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // A late quiet is not searched when its child's table entry already puts it below alpha
+    // (`entry_refutes` in search.rs): node depth at least SkipEntryMinDepth, entry at most
+    // SkipEntryPlies shallower than an unreduced search (0 = off), margin SkipEntryMargin
+    // plus SkipEntryPlyMargin cp for each ply it is short.
+    skip_entry_plies, "SkipEntryPlies", 8, 0, 16;
+    skip_entry_margin, "SkipEntryMargin", 0, 0, 300;
+    skip_entry_ply_margin, "SkipEntryPlyMargin", 10, 0, 60;
+    skip_entry_min_depth, "SkipEntryMinDepth", 6, 2, 16;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
     // razoring errs 1.6-2.2% of the time, move futility < 0.2% (search agent, 4 Dec).
     razor_margin_d1, "RazorMarginD1", 117, 0, 500;

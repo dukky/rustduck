@@ -769,6 +769,22 @@ fn whole_plies(r: i32, depth: i32) -> i32 {
         .clamp(0, (depth - 2).max(0))
 }
 
+/// The score of a move that needs no search because an earlier one of its child
+/// already put it well below alpha. `score` is the entry's, from the mover's side;
+/// `depth` that of an unreduced search. An entry deep enough for the search ahead
+/// would cut the child anyway; one that is some plies short has to clear a margin
+/// that grows with them, and one that is further behind is searched again, which
+/// brings it up to date.
+#[inline(always)]
+fn entry_refutes(entry: crate::tt::TTEntry, score: i32, alpha: i32, depth: i32) -> bool {
+    use crate::tunables as t;
+    let short = depth - entry.depth as i32;
+    entry.bound != Bound::Upper
+        && entry.depth > 0
+        && short <= t::skip_entry_plies()
+        && alpha - score >= t::skip_entry_margin() + short.max(0) * t::skip_entry_ply_margin()
+}
+
 fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) -> Option<Move> {
     prev_move.and_then(|mv| engine.counter_moves[color_index(side)][mv.from() as usize][mv.to() as usize])
 }
@@ -2683,8 +2699,45 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        // Not for a first move, killers and the counter move, in check or giving
+        // check, in an open window, in a singular test (its window is lowered), or
+        // around mate scores. The table knows nothing of the path: a move into a
+        // repetition beats an alpha below 0, and near the fifty-move limit the
+        // clock decides. The child reads this entry first thing if it is searched,
+        // so the probe adds no memory access.
+        let refuted = if crate::tunables::skip_entry_plies() > 0
+            && depth >= crate::tunables::skip_entry_min_depth()
+            && quiet
+            && idx > 0
+            && !prune_exempt
+            && !in_check
+            && !gives_check
+            && beta - alpha <= 1
+            && excluded.is_none()
+            && best > -(MATE_SCORE - 1000)
+            && alpha.abs() < MATE_SCORE - 1000
+            && board.halfmove_clock < 90
+        {
+            engine
+                .tt
+                .probe(child_key)
+                .map(|e| (e, -score_from_tt(e.score, ply + 1)))
+                .filter(|&(e, s)| {
+                    s > -(MATE_SCORE - 1000)
+                        && entry_refutes(e, s, alpha, depth - 1)
+                        && (alpha >= 0 || !is_repetition(rep_stack, child_key, board.halfmove_clock))
+                })
+                .map(|(_, s)| s)
+        } else {
+            None
+        };
+
         let mut score;
-        if idx == 0 {
+        if let Some(s) = refuted {
+            // From here on as if the child had been visited and cut by the table: a
+            // move that failed low, and the bound that says so.
+            score = s;
+        } else if idx == 0 {
             score = -negamax(
                 board,
                 depth - 1 + extension,
