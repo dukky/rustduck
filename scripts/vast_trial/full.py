@@ -94,8 +94,8 @@ def plan(api, gpus):
 
 
 def data_hours(o):
-    """128 GB at 60% of the promised speed, and never above 1 Gbit/s: what R2 gave on 23 December."""
-    return DATA_GB * 8000 / min(0.6 * float(o["inet_down"]), 1000) / 3600
+    """128 GB at 60% of the promised speed, and never above 1.5 Gbit/s: one process gave 0.7 to 1, several are not measured yet."""
+    return DATA_GB * 8000 / min(0.6 * float(o["inet_down"]), 1500) / 3600
 
 
 def reach(o, gpu, minutes, done, stages, extra=0.0):
@@ -333,7 +333,8 @@ class Machine(T.Machine):
         if not self.sh.secret(read_key, f"{BOX}/r2.env"):
             raise T.Stop("sending the read key failed")
         self.begun.add("download")
-        self.step("download", ["bash", do, "download", *(["3"] if self.small else [])], 600 if self.small else self.job["download"] if self.job else 3 * 3600)
+        fast = ["env", f"DOWN_PROCS={min(8, 2 * self.job['threads'][0])}", "DOWN_WORKERS=4"] if self.job else []
+        self.step("download", [*fast, "bash", do, "download", *(["3"] if self.small else [])], 600 if self.small else self.job["download"] if self.job else 3 * 3600)
         if self.job:
             if self.job.get("arm"):
                 self.arm(do)

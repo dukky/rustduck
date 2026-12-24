@@ -216,6 +216,27 @@ class Case(unittest.TestCase):
         self.assertEqual(sum(m == "GET" and k == "pool8.rfp" for m, k, _ in self.store.log[before:]), 1)     # the damaged part only
         self.assertTrue(self.same(out))
 
+    def test_there_and_back_in_processes(self):
+        self.store.faults["500"] = 3
+        self.up()
+        self.store.faults.update({"damage": 2, "cut": 2, "500": 2})
+        r2.download(self.r, self.dir / "out", 3, procs=4)
+        self.assertTrue(self.same(self.dir / "out"))
+        self.assertIn("Open Database License", (self.dir / "out/t80/NOTICE.txt").read_text())
+        self.assertEqual((self.dir / "out/sources.list").read_text().split(), ["pool8.rfp", "local/D1.rfp", "t80/t80-2024-01-jan.rfp"])
+
+    def test_parallel_download_goes_on_and_repairs(self):
+        self.up()
+        out = self.dir / "out"
+        out.mkdir()
+        good = bytearray((self.data / "pool8.rfp").read_bytes())
+        good[5500] ^= 1
+        (out / "pool8.rfp.part").write_bytes(good)
+        before = len(self.store.log)
+        r2.download(self.r, out, 3, procs=4)
+        self.assertEqual(sum(m == "GET" and k == "pool8.rfp" for m, k, _ in self.store.log[before:]), 1)     # the damaged part only
+        self.assertTrue(self.same(out))
+
     def test_held_out_sets_are_refused(self):
         rows = self.pin["ordered_sources"]
         val = self.data / "val-g1.bin"

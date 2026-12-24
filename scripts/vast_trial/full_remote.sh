@@ -28,7 +28,7 @@ choose)     # <shape> <first layer width>
     cp inits/$2.bin Hm1.bin; cp bin$3/nnue-trainer bin$3/nnue-trainer-cuda .
     ;;
 download)   # [number of files, smallest first: the rehearsal]
-    python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data ${2:+--smallest $2} $([ ! -e MANIFEST.json ] || echo --manifest MANIFEST.json)
+    python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data --procs ${DOWN_PROCS:-1} --workers ${DOWN_WORKERS:-12} ${2:+--smallest $2} $([ ! -e MANIFEST.json ] || echo --manifest MANIFEST.json)
     rm -f r2.env
     ;;
 pin)        # <launcher> [--shape S]: checks every input

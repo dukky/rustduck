@@ -17,6 +17,8 @@ import hashlib
 import hmac
 import http.client
 import json
+import multiprocessing
+import multiprocessing.connection
 import os
 import re
 import shutil
@@ -125,9 +127,10 @@ class R2:
                     self.limiter.wait(len(body[at:at + (1 << 16)]))
                     c.send(body[at:at + (1 << 16)])
                 r = c.getresponse()
-                data = b""
+                pieces = []         # joined once: adding to one string copied a 64 MB part dozens of times
                 while piece := r.read(1 << 20):
-                    data += piece
+                    pieces.append(piece)
+                data = b"".join(pieces)
                 if method != "HEAD" and r.length:
                     raise OSError("answer cut short")
                 if r.status in ok:
@@ -307,7 +310,70 @@ def upload(r2, files, state, workers):
 
 # ---------------------------------------------------------------- the rented machine
 
-def download(r2, out, workers, smallest=None, manifest=None):
+def fetch_parts(r2, out, files, part, tasks, workers):
+    """One process's share of a parallel download: checked parts at their places in the .part files."""
+    fds = {}
+
+    def fetch(task):
+        key, i, old = task
+        f, fd = files[key], fds[key]
+        at, size = i * part, min(part, files[key]["bytes"] - i * part)
+        if old and hashlib.sha256(os.pread(fd, size, at)).hexdigest() == f["parts"][i]:
+            return
+        for _ in range(4):
+            _, _, b = r2.call("GET", key, headers={"range": f"bytes={at}-{at + size - 1}"}, ok=(206,))
+            if len(b) == size and hashlib.sha256(b).hexdigest() == f["parts"][i]:
+                b = memoryview(b)
+                while b:
+                    n = os.pwrite(fd, b, at)
+                    at, b = at + n, b[n:]
+                return
+        raise Fail(f"{key} part {i} arrives damaged")
+
+    try:
+        for key in {t[0] for t in tasks}:
+            fds[key] = os.open(out / (key + ".part"), os.O_RDWR)
+        with ThreadPoolExecutor(workers) as pool:
+            list(pool.map(fetch, tasks))
+        for fd in fds.values():
+            os.fsync(fd)
+    except Fail as e:
+        print(f"stopped: {e}", flush=True)
+        os._exit(1)
+
+
+def download_parallel(r2, out, workers, procs, part, todo):
+    """The parts of all files over several processes: one Python process checks and decrypts only about 90 MB/s."""
+    t0, tasks, total = time.monotonic(), [], sum(f["bytes"] for f in todo.values())
+    for key, f in todo.items():
+        tmp = out / (key + ".part")
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        old = tmp.exists()
+        with open(tmp, "r+b" if old else "w+b") as fh:
+            fh.truncate(f["bytes"])
+        tasks += [(key, i, old) for i in range(len(f["parts"]))]
+    ctx = multiprocessing.get_context("fork")
+    ps = [ctx.Process(target=fetch_parts, args=(r2, out, todo, part, tasks[n::procs], workers)) for n in range(procs)]
+    for p in ps:
+        p.start()
+    try:
+        while any(p.is_alive() for p in ps):
+            multiprocessing.connection.wait([p.sentinel for p in ps if p.is_alive()], 15)
+            if any(p.exitcode for p in ps):
+                raise Fail("a download process failed")
+            have = sum((out / (k + ".part")).stat().st_blocks * 512 for k in todo)
+            print(f"{have / 1e9:.1f} of {total / 1e9:.1f} GB at {have / 1e6 / (time.monotonic() - t0):.0f} MB/s", flush=True)
+        if any(p.exitcode for p in ps):
+            raise Fail("a download process failed")
+    finally:
+        for p in ps:
+            p.kill()
+            p.join()
+    for key in todo:        # every process has checked and stored all its parts
+        (out / (key + ".part")).replace(out / key)
+
+
+def download(r2, out, workers, smallest=None, manifest=None, procs=1):
     """`manifest`: a file with the same content for a few files, for a rehearsal before the upload is complete."""
     man = json.loads(manifest.read_text() if manifest else r2.call("GET", "MANIFEST.json")[2])
     part, files = man["part"], man["files"]
@@ -323,6 +389,9 @@ def download(r2, out, workers, smallest=None, manifest=None):
     if need > shutil.disk_usage(out).free - (2 << 30):
         raise Fail(f"{need / 1e9:.0f} GB needed, not enough room")
     t0, got = time.monotonic(), 0
+    if procs > 1:
+        download_parallel(r2, out, workers, procs, part, todo)
+        todo = {}
     for key, f in todo.items():
         final, tmp = out / key, out / (key + ".part")
         final.parent.mkdir(parents=True, exist_ok=True)
@@ -398,6 +467,7 @@ def main():
     s["upload"].add_argument("--workers", type=int, default=4)
     s["download"].add_argument("--out", type=Path, required=True)
     s["download"].add_argument("--workers", type=int, default=12)
+    s["download"].add_argument("--procs", type=int, default=1, help="processes, each with that many workers")
     s["download"].add_argument("--smallest", type=int, help="only this many files, for a rehearsal")
     s["download"].add_argument("--manifest", type=Path, help="this file instead of the bucket's MANIFEST.json")
     a = p.parse_args()
@@ -428,7 +498,7 @@ def main():
         v, everything = read_env(a.env_file, "READ")
         if any("WRITE" in k for k in everything):
             raise SystemExit("this file holds the write key too; a rented machine must only get the output of `read-env`")
-        download(R2(*v), a.out, a.workers, a.smallest, a.manifest)
+        download(R2(*v), a.out, a.workers, a.smallest, a.manifest, a.procs)
 
 
 if __name__ == "__main__":
