@@ -25,6 +25,10 @@ If you believe something is missing or wrong, please open an issue.
   Björnsson and Tony Marsland ([wiki](https://www.chessprogramming.org/Multi-Cut)). Ours follows the common
   Stockfish-style form (search the node again without the table move), with the negative extension
   described [on TalkChess](https://talkchess.com/viewtopic.php?t=82750); see also the parameters below.
+- **Piece-square tables of the hand-written evaluation** (the fallback, `UseNNUE=false`; the network does not use
+  them): the first version's middlegame tables were those of Tomasz Michniewski's
+  [Simplified Evaluation Function](https://www.chessprogramming.org/Simplified_Evaluation_Function). Since
+  30 October 2026 the engine uses values fitted to our own positions, with those tables as the starting point.
 - **Static exchange evaluation**: the swap-list algorithm described on the
   [Chess Programming Wiki](https://www.chessprogramming.org/SEE_-_The_Swap_Algorithm).
 - **Threat-escape bonus** (quiets that take a piece away from a cheaper attacker are tried earlier): known from
@@ -40,10 +44,10 @@ If you believe something is missing or wrong, please open an issue.
   (10) comes from that grid (see `docs/provenance-review.md`, items 2a-2c).
 - **Singular extension parameters**: the technique is textbook (see above). Its margin and minimum depth are
   tuned by our own SPSA; its TT-depth requirement, verification depth, multi-cut return and negative
-  extension originally matched one public engine's code of about 2020 and were then measured one at a time
-  in our own grid: the verification depth changed and the other three were kept because no alternative
-  measured better; a later SPSA of ours then moved the margin and the TT-depth requirement
-  (`docs/provenance-review.md`, items 3d and 4l).
+  extension originally matched one public engine's code of about 2020. We measured them one at a time in our
+  own grid. Rustduck 1.0 shipped two of them changed (verification depth and TT-depth requirement), but
+  neither change held up in longer tests, so in 1.1 all four are back at their original values, now kept on
+  our own measurements (`docs/provenance-review.md`, items 3d, 4l, 5a and 5g).
 - **Correction history** (learned corrections to the static eval, keyed by slices of the position): a
   publicly described technique used by several open-source engines (we have not established who first
   published it; corrections welcome). Our tables, update rule and SPSA-tuned weights are our own

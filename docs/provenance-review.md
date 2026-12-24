@@ -2,8 +2,8 @@
 
 This is the public record of where Rustduck's (formerly rustfish's) search code and constants come from: what was checked,
 what was found, what changed and what is still open. It summarises the internal review of 4 Dec 2026
-(kept in full on branch `provenance-review`) and is updated as items close. Last update: 12 Dec 2026
-(everything merged up to main `90e9a80`; see "Changes merged since 6 Dec 2026" below and "Open items" at the end).
+(kept in full on branch `provenance-review`) and is updated as items close. Last update: 24 Dec 2026
+(everything up to `e5678c94`, the 1.1 candidate; see "Changes after 1.0" below and "Open items" at the end).
 
 ## What was checked and how
 
@@ -29,7 +29,7 @@ descriptions (Chess Programming Wiki, papers) and with well-known public engines
 | 3a | Quiet history indexed by whether the from- and to-squares are attacked | A published idea used by several open-source engines; we have not established who first published it. Our table layout, encoding and update are our own. | **Keep.** Credited in `CREDITS.md`. |
 | 3b | History "gravity" update (bounded, self-correcting increments) | Published idea, standard form. | **Keep.** Credited. Moving the bound (15000 vs 16384) measured the same. |
 | 3c | History bonus, malus, decay, and how search reads history | Our own design and values (SPSA-tuned). | **Keep.** |
-| 3d | Singular extension: margin, minimum depth, TT-depth requirement, verification depth, multi-cut, negative extension | Textbook technique (Anantharaman, Campbell and Hsu; multi-cut by Björnsson and Marsland). The full set of values matched one public engine's block of about 2020; each value alone is a natural choice. | **Closed: every value now comes from our own SPSA or measurement.** The margin and minimum depth are tuned by our own SPSA (480 iterations at 50k nodes: minimum depth moved from 8 to 7; the margin stayed at 2 cp per ply; a later SPSA of ours, tuned stack 3a on 12 Dec, moved it to 2.5 cp per ply, item 4l). The other four were made tunables (`SeTtDepthSlack`, `SeVerifyDepthOffset`, `SeMultiCutBlend16`; 6 Dec) and measured one at a time in our own grid (50k nodes, 1,200 games per value, one value changed): TT-depth slack 2/4 vs 3: -2.0/+1.2 (flat, 3 kept; tuned stack 3a's SPSA later set it to 2, item 4l); verification offset 0/2 vs 1: -13.6/+5.8, so the verification search is now one ply shallower, `(depth-2)/2` (STC +5.55 [+1.76, +9.34], 8,640 games, 7 Dec); multi-cut blend 8/16 vs 0: +0.9/+0.6 (flat, 0 kept); negative extension 0/2 vs 1 ply: -12.2/+2.9 (1 kept; 2 is within noise). |
+| 3d | Singular extension: margin, minimum depth, TT-depth requirement, verification depth, multi-cut, negative extension | Textbook technique (Anantharaman, Campbell and Hsu; multi-cut by Björnsson and Marsland). The full set of values matched one public engine's block of about 2020; each value alone is a natural choice. | **Closed: every value now comes from our own SPSA or measurement.** The margin and minimum depth are tuned by our own SPSA (480 iterations at 50k nodes: minimum depth moved from 8 to 7; the margin stayed at 2 cp per ply; a later SPSA of ours, tuned stack 3a on 12 Dec, moved it to 2.5 cp per ply, item 4l). The other four were made tunables (`SeTtDepthSlack`, `SeVerifyDepthOffset`, `SeMultiCutBlend16`; 6 Dec) and measured one at a time in our own grid (50k nodes, 1,200 games per value, one value changed): TT-depth slack 2/4 vs 3: -2.0/+1.2 (flat, 3 kept; tuned stack 3a's SPSA later set it to 2, item 4l); verification offset 0/2 vs 1: -13.6/+5.8, so the verification search is now one ply shallower, `(depth-2)/2` (undone on 23 Dec, item 5g; STC +5.55 [+1.76, +9.34], 8,640 games, 7 Dec); multi-cut blend 8/16 vs 0: +0.9/+0.6 (flat, 0 kept); negative extension 0/2 vs 1 ply: -12.2/+2.9 (1 kept; 2 is within noise). |
 | B3 | Quiet/capture SEE pruning margins | Standard form; values are tunables. | **Keep.** SPSA-tuned (now 11 and 98, item 4q). |
 
 ## Changes merged since 6 Dec 2026
@@ -62,7 +62,25 @@ Each engine change below passed the merge queue (`docs/development.md`); results
 | 4s | Time management: base allocation x1.07 (`edecf70`; merged 12 Dec) | The soft time target per move (clock / moves to go + increment) is scaled by `TmBasePct` before the existing caps; the hard limit follows the soft target as before. | Our own ladder analysis (1,760 games at 120+1): Rustduck used 3-5% less total thinking time than its opponents and finished long games with more clock left, with no time losses. 107 was our choice to close that gap. LTC gainer test +5.45 [+1.36, +9.54], 6,120 games. | **Keep** (our measurement). |
 | 4t | `Hash` default 64 -> 256 MB (`7fffbf8`; 12 Dec) | Default size of the transposition table. | CCRL's submission guidance asks for 256 MB by default. Our own check: Hash 256 vs 64 at 30+0.3, -13 +/- 17 (320 games), no difference; allocation 14-80 ms. Bench sets its own size, so the node count is unchanged. | **Keep.** |
 
-Not merged by 12 Dec, so not in this review: tuned stack 3c (an SPSA of the remaining literal constants) and the 8-bit (i8x4) version of the H1536 net.
+## Changes after 1.0 (13 to 24 Dec 2026)
+
+This table was made from the merge log and the commit messages. Unlike the 4 Dec review, it did not compare each new
+value with other engines. Commits are on `main`, except 5h. Test names and results are from `log.jsonl` on the `queue-state` branch unless noted.
+
+| # | Item (commits) | Where the idea comes from | How the values were reached | Status |
+|---|---|---|---|---|
+| 5a | Tuned stacks 3a and 3b undone (`e8b21706`, 13 Dec) | – | Both were in 1.0. 3a lost its long test (-6.3 [-11.2, -1.4]); 3b was level. The earlier values are back, among them `SeTtDepthSlack` 3 (item 3d). | **Closes** the open item on 3a and 3b. |
+| 5b | Singular extensions limited along one line (`fc47f501`, 17 Dec) | Our own diagnosis: these searches were about 40% of a deep tree. | One extension per two plies from the root, our choice; +3.9 [+0.4, +7.4] at long time control. | **Keep.** |
+| 5c | Correction-history values (`3c5c6fa0`, 19 Dec) | Item 4h. | Our own SPSA; +3.3 [+0.8, +5.8]. | **Keep.** |
+| 5d | "Was on the main line" flag in the hash table, reducing such moves less (`cb837c42`, `ac9f2e36`, 19 Dec) | A publicly described idea used by several engines; first publisher not established. Credited. | The term is our own; its size, one ply, is a round number, not tuned. +3.0 [+0.5, +5.5]. | **Keep.** |
+| 5e | Networks with input weights chosen by faced material (`1b8af3de`, `cc39ca13`, 19-20 Dec), then by material and queen (`61222497`, `8447317b`, 24 Dec) | Public write-ups of Triumviratus 8.0, 8.1 and 9.0. Credited. | Boundaries other than the queen, king blocks, trainer and recipe are our own. Data: our self-play and Lc0 test80 of January, February, April, May and June 2024; March 2024 is held out (item 4k). +11.8, +12.1 and +7.9 in their gates. | **Keep**; the data notice is unchanged. |
+| 5f | Opponent's clock in time management (`8d19b950`, 21 Dec) | Current Stockfish also uses the clock difference. Credited. | Our own formula and limits; 25% is our choice. +5.5 [+1.5, +9.5]. | **Keep.** |
+| 5g | Three earlier merges undone (`e9f66702`, 23 Dec): verification depth of singular extensions (3d), continuous history term (4f), nine reduction values (4g) | – | They missed our keep rule at long time control; undoing them passed one test fixed beforehand (+3.9 over 5,020 games). `SeVerifyDepthOffset` is 1 again. | **Keep.** With 5a, the four singular values listed in 3d are all back at their original values. |
+| 5h | Reductions summed in 1/1024 ply (`3b71148f`, `53f2a150`) and the joint tune of 18 values (`e5678c94`), 24 Dec, 1.1 candidate | Our own diagnosis. | Our own SPSA, 20,076 games, `tune/joint-1224.json`. No long match of its own when this was written. | **Open** until that match or the owner's decision. |
+| 5i | Fixes and speed work | Our own audits and timings. | Not listed one by one; see `git log v1.0..`. | **Keep.** |
+| 5j | Piece-square tables of the hand-written fallback | Checked 24 Dec: the six middlegame tables of the first commit (`8a4a1db6`, 20 March 2026) hold the same 384 values as Tomasz Michniewski's published Simplified Evaluation Function. | Replaced on 30 Oct 2026 (`6c0fbd56`) by values fitted to our own positions starting from those tables, and re-fitted since. The network does not use them. The other weights of the fallback were not compared with published ones. | **Keep.** Credited since 24 Dec. |
+
+Not merged by 12 Dec, so not in the review of that date: tuned stack 3c (an SPSA of the remaining literal constants) and the 8-bit (i8x4) version of the H1536 net.
 
 ## Clean-room rewrites that lost
 
@@ -99,9 +117,11 @@ These are not settled, and we do not claim otherwise:
 - **First correction-history weights (4h):** whether the original weights matched another engine was not
   checked; the current weights come from our SPSA.
 - **Who first published** threat-indexed history (3a) and correction history (4h): not established; both are
-  credited as published ideas used by several engines.
-- **LTC checks:** tuned stacks 3a and 3b merged on short-time-control tests; their long-time-control checks had
-  not finished on 12 Dec. The batch including H1536 passed the post-merge LTC check at 60+0.6. The separate H1536 verification was withdrawn, leaving its individual LTC effect unmeasured. Merges stand unless a later test
+  credited as published ideas used by several engines. The same holds for the "was on the main line" flag (5d).
+- **Singular values (3d, 5a, 5g):** TT-depth slack, verification depth, multi-cut return and negative extension have
+  the values that matched one public engine of about 2020. We kept them because our own tests found nothing better.
+- **Joint tune (5h):** no long match of its own yet.
+- **LTC checks:** tuned stacks 3a and 3b were undone after 1.0 (5a). The batch including H1536 passed the post-merge LTC check at 60+0.6. The separate H1536 verification was withdrawn, leaving its individual LTC effect unmeasured. Merges stand unless a later test
   fails.
 
 ## How to report a problem
