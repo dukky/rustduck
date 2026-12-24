@@ -46,9 +46,10 @@ GPUS = {                    # highest price per hour with disk, and minutes unti
 class Limits:
     """What a machine may be. TRIAL, the default everywhere, is the trial's; the full run (full.py) has its own."""
 
-    def __init__(self, label=LABEL, disk=DISK, traffic=TRAFFIC, traffic_price=MAX_TRAFFIC_PRICE, reliability=0.98, inet_down=200, gpu_ram=0):
+    def __init__(self, label=LABEL, disk=DISK, traffic=TRAFFIC, traffic_price=MAX_TRAFFIC_PRICE, reliability=0.98, inet_down=200, gpu_ram=0, bid=False):
         self.label, self.disk, self.traffic, self.traffic_price = label, disk, traffic, traffic_price
         self.reliability, self.inet_down, self.gpu_ram = reliability, inet_down, gpu_ram      # Mbit/s, MB
+        self.bid = bid          # interruptible machines, at a price we name (full.py split)
 
     def seconds(self, minutes):
         """How long the offer must last."""
@@ -130,8 +131,10 @@ class Api:
                 "verified": {"eq": True}, "rentable": {"eq": True}, "rented": {"eq": False}, "num_gpus": {"eq": 1},
                 "gpu_name": {"in": [gpu, gpu.replace(" ", "_")]}, "dph_total": {"lte": cap}, "disk_space": {"gte": lim.disk},
                 "reliability": {"gte": lim.reliability}, "cuda_max_good": {"gte": 12.8}, "direct_port_count": {"gte": 1},
-                "duration": {"gte": lim.seconds(minutes)}}
+                "duration": {"gte": lim.seconds(minutes)}} | ({"type": "bid"} if lim.bid else {})
         found = self.call("POST", "/v0/bundles/", body).get("offers") or []
+        if lim.bid:
+            found = [at_bid(o, 1.1 * float(o["min_bid"]), lim) for o in found if float(o.get("min_bid") or 0) > 0]
         # The filters again, on what came back: a field Vast ignores must not rent the wrong machine.
         good = [o for o in found if suitable(o, gpu, cap, minutes, lim)]
         return sorted(good, key=lambda o: (hourly(o, lim), -o.get("reliability", 0)))
@@ -173,6 +176,12 @@ class Api:
 def hourly(o, lim=TRIAL):
     """Price per hour with our disk, whichever way of counting is dearer."""
     return max(float(o["dph_total"]), float(o.get("dph_base") or 0) + float(o.get("storage_cost") or 0) * lim.disk / 730)
+
+
+def at_bid(o, dollars, lim):
+    """An interruptible offer at our own bid per hour. The disk comes on top."""
+    bid = round(max(dollars, float(o["min_bid"]) + 0.005), 3)
+    return o | {"bid": bid, "dph_base": bid, "dph_total": bid + float(o.get("storage_cost") or 0) * lim.disk / 730}
 
 
 def worst(o, minutes, lim=TRIAL):
@@ -561,7 +570,7 @@ class Ledger:
 def rent(api, offer, label, pubkey, deadline, lim=TRIAL):
     """The machine's number. If the answer to the order is lost, the machine is looked for by its label."""
     body = {"image": IMAGE, "disk": lim.disk, "label": label, "runtype": "ssh_direct", "target_state": "running", "cancel_unavail": True,
-            "onstart": onstart(pubkey, deadline)}
+            "onstart": onstart(pubkey, deadline)} | ({"price": offer["bid"]} if lim.bid else {})
     try:
         return int(api.call("PUT", f"/v0/asks/{offer['id']}/", body, tries=1)["new_contract"])
     except (ApiError, KeyError, TypeError, ValueError) as e:

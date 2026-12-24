@@ -97,7 +97,7 @@ class Run(unittest.TestCase):
         self.q.make_remap()
         raw = json.dumps(self.q.make_pin(machine, route)).encode()
         (self.t / "pin").write_bytes(raw)
-        args = argparse.Namespace(pin=self.t / "pin", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False)
+        args = argparse.Namespace(pin=self.t / "pin", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=False)
         vars(args).update(kw)
         return self.q.run(args)
 

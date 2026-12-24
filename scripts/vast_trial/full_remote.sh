@@ -6,7 +6,7 @@ export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
 cd /root/kb64a
 RUST=1.99.1 CUDA=12-8        # the desktop's
 case $1 in
-build)
+build)      # [first layer width: 32, or 16 without the feature]
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl procps python3 \
         cuda-nvcc-$CUDA cuda-cudart-dev-$CUDA cuda-driver-dev-$CUDA > /dev/null
@@ -14,7 +14,7 @@ build)
     export RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=$PWD/tgt NVCC
     NVCC=$(ls /usr/local/cuda*/bin/nvcc | head -1)
     for t in nnue-trainer nnue-trainer-cuda; do
-        cargo build --release --locked --features h1-32 --manifest-path src/tools/$t/Cargo.toml
+        cargo build --release --locked $([ "${2:-32}" = 16 ] || echo --features h1-32) --manifest-path src/tools/$t/Cargo.toml
         cp tgt/release/$t .
     done
     ;;
@@ -22,15 +22,15 @@ download)   # [number of files, smallest first: the rehearsal]
     python3 src/scripts/vast_trial/r2.py download --env-file r2.env --out data ${2:+--smallest $2} $([ ! -e MANIFEST.json ] || echo --manifest MANIFEST.json)
     rm -f r2.env
     ;;
-pin)        # <launcher>: checks every input
-    python3 "$2" prepare --machine rented --route full > pin.json
+pin)        # <launcher> [--shape S]: checks every input
+    python3 "$2" prepare --machine rented --route full "${@:3}" > pin.json
     sha256sum pin.json
     ;;
-go)         # <hash> <launcher>: a crash (exit 1) is tried again twice, a stop rule (3) is not
+go)         # <hash> <launcher> [--last S]: a crash (exit 1) is tried again twice, a stop rule (3) is not
     mkdir -p run/full
     rm -f run/full/ended
     for i in 1 2 3; do
-        rc=0; python3 "$3" run --pin pin.json --pin-sha256 "$2" || rc=$?
+        rc=0; python3 "$3" run --pin pin.json --pin-sha256 "$2" "${@:4}" || rc=$?
         [ $rc = 1 ] || break
         [ $i = 3 ] || sleep 60
     done

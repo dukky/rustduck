@@ -3,8 +3,10 @@
 
 prepare --machine M --route remap|full   print the pin: every input with its checksum (makes remap.bin if it is missing, trains nothing)
 run --pin F --pin-sha256 H               run, or go on after a stop or a reboot (the same command)
+adopt --shape S                          on the desktop: take over what a rented machine sent home, before `prepare`
 status --machine M                       the last lines of the log
 
+--shape both|h16|skip trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
 Everything that differs between the desktop and a rented machine is in MACHINES. Each stage is the shipped
 net's stage (experts-s4, then net-expcont) with the same data, seeds, rates and batch order; only the
 king-bucket layout differs, so its logs are the control. Checkpoints are written four times per epoch. After
@@ -71,6 +73,20 @@ MACHINES = {
     },
 }
 M = MACHINES["desktop"]     # the pin's machine once it is read
+HEADS, SPLIT = AGENTS / "net-heads/run", AGENTS / "kb64a-split"
+# --head, first layer width, id of the head in a checkpoint, size of a net, start loss (quantised warm start on val-g13).
+SHAPES = {
+    "full": {"head": "pairwise", "h1": 32, "id": 2, "bytes": 151851552},      # the run of 23 December
+    "skip": {"head": "pairwise-skip", "h1": 32, "id": 3, "bytes": 151851552, "start": "0.019778",
+             "init": HEADS / "skip-m1/net.bin", "sha256": "be6313e80725976fcc8d73f60f07956b64b927ef6f326225c70abfd8c3cea706"},
+    "h16": {"head": "pairwise", "h1": 16, "id": 2, "bytes": 151449888, "start": "0.019951",
+            "init": HEADS / "h16-m1/net.bin", "sha256": "caebdb5daf41968fce88311d81a37ab6a20213ce8049179cc8cfd0167224386b"},
+    "both": {"head": "pairwise-skip", "h1": 16, "id": 3, "bytes": 151449888, "start": "BOTH_START",
+             "init": HEADS / "both-m1/net.bin", "sha256": "BOTH_SHA"},
+}
+SHAPE = "full"
+# The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
+NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "NARROW_CPU"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "NARROW_GPU")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
 SOURCE_SHA256 = "4a417db1d9eb1ba3be15b77dd252a8536b74452b6fcc3383626187528aadc2d1"
 ROOT = M["root"]
@@ -83,6 +99,7 @@ NET_BYTES = 151851552
 FT_WEIGHTS = 64 * 768 * HIDDEN
 PARAMS, FACTORISER = NET_BYTES // 2, 768 * HIDDEN
 MIN_FREE = 22 * 1024 ** 3     # below it: a warning in the log
+START_FREE = 3 * 1024 ** 3    # above MIN_FREE, to start a stage: what one writes at most
 STOP_FREE = 6 * 1024 ** 3     # below it: the run stops
 STALL = 15 * 60         # seconds without a progress line
 POLL = 20               # seconds between looks at the log
@@ -114,9 +131,15 @@ STAGES = {
     "qat": {"epochs": 3, "lr": "1e-5", "seed": 4, "extra": ["--ft-step", "4", "--keep-best"], "limit": D("0.0195"),
             "ref": {1: D("0.018430"), 2: D("0.018428"), 3: D("0.018408")}, "stop": {}},
 }
+# Other shapes are compared with the net of 23 December. Its quantised val-g13 losses; a narrower head may well be a little worse, and games
+# decide about that, so only a gap no shape explains (ten times the 1/10-scale differences) stops the run.
+FULL_REF = {"main": {4: "0.018895", 8: "0.018819", 12: "0.018745", 16: "0.018633", 20: "0.018504", 24: "0.018410", 28: "0.018360", 32: "0.018364"},
+            "cont": {4: "0.018424", 8: "0.018390", 12: "0.018351", 16: "0.018348"}, "qat": {1: "0.018369", 2: "0.018370", 3: "0.018358"}}
+SHAPE_STOP = {"main": {8: D("0.000500"), 16: D("0.000400"), 32: D("0.000400")}, "cont": {8: D("0.000400")}, "qat": {}}
 REMAP_FIRST_STOP = D("0.000150")   # route A starts much further behind, so its first limit in "cont" is wider
 ROUTES = {"remap": ["cont", "qat"], "full": ["main", "cont", "qat"]}
 START = {"remap": "0.018906", "full": "0.019898"}   # float val-g13 loss of the init
+CONTROL = ("shipped net", "the net of 23 December")
 SHIPPED = {"val-g19": "0.019015", "val-t80-mar": "0.023369", "val-g13": "0.018408"}
 NUM = r"([0-9.]+|-?nan|-?inf|NaN)"
 EPOCH = re.compile(rf"^epoch (\d+) lr \S+ train {NUM} val {NUM} \(quantized {NUM}\)", re.M)
@@ -181,9 +204,20 @@ def copy_synced(src, dst, size=None):
 
 # ---------------------------------------------------------------- inputs
 
-def use(machine):
-    global M, ROOT, RUN
-    M = MACHINES[machine]
+def use(machine, shape="full"):
+    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS
+    M, SHAPE = MACHINES[machine], shape
+    if shape != "full":
+        s = SHAPES[shape]
+        NET_BYTES, PARAMS = s["bytes"], s["bytes"] // 2
+        CHECKSUMS["init-full"], START["full"] = s["sha256"], s["start"]
+        for x, t in STAGES.items():
+            t["ref"], t["stop"] = {k: D(v) for k, v in FULL_REF[x].items() if k in t["ref"]}, SHAPE_STOP[x]
+        if machine == "desktop":
+            M = M | {"root": AGENTS / f"kb64a-{shape}", "init-full": s["init"]}
+            if s["h1"] == 16:
+                for k, (path, want) in NARROW.items():
+                    M[k], CHECKSUMS[k] = path, want
     ROOT = RUN = M["root"]
 
 
@@ -243,7 +277,8 @@ def make_pin(machine, route):
         names.update(f"{real.name} {st.st_size}\n".encode())
         sources.append([str(p), st.st_size, st.st_mtime_ns])
     need(names.hexdigest() == CHECKSUMS["sources"], f"{len(sources)} training files, not the 116 of the shipped net in their order")
-    return {"machine": machine, "route": route, "launcher": sha256(Path(__file__).resolve()), "inputs": inputs, "sources": sources}
+    more = {} if SHAPE == "full" else {"shape": SHAPE}
+    return {"machine": machine, "route": route, **more, "launcher": sha256(Path(__file__).resolve()), "inputs": inputs, "sources": sources}
 
 
 # ---------------------------------------------------------------- the trainer
@@ -261,7 +296,7 @@ def command(pin, stage, start, out, key="gpu", smoke_val=None):
     for path, _, _ in pin["sources"]:
         c += ["--data", path]
     c += ["--epochs", str(s["epochs"]), "--epoch-size", str(SUB), "--stream-stride", "4", "--loader-threads", str(M["loader-threads"]),
-          "--hidden", str(HIDDEN), "--buckets", "8", "--threads", str(M["threads"]), "--head", "pairwise", "--batch", str(BATCH),
+          "--hidden", str(HIDDEN), "--buckets", "8", "--threads", str(M["threads"]), "--head", SHAPES[SHAPE]["head"], "--batch", str(BATCH),
           "--king-buckets", LAYOUT, "--lr", s["lr"], "--lr-end", "1e-6", "--wdl-skip", "4", "--lambda", "0.5",
           "--seed", str(s["seed"]), *s["extra"], *start, "--out", str(out)]
     if smoke_val:
@@ -318,7 +353,7 @@ def checkpoint_seen(path, stage):
     need(path.stat().st_size == 40 + 12 * (PARAMS + fac * FACTORISER), f"{path} has the wrong size")
     with path.open("rb") as f:
         magic, h, word, step, seen = struct.unpack("<8s4Q", f.read(40))
-    need((magic, h, word) == (b"RFNNT2\0\0", HIDDEN, 8 | LAYOUT_ID << 32 | fac << 40 | 2 << 56),
+    need((magic, h, word) == (b"RFNNT2\0\0", HIDDEN, 8 | LAYOUT_ID << 32 | fac << 40 | SHAPES[SHAPE]["id"] << 56),
          f"{path} is from another net")
     need(step * BATCH == seen and 0 < seen < STAGES[stage]["epochs"] * SUB + BATCH, f"{path}: impossible progress")
     return seen
@@ -361,7 +396,7 @@ def stop_rule(stage, k, row, past_stop):
         gap = D(row[2]) - s["ref"][k]
         limit = REMAP_FIRST_STOP if (RUN.name, stage, k) == ("remap", "cont", 4) else s["stop"][k]
         if gap > limit:
-            raise RuleStop(f"stop rule: {stage} {k} is {gap:+} against the shipped net, limit {limit:+}")
+            raise RuleStop(f"stop rule: {stage} {k} is {gap:+} against {CONTROL[SHAPE != 'full']}, limit {limit:+}")
 
 
 def epoch_done(stage, k, row, past_stop):
@@ -379,7 +414,7 @@ def epoch_done(stage, k, row, past_stop):
     note = ""
     if k in s["ref"]:
         gap = D(row[2]) - s["ref"][k]
-        note = f", shipped net at this point {s['ref'][k]}: {gap:+}"
+        note = f", {CONTROL[SHAPE != 'full']} at this point {s['ref'][k]}: {gap:+}"
     log(f"{stage} {k}/{s['epochs']}: train {row[0]} val-g13 {row[1]} (quantised {row[2]}){note}")
     stop_rule(stage, k, row, past_stop)
 
@@ -429,7 +464,7 @@ def run_stage(pin, stage, init, lock, args):
         r = json.loads(receipt.read_text())
         need(sha256(r["net"]) == r["sha256"], f"{r['net']} changed")
         return Path(r["net"])
-    need(free_bytes() >= MIN_FREE + 5 * 1024 ** 3, f"{free_bytes() / 1024**3:.0f} GB free, 27 needed to start a stage")
+    need(free_bytes() >= MIN_FREE + START_FREE, f"{free_bytes() / 1024**3:.0f} GB free, {(MIN_FREE + START_FREE) >> 30} needed to start a stage")
     safe, seen = RUN / f"{stage}.safe.ckpt", 0
     start = ["--init", str(init)]
     if safe.exists():
@@ -437,7 +472,7 @@ def run_stage(pin, stage, init, lock, args):
         start = ["--resume", str(safe)]
         for k, row in epochs_so_far(stage).items():
             stop_rule(stage, k, row, args.past_stop)
-    if stage == ROUTES[pin["route"]][0] or seen:
+    if stage == ROUTES[pin["route"]][0] or seen or not (RUN / "smoke-gpu.log").exists():     # the last: the first stage on another machine
         smoke(pin, stage, start if not seen else ["--init", str(init)], lock)
     attempt = len(list(RUN.glob(f"{stage}.log*"))) + 1
     path, out = RUN / f"{stage}.log{attempt}", RUN / f"{stage}.bin"
@@ -472,7 +507,7 @@ def evaluate(pin, net):
     losses = {}
     for name in SHIPPED:
         c = M["prefix"] + [pin["inputs"]["cpu"]["path"], "eval", "--net", str(net), "--val", pin["inputs"][name]["path"],
-                          "--buckets", "8", "--king-buckets", LAYOUT, "--threads", "2"]
+                          "--buckets", "8", "--king-buckets", LAYOUT, "--threads", "2", "--head", SHAPES[SHAPE]["head"]]
         r = subprocess.run(c, capture_output=True, text=True, env=environment())
         need(r.returncode == 0, f"eval failed: {r.stderr[-300:]}")
         losses[name] = one(rf"val positions \d+ loss {NUM} ", r.stdout, "loss")
@@ -484,15 +519,17 @@ def run(args):
     raw = args.pin.read_bytes()
     need(hashlib.sha256(raw).hexdigest() == args.pin_sha256, "the pin is not the reviewed one")
     pin = json.loads(raw)
-    use(pin["machine"])
+    use(pin["machine"], pin.get("shape", "full"))
     RUN = ROOT / pin["route"]
     RUN.mkdir(parents=True, exist_ok=True)
     with M["lock"].open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if args.wait else fcntl.LOCK_NB))
         except BlockingIOError:
             print("the GPU lock is taken: nothing started", file=sys.stderr)
             return EXIT_BUSY
+        while args.wait and subprocess.run(["pgrep", "-f", "[n]nue-trainer-cuda.* train"], stdout=subprocess.DEVNULL).returncode == 0:
+            time.sleep(60)      # one without the lock
         busy = subprocess.run(["pgrep", "-f", "[n]nue-trainer-cuda.* train"], stdout=subprocess.DEVNULL).returncode
         need(busy == 1, "another GPU trainer is running")
         try:
@@ -506,6 +543,9 @@ def run(args):
             net = Path(pin["inputs"][f"init-{pin['route']}"]["path"])
             for stage in ROUTES[pin["route"]]:
                 net = run_stage(pin, stage, net, lock, args)
+                if stage == args.last:
+                    log(f"ends after {stage}, as asked")
+                    return 0
             losses = evaluate(pin, net)
             write_json(RUN / "done.json", {"net": str(net), "sha256": sha256(net), "losses": losses, "shipped": SHIPPED,
                                            "weights": str(net.with_suffix(".wts"))})
@@ -519,31 +559,74 @@ def run(args):
     return 0
 
 
+def adopt(shape):
+    """The desktop goes on with a rented run: what came home must be whole, and its paths and pin are the other machine's.
+    A stage that was not finished goes on from the last checkpoint that came home: same weights, optimizer and rate, but the data starts
+    again in a new random order (the trainer mixes the position count into the seed), as after any resume."""
+    global RUN
+    use("desktop", shape)
+    RUN = ROOT / "full"
+    over = RUN / "rental-over.json"
+    need(over.exists() and json.loads(over.read_text())["destroyed"], f"{over}: the rented machine is not confirmed gone (trial.py full attach)")
+    for p in [*RUN.glob("*.part"), RUN / "ended"]:
+        p.unlink(missing_ok=True)
+    if (RUN / "pin.json").exists() and json.loads((RUN / "pin.json").read_text())["machine"] != "desktop":
+        os.replace(RUN / "pin.json", RUN / "pin.rented.json")
+    for stage in ROUTES["full"]:
+        receipt, safe = RUN / f"{stage}.json", RUN / f"{stage}.safe.ckpt"
+        if receipt.exists():
+            r = json.loads(receipt.read_text())
+            net = RUN / Path(r["net"]).name
+            need(net.exists() and sha256(net) == r["sha256"], f"{net} is missing or not the one the rented machine wrote")
+            if stage == "qat":
+                need(net.with_suffix(".wts").stat().st_size == 40 + 4 * PARAMS, f"{net.with_suffix('.wts')} has the wrong size")
+            write_json(receipt, r | {"net": str(net)})
+            safe.unlink(missing_ok=True)
+            print(f"{stage}: finished, {net.name}")
+            continue
+        seen = checkpoint_seen(safe, stage) if safe.exists() else 0
+        print(f"{stage}: {seen / 1e9:.2f} of {STAGES[stage]['epochs'] * SUB / 1e9:.2f} billion positions are home")
+        if seen and stage == "qat":     # --keep-best chooses among all three epochs
+            have = [k for k in range(1, seen // SUB + 1) if (RUN / f"qat.e{k}.bin").exists() and (RUN / f"qat.e{k}.wts").exists()]
+            need(len(have) == seen // SUB, f"only epochs {have} of the last stage are home; delete {safe} to repeat the stage")
+        break
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("prepare")
     a.add_argument("--machine", choices=MACHINES, required=True)
     a.add_argument("--route", choices=ROUTES, required=True)
+    a.add_argument("--shape", choices=SHAPES, default="full")
     a = sub.add_parser("run")
     a.add_argument("--pin", type=Path, required=True)
     a.add_argument("--pin-sha256", required=True)
     a.add_argument("--power-ok", action="store_true", help="the owner accepts the card's present power limit")
     a.add_argument("--past-stop", action="store_true", help="go on although a stop rule fired")
+    a.add_argument("--last", choices=STAGES, help="end after this stage")
+    a.add_argument("--wait", action="store_true", help="wait for the GPU lock instead of ending with 75")
+    a = sub.add_parser("adopt")
+    a.add_argument("--shape", choices=SHAPES, required=True)
     a = sub.add_parser("status")
+    a.add_argument("--shape", choices=SHAPES, default="full")
     a.add_argument("--machine", choices=MACHINES, default="desktop")
     args = p.parse_args()
     try:
         if args.cmd == "prepare":
-            use(args.machine)
+            use(args.machine, args.shape)
+            need(args.shape == "full" or args.route == "full", "other shapes have only the full route")
             if args.route == "remap":
                 make_remap()
             print(json.dumps(make_pin(args.machine, args.route), indent=1, sort_keys=True))
             return 0
         if args.cmd == "status":
-            use(args.machine)
+            use(args.machine, args.shape)
             newest = max(ROOT.glob("*/summary.log"), key=lambda p: p.stat().st_mtime)
             print("".join(newest.read_text().splitlines(True)[-12:]), end="")
+            return 0
+        if args.cmd == "adopt":
+            adopt(args.shape)
             return 0
         return run(args)
     except Stop as e:

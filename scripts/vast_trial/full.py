@@ -5,6 +5,7 @@ Runs on the desktop. Python standard library only; called as `trial.py full ...`
   trial.py full run --cap DOLLARS            shows the machines, hours and worst cost; rents nothing
   trial.py full run --cap DOLLARS --rent     the run: rent, build, fetch the data, train, copy home, destroy
   trial.py full rehearse --cap DOLLARS [--rent]   the same on a cheap machine: at most $0.50 and 40 minutes in all
+  trial.py full split --shape both --cap 2.60 [--rent]   another shape on interruptible machines, as far as the money goes (below)
   trial.py full attach                       goes on watching after this computer or this script stopped
   trial.py full cleanup                      destroys every machine this script ever labelled
 
@@ -13,6 +14,10 @@ case until it is confirmed gone. The machine is destroyed by this script, by a w
 machine itself, and by Vast when the credit is used up. Before training starts any failure destroys it at once. Once it trains, this
 script destroys it only when the run has ended and everything is home with matching checksums, or at the deadline (forecast
 plus 25%). If this script is stopped meanwhile, training goes on, the other safeguards stay, and `attach` takes over.
+
+`split` (docs/kb64a-split-run.md) has its own ledger and never more than $2.60 in all. The deadline is where the money ends, so being cut off is
+normal: a checkpoint comes home every 20 minutes and once more before the deadline, and our own GPU goes on from it. We pay our own bid. A machine that
+is paused for 25 minutes is destroyed; the next one then goes on from the checkpoint at home, if the money still buys enough.
 """
 import argparse
 import fcntl
@@ -40,6 +45,12 @@ PREFIX = "gpu-full-"        # not the trial's: its cleanup must never touch this
 FULL = T.Limits(PREFIX, 200, (140.0, 25.0), 0.03, 0.99, 800, 23000)
 SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 10.0), 0.01, 0.98, 300, 11000)
 REHEARSAL_CAP, REHEARSAL_MINUTES = 0.50, 40
+SPLIT = {bid: T.Limits(PREFIX + "split-", 170, (140.0, 26.0), 0.03, 0.98, 400, 23000, bid) for bid in (True, False)}
+SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
+SPLIT_CAP, SPLIT_REHEARSAL = 2.60, 0.25     # dollars: everything `split` ever rents, rehearsals included; one rehearsal
+# Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
+RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
+SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
 CHEAP = {g: 0.40 for g in ("RTX 3060", "RTX 3080", "RTX 3090", "RTX 4070", "RTX 4070S Ti", "RTX 4080", "RTX 4090")}
@@ -78,9 +89,56 @@ def plan(api, gpus):
     return sorted(out, key=lambda x: (x[0], x[3]))
 
 
-def rehearsal_plan(api, gpus):
-    out = [(T.worst(o, REHEARSAL_MINUTES, SMALL), o, gpu, REHEARSAL_MINUTES / 60, REHEARSAL_MINUTES)
-           for gpu in gpus for o in api.offers(gpu, CHEAP[gpu], REHEARSAL_MINUTES, SMALL)]
+def data_hours(o):
+    """128 GB at 60% of the promised speed, and never above 1 Gbit/s: what R2 gave on 23 December."""
+    return DATA_GB * 8000 / min(0.6 * float(o["inet_down"]), 1000) / 3600
+
+
+def reach(o, gpu, minutes, done, stages):
+    """(positions trained in that many minutes, hours needed for all of `stages`), going on after `done` positions."""
+    first, later = RATES[gpu]
+    if gpu == "RTX 5090" and re.search(r"EPYC 7\w*2\b", str(o.get("cpu_name"))):
+        first, later = 0.85 * first, 0.85 * later       # Zen 2 needs 3.5 ms to prepare a batch (trial); a 5090 wants one every 3.3
+    fixed = 0.25 + data_hours(o) + 0.15                 # set-up and build, data, the last copy and half a checkpoint's distance
+    left, trained, need, begin = minutes / 60 - fixed, 0.0, fixed, 0.0
+    for n, rate in list(zip(POSITIONS, (first, later, later * T.QAT_SLOWER)))[:stages]:
+        todo = max(0.0, min(n, begin + n - done))
+        begin += n
+        h = min(max(left, 0), todo / rate / 3600)
+        trained, left, need = trained + h * 3600 * rate, left - h, need + todo / rate / 3600
+    return trained, need
+
+
+def money_minutes(o, dollars, lim):
+    """How long the machine may live so that its worst case costs no more than this."""
+    return int((dollars - T.traffic(o, lim)) / T.hourly(o, lim) * 60 - 5.01)
+
+
+def split_plan(api, gpus, dollars, done, stages, lim, bid=None):
+    """Offers as (positions, offer, gpu, hours to the deadline, minutes to the deadline), most positions within the money first; among those that
+    finish everything the cheapest. The bid is the highest of 1.1 to 2 times the minimum that costs under 1.5% of the positions."""
+    out = []
+    for gpu in gpus:
+        for o in api.offers(gpu, GPUS[gpu][0], 24 * 60, lim):
+            if re.search(r"E[57]-|GOLD [56]|Silver|EPYC 7[0-9][0-9]1", str(o.get("cpu_name")), re.I):
+                continue
+            rows = []
+            for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.1, 1.2, 1.35, 1.5, 1.7, 2.0)]):
+                minutes = money_minutes(x, dollars, lim)
+                need = reach(x, gpu, 0, done, stages)[1]
+                minutes = min(minutes, round(need * 60 * MARGIN))
+                if T.hourly(x, lim) <= GPUS[gpu][0]:
+                    rows.append((reach(x, gpu, minutes, done, stages)[0], x, gpu, minutes / 60, minutes))
+            good = [r for r in rows if r[0] >= 0.985 * rows[0][0] and r[0] > 0]
+            if good:
+                out.append(good[-1])
+    whole = sum(POSITIONS[:stages]) - done
+    return sorted(out, key=lambda r: (-round(r[0] / whole, 2), min(r[3], reach(r[1], r[2], 0, done, stages)[1]) * T.hourly(r[1], lim) + T.traffic(r[1], lim)))
+
+
+def rehearsal_plan(api, gpus, lim=SMALL):
+    out = [(T.worst(o, REHEARSAL_MINUTES, lim), o, gpu, REHEARSAL_MINUTES / 60, REHEARSAL_MINUTES)
+           for gpu in gpus for o in api.offers(gpu, CHEAP[gpu], REHEARSAL_MINUTES, lim)]
     return sorted(out, key=lambda x: x[0])
 
 
@@ -107,6 +165,37 @@ def early_manifest(store, hashes, n=3, most=300e6):
     return {"part": r2.PART, "files": {k: files[k] for k in files if k in few}}
 
 
+def at_home(home):
+    """Positions of the run that are safe at home: finished stages and the last checkpoint."""
+    done = 0
+    for stage in ("main", "cont", "qat"):
+        ckpt = home / f"{stage}.safe.ckpt"
+        if (home / f"{stage}.json").exists():
+            done += launcher.STAGES[stage]["epochs"] * launcher.SUB
+            continue
+        return done + (launcher.checkpoint_seen(ckpt, stage) if ckpt.exists() else 0)
+    return done
+
+
+def add_progress(folder, home):
+    """What another machine needs to go on: everything of the run except what belongs to the last machine."""
+    to = folder / "kb64a/run/full"
+    shutil.rmtree(folder / "kb64a/run", ignore_errors=True)
+    names = [p for p in sorted(home.iterdir()) if p.is_file() and not re.fullmatch(r"pin.*|ended|rental-over\.json|.*\.(part|tmp)|\..*", p.name)]
+    if names:
+        to.mkdir(parents=True)
+    for p in names:
+        shutil.copy(p, to / p.name)
+        if launcher.sha256(to / p.name) != launcher.sha256(p):
+            raise T.Stop(f"{p} changed while it was copied")
+
+
+def over(home, result, gone):
+    """The desktop may take the run over (kb64a_full_run.py adopt) only after this says that the machine is gone."""
+    home.mkdir(parents=True, exist_ok=True)
+    launcher.write_json(home / "rental-over.json", {"result": str(result), "destroyed": gone})
+
+
 def make_payload(folder):
     """Everything for the machine except the data and the key. Only committed code leaves the house."""
     repo = HERE.parents[1]
@@ -118,7 +207,7 @@ def make_payload(folder):
     (folder / "kb64a/val").mkdir(parents=True)
     subprocess.run([*git, "archive", "-o", str(folder / "kb64a/src.tar"), "--prefix=src/", "HEAD", "scripts", "tools"], check=True)
     shutil.copy(HERE / "remote.sh", folder / "remote.sh")
-    home = launcher.MACHINES["desktop"]
+    home = launcher.M
     for key, name in (("val-g13", "val/val-g13.bin"), ("val-g19", "val/val-g19.bin"), ("val-t80-mar", "val/val-t80-mar.bin"), ("init-full", "Hm1.bin")):
         shutil.copy(home[key], folder / "kb64a" / name)
         if launcher.sha256(folder / "kb64a" / name) != launcher.CHECKSUMS[key]:
@@ -152,11 +241,21 @@ class Machine(T.Machine):
         super().__init__(*a, **kw)
         self.home, self.hash, self.begun = home, None, set()
         self.sent = 0           # bytes copied home so far
+        self.job = None         # `split`: {"shape": ..., "last": the last stage or None}
+        self.slowest = 0        # seconds of the slowest copy home
         self.judged = False     # whether the speed was looked at; never on attach, where the first stage may be over
 
     @property
     def script(self):
         return "src/scripts/" + ("kb64a_rehearsal.py" if self.small else "kb64a_full_run.py")
+
+    @property
+    def lim(self):
+        return (SMALL if self.small else SPLIT[True]) if self.job else SMALL if self.small else FULL      # only the traffic is used
+
+    def last(self):
+        """Seconds before the deadline when the last copy home begins."""
+        return LAST if not self.job else max(300, min(LAST, 2 * self.slowest + 180))
 
     def prepare(self, payload, read_key):
         T.say("sending the files")
@@ -166,18 +265,19 @@ class Machine(T.Machine):
         if rc:
             raise T.Stop("unpacking failed")
         do = f"{BOX}/src/scripts/vast_trial/full_remote.sh"
-        self.step("build", ["bash", do, "build"], 1200)
+        self.step("build", ["bash", do, "build", *([str(launcher.SHAPES[self.job["shape"]]["h1"])] if self.job else [])], 1200)
         if not self.sh.secret(read_key, f"{BOX}/r2.env"):
             raise T.Stop("sending the read key failed")
         self.begun.add("download")
-        self.step("download", ["bash", do, "download", *(["3"] if self.small else [])], 600 if self.small else 3 * 3600)
-        log = self.step("pin", ["bash", do, "pin", self.script], 1200)
+        self.step("download", ["bash", do, "download", *(["3"] if self.small else [])], 600 if self.small else self.job["download"] if self.job else 3 * 3600)
+        log = self.step("pin", ["bash", do, "pin", self.script, *(["--shape", self.job["shape"]] if self.job else [])], 1200)
         self.hash = log.split()[-2] if log.split()[-1:] == ["pin.json"] else ""
         if len(self.hash) != 64:
             raise T.Stop(f"no pin: {log[-300:]}")
 
     def start(self):
-        rc, out = self.sh.run(f"cd {BOX} && {{ nohup setsid bash src/scripts/vast_trial/full_remote.sh go {self.hash} {self.script} >> run.out 2>&1 < /dev/null & echo $! > go.pid; }}")
+        more = f" --last {self.job['last']}" if self.job and self.job["last"] else ""
+        rc, out = self.sh.run(f"cd {BOX} && {{ nohup setsid bash src/scripts/vast_trial/full_remote.sh go {self.hash} {self.script}{more} >> run.out 2>&1 < /dev/null & echo $! > go.pid; }}")
         if rc:
             raise T.Stop(f"the training did not start: {out[-200:]}")
 
@@ -188,15 +288,17 @@ class Machine(T.Machine):
 
     def copy(self, have, final):
         """Copies home within the traffic that was booked. None: the run goes on."""
-        room = (SMALL if self.small else FULL).traffic[1] * 1e9 - (0 if final else KEEP[self.small]) - self.sent
+        room = self.lim.traffic[1] * 1e9 - (0 if final else KEEP[self.small]) - self.sent
         if room <= 0:
             if final:
                 raise T.Stop("the booked traffic is used up; copy the files by hand before the deadline")
             T.say("no more copies of checkpoints: the rest of the booked traffic is for the net")
             return None
-        before = kb64a_pull.moved
+        before, t = kb64a_pull.moved, T.now()
         try:
-            return self.sh.pull(f"{BOX}/run/full", self.home, have)
+            code = self.sh.pull(f"{BOX}/run/full", self.home, have)
+            self.slowest = max(self.slowest, T.now() - t)
+            return code
         finally:
             self.sent += kb64a_pull.moved - before
             save(self.folder, sent=self.sent)
@@ -210,6 +312,9 @@ class Machine(T.Machine):
         rate = statistics.median(float(r) for _, r in rows)
         hours = (sum(POSITIONS) / 1e6 - int(rows[-1][0])) / max(rate, 0.01) / 3600
         left = (self.left() - LAST) / 3600
+        if self.job:        # money that is spent on this machine buys more here than on the next one; the coordinator decides
+            T.say(f"speed: {rate:.2f}M positions/s, {left:.1f} hours are left")
+            return ""
         return f"too slow: {rate:.2f}M positions/s needs {hours:.1f} hours more, {left:.1f} are left" if hours > left else ""
 
     def missing(self, code):
@@ -217,11 +322,12 @@ class Machine(T.Machine):
         bad = [n for n in ("summary.log", "ended") if not (self.home / n).exists()]
         if code == 0:
             try:
-                done = json.loads((self.home / "done.json").read_text())
+                part = self.job["last"] if self.job else None
+                done = json.loads((self.home / f"{part or 'done'}.json").read_text())
                 net = self.home / done["net"].rsplit("/", 1)[-1]
                 if launcher.sha256(net) != done["sha256"]:
                     bad.append(net.name)
-                if not net.with_suffix(".wts").stat().st_size:
+                if part in (None, "qat") and not net.with_suffix(".wts").stat().st_size:
                     bad.append(net.with_suffix(".wts").name)
             except (OSError, ValueError, KeyError) as e:
                 bad.append(f"done.json or its files ({e})")
@@ -232,8 +338,9 @@ class Machine(T.Machine):
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "ended").unlink(missing_ok=True)
         have, last, starts, lost, woken, killed = {}, T.now(), 0, 0, 0, not self.small
+        quiet, every = None, 60 if self.small else SPLIT_PULL if self.job else PULL_EVERY
         begun, judged, hold, fails = T.now(), self.small or self.judged, 0, 0      # after a failed copy: wait 1, 2, 4 ... 30 minutes
-        while self.left() > LAST:
+        while self.left() > self.last():
             T.sleep(20 if self.small else 60)
             try:
                 inst = self.api.instance(self.id)
@@ -243,6 +350,9 @@ class Machine(T.Machine):
                 if not inst:
                     continue
                 if inst.get("actual_status") != "running":
+                    quiet = quiet or T.now()
+                    if self.job and T.now() - quiet >= PAUSED:
+                        return "interrupted"
                     if T.now() - woken > 600:
                         T.say(f"the machine is {inst.get('actual_status')}; asking for a start")
                         woken = T.now()
@@ -250,10 +360,14 @@ class Machine(T.Machine):
                     continue
                 st = self.state() if self.sh.at else None
                 if st is None:
+                    quiet = quiet or T.now()
+                    if self.job and T.now() - quiet >= PAUSED:
+                        return "interrupted"        # it says that it runs, but nobody can reach it: it costs money and saves nothing
                     self.sh.connect(inst)
                     continue
+                quiet = None
                 if st == "gone":
-                    if starts >= 3:
+                    if starts >= (8 if self.job else 3):    # every pause of an interruptible machine ends the launcher
                         self.copy(have, True)
                         return "the launcher keeps dying"
                     starts += 1
@@ -268,7 +382,7 @@ class Machine(T.Machine):
                     judged = slow is not None
                     if slow:
                         return slow
-                if T.now() >= hold and (st == "ended" or T.now() - last >= (60 if self.small else PULL_EVERY)):
+                if T.now() >= hold and (st == "ended" or T.now() - last >= every):
                     fails += 1
                     hold = T.now() + min(1800, 60 * 2 ** (fails - 1))
                     code = self.copy(have, st == "ended")
@@ -337,10 +451,12 @@ def guard(api, ledger, folder, m, dog, row):
     T.say(f"the run ended: {result}")
     gone = finish(api, ledger, row["label"], m, dog, row["price"], row["traffic"], row["start"])
     save(folder, phase="ended", result=result, destroyed=gone)
+    if m.job:
+        over(m.home, result, gone)
     return {"result": result, "destroyed": gone, "trained": not str(result).startswith("too slow"), "cost_at_most": ledger.rows[row["label"]]}
 
 
-def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, make_shell=Shell, watchdog=T.start_watchdog, key_file=T.KEY):
+def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, make_shell=Shell, watchdog=T.start_watchdog, key_file=T.KEY, job=None):
     """Rents one machine, trains on it and destroys it."""
     folder.mkdir(parents=True)
     label, t0 = f"{lim.label}{int(T.now())}-{gpu.split()[1]}", T.now()
@@ -349,8 +465,10 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
     deadline = t0 + 60 * minutes
     price, extra = T.hourly(offer, lim), T.traffic(offer, lim)
     m = Machine(api, shell, None, deadline, folder, {}, home=home)
-    m.small = lim is SMALL
-    row = save(folder, phase="setup", label=label, gpu=gpu, start=t0, deadline=deadline, price=price, traffic=extra, small=m.small, home=str(home))
+    m.small, m.job = lim.label == SMALL.label, job
+    if job:
+        (home / "rental-over.json").unlink(missing_ok=True)
+    row = save(folder, phase="setup", label=label, gpu=gpu, start=t0, deadline=deadline, price=price, traffic=extra, small=m.small, home=str(home), job=job)
     dog, trains, problem = watchdog(label, deadline + 60, key_file), False, None
     try:
         m.id = T.rent(api, offer, label, shell.pubkey, deadline, lim)
@@ -373,6 +491,8 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
             fetched = extra if "download" in m.begun else T.traffic(offer)
             gone = finish(api, ledger, label, m, dog, price, fetched, t0)
             save(folder, phase="ended", result=str(problem), destroyed=gone)
+            if job:
+                over(home, problem, gone)
     if isinstance(problem, T.Interrupted):
         raise problem
     if problem:
@@ -382,8 +502,12 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
 
 # ---------------------------------------------------------------- commands
 
-def ledger_for(small, cap=None):
+def ledger_for(small, cap=None, split=False):
     """The cap has no default: whoever rents says how much. `attach` only books what is spent and needs none."""
+    if split:
+        if cap is not None and cap > SPLIT_CAP:
+            raise T.Stop(f"the split run may cost ${SPLIT_CAP:.2f} at most, not ${cap:.2f}")
+        return T.Ledger(T.STATE / "ledger-split.json", cap or 0.0, SPLIT_CAP)
     if small and cap is not None and cap > REHEARSAL_CAP:
         raise T.Stop(f"a rehearsal may cost ${REHEARSAL_CAP:.2f} at most, not ${cap:.2f}")
     cap = 0.0 if cap is None else cap
@@ -463,6 +587,82 @@ def order(a, small):
     return verdict(r, home, small)
 
 
+def split(a, make_shell=Shell, watchdog=T.start_watchdog):
+    """The first machine and, when one is lost, the next, until the stages are done or the money is."""
+    small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
+    ledger = ledger_for(small, a.cap, True)
+    launcher.use("desktop", a.shape)
+    if a.shape == "full":
+        raise T.Stop("the net of 23 December is done; choose another shape")
+    stages = 1 if a.stages == "main" else 3
+    whole = sum(POSITIONS[:stages])
+    home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.ROOT / "full"
+    api = connect_api(a.key_file)
+    lock = alone()
+    if api.labelled(PREFIX):
+        raise T.Stop("a machine of this mode exists: use attach, or cleanup")
+    used = home.exists() and any(home.iterdir())
+    if (home / "pin.json").exists() and json.loads((home / "pin.json").read_text()).get("machine") == "desktop":
+        raise T.Stop(f"the desktop has taken {home} over already")
+    if used and (small or not a.go_on):
+        raise T.Stop(f"{home} is not empty; " + ("move it away first" if small else "--go-on continues that run, else move it away first"))
+    gpus = a.gpu or list(CHEAP if small else GPUS)
+    if set(gpus) - set(CHEAP if small else GPUS):
+        raise T.Stop(f"no measured speed or price for {gpus}")
+    seen, r, top, read_key, commit = set(), None, None, None, None
+
+    def money():
+        return min(ledger.limit - ledger.total(), float(api.credit()) - 0.10, SPLIT_REHEARSAL if small else SPLIT_CAP)
+
+    for turn in range(1 if small else a.machines):
+        done, dollars = 0 if small else at_home(home), money()
+        if done >= whole:
+            print("Everything asked for is at home already.")
+            return 0
+        rows = rehearsal_plan(api, gpus, lim) if small else split_plan(api, gpus, dollars, done, stages, lim, a.bid)
+        rows = [x for x in rows if x[1].get("machine_id") not in seen and T.worst(x[1], x[4], lim) <= dollars and (small or x[0] >= min(WORTH, whole - done))]
+        print(f"At home: {done / 1e9:.1f} of {whole / 1e9:.1f} billion positions. Spent, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}. Credit: ${float(api.credit()):.2f}. Usable now: ${dollars:.2f}")
+        if not rows:
+            print("No machine is worth its set-up within this money.")
+            break
+        print("card      bid (minimum)  $/hour  traffic  worst case  hours at most  positions  part  Mbit/s  place, processor")
+        for n, o, gpu, h, minutes in rows[:8]:
+            n = 0 if small else n
+            bid = f"{o['bid']:.3f} ({float(o['min_bid']):.3f})" if lim.bid else "on demand"
+            print(f"{gpu:9} {bid:13}  {T.hourly(o, lim):6.3f}  ${T.traffic(o, lim):6.2f}     ${T.worst(o, minutes, lim):6.2f}         {h:6.1f}  {n / 1e9:7.1f}B  {100 * (done + n) / whole:3.0f}%  {o['inet_down']:6.0f}  {o.get('geolocation')}, {o.get('cpu_name')}")
+        if not a.rent:
+            print("Dry run: nothing rented. The first line would be taken.")
+            return 0
+        if top is None:
+            values, _ = r2.read_env(r2.ENV, "READ")
+            stored_data(r2.R2(*values))
+            read_key = "".join(f"{n}={x}\n" for n, x in zip(("R2_ACCOUNT_ID", "R2_READ_KEY_ID", "R2_READ_SECRET"), values))
+            payload = T.STATE / "split-payload"
+            commit = make_payload(payload)
+            T.set_signals()
+            top = T.STATE / "results-full" / time.strftime("%Y%m%d-%H%M%S")
+            print(f"Code: commit {commit}. Logs and state: {top}", flush=True)
+        if not small and home.exists():
+            add_progress(payload, home)
+        _, o, gpu, _, minutes = rows[0]
+        seen.add(o.get("machine_id"))
+        job = {"shape": a.shape, "last": "main" if stages == 1 and not small else None, "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
+        r = use(api, o, gpu, minutes, lim, ledger, top / str(turn), payload, read_key, home, make_shell, watchdog, a.key_file, job)
+        if not r["destroyed"]:
+            break
+        if r["trained"] and r["result"] not in ("interrupted", "the machine is gone", "the launcher keeps dying"):
+            break
+    del lock
+    if r is None:
+        return 1
+    code = verdict(r, home, small)
+    if not small and code != 3:
+        n = at_home(home)
+        print(f"At home: {n / 1e9:.1f} of {sum(POSITIONS) / 1e9:.1f} billion positions of the whole recipe; the desktop goes on (docs/kb64a-split-run.md).")
+        return 0 if r["result"] in (0, "deadline") else 1
+    return code
+
+
 def verdict(r, home, small):
     print(f"Result: {r['result']}. Machine {'destroyed' if r['destroyed'] else 'NOT CONFIRMED DESTROYED'}. At most ${r['cost_at_most']:.2f}. Files: {home}")
     if not r["destroyed"]:
@@ -481,15 +681,19 @@ def attach(a, make_shell=Shell, watchdog=T.start_watchdog):
     if not rows:
         raise T.Stop("no run to go on with")
     p, row = rows[-1]
-    api, ledger = connect_api(a.key_file), ledger_for(row["small"])
+    api, ledger = connect_api(a.key_file), ledger_for(row["small"], split=bool(row.get("job")))
     m = Machine(api, make_shell(p.parent), row.get("id"), row["deadline"], p.parent, {}, home=Path(row["home"]))
     m.small, m.hash, m.sent = row["small"], row.get("hash"), row.get("sent", 0)
-    m.judged = True
+    m.judged, m.job = True, row.get("job")
+    if m.job:
+        launcher.use("desktop", m.job["shape"])
     dog = watchdog(row["label"], row["deadline"] + 60, a.key_file)
     T.set_signals()
     if row["phase"] == "setup":     # stopped before the training began: nothing to keep
         gone = finish(api, ledger, row["label"], m, dog, row["price"], row["traffic"], row["start"])
         save(p.parent, phase="ended", result="stopped in the setup", destroyed=gone)
+        if m.job:
+            over(m.home, "stopped in the setup", gone)
         return 1 if gone else 3
     r = guard(api, ledger, p.parent, m, dog, row)
     del lock
@@ -509,21 +713,29 @@ def cleanup(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="trial.py full", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = {n: sub.add_parser(n) for n in ("run", "rehearse", "attach", "cleanup")}
+    s = {n: sub.add_parser(n) for n in ("run", "rehearse", "split", "attach", "cleanup")}
     for x in s.values():
         x.add_argument("--key-file", type=Path, default=T.KEY)
-    for n in ("run", "rehearse"):
+    for n in ("run", "rehearse", "split"):
         s[n].add_argument("--cap", type=float, required=True, help="dollars for everything this mode rents, worst case included")
         s[n].add_argument("--rent", action="store_true", help="really rent and spend")
         s[n].add_argument("--gpu", action="append", help="only this card (may be repeated)")
     s["rehearse"].add_argument("--early", action="store_true", help="before the upload is complete: with three small files that are there already")
+    x = s["split"]
+    x.add_argument("--shape", choices=[n for n in launcher.SHAPES if n != "full"], required=True)
+    x.add_argument("--stages", choices=("main", "all"), default="all", help="end after the first stage, or go on as far as the money lasts (default)")
+    x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
+    x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
+    x.add_argument("--go-on", action="store_true", help="continue the run that is at home already")
+    x.add_argument("--machines", type=int, default=3, help="machines one after another at most, if they are lost (default 3)")
+    x.add_argument("--rehearse", action="store_true", help=f"a cheap machine, three small files, seven short epochs: at most ${SPLIT_REHEARSAL:.2f} of the same money")
     a = p.parse_args(argv)
     try:
-        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
+        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
     except Left as e:
         print(f"LEFT RUNNING. {e}", file=sys.stderr)
         return 5
-    except (T.Stop, T.ApiError, T.Interrupted, r2.Fail) as e:
+    except (T.Stop, T.ApiError, T.Interrupted, r2.Fail, launcher.Stop) as e:
         print(f"stopped: {e}", file=sys.stderr)
         return 1
 
