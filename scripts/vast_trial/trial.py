@@ -574,6 +574,8 @@ def rent(api, offer, label, pubkey, deadline, lim=TRIAL):
     """The machine's number. If the answer to the order is lost, the machine is looked for by its label."""
     body = {"image": IMAGE, "disk": lim.disk, "label": label, "runtype": "ssh_direct", "target_state": "running", "cancel_unavail": True,
             "onstart": onstart(pubkey, deadline)} | ({"price": offer["bid"]} if lim.bid else {})
+    if offer.get("queue"):      # Vast's own default for bids: accept the order also if the machine cannot start at once; `wait_up` ends the waiting
+        del body["cancel_unavail"]
     try:
         return int(api.call("PUT", f"/v0/asks/{offer['id']}/", body, tries=1)["new_contract"])
     except (ApiError, KeyError, TypeError, ValueError) as e:

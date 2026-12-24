@@ -196,6 +196,11 @@ def at_home(home):
     return done
 
 
+def begun_at(home):
+    """Whether a run is there; the note of a machine that never trained is none."""
+    return home.exists() and any(p.name != "rental-over.json" for p in home.iterdir())
+
+
 def add_progress(folder, home):
     """What another machine needs to go on: everything of the run except what belongs to the last machine."""
     to = folder / "kb64a/run/full"
@@ -354,7 +359,7 @@ class Machine(T.Machine):
     def switch(self, shape, have):
         """Stops the training, keeps what it made at home and starts another shape on the same machine."""
         home = launcher.AGENTS / f"kb64a-{shape}/full"
-        if home.exists() and any(home.iterdir()):
+        if begun_at(home):
             T.say(f"NOT CHANGED to {shape}: {home} is not empty")
             (T.STATE / "split-shape").unlink()
             return
@@ -739,7 +744,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         print(f"The warm start of {a.shape} is not there yet; the machine waits for it after the download, {SHAPE_WAIT // 60} minutes at most.")
     for n in shapes if later else [a.shape] if pending else []:
         full = launcher.AGENTS / f"kb64a-{n}/full"
-        if full.exists() and any(full.iterdir()):
+        if begun_at(full):
             raise T.Stop(f"{full} is not empty; move it away first")
     later = later or pending
     if not later:
@@ -753,7 +758,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     lock = alone() if a.rent else None      # a dry run must not stand in the way of an order
     if api.labelled(PREFIX):
         raise T.Stop("a machine of this mode exists: use attach, or cleanup")
-    used = home.exists() and any(home.iterdir())
+    used = begun_at(home)
     if (home / "pin.json").exists() and json.loads((home / "pin.json").read_text()).get("machine") == "desktop":
         raise T.Stop(f"the desktop has taken {home} over already")
     if used and (small or not a.go_on):
@@ -814,6 +819,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         if not small and home and home.exists():
             add_progress(payload, home)
         _, o, gpu, _, minutes = rows[0]
+        o = o | {"queue": True} if a.queue and lim.bid else o
         job = {"shape": None if later else a.shape, "last": "main" if stages == 1 and not small else None, "arm": a.arm and not small and turn == 0, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
         r = use(api, o, gpu, minutes, lim, ledger, top / f"{turn}-{refused}", payload, read_key, None if later else home, make_shell, watchdog, a.key_file, job)
         if not r["destroyed"]:
@@ -915,6 +921,7 @@ def main(argv):
     x.add_argument("--machine", type=int, help="this Vast machine first; any other only if it is lost")
     x.add_argument("--reliability", type=float, help="the least reliability of the machine named with --machine (default 0.98, as for all)")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
+    x.add_argument("--queue", action="store_true", help="order also if the machine cannot start at once; it is destroyed if it does not run within 15 minutes")
     x.add_argument("--go-on", action="store_true", help="continue the run that is at home already")
     x.add_argument("--machines", type=int, default=5, help="orders one after another at most, if machines are lost or refused (default 5)")
     x.add_argument("--rehearse", action="store_true", help=f"a cheap machine, three small files, seven short epochs: at most ${SPLIT_REHEARSAL:.2f} of the same money")

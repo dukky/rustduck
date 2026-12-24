@@ -535,6 +535,17 @@ class Case(test_trial.Case):
         (self.dir / "kb64a-skip").rename(self.dir / "moved")
         (T.STATE / "results-full").rename(self.dir / "results-1")
         (T.STATE / "ledger-split.json").unlink()
+        orders = [b for m, p, b in self.vast.log if m == "PUT" and "/asks/" in p]
+        self.assertTrue(all(b["cancel_unavail"] for b in orders))
+        n = len(orders)
+        self.vast.faults["status"], t = "created", self.t       # accepted, but it never starts
+        rc, text = self.split_cli(*a, "--queue", shells=[Shell(self)])
+        orders = [b for m, p, b in self.vast.log if m == "PUT" and "/asks/" in p][n:]
+        self.assertEqual((rc, len(orders), "cancel_unavail" in orders[0], self.vast.machines), (1, 1, False, {}), text)
+        self.assertLess(self.t - t, 1100)
+        del self.vast.faults["status"]
+        (T.STATE / "results-full").rename(self.dir / "results-2")
+        (T.STATE / "ledger-split.json").unlink()
         self.vast.faults["taken"] = 1000
         t = self.t
         rc, text = self.split_cli(*a, shells=[Shell(self) for _ in range(40)])
