@@ -1,7 +1,7 @@
 # A full-size net from one rented card and our own: runbook
 
 24 December 2026. The recipe is that of 23 December (`docs/archive/kb64a-full-run.md`): layout `kb64-a`, the same data, order, seeds, rates and stages. Only the head
-changes. A rented card trains as far as $2.70 goes; the desktop's GTX 1080 Ti goes on from the last checkpoint that came home.
+changes. A rented card trains as far as the money goes (`--cap`, $5.60 at most since the owner's top-up); the desktop's GTX 1080 Ti goes on from the last checkpoint that came home.
 
 | Shape | `--head` | first layer | net |
 |---|---|---|---|
@@ -11,7 +11,7 @@ changes. A rented card trains as far as $2.70 goes; the desktop's GTX 1080 Ti go
 
 Stages: main 68.3, cont 34.2, qat 6.4 billion positions, 108.9 in all.
 
-## Commands (on the desktop, in `~/agent-runs/kb64a-split/src3`, a clean checkout of this branch)
+## Commands (on the desktop, in a clean checkout under `~/agent-runs/kb64a-split` of this branch)
 
 ```bash
 F="python3 -u scripts/vast_trial/trial.py full"
@@ -30,6 +30,14 @@ $F cleanup                                              # destroys everything th
 - A lost run goes on with `split ... --go-on --rent` on another machine, from the checkpoint at home.
 - `--arm`: first the 1/10-scale net with both changes (seed 1, about 25 minutes, about $0.24); it lands in `~/agent-runs/kb64a-split/arm-both-s1/`.
 - `--on-demand`: machines nobody can take away; about half the positions for the money.
+
+**To another machine** (24 December, from a bid to on demand). Look at the dry run first; once the old machine is gone there is no way back:
+
+```bash
+kill -INT <pid of "trial.py full split">               # wait for LEFT RUNNING in the log
+$F end                                                  # newest checkpoint home if it runs now, then destroys it and books the real cost
+nohup setsid $F split --shape both --go-on --on-demand --cap 5.60 --machine ID --machines 1 --rent > ~/agent-runs/vast-trial/split2.log 2>&1 < /dev/null &
+```
 
 **More time after a top-up**, while it trains (from a checkout with `extend`; the machine's own code does not matter):
 
@@ -53,7 +61,7 @@ stop. It refuses a card limit above 150 W and a start with less than 25 GB free.
 
 ## Money
 
-- The cap covers everything this mode rents (`ledger-split.json`), $2.70 at most. Usable is the smaller of what is left of it and the real credit minus $0.06, asked before each order.
+- The cap covers everything this mode rents (`ledger-split.json`), $5.60 at most. Usable is the smaller of what is left of it and the real credit minus $0.06, asked before each order.
 - The deadline is where that money ends, worst case: the hourly price with 170 GB of disk, 140 GB down and 26 GB up. 128 GB of that are the training data, so it is a real cost and not a reserve.
 - **We bid; Vast's pages do not say plainly what is charged.** The tool expects our own bid plus the disk, compares it with the price Vast reports for the machine, and destroys the machine if that is more than 2% dearer.
 - The bid is the highest between 1.1 and 2 times the minimum that still pays for everything asked, or else costs at most 5% of the positions.
@@ -93,10 +101,12 @@ are seen once more and some once less than without the stop. The same happened a
 
 - `both`, Maryland, bid $0.473, $0.504 an hour with disk, traffic free; trains since 08:48:48 UTC at about 4.8M positions/s with epoch ends; ends at 13:31 UTC. Forecast: about 78 of 108.9 billion positions.
 - An Alberta machine before it was stopped by Vast about a minute after it came up. The tool now asks for such a machine again during the set-up.
+- Maryland was stopped three times (09:36, 10:22, 10:43 UTC; 3 to 5 minutes each) and given back at 10:55 with 25.6 billion positions at home, for $1.30.
+- Croatia, on demand, $0.687 an hour: trains since 11:07:32 UTC at 5.8M positions/s. Order to training took 12 minutes; the data came at 261 MB/s with 8 processes, against 88 MB/s with one.
 - The first checkpoint came home at 09:09. On the desktop's CPU trainer it resumes with exactly the loss the rented card had logged (0.019069).
 
 ## Tested
 
 Offline with a pretend Vast and machine: 47 + 12 tests. With the real CPU trainer and very short epochs: `skip`, `both` and `h16` from a cut-off main through the copy home, the take-over, the resume and
 the 8-bit stage to the final losses. The engine evaluates the plain export of the `both` test net as the trainer does (1,500 positions, at most 0.50 centipawns apart).
-**Not tested:** a resume on the GTX 1080 Ti itself, `extend` on a real machine, a pause during training, `--arm`, a change of shape on a real machine, the refined export of `h16`.
+**Not tested:** a resume on the GTX 1080 Ti itself, `extend` on a real machine, `--arm`, a change of shape on a real machine, the refined export of `h16`.
