@@ -19,14 +19,18 @@ evaluations in real games; 54+ is 27% against 15%. Does a mix nearer to use give
 
 ## Rules
 
-1. **Stop, no games,** unless the loss at 30-53 on val-g19 is at least 1.0% below the control's.
-2. **Stop, no games,** also if the val-g19 loss weighted by use is above the control's. Weights: 0-15 19.9%, 16-29 24.9%, 30-53 39.9%, 54+ 15.3%.
+1. **Games only if** the val-g19 loss weighted by use is at least 0.2% below the control's. Weights: 0-15 19.9%, 16-29 24.9%, 30-53 39.9%, 54+ 15.3%.
+2. **And only if** the val-g19 loss at 30-53 is at least 0.3% below the control's. If either is missed: stop, no games.
 3. The whole-set loss may rise by design and decides nothing. val-g13 and T80 March are reported per band and decide nothing.
-4. If both are met: 4,000 games against `a-s1` at 100k fixed nodes. Point estimate below 0: stop. Otherwise a second seed against `a-s2`. Full size only if
+4. If both 1 and 2 are met: 4,000 games against `a-s1` at 100k fixed nodes. Point estimate below 0: stop. Otherwise a second seed against `a-s2`. Full size only if
    the two seeds together (8,000 games) are at +3 or better.
 
-Seed noise for scale, `a-s2` against `a-s1` at 30-53: +0.09% +-0.27 (val-g19), +0.11% +-0.30 (val-g13).
-For comparison, the `kb64-a` layout itself lowered the whole val-g19 loss by 0.5% and won about 10 Elo at this scale, so 1% in one band is a strict bar.
+**Rules 1 and 2 were changed at the coordinator's request on 24 Dec, before training began.** The first version asked for 1.0% at 30-53 and only "not worse"
+weighted by use. Reason: the `kb64-a` layout lowered the whole val-g19 loss by 0.5% and won about 10 Elo at this scale, so a net worth the hoped-for
++3 would have been thrown away.
+
+Seed noise for scale, `a-s2` against `a-s1` on val-g19: +0.11% +-0.16 weighted by use, +0.09% +-0.27 at 30-53. One pair of seeds only.
+Loss predicted games poorly for data changes before (0.24, plan.md), so passing only buys games, and the verdict must say what loss alone can and cannot tell.
 Expected: +3 Elo, range -6 to +12 (judgement).
 
 Losses per band: `scripts/diag/net_band_loss.py`. Run script: `scripts/diag/net_mix_run.sh`.
