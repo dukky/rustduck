@@ -728,6 +728,42 @@ pub fn wdl_skip_prob(r: &Rec, strength: f32) -> f32 {
     (strength * d * d * d).clamp(0.0, 1.0)
 }
 
+/// Non-pawn material of both sides together (N, B 3; R 5; Q 9; 62 at the start).
+#[inline]
+pub fn rec_npm(r: &Rec) -> u32 {
+    const VAL: [u32; 16] = [0, 3, 3, 5, 9, 0, 0, 0, 0, 3, 3, 5, 9, 0, 0, 0];
+    let n = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
+    (0..n).map(|i| VAL[(r[8 + i / 2] >> (4 * (i & 1)) & 15) as usize]).sum()
+}
+
+/// `--npm-skip 30:0.4,54:0,63:0.6`: drop probability by non-pawn material
+/// (`rec_npm`). Each entry covers the values below its limit and from the
+/// previous limit on; values from the last limit on are kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NpmSkip(pub Vec<(u32, f32)>);
+
+impl NpmSkip {
+    pub fn parse(text: &str) -> NpmSkip {
+        let v: Vec<(u32, f32)> = text
+            .split(',')
+            .map(|e| {
+                let (lim, p) = e.split_once(':').unwrap_or_else(|| panic!("--npm-skip: want LIMIT:PROBABILITY, got {e:?}"));
+                (lim.parse().unwrap(), p.parse().unwrap())
+            })
+            .collect();
+        assert!(v.windows(2).all(|w| w[0].0 < w[1].0), "--npm-skip: limits must rise");
+        assert!(v.iter().all(|e| (0.0..1.0).contains(&e.1)), "--npm-skip: probabilities must be in [0, 1)");
+        NpmSkip(v)
+    }
+
+    /// The entry a record falls in; `len()` = above the last limit.
+    #[inline]
+    pub fn band(&self, r: &Rec) -> usize {
+        let m = rec_npm(r);
+        self.0.iter().position(|e| m < e.0).unwrap_or(self.0.len())
+    }
+}
+
 /// `--lambda-end`: lambda at progress `t` in [0, 1], linear from `lambda`
 /// to `lambda_end` (None = constant `lambda`).
 #[inline]
@@ -2238,9 +2274,12 @@ fn cmd_eval(args: &[String]) {
     let mut kl = NO_BUCKETS;
     let mut threads = threads_default();
     let mut best_scale = false;
+    let mut dump = None::<PathBuf>;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            // One f32 (little-endian) per record: the eval in cp, side to move's view.
+            "--dump" => dump = Some(PathBuf::from(it.next().unwrap())),
             "--net" => net = Some(PathBuf::from(it.next().unwrap())),
             "--val" => val = Some(PathBuf::from(it.next().unwrap())),
             "--buckets" => buckets = it.next().unwrap().parse().unwrap(),
@@ -2259,6 +2298,14 @@ fn cmd_eval(args: &[String]) {
         print!("king-buckets={} ", kl.name);
     }
     println!("val positions {} loss {:.6} mean|eval| {:.1}cp", val.len(), l, e);
+    if let Some(f) = dump {
+        let bytes: Vec<u8> = score_eval_pairs(&p, sh, kl, &val, threads)
+            .iter()
+            .zip(&val)
+            .flat_map(|(&(_, white), r)| (if r[27] == 1 { -white } else { white } as f32).to_le_bytes())
+            .collect();
+        std::fs::write(&f, bytes).unwrap();
+    }
     if best_scale {
         let (f, lf) = best_scale_loss(&p, sh, kl, &val, lambda, threads);
         println!("best scale x{f:.4}: loss {lf:.6} mean|eval| {:.1}cp", e * f);
@@ -2699,6 +2746,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let mut half = false;
     // Recipe options (off by default = the old behaviour, bit for bit).
     let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
+    let mut npm_skip = None::<NpmSkip>;
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
@@ -2721,6 +2769,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--lambda" => lambda = v().parse().unwrap(),
             "--lambda-end" => lambda_end = Some(v().parse().unwrap()),
             "--wdl-skip" => wdl_skip = v().parse().unwrap(),
+            "--npm-skip" => npm_skip = Some(NpmSkip::parse(&v())),
             "--threads" => threads = v().parse().unwrap(),
             "--seed" => seed = v().parse().unwrap(),
             "--mirror" => mirror = true,
@@ -2840,6 +2889,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if wdl_skip > 0.0 {
         recipe_note += &format!(" wdl-skip={wdl_skip}");
     }
+    if let Some(n) = &npm_skip {
+        recipe_note += " npm-skip=";
+        recipe_note += &n.0.iter().map(|(l, p)| format!("{l}:{p}")).collect::<Vec<_>>().join(",");
+    }
     println!(
         "train H={} buckets={}{kb_note} params={} epochs={epochs} x {epoch_size} batch={batch} lr {lr}->{lr_end} wd={wd} lambda={lambda} mirror={mirror} threads={threads} val={}{recipe_note}",
         sh.h,
@@ -2868,6 +2921,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (tx, rx) = std::sync::mpsc::sync_channel::<(Vec<Rec>, Vec<bool>)>(4);
     // --wdl-skip counters: records read, records dropped.
     let skip_stats = std::sync::Arc::new([std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]);
+    // --npm-skip counters: (read, kept) per band, after --wdl-skip.
+    let npm_stats = std::sync::Arc::new(std::sync::Mutex::new(vec![[0u64; 2]; npm_skip.as_ref().map_or(0, |n| n.0.len() + 1)]));
     let loader = {
         let mut feed: Box<dyn Feeder> = if streaming {
             let cap = shuffle_buffer.unwrap_or(stream::DEFAULT_BUFFER);
@@ -2881,25 +2936,45 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         // are the same as without it; refills until the batch is full.
         let mut skip_rng = Rng::new(seed ^ 0x5EED_D15A_6EE0 ^ seen);
         let skip_stats = skip_stats.clone();
+        // --npm-skip: a further RNG stream of its own, drawn from only for
+        // records that --wdl-skip kept.
+        let mut npm_rng = Rng::new(seed ^ 0xBA2D_5EED_0B0A ^ seen);
+        let (npm_loader, npm_count) = (npm_skip.clone(), npm_stats.clone());
         let mut tmp = Vec::new();
         std::thread::spawn(move || loop {
             let mut recs = Vec::with_capacity(batch);
-            if wdl_skip > 0.0 {
+            if wdl_skip > 0.0 || npm_loader.is_some() {
                 let (mut read, mut dropped) = (0u64, 0u64);
+                let mut bands = vec![[0u64; 2]; npm_loader.as_ref().map_or(0, |n| n.0.len() + 1)];
                 while recs.len() < batch {
                     feed.batch(&mut tmp, batch - recs.len());
                     for r in &tmp {
-                        read += 1;
-                        let u = (skip_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
-                        if u < wdl_skip_prob(r, wdl_skip) {
-                            dropped += 1;
-                        } else {
-                            recs.push(*r);
+                        if wdl_skip > 0.0 {
+                            read += 1;
+                            let u = (skip_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                            if u < wdl_skip_prob(r, wdl_skip) {
+                                dropped += 1;
+                                continue;
+                            }
                         }
+                        if let Some(n) = &npm_loader {
+                            let b = n.band(r);
+                            bands[b][0] += 1;
+                            let u = (npm_rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
+                            if n.0.get(b).is_some_and(|e| u < e.1) {
+                                continue;
+                            }
+                            bands[b][1] += 1;
+                        }
+                        recs.push(*r);
                     }
                 }
                 skip_stats[0].fetch_add(read, std::sync::atomic::Ordering::Relaxed);
                 skip_stats[1].fetch_add(dropped, std::sync::atomic::Ordering::Relaxed);
+                for (t, b) in npm_count.lock().unwrap().iter_mut().zip(&bands) {
+                    t[0] += b[0];
+                    t[1] += b[1];
+                }
             } else {
                 feed.batch(&mut recs, batch);
             }
@@ -2991,6 +3066,15 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     let read = skip_stats[0].load(std::sync::atomic::Ordering::Relaxed);
                     let dropped = skip_stats[1].load(std::sync::atomic::Ordering::Relaxed);
                     extra += &format!(" wdl-skip dropped {dropped}/{read} ({:.2}%)", 100.0 * dropped as f64 / read.max(1) as f64);
+                }
+                if let Some(n) = &npm_skip {
+                    let st = npm_stats.lock().unwrap();
+                    let (r, k) = st.iter().fold((0, 0), |a, b| (a.0 + b[0], a.1 + b[1]));
+                    extra += &format!(" npm-skip kept {k}/{r}, share before -> after:");
+                    for (i, b) in st.iter().enumerate() {
+                        let name = n.0.get(i).map_or("rest".to_string(), |e| format!("<{}", e.0));
+                        extra += &format!(" {name} {:.2}% -> {:.2}%", 100.0 * b[0] as f64 / r.max(1) as f64, 100.0 * b[1] as f64 / k.max(1) as f64);
+                    }
                 }
                 println!(
                     "epoch {ep} lr {cur_lr:.2e} train {:.6} val {vl:.6} (quantized {ql:.6}) mean|eval| {ve:.1}cp {:.0} pos/s -> {}{extra}",
@@ -4602,6 +4686,25 @@ mod tests {
             seen[out_bucket(n, 8)] = true;
         }
         assert!(seen.iter().all(|&s| s));
+    }
+
+    #[test]
+    fn npm_bands_and_skip_entries() {
+        let rec = |fen: &str| encode(&format!("{fen} | 0 | 0.5")).unwrap();
+        let start = rec("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        let queens_off = rec("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR b KQkq - 0 1");
+        let pawns = rec("4k3/pppp4/8/8/8/8/4PPPP/4K3 w - - 0 1");
+        let black_rook = rec("4k2r/8/8/8/8/8/8/4K3 b - - 0 1");
+        assert_eq!([start, queens_off, pawns, black_rook].map(|r| rec_npm(&r)), [62, 44, 0, 5]);
+        let n = NpmSkip::parse("30:0.4,54:0,63:0.6");
+        assert_eq!([start, queens_off, pawns].map(|r| n.band(&r)), [2, 1, 0]);
+        assert_eq!(NpmSkip::parse("40:0.5").band(&start), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "limits must rise")]
+    fn npm_skip_rejects_unsorted_limits() {
+        NpmSkip::parse("54:0,30:0.4");
     }
 
     #[test]
