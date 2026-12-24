@@ -1,16 +1,21 @@
 {
   "pending": [
     {
-      "branch": "nnue-kb64a-full",
-      "mode": "stc",
-      "front": true
-    },
-    {
       "branch": "audit-see-size-1223",
       "mode": "nonreg"
     }
   ],
-  "current": null,
+  "current": {
+    "branch": "nnue-kb64a-full",
+    "mode": "stc",
+    "front": true,
+    "test_id": "q-nnue-kb64a-full-1224-0205",
+    "sha": "bf53130d4a9c18b586a08b6f236610709b9833f8",
+    "base_sha": "c26e0ada10e999153f92385238fb4c58ab7bbdad",
+    "started": "2026-12-24T02:05:25Z",
+    "bench": 121807,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
