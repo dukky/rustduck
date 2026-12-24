@@ -78,9 +78,9 @@ HEADS, SPLIT = AGENTS / "net-heads/run", AGENTS / "kb64a-split"
 SHAPES = {
     "full": {"head": "pairwise", "h1": 32, "id": 2, "bytes": 151851552},      # the run of 23 December
     "skip": {"head": "pairwise-skip", "h1": 32, "id": 3, "bytes": 151851552, "start": "0.019778",
-             "init": HEADS / "skip-m1/net.bin", "sha256": "be6313e80725976fcc8d73f60f07956b64b927ef6f326225c70abfd8c3cea706"},
+             "init": HEADS / "skip-m1/net.bin", "sha256": "caebdb5daf41968fce88311d81a37ab6a20213ce8049179cc8cfd0167224386b"},
     "h16": {"head": "pairwise", "h1": 16, "id": 2, "bytes": 151449888, "start": "0.019951",
-            "init": HEADS / "h16-m1/net.bin", "sha256": "caebdb5daf41968fce88311d81a37ab6a20213ce8049179cc8cfd0167224386b"},
+            "init": HEADS / "h16-m1/net.bin", "sha256": "be6313e80725976fcc8d73f60f07956b64b927ef6f326225c70abfd8c3cea706"},
     "both": {"head": "pairwise-skip", "h1": 16, "id": 3, "bytes": 151449888, "start": "BOTH_START",
              "init": HEADS / "both-m1/net.bin", "sha256": "BOTH_SHA"},
 }
