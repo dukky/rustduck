@@ -69,3 +69,34 @@ At or above 0, so seed 2 follows.
 - **Pooled over both seeds (about 8,000 games) at +3 Elo or better: candidate for the next full-size net.** Below +3: not a candidate.
 - Two seeds measure the spread between seeds only roughly; the pooled interval counts game noise, not seed noise.
 - Run script: `scripts/diag/net_mix_run_s2.sh`. It takes the card after the SPSA tune and before that tune's confirmation match.
+
+## What a full-size run with this mix would need (written 24 Dec, before seed 2)
+
+**Does it work with the rented-machine tool and the split run (`kb64a-split`)? Not yet, but the changes are small.**
+
+1. *Trainer:* this branch merges into `kb64a-split` without conflicts, and the merged trainer passes its 48 tests. The option survives a stop: like the shuffle, its random
+   stream restarts from the seed and the position count, so a resumed run gets a new order, as today.
+2. *Launcher* (`scripts/kb64a_full_run.py`): its flags are fixed in `command()`. Add `--npm-skip 30:0.407,54:0,63:0.634` to all three stages, write it into the pin, and
+   replace the pinned trainer source hash (its test fails after the merge, as it should) and the hashes of the desktop's two trainer binaries.
+3. *Reading the log:* the epoch line only gets longer at its end; the launcher's pattern still fits. Its loss limits compare whole val-g13 loss with earlier nets; `mix-s1` was 0.15%
+   better there, so the wide limits can stay.
+4. *Before renting:* one rehearsal with short epochs, including a stop and a resume. None of this has been run at full size.
+5. *After training:* the shape without linear output skips the step that refines that output. A shape with it would sample `fit.bin` in the natural mix, which has not been tested with this net.
+
+**Data.** 108.9 billion trained positions mean about 199 billion read instead of 124: 9.4 passes over the pool of 21.2 billion instead of 5.8. At 1/10 scale nothing repeated, so the
+games there do not show what the extra repeats of 30-53 positions cost. The download stays the same (128 GB).
+
+**Loader speed.** Desktop (Ryzen 9600X, OpenBench running), loader alone, trained positions a second:
+
+| loader | without the option | with it, build of the arms | with it, faster count (879da2e1) |
+|---|---|---|---|
+| the one loader thread, fed by 2 decoders (reads every position) | 17.7M, 17.1M | 7.2M, 7.4M | **8.8M** |
+| no decoder threads, every 4th position (the desktop's setting) | 2.8M, 3.2M | 1.8M, 1.8M | not measured |
+
+- The 5090 trained at 5.65M a second (24 Dec), so on a processor as fast as the desktop's the card stays the limit, with a margin of about 1.5x. The rented Threadripper
+  7960X should be close to that; not measured.
+- The option's work runs in one thread, so more cores do not help. A server processor with cores 35% slower would limit the card. Choose by speed per core and look at the rate
+  in the first minutes. At 4.5M a second the run would take about 1.4 h longer, about $1 at $0.69 an hour. Decoder threads: about 1.6x the work; the tool's 8 or more should do.
+- Desktop half: the arms ran at 0.88M a second, the control's speed, so nothing changes at 1/10 scale's setting.
+
+**Money.** With a fast processor about the same as on 24 December ($4.26 at most for 83 billion positions on demand). Renting needs the owner's go.
