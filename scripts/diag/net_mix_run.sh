@@ -1,6 +1,6 @@
 #!/bin/bash
 # commit-check: 1/10 net arm mix-s1 (material mix 48/36/16), ~2.2 h on the 1080 Ti, owner said yes 24 Dec; the control a-s1 exists, so one arm only
-# Waits for the net matches (N3DONE), then holds card.lock and nets-gpu.lock until training ends. Rules: docs/net-mix-1224.md on branch net-mix-bands.
+# Waits for the net matches (CARDFREE), then holds card.lock and nets-gpu.lock until training ends. Rules: docs/net-mix-1224.md on branch net-mix-bands.
 cd ~/agent-runs/net-mix || exit 1
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a run.log; }
 fail() { say "STOP: $*"; echo MIX_CARD_FREE >> run.log; exit 1; }
@@ -11,11 +11,11 @@ S=$(sed 's/^/--data /' sources.txt | tr '\n' ' ')
 R="$S --epochs 4 --epoch-size 1707750000 --stream-stride 4 --hidden 1536 --buckets 8 --threads 2 --head pairwise --batch 16384 --king-buckets kb64-a --factorise --lr 2e-4 --lr-end 1e-6 --wdl-skip 4 --lambda 0.5 --half --seed 1 --init $D/block2/Hm1.bin"
 sha256sum -c inputs.sha > /dev/null 2>&1 || fail "an input or trainer changed since it was pinned"
 say "armed, waiting for the net matches"
-until grep -q N3DONE ~/agent-runs/gpu-search/data-1224/nets3.txt 2>/dev/null; do sleep 10; done
+until grep -q "^CARDFREE" ~/agent-runs/gpu-search/data-1224/nets3.txt 2>/dev/null; do sleep 10; done
 exec 8<> ~/agent-runs/gpu-search/card.lock 9<> ~/agent-runs/nets-gpu.lock
-flock -w 3600 8 || fail "card.lock not free an hour after N3DONE"
+flock -w 3600 8 || fail "card.lock not free an hour after CARDFREE"
 flock -w 600 9 || fail "nets-gpu.lock not free"
-while pgrep -x mm3 > /dev/null; do sleep 5; done
+while pgrep -x "mm[34]" > /dev/null; do sleep 5; done
 say "card taken"
 free() { df --output=avail -BG / | tail -1 | tr -dc 0-9; }
 [ "$(free)" -ge 24 ] || fail "only $(free) GB free on /"
