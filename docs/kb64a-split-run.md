@@ -31,6 +31,17 @@ $F cleanup                                              # destroys everything th
 - `--arm`: first the 1/10-scale net with both changes (seed 1, about 25 minutes, about $0.24); it lands in `~/agent-runs/kb64a-split/arm-both-s1/`.
 - `--on-demand`: machines nobody can take away; about half the positions for the money.
 
+**More time after a top-up**, while it trains (from a checkout with `extend`; the machine's own code does not matter):
+
+```bash
+$F extend --cap 3.65                                    # shows the new deadline and cost; changes nothing
+kill -INT <pid of "trial.py full split">                # the script leaves; the machine trains on, all old timers stay
+nohup setsid $F extend --cap 3.65 --go >> ~/agent-runs/vast-trial/split.log 2>&1 < /dev/null &        # moves the four times and goes on watching
+```
+
+It books the new worst case, starts a second timer on the machine and stops the first only when the second runs and reaches Vast, then the same for the watchdog, then the script's own
+deadline. If a step fails the old, earlier times stay and `attach` goes on. The cap can be $4 at most, and the real credit must cover the rest of the run.
+
 **The desktop's half**, after the log says that the machine is destroyed:
 
 ```bash

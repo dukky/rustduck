@@ -942,7 +942,7 @@ def dogs(label):
 def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=os.kill):
     """More time for a training machine after a top-up. The script that watches it must have been stopped (kill -INT); this one takes over.
     Every step leaves the earliest of the old times in force until all of them are moved."""
-    lock = alone()
+    lock = alone() if a.go else None
     rows = [(p, json.loads(p.read_text())) for p in sorted((T.STATE / "results-full").glob("*/*/state.json"))]
     rows = [(p, r) for p, r in rows if r["phase"] == "training" and r.get("job")]
     if len(rows) != 1:
