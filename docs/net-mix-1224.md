@@ -91,7 +91,7 @@ games there do not show what the extra repeats of 30-53 positions cost. The down
 | loader | without the option | with it, build of the arms | with it, faster count (879da2e1) |
 |---|---|---|---|
 | the one loader thread, fed by 2 decoders (reads every position) | 17.7M, 17.1M | 7.2M, 7.4M | **8.8M** |
-| no decoder threads, every 4th position (the desktop's setting) | 2.8M, 3.2M | 1.8M, 1.8M | not measured |
+| no decoder threads, every 4th position (the desktop's setting) | 2.8M, 3.2M | 1.8M, 1.8M | 1.9M |
 
 - The 5090 trained at 5.65M a second (24 Dec), so on a processor as fast as the desktop's the card stays the limit, with a margin of about 1.5x. The rented Threadripper
   7960X should be close to that; not measured.
