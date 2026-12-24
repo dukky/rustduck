@@ -236,7 +236,7 @@ fn worker(shared: &Shared) {
     QUIET_SEARCH.with(|q| q.set(true));
     let soft_nodes = shared.soft_nodes.unwrap_or(u64::MAX);
     let mut board = Board::new();
-    let mut engine = EngineState::new();
+    let mut engine = crate::hugebox::HugeBox::new(EngineState::new());
     engine.set_hash(DATAGEN_HASH_MB);
     engine.own_book = false;
     engine.threads = 1;

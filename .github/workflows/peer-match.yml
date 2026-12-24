@@ -37,8 +37,11 @@ on:
       shards:
         default: "6"
       hash:
-        description: "Hash MB for both engines"
-        default: "16"
+        description: "Hash MB for both engines (256 as on CCRL; 16 distorts long games)"
+        default: "256"
+      time_margin:
+        description: "ms either engine may overrun before it loses on time; needed for fixed time per move (limit=st=2)"
+        default: "0"
       book:
         description: "Opening book (official-stockfish/books); epd or pgn"
         default: "UHO_Lichess_4852_v1.epd"
@@ -87,7 +90,7 @@ jobs:
           p = peers.get(os.environ["OPPONENT"])
           if p is None:
               raise SystemExit(f"unknown opponent; have {sorted(peers)}")
-          for k in ("repo", "ref", "kind", "pkg", "bin", "dir", "make_args", "out", "net_url", "net_sha256", "net_path"):
+          for k in ("repo", "ref", "kind", "pkg", "bin", "dir", "make_args", "out", "net_url", "net_sha256", "net_path", "net_env"):
               print(f"{k}={p.get(k, '')}")
           print("options=" + " ".join(p["options"]))
           EOF
@@ -117,6 +120,7 @@ jobs:
           NET_URL: ${{ steps.peer.outputs.net_url }}
           NET_SHA256: ${{ steps.peer.outputs.net_sha256 }}
           NET_PATH: ${{ steps.peer.outputs.net_path }}
+          NET_ENV: ${{ steps.peer.outputs.net_env }}   # variable that tells the build where its net is
         run: |
           # Same build kinds as ccrl-ladder.yml (go is not set up here).
           git clone --quiet --depth 1 --branch "$REF" "https://github.com/$REPO.git" peer-src
@@ -128,7 +132,7 @@ jobs:
           case "$KIND" in
             stash) CFLAGS=-Wno-discarded-qualifiers make -C peer-src/src -j"$(nproc)" EXE=anchor && cp peer-src/src/anchor "engines/$NAME" ;;
             make)  make -C "peer-src/$DIR" -j"$(nproc)" $MAKE_ARGS && cp "peer-src/$OUT" "engines/$NAME" ;;
-            cargo) RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release --manifest-path peer-src/Cargo.toml -p "$PKG" \
+            cargo) env RUSTFLAGS="-C target-cpu=x86-64-v3" ${NET_ENV:+"$NET_ENV=$PWD/peer-src/$NET_PATH"} cargo build --release --manifest-path peer-src/Cargo.toml -p "$PKG" \
                      && cp "peer-src/target/release/$BIN" "engines/$NAME" ;;
             *)     echo "unsupported kind $KIND"; exit 1 ;;
           esac
@@ -211,6 +215,7 @@ jobs:
           LIMIT: ${{ inputs.limit }}
           RD_LIMIT: ${{ inputs.rustduck_limit }}
           HASH: ${{ inputs.hash }}
+          TIME_MARGIN: ${{ inputs.time_margin }}
           BOOK: ${{ inputs.book }}
           OPPONENT: ${{ inputs.opponent }}
           ROUNDS: ${{ needs.build.outputs.rounds }}
@@ -231,7 +236,7 @@ jobs:
           engines/fastchess \
             -engine cmd=engines/rustduck name=rustduck option.OwnBook=false ${RD_L:+"$RD_L"} \
             -engine cmd=engines/peer name="$OPPONENT" $PEER_OPTIONS ${PEER_L:+"$PEER_L"} \
-            -each proto=uci "${EACH_L[@]}" option.Hash="$HASH" option.Threads=1 \
+            -each proto=uci "${EACH_L[@]}" timemargin="$TIME_MARGIN" option.Hash="$HASH" option.Threads=1 \
             -rounds "$ROUNDS" -repeat \
             -concurrency "$(nproc)" \
             -openings file="$BOOK" format="$FMT" order=random \

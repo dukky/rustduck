@@ -24,6 +24,11 @@ jobs:
         run: cargo build --release
       - name: Unit tests
         run: cargo test --release
+      - name: Search rules changed (report only, never fails)
+        run: |
+          timeout 300 cargo test --release --bin rustduck -- --ignored rules::today > today.txt 2>&1 || true
+          grep '^test result' today.txt || tail -20 today.txt
+          grep -o 'RULE CHANGED: .*' today.txt | sort -u | sed 's/^RULE CHANGED/::notice title=Search rule changed:/' || true
       - name: Perft suite
         run: |
           out=$(printf 'perfttest\nquit\n' | ./target/release/rustduck)

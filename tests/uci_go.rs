@@ -84,3 +84,18 @@ fn infinite_go_ignores_book_and_unwinds_on_quit_or_eof() {
         ));
     }
 }
+
+#[test]
+fn movetime_keeps_the_move_overhead_in_reserve() {
+    let mut engine = Engine::start();
+    engine.send("setoption name Move Overhead value 1900\nposition startpos\nisready");
+    engine.read_until("readyok");
+    let start = Instant::now();
+    engine.send("go movetime 2000");
+    engine.read_until("bestmove ");
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(1500), "answered after {took:?}");
+    // An overhead above the move time leaves the least time, not none.
+    engine.send("go movetime 100");
+    assert_ne!(engine.read_until("bestmove "), "bestmove 0000");
+}

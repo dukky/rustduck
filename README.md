@@ -6,7 +6,7 @@ rustfish during development and was renamed in December 2026 because another eng
 
 | | Details |
 |---|---|
-| Strength | **3697** on main (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval 3692–3702, 22 December 2026 (15 anchors, 4,500 games, before the 22 December speed merge). Rustduck 1.0 measured **3690** [3676, 3704] on 12 December. |
+| Strength | **3705** on main (self-tested, CCRL Blitz scale; not an official CCRL rating), 95% interval 3698–3713, 24 December 2026 (15 anchors, 1,500 games). Rustduck 1.0 measured **3690** [3676, 3704] on 12 December. |
 | Live progress | [rustduck-dash.dev.duk.im](https://rustduck-dash.dev.duk.im): strength over time, the test in flight, recent results, the roadmap |
 | Releases | [GitHub releases](https://github.com/dukky/rustduck/releases): binaries and release notes |
 | Roadmap | [`plan.md`](plan.md) |
@@ -130,12 +130,14 @@ Silicon a plain `cargo build --release` is just as fast.
 
 ## How it is developed
 
-Every engine change goes through a branch and a statistical game test (SPRT) against the current `main`
-on GitHub Actions; only passing changes are merged, by an automated merge queue. Absolute strength comes
-from the anchor ladder described above. Other engines are used as test opponents and as sources of broad,
-published ideas only; no code, formulas or constants are taken from them ([`CREDITS.md`](CREDITS.md),
-[`docs/provenance-review.md`](docs/provenance-review.md)). Process: [`docs/development.md`](docs/development.md);
-contributor and agent notes: [`AGENTS.md`](AGENTS.md).
+Changes meant to alter how the engine plays go through a branch and a statistical game test (SPRT) against the
+current `main` on GitHub Actions, and an automated merge queue merges those that pass. Speed-ups and small fixes
+that leave the benchmark search identical (same node count, same evaluations) are not game-tested one by one; they
+have to pass that identity check and the test suite. Matches against the last release measure the combined effect.
+Absolute strength comes from the anchor ladder described above. Other engines are used as test opponents and as
+sources of broad, published ideas only; no code, formulas or constants are taken from them
+([`CREDITS.md`](CREDITS.md), [`docs/provenance-review.md`](docs/provenance-review.md)). Process:
+[`docs/development.md`](docs/development.md); contributor and agent notes: [`AGENTS.md`](AGENTS.md).
 
 ### AI disclosure
 
@@ -145,5 +147,5 @@ nearly all code, experiments and documentation have been written by Anthropic's 
 Code, as the `Co-Authored-By` trailers in the git history record. Its maintainer, dukky, directs the work:
 sets the goals and priorities, decides what to try and what ships, points the agents at where to look
 (published literature, peer engines as benchmarks), and regularly checks the work and keeps it on course.
-Every engine change is accepted or rejected by statistical game testing (SPRT) on GitHub Actions, not by
-review alone, and the engine's strength numbers come from games against independently rated engines.
+Changes to how the engine plays are accepted or rejected by statistical game testing (SPRT) on GitHub
+Actions, not by review alone, and the engine's strength numbers come from games against independently rated engines.

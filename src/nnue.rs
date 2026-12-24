@@ -34,6 +34,7 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::hugemem::HugeBuf;
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
@@ -457,7 +458,7 @@ pub(crate) const LAYOUT_KB32M: KingLayout = KingLayout {
 
 /// The layout the engine runs. Switching it changes the net format (KB
 /// blocks of 768 feature rows): embed a net trained with the same layout.
-pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB16M_S4;
+pub(crate) const KING_LAYOUT: KingLayout = LAYOUT_KB64_A;
 
 /// Datagen label scale, in 1/1024: multiplies this net's search scores (net
 /// units) so training labels sit on one fixed scale across nets. Reference:
@@ -1458,8 +1459,6 @@ pub(crate) struct Accumulator {
 }
 
 impl Accumulator {
-    const ZERO: Self = Self { v: [[0; H]; 2] };
-
     /// From scratch, for the active layout.
     #[cfg(test)]
     pub(crate) fn refresh(net: &Network, board: &Board) -> Self {
@@ -1500,7 +1499,7 @@ type PieceBBs = [[u64; 6]; 2];
 /// Finny-table entry: the accumulator of one perspective in one king
 /// context for the pieces in `bb`. Refreshing applies only the difference
 /// between `bb` and the new position, then stores the result back.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct CacheEntry {
     acc: [i16; H],
@@ -1560,14 +1559,14 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
 
 /// Room for the rows to add and to subtract in a refresh (`diff_rows`): not
 /// initialised, as zeroing it cost more than filling it.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 type RowBuf<'a, R> = [[std::mem::MaybeUninit<&'a R>; 64]; 2];
 
 /// The rows that turn `old` into `new` for perspective `persp` in king
 /// context `k`, in `buf`: (rows to add, rows to subtract).
 /// Piece kinds are read from four bit planes over the changed squares, so
 /// the only data-dependent branches are the ends of the two loops.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 fn diff_rows<'a, 'b, R: FtRow>(
     net: &'a Network,
@@ -1609,10 +1608,10 @@ fn diff_rows<'a, 'b, R: FtRow>(
     unsafe { (std::slice::from_raw_parts(buf[0].as_ptr().cast(), n[0]), std::slice::from_raw_parts(buf[1].as_ptr().cast(), n[1])) }
 }
 
-/// `refresh_cached` by the one-pass x86 kernel; with `act` also the head's
+/// `refresh_cached` by the one-pass kernel; with `act` also the head's
 /// L1 input and (`EVAL`) output sum of the result. `None` (nothing done)
 /// when the row type or the CPU has no such kernel.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn refresh_fused<const EVAL: bool, R: FtRow>(
@@ -1728,11 +1727,13 @@ fn npm_change<L: Layout>(board: &Board, mv: Move, mover: Color) -> [i32; 2] {
 /// buckets (`L::REFRESH`) also each perspective's king context after the
 /// move and whether it needs a refresh; `bb` (the post-move pieces) is only
 /// written when one does.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Slot {
     delta: Delta,
     ctx: [KingCtx; 2],
     refresh: [bool; 2],
+    /// Which perspectives of this ply's accumulator are computed (bit `pi`).
+    valid: Cell<u8>,
     bb: PieceBBs,
 }
 
@@ -1741,34 +1742,42 @@ impl Slot {
         delta: Delta::EMPTY,
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
+        valid: Cell::new(0),
         bb: [[0; 6]; 2],
     };
+
+    #[inline(always)]
+    fn has(&self, pi: usize) -> bool {
+        self.valid.get() >> pi & 1 != 0
+    }
 }
 
 /// Per-board NNUE state: the net and one accumulator per ply, for king
 /// layout `L` (the active one unless a test picks another).
 ///
 /// Updates are lazy: `push_move` only records the move's feature delta, and
-/// `evaluate` materialises the missing accumulators bottom-up from the last
-/// computed one. Nodes that never evaluate (TT cutoffs, eval-cache hits,
-/// checks, repetitions) then cost no accumulator work at all. The values
-/// are identical to eager updating: the same wrapping adds in the same chain.
+/// `evaluate` fills in what the position needs, each perspective on its own:
+/// from the nearest ply below that has it, or from the last ply that
+/// refreshes it (what lies below that ply is then not needed). Nodes that
+/// never evaluate (TT cutoffs, eval-cache hits, checks, repetitions) cost no
+/// accumulator work at all. The values are identical to eager updating:
+/// wrapping sums over the same pieces.
 #[derive(Clone)]
 pub(crate) struct NnueState<L: Layout = Active> {
     net: Arc<Network>,
-    /// `accs[..=computed]` hold valid accumulators for the current line;
-    /// `computed <= top` always. Behind a RefCell so `evaluate(&self)` can
-    /// fill in the pending entries.
+    /// One record per ply, `stack[0]` always with a valid accumulator.
+    /// `accs` is behind a RefCell so `evaluate(&self)` can fill it in.
     stack: RefCell<Vec<Slot>>,
     /// The accumulator of each ply of `stack`, kept apart so the small
     /// per-ply records that `push_move` writes on every move stay dense
     /// (and cache-resident) instead of one per 6 KB accumulator.
-    accs: RefCell<Vec<Accumulator>>,
-    computed: Cell<usize>,
+    /// In huge pages, like the finny table: both are read and written by
+    /// every evaluation. `accs.len() >= stack.len()`.
+    accs: RefCell<HugeBuf<Accumulator>>,
     top: usize,
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
-    cache: RefCell<Vec<CacheEntry>>,
+    cache: RefCell<HugeBuf<CacheEntry>>,
     _layout: PhantomData<L>,
 }
 
@@ -1783,20 +1792,16 @@ impl<L: Layout> Eq for NnueState<L> {}
 impl<L: Layout> NnueState<L> {
     pub(crate) fn new(net: Arc<Network>, board: &Board) -> Self {
         assert_eq!(net.kb, L::KB, "net has {} king buckets, layout needs {}", net.kb, L::KB);
-        let cache = if L::REFRESH {
-            vec![CacheEntry { acc: net.ft_b, bb: [[0; 6]; 2] }; 2 * L::KB * 2]
-        } else {
-            Vec::new()
-        };
+        // SAFETY (both): all-zero is a valid `CacheEntry` / `Accumulator`.
+        let mut cache = unsafe { if L::REFRESH { head::hot_table::<CacheEntry>(2 * L::KB * 2) } else { HugeBuf::zeroed(0) } };
+        cache.iter_mut().take(2 * L::KB * 2).for_each(|e| e.acc = net.ft_b);
+        let accs = unsafe { head::hot_table::<Accumulator>(1) };
         let mut v = Vec::with_capacity(256);
         v.push(Slot::EMPTY);
-        let mut a = Vec::with_capacity(256);
-        a.push(Accumulator::ZERO);
         let mut s = Self {
             net,
             stack: RefCell::new(v),
-            accs: RefCell::new(a),
-            computed: Cell::new(0),
+            accs: RefCell::new(accs),
             top: 0,
             cache: RefCell::new(cache),
             _layout: PhantomData,
@@ -1805,11 +1810,22 @@ impl<L: Layout> NnueState<L> {
         s
     }
 
-    /// Rebuild from scratch and reset the stack to one entry.
+    /// Whether this state evaluates with `net`.
+    pub(crate) fn uses(&self, net: &Arc<Network>) -> bool {
+        Arc::ptr_eq(&self.net, net)
+    }
+
+    /// Whether both states evaluate with the same net.
+    pub(crate) fn same_net(&self, other: &Self) -> bool {
+        self.uses(&other.net)
+    }
+
+    /// Rebuild from scratch and reset the stack to one entry. The finny table
+    /// stays: its entries hold for the net, whatever the position.
     pub(crate) fn refresh(&mut self, board: &Board) {
         self.top = 0;
-        self.computed.set(0);
         let stack = self.stack.get_mut();
+        stack[0].valid.set(BOTH);
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
@@ -1831,11 +1847,18 @@ impl<L: Layout> NnueState<L> {
         if self.top == stack.len() {
             cold_path();
             stack.push(Slot::EMPTY);
-            self.accs.get_mut().push(Accumulator::ZERO);
+            let accs = self.accs.get_mut();
+            if self.top == accs.len() {
+                // SAFETY: all-zero is a valid `Accumulator`.
+                let mut more = unsafe { HugeBuf::zeroed(2 * accs.len()) };
+                more[..accs.len()].copy_from_slice(accs);
+                *accs = more;
+            }
         }
         let (below, above) = stack.split_at_mut(self.top);
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
+        slot.valid.set(0);
         if L::REFRESH {
             let delta = &slot.delta;
             slot.ctx = below[self.top - 1].ctx;
@@ -1912,13 +1935,10 @@ impl<L: Layout> NnueState<L> {
         }
     }
 
-    /// Start loading the feature rows the pending update of the current
-    /// ply will read (when it is the only pending one). A pure hint.
+    /// Start loading the feature rows the current ply's own update will read
+    /// (a refresh finds its rows later). A pure hint.
     #[inline]
     pub(crate) fn prefetch_pending(&self) {
-        if self.computed.get() + 1 != self.top {
-            return;
-        }
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
         let (rows, stride) = self.net.row_layout();
@@ -1939,33 +1959,40 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn pop(&mut self) {
         self.top -= 1;
-        if self.computed.get() > self.top {
-            self.computed.set(self.top);
-        }
     }
 
-    /// Bring `stack[..=top]` up to date.
+    /// Compute the accumulator of the current ply where it is missing.
     #[inline]
     fn materialise(&self) {
-        self.materialise_to(self.top);
+        let stack = self.stack.borrow();
+        let need = BOTH & !stack[self.top].valid.get();
+        if need != 0 {
+            self.materialise_at(&stack, self.top, need);
+        }
     }
 
-    /// Bring `stack[..=target]` up to date (`target <= top`).
-    #[inline]
-    fn materialise_to(&self, target: usize) {
-        let mut k = self.computed.get();
-        if k >= target {
-            return;
+    /// Compute the perspectives `need` (bits, not valid yet) of ply `target`,
+    /// and of the plies they follow from: each up from the nearest ply that
+    /// has it or refreshes it.
+    #[inline(never)]
+    fn materialise_at(&self, stack: &[Slot], target: usize, need: u8) {
+        // Down to the first ply to compute, noting who starts where.
+        let mut first = [target + 1; 2];
+        for (pi, first) in first.iter_mut().enumerate() {
+            if need >> pi & 1 != 0 {
+                *first = target;
+                while !(L::REFRESH && stack[*first].refresh[pi]) && !stack[*first - 1].has(pi) {
+                    *first -= 1;
+                }
+            }
         }
-        let stack = self.stack.borrow();
         let mut accs = self.accs.borrow_mut();
-        let net = &*self.net;
-        while k < target {
-            let (lo, hi) = accs.split_at_mut(k + 1);
-            apply_delta::<L>(net, &lo[k], &mut Dst { m: &stack[k + 1], acc: &mut hi[0] }, &self.cache);
-            k += 1;
+        for k in first[0].min(first[1])..=target {
+            let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
+            let (lo, hi) = accs.split_at_mut(k);
+            apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0] }, &self.cache, pis);
+            stack[k].valid.set(stack[k].valid.get() | pis);
         }
-        self.computed.set(k);
     }
 
     /// Score from the side to move's point of view, in centipawns, for a
@@ -1973,41 +2000,53 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
-        if self.computed.get() < self.top && net.small_out {
-            // Bring all but the last pending ply up to date, then update
-            // both perspectives for that ply and take their output sums in
-            // the same pass over the lanes.
-            self.materialise_to(self.top - 1);
+        let stack = self.stack.borrow();
+        let m = &stack[self.top];
+        if m.valid.get() == 0 && net.small_out {
+            // Bring the ply below up to date where this one builds on it,
+            // then update both perspectives for this ply and take their
+            // output sums in the same pass over the lanes.
             let k = self.top - 1;
+            let mut need = BOTH & !stack[k].valid.get();
+            if need != 0 {
+                if L::REFRESH {
+                    need &= !(m.refresh[0] as u8 | (m.refresh[1] as u8) << 1);
+                }
+                if need != 0 {
+                    self.materialise_at(&stack, k, need);
+                }
+            }
+            m.valid.set(BOTH);
             let b = bucket(pieces);
-            let stack = self.stack.borrow();
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
-            let mut dst = Dst { m: &stack[self.top], acc: &mut hi[0] };
+            let mut dst = Dst { m, acc: &mut hi[0] };
             if HEAD {
                 // The update also writes the head's L1 input (and, unless
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
                     sc.n = 0;
                     let sum = if head::SKIP {
-                        apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc))
+                        apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     } else {
-                        apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc))
+                        apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     };
-                    self.computed.set(self.top);
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
                     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
                 });
             }
-            let sum = apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, None);
-            self.computed.set(self.top);
+            let sum = apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, None, BOTH);
             return finish(net, b, sum);
         }
+        drop(stack);
         self.materialise();
         let accs = self.accs.borrow();
         evaluate_acc(net, &accs[self.top], stm, pieces)
     }
 }
+
+/// Both perspectives, as bits (`Slot::valid`, `pis` of `apply_delta_with`).
+const BOTH: u8 = 3;
 
 /// Where a pending ply's update reads its record and writes its accumulator.
 struct Dst<'a> {
@@ -2018,31 +2057,34 @@ struct Dst<'a> {
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
 /// pass; a perspective marked for refresh is rebuilt from the finny table.
 #[inline(always)]
-fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<Vec<CacheEntry>>) {
-    apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None);
+fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<HugeBuf<CacheEntry>>, pis: u8) {
+    apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None, pis);
 }
 
 /// `apply_delta`, and with `EVAL` also the output sum of the result for
 /// side to move `stm` and output bucket `b` (requires `net.small_out`),
 /// fused into the update pass. Without `EVAL` it returns 0. With `act`
 /// (`HEAD`), also the head's pairwise L1 input of the result (stm half
-/// first; `act.n` counts the nonzero chunks, start it at 0).
+/// first; `act.n` counts the nonzero chunks, start it at 0). Only the
+/// perspectives in `pis` are updated; with `EVAL` it must be `BOTH`.
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn apply_delta_with<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
     match net.ft_kind() {
-        ROW_I16 => apply_delta_i16::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        ROW_PAIR32 => apply_delta_pair::<L, EVAL>(net, src, dst, cache, stm, b, act),
-        _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act),
+        ROW_I16 => apply_delta_i16::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
+        ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
+        ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
+        ROW_PAIR32 => apply_delta_pair::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
+        _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
     }
 }
 
@@ -2053,12 +2095,13 @@ fn apply_delta_i16<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The i10-row instance, out of line like `apply_delta_i8`.
@@ -2067,12 +2110,13 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The paired-row instance, out of line like `apply_delta_i8`.
@@ -2081,12 +2125,13 @@ fn apply_delta_pair<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I8x4Pair<32>>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, I8x4Pair<32>>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The i8x4-row instance, out of line like `apply_delta_i8`.
@@ -2095,12 +2140,13 @@ fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I8x4>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, I8x4>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The i8-row instance, out of line: one of five, and only one is used.
@@ -2109,12 +2155,13 @@ fn apply_delta_i8<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, [i8; H]>(net, src, dst, cache, stm, b, act)
+    apply_delta_t::<L, EVAL, [i8; H]>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// `apply_delta_with` for feature rows of type `R`.
@@ -2123,21 +2170,34 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<Vec<CacheEntry>>,
+    cache: &RefCell<HugeBuf<CacheEntry>>,
     stm: Color,
     b: usize,
     mut act: Option<&mut head::Scratch>,
+    pis: u8,
 ) -> i64 {
     let m = dst.m;
     let d = &m.delta;
     let mut sum = 0i64;
+    #[cfg(target_arch = "x86_64")]
+    if pis == BOTH && !(L::REFRESH && m.refresh[1]) && head::kernels::pw512() != 0 {
+        // The second perspective's rows load while the first is updated. Only
+        // on Zen 5: Broadwell, with far fewer loads under way, lost 0.5%.
+        let k = if L::REFRESH { m.ctx[1] } else { KingCtx::ZERO };
+        for i in 0..d.n {
+            prefetch_row_tail(R::get(net, d.row(1, i, k)) as *const R as *const u8, std::mem::size_of::<R>());
+        }
+    }
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+        if !EVAL && pis >> pi & 1 == 0 {
+            continue;
+        }
         let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
                 if let Some(x) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut()) {
@@ -2215,6 +2275,16 @@ fn prefetch_row(p: *const u8) {
         }
         #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         let _ = line;
+    }
+}
+
+/// Request the lines of a feature row that `prefetch_row` left out.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn prefetch_row_tail(p: *const u8, bytes: usize) {
+    for i in (PREFETCH_BYTES..bytes).step_by(PREFETCH_STRIDE) {
+        // SAFETY: a prefetch is a hint that never faults or writes memory.
+        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.wrapping_add(i) as *const i8) };
     }
 }
 
@@ -3474,7 +3544,7 @@ mod tests {
 
     /// `diff_rows` names exactly the rows `feature_ck` does, for random
     /// placements (up to 32 pieces), both perspectives, buckets and mirrors.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn diff_rows_matches_feature_ck() {
         let net = Network::embedded();
@@ -3696,6 +3766,7 @@ mod tests {
         let mut next = rng(4242);
         let mut legal = Vec::new();
         let mut crossings = [0usize; 2];
+        let mut halves = 0usize;
         let fens = [
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
             "r1bqk2r/pP3ppp/2n2n2/3pp3/1b1PP3/2N2N2/P1P2PPP/R1BQKB1R w KQkq - 0 1",
@@ -3742,13 +3813,85 @@ mod tests {
             while let Some((mv, undo)) = history.pop() {
                 board.undo_move(mv, undo);
                 st.pop();
-                if next() % 4 == 0 {
+                let half = matches!(st.stack.borrow()[st.top].valid.get(), 1 | 2);
+                halves += half as usize;
+                if half || next() % 4 == 0 {
                     let full = Accumulator::refresh_with::<L>(&net, &board);
+                    let (stm, n) = (board.side_to_move, board.bb.occ_all().count_ones());
+                    assert_eq!(st.evaluate(stm, n), evaluate_acc(&net, &full, stm, n), "undo {}", move_to_uci(mv));
                     assert!(st.current().v == full.v, "undo {}", move_to_uci(mv));
                 }
             }
         }
+        // Plies with one perspective computed: a later ply refreshed the other.
+        assert!(halves > 100, "{halves}");
         assert!(crossings[0] > 100 && crossings[1] > 100, "{crossings:?}");
+    }
+
+    /// A kept net state is right on a new position, and is not used for
+    /// another net; `clone_with_net_state` leaves the board as it was.
+    #[test]
+    fn kept_net_state_is_rebuilt() {
+        let net = Arc::new(Network::embedded());
+        let mut changed = Network::embedded();
+        changed.ft_b[0] += 9;
+        let changed = Arc::new(changed);
+        let right = |b: &Board, net: &Arc<Network>| {
+            let st = b.nnue.as_ref().unwrap();
+            st.uses(net) && st.current().v == Accumulator::refresh_with::<Active>(net, b).v
+        };
+        let mut spare = None;
+        for (i, fen) in ["8/2k5/8/8/3Q4/8/5K2/8 w - - 0 1", "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "4k3/pppp4/8/8/8/8/4PPPP/4K3 w - - 0 1"]
+            .iter()
+            .cycle()
+            .take(12)
+            .enumerate()
+        {
+            let net = if i / 4 == 1 { &changed } else { &net };
+            let mut board = Board::new();
+            board.set_fen(fen);
+            board.attach_nnue(Some(net.clone()));
+            let mut copy = board.clone_with_net_state(spare.take());
+            assert!(right(&board, net) && right(&copy, net), "{i}");
+            let mut moves = Vec::new();
+            for _ in 0..5 {
+                copy.generate_legal_moves(false, &mut moves);
+                copy.make_move(moves[i % moves.len()]);
+                assert!(right(&copy, net), "{i}");
+            }
+            spare = copy.nnue.take();
+            // The same through `attach_nnue`, which keeps the state too.
+            board.attach_nnue(Some(changed.clone()));
+            assert!(right(&board, &changed), "{i}");
+        }
+        let mut hce = Board::new();
+        hce.attach_nnue(None);
+        assert!(hce.clone_with_net_state(spare).nnue.is_none());
+    }
+
+    /// Accumulators below survive the growth of the stack (a long game).
+    #[test]
+    fn long_lines_keep_their_accumulators() {
+        let net = Arc::new(Network::embedded());
+        let mut board = Board::new();
+        board.set_fen("4k2r/8/8/8/8/8/8/R3K3 w - - 0 1");
+        board.attach_nnue(Some(net.clone()));
+        let (mut line, mut moves) = (Vec::new(), Vec::new());
+        let check = |b: &Board| assert!(b.nnue.as_ref().unwrap().current().v == Accumulator::refresh_with::<Active>(&net, b).v);
+        for ply in 0..1200 {
+            board.generate_legal_moves(false, &mut moves);
+            // One step along a file: the pieces stand on files of their own, so nothing is captured.
+            let step = |m: &&Move| m.from() % 8 == m.to() % 8 && (m.from() / 8).abs_diff(m.to() / 8) == 1;
+            let mv = *moves.iter().find(step).unwrap_or(&moves[0]);
+            line.push((mv, board.make_move(mv)));
+            if ply % 3 != 0 {
+                check(&board);
+            }
+        }
+        while let Some((mv, undo)) = line.pop() {
+            board.undo_move(mv, undo);
+            check(&board);
+        }
     }
 
     #[test]

@@ -50,6 +50,13 @@ Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
   in positions seen from `--lambda` to `X` over the run; the epoch line logs
   the current value. Validation loss keeps using `--lambda`, so val losses
   stay comparable across arms.
+- `--npm-skip 30:0.4,54:0,63:0.6`: the loader drops a position with a fixed
+  probability for its non-pawn material (N, B 3; R 5; Q 9; both sides, 62 at
+  the start): 0.4 below 30, 0 for 30-53, 0.6 for 54-62. Applied after
+  `--wdl-skip`, with its own random stream from `--seed`; dropped positions do
+  not count as trained. Each epoch line gives the shares before and after. Off
+  by default, and then nothing changes. `eval --dump F` writes one f32 per
+  record (cp, side to move) for losses per band.
 - `--wdl-skip S`: the loader drops a position with probability
   `min(1, S * d^3)`, `d = |result - sigmoid(score / 400)|` (how strongly the
   game result contradicts the stored score), and refills the batch. Its own

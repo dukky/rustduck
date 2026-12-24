@@ -215,14 +215,28 @@ pub(crate) struct OutW {
     /// (exact for |w| <= 127, all they are used for). In `lane` order, the
     /// vectors `b0` (second half, pairs i..i + 16) and `a0` (first half)
     /// share 32 bytes, `b0` in the even ones, then so do `b1` and `a1`.
+    /// On AArch64 (`neon`) plainly `w + 128`, to be read as u8.
     b: [i8; H],
+    /// `w` in bytes, for CPUs with `usdot`.
+    #[cfg(target_arch = "aarch64")]
+    signed: [i8; H],
 }
 
 impl OutW {
-    pub(crate) const ZERO: Self = Self { w: [0; H], b: [0; H] };
+    pub(crate) const ZERO: Self = Self {
+        w: [0; H],
+        b: [0; H],
+        #[cfg(target_arch = "aarch64")]
+        signed: [0; H],
+    };
 
     pub(crate) fn new(w: &[i16]) -> Self {
-        let mut o = Self { w: w.try_into().expect("H output weights"), b: [0; H] };
+        let mut o = Self { w: w.try_into().expect("H output weights"), ..Self::ZERO };
+        #[cfg(target_arch = "aarch64")]
+        for (i, &w) in w.iter().enumerate() {
+            (o.b[i], o.signed[i]) = ((w as u8 ^ 0x80) as i8, w as i8);
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         for (block, b) in w.chunks_exact(64).zip(o.b.chunks_exact_mut(64)) {
             for l in 0..32 {
                 b[2 * l] = block[32 + l] as i8;
@@ -499,18 +513,34 @@ impl HeadNet {
         unsafe {
             let (zero, one) = (vdupq_n_f32(0.0), vdupq_n_f32(1.0));
             let mut u = [0.0f32; H1];
+            // Bit k: u[k] > 0. Lane l of vector q is bit 4 (q % 4) + l of m[q / 4].
+            let mut m = [vdupq_n_u32(0); H1 / 16];
+            let bits = vld1q_u32([1u32 << 28, 2 << 28, 4 << 28, 8 << 28].as_ptr());
             let inv = vdupq_n_f32(1.0 / Z1_DIV);
             for q in 0..H1 / 4 {
                 let z = vaddq_f32(vmulq_f32(vcvtq_f32_s32(vld1q_s32(z1.as_ptr().add(4 * q))), inv), vld1q_f32(self.b1[b].as_ptr().add(4 * q)));
                 let c = vminq_f32(vmaxq_f32(z, zero), one);
                 vst1q_f32(u.as_mut_ptr().add(4 * q), vmulq_f32(c, c));
+                m[q / 4] = vsriq_n_u32::<4>(vandq_u32(vcgtq_f32(c, zero), bits), m[q / 4]);
             }
             let w2 = &self.w2[b];
             let mut z2 = [vdupq_n_f32(0.0); H2 / 4];
             for (r, z) in z2.iter_mut().enumerate() {
                 *z = vld1q_f32(self.b2[b].as_ptr().add(4 * r));
             }
-            for k in 0..KA {
+            // The neurons that are off (12 of 32 on average) add w * 0 to every
+            // z2, which changes no value; it can turn a -0 into +0, and the
+            // clamp below does that anyway.
+            let mut on = 0u32;
+            for (q, &m) in m.iter().enumerate() {
+                on |= (vaddvq_u32(m) >> 16) << (16 * q);
+            }
+            if SKIP {
+                on &= !(1 << (H1 - 1));
+            }
+            while on != 0 {
+                let k = on.trailing_zeros() as usize;
+                on &= on - 1;
                 let uk = vdupq_n_f32(u[k]);
                 for (r, z) in z2.iter_mut().enumerate() {
                     *z = vaddq_f32(*z, vmulq_f32(vld1q_f32(w2[k].as_ptr().add(4 * r)), uk));
@@ -754,6 +784,11 @@ pub(crate) mod scalar {
     }
 }
 
+/// The byte kernels for AArch64 with `dotprod`.
+#[cfg(target_arch = "aarch64")]
+#[path = "nnue_head_neon.rs"]
+mod neon;
+
 #[cfg(target_arch = "aarch64")]
 pub(crate) mod kernels {
     use super::*;
@@ -829,6 +864,20 @@ pub(crate) mod kernels {
             return scalar::update_pw_t::<DOT, T>(out, src, adds, subs, w, x, base, nnz, n);
         }
         // Fixed row counts, so the row loops unroll.
+        if T::NARROW && !T::LO2 && dotprod() {
+            // SAFETY: the CPU features were checked.
+            unsafe {
+                match (adds.len(), subs.len(), DOT && i8mm()) {
+                    (1, 1, true) => return neon::update_pw_mm::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
+                    (1, 2, true) => return neon::update_pw_mm::<DOT, 1, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                    (2, 2, true) => return neon::update_pw_mm::<DOT, 2, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                    (1, 1, _) => return neon::update_pw::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
+                    (1, 2, _) => return neon::update_pw::<DOT, 1, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                    (2, 2, _) => return neon::update_pw::<DOT, 2, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
+                    _ => {}
+                }
+            }
+        }
         match (adds.len(), subs.len()) {
             (1, 1) => update_pw_n::<DOT, 1, 1, T>(out, src, adds, subs, w, x, base, nnz, n),
             (1, 2) => update_pw_n::<DOT, 1, 2, T>(out, src, adds, subs, w, x, base, nnz, n),
@@ -931,6 +980,53 @@ pub(crate) mod kernels {
         }
     }
 
+    /// `neon::refresh_pw`; `None` (and nothing done) for rows that are not
+    /// 8-bit and CPUs without the dot product.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn refresh_pw_t<const DOT: bool, const ACT: bool, T: FtRow>(
+        acc: &mut [i16; H],
+        out: &mut [i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        w: &OutW,
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        n: usize,
+    ) -> Option<(i64, usize)> {
+        if !(T::NARROW && !T::LO2 && T::PAIR == 0 && dotprod()) {
+            return None;
+        }
+        // SAFETY: the CPU features were checked.
+        Some(unsafe {
+            if DOT && i8mm() {
+                neon::refresh_pw_mm::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
+            } else {
+                neon::refresh_pw::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
+            }
+        })
+    }
+
+    /// Every refresh kernel this CPU can run, by name (tests).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub(crate) fn refresh_pw_all<const DOT: bool, const ACT: bool, T: FtRow>(
+        acc: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        w: &OutW,
+        base: usize,
+        n: usize,
+    ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
+        let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
+        let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
+        match refresh_pw_t::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n) {
+            Some((sum, m)) => vec![("neon", a, o, x, sum, nnz[n..m].to_vec())],
+            None => Vec::new(),
+        }
+    }
+
     #[inline(always)]
     fn dotprod() -> bool {
         if cfg!(target_feature = "dotprod") {
@@ -938,6 +1034,15 @@ pub(crate) mod kernels {
         }
         static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *HAVE.get_or_init(|| std::arch::is_aarch64_feature_detected!("dotprod"))
+    }
+
+    /// Not on the M1, which released Mac builds must run on: asked at run
+    /// time. `RUSTDUCK_NO_I8MM=1` turns it off, to test the M1's kernels.
+    #[inline(always)]
+    fn i8mm() -> bool {
+        static HAVE: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| std::arch::is_aarch64_feature_detected!("i8mm") && crate::env_var("NO_I8MM").is_err());
+        *HAVE
     }
 
     #[inline(always)]
@@ -1772,41 +1877,45 @@ pub(crate) mod kernels {
                     _mm256_cvtepi8_epi16(_mm_loadu_si128((*$r as *const T as *const u8).add($o) as *const __m128i))
                 };
             }
-            // Paired rows (`I8x4Pair`): `$a` and `$s` hold the same lanes of an
-            // added and a subtracted row, byte 128 = weight 0.
-            let none = _mm256_set1_epi8(-128);
-            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
-            macro_rules! bytes {
-                ($r:expr, $o:expr) => {
-                    _mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i)
-                };
+            // Paired rows (`I8x4Pair`): one list of (added, subtracted) rows, the
+            // shorter side filled up with the zero row, so each walk is one loop.
+            let mut pairs = [std::mem::MaybeUninit::<[*const u8; 2]>::uninit(); 64];
+            let m = if T::PAIR != 0 { adds.len().max(subs.len()) } else { 0 };
+            assert!(m <= pairs.len());
+            for (k, p) in pairs[..m].iter_mut().enumerate() {
+                let row = |r: &[&T]| r.get(k).map_or_else(|| T::zero_row() as *const T, |&r| r as *const T) as *const u8;
+                p.write([row(adds), row(subs)]);
             }
-            // One pair of rows on 128 lanes, `$a` and `$s` being their
-            // `$q`-th 32 bytes, as `ftp::x86::pairs256`.
+            let pairs = std::slice::from_raw_parts(pairs.as_ptr().cast::<[*const u8; 2]>(), m);
+            const LOOK_AHEAD: usize = 256;
+            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            // The `$q`-th 32 bytes of a pair of rows, as `ftp::x86::pairs256`.
+            // Written out for each `$q`: as a loop it was unrolled in some
+            // builds and kept the sums in memory in others.
             macro_rules! pair {
-                ($d:ident, $q:ident, $a:expr, $s:expr) => {
-                    for $q in 0..4 {
-                        let (a, s) = ($a, $s);
-                        $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
-                        $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
-                    }
-                };
+                ($d:ident, $a:ident, $s:ident, $($q:literal)*) => {$(
+                    let a = _mm256_load_si256($a.add(32 * $q) as *const __m256i);
+                    let s = _mm256_load_si256($s.add(32 * $q) as *const __m256i);
+                    $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
+                    $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
+                )*};
             }
             // 128 lanes (64 pairs) per walk over the rows: as many sums as fit
             // the registers, so the row loops run as few times as possible.
             for i in (0..HALF).step_by(64) {
                 let mut d = [lo; 8];
                 if T::PAIR != 0 {
-                    // The longer list's extra rows go with zero weights.
-                    let m = adds.len().min(subs.len());
-                    for (a, s) in adds.iter().zip(subs) {
-                        pair!(d, q, bytes!(a, 2 * i + 32 * q), bytes!(s, 2 * i + 32 * q));
-                    }
-                    for a in &adds[m..] {
-                        pair!(d, q, bytes!(a, 2 * i + 32 * q), none);
-                    }
-                    for s in &subs[m..] {
-                        pair!(d, q, none, bytes!(s, 2 * i + 32 * q));
+                    for &[a, s] in pairs {
+                        // Ask for each row's lines two steps ahead: with a dozen
+                        // rows at once the hardware prefetcher keeps up on Zen 5
+                        // but not on Intel servers. Past a row's end it is a
+                        // harmless hint.
+                        for r in [a, s] {
+                            _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + LOOK_AHEAD) as *const i8);
+                            _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + LOOK_AHEAD + 64) as *const i8);
+                        }
+                        let (a, s) = (a.add(2 * i), s.add(2 * i));
+                        pair!(d, a, s, 0 1 2 3);
                     }
                 } else {
                     for r in adds {
@@ -2454,7 +2563,7 @@ mod tests {
 
     /// The one-pass refresh kernels against scalar sums, for 0 to 32 rows a
     /// side, full-range weights (so the i16 lanes wrap) and all-zero chunks.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn check_refresh<T: crate::nnue::FtRow>(as_row: fn(&[i8; H]) -> Box<T>) {
         let mut r = rng(41);
         let rows: Vec<Box<T>> = (0..64)
@@ -2471,8 +2580,8 @@ mod tests {
             *x = (r() % 255) as i16 - 127;
         }
         let ow = OutW::new(&w);
-        let counts = [(0, 0), (1, 0), (0, 1), (1, 1), (3, 2), (4, 4), (5, 9), (16, 16), (17, 3), (2, 31), (32, 32)];
-        for t in 0..66 {
+        let counts = [(0, 0), (1, 0), (0, 1), (1, 1), (1, 2), (2, 2), (3, 2), (4, 4), (5, 9), (16, 16), (17, 3), (2, 31), (32, 32)];
+        for t in 0..78 {
             let (na, ns) = counts[t % counts.len()];
             let adds: Vec<&T> = (0..na).map(|i| &*rows[(i + t) % 64]).collect();
             let subs: Vec<&T> = (0..ns).map(|i| &*rows[(i + t + 32) % 64]).collect();
@@ -2514,12 +2623,20 @@ mod tests {
                 assert!(!need || ran.contains(&"avx512"), "AVX-512 refresh kernel not tested");
             }
             same(true, dot, all);
+            if matches!((na, ns), (1, 1) | (1, 2) | (2, 2)) {
+                // The per-move update with 8-bit rows (the CPU's own kernel).
+                let (mut o, mut gx, mut gn) = ([0i16; H], [0u8; HALF], [0u16; NNZ_BUF]);
+                let got = kernels::update_pw_t::<true, T>(&mut o, &acc, &adds, &subs, &ow, &mut gx, base, &mut gn, n0);
+                assert_eq!((got, o == want, gx == x, &gn[n0..n]), ((dot, n), true, true, &nz[n0..n]), "update, case {t}");
+                let got = kernels::update_pw_t::<false, T>(&mut o, &acc, &adds, &subs, &ow, &mut gx, base, &mut gn, n0);
+                assert_eq!((got, o == want, gx == x), ((0, n), true, true), "update without sum, case {t}");
+            }
             same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &ow, base, n0));
             same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &ow, base, n0));
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn fused_refresh_matches_scalar() {
         use crate::nnue::{pair_pos, I8x4, I8x4Pair};

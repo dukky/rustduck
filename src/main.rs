@@ -6,6 +6,7 @@ mod emit;
 mod eval;
 mod evalcache;
 mod eval_params;
+mod hugebox;
 mod hugemem;
 mod movegen;
 mod nnue;
@@ -601,7 +602,7 @@ impl Board {
 
         self.eval_acc = self.recompute_eval_acc();
         self.bb = self.recompute_bb();
-        // Same rule as make_move: drop an en passant square no pawn can capture
+        // Same rule as make_move: drop an en passant square no pawn may capture
         // on, and one that no double push can have left behind.
         let capturer = self.side_to_move;
         self.en_passant = self.en_passant.filter(|&ep| {
@@ -628,7 +629,31 @@ impl Board {
         if self.hce_live {
             self.eval_acc = self.recompute_eval_acc();
         }
-        self.nnue = net.map(|n| Box::new(nnue::NnueState::new(n, self)));
+        let old = self.nnue.take();
+        self.nnue = net.map(|n| match old {
+            Some(mut st) if st.uses(&n) => {
+                st.refresh(self);
+                st
+            }
+            _ => Box::new(nnue::NnueState::new(n, self)),
+        });
+    }
+
+    /// A copy of the board for a helper thread. `spare` is the net state that
+    /// thread used last time: rebuilt for this position when the net is still
+    /// the same, so its large tables are not allocated on every `go`.
+    fn clone_with_net_state(&mut self, spare: Option<Box<nnue::NnueState>>) -> Self {
+        let own = self.nnue.take();
+        let mut copy = self.clone();
+        copy.nnue = own.as_ref().map(|own| match spare {
+            Some(mut st) if st.same_net(own) => {
+                st.refresh(&copy);
+                st
+            }
+            _ => own.clone(),
+        });
+        self.nnue = own;
+        copy
     }
 
     /// Keep the handcrafted accumulator live with a net attached, for the
@@ -791,17 +816,40 @@ impl Board {
         (check_count, evasion_mask, pin_masks)
     }
 
-    /// Whether a `capturer` pawn stands beside the pawn just double-pushed to `pushed_to`.
+    /// Whether `capturer` may legally take, en passant, the pawn just
+    /// double-pushed to `pushed_to`. Nearly always settled by the first test.
+    #[inline(always)]
     fn ep_capturable(&self, pushed_to: u8, capturer: Color) -> bool {
-        let file = pushed_to % 8;
-        let mut beside = 0u64;
-        if file > 0 {
-            beside |= 1u64 << (pushed_to - 1);
+        let pushed = 1u64 << pushed_to;
+        let beside = ((pushed & !0x0101_0101_0101_0101) >> 1) | ((pushed & !0x8080_8080_8080_8080) << 1);
+        let pawns = self.bb.pieces[color_index(capturer)][0] & beside;
+        pawns != 0 && self.ep_legal(pushed_to, capturer, pawns)
+    }
+
+    /// Whether one of `pawns`, which stand beside `pushed_to`, can take without
+    /// leaving its king attacked.
+    #[cold]
+    #[inline(never)]
+    fn ep_legal(&self, pushed_to: u8, capturer: Color, mut pawns: u64) -> bool {
+        use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        let Some(king) = self.king_square(capturer) else { return true };
+        let k = king as usize;
+        let e = color_index(capturer.opposite());
+        let enemy = &self.bb.pieces[e];
+        let pushed = 1u64 << pushed_to;
+        let target = if capturer == Color::White { pushed << 8 } else { pushed >> 8 };
+        if (PAWN_ATTACKERS[e][k] & enemy[0] & !pushed) | (KNIGHT_ATTACKS[k] & enemy[1]) != 0 {
+            return false;
         }
-        if file < 7 {
-            beside |= 1u64 << (pushed_to + 1);
+        while pawns != 0 {
+            let from = pawns & pawns.wrapping_neg();
+            pawns ^= from;
+            let occ = (self.bb.occ_all() ^ from ^ pushed) | target;
+            if (bishop_attacks(k, occ) & (enemy[2] | enemy[4])) | (rook_attacks(k, occ) & (enemy[3] | enemy[4])) == 0 {
+                return true;
+            }
         }
-        self.bb.pieces[color_index(capturer)][0] & beside != 0
+        false
     }
 
     fn make_move(&mut self, mv: Move) -> Undo {
@@ -890,10 +938,10 @@ impl Board {
         if moving_piece.kind == PieceType::Pawn {
             let from_rank = mv.from() / 8;
             let to_rank = mv.to() / 8;
-            // Only record the square when an enemy pawn stands beside the
-            // pushed pawn: otherwise no capture is possible, and keeping it
-            // would give the same position two hash keys (1.d4 .. 2.e4 vs
-            // 1.e4 .. 2.d4) and hide repetitions and transpositions.
+            // Only record the square when an enemy pawn can legally take:
+            // otherwise keeping it would give the same position two hash
+            // keys (1.d4 .. 2.e4 vs 1.e4 .. 2.d4) and hide repetitions and
+            // transpositions.
             let double = (moving_piece.color == Color::White && from_rank == 1 && to_rank == 3)
                 || (moving_piece.color == Color::Black && from_rank == 6 && to_rank == 4);
             if double && self.ep_capturable(mv.to(), moving_piece.color.opposite()) {
@@ -1157,8 +1205,8 @@ struct EngineState {
     continuation_history: ContinuationHistoryTable,
     capture_history: CaptureHistoryTable,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
-    pawn_history: Box<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
-    corr: Box<search::CorrectionHistory>,
+    pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
+    corr: hugebox::HugeBox<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
     searches_since_decay: u8,
@@ -1187,7 +1235,9 @@ struct EngineState {
     /// Lazy SMP helper threads' state (Threads - 1 of them, created by the
     /// first multi-threaded `go`). Each keeps its own history, killers, eval
     /// cache and correction history across searches; only `tt` is shared.
-    helpers: Vec<EngineState>,
+    helpers: Vec<hugebox::HugeBox<EngineState>>,
+    /// A helper's net state between searches (see `clone_with_net_state`).
+    net_state: Option<Box<nnue::NnueState>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1226,15 +1276,20 @@ impl EngineState {
         let zobrist = Zobrist::new();
         let book_style = BookStyle::Normal;
         let opening_book = build_opening_book(&zobrist, book_style, None);
+        // Where 2 MB pages are scarce (`hugemem`), the first tables get them:
+        // the net and the eval cache come before the bigger hash table.
+        let nnue_net = Some(std::sync::Arc::new(nnue::Network::embedded()));
+        let eval_cache = evalcache::EvalCache::new();
         Self {
             zobrist,
             tt: TransTable::new(hash_mb),
-            eval_cache: evalcache::EvalCache::new(),
+            eval_cache,
             history: [[[[[0; 64]; 64]; 2]; 2]; 2],
             counter_moves: [[[None; 64]; 64]; 2],
             continuation_history: [[[0; 64]; 6]; 768],
             capture_history: [[[[0; 6]; 64]; 6]; 2],
-            pawn_history: Box::new([[[0; 64]; 12]; search::PAWN_HIST_SLOTS]),
+            // SAFETY: all-zero is a valid table of integers.
+            pawn_history: unsafe { hugebox::HugeBox::zeroed() },
             corr: search::CorrectionHistory::new_boxed(),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
@@ -1250,14 +1305,13 @@ impl EngineState {
             position_history: Vec::new(),
             last_search_nodes: 0,
             move_overhead: 10,
-            nnue_net: Some(std::sync::Arc::new(
-                nnue::Network::embedded(),
-            )),
+            nnue_net,
             use_nnue: true,
             ft_store: nnue::FT_AUTO,
             syzygy: None,
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
+            net_state: None,
         }
     }
 
@@ -1386,6 +1440,7 @@ impl EngineState {
             syzygy: self.syzygy.clone(),
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
+            net_state: None,
         }
     }
 
@@ -1429,7 +1484,7 @@ fn uci_main() {
     let input = spawn_input_reader();
     let mut board = Board::new();
     board.set_startpos();
-    let mut engine = EngineState::new();
+    let mut engine = hugebox::HugeBox::new(EngineState::new());
     // Counts `go` commands in the same order the reader numbered them.
     let mut go_seq = 0u64;
 

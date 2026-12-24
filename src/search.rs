@@ -162,7 +162,7 @@ impl CorrIdx {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct CorrectionHistory {
     /// [side to move][CK_* slice][key slot]
     tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
@@ -171,8 +171,9 @@ pub(crate) struct CorrectionHistory {
 }
 
 impl CorrectionHistory {
-    pub(crate) fn new_boxed() -> Box<Self> {
-        Box::new(Self { tables: [[[0; CORR_SIZE]; CK_COUNT]; 2], cont: [[0; 12 * 64]; 2] })
+    pub(crate) fn new_boxed() -> crate::hugebox::HugeBox<Self> {
+        // SAFETY: all-zero is a valid table of integers.
+        unsafe { crate::hugebox::HugeBox::zeroed() }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -193,6 +194,16 @@ impl CorrectionHistory {
             sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
         }
         sum >> CORR_WEIGHT_SHIFT
+    }
+
+    /// Start loading the entries `correction` will read. A pure hint, given
+    /// before the net runs, whose evaluation then hides the loads.
+    #[inline(always)]
+    fn prefetch(&self, idx: &CorrIdx) {
+        let t = &self.tables[idx.stm];
+        for k in 0..CK_COUNT {
+            crate::tt::prefetch_line(&t[k][idx.slots[k] as usize]);
+        }
     }
 
     /// Raw static eval -> corrected static eval.
@@ -247,7 +258,8 @@ fn update_correction(
     corr_eval: i32,
     bound: Bound,
 ) {
-    if best.abs() >= MATE_SCORE - 2 * MAX_PLY as i32 {
+    // Tablebase and mate scores say who wins, not how far the eval is off.
+    if best.abs() >= syzygy::TB_WIN - MAX_PLY as i32 {
         return;
     }
     if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
@@ -376,6 +388,9 @@ pub(crate) struct Search {
     stop_on_input_close: bool,
     /// A score from a user-selected root subset is not a full-position bound.
     restricted_root: bool,
+    /// Best move of the last root search that did not fail low, for ordering a
+    /// restricted root: that one leaves no table entry to take it from.
+    root_best: Option<Move>,
     pub(crate) killers: [[Option<Move>; 2]; MAX_PLY],
     /// Singular extensions taken on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
@@ -426,6 +441,7 @@ impl Search {
             stop: false,
             stop_on_input_close: false,
             restricted_root: false,
+            root_best: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
@@ -716,7 +732,6 @@ fn tt_refine_eval(tt_entry: Option<crate::tt::TTEntry>, mut se: i32, ply: usize)
     se
 }
 
-#[derive(Default)]
 struct PickerBufs {
     // Share the picker lifetime and allocation pool. Only prior moves
     // need a malus, so a cutoff move never enters either list.
@@ -731,17 +746,28 @@ struct PickerBufs {
 }
 
 impl PickerBufs {
-    /// Empty all lists and make room for as many moves as the generator can
-    /// write, so `push_either` never reallocates.
+    /// Empty lists with room for as many moves as the generator can write, so
+    /// `push_either` never reallocates.
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            quiets_tried: Vec::with_capacity(PICK_CAP),
+            captures_tried: Vec::with_capacity(PICK_CAP),
+            good_captures: Vec::with_capacity(SCORED_CAP),
+            bad_captures: Vec::with_capacity(SCORED_CAP),
+            priority_quiets: QuietList::default(),
+            quiets: QuietList::default(),
+            unscored_quiets: Vec::with_capacity(PICK_CAP),
+        })
+    }
+
+    /// Empty the move lists; they keep the room `new` made.
+    #[inline(always)]
     fn clear(&mut self) {
-        for v in [&mut self.good_captures, &mut self.bad_captures] {
-            v.clear();
-            v.reserve(SCORED_CAP);
-        }
+        self.good_captures.clear();
+        self.bad_captures.clear();
         self.priority_quiets.clear();
         self.quiets.clear();
         self.unscored_quiets.clear();
-        self.unscored_quiets.reserve(PICK_CAP);
     }
 }
 
@@ -828,7 +854,7 @@ impl MovePicker {
         let params = &engine.search_params;
         let mut bufs = PICKER_BUF_POOL
             .with(|pool| pool.borrow_mut().pop())
-            .unwrap_or_default();
+            .unwrap_or_else(PickerBufs::new);
         bufs.clear();
 
         let side = board.side_to_move;
@@ -1085,6 +1111,19 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
     child
 }
 
+/// Start loading the table entries behind all good captures of a new picker:
+/// there are few, and most of them are searched unless the first cuts off.
+/// Only on CPUs that can have many loads under way (see the quiets' prefetch
+/// in `negamax_body`).
+#[inline(always)]
+fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &EngineState) {
+    if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
+        for e in &picker.bufs.good_captures {
+            prefetch_child(key, board, e.mv(), engine);
+        }
+    }
+}
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -1299,7 +1338,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     let (soft_ms, deadline) = if infinite {
         (None, None)
     } else if let Some(ms) = movetime {
-        (None, Some(Instant::now() + Duration::from_millis(ms.max(1))))
+        let ms = ms.saturating_sub(engine.move_overhead).max(1);
+        (None, Some(Instant::now() + Duration::from_millis(ms)))
     } else if let Some(t) = time_left {
         let (soft, hard) = clock_limits(
             t,
@@ -1391,7 +1431,10 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         // `go nodes` limits the total over all threads.
         search.smp = Some(Arc::new(SmpShared::new(search.node_limit)));
         helpers = take_helpers(engine);
-        helper_inputs = helpers.iter().map(|_| (board.clone(), rep_stack.clone(), root_moves.clone())).collect();
+        helper_inputs = helpers
+            .iter_mut()
+            .map(|h| (board.clone_with_net_state(h.net_state.take()), rep_stack.clone(), root_moves.clone()))
+            .collect();
     }
     let smp = search.smp.clone();
     let restricted_root = search.restricted_root;
@@ -1462,12 +1505,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     if let Some(smp) = &smp {
         thread::scope(|scope| {
-            for (i, (h, (b, rs, rm))) in helpers.iter_mut().zip(helper_inputs).enumerate() {
+            for (i, (h, (mut b, rs, rm))) in helpers.iter_mut().zip(helper_inputs).enumerate() {
                 let smp = smp.clone();
                 thread::Builder::new()
                     .name(format!("helper{}", i + 1))
                     .stack_size(8 * 1024 * 1024)
-                    .spawn_scoped(scope, move || helper_search(b, h, rs, rm, depth, hash, smp, i + 1, restricted_root))
+                    .spawn_scoped(scope, move || {
+                        helper_search(&mut b, h, rs, rm, depth, hash, smp, i + 1, restricted_root);
+                        h.net_state = b.nnue.take();
+                    })
                     .expect("spawn a search thread");
             }
             run_main();
@@ -1553,12 +1599,12 @@ fn aspiration_search(
 /// (single-threaded ones included) probe a large stack frame on entry.
 #[inline(never)]
 #[cold]
-fn take_helpers(engine: &mut EngineState) -> Vec<EngineState> {
+fn take_helpers(engine: &mut EngineState) -> Vec<crate::hugebox::HugeBox<EngineState>> {
     let mut helpers = std::mem::take(&mut engine.helpers);
     let want = engine.threads - 1;
     helpers.truncate(want);
     while helpers.len() < want {
-        helpers.push(engine.helper_clone());
+        helpers.push(crate::hugebox::HugeBox::new(engine.helper_clone()));
     }
     for h in helpers.iter_mut() {
         engine.sync_helper(h);
@@ -1574,7 +1620,7 @@ fn take_helpers(engine: &mut EngineState) -> Vec<EngineState> {
 /// further ahead, so the threads spread over two depths instead of all
 /// repeating the same one.
 fn helper_search(
-    mut board: Board,
+    board: &mut Board,
     engine: &mut EngineState,
     mut rep_stack: Vec<u64>,
     mut root_moves: Vec<Move>,
@@ -1597,7 +1643,7 @@ fn helper_search(
             break;
         }
         let (score, mv, completed) =
-            aspiration_search(&mut board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
+            aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
         if !completed {
             break;
         }
@@ -1668,7 +1714,10 @@ fn search_root(
 ) -> (i32, Option<Move>, bool) {
     let alpha_orig = alpha;
     let root_entry = engine.tt.probe(key);
-    let tt_move = root_entry.and_then(|e| e.best);
+    let mut tt_move = root_entry.and_then(|e| e.best);
+    if search.restricted_root && search.root_best.is_some() {
+        tt_move = search.root_best;
+    }
     // The root's static eval, computed as negamax computes a node's, so the
     // ply-2 nodes' `improving` has something to compare with (it was always
     // NO_EVAL here, so improving was false at every ply-2 node).
@@ -1819,6 +1868,8 @@ fn search_root(
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     if !search.restricted_root {
         engine.tt.store(key, depth, score_to_tt(best_score, 0), None, bound, tt_best, true);
+    } else if tt_best.is_some() {
+        search.root_best = tt_best;
     }
 
     (best_score, best_move, true)
@@ -1870,6 +1921,12 @@ fn negamax(
     // high (alternates on null-window chains; never true at PV nodes).
     cut_node: bool,
 ) -> i32 {
+    #[cfg(test)]
+    if rules::recording() {
+        return rules::negamax(
+            board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
+        );
+    }
     search.nodes += 1;
     if search.should_stop() {
         cold_path();
@@ -2025,19 +2082,25 @@ fn negamax_body(
         }
     }
 
+    // The null move's child is probed almost as soon as it is made, so its
+    // entries are requested here: the net's evaluation then hides the loads.
+    // With the AVX-512 kernels only: no gain on a Broadwell server.
+    if crate::emit::vector_lists() && allow_null && excluded.is_none() && depth >= 3 && !in_check && !pv_node {
+        let child_key = null_move_hash(key, board.en_passant, &engine.zobrist);
+        engine.tt.prefetch(child_key);
+        engine.eval_cache.prefetch(child_key);
+    }
+
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
-    let raw_static_eval = if in_check {
-        None
-    } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
-    };
-    let corr_idx = raw_static_eval.map(|_| CorrIdx::new(board, prev_move));
+    let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    let raw_static_eval = corr_idx.map(|ci| {
+        engine.corr.prefetch(&ci);
+        tt_entry
+            .and_then(|entry| entry.static_eval())
+            .unwrap_or_else(|| engine.eval_cache.eval(board, key))
+    });
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -2109,8 +2172,10 @@ fn negamax_body(
             }
 
             let child_key = null_move_hash(key, old_ep, &engine.zobrist);
-            engine.tt.prefetch(child_key);
-            engine.eval_cache.prefetch(child_key);
+            if !crate::emit::vector_lists() {
+                engine.tt.prefetch(child_key);
+                engine.eval_cache.prefetch(child_key);
+            }
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
@@ -2266,6 +2331,8 @@ fn negamax_body(
         Some(maps),
         &mut search.move_buf,
     );
+
+    prefetch_captures(key, board, &picker, engine);
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -2544,9 +2611,10 @@ fn negamax_body(
 
         // Let the next quiet's entries arrive while this move is searched: the
         // request at the top of the loop comes too late to hide main memory.
-        // Only on CPUs with the AVX-512 kernels, which can have many more
-        // loads under way: on a Broadwell server it cost 0.5-1%.
-        if crate::emit::vector_lists() {
+        // Only on Apple's CPUs (-3% time) and those with the AVX-512 kernels,
+        // which can have many more loads under way: on a Broadwell server it
+        // cost 0.5-1%.
+        if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
             if let Some(next) = picker.peek(stage) {
                 prefetch_child(key, board, next, engine);
             }
@@ -2881,6 +2949,10 @@ fn quiescence(
     // The move that led here (continuation correction history).
     prev_move: Option<Move>,
 ) -> i32 {
+    #[cfg(test)]
+    if rules::recording() {
+        return rules::quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    }
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
         search.nodes += 1;
@@ -2934,19 +3006,18 @@ fn quiescence(
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
-    let raw_static_eval = if in_check {
-        None
-    } else {
-        Some(
-            tt_entry
-                .and_then(|entry| entry.static_eval())
-                .unwrap_or_else(|| engine.eval_cache.eval(board, key)),
-        )
-    };
+    let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    let raw_static_eval = corr_idx.map(|ci| {
+        engine.corr.prefetch(&ci);
+        tt_entry
+            .and_then(|entry| entry.static_eval())
+            .unwrap_or_else(|| engine.eval_cache.eval(board, key))
+    });
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
-        .map(|raw| scale_static_eval(board, raw, &engine.search_params))
-        .map(|raw| tt_refine_eval(tt_entry, engine.corr.apply(&CorrIdx::new(board, prev_move), raw), ply));
+        .zip(corr_idx)
+        .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
+        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -2974,6 +3045,15 @@ fn quiescence(
         }
         return best;
     }
+    // The first capture is made, and its child probed, right after the picker
+    // is built, so the entries are requested before the exchanges are worked
+    // out. Not on Apple's CPUs, where this has not been timed.
+    let early = crate::emit::vector_lists();
+    if early && !in_check {
+        for &mv in &search.move_buf {
+            prefetch_child(key, board, mv, engine);
+        }
+    }
     let mut picker = MovePicker::new(
         board,
         engine,
@@ -2985,6 +3065,10 @@ fn quiescence(
         in_check.then(|| node_threat_maps(board, &engine.search_params)),
         &mut search.move_buf,
     );
+
+    if !early || in_check {
+        prefetch_captures(key, board, &picker, engine);
+    }
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
@@ -3112,8 +3196,8 @@ fn capture_stage_score_from_see(board: &Board, mv: Move, see_score: i32) -> i32 
     }
 }
 
-/// Mailbox-scan SEE (the see-fix scalar version), kept only as the
-/// reference for the differential test of the bitboard `see` below.
+/// Mailbox-scan SEE by recursive minimax: slow and simple, the reference for
+/// the tests of the bitboard `see` and `see_ge` below.
 #[cfg(test)]
 mod see_reference {
     use super::*;
@@ -3295,48 +3379,22 @@ mod see_reference {
             .map(|p| piece_value(p) - piece_value(PieceType::Pawn))
             .unwrap_or(0);
 
-        let mut gain = [0i32; 32];
-        let mut depth = 0usize;
-        gain[0] = captured_value + promo_delta;
+        captured_value + promo_delta - best_recapture(&squares, occ, mv.to(), board.side_to_move.opposite())
+    }
 
-        let mut side = board.side_to_move.opposite();
-        let target = mv.to();
-        let mut occupant_value = piece_value(placed.kind);
-
-        loop {
-            depth += 1;
-            if depth >= gain.len() {
-                depth -= 1;
-                break;
-            }
-
-            // No recapture: gain[depth] was never written, so step back to the
-            // last real entry before unwinding (otherwise the stale 0 clamps the
-            // previous capture's gain to <= 0).
-            let Some((from, attacker)) = least_valuable_attacker(&squares, occ, target, side) else {
-                depth -= 1;
-                break;
-            };
-
-            gain[depth] = occupant_value - gain[depth - 1];
-
-            squares[from as usize] = None;
-            occ &= !(1u64 << from);
-            squares[target as usize] = Some(attacker);
-            occupant_value = piece_value(attacker.kind);
-            side = side.opposite();
-
-            if gain[depth].max(-gain[depth - 1]) < 0 {
-                break;
-            }
-        }
-
-        while depth > 0 {
-            gain[depth - 1] = -std::cmp::max(-gain[depth - 1], gain[depth]);
-            depth -= 1;
-        }
-
-        gain[0]
+    /// The most `side` can win by capturing on `target` with its least
+    /// valuable attacker, or by leaving it alone (0). Plain minimax: nothing
+    /// is cut short, so the size is right and not only the sign.
+    fn best_recapture(squares: &[Option<Piece>; 64], occ: u64, target: u8, side: Color) -> i32 {
+        let Some((from, attacker)) = least_valuable_attacker(squares, occ, target, side) else {
+            return 0;
+        };
+        let taken = piece_value(squares[target as usize].unwrap().kind);
+        let mut after = *squares;
+        after[from as usize] = None;
+        after[target as usize] = Some(attacker);
+        let reply = best_recapture(&after, occ & !(1u64 << from), target, side.opposite());
+        (taken - reply).max(0)
     }
 }
 
@@ -3373,6 +3431,27 @@ const SEE_QUEEN_ORDER: &[(bool, usize)] = &[
     (false, 0),
     (false, 2),
 ];
+
+/// The piece of `mine` (attackers of `t` by one side, `p` its pieces by kind)
+/// that takes next, and its value: the least valuable kind, found without a
+/// branch per kind.
+#[inline(always)]
+fn least_valuable(mine: u64, p: &[u64; 6], t: usize) -> (u64, i32) {
+    const VALUES: [i32; 8] = [100, 320, 330, 500, 900, 20_000, 0, 0];
+    let mut kinds = 1 << 6;
+    for (k, &b) in p.iter().enumerate() {
+        kinds |= ((mine & b != 0) as u32) << k;
+    }
+    let k = kinds.trailing_zeros() as usize;
+    let cands = if k < 6 { mine & p[k] } else { mine };
+    // Several sliders of a kind: the order of the rays decides which.
+    let bit = if cands & (cands - 1) != 0 && (2..=4).contains(&k) {
+        pick_slider(cands, t, [SEE_BISHOP_ORDER, SEE_ROOK_ORDER, SEE_QUEEN_ORDER][k - 2])
+    } else {
+        cands & cands.wrapping_neg()
+    };
+    (bit, VALUES[k])
+}
 
 /// Static exchange evaluation with a bitboard attackers-to-square set:
 /// all attackers are computed once, x-rays are added by recomputing slider
@@ -3419,9 +3498,14 @@ fn see(board: &Board, mv: Move) -> i32 {
         .map(|p| piece_value(p) - piece_value(PieceType::Pawn))
         .unwrap_or(0);
 
-    let mut gain = [0i32; 32];
-    let mut depth = 0usize;
-    gain[0] = captured_value + promo_delta;
+    // `gain`: what the side that just captured has won if the swap ends here.
+    // Either side may stop before any capture, so this is a minimax along one
+    // line, kept as a window seen from the side that just captured: `best` is
+    // the most it can still get, `sure` what an earlier stop already gives it.
+    let mut gain = captured_value + promo_delta;
+    let mut best = gain;
+    let mut sure = -i32::MAX;
+    let mut flipped = false;
 
     let pc = &board.bb.pieces;
     let t = mv.to() as usize;
@@ -3438,79 +3522,44 @@ fn see(board: &Board, mv: Move) -> i32 {
     let mut occupant_value = piece_value(placed_kind);
 
     loop {
-        depth += 1;
-        if depth >= gain.len() {
-            depth -= 1;
-            break;
-        }
-
         // Pieces already used (and the captured en-passant pawn / mover)
         // are no longer in `occ`.
         attackers &= occ;
         let c = color_index(side);
         let mine = attackers & board.bb.occ[c];
-        // No recapture: gain[depth] was never written, so step back to the
-        // last real entry before unwinding (otherwise the stale 0 clamps the
-        // previous capture's gain to <= 0).
         if mine == 0 {
-            depth -= 1;
             break;
         }
 
         // Once a recapture exists its gain depends on the occupant, not
         // the recapturing piece. Only pick that piece for a further swap.
-        gain[depth] = occupant_value - gain[depth - 1];
-        if gain[depth].max(-gain[depth - 1]) < 0 {
+        gain = occupant_value - gain;
+        // This capture wins its side no more than an earlier choice already
+        // gives it, and the replies can only lower it: the rest cannot
+        // change the result. (Stopping because the sign is settled would
+        // return a wrong size.)
+        if gain <= -best {
             break;
         }
+        (best, sure) = (gain.min(-sure), -best);
+        flipped = !flipped;
 
-        let p = &pc[c];
-        let (bit, kind) = if mine & p[0] != 0 {
-            let b = mine & p[0];
-            (b & b.wrapping_neg(), PieceType::Pawn)
-        } else if mine & p[1] != 0 {
-            let b = mine & p[1];
-            (b & b.wrapping_neg(), PieceType::Knight)
-        } else if mine & p[2] != 0 {
-            (pick_slider(mine & p[2], t, SEE_BISHOP_ORDER), PieceType::Bishop)
-        } else if mine & p[3] != 0 {
-            (pick_slider(mine & p[3], t, SEE_ROOK_ORDER), PieceType::Rook)
-        } else if mine & p[4] != 0 {
-            (pick_slider(mine & p[4], t, SEE_QUEEN_ORDER), PieceType::Queen)
-        } else {
-            let b = mine & p[5];
-            (b & b.wrapping_neg(), PieceType::King)
-        };
-
+        let (bit, value) = least_valuable(mine, &pc[c], t);
         occ &= !bit;
-        match kind {
-            PieceType::Pawn | PieceType::Bishop => {
-                attackers |= bishop_attacks(t, occ) & diag_sliders;
-            }
-            PieceType::Rook => attackers |= rook_attacks(t, occ) & ortho_sliders,
-            // The king is adjacent to the target, so it can uncover a
-            // slider on any line.
-            PieceType::Queen | PieceType::King => {
-                attackers |= (bishop_attacks(t, occ) & diag_sliders)
-                    | (rook_attacks(t, occ) & ortho_sliders);
-            }
-            PieceType::Knight => {}
-        }
-        occupant_value = piece_value(kind);
+        // Any piece but a knight can uncover a slider behind it. Which kind
+        // left is hard to predict, so both lines are looked up again; for
+        // the ones it did not stand on that changes nothing.
+        attackers |= (bishop_attacks(t, occ) & diag_sliders) | (rook_attacks(t, occ) & ortho_sliders);
+        occupant_value = value;
         side = side.opposite();
     }
 
-    while depth > 0 {
-        gain[depth - 1] = -std::cmp::max(-gain[depth - 1], gain[depth]);
-        depth -= 1;
-    }
-
-    gain[0]
+    if flipped { -best } else { best }
 }
 
 /// Thresholded SEE: returns `see(board, mv) >= threshold` while building only
-/// as much of the swap list as the answer needs. The unwound `see` value is
-/// `min(gain[d], -A[d + 1])` at each ply, so the test alternates between
+/// as much of the swap list as the answer needs. The value at each ply is
+/// `min(gain[d], -A[d + 1])`, so the test alternates between
 /// `gain >= bound` and `gain <= bound`, flipping the bound's sign every ply.
 fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
     use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
@@ -3572,7 +3621,7 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         | (rook_attacks(t, occ) & ortho_sliders);
 
     let mut side = board.side_to_move.opposite();
-    // Same maximum number of recaptures as the 32-entry full SEE.
+    // At most 31 pieces can recapture.
     for _ in 1..32 {
         attackers &= occ;
         let c = color_index(side);
@@ -3583,12 +3632,7 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
             return !ge;
         }
 
-        // Match the full SEE stopping rule before selecting the next piece.
-        let previous = gain;
-        gain = occupant_value - previous;
-        if gain.max(-previous) < 0 {
-            return if ge { gain >= bound } else { gain <= bound };
-        }
+        gain = occupant_value - gain;
         if ge {
             if gain < bound {
                 return false;
@@ -3599,37 +3643,13 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         ge = !ge;
         bound = -bound;
 
-        let p = &pc[c];
-        let (bit, kind) = if mine & p[0] != 0 {
-            let b = mine & p[0];
-            (b & b.wrapping_neg(), PieceType::Pawn)
-        } else if mine & p[1] != 0 {
-            let b = mine & p[1];
-            (b & b.wrapping_neg(), PieceType::Knight)
-        } else if mine & p[2] != 0 {
-            (pick_slider(mine & p[2], t, SEE_BISHOP_ORDER), PieceType::Bishop)
-        } else if mine & p[3] != 0 {
-            (pick_slider(mine & p[3], t, SEE_ROOK_ORDER), PieceType::Rook)
-        } else if mine & p[4] != 0 {
-            (pick_slider(mine & p[4], t, SEE_QUEEN_ORDER), PieceType::Queen)
-        } else {
-            let b = mine & p[5];
-            (b & b.wrapping_neg(), PieceType::King)
-        };
-
+        let (bit, value) = least_valuable(mine, &pc[c], t);
         occ &= !bit;
-        match kind {
-            PieceType::Pawn | PieceType::Bishop => {
-                attackers |= bishop_attacks(t, occ) & diag_sliders;
-            }
-            PieceType::Rook => attackers |= rook_attacks(t, occ) & ortho_sliders,
-            PieceType::Queen | PieceType::King => {
-                attackers |= (bishop_attacks(t, occ) & diag_sliders)
-                    | (rook_attacks(t, occ) & ortho_sliders);
-            }
-            PieceType::Knight => {}
-        }
-        occupant_value = piece_value(kind);
+        // Any piece but a knight can uncover a slider behind it. Which kind
+        // left is hard to predict, so both lines are looked up again; for
+        // the ones it did not stand on that changes nothing.
+        attackers |= (bishop_attacks(t, occ) & diag_sliders) | (rook_attacks(t, occ) & ortho_sliders);
+        occupant_value = value;
         side = side.opposite();
     }
     !ge
@@ -3688,6 +3708,11 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
         PieceType::King => 20_000,
     }
 }
+
+/// What each search rule promises, checked in recorded searches.
+#[cfg(test)]
+#[path = "search_rules.rs"]
+mod rules;
 
 #[cfg(test)]
 mod tests {
@@ -4157,7 +4182,7 @@ mod tests {
                     castles += mv.is_castle() as usize;
                     eps += mv.is_en_passant() as usize;
                     promos += mv.promotion().is_some() as usize;
-                    let v = see(&board, mv);
+                    let v = see_reference::see(&board, mv);
                     for t in (-2000..=2000).step_by(25) {
                         assert_eq!(
                             see_ge(&board, mv, t),
@@ -4254,6 +4279,21 @@ mod tests {
         // Undefended QxP wins a pawn; pawn-defended QxP loses Q for P.
         assert_eq!(see_of("4k3/8/4p3/8/8/8/8/4QK2 w - - 0 1", "e1e6"), 100);
         assert_eq!(see_of("4k3/3p4/4p3/8/8/8/8/4QK2 w - - 0 1", "e1e6"), -800);
+    }
+
+    #[test]
+    fn see_keeps_the_size_when_a_side_declines() {
+        // Two pawns guard g5. After hxg5 White gains nothing by fxg5 fxg5
+        // and stops: the knight is gone, and no pawn came back for it.
+        let fen = "rnbqkbnr/pp1pp1p1/2p2p1p/8/1P3P2/7N/P1PPP1PP/RNBQKB1R w KQkq - 0 4";
+        assert_eq!(see_of(fen, "h3g5"), -piece_value(PieceType::Knight));
+        let mut board = Board::new();
+        board.set_fen(fen);
+        let mv = parse_uci_move(&mut board, "h3g5").unwrap();
+        assert!(see_ge(&board, mv, -320) && !see_ge(&board, mv, -319) && !see_ge(&board, mv, -295));
+        // QxQ, guarded by a knight, with our pawn behind: Black takes back
+        // and loses the knight, so the trade wins a knight, not nothing.
+        assert_eq!(see_of("4k3/8/1n6/3q4/4P3/8/8/3QK3 w - - 0 1", "d1d5"), 320);
     }
 
     #[test]
@@ -4379,6 +4419,61 @@ mod tests {
                 // the node with h8h7 available.
                 assert_eq!(score, 99, "verification depth {depth}");
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn restricted_root_searches_its_last_best_move_first() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut changed = 0;
+            for fen in crate::uci::BENCH_FENS {
+                let (mut board, mut engine) = (Board::new(), EngineState::new());
+                engine.set_hash(1);
+                board.set_fen(fen);
+                board.attach_nnue(engine.active_net());
+                let key = board_hash(&board, &engine.zobrist);
+                let mut moves = Vec::new();
+                board.generate_legal_moves(false, &mut moves);
+                moves.pop();
+                let mut search = Search::new(None);
+                search.restricted_root = true;
+                let mut last = None;
+                for depth in 1..=5 {
+                    let (_, best, _) = search_root(
+                        &mut board, depth, -INF, INF, key, &mut search, &mut engine, &mut moves, &mut vec![key],
+                    );
+                    // The list is left in the order it was searched.
+                    if last.is_some() {
+                        assert_eq!(last, moves.first().copied(), "depth {depth}, {fen}");
+                        changed += (best != last) as u32;
+                    }
+                    last = best;
+                }
+            }
+            assert!(changed > 0, "the best move never changed");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn tablebase_scores_do_not_train_the_correction() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut engine = EngineState::new();
+            let mut board = Board::new();
+            board.set_fen("4k3/8/8/8/8/8/P7/4K3 w - - 0 1");
+            let idx = CorrIdx::new(&board, None);
+            let mut learnt = |best: i32| {
+                let bound = if best > 0 { Bound::Lower } else { Bound::Upper };
+                for _ in 0..5 {
+                    update_correction(&mut engine, &board, &idx, 8, best, None, 0, bound);
+                }
+                engine.corr.apply(&idx, 0)
+            };
+            for wdl in [2, -2] {
+                for ply in [1, MAX_PLY - 1] {
+                    assert_eq!(learnt(tb_score(wdl, ply).0), 0, "wdl {wdl} at ply {ply}");
+                }
+            }
+            assert!(learnt(200) > 0, "ordinary scores still do");
         }).unwrap().join().unwrap();
     }
 

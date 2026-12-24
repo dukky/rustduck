@@ -74,6 +74,9 @@ class UCIEngine:
     def init(self) -> None:
         self._send("uci")
         self._read_until("uciok")
+        # Nothing to reserve here, and Rustduck builds before 23 Dec 2026 ignore the
+        # overhead under `go movetime`: 0 gives both sides the same time.
+        self.set_option("Move Overhead", "0")
         self._send("isready")
         self._read_until("readyok")
 

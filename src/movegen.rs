@@ -965,31 +965,12 @@ pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64)
     let bb = &board.bb;
     let s = sq as usize;
 
-    if PAWN_ATTACKERS[c][s] & bb.pieces[c][0] != 0 {
-        cold_path();
-        return true;
-    }
-    if KNIGHT_ATTACKS[s] & bb.pieces[c][1] != 0 {
-        cold_path();
-        return true;
-    }
-    if KING_ATTACKS[s] & bb.pieces[c][5] != 0 {
-        cold_path();
-        return true;
-    }
-
-    let diag_sliders = bb.pieces[c][2] | bb.pieces[c][4];
-    if diag_sliders != 0 && bishop_attacks(s, occ) & diag_sliders != 0 {
-        cold_path();
-        return true;
-    }
-    let ortho_sliders = bb.pieces[c][3] | bb.pieces[c][4];
-    if ortho_sliders != 0 && rook_attacks(s, occ) & ortho_sliders != 0 {
-        cold_path();
-        return true;
-    }
-
-    false
+    // One test for all of it: the answer is mostly no, and testing piece by
+    // piece costs more branches than the two lookups it saves.
+    let p = &bb.pieces[c];
+    let leapers = (PAWN_ATTACKERS[c][s] & p[0]) | (KNIGHT_ATTACKS[s] & p[1]) | (KING_ATTACKS[s] & p[5]);
+    let sliders = (bishop_attacks(s, occ) & (p[2] | p[4])) | (rook_attacks(s, occ) & (p[3] | p[4]));
+    leapers | sliders != 0
 }
 
 pub(crate) fn parse_uci_move(board: &mut Board, s: &str) -> Option<Move> {

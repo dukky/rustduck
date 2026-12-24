@@ -784,6 +784,24 @@ mod tests {
         assert_eq!(ep("4k3/8/3n4/3pP3/8/8/8/4K3 w - d6 0 1"), None); // d6 occupied
         assert_eq!(ep("4k3/8/8/3nP3/8/8/8/4K3 w - d6 0 1"), None); // not a pawn
         assert_eq!(ep("4k3/8/8/8/3Pp3/8/8/4K3 b - d6 0 1"), None); // wrong rank
+        assert_eq!(ep("4r1k1/8/8/3pP3/8/8/8/4K3 w - d6 0 1"), None); // capturer pinned
+    }
+
+    #[test]
+    fn repetition_is_seen_after_a_double_push_nobody_may_capture() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut engine = EngineState::new();
+            let mut board = Board::new();
+            // d7d5 passes the e5 pawn, pinned by the e8 rook: no capture is
+            // legal, so the position after the four king moves is the same.
+            let start = "position fen 4r1k1/3p4/8/4P3/8/8/8/4K3 b - - 0 1 moves d7d5";
+            handle_position(&format!("{start} e1d1 g8h8 d1e1"), &mut board, &mut engine);
+            let key = *engine.position_history.last().unwrap();
+            assert!(crate::cycle::upcoming_repetition(&board, &engine.position_history, key, usize::MAX));
+            handle_position(&format!("{start} e1d1 g8h8 d1e1 h8g8"), &mut board, &mut engine);
+            assert_eq!(engine.position_history[1], engine.position_history[5]);
+            assert!(crate::search::is_repetition(&engine.position_history, engine.position_history[5], board.halfmove_clock));
+        }).unwrap().join().unwrap();
     }
 
     #[test]

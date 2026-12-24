@@ -41,10 +41,30 @@ static SQ_FIELD: [u16; 64] = {
 /// Scalar reference: the loop the vector kernels replace.
 ///
 /// # Safety
-/// `dst` must be valid for writes of `targets.count_ones()` `u16`s.
+/// `dst` must be valid for writes of `targets.count_ones() + 3` `u16`s.
 #[inline(always)]
 pub(crate) unsafe fn write_scalar(dst: *mut u16, mut targets: u64, base: u16, with_sq: bool) -> usize {
     let mut n = 0;
+    // With a cheap `trailing_zeros` four at a time: most sets are smaller, and
+    // how much smaller is hard to predict. Slots past the last move get
+    // scratch values.
+    #[cfg(target_feature = "bmi1")]
+    {
+        let count = targets.count_ones() as usize;
+        while targets != 0 {
+            for i in 0..4 {
+                let sq = targets.trailing_zeros() as u16;
+                targets &= targets.wrapping_sub(1);
+                let v = base.wrapping_add(sq << 6).wrapping_add(if with_sq { sq } else { 0 });
+                // SAFETY: at most three slots past the last move, within the
+                // caller's guarantee.
+                unsafe { dst.add(n + i).write(v) };
+            }
+            n += 4;
+        }
+        return count;
+    }
+    #[cfg(not(target_feature = "bmi1"))]
     while targets != 0 {
         let sq = targets.trailing_zeros() as u16;
         targets &= targets - 1;
@@ -53,6 +73,7 @@ pub(crate) unsafe fn write_scalar(dst: *mut u16, mut targets: u64, base: u16, wi
         unsafe { dst.add(n).write(v) };
         n += 1;
     }
+    #[cfg(not(target_feature = "bmi1"))]
     n
 }
 
@@ -223,13 +244,13 @@ pub(crate) mod avx512 {
             v_lo = _mm512_add_epi16(v_lo, sq_lo);
             v_hi = _mm512_add_epi16(v_hi, sq_hi);
         }
-        if lo != 0 {
-            // SAFETY: writes 32 u16s at dst; dst is valid for count + 32.
-            unsafe { _mm512_storeu_si512(dst as *mut _, _mm512_maskz_compress_epi16(lo, v_lo)) };
-        }
-        if hi != 0 {
-            // SAFETY: writes 32 u16s at dst + n_lo, n_lo <= count.
-            unsafe { _mm512_storeu_si512(dst.add(n_lo) as *mut _, _mm512_maskz_compress_epi16(hi, v_hi)) };
+        // Both halves are always stored: an empty one writes scratch only, and
+        // which half has targets is hard to predict.
+        // SAFETY: each writes 32 u16s, at dst and at dst + n_lo with n_lo at
+        // most the count; dst is valid for count + 32.
+        unsafe {
+            _mm512_storeu_si512(dst as *mut _, _mm512_maskz_compress_epi16(lo, v_lo));
+            _mm512_storeu_si512(dst.add(n_lo) as *mut _, _mm512_maskz_compress_epi16(hi, v_hi));
         }
         n_lo + hi.count_ones() as usize
     }

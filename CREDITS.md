@@ -1,9 +1,9 @@
 # Credits and attribution
 
-Rustduck is an independent engine. No code was copied from other chess engines: every file was written
-for this project. Because most of it was written by AI coding agents, we also checked the numeric values in
-the search against published work and public engines; a few were found to match another engine's, and each
-is listed below with what we did about it. Where a technique or a numeric constant comes from published work
+Rustduck is an independent engine, and its code was written for this project. As far as our reviews have found, no
+released version contains code copied from another chess engine. Because most of it was written by AI coding agents,
+we also checked the numeric values in the search against published work and public engines; a few were found to match
+another engine's, and each is listed below with what we did about it. Where a technique or a numeric constant comes from published work
 or another engine, it is credited here; [`docs/provenance-review.md`](docs/provenance-review.md) records what was checked, what was
 changed and what is still open. Several search features follow designs that many engines share, the best known
 being Stockfish's. AI agents know these designs from their training; where a feature follows one, we say so
@@ -58,12 +58,13 @@ If you believe something is missing or wrong, please open an issue.
   Many of them are described with [Stockfish's nnue-pytorch](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue.md).
 - **Material experts in the network's input layer** (after 1.0): the idea comes from the public write-ups of
   [Triumviratus](https://github.com/Tors3/Triumviratus) 8.0 (input weights chosen by the material on the board) and
-  8.1 (chosen separately for each side, by the material it faces). The implementation, the material boundaries, the
-  training and the comparison of several layouts in games are our own.
+  8.1 (chosen separately for each side, by the material it faces), and splitting those sets by whether the side faces a
+  queen follows its 9.0. The implementation, the other material boundaries, the training and the comparison of several
+  layouts in games are our own.
 - **Skipping training positions whose game result contradicts the score**: the idea is known from nnue-pytorch; our
   formula is a different one.
 - **Upcoming-repetition (cycle) detection with cuckoo tables**: Marcel van Kervinck's published method.
-  `src/cycle.rs` is a clean-room implementation from the published description (see its header).
+  `src/cycle.rs` is our own implementation from the published description (see its header).
 - **Syzygy endgame tablebases**: format and tables by Ronald de Man. `src/syzygy.rs` is a clean-room
   prober written from public prose descriptions and experiments, not from any existing prober's code;
   how each detail was established is in `docs/syzygy-format.md`. The tablebase files themselves are not

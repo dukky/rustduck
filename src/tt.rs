@@ -167,6 +167,25 @@ fn unpack_data(data: u64) -> TTEntry {
     }
 }
 
+/// Start loading the cache line `r` begins in. A pure hint.
+#[inline(always)]
+pub(crate) fn prefetch_line<T>(r: &T) {
+    let ptr = r as *const T;
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: PRFM is a hint; it never faults or writes memory.
+    unsafe {
+        std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) ptr, options(nostack, readonly, preserves_flags));
+    }
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: PREFETCHT0 is a hint (SSE, part of the x86-64 baseline);
+    // it never faults or writes memory.
+    unsafe {
+        std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(ptr as *const i8);
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    let _ = ptr;
+}
+
 impl TransTable {
     pub(crate) fn new(megabytes: usize) -> Self {
         let bytes = megabytes.max(1) * 1024 * 1024;
@@ -210,21 +229,7 @@ impl TransTable {
     /// architectural effect on memory or search results.
     #[inline(always)]
     pub(crate) fn prefetch(&self, key: u64) {
-        let ptr = self.bucket(key) as *const Bucket;
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: PRFM is a hint; it never faults or writes memory, and
-        // `ptr` points into the live bucket array anyway.
-        unsafe {
-            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) ptr, options(nostack, readonly, preserves_flags));
-        }
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: PREFETCHT0 is a hint (SSE, part of the x86-64 baseline);
-        // it never faults or writes memory.
-        unsafe {
-            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(ptr as *const i8);
-        }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-        let _ = ptr;
+        prefetch_line(self.bucket(key));
     }
 
     #[inline(always)]
@@ -521,6 +526,78 @@ mod tests {
         // A black pawn beside the pushed pawn keeps it.
         let c = key_after(&["e2e4", "d7d5", "e4e5", "f7f5"]);
         assert_eq!(c.1, Some(45));
+    }
+
+    /// The square is kept, and hashed, exactly when a legal en passant capture
+    /// exists: after every move of random games full of pins and double pushes,
+    /// for a board set from the same FEN, and in the incremental key.
+    #[test]
+    fn en_passant_square_only_kept_when_a_capture_is_legal() {
+        let zobrist = Zobrist::new();
+        let after = |fen: &str, uci: &str| {
+            let mut board = Board::new();
+            board.set_fen(fen);
+            let mv = crate::movegen::parse_uci_move(&mut board, uci).unwrap();
+            board.make_move(mv);
+            board.en_passant
+        };
+        // Pinned on the file, on the rank (both pawns leave it), on a diagonal.
+        assert_eq!(after("4r1k1/3p4/8/4P3/8/8/8/4K3 b - - 0 1", "d7d5"), None);
+        assert_eq!(after("6k1/3p4/8/K3P2r/8/8/8/8 b - - 0 1", "d7d5"), None);
+        assert_eq!(after("6k1/3p3b/8/4P3/8/2K5/8/8 b - - 0 1", "d7d5"), Some(43));
+        assert_eq!(after("6k1/3p2b1/8/4P3/8/2K5/8/8 b - - 0 1", "d7d5"), None);
+        // The pushed pawn gives check: taking it is legal. A discovered check is not met by it:
+        assert_eq!(after("6k1/3p4/8/4P3/2K5/8/8/8 b - - 0 1", "d7d5"), Some(43));
+        assert_eq!(after("b5k1/1p6/8/P7/8/8/6K1/8 b - - 0 1", "b7b5"), None);
+        // One of two capturers pinned: the other still may.
+        assert_eq!(after("4r1k1/3p4/8/2P1P3/8/8/8/4K3 b - - 0 1", "d7d5"), Some(43));
+        // The same with the other one pinned (c5 on the file; e5 is free).
+        assert_eq!(after("2r3k1/3p4/8/2P1P3/8/8/8/2K5 b - - 0 1", "d7d5"), Some(43));
+
+        let mut rng = 0x5eed_1223u64;
+        let (mut legal, mut kept, mut dropped) = (Vec::new(), 0, 0);
+        for fen in [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "3rr1k1/pppppppp/8/1P1P1P1P/p1p1p1p1/8/PPPPPPPP/3RR1K1 w - - 0 1",
+            "1b1qk1b1/pppppppp/8/r1P1P2P/p2p1p1R/8/PPPPPPPP/1B1QK1B1 w - - 0 1",
+        ] {
+            for _ in 0..500 {
+                let mut board = Board::new();
+                board.set_fen(fen);
+                let mut key = board_hash(&board, &zobrist);
+                for _ in 0..60 {
+                    board.generate_legal_moves(false, &mut legal);
+                    if legal.is_empty() {
+                        break;
+                    }
+                    let mv = legal[(splitmix64(&mut rng) >> 8) as usize % legal.len()];
+                    let undo = board.make_move(mv);
+                    key = child_hash(key, &board, mv, undo, &zobrist);
+                    assert_eq!(key, board_hash(&board, &zobrist));
+                    let pushed = undo.moved_piece.kind == PieceType::Pawn && mv.from().abs_diff(mv.to()) == 16;
+                    if !pushed {
+                        assert_eq!(board.en_passant, None);
+                        continue;
+                    }
+                    // Give the generator the square and see what it finds.
+                    let square = (mv.from() + mv.to()) / 2;
+                    let own = board.en_passant;
+                    board.en_passant = Some(square);
+                    board.generate_legal_moves(false, &mut legal);
+                    board.en_passant = own;
+                    let expected = legal.iter().any(|m| m.is_en_passant()).then_some(square);
+                    assert_eq!(own, expected, "after {} from {fen}", crate::movegen::move_to_uci(mv));
+                    let c = board.side_to_move;
+                    let beside = [mv.to().wrapping_sub(1), mv.to() + 1].into_iter().any(|sq| {
+                        sq / 8 == mv.to() / 8 && board.squares[sq as usize] == Some(Piece { color: c, kind: PieceType::Pawn })
+                    });
+                    kept += expected.is_some() as u32;
+                    dropped += (beside && expected.is_none()) as u32;
+                }
+            }
+        }
+        assert!(kept > 500 && dropped > 50, "kept {kept} dropped {dropped}");
     }
 
     fn mv(from: u8, to: u8, promotion: Option<PieceType>, ep: bool, castle: bool) -> Move {
