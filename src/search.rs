@@ -746,7 +746,7 @@ impl LateQuiet {
         r -= when(self.gives_check, t::lmr_check_1024());
         r -= self.history;
         // Node type: expected cut nodes reduce more, PV nodes less.
-        r += when(self.cut_node, p.lmr_cut_node * t::LMR_ONE);
+        r += when(self.cut_node, p.lmr_cut_node_1024);
         r -= when(self.pv_node, p.lmr_pv_node * t::LMR_ONE);
         r += when(
             !self.pv_node && !self.cut_node,
@@ -1722,7 +1722,7 @@ fn root_node_index(mv: Move) -> usize {
 /// (TmBasePct); the hard limit allows a few times that but never more than
 /// 4/5 of the usable clock.
 ///
-/// TmBasePct defaults to 107: the ladder analysis of 2026-12-10 (1760 games,
+/// TmBasePct went from 100 to 107 before the 24 Dec tune: the ladder analysis of 2026-12-10 (1760 games,
 /// 120+1) found our total think time per game 3-5% below the opponents'
 /// (145-170 s vs 147-178 s), and we finish long games with 14.6 s left vs
 /// their 10.7 s, with no time losses. 100 = the old allocation.
@@ -2234,7 +2234,8 @@ fn negamax_body(
             rep_stack.push(child_key);
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
-            let reduction = engine.search_params.null_reduction_base + depth / engine.search_params.null_reduction_depth_div;
+            let p = &engine.search_params;
+            let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2750,7 +2751,7 @@ fn negamax_body(
                     r -= crate::tunables::lmr_check_1024();
                 }
                 if cut_node {
-                    r += engine.search_params.lmr_cut_node * crate::tunables::LMR_ONE;
+                    r += engine.search_params.lmr_cut_node_1024;
                 }
                 whole_plies(r, depth)
             } else {
@@ -3758,7 +3759,7 @@ mod tests {
             assert_eq!(r(LateQuiet { extra: true, ..PLAIN }), t::lmr_extra_1024());
             assert_eq!(r(LateQuiet { gives_check: true, ..PLAIN }), -t::lmr_check_1024());
             assert_eq!(r(LateQuiet { history: 77, ..PLAIN }), -77);
-            assert_eq!(r(LateQuiet { cut_node: true, ..PLAIN }) + all_node, p.lmr_cut_node * 1024);
+            assert_eq!(r(LateQuiet { cut_node: true, ..PLAIN }) + all_node, p.lmr_cut_node_1024);
             assert_eq!(r(LateQuiet { pv_node: true, ..PLAIN }) + all_node, -p.lmr_pv_node * 1024);
             assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());

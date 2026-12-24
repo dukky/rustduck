@@ -1132,16 +1132,17 @@ struct SearchParams {
     reverse_futility_margin_d1: i32,
     reverse_futility_margin_d2: i32,
     reverse_futility_margin_d3: i32,
-    null_reduction_base: i32,
+    // Null-move reduction, 1/1024 ply: base, and per ply of depth.
+    null_reduction_base_1024: i32,
+    null_reduction_depth_1024: i32,
     // Index quiet history by whether the from/to squares are attacked.
     threat_history: bool,
     // Ordering bonus for a quiet that moves a piece attacked by a lesser
     // piece to a square no lesser piece attacks (0 = off).
     threat_escape_bonus: i32,
-    null_reduction_depth_div: i32,
     lmp_limit_d1: usize,
-    // LMR adjustments by node type (plies): + at expected cut nodes, - at PV nodes.
-    lmr_cut_node: i32,
+    // LMR adjustments by node type: + at expected cut nodes (1/1024 ply), - at PV nodes (plies).
+    lmr_cut_node_1024: i32,
     lmr_pv_node: i32,
     lmp_limit_d2: usize,
     // Plies the TT move loses when not singular but its TT score is >= beta.
@@ -1172,12 +1173,12 @@ impl Default for SearchParams {
             reverse_futility_margin_d1: 43,
             reverse_futility_margin_d2: 82,
             reverse_futility_margin_d3: 257,
-            null_reduction_base: 4,
+            null_reduction_base_1024: 4096,
+            null_reduction_depth_1024: 256,
             threat_history: true,
             threat_escape_bonus: 8085,
-            null_reduction_depth_div: 4,
             lmp_limit_d1: 6,
-            lmr_cut_node: 2,
+            lmr_cut_node_1024: 2048,
             lmr_pv_node: 0,
             se_negative_extension: 1,
             lmp_limit_d2: 9,
@@ -1523,12 +1524,12 @@ fn uci_main() {
                 println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
                 println!("option name ReverseFutilityMarginD2 type spin default 82 min 0 max 700");
                 println!("option name ReverseFutilityMarginD3 type spin default 257 min 0 max 900");
-                println!("option name NullReductionBase type spin default 4 min 0 max 6");
+                println!("option name NmpBase1024 type spin default 4096 min 1024 max 7168");
                 println!("option name ThreatHistory type check default true");
                 println!("option name ThreatEscapeBonus type spin default 8085 min 0 max 30000");
-                println!("option name NullReductionDepthDiv type spin default 4 min 1 max 12");
+                println!("option name NmpDepthMul1024 type spin default 256 min 64 max 640");
                 println!("option name LmpLimitD1 type spin default 6 min 0 max 24");
-                println!("option name LmrCutNode type spin default 2 min 0 max 4");
+                println!("option name LmrCutNode1024 type spin default 2048 min 0 max 4096");
                 println!("option name LmrPvNode type spin default 0 min 0 max 4");
                 println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
                 println!("option name LmpLimitD2 type spin default 9 min 0 max 32");

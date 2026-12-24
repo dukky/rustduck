@@ -629,7 +629,7 @@ fn moves_at_an_expected_cut_node_are_reduced_more() {
     // Whatever the terms are tuned to, here and below they are on.
     let node = |cut_node: bool| {
         move |rig: &mut Rig| {
-            rig.engine.search_params.lmr_cut_node = 1;
+            rig.engine.search_params.lmr_cut_node_1024 = 1024;
             cut_node
         }
     };
@@ -693,8 +693,9 @@ fn a_later_move_is_reduced_at_least_as_much_and_a_check_less() {
     let _rule = Rule("Later moves are reduced more, checks less.");
     big_stack(|| {
         let table = build_lmr_table();
-        for d in 1..LMR_MAX_DEPTH {
-            for m in 1..LMR_MAX_MOVES {
+        // Row and column 0 are unused zeros; the first real values may be negative.
+        for d in 2..LMR_MAX_DEPTH {
+            for m in 2..LMR_MAX_MOVES {
                 assert!(table[d][m] >= table[d - 1][m] && table[d][m] >= table[d][m - 1], "depth {d} move {m}");
             }
         }

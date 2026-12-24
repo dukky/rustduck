@@ -234,7 +234,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         match n.as_str() {
             "senegativeextension" => engine.search_params.se_negative_extension = v.clamp(0, 3),
             "futilitymargind1" => engine.search_params.futility_margin_d1 = v.clamp(0, 500),
-            "lmrcutnode" => engine.search_params.lmr_cut_node = v.clamp(0, 4),
+            "lmrcutnode1024" => engine.search_params.lmr_cut_node_1024 = v.clamp(0, 4096),
             "lmrpvnode" => engine.search_params.lmr_pv_node = v.clamp(0, 4),
             "reversefutilitymargind1" => {
                 engine.search_params.reverse_futility_margin_d1 = v.clamp(0, 500)
@@ -245,9 +245,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "reversefutilitymargind3" => {
                 engine.search_params.reverse_futility_margin_d3 = v.clamp(0, 900)
             }
-            "nullreductionbase" => engine.search_params.null_reduction_base = v.clamp(0, 6),
+            "nmpbase1024" => engine.search_params.null_reduction_base_1024 = v.clamp(1024, 7168),
             "threatescapebonus" => engine.search_params.threat_escape_bonus = v.clamp(0, 30_000),
-            "nullreductiondepthdiv" => engine.search_params.null_reduction_depth_div = v.clamp(1, 12),
+            "nmpdepthmul1024" => engine.search_params.null_reduction_depth_1024 = v.clamp(64, 640),
             "lmrnotimproving" => engine.search_params.lmr_not_improving = v.clamp(0, 3),
             "lmrmindepth" => engine.search_params.lmr_min_depth = v.clamp(1, 12),
             "lmrextradepth" => engine.search_params.lmr_extra_depth = v.clamp(1, 16),
