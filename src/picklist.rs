@@ -11,15 +11,27 @@ pub(crate) const PICK_CAP: usize = 256;
 /// Capacity of the scored lists: a whole vector may be stored at the end.
 pub(crate) const SCORED_CAP: usize = PICK_CAP + 8;
 
-/// A move and its ordering score in one word, the score on top.
+/// A move and its ordering score in one word, the score on top. The bits
+/// between them carry a note for whoever takes the move (`with_note`).
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[repr(transparent)]
 pub(crate) struct Scored(i64);
 
 impl Scored {
-    #[inline(always)]
+    #[cfg(test)]
     pub(crate) fn new(mv: Move, score: i32) -> Self {
         Self((score as i64) << 32 | mv.raw() as i64)
+    }
+
+    /// `new` with a number that plays no part in the order.
+    #[inline(always)]
+    pub(crate) fn with_note(mv: Move, score: i32, note: i16) -> Self {
+        Self((score as i64) << 32 | (note as u16 as i64) << 16 | mv.raw() as i64)
+    }
+
+    #[inline(always)]
+    pub(crate) fn note(self) -> i16 {
+        (self.0 >> 16) as i16
     }
 
     #[inline(always)]
@@ -36,12 +48,12 @@ impl Scored {
 
 /// Take out the first of the highest scored moves; the last move fills the gap.
 #[inline]
-pub(crate) fn take_best(list: &mut Vec<Scored>) -> Option<Move> {
+pub(crate) fn take_best(list: &mut Vec<Scored>) -> Option<Scored> {
     if list.is_empty() {
         return None;
     }
     let i = first_best(list);
-    Some(list.swap_remove(i).mv())
+    Some(list.swap_remove(i))
 }
 
 /// Key of entry `i` (scalar form; the vector code builds the same number): the score above the inverted position, so the largest
@@ -572,7 +584,7 @@ mod tests {
                         assert_eq!(first_best_scalar(&list), best);
                     }
                     let expected = (!want.is_empty()).then(|| want.swap_remove(best).0);
-                    assert_eq!(take_best(&mut list).map(Move::raw), expected);
+                    assert_eq!(take_best(&mut list).map(|e| e.mv().raw()), expected);
                     if expected.is_none() {
                         break;
                     }

@@ -820,6 +820,8 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    /// Exchange value of the `BadCapture` move yielded last.
+    bad_see: i32,
 }
 
 impl Drop for MovePicker {
@@ -872,6 +874,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            bad_see: 0,
         };
 
         let b = &mut **picker.bufs;
@@ -908,7 +911,7 @@ impl MovePicker {
             }
             let score = capture_stage_score_from_see(board, mv, see_score)
                 + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
-            let e = Scored::new(mv, score);
+            let e = Scored::with_note(mv, score, see_score as i16);
             push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
         }
 
@@ -1068,8 +1071,8 @@ impl MovePicker {
             }
         }
 
-        if let Some(mv) = take_best(&mut self.bufs.good_captures) {
-            return Some((mv, Stage::GoodCapture));
+        if let Some(e) = take_best(&mut self.bufs.good_captures) {
+            return Some((e.mv(), Stage::GoodCapture));
         }
         if !self.bufs.unscored_quiets.is_empty() {
             self.score_quiets(board, engine);
@@ -1078,7 +1081,10 @@ impl MovePicker {
             .map(|mv| (mv, Stage::PriorityQuiet))
             .or_else(|| self.bufs.quiets.take_best().map(|mv| (mv, Stage::Quiet)))
             .or_else(|| {
-                take_best(&mut self.bufs.bad_captures).map(|mv| (mv, Stage::BadCapture))
+                take_best(&mut self.bufs.bad_captures).map(|e| {
+                    self.bad_see = e.note() as i32;
+                    (e.mv(), Stage::BadCapture)
+                })
             })
     }
 }
@@ -2600,12 +2606,10 @@ fn negamax_body(
             && depth <= crate::tunables::see_capture_max_depth()
             && idx > 0
             && best > -(MATE_SCORE - 1000)
-            && !see_ge(
-                board,
-                mv,
-                -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
-            )
+            && picker.bad_see
+                < -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div()
         {
+            debug_assert_eq!(picker.bad_see, see(board, mv));
             continue;
         }
 
