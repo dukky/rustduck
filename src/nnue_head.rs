@@ -267,6 +267,16 @@ thread_local! {
     static SCRATCH: Box<std::cell::UnsafeCell<Scratch>> = Box::new(std::cell::UnsafeCell::new(Scratch::new()));
 }
 
+/// The L2 inputs, and after them one that is always zero.
+#[cfg(target_arch = "x86_64")]
+#[repr(C, align(64))]
+struct Padded([f32; H1 + 1]);
+
+/// Live L2 inputs per step of the loop: the more, the fewer mispredicted
+/// loop ends, but the more zeros are multiplied.
+#[cfg(target_arch = "x86_64")]
+const STEP: usize = 2;
+
 /// The f32 tables come first and every row of them is a whole number of
 /// cache lines, so no vector load of a row straddles two lines (in a plain
 /// struct every 512-bit load did, and half of the 256-bit ones).
@@ -275,7 +285,8 @@ thread_local! {
 pub(crate) struct HeadNet {
     b1: [[f32; H1]; BUCKETS],
     /// Transposed, `w2[b][k][m]` = W2[m][k], so L2 is 16 broadcast-multiply-adds.
-    w2: [[[f32; H2]; H1]; BUCKETS],
+    /// One row more than there are inputs, zero: padding for `rest_avx2_v`.
+    w2: [[[f32; H2]; H1 + 1]; BUCKETS],
     b2: [[f32; H2]; BUCKETS],
     w3: [[f32; H2]; BUCKETS],
     b3: [f32; BUCKETS],
@@ -304,7 +315,7 @@ impl HeadNet {
             #[cfg(target_arch = "x86_64")]
             merged: Vec::new(),
             b1: [[0.0; H1]; BUCKETS],
-            w2: [[[0.0; H2]; H1]; BUCKETS],
+            w2: [[[0.0; H2]; H1 + 1]; BUCKETS],
             b2: [[0.0; H2]; BUCKETS],
             w3: [[0.0; H2]; BUCKETS],
             b3: [0.0; BUCKETS],
@@ -439,6 +450,30 @@ impl HeadNet {
                 let c = _mm256_min_ps(_mm256_max_ps(z, zero), one);
                 *u = _mm256_mul_ps(c, c);
             }
+            // L2 only over the nonzero inputs (on average 19 of 32, December
+            // 2026 net), in the same order: a zero input adds +-0.0, which
+            // changes no sum (`b2` is never -0.0, and x - x is +0.0). The
+            // chain of dependent additions is what gets shorter.
+            let mut inputs = Padded([0.0; H1 + 1]);
+            let mut live = 0u32;
+            for (q, &u) in u.iter().enumerate() {
+                _mm256_storeu_ps(inputs.0.as_mut_ptr().add(8 * q), u);
+                live |= (_mm256_movemask_ps(_mm256_cmp_ps::<_CMP_NEQ_UQ>(u, zero)) as u32) << (8 * q);
+            }
+            if SKIP {
+                live &= (1u32 << KA) - 1;
+            }
+            let weights = self.w2[b].as_ptr().cast::<f32>();
+            // The next live input. When none is left it is number H1 (or 32),
+            // the padding: zero times the zero row of `w2`.
+            macro_rules! next {
+                () => {{
+                    // SAFETY (with the loads below): k <= H1.
+                    let k = (live.trailing_zeros() as usize).min(H1);
+                    live &= live.wrapping_sub(1);
+                    (*inputs.0.get_unchecked(k), weights.add(H2 * k))
+                }};
+            }
             let z2: [__m256; H2 / 8] = if WIDE {
                 // Each lane keeps its original accumulation order. Only the
                 // output width changes. The caller enables AVX-512F.
@@ -446,15 +481,14 @@ impl HeadNet {
                     _mm512_loadu_ps(self.b2[b].as_ptr()),
                     _mm512_loadu_ps(self.b2[b].as_ptr().add(16)),
                 ];
-                let inputs = u.as_ptr().cast::<f32>();
-                let weights = self.w2[b].as_ptr().cast::<f32>();
-                let mut k = 0;
-                while k < KA {
-                    let x = _mm512_set1_ps(*inputs.add(k));
-                    for (r, z) in accum.iter_mut().enumerate() {
-                        *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(H2 * k + 16 * r)), x));
+                while live != 0 {
+                    for _ in 0..STEP {
+                        let (x, w) = next!();
+                        let x = _mm512_set1_ps(x);
+                        for (r, z) in accum.iter_mut().enumerate() {
+                            *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(w.add(16 * r)), x));
+                        }
                     }
-                    k += 1;
                 }
                 [
                     _mm512_castps512_ps256(accum[0]),
@@ -463,24 +497,18 @@ impl HeadNet {
                     _mm256_castsi256_ps(_mm512_extracti64x4_epi64::<1>(_mm512_castps_si512(accum[1]))),
                 ]
             } else {
-                // Broadcast each squared activation directly from its stored
-                // lane (as the wide branch does), instead of first building
-                // 32 shuffled copies on the stack.
-                let inputs = u.as_ptr().cast::<f32>();
-                let weights = self.w2[b].as_ptr().cast::<f32>();
                 let mut z2 = [zero; H2 / 8];
                 for (r, z) in z2.iter_mut().enumerate() {
                     *z = _mm256_loadu_ps(self.b2[b].as_ptr().add(8 * r));
                 }
-                // A plain counter: `for k in 0..KA` was compiled to ten
-                // scalar instructions of loop control per two steps.
-                let mut k = 0;
-                while k < KA {
-                    let uk = _mm256_set1_ps(*inputs.add(k));
-                    for (r, z) in z2.iter_mut().enumerate() {
-                        *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(weights.add(H2 * k + 8 * r)), uk));
+                while live != 0 {
+                    for _ in 0..STEP {
+                        let (x, w) = next!();
+                        let x = _mm256_set1_ps(x);
+                        for (r, z) in z2.iter_mut().enumerate() {
+                            *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(w.add(8 * r)), x));
+                        }
                     }
-                    k += 1;
                 }
                 z2
             };
