@@ -212,6 +212,11 @@ impl CorrectionHistory {
         (raw + self.correction(idx)).clamp(-CORR_EVAL_BOUND, CORR_EVAL_BOUND)
     }
 
+    #[cfg(feature = "lab")]
+    pub(crate) fn lab_apply(&self, idx: &CorrIdx, raw: i32) -> i32 {
+        self.apply(idx, raw)
+    }
+
     /// Pushes every entry used at a node toward `residual` (score - corrected eval).
     fn update(&mut self, idx: &CorrIdx, depth: i32, residual: i32) {
         let limit = crate::tunables::corr_limit();
@@ -262,6 +267,16 @@ fn update_correction(
     if best.abs() >= syzygy::TB_WIN - MAX_PLY as i32 {
         return;
     }
+    #[cfg(feature = "lab")]
+    crate::lab::event(
+        board,
+        &engine.zobrist,
+        depth,
+        best,
+        best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)),
+        corr_eval,
+        bound,
+    );
     if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
         return;
     }
@@ -1780,7 +1795,7 @@ fn search_root(
         NO_EVAL
     } else {
         let raw = root_entry
-            .and_then(|e| e.static_eval())
+            .and_then(|e| if cfg!(feature = "lab") { None } else { e.static_eval() })
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
         let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
         tt_refine_eval(root_entry, corr, 0)
@@ -2153,12 +2168,16 @@ fn negamax_body(
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
-            .and_then(|entry| entry.static_eval())
+            .and_then(|entry| if cfg!(feature = "lab") { None } else { entry.static_eval() })
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
+    #[cfg(feature = "lab")]
+    if let (Some(raw), Some(ce), Some(ci), None) = (raw_static_eval, corr_eval, &corr_idx, excluded) {
+        crate::lab::node(board, key, scale_static_eval(board, raw, &engine.search_params), ce, ci, depth);
+    }
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
@@ -3030,9 +3049,14 @@ fn quiescence(
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
-            .and_then(|entry| entry.static_eval())
+            .and_then(|entry| if cfg!(feature = "lab") { None } else { entry.static_eval() })
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    #[cfg(feature = "lab")]
+    if let (Some(raw), Some(ci)) = (raw_static_eval, &corr_idx) {
+        let raw = scale_static_eval(board, raw, &engine.search_params);
+        crate::lab::node(board, key, raw, engine.corr.apply(ci, raw), ci, 0);
+    }
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .zip(corr_idx)

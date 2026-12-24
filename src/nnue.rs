@@ -1839,6 +1839,15 @@ impl<L: Layout> NnueState<L> {
         self.accs.borrow()[self.top]
     }
 
+    /// The head's input, side to move's half minus the other's.
+    #[cfg(feature = "lab")]
+    pub(crate) fn lab_features(&self, stm: Color, out: &mut [i8; H / 2]) {
+        self.materialise();
+        let acc = &self.accs.borrow()[self.top];
+        let (us, them) = (&acc.v[stm as usize], &acc.v[stm.opposite() as usize]);
+        head::lab_input(us, them, out);
+    }
+
     /// Called by `make_move` before the board changes.
     #[inline]
     pub(crate) fn push_move(&mut self, board: &Board, mv: Move) {

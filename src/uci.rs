@@ -99,6 +99,18 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             _ => i += 1,
         }
     }
+    #[cfg(feature = "lab")]
+    if name.starts_with("Online") {
+        let o = engine.online.get_or_insert_with(|| Box::new(crate::online::Online::new()));
+        match name.as_str() {
+            "OnlineMode" => o.mode = value.parse().unwrap(),
+            "OnlineLambda" => o.lambda = value.parse::<f32>().unwrap() * 1000.0,
+            "OnlineLabels" => o.labels = value.parse().unwrap(),
+            "OnlineLabelNodes" => o.label_nodes = value.parse().unwrap(),
+            _ => o.fixed = std::fs::read(&value).unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
+        }
+        return;
+    }
 
     let n = name.to_ascii_lowercase();
     if n == "clear hash" {
