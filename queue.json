@@ -10,16 +10,7 @@
       "mode": "nonreg"
     }
   ],
-  "current": {
-    "branch": "idea-evasion-lmr-1222-r2",
-    "mode": "ltc",
-    "test_id": "q-idea-evasion-lmr-1222-r2-1223-1225",
-    "sha": "5fb437758885629bffed663ab293ca006adb1d9d",
-    "base_sha": "a959e73eb6186cb474fae7ac7a27a10aa181ad67",
-    "started": "2026-12-23T12:25:24Z",
-    "bench": 133784,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "8d19b950ed0d34d56067e257b089538b1418d1a5",
   "merges_since_check": 2,
   "merges_since_ladder": 2,

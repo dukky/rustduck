@@ -1087,3 +1087,4 @@
 {"branch": "retune-double-se-1222-r3", "logged_at": "2026-12-23T14:39:46Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
 {"branch": "speed5-search-r2", "logged_at": "2026-12-23T16:36:38Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "50ee8e0cc00a26f60a467120e76112219305bca1"}
 {"branch": "speed6-early-loads-r2", "logged_at": "2026-12-24T01:50:55Z", "mode": "speedup", "outcome": "merged", "reason": "speedup, bench identical", "sha": "424dac0b93a6575fdadca274fc7198f1ba7a8894"}
+{"branch": "idea-evasion-lmr-1222-r2", "elo": -0.56, "elo_ci95": [-4.84, 3.71], "games": 6198, "llr": -3.216, "logged_at": "2026-12-24T02:03:26Z", "mode": "ltc", "outcome": "rejected", "sha": "5fb437758885629bffed663ab293ca006adb1d9d", "test_id": "q-idea-evasion-lmr-1222-r2-1223-1225", "verdict": "H0"}
