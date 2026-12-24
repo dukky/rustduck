@@ -45,5 +45,12 @@ go)         # <hash> <launcher> [--last S]: a crash (exit 1) is tried again twic
     done
     echo $rc > run/full/ended.tmp; mv run/full/ended.tmp run/full/ended
     ;;
+arm)        # <threads> <loader threads>: the 1/10-scale net with both changes, seed 1: the stage "arm" of net-heads/heads-both.py
+    mkdir -p arm; cd arm
+    NNUE_CUDA_HEAD_CH=1024 ../bin16/nnue-trainer-cuda train --data ../data/sources.list --hidden 1536 --buckets 8 --threads "$2" --stream-stride 4 \
+        --loader-threads "$3" --epochs 4 --epoch-size 1707750000 --batch 16384 --king-buckets kb16m-s4 --factorise --lr 2e-4 --lr-end 1e-6 --wdl-skip 4 \
+        --lambda 0.5 --head pairwise-skip --half --shuffle-buffer 67108864 --val ../val/val-g13.bin --seed 1 --init ../inits/both.bin --out net.bin \
+        --checkpoint /dev/null 2>&1 | tee train.log
+    ;;
 *) echo "unknown step $1"; exit 64 ;;
 esac

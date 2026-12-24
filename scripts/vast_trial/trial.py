@@ -49,6 +49,7 @@ class Limits:
     def __init__(self, label=LABEL, disk=DISK, traffic=TRAFFIC, traffic_price=MAX_TRAFFIC_PRICE, reliability=0.98, inet_down=200, gpu_ram=0, bid=False):
         self.label, self.disk, self.traffic, self.traffic_price = label, disk, traffic, traffic_price
         self.reliability, self.inet_down, self.gpu_ram = reliability, inet_down, gpu_ram      # Mbit/s, MB
+        self.machine = None     # only this one
         self.bid = bid          # interruptible machines, at a price we name (full.py split)
 
     def seconds(self, minutes):
@@ -131,7 +132,7 @@ class Api:
                 "verified": {"eq": True}, "rentable": {"eq": True}, "rented": {"eq": False}, "num_gpus": {"eq": 1},
                 "gpu_name": {"in": [gpu, gpu.replace(" ", "_")]}, "dph_total": {"lte": cap}, "disk_space": {"gte": lim.disk},
                 "reliability": {"gte": lim.reliability}, "cuda_max_good": {"gte": 12.8}, "direct_port_count": {"gte": 1},
-                "duration": {"gte": lim.seconds(minutes)}} | ({"type": "bid"} if lim.bid else {})
+                "duration": {"gte": lim.seconds(minutes)}} | ({"type": "bid"} if lim.bid else {}) | ({"machine_id": {"eq": lim.machine}} if lim.machine else {})
         found = self.call("POST", "/v0/bundles/", body).get("offers") or []
         if lim.bid:
             found = [at_bid(o, 1.1 * float(o["min_bid"]), lim) for o in found if float(o.get("min_bid") or 0) > 0]
@@ -194,7 +195,7 @@ def traffic(o, lim=TRIAL):
 
 
 def suitable(o, gpu, cap, minutes, lim=TRIAL):
-    return (str(o.get("gpu_name", "")).replace("_", " ") == gpu and o.get("num_gpus") == 1 and hourly(o, lim) <= cap
+    return (lim.machine in (None, o.get("machine_id")) and str(o.get("gpu_name", "")).replace("_", " ") == gpu and o.get("num_gpus") == 1 and hourly(o, lim) <= cap
             and o.get("verification") == "verified" and o.get("rentable") is not False and not o.get("rented") and not o.get("is_bid")
             and float(o.get("cuda_max_good") or 0) >= 12.8 and float(o.get("reliability") or o.get("reliability2") or 0) >= lim.reliability
             and float(o.get("cpu_cores_effective") or 0) >= 12 and float(o.get("disk_bw") or 0) >= 500 and float(o.get("cpu_ram") or 0) >= 24000

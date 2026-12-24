@@ -100,6 +100,12 @@ class Case(test_trial.Case):
         T.STATE = self.dir / "state"
         self.ledger = T.Ledger(self.dir / "l.json", 90, 90)
         self.folders = 0
+        for n in ("skip", "h16", "both"):
+            (self.dir / f"{n}-m1").mkdir(exist_ok=True)
+            (self.dir / f"{n}-m1/net.bin").write_text(n)
+            sha = hashlib.sha256(n.encode()).hexdigest()
+            (self.dir / f"{n}-m1/done.json").write_text(json.dumps({"sha256": sha, "val_g13_quantized": "0.0199"}))
+            full.launcher.SHAPES[n] = {k: v for k, v in full.launcher.SHAPES[n].items() if k not in ("sha256", "start")} | {"init": self.dir / f"{n}-m1/net.bin"}
 
     def tearDown(self):
         T.STATE, T.Api = self.keep
@@ -411,7 +417,7 @@ class Case(test_trial.Case):
         """The whole command with a pretend R2, payload and machines; returns (code, text)."""
         shells = list(shells)
         keep = full.make_payload, full.stored_data, full.r2.read_env, full.launcher.AGENTS, full.T.KEY
-        full.make_payload = lambda folder, shapes=None: (folder / "kb64a").mkdir(parents=True, exist_ok=True) or "c0"
+        full.make_payload = lambda folder, split=False: (folder / "kb64a").mkdir(parents=True, exist_ok=True) or "c0"
         full.stored_data, full.r2.read_env, full.launcher.AGENTS = lambda s: None, lambda *x: (("a", "b", "c"), None), self.dir
         real = full.split
         full.split = lambda a: real(a, make_shell=lambda f: shells.pop(0), watchdog=self.dog)
@@ -449,11 +455,58 @@ class Case(test_trial.Case):
                 self.assertIn("nobody named a shape", text)
                 self.assertLess(self.t - t, 3600)
 
+    def test_small_net_first_then_another_shape_without_renting_again(self):
+        self.vast.offers = [BIG | {"id": 1, "machine_id": 1, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        self.addCleanup(setattr, full.launcher, "checkpoint_seen", full.launcher.checkpoint_seen)
+        full.launcher.checkpoint_seen = lambda p, s: 20_000_000_000
+        self.addCleanup(setattr, full.kb64a_pull, "fetch", full.kb64a_pull.fetch)
+        full.kb64a_pull.fetch = lambda ssh, folder, name, out: (out / name).write_bytes(b"small")
+        full.launcher.SHAPES["both"]["bytes"], keep = 5, full.launcher.SHAPES["both"]["bytes"]
+        self.addCleanup(lambda: full.launcher.SHAPES["both"].update(bytes=keep))
+        for fail in (None, "arm"):
+            shell, t, old = Shell(self, minutes=1e6, fail=fail), self.t, self.tick
+            shell.cmd = lambda at, c: ["ssh", c]
+            real, sent = shell.run, []
+            shell.run = lambda c, timeout=60, real=real, sent=sent: (sent.append(c), real(c, timeout))[1]
+
+            def tick(s):
+                old(s)
+                if self.vast.machines and self.t - t > 5000 and not (T.STATE / "split-shape").exists():
+                    full.main(["shape", "h16"])
+            T.sleep = tick
+            rc, text = self.split_cli("--arm", "--cap", "1.3", "--gpu", "RTX 4090", "--rent", "--machines", "1", shells=[shell])
+            T.sleep = old
+            self.assertEqual((rc, shell.steps), (0, ["build", "download", "arm", "choose", "pin", "choose", "pin"]), text)
+            small = self.dir / "kb64a-split/arm-both-s1/net.bin"
+            self.assertEqual(small.exists(), not fail)
+            small.unlink(missing_ok=True)
+            self.assertEqual((shell.starts, len([m for m, p, _ in self.vast.log if m == "PUT" and "/asks/" in p])), (2, 2 if fail else 1))
+            self.assertEqual(sum("run/old-" in c for c in sent), 1)
+            for n in ("skip", "h16"):       # both can be taken over
+                self.assertTrue(json.loads((self.dir / f"kb64a-{n}/full/rental-over.json").read_text())["destroyed"])
+                self.assertTrue((self.dir / f"kb64a-{n}/full/main.safe.ckpt").exists())
+                (self.dir / f"kb64a-{n}").rename(self.dir / f"moved-{n}-{fail}")
+            self.assertIn("kb64a-h16", text)
+            self.assertEqual(self.vast.machines, {})
+            (T.STATE / "ledger-split.json").unlink()
+            (T.STATE / "results-full").rename(self.dir / f"results-{fail}")
+
+    def test_named_machine_and_credit(self):
+        cheap = BIG | {"inet_down_cost": 0.002, "inet_up_cost": 0.002}
+        self.vast.offers = [cheap | {"id": 1, "machine_id": 1, "min_bid": 0.1}, cheap | {"id": 2, "machine_id": 2, "min_bid": 0.25, "reliability": 0.918}]
+        rc, text = self.split_cli("--cap", "2.70", "--machine", "2")
+        self.assertEqual((rc, "  2 XX" in text, "  1 XX" in text), (0, True, False), text)
+        self.assertNotIn("  2 XX", self.split_cli("--cap", "2.70")[1])        # 0.918 only for the named one
+        self.assertIn("Machine 3 is not offered", self.split_cli("--cap", "2.70", "--machine", "3")[1])
+        real = self.vast.answer
+        self.vast.answer = lambda m, p, *a: (200, {"credit": 1.0}) if p.startswith("/v0/users/current") else real(m, p, *a)
+        self.assertIn("Usable now: $0.94", self.split_cli("--cap", "2.70")[1])
+
     def test_split_command(self):
         self.vast.offers = [BIG | {"id": n, "machine_id": n, "min_bid": 0.2 + n / 100, "inet_down_cost": 0.002, "inet_up_cost": 0.002} for n in (1, 2, 3)]
-        rc, text = self.split_cli("--cap", "2.60")
+        rc, text = self.split_cli("--cap", "2.70")
         self.assertEqual((rc, "Dry run" in text), (0, True), text)
-        self.assertEqual(self.split_cli("--cap", "2.61")[0], 1)
+        self.assertEqual(self.split_cli("--cap", "2.71")[0], 1)
         self.assertIn("No machine", self.split_cli("--cap", "0.40")[1])
         self.assertFalse([x for x in self.vast.log if x[0] in ("PUT", "DELETE")])
         home = self.dir / "kb64a-skip/full"
@@ -470,7 +523,7 @@ class Case(test_trial.Case):
         lost.run = lambda c, timeout=60: (self.vast.machines.clear(), (255, ""))[1] if "echo runs" in c and self.t - lost.begun > 7200 else real_run(c, timeout)
         second = Shell(self, minutes=1e6)
         try:
-            rc, text = self.split_cli("--cap", "2.60", "--gpu", "RTX 4090", "--rent", shells=[lost, second])
+            rc, text = self.split_cli("--cap", "2.70", "--gpu", "RTX 4090", "--rent", shells=[lost, second])
         finally:
             full.launcher.checkpoint_seen, Shell.pull = old, pulls
         orders = [p for m, p, _ in self.vast.log if m == "PUT" and "/asks/" in p]
@@ -478,11 +531,11 @@ class Case(test_trial.Case):
         self.assertTrue((T.STATE / "split-payload/kb64a/run/full/main.safe.ckpt").exists())       # the second machine got the checkpoint
         self.assertFalse((T.STATE / "split-payload/kb64a/run/full/rental-over.json").exists())
         self.assertEqual(self.vast.machines, {})
-        self.assertLessEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 2.60)
+        self.assertLessEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 2.70)
         self.assertIn("20.0 of 108.9 billion", text)
-        self.assertIn("not empty", self.split_cli("--cap", "2.60")[1])
+        self.assertIn("not empty", self.split_cli("--cap", "2.70")[1])
         (home / "pin.json").write_text('{"machine": "desktop"}')
-        self.assertIn("taken", self.split_cli("--cap", "2.60", "--go-on")[1])
+        self.assertIn("taken", self.split_cli("--cap", "2.70", "--go-on")[1])
 
     # -------- money before renting
 

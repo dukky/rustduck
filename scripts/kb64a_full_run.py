@@ -81,8 +81,7 @@ SHAPES = {
              "init": HEADS / "skip-m1/net.bin", "sha256": "caebdb5daf41968fce88311d81a37ab6a20213ce8049179cc8cfd0167224386b"},
     "h16": {"head": "pairwise", "h1": 16, "id": 2, "bytes": 151449888, "start": "0.019951",
             "init": HEADS / "h16-m1/net.bin", "sha256": "be6313e80725976fcc8d73f60f07956b64b927ef6f326225c70abfd8c3cea706"},
-    "both": {"head": "pairwise-skip", "h1": 16, "id": 3, "bytes": 151449888, "start": "BOTH_START",
-             "init": HEADS / "both-m1/net.bin", "sha256": "BOTH_SHA"},
+    "both": {"head": "pairwise-skip", "h1": 16, "id": 3, "bytes": 151449888, "init": HEADS / "both-m1/net.bin"},      # see facts()
 }
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
@@ -204,13 +203,25 @@ def copy_synced(src, dst, size=None):
 
 # ---------------------------------------------------------------- inputs
 
+def facts(shape):
+    """(checksum, start loss) of a shape's warm start. That of `both` was made after this was written: heads-both.py put both numbers beside it,
+    and full.py sends them along."""
+    s = SHAPES[shape]
+    if "sha256" in s:
+        return s["sha256"], s["start"]
+    path = next((x for x in (RENTED / f"inits/{shape}.json", s["init"].with_name("done.json")) if x.exists()), None)
+    need(path, f"the warm start of {shape} is not ready ({s['init']})")
+    d = json.loads(path.read_text())
+    return d["sha256"], d["val_g13_quantized"]
+
+
 def use(machine, shape="full"):
     global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS
     M, SHAPE = MACHINES[machine], shape
     if shape != "full":
         s = SHAPES[shape]
         NET_BYTES, PARAMS = s["bytes"], s["bytes"] // 2
-        CHECKSUMS["init-full"], START["full"] = s["sha256"], s["start"]
+        CHECKSUMS["init-full"], START["full"] = facts(shape)
         for x, t in STAGES.items():
             t["ref"], t["stop"] = {k: D(v) for k, v in FULL_REF[x].items() if k in t["ref"]}, SHAPE_STOP[x]
         if machine == "desktop":

@@ -115,6 +115,12 @@ class Run(unittest.TestCase):
         q.MACHINES["rented"]["init-full"] = t / name
         q.FULL_REF = {s: {k: "0.018000" for k in r} for s, r in q.FULL_REF.items()}
         q.SOURCE_SHA256 = q.source_sha256()
+        if name == "both":      # its numbers stand beside the net
+            q.RENTED = t
+            for k in ("sha256", "start"):
+                q.SHAPES[name].pop(k)
+            (t / "inits").mkdir(exist_ok=True)
+            (t / "inits/both.json").write_text(json.dumps({"sha256": q.sha256(t / name), "val_g13_quantized": "0.018700"}))
 
     def rented(self, name, fault=None, **kw):
         """A rented run, and what came home of it."""

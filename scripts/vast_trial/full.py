@@ -5,7 +5,7 @@ Runs on the desktop. Python standard library only; called as `trial.py full ...`
   trial.py full run --cap DOLLARS            shows the machines, hours and worst cost; rents nothing
   trial.py full run --cap DOLLARS --rent     the run: rent, build, fetch the data, train, copy home, destroy
   trial.py full rehearse --cap DOLLARS [--rent]   the same on a cheap machine: at most $0.50 and 40 minutes in all
-  trial.py full split --shape both --cap 2.60 [--rent]   another shape on interruptible machines, as far as the money goes (below)
+  trial.py full split --shape both --cap 2.70 [--rent]   another shape on interruptible machines, as far as the money goes (below)
   trial.py full attach                       goes on watching after this computer or this script stopped
   trial.py full cleanup                      destroys every machine this script ever labelled
 
@@ -15,7 +15,7 @@ machine itself, and by Vast when the credit is used up. Before training starts a
 script destroys it only when the run has ended and everything is home with matching checksums, or at the deadline (forecast
 plus 25%). If this script is stopped meanwhile, training goes on, the other safeguards stay, and `attach` takes over.
 
-`split` (docs/kb64a-split-run.md) has its own ledger and never more than $2.60 in all. The deadline is where the money ends, so being cut off is
+`split` (docs/kb64a-split-run.md) has its own ledger and never more than $2.70 in all. The deadline is where the money ends, so being cut off is
 normal: a checkpoint comes home every 20 minutes and once more before the deadline, and our own GPU goes on from it. We pay our own bid. A machine that
 is paused for 25 minutes is destroyed; the next one then goes on from the checkpoint at home, if the money still buys enough.
 """
@@ -47,10 +47,10 @@ SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 10.0), 0.01, 0.98, 300, 11000)
 REHEARSAL_CAP, REHEARSAL_MINUTES = 0.50, 40
 SPLIT = {bid: T.Limits(PREFIX + "split-", 170, (140.0, 26.0), 0.03, 0.98, 400, 23000, bid) for bid in (True, False)}
 SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
-SPLIT_CAP, SPLIT_REHEARSAL = 2.60, 0.25     # dollars: everything `split` ever rents, rehearsals included; one rehearsal
+SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 2.70, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
 RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
-SHAPE_WAIT = 2400           # seconds on a paid machine without a shape
+SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape; without the small net's warm start
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
@@ -95,12 +95,12 @@ def data_hours(o):
     return DATA_GB * 8000 / min(0.6 * float(o["inet_down"]), 1000) / 3600
 
 
-def reach(o, gpu, minutes, done, stages):
+def reach(o, gpu, minutes, done, stages, extra=0.0):
     """(positions trained in that many minutes, hours needed for all of `stages`), going on after `done` positions."""
     first, later = RATES[gpu]
     if gpu == "RTX 5090" and re.search(r"EPYC 7\w*2\b", str(o.get("cpu_name"))):
         first, later = 0.85 * first, 0.85 * later       # Zen 2 needs 3.5 ms to prepare a batch (trial); a 5090 wants one every 3.3
-    fixed = 0.25 + data_hours(o) + 0.15                 # set-up and build, data, the last copy and half a checkpoint's distance
+    fixed = extra + 0.25 + data_hours(o) + 0.15                 # set-up and build, data, the last copy and half a checkpoint's distance
     left, trained, need, begin = minutes / 60 - fixed, 0.0, fixed, 0.0
     for n, rate in list(zip(POSITIONS, (first, later, later * T.QAT_SLOWER)))[:stages]:
         todo = max(0.0, min(n, begin + n - done))
@@ -122,7 +122,7 @@ def money_minutes(o, dollars, lim):
     return int((dollars - T.traffic(o, lim)) / T.hourly(o, lim) * 60 - 5.01)
 
 
-def split_plan(api, gpus, dollars, done, stages, lim, bid=None):
+def split_plan(api, gpus, dollars, done, stages, lim, bid=None, extra=0.0):
     """Offers as (positions, offer, gpu, hours to the deadline, minutes to the deadline), most positions within the money first, less 2% per
     hour (a machine that is needed longer is lost more often); among equals the cheapest. The bid is the highest of 1.15 to 2 times the minimum that
     costs at most 5% of the positions: losing the machine costs about a quarter of the money (set-up, data)."""
@@ -135,17 +135,17 @@ def split_plan(api, gpus, dollars, done, stages, lim, bid=None):
             rows = []
             for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.15, 1.25, 1.35, 1.5, 1.7, 2.0)]):
                 minutes = money_minutes(x, dollars, lim)
-                need = reach(x, gpu, 0, done, stages)[1]
+                need = reach(x, gpu, 0, done, stages, extra)[1]
                 minutes = min(minutes, round(need * 60 * MARGIN))
                 if T.hourly(x, lim) <= GPUS[gpu][0]:
-                    rows.append((reach(x, gpu, minutes, done, stages)[0], x, gpu, minutes / 60, minutes))
+                    rows.append((reach(x, gpu, minutes, done, stages, extra)[0], x, gpu, minutes / 60, minutes))
             good = [r for r in rows if r[0] >= 0.95 * rows[0][0] and r[0] > 0]
             if good:
                 out.append(good[-1])
     whole = sum(POSITIONS[:stages]) - done
 
     def key(row):
-        hours = min(row[3], reach(row[1], row[2], 0, done, stages)[1])
+        hours = min(row[3], reach(row[1], row[2], 0, done, stages, extra)[1])
         return -round(row[0] / whole * (1 - 0.02 * hours), 2), hours * T.hourly(row[1], lim) + T.traffic(row[1], lim)
     return sorted(out, key=key)
 
@@ -210,7 +210,7 @@ def over(home, result, gone):
     launcher.write_json(home / "rental-over.json", {"result": str(result), "destroyed": gone})
 
 
-def make_payload(folder, shapes=None):
+def make_payload(folder, split=False):
     """Everything for the machine except the data and the key. Only committed code leaves the house."""
     repo = HERE.parents[1]
     git = ["git", "-C", str(repo)]
@@ -222,16 +222,10 @@ def make_payload(folder, shapes=None):
     subprocess.run([*git, "archive", "-o", str(folder / "kb64a/src.tar"), "--prefix=src/", "HEAD", "scripts", "tools"], check=True)
     shutil.copy(HERE / "remote.sh", folder / "remote.sh")
     home = launcher.M
-    for key, name in [("val-g13", "val/val-g13.bin"), ("val-g19", "val/val-g19.bin"), ("val-t80-mar", "val/val-t80-mar.bin")] + ([] if shapes else [("init-full", "Hm1.bin")]):
+    for key, name in [("val-g13", "val/val-g13.bin"), ("val-g19", "val/val-g19.bin"), ("val-t80-mar", "val/val-t80-mar.bin")] + ([] if split else [("init-full", "Hm1.bin")]):
         shutil.copy(home[key], folder / "kb64a" / name)
         if launcher.sha256(folder / "kb64a" / name) != launcher.CHECKSUMS[key]:
             raise T.Stop(f"{home[key]} is not the reviewed file")
-    for shape in shapes or ():
-        row = launcher.SHAPES[shape]
-        (folder / "kb64a/inits").mkdir(exist_ok=True)
-        if not row["init"].exists() or launcher.sha256(row["init"]) != row["sha256"]:
-            raise T.Stop(f"{row['init']} is missing or not the reviewed file")
-        shutil.copy(row["init"], folder / f"kb64a/inits/{shape}.bin")
     return commit
 
 
@@ -291,12 +285,90 @@ class Machine(T.Machine):
         self.begun.add("download")
         self.step("download", ["bash", do, "download", *(["3"] if self.small else [])], 600 if self.small else self.job["download"] if self.job else 3 * 3600)
         if self.job:
+            if self.job.get("arm"):
+                self.arm(do)
             self.choose()
-            self.step("choose", ["bash", do, "choose", self.job["shape"], launcher.SHAPES[self.job["shape"]]["h1"]], 120)
-        log = self.step("pin", ["bash", do, "pin", self.script, *(["--shape", self.job["shape"]] if self.job else [])], 1200)
+            self.select(self.job["shape"])
+            return
+        log = self.step("pin", ["bash", do, "pin", self.script], 1200)
+        self.pinned(log)
+
+    def pinned(self, log):
         self.hash = log.split()[-2] if log.split()[-1:] == ["pin.json"] else ""
         if len(self.hash) != 64:
             raise T.Stop(f"no pin: {log[-300:]}")
+
+    def send_init(self, shape):
+        """A shape's warm start, checked here, with the numbers the launcher there checks it against."""
+        sha, start = launcher.facts(shape)
+        if launcher.sha256(launcher.SHAPES[shape]["init"]) != sha:
+            raise T.Stop(f"{launcher.SHAPES[shape]['init']} is not the reviewed file")
+        box = self.folder / f"init-{shape}"
+        shutil.rmtree(box, ignore_errors=True)
+        (box / "kb64a/inits").mkdir(parents=True)
+        shutil.copy(launcher.SHAPES[shape]["init"], box / f"kb64a/inits/{shape}.bin")
+        (box / f"kb64a/inits/{shape}.json").write_text(json.dumps({"sha256": sha, "val_g13_quantized": start}))
+        if not self.sh.put(box, ["kb64a"], 300):
+            raise T.Stop(f"sending the warm start of {shape} failed")
+
+    def select(self, shape):
+        """Trainers, warm start and pin of one shape."""
+        do = f"{BOX}/src/scripts/vast_trial/full_remote.sh"
+        self.send_init(shape)
+        self.step("choose", ["bash", do, "choose", shape, launcher.SHAPES[shape]["h1"]], 120)
+        self.pinned(self.step("pin", ["bash", do, "pin", self.script, "--shape", shape], 1200))
+
+    def arm(self, do):
+        """The combined small net first (about 25 minutes). Whatever goes wrong with it, the full net follows."""
+        out = launcher.AGENTS / "kb64a-split/arm-both-s1"
+        try:
+            end = min(T.now() + ARM_WAIT, self.deadline - 3600)
+            while not launcher.SHAPES["both"]["init"].with_name("done.json").exists():
+                if T.now() > end:
+                    raise T.Stop("its warm start is not ready")
+                T.sleep(10)
+            self.send_init("both")
+            self.step("arm", ["bash", do, "arm", *self.job["threads"]], 2700)
+            out.mkdir(parents=True, exist_ok=True)
+            for name in ("train.log", "net.bin"):
+                kb64a_pull.fetch(self.sh.cmd(self.sh.at, "")[:-1], f"{BOX}/arm", name, out)
+            if (out / "net.bin").stat().st_size != launcher.SHAPES["both"]["bytes"]:
+                raise T.Stop("the net has the wrong size")
+            T.say(f"SMALL NET HOME: {out / 'net.bin'}, sha256 {launcher.sha256(out / 'net.bin')}")
+        except (T.Stop, launcher.Stop, OSError, subprocess.TimeoutExpired) as e:
+            T.say(f"NO SMALL NET: {e}")
+
+    def wanted(self):
+        """Another shape than the one that trains, named with `trial.py full shape NAME`; None if there is no wish."""
+        p = T.STATE / "split-shape"
+        name = p.read_text().strip() if self.job and not self.small and p.exists() else None
+        return name if name != (self.job or {}).get("shape") else None
+
+    def switch(self, shape, have):
+        """Stops the training, keeps what it made at home and starts another shape on the same machine."""
+        home = launcher.AGENTS / f"kb64a-{shape}/full"
+        if home.exists() and any(home.iterdir()):
+            T.say(f"NOT CHANGED to {shape}: {home} is not empty")
+            (T.STATE / "split-shape").unlink()
+            return
+        T.say(f"changing from {self.job['shape']} to {shape}")
+        try:
+            self.copy(have, False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            T.say(f"PROBLEM: {e}")
+        rc, _ = self.sh.run(f"cd {BOX}; kill $(cat go.pid); pkill -f '[k]b64a_full_run.py run'; sleep 5; pkill -9 -f '[n]nue-trainer-cuda train'; sleep 1; "
+                            f"[ ! -e run/full ] || mv run/full run/old-$(date +%s); ! pgrep -f '[n]nue-trainer-cuda train'")
+        if rc:
+            raise T.Stop("the old training did not stop")
+        launcher.use("desktop", shape)
+        self.select(shape)
+        over(self.home, f"stopped for {shape}", True)
+        self.home, self.job = home, self.job | {"shape": shape}
+        home.mkdir(parents=True, exist_ok=True)
+        save(self.folder, job=self.job, home=str(home), hash=self.hash)
+        have.clear()
+        self.start()
+        T.say(f"training {shape}")
 
     def choose(self):
         """With `--shape later` the shape is named while the data arrives (`trial.py full shape NAME`). Nothing before this depends on it."""
@@ -379,7 +451,7 @@ class Machine(T.Machine):
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "ended").unlink(missing_ok=True)
         have, last, starts, lost, woken, killed = {}, T.now(), 0, 0, 0, not self.small
-        quiet, every = None, 60 if self.small else SPLIT_PULL if self.job else PULL_EVERY
+        failed, quiet, every = 0, None, 60 if self.small else SPLIT_PULL if self.job else PULL_EVERY
         begun, judged, hold, fails = T.now(), self.small or self.judged, 0, 0      # after a failed copy: wait 1, 2, 4 ... 30 minutes
         while self.left() > self.last():
             T.sleep(20 if self.small else 60)
@@ -407,6 +479,13 @@ class Machine(T.Machine):
                     self.sh.connect(inst)
                     continue
                 quiet = None
+                if self.wanted():
+                    failed += 1
+                    if failed > 3:
+                        return "the shape could not be changed"
+                    self.switch(self.wanted(), have)
+                    failed, last, starts = 0, T.now(), 0
+                    continue
                 if st == "gone":
                     if starts >= (8 if self.job else 3):    # every pause of an interruptible machine ends the launcher
                         self.copy(have, True)
@@ -626,6 +705,16 @@ def order(a, small):
     return verdict(r, home, small)
 
 
+def m_home(top, home):
+    """Where the newest machine's run is at home: the shape may have been named or changed while it was rented."""
+    rows = sorted(top.glob("*/state.json")) if top else []
+    row = json.loads(rows[-1].read_text()) if rows else {}
+    if row.get("small") or row.get("home") in (None, "None"):
+        return home
+    launcher.use("desktop", row["job"]["shape"])
+    return Path(row["home"])
+
+
 def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     """The first machine and, when one is lost, the next, until the stages are done or the money is."""
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
@@ -633,10 +722,14 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full"]
     if later and (small or a.go_on):
         raise T.Stop("a rehearsal and --go-on need the shape now")
-    for n in shapes if later else [a.shape]:
-        launcher.use("desktop", n)
-        if later and (launcher.ROOT / "full").exists() and any((launcher.ROOT / "full").iterdir()):
-            raise T.Stop(f"{launcher.ROOT / 'full'} is not empty; move it away first")
+    for n in shapes if later else []:
+        full = launcher.AGENTS / f"kb64a-{n}/full"
+        if full.exists() and any(full.iterdir()):
+            raise T.Stop(f"{full} is not empty; move it away first")
+    if not later:
+        launcher.use("desktop", a.shape)
+        if launcher.sha256(launcher.SHAPES[a.shape]["init"]) != launcher.facts(a.shape)[0]:
+            raise T.Stop(f"{launcher.SHAPES[a.shape]['init']} is not the reviewed file")
     stages = 1 if a.stages == "main" else 3
     whole = sum(POSITIONS[:stages])
     home = T.STATE / f"rehearsal-home-{a.shape}" if small else launcher.ROOT / "full"      # with `later` an empty one, until the shape is named
@@ -652,13 +745,18 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     gpus = a.gpu or list(CHEAP if small else GPUS)
     if set(gpus) - set(CHEAP if small else GPUS):
         raise T.Stop(f"no measured speed or price for {gpus}")
+    only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, 0.90, lim.inet_down, lim.gpu_ram, lim.bid)    # the owner's choice
+    only.machine = a.machine
     seen, r, top, read_key, commit = set(), None, None, None, None
 
+    if a.rent:
+        (T.STATE / "split-shape").unlink(missing_ok=True)       # an old one must not name this run's shape
+
     def money():
-        return min(ledger.limit - ledger.total(), float(api.credit()) - 0.10, SPLIT_REHEARSAL if small else SPLIT_CAP)
+        return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT, SPLIT_REHEARSAL if small else SPLIT_CAP)
 
     for turn in range(1 if small else a.machines):
-        if later and (T.STATE / "split-shape").exists():        # an earlier machine was lost after it was named
+        if not small and (T.STATE / "split-shape").exists() and turn:        # an earlier machine was lost after a shape was named
             a.shape, later = (T.STATE / "split-shape").read_text().strip(), False
             launcher.use("desktop", a.shape)
             home = launcher.ROOT / "full"
@@ -666,17 +764,17 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         if done >= whole:
             print("Everything asked for is at home already.")
             return 0
-        rows = rehearsal_plan(api, gpus, lim) if small else split_plan(api, gpus, dollars, done, stages, lim, a.bid)
+        rows = rehearsal_plan(api, gpus, lim) if small else split_plan(api, gpus, dollars, done, stages, only if a.machine and turn == 0 else lim, a.bid, 0.45 if a.arm and turn == 0 else 0.0)
         rows = [x for x in rows if x[1].get("machine_id") not in seen and T.worst(x[1], x[4], lim) <= dollars and (small or x[0] >= min(WORTH, whole - done))]
         print(f"At home: {done / 1e9:.1f} of {whole / 1e9:.1f} billion positions. Spent, at most: ${ledger.total():.2f} of ${ledger.limit:.2f}. Credit: ${float(api.credit()):.2f}. Usable now: ${dollars:.2f}")
         if not rows:
-            print("No machine is worth its set-up within this money.")
+            print(f"Machine {a.machine} is not offered now, or not worth it." if a.machine and turn == 0 else "No machine is worth its set-up within this money.")
             break
         print("card      bid (minimum)  $/hour  traffic  worst case  hours at most  positions  part  Mbit/s  place, processor")
         for n, o, gpu, h, minutes in rows[:8]:
             n = 0 if small else n
             bid = f"{o['bid']:.3f} ({float(o['min_bid']):.3f})" if lim.bid else "on demand"
-            print(f"{gpu:9} {bid:13}  {T.hourly(o, lim):6.3f}  ${T.traffic(o, lim):6.2f}     ${T.worst(o, minutes, lim):6.2f}         {h:6.1f}  {n / 1e9:7.1f}B  {100 * (done + n) / whole:3.0f}%  {o['inet_down']:6.0f}  {o.get('geolocation')}, {o.get('cpu_name')}")
+            print(f"{gpu:9} {bid:13}  {T.hourly(o, lim):6.3f}  ${T.traffic(o, lim):6.2f}     ${T.worst(o, minutes, lim):6.2f}         {h:6.1f}  {n / 1e9:7.1f}B  {100 * (done + n) / whole:3.0f}%  {o['inet_down']:6.0f}  {o.get('machine_id')} {o.get('geolocation')}, {o.get('cpu_name')}, {float(o.get('reliability') or 0):.3f}")
         if not a.rent:
             print("Dry run: nothing rented. The first line would be taken.")
             return 0
@@ -685,8 +783,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             stored_data(r2.R2(*values))
             read_key = "".join(f"{n}={x}\n" for n, x in zip(("R2_ACCOUNT_ID", "R2_READ_KEY_ID", "R2_READ_SECRET"), values))
             payload = T.STATE / "split-payload"
-            commit = make_payload(payload, shapes if later else [a.shape])
-            (T.STATE / "split-shape").unlink(missing_ok=True)
+            commit = make_payload(payload, True)
             T.set_signals()
             top = T.STATE / "results-full" / time.strftime("%Y%m%d-%H%M%S")
             print(f"Code: commit {commit}. Logs and state: {top}", flush=True)
@@ -694,16 +791,14 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             add_progress(payload, home)
         _, o, gpu, _, minutes = rows[0]
         seen.add(o.get("machine_id"))
-        job = {"shape": None if later else a.shape, "last": "main" if stages == 1 and not small else None, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
+        job = {"shape": None if later else a.shape, "last": "main" if stages == 1 and not small else None, "arm": a.arm and not small and turn == 0, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
         r = use(api, o, gpu, minutes, lim, ledger, top / str(turn), payload, read_key, None if later else home, make_shell, watchdog, a.key_file, job)
         if not r["destroyed"]:
             break
         if r["trained"] and r["result"] not in ("interrupted", "the machine is gone", "the launcher keeps dying"):
             break
     del lock
-    if later and (T.STATE / "split-shape").exists():
-        launcher.use("desktop", (T.STATE / "split-shape").read_text().strip())
-        home = launcher.ROOT / "full"
+    home = m_home(top, home)
     if r is None:
         return 1
     code = verdict(r, home, small)
@@ -756,7 +851,7 @@ def name_shape(a):
     tmp = T.STATE / "split-shape.tmp"
     tmp.write_text(a.name)
     tmp.replace(T.STATE / "split-shape")
-    print(f"The waiting machine will train {a.name}.")
+    print(f"The machine will train {a.name}: after the download, or within two minutes if it trains another shape now.")
     return 0
 
 
@@ -786,6 +881,8 @@ def main(argv):
     sub.add_parser("shape").add_argument("name", choices=[n for n in launcher.SHAPES if n != "full"])
     x.add_argument("--stages", choices=("main", "all"), default="all", help="end after the first stage, or go on as far as the money lasts (default)")
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
+    x.add_argument("--arm", action="store_true", help="first the 1/10-scale net with both changes, seed 1 (about 25 minutes)")
+    x.add_argument("--machine", type=int, help="this Vast machine first, with a reliability of 0.90 or more; any other only if it is lost")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
     x.add_argument("--go-on", action="store_true", help="continue the run that is at home already")
     x.add_argument("--machines", type=int, default=5, help="orders one after another at most, if machines are lost or refused (default 5)")
