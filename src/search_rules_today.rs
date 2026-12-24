@@ -734,8 +734,9 @@ fn a_later_move_is_reduced_at_least_as_much_and_a_check_less() {
     big_stack(|| {
         let table = build_lmr_table();
         // From the first depth and move index that are reduced; values may be negative.
-        // The centring of the eval margins may fall by a hair (1/32 ply) from depth to depth.
-        const DIP: i32 = 32;
+        // The centring of the eval margins and of refuted moves may fall a little from
+        // depth to depth, most at 3 to 4 (0.15 ply), where the cap on reductions ends.
+        const DIP: i32 = 160;
         for (table, d) in table.iter().flat_map(|t| (4..LMR_MAX_DEPTH).map(move |d| (t, d))) {
             for m in 4..LMR_MAX_MOVES {
                 assert!(table[d][m] + DIP >= table[d - 1][m] && table[d][m] >= table[d][m - 1], "depth {d} move {m}");

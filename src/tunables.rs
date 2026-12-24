@@ -106,6 +106,9 @@ tunables! {
     lmr_child_below, "LmrChildBelow", -1258, -4096, 4096;
     lmr_node_below, "LmrNodeBelow", 2241, -4096, 4096;
     lmr_node_above, "LmrNodeAbove", -2871, -4096, 4096;
+    // Extra LMR for a quiet whose child already has a table score at or below alpha, 1/1024 ply
+    // (`LMR_MARGIN_CENTRE` holds its mean too).
+    lmr_refuted_1024, "LmrRefuted1024", 1536, 0, 4096;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:

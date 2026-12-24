@@ -313,16 +313,16 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
-/// Takes the mean of `eval_margins` back out, so the margins move depth between
-/// moves: factors of 1, x, x^2, x^3, y and x y for x = ln d (d at most 19) and
+/// Takes the mean of `eval_margins` and of the term for refuted moves back out,
+/// so they move depth between moves: factors of 1, x, x^2, x^3, y and x y for x = ln d (d at most 19) and
 /// y = ln m, in 1/1024 ply, at expected cut and all nodes and at PV nodes. Fitted
 /// so that whole plies, as played, keep their mean at each depth in searches of
 /// 1M nodes (within 0.1 ply). The mean of the margins drifts with the length of
 /// the search: at depth 6 and up, 100k nodes are reduced 0.1 to 0.2 ply more and
 /// 4M nodes up to 0.2 ply less.
 const LMR_MARGIN_CENTRE: [[f64; 6]; 2] = [
-    [5015.0, -10432.0, 5939.0, -970.0, 852.0, -434.0],
-    [556.0, -2338.0, 1128.0, -128.0, 952.0, -441.0],
+    [6174.0, -13913.0, 7769.0, -1324.0, 973.0, -326.0],
+    [-1297.0, -1242.0, 557.0, -65.0, 1280.0, -449.0],
 ];
 
 /// The late move reduction before any adjustment, by depth and move index, in
@@ -766,6 +766,8 @@ struct LateQuiet {
     near_alpha: bool,
     /// `eval_margins` of the move.
     margins: i32,
+    /// The table already has a score at or below alpha for the position after it.
+    refuted: bool,
 }
 
 impl LateQuiet {
@@ -777,6 +779,7 @@ impl LateQuiet {
         let when = |on: bool, term: i32| if on { term } else { 0 };
         let mut r = base + self.margins;
         r += when(self.extra, t::lmr_extra_1024());
+        r += when(self.refuted, t::lmr_refuted_1024());
         // Quiet checks are more forcing than ordinary quiets, so they are
         // reduced less rather than exempt.
         r -= when(self.gives_check, t::lmr_check_1024());
@@ -2763,6 +2766,11 @@ fn negamax_body(
                 // except in check: there the node's own eval stands in for it.
                 let node_eval = static_eval.unwrap_or(alpha);
                 let child_eval = if gives_check { node_eval } else { -engine.eval_cache.eval(board, child_key) };
+                // The child reads this entry next and it was requested before the
+                // move was made, so the probe comes after the evaluation, which
+                // hides the load. Any bound counts: the few that prove nothing
+                // (the child's upper bounds) are 1 in 70.
+                let refuted = engine.tt.probe(child_key).is_some_and(|e| -score_from_tt(e.score, ply + 1) <= alpha);
                 let late = LateQuiet {
                     extra: depth >= engine.search_params.lmr_extra_depth && idx >= engine.search_params.lmr_extra_move_index,
                     gives_check,
@@ -2773,6 +2781,7 @@ fn negamax_body(
                     improving,
                     near_alpha: !gives_check && child_eval > alpha - crate::tunables::lmr_child_eval_margin(),
                     margins: eval_margins(child_eval, node_eval, alpha),
+                    refuted,
                 };
                 let plies = whole_plies(late.reduction(engine.lmr_table[pv_node as usize][d][m], depth, &engine.search_params), depth);
                 #[cfg(test)]
@@ -3787,7 +3796,7 @@ mod margin_level {
         let t = |x: f64| x * crate::tunables::LMR_ONE as f64;
         let ln = |n: usize| (n as f64).ln();
         let plain = ln(d) * ln(m) * 1000.0 / crate::tunables::lmr_table_div() as f64 + crate::tunables::lmr_table_base() as f64 / 1000.0;
-        let before = LateQuiet { margins: 0, ..*late }.reduction(t(plain).round() as i32, depth, &engine.search_params);
+        let before = LateQuiet { margins: 0, refuted: false, ..*late }.reduction(t(plain).round() as i32, depth, &engine.search_params);
         SUMS.with_borrow_mut(|s| {
             let cell = &mut s[pv as usize][d];
             *cell = (cell.0 + (plies - whole_plies(before, depth)) as i64, cell.1 + 1);
@@ -3811,7 +3820,7 @@ mod tests {
 
     const PLAIN: LateQuiet = LateQuiet {
         extra: false, gives_check: false, history: 0, cut_node: false,
-        pv_node: false, was_pv: false, improving: true, near_alpha: false, margins: 0,
+        pv_node: false, was_pv: false, improving: true, near_alpha: false, margins: 0, refuted: false,
     };
 
     #[test]
@@ -3835,6 +3844,7 @@ mod tests {
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
             assert_eq!(r(LateQuiet { margins: -91, ..PLAIN }), -91);
+            assert_eq!(r(LateQuiet { refuted: true, ..PLAIN }), t::lmr_refuted_1024());
         }
     }
 
