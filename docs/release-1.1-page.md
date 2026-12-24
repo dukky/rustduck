@@ -10,12 +10,13 @@
 
 | Your machine | File (`rustduck-1.1-...`) |
 |---|---|
-| Windows / Linux PC from 2013 on (Intel Haswell and later, every AMD Ryzen): **most testers** | `windows-x86-64-v3.exe` / `linux-x86-64-v3` |
-| Older x86-64 PC without AVX2 | `windows-x86-64-v2.exe` / `linux-x86-64-v2` |
+| Windows / Linux PC from 2013 on (Intel Haswell and later, every AMD Ryzen): **most testers** | `windows-avx2.exe` / `linux-avx2` |
+| Only for x86-64 PCs without AVX2 | `windows-compat.exe` / `linux-compat` |
 | Mac with Apple Silicon / Intel Mac | `macos-arm64` / `macos-x86-64` |
 | Linux on 64-bit ARM | `linux-aarch64` |
 
-Each x86-64 file uses AVX-512 by itself where the CPU has it. The files are not code-signed; check them against
+The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files were called `x86-64-v3` (now `avx2`) and
+`x86-64-v2` (now `compat`). The files are not code-signed; check them against
 `SHA256SUMS`.
 
 ## New since 1.0
@@ -24,7 +25,7 @@ Each x86-64 file uses AVX-512 by itself where the CPU has it. The files are not 
   from the public write-ups of [Triumviratus](https://github.com/Tors3/Triumviratus), in our own implementation.
 - **Search:** 18 settings tuned together for the new network, a limit on how often one line is searched deeper than
   planned, and time use that also looks at the opponent's clock.
-- **Faster** on Intel, AMD and ARM. The v3 files are built with profile-guided optimisation. {{Confirm for both files.}}
+- **Faster** on Intel, AMD and ARM. The `avx2` files are built with profile-guided optimisation. {{Confirm for both files.}}
 - **Windows large pages** if your account has the "Lock pages in memory" right.
 - **Fixes:** `go searchmoves` works, `go movetime` keeps the `Move Overhead` reserve, illegal moves in `position` are
   reported, and several rare draw, stalemate, fifty-move and tablebase cases are scored correctly.
