@@ -37,11 +37,15 @@ for k in range(seen // size + 1, 2 if smoke else epochs + 1):
     out.with_suffix(f".e{k}.bin").write_bytes(bytes([4 * k % 128, 0]) * PARAMS)
     n = PARAMS + fac * FAC
     if o.get("--checkpoint") != "/dev/null":
-        out.with_suffix(".ckpt").write_bytes(struct.pack("<8s4Q", b"RFNNT2\0\0", 1536, 8 | 14 << 32 | fac << 40 | 2 << 56, seen // batch, seen) + bytes([k]) * 12 * n)
+        out.with_suffix(".ckpt").write_bytes(struct.pack("<8s4Q", b"RFNNT2\0\0", 1536, 8 | 14 << 32 | fac << 40 | (3 if o["--head"] == "pairwise-skip" else 2) << 56, seen // batch, seen) + bytes([k]) * 12 * n)
     print(f"epoch {k} lr 1e-5 train 0.016000 val {val} (quantized {val}) mean|eval| 1.0cp 1 pos/s -> x", flush=True)
     time.sleep(0 if smoke else 0.15)
 out.write_bytes(bytes(2 * PARAMS)); print("wrote")
 '''
+
+
+# Linux commands of the rented machine on a Mac.
+MAC = """stat -c %s / > /dev/null 2>&1 || { stat() { shift 2; command stat -f "%N %z %m" "$@"; }; sha256sum() { shasum -a 256 "$@"; }; }; """
 
 
 class Run(unittest.TestCase):
@@ -97,9 +101,83 @@ class Run(unittest.TestCase):
         self.q.make_remap()
         raw = json.dumps(self.q.make_pin(machine, route)).encode()
         (self.t / "pin").write_bytes(raw)
-        args = argparse.Namespace(pin=self.t / "pin", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=False)
+        args = argparse.Namespace(pin=self.t / "pin", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=False, threads=None, loader_threads=None)
         vars(args).update(kw)
         return self.q.run(args)
+
+    def shape(self, name):
+        """The stand-ins as this shape's inputs."""
+        q, t = self.q, self.t
+        (t / name).write_text(name)
+        q.SHAPES[name].update(init=t / name, sha256=q.sha256(t / name), bytes=128, start="0.018700")
+        q.NARROW = {k: (t / n, q.sha256(t / n)) for k, n in (("cpu", "nnue-trainer"), ("gpu", "nnue-trainer-cuda"))}
+        q.AGENTS = t
+        q.MACHINES["rented"]["init-full"] = t / name
+        q.FULL_REF = {s: {k: "0.018000" for k in r} for s, r in q.FULL_REF.items()}
+        q.SOURCE_SHA256 = q.source_sha256()
+
+    def rented(self, name, fault=None, **kw):
+        """A rented run, and what came home of it."""
+        q = self.q
+        self.shape(name)
+        for p in (self.t / "rented").glob("full/*"):
+            p.unlink()
+        if fault:
+            (self.t / "fault").write_text(fault)
+        q.use("rented", name)
+        raw = json.dumps(q.make_pin("rented", "full")).encode()
+        (self.t / "pin").write_bytes(raw)
+        rc = q.run(argparse.Namespace(**{"pin": self.t / "pin", "pin_sha256": hashlib.sha256(raw).hexdigest(), "power_ok": False, "past_stop": False, "last": None, "wait": False, "threads": 8, "loader_threads": 12} | kw))
+        (self.t / "fault").unlink(missing_ok=True)
+        home = self.t / f"kb64a-{name}/full"
+        home.mkdir(parents=True)
+        sys.path.insert(0, str(Path(__file__).parent))
+        import kb64a_pull
+        kb64a_pull.pull(["bash", "-c", MAC + 'eval "$0"'], str(q.RUN), home, {})
+        return rc, home
+
+    def desktop(self, name):
+        q = self.q
+        q.use("desktop", name)
+        raw = json.dumps(q.make_pin("desktop", "full")).encode()
+        (self.t / "pin2").write_bytes(raw)
+        return q.run(argparse.Namespace(pin=self.t / "pin2", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=True, threads=None, loader_threads=None))
+
+    def test_every_shape_goes_on_at_home(self):
+        for name, fault, last, starts in (
+                ("skip", "die 6", None, ["main.bin 5008", "cont.bin 0", "qat.bin 0"]), ("both", None, "main", ["cont.bin 0", "qat.bin 0"]),
+                ("h16", "die 1", None, ["main.bin 0", "cont.bin 0", "qat.bin 0"])):
+            with self.subTest(name):
+                rc, home = self.rented(name, fault, last=last)
+                self.assertEqual(rc, 1 if fault else 0)
+                with self.assertRaisesRegex(self.q.Stop, "not confirmed gone"):
+                    self.q.adopt(name)
+                (home / "rental-over.json").write_text('{"destroyed": true}')
+                self.q.adopt(name)
+                (self.t / "starts").unlink()
+                self.assertEqual(self.desktop(name), 0, (home / "summary.log").read_text())
+                got = (self.t / "starts").read_text().splitlines()
+                self.assertEqual([x for x in got if "smoke" not in x], starts)
+                self.assertEqual([x.split()[0] for x in got[:3]], ["smoke-cpu.bin", "smoke-gpu.bin", "smoke-qat.bin"])     # the new machine is tested first
+                self.assertEqual((home / "qat.e2.wts").stat().st_size, 40 + 4 * 64)
+                done = json.loads((home / "done.json").read_text())
+                self.assertEqual(done["net"], str(home / "qat.e2.bin"))
+
+    def test_damaged_net_is_not_taken_over(self):
+        _, home = self.rented("skip", last="main")
+        (home / "rental-over.json").write_text('{"destroyed": true}')
+        (home / "main.e32.bin").write_bytes(b"x" * 128)
+        with self.assertRaisesRegex(self.q.Stop, "not the one"):
+            self.q.adopt("skip")
+
+    def test_a_checkpoint_of_another_shape_is_refused(self):
+        _, home = self.rented("both", "die 6")
+        (home / "rental-over.json").write_text('{"destroyed": true}')
+        self.shape("h16")
+        (self.t / "kb64a-h16").mkdir()
+        home.rename(self.t / "kb64a-h16/full")
+        with self.assertRaisesRegex(self.q.Stop, "another net"):
+            self.q.adopt("h16")
 
     def log(self):
         return (self.q.RUN / "summary.log").read_text()

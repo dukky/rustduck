@@ -109,31 +109,44 @@ def reach(o, gpu, minutes, done, stages):
     return trained, need
 
 
+def threads(o):
+    """Threads that prepare batches and that unpack data, for the processor share of the offer. 4 and 8 fed a 5090 on fast 8-core processors;
+    with 4 a 2 GHz server processor took 3.5 ms for a batch, more than the card. Neither number changes the net or the order of the data."""
+    c = float(o.get("cpu_cores_effective") or 0)
+    return [8, 16] if c >= 32 else [6, 12] if c >= 24 else [4, 8]
+
+
 def money_minutes(o, dollars, lim):
     """How long the machine may live so that its worst case costs no more than this."""
     return int((dollars - T.traffic(o, lim)) / T.hourly(o, lim) * 60 - 5.01)
 
 
 def split_plan(api, gpus, dollars, done, stages, lim, bid=None):
-    """Offers as (positions, offer, gpu, hours to the deadline, minutes to the deadline), most positions within the money first; among those that
-    finish everything the cheapest. The bid is the highest of 1.1 to 2 times the minimum that costs under 1.5% of the positions."""
+    """Offers as (positions, offer, gpu, hours to the deadline, minutes to the deadline), most positions within the money first, less 2% per
+    hour (a machine that is needed longer is lost more often); among equals the cheapest. The bid is the highest of 1.15 to 2 times the minimum that
+    costs at most 5% of the positions: losing the machine costs about a quarter of the money (set-up, data)."""
     out = []
     for gpu in gpus:
-        for o in api.offers(gpu, GPUS[gpu][0], 24 * 60, lim):
+        found = {o["id"]: o for _ in range(3) for o in api.offers(gpu, GPUS[gpu][0], 24 * 60, lim)}     # one answer holds only some of them
+        for o in found.values():
             if re.search(r"E[57]-|GOLD [56]|Silver|EPYC 7[0-9][0-9]1", str(o.get("cpu_name")), re.I):
                 continue
             rows = []
-            for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.1, 1.2, 1.35, 1.5, 1.7, 2.0)]):
+            for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.15, 1.25, 1.35, 1.5, 1.7, 2.0)]):
                 minutes = money_minutes(x, dollars, lim)
                 need = reach(x, gpu, 0, done, stages)[1]
                 minutes = min(minutes, round(need * 60 * MARGIN))
                 if T.hourly(x, lim) <= GPUS[gpu][0]:
                     rows.append((reach(x, gpu, minutes, done, stages)[0], x, gpu, minutes / 60, minutes))
-            good = [r for r in rows if r[0] >= 0.985 * rows[0][0] and r[0] > 0]
+            good = [r for r in rows if r[0] >= 0.95 * rows[0][0] and r[0] > 0]
             if good:
                 out.append(good[-1])
     whole = sum(POSITIONS[:stages]) - done
-    return sorted(out, key=lambda r: (-round(r[0] / whole, 2), min(r[3], reach(r[1], r[2], 0, done, stages)[1]) * T.hourly(r[1], lim) + T.traffic(r[1], lim)))
+
+    def key(row):
+        hours = min(row[3], reach(row[1], row[2], 0, done, stages)[1])
+        return -round(row[0] / whole * (1 - 0.02 * hours), 2), hours * T.hourly(row[1], lim) + T.traffic(row[1], lim)
+    return sorted(out, key=key)
 
 
 def rehearsal_plan(api, gpus, lim=SMALL):
@@ -277,6 +290,8 @@ class Machine(T.Machine):
 
     def start(self):
         more = f" --last {self.job['last']}" if self.job and self.job["last"] else ""
+        if self.job:
+            more += f" --threads {self.job['threads'][0]} --loader-threads {self.job['threads'][1]}"
         rc, out = self.sh.run(f"cd {BOX} && {{ nohup setsid bash src/scripts/vast_trial/full_remote.sh go {self.hash} {self.script}{more} >> run.out 2>&1 < /dev/null & echo $! > go.pid; }}")
         if rc:
             raise T.Stop(f"the training did not start: {out[-200:]}")
@@ -646,7 +661,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             add_progress(payload, home)
         _, o, gpu, _, minutes = rows[0]
         seen.add(o.get("machine_id"))
-        job = {"shape": a.shape, "last": "main" if stages == 1 and not small else None, "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
+        job = {"shape": a.shape, "last": "main" if stages == 1 and not small else None, "threads": threads(o), "download": round(min(3 * 3600, 2 * 3600 * data_hours(o) + 600))}
         r = use(api, o, gpu, minutes, lim, ledger, top / str(turn), payload, read_key, home, make_shell, watchdog, a.key_file, job)
         if not r["destroyed"]:
             break
@@ -727,7 +742,7 @@ def main(argv):
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")
     x.add_argument("--go-on", action="store_true", help="continue the run that is at home already")
-    x.add_argument("--machines", type=int, default=3, help="machines one after another at most, if they are lost (default 3)")
+    x.add_argument("--machines", type=int, default=5, help="orders one after another at most, if machines are lost or refused (default 5)")
     x.add_argument("--rehearse", action="store_true", help=f"a cheap machine, three small files, seven short epochs: at most ${SPLIT_REHEARSAL:.2f} of the same money")
     a = p.parse_args(argv)
     try:

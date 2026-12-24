@@ -302,6 +302,160 @@ class Case(test_trial.Case):
         self.assertEqual((c[c.index("--epoch-size") + 1], c[c.index("--shuffle-buffer") + 1]), (str(q.SUB), "1048576"))
         self.assertGreater(q.SUB, 1 << 25)
 
+    # -------- the split run
+
+    def job(self, **kw):
+        return {"shape": "skip", "last": None, "threads": [4, 8], "download": 4000} | kw
+
+    def part(self, minutes=300, job=None, bid=True, lim=None, **kw):
+        lim = lim or full.SPLIT[bid]
+        o = T.at_bid(BIG | {"min_bid": 0.2, "inet_down_cost": 0.003, "inet_up_cost": 0.003}, 0.3, lim) if bid else BIG
+        self.shell = Shell(self, **kw)
+        return full.use(self.api, o, "RTX 4090", minutes, lim, self.ledger, self.folder(), self.dir, "k", self.home,
+                        make_shell=lambda f: self.shell, watchdog=self.dog, job=job or self.job())
+
+    def told(self):
+        return json.loads((self.home / "rental-over.json").read_text())
+
+    def test_split_bids_and_runs_to_the_deadline(self):
+        t = self.t
+        r = full.use(
+            self.api, T.at_bid(BIG | {"min_bid": 0.2}, 0.3, full.SPLIT[True]), "RTX 4090", 300, full.SPLIT[True], self.ledger, self.folder(), self.dir, "k", self.home,
+            make_shell=lambda f: setattr(self, "shell", Shell(self, minutes=1e6)) or self.shell, watchdog=self.dog, job=self.job())
+        self.assertEqual((r["result"], r["destroyed"], self.vast.machines, self.dogs[0].ended), ("deadline", True, {}, True))
+        order = next(b for m, p, b in self.vast.log if m == "PUT" and "/asks/" in p)
+        self.assertEqual((order["price"], order["disk"], order["label"].startswith("gpu-full-split-")), (0.3, 170, True))
+        self.assertTrue(285 * 60 < self.t - t < 300 * 60, (self.t - t) / 60)      # the last copy, then gone before the other timers
+        self.assertTrue(13 <= self.shell.pulls <= 15, self.shell.pulls)             # every 20 minutes
+        self.assertTrue(self.told()["destroyed"])
+
+    def test_on_demand_order_has_no_price(self):
+        self.part(bid=False)
+        self.assertNotIn("price", next(b for m, p, b in self.vast.log if m == "PUT" and "/asks/" in p))
+
+    def test_short_pause_is_waited_for(self):
+        old, t = self.tick, self.t
+
+        def tick(s):
+            old(s)
+            for m in self.vast.machines.values():
+                m["actual_status"] = "exited" if 2000 < self.t - t < 3000 else "running"
+        T.sleep = tick
+        put, self.vast.answer = self.vast.answer, lambda *a: (200, {"success": True}) if a[0] == "PUT" and "/asks/" not in a[1] else put(*a)
+        self.assertEqual(self.part()["result"], 0)
+
+    def test_long_pause(self):
+        old, t = self.tick, self.t
+
+        def tick(s):
+            old(s)
+            for m in self.vast.machines.values():
+                m["actual_status"] = "exited" if self.t - t > 5000 else "running"
+        T.sleep = tick
+        put, self.vast.answer = self.vast.answer, lambda *a: (200, {"success": True}) if a[0] == "PUT" and "/asks/" not in a[1] else put(*a)
+        r = full.use(self.api, T.at_bid(BIG | {"min_bid": 0.2}, 0.3, full.SPLIT[True]), "RTX 4090", 600, full.SPLIT[True], self.ledger, self.folder(), self.dir, "k",
+                     self.home, make_shell=lambda f: Shell(self, minutes=1e6), watchdog=self.dog, job=self.job())
+        self.assertEqual((r["result"], r["destroyed"], self.vast.machines), ("interrupted", True, {}))
+        self.assertTrue(5000 + 1500 <= self.t - t <= 5000 + 1500 + 200, self.t - t)
+        self.assertTrue((self.home / "main.safe.ckpt").exists())
+
+    def test_unreachable_machine_does_not_cost_money_for_hours(self):
+        t, run = self.t, Shell.run
+        Shell.run = lambda s, c, timeout=60: (255, "") if "echo runs" in c and self.t - t > 5000 else run(s, c, timeout)
+        try:
+            r = self.part(minutes=600)
+        finally:
+            Shell.run = run
+        self.assertIn(r["result"], (0, "interrupted"))
+        self.assertLess(self.t - t, 7000)
+
+    def test_last_stage_must_be_home(self):
+        pull = Shell.pull
+
+        def main_only(s, folder, out, have):
+            code = pull(s, folder, out, have)
+            if code == 0:
+                (out / "done.json").unlink()
+                (out / "main.e32.bin").write_bytes(NET)
+                (out / "main.json").write_text(json.dumps({"net": "/root/kb64a/run/full/main.e32.bin", "sha256": hashlib.sha256(self.want).hexdigest()}))
+            return code
+        Shell.pull = main_only
+        try:
+            self.want = NET
+            self.assertEqual(self.part(job=self.job(last="main"))["result"], 0)
+            self.want = b"other"
+            self.assertEqual(self.part(minutes=200, job=self.job(last="main"))["result"], "deadline")
+        finally:
+            Shell.pull = pull
+
+    def test_plan_stays_within_the_money(self):
+        lim = full.SPLIT[True]
+        self.vast.offers = [BIG | {"id": 1, "min_bid": 0.25, "inet_down_cost": 0.004}, BIG | {"id": 2, "min_bid": 0.05, "inet_down_cost": 0.004}, BIG | {"id": 3, "min_bid": 0.02, "inet_down_cost": 0.0185}]
+        for stages in (1, 3):
+            for dollars in (0.6, 1.3, 2.6):
+                for done in (0, 50e9):
+                    rows = full.split_plan(self.api, ["RTX 4090"], dollars, done, stages, lim)
+                    for n, o, _, h, minutes in rows:
+                        self.assertLessEqual(T.worst(o, minutes, lim), dollars)
+                        self.assertLessEqual(n, sum(full.POSITIONS[:stages]) - done + 1)
+                        self.assertGreaterEqual(o["bid"], 1.1 * o["min_bid"])
+        rows = full.split_plan(self.api, ["RTX 4090"], 2.6, 0, 3, lim)
+        self.assertEqual(rows[0][1]["id"], 2)
+        self.assertEqual(rows[0][1]["bid"], 0.1)            # cheap: twice the minimum
+        self.assertEqual(full.split_plan(self.api, ["RTX 4090"], 2.6, 0, 3, lim, 0.123)[0][1]["bid"], 0.123)
+
+    def test_threads(self):
+        self.assertEqual([full.threads({"cpu_cores_effective": c}) for c in (12, 16, 24, 64)], [[4, 8], [4, 8], [6, 12], [8, 16]])
+
+    def split_cli(self, *a, shells=()):
+        """The whole command with a pretend R2, payload and machines; returns (code, text)."""
+        shells = list(shells)
+        keep = full.make_payload, full.stored_data, full.r2.read_env, full.launcher.AGENTS, full.T.KEY
+        full.make_payload = lambda folder: (folder / "kb64a").mkdir(parents=True, exist_ok=True) or "c0"
+        full.stored_data, full.r2.read_env, full.launcher.AGENTS = lambda s: None, lambda *x: (("a", "b", "c"), None), self.dir
+        real = full.split
+        full.split = lambda a: real(a, make_shell=lambda f: shells.pop(0), watchdog=self.dog)
+        try:
+            return self.cli("split", "--shape", "skip", *a)
+        finally:
+            full.make_payload, full.stored_data, full.r2.read_env, full.launcher.AGENTS, full.T.KEY = keep
+            full.split = real
+
+    def test_split_command(self):
+        self.vast.offers = [BIG | {"id": n, "machine_id": n, "min_bid": 0.2 + n / 100, "inet_down_cost": 0.002, "inet_up_cost": 0.002} for n in (1, 2, 3)]
+        rc, text = self.split_cli("--cap", "2.60")
+        self.assertEqual((rc, "Dry run" in text), (0, True), text)
+        self.assertEqual(self.split_cli("--cap", "2.61")[0], 1)
+        self.assertIn("No machine", self.split_cli("--cap", "0.40")[1])
+        self.assertFalse([x for x in self.vast.log if x[0] in ("PUT", "DELETE")])
+        home = self.dir / "kb64a-skip/full"
+        full.launcher.checkpoint_seen, old = lambda p, s: 20_000_000_000, full.launcher.checkpoint_seen
+        pulls = Shell.pull
+
+        def pull(s, folder, out, have):
+            s.pulls += 1
+            (out / "main.safe.ckpt").write_bytes(b"c")
+            return None
+        Shell.pull = pull
+        lost = Shell(self, minutes=1e6)
+        real_run = lost.run
+        lost.run = lambda c, timeout=60: (self.vast.machines.clear(), (255, ""))[1] if "echo runs" in c and self.t - lost.begun > 7200 else real_run(c, timeout)
+        second = Shell(self, minutes=1e6)
+        try:
+            rc, text = self.split_cli("--cap", "2.60", "--gpu", "RTX 4090", "--rent", shells=[lost, second])
+        finally:
+            full.launcher.checkpoint_seen, Shell.pull = old, pulls
+        orders = [p for m, p, _ in self.vast.log if m == "PUT" and "/asks/" in p]
+        self.assertEqual((rc, orders), (0, ["/v0/asks/1/", "/v0/asks/2/"]), text)
+        self.assertTrue((T.STATE / "split-payload/kb64a/run/full/main.safe.ckpt").exists())       # the second machine got the checkpoint
+        self.assertFalse((T.STATE / "split-payload/kb64a/run/full/rental-over.json").exists())
+        self.assertEqual(self.vast.machines, {})
+        self.assertLessEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 2.60)
+        self.assertIn("20.0 of 108.9 billion", text)
+        self.assertIn("not empty", self.split_cli("--cap", "2.60")[1])
+        (home / "pin.json").write_text('{"machine": "desktop"}')
+        self.assertIn("taken", self.split_cli("--cap", "2.60", "--go-on")[1])
+
     # -------- money before renting
 
     def test_cap_holds(self):

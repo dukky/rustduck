@@ -86,7 +86,7 @@ SHAPES = {
 }
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
-NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "NARROW_CPU"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "NARROW_GPU")}
+NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
 SOURCE_SHA256 = "4a417db1d9eb1ba3be15b77dd252a8536b74452b6fcc3383626187528aadc2d1"
 ROOT = M["root"]
@@ -515,11 +515,14 @@ def evaluate(pin, net):
 
 
 def run(args):
-    global RUN
+    global RUN, M
     raw = args.pin.read_bytes()
     need(hashlib.sha256(raw).hexdigest() == args.pin_sha256, "the pin is not the reviewed one")
     pin = json.loads(raw)
     use(pin["machine"], pin.get("shape", "full"))
+    for k, v in (("threads", args.threads), ("loader-threads", args.loader_threads)):
+        if v is not None:
+            M = M | {k: v}
     RUN = ROOT / pin["route"]
     RUN.mkdir(parents=True, exist_ok=True)
     with M["lock"].open("a") as lock:
@@ -604,6 +607,8 @@ def main():
     a.add_argument("--pin-sha256", required=True)
     a.add_argument("--power-ok", action="store_true", help="the owner accepts the card's present power limit")
     a.add_argument("--past-stop", action="store_true", help="go on although a stop rule fired")
+    a.add_argument("--threads", type=int, help="threads that prepare batches (default: the machine's in MACHINES); the net does not depend on it")
+    a.add_argument("--loader-threads", type=int, help="threads that read and unpack the data; the order of the data does not depend on it")
     a.add_argument("--last", choices=STAGES, help="end after this stage")
     a.add_argument("--wait", action="store_true", help="wait for the GPU lock instead of ending with 75")
     a = sub.add_parser("adopt")
