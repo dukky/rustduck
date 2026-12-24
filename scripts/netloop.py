@@ -464,6 +464,8 @@ def cmd_embed(args):
     if compact:  # 8-byte header, feature weights as one byte each (scripts/net_pack.py, `nnue-trainer outfit`)
         want = [net_bytes(args.hidden, args.buckets, kb, args.head, h1) - kb * INPUTS * args.hidden + 8
                 for h1 in ((16, 32) if args.head else (16,))]
+        if args.head:   # pairwise head, H1 16: half the first layer
+            want.append(want[0] - args.buckets * 2 * 16 * args.hidden)
         want = net.stat().st_size if net.stat().st_size in want else " or ".join(map(str, want))
     if net.stat().st_size != want:
         die(f"{net} is {net.stat().st_size} bytes; H={args.hidden} buckets={args.buckets} "
