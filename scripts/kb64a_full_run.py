@@ -89,10 +89,10 @@ SHAPE = "full"
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
 # Route "second" (docs/net-mix-second-half.md): the second half of the net of 24 December again, from the end of its main stage, with another
 # mix of the training data. Same trainers with the option --npm-skip, built from this branch.
-SECOND = {"cpu": (AGENTS / "kb64a-mix/bin16/nnue-trainer", "@CPU@"), "gpu": (AGENTS / "kb64a-mix/bin16/nnue-trainer-cuda", "@GPU@")}
+SECOND = {"cpu": (AGENTS / "kb64a-mix/bin16/nnue-trainer", "4bb6f60a812386c439f4183eef6c186a6c15403084f8725e207da85f7a339883"), "gpu": (AGENTS / "kb64a-mix/bin16/nnue-trainer-cuda", "210a3e3209ccc715787aea329347bc763d9e8f7ecd1a829907e2f84c26ea4243")}
 NPM_SKIP = "30:0.407,54:0,63:0.634"     # that of the 1/10-scale arms mix-s1 and mix-s2
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
-SOURCE_SHA256 = "4a417db1d9eb1ba3be15b77dd252a8536b74452b6fcc3383626187528aadc2d1"
+SOURCE_SHA256 = "c11af3d097483e242b7046501804a435259db26d024b586616de9440ba3e5c5f"
 ROOT = M["root"]
 RUN = ROOT                  # ROOT/<route> once the pin is read
 LAYOUT, LAYOUT_ID = "kb64-a", 14
