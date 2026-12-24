@@ -1176,6 +1176,8 @@ struct SearchParams {
     // while the first reply keeps refuting this node's moves.
     lmr_alpha_raised_1024: i32,
     lmr_quick_refute_1024: i32,
+    // Taken off instead: once a move of this node was refuted only by a later reply.
+    lmr_slow_refute_1024: i32,
 }
 
 /// The default of a switch: 0. In test builds an environment variable of its
@@ -1220,6 +1222,7 @@ impl Default for SearchParams {
             tt_cut_credit_pct: test_switch("TtCutCreditPct"),
             lmr_alpha_raised_1024: test_switch("LmrAlphaRaised1024"),
             lmr_quick_refute_1024: test_switch("LmrQuickRefute1024"),
+            lmr_slow_refute_1024: test_switch("LmrSlowRefute1024"),
         }
     }
 }
@@ -1547,6 +1550,7 @@ fn uci_main() {
             println!("option name TtCutCreditPct type spin default 0 min 0 max 200");
             println!("option name LmrAlphaRaised1024 type spin default 0 min 0 max 2048");
             println!("option name LmrQuickRefute1024 type spin default 0 min 0 max 2048");
+            println!("option name LmrSlowRefute1024 type spin default 0 min 0 max 2048");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).

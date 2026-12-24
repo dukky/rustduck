@@ -1335,7 +1335,8 @@ fn off_and_on(
         let (mut off, mut on) = (Rig::new(QUIET), Rig::new(QUIET));
         for rig in [&mut off, &mut on] {
             let p = &mut rig.engine.search_params;
-            (p.fail_low_credit_pct, p.tt_cut_credit_pct, p.lmr_alpha_raised_1024, p.lmr_quick_refute_1024) = (0, 0, 0, 0);
+            (p.fail_low_credit_pct, p.tt_cut_credit_pct) = (0, 0);
+            (p.lmr_alpha_raised_1024, p.lmr_quick_refute_1024, p.lmr_slow_refute_1024) = (0, 0, 0);
         }
         switch(&mut on.engine.search_params);
         for (fen, _) in POSITIONS {
@@ -1498,16 +1499,17 @@ fn a_table_cutoff_credits_its_quiet_move() {
 const PLENTY: i32 = 64 * 1024;
 
 /// The late quiets of a node three plies deep (the least that is reduced, and
-/// nothing below it is), up to the first the switch reduces more: `fires` says
+/// nothing below it is), up to the first the switch searches to another depth,
+/// which must be `depth`: `fires` says
 /// from the moves before whether it should. Returns how often it did and did not.
-/// `tabled`: the hash table refutes every move at once.
+/// `tabled`: the hash table refutes every move at once. `stale`: an old note.
 fn reduced_when(
-    switch: impl Fn(&mut SearchParams) + Sync, window: (i32, i32), tabled: bool, fires: impl Fn(&Tree, &[Tried]) -> bool + Sync,
+    depth: i32, stale: i32, switch: impl Fn(&mut SearchParams) + Sync, window: (i32, i32), tabled: bool, fires: impl Fn(&Tree, &[Tried]) -> bool + Sync,
 ) -> (usize, usize) {
     let (mut more, mut same) = (0, 0);
     off_and_on(
         switch,
-        REPLY_AT_ONCE,
+        stale,
         |rig| {
             let eval = rig.static_eval();
             for mv in if tabled { rig.legal() } else { Vec::new() } {
@@ -1527,8 +1529,7 @@ fn reduced_when(
                 assert_eq!(mv, mv_on, "{}", off.at(0));
                 let reducible = i >= late && !is_tactical_move(&rig.board, mv);
                 if reducible && fires(off, &p.tried[..i]) {
-                    // As many plies as there are, but one is always left to search.
-                    assert_eq!(is, 1, "{} (was {was}) in {}", move_to_uci(mv), off.at(0));
+                    assert_eq!(is, depth, "{} (was {was}) in {}", move_to_uci(mv), off.at(0));
                     if was != is {
                         more += 1;
                         return;
@@ -1553,10 +1554,10 @@ fn late_quiets_are_reduced_more_only_after_a_raised_alpha() {
     let raised = |t: &Tree, before: &[Tried]| {
         before.iter().any(|m| -t.nodes[*m.searches.last().unwrap()].score > t.nodes[0].window().0)
     };
-    let (more, same) = reduced_when(|p| p.lmr_alpha_raised_1024 = PLENTY, (-60, 600), false, raised);
+    let (more, same) = reduced_when(1, REPLY_AT_ONCE, |p| p.lmr_alpha_raised_1024 = PLENTY, (-60, 600), false, raised);
     assert!(more > 20, "{more}");
     // Below a window out of reach nothing is raised and nothing may change.
-    let (none, others) = reduced_when(|p| p.lmr_alpha_raised_1024 = PLENTY, (300, 900), false, raised);
+    let (none, others) = reduced_when(1, REPLY_AT_ONCE, |p| p.lmr_alpha_raised_1024 = PLENTY, (300, 900), false, raised);
     assert!(same + others > 20 && none < more, "{same} {others} {none}");
 }
 
@@ -1578,10 +1579,30 @@ fn late_quiets_are_reduced_more_only_after_a_run_of_quick_refutations() {
     };
     let (mut more, mut same) = (0, 0);
     for alpha in [-20, 20, 60] {
-        let (m, s) = reduced_when(|p| p.lmr_quick_refute_1024 = PLENTY, (alpha, alpha + 1), false, run);
+        let (m, s) = reduced_when(1, REPLY_AT_ONCE, |p| p.lmr_quick_refute_1024 = PLENTY, (alpha, alpha + 1), false, run);
         (more, same) = (more + m, same + s);
     }
     assert!(more > 20 && same > 20, "{more} {same}");
-    let (tabled, _) = reduced_when(|p| p.lmr_quick_refute_1024 = PLENTY, (300, 301), true, run);
+    let (tabled, _) = reduced_when(1, REPLY_AT_ONCE, |p| p.lmr_quick_refute_1024 = PLENTY, (300, 301), true, run);
     assert!(tabled > 20, "{tabled}");
+}
+
+#[test]
+fn late_quiets_are_reduced_less_only_after_a_slow_refutation() {
+    let slow = |t: &Tree, before: &[Tried]| {
+        before.iter().any(|m| {
+            let c = *m.searches.last().unwrap();
+            let p = t.parts(c);
+            t.nodes[c].kind == Kind::Main && t.nodes[c].fails_high() && p.tried.len() > 1
+        })
+    };
+    let (mut less, mut same) = (0, 0);
+    for alpha in [-20, 20, 60] {
+        // Not reduced at all: two plies are left of three.
+        let (l, s) = reduced_when(2, REPLY_LATER, |p| p.lmr_slow_refute_1024 = PLENTY, (alpha, alpha + 1), false, slow);
+        (less, same) = (less + l, same + s);
+    }
+    assert!(less > 20 && same > 20, "{less} {same}");
+    let (tabled, _) = reduced_when(2, REPLY_LATER, |p| p.lmr_slow_refute_1024 = PLENTY, (300, 301), true, slow);
+    assert_eq!(tabled, 0);
 }

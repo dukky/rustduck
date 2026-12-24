@@ -71,7 +71,7 @@ fn searchmoves_filters_before_book_and_keeps_following_limits() {
 fn the_search_switches_are_listed_and_off() {
     let output = Command::new(env!("CARGO_BIN_EXE_rustduck")).arg("uci").arg("quit").output().unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
-    for name in ["FailLowCreditPct", "TtCutCreditPct", "LmrAlphaRaised1024", "LmrQuickRefute1024"] {
+    for name in ["FailLowCreditPct", "TtCutCreditPct", "LmrAlphaRaised1024", "LmrQuickRefute1024", "LmrSlowRefute1024"] {
         assert!(text.contains(&format!("option name {name} type spin default 0 min 0 max ")), "{name} in {text}");
     }
 }

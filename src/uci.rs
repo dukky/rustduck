@@ -256,6 +256,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "ttcutcreditpct" => engine.search_params.tt_cut_credit_pct = v.clamp(0, 200),
             "lmralpharaised1024" => engine.search_params.lmr_alpha_raised_1024 = v.clamp(0, 2048),
             "lmrquickrefute1024" => engine.search_params.lmr_quick_refute_1024 = v.clamp(0, 2048),
+            "lmrslowrefute1024" => engine.search_params.lmr_slow_refute_1024 = v.clamp(0, 2048),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
             _ => {
                 // SPSA builds (`--features tune`): the table depends on two of them.
