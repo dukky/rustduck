@@ -124,8 +124,8 @@ def money_minutes(o, dollars, lim):
 
 def split_plan(api, gpus, dollars, done, stages, lim, bid=None, extra=0.0):
     """Offers as (positions, offer, gpu, hours to the deadline, minutes to the deadline), most positions within the money first, less 2% per
-    hour (a machine that is needed longer is lost more often); among equals the cheapest. The bid is the highest of 1.15 to 2 times the minimum that
-    costs at most 5% of the positions: losing the machine costs about a quarter of the money (set-up, data)."""
+    hour (a machine that is needed longer is lost more often); among equals the cheapest. The bid is the highest of 1.1 to 2 times the minimum that
+    still pays for everything, or else costs at most 5% of the positions: losing the machine costs about a quarter of the money (set-up, data)."""
     out = []
     for gpu in gpus:
         found = {o["id"]: o for _ in range(3) for o in api.offers(gpu, GPUS[gpu][0], 24 * 60, lim)}     # one answer holds only some of them
@@ -133,13 +133,15 @@ def split_plan(api, gpus, dollars, done, stages, lim, bid=None, extra=0.0):
             if re.search(r"E[57]-|GOLD [56]|Silver|EPYC 7[0-9][0-9]1", str(o.get("cpu_name")), re.I):
                 continue
             rows = []
-            for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.15, 1.25, 1.35, 1.5, 1.7, 2.0)]):
+            for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5, 1.6, 1.7, 1.85, 2.0)]):
                 minutes = money_minutes(x, dollars, lim)
                 need = reach(x, gpu, 0, done, stages, extra)[1]
                 minutes = min(minutes, round(need * 60 * MARGIN))
                 if T.hourly(x, lim) <= GPUS[gpu][0]:
                     rows.append((reach(x, gpu, minutes, done, stages, extra)[0], x, gpu, minutes / 60, minutes))
-            good = [r for r in rows if r[0] >= 0.95 * rows[0][0] and r[0] > 0]
+            every = sum(POSITIONS[:stages]) - done
+            whole_too = [r for r in rows if r[0] >= 0.999 * every]
+            good = whole_too or [r for r in rows if r[0] >= 0.95 * rows[0][0] and r[0] > 0]
             if good:
                 out.append(good[-1])
     whole = sum(POSITIONS[:stages]) - done
