@@ -2352,10 +2352,12 @@ fn negamax_body(
         pawn_slot,
         Some(maps),
         &mut search.move_buf,
-        None,
+        crate::memopt(2048).then_some(key),
     );
 
-    prefetch_captures(key, board, &picker, engine);
+    if !crate::memopt(2048) {
+        prefetch_captures(key, board, &picker, engine);
+    }
 
     let threats = picker.threats;
     let mut best = -INF;
