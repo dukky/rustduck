@@ -11,7 +11,7 @@ changes. A rented card trains as far as $2.70 goes; the desktop's GTX 1080 Ti go
 
 Stages: main 68.3, cont 34.2, qat 6.4 billion positions, 108.9 in all.
 
-## Commands (on the desktop, in `~/agent-runs/kb64a-split/src2`, a clean checkout of this branch)
+## Commands (on the desktop, in `~/agent-runs/kb64a-split/src3`, a clean checkout of this branch)
 
 ```bash
 F="python3 -u scripts/vast_trial/trial.py full"
@@ -86,4 +86,17 @@ are seen once more and some once less than without the stop. The same happened a
 - **Limits.** The stop rules against the shipped net are replaced by wide ones against the net of 23 December (0.0004 to 0.0005): a narrower head may be a little worse, and games decide. The checks for broken losses stay.
 - **Stop with a rule (code 3):** the run is copied home and the machine destroyed; `--past-stop` goes on at home.
 - **Shape changed during training:** what the first shape reached stays in its own folder and can be finished at home. Each shape can be started once per folder.
-- **After the net:** `scripts/kb64a_full_after.sh` is written for a 32-wide pairwise head. Embedding another shape needs the engine branch that knows it.
+- **After the net:** `SHAPE=both scripts/kb64a_full_after.sh <main checkout>`. `skip` and `both` have no linear output, so the plain 8-bit export is embedded and the step that
+  refines the linear output is left out. Not yet run from end to end for these shapes.
+
+## The run of 24 December
+
+- `both`, Maryland, bid $0.473, $0.504 an hour with disk, traffic free; trains since 08:48:48 UTC at about 4.8M positions/s with epoch ends; ends at 13:31 UTC. Forecast: about 78 of 108.9 billion positions.
+- An Alberta machine before it was stopped by Vast about a minute after it came up. The tool now asks for such a machine again during the set-up.
+- The first checkpoint came home at 09:09. On the desktop's CPU trainer it resumes with exactly the loss the rented card had logged (0.019069).
+
+## Tested
+
+Offline with a pretend Vast and machine: 47 + 12 tests. With the real CPU trainer and very short epochs: `skip`, `both` and `h16` from a cut-off main through the copy home, the take-over, the resume and
+the 8-bit stage to the final losses. The engine evaluates the plain export of the `both` test net as the trainer does (1,500 positions, at most 0.50 centipawns apart).
+**Not tested:** a resume on the GTX 1080 Ti itself, `extend` on a real machine, a pause during training, `--arm`, a change of shape on a real machine, the refined export of `h16`.
