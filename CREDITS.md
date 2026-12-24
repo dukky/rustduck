@@ -58,8 +58,9 @@ If you believe something is missing or wrong, please open an issue.
   Many of them are described with [Stockfish's nnue-pytorch](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue.md).
 - **Material experts in the network's input layer** (after 1.0): the idea comes from the public write-ups of
   [Triumviratus](https://github.com/Tors3/Triumviratus) 8.0 (input weights chosen by the material on the board) and
-  8.1 (chosen separately for each side, by the material it faces). The implementation, the material boundaries, the
-  training and the comparison of several layouts in games are our own.
+  8.1 (chosen separately for each side, by the material it faces), and splitting those sets by whether the side faces a
+  queen follows its 9.0. The implementation, the other material boundaries, the training and the comparison of several
+  layouts in games are our own.
 - **Skipping training positions whose game result contradicts the score**: the idea is known from nnue-pytorch; our
   formula is a different one.
 - **Upcoming-repetition (cycle) detection with cuckoo tables**: Marcel van Kervinck's published method.

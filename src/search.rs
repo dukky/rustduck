@@ -1976,6 +1976,12 @@ fn negamax(
     // high (alternates on null-window chains; never true at PV nodes).
     cut_node: bool,
 ) -> i32 {
+    #[cfg(test)]
+    if rules::recording() {
+        return rules::negamax(
+            board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
+        );
+    }
     search.nodes += 1;
     if search.should_stop() {
         cold_path();
@@ -2951,6 +2957,10 @@ fn quiescence(
     // The move that led here (continuation correction history).
     prev_move: Option<Move>,
 ) -> i32 {
+    #[cfg(test)]
+    if rules::recording() {
+        return rules::quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    }
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
         search.nodes += 1;
@@ -3730,6 +3740,11 @@ pub(crate) fn piece_value(kind: PieceType) -> i32 {
         PieceType::King => 20_000,
     }
 }
+
+/// What each search rule promises, checked in recorded searches.
+#[cfg(test)]
+#[path = "search_rules.rs"]
+mod rules;
 
 #[cfg(test)]
 mod tests {
