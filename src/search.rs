@@ -1111,6 +1111,19 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
     child
 }
 
+/// Start loading the feature rows of the move just made, unless the new
+/// position's evaluation is cached. Counted in played-out games: of the
+/// positions not cached, 99% go on to read their rows; of the cached ones 21%
+/// (only as a step towards a child's evaluation). A pure hint either way.
+#[inline(always)]
+fn prefetch_rows(board: &Board, child_key: u64, engine: &EngineState) {
+    if let Some(st) = board.nnue.as_deref() {
+        if !engine.eval_cache.holds(child_key) {
+            st.prefetch_pending();
+        }
+    }
+}
+
 /// Start loading the table entries behind all good captures of a new picker:
 /// there are few, and most of them are searched unless the first cuts off.
 /// Only on CPUs that can have many loads under way (see the quiets' prefetch
@@ -2621,9 +2634,7 @@ fn negamax_body(
         }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
-            st.prefetch_pending();
-        }
+        prefetch_rows(board, child_key, engine);
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
@@ -3079,9 +3090,7 @@ fn quiescence(
 
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
-            st.prefetch_pending();
-        }
+        prefetch_rows(board, child_key, engine);
         rep_stack.push(child_key);
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();

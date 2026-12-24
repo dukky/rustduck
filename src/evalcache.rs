@@ -78,6 +78,12 @@ impl EvalCache {
         let _ = ptr;
     }
 
+    /// Whether `key`'s evaluation is stored, so `eval` would not run the net.
+    #[inline(always)]
+    pub(crate) fn holds(&self, key: u64) -> bool {
+        self.entries.at(key).get(key).is_some()
+    }
+
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
