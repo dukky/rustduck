@@ -204,6 +204,46 @@ class Run(unittest.TestCase):
                 for p in r.iterdir():
                     p.unlink()
 
+    def second(self):
+        q = self.q
+        q.use("desktop", "both", "second")
+        raw = json.dumps(q.make_pin("desktop", "second")).encode()
+        (self.t / "pin3").write_bytes(raw)
+        return q.run(argparse.Namespace(pin=self.t / "pin3", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=True, threads=None, loader_threads=None))
+
+    def test_second_half_with_another_mix(self):
+        q, t = self.q, self.t
+        self.shape("both")
+        q.SECOND = q.NARROW
+        q.CHECKSUMS["init-second"] = q.sha256(t / "both")
+        q.MACHINES["desktop"]["init-second"] = t / "both"
+        q.START["second"] = "0.018700"
+        q.SECOND_REF = {x: {k: "0.018000" for k in r} for x, r in q.SECOND_REF.items()}
+        for name in ("nnue-trainer", "nnue-trainer-cuda"):      # writes its command line down
+            p = t / name
+            p.write_text(p.read_text().replace("import os, re, struct, sys, time", "import os, re, struct, sys, time\nopen(__file__ + '.calls', 'a').write(' '.join(sys.argv) + '\\n')"))
+        q.SECOND = {k: (path, q.sha256(path)) for k, (path, _) in q.SECOND.items()}
+        root = t / "kb64a-mix"
+        root.mkdir()
+        (root / "PAUSE").touch()
+        self.assertEqual(self.second(), q.EXIT_PAUSED, self.log())
+        self.assertEqual(q.RUN, root / "second")
+        self.assertIn("PAUSED cont 1/16 is saved", self.log())
+        with (t / "gpu.lock").open("a") as f:       # the lock is free while it pauses
+            q.fcntl.flock(f, q.fcntl.LOCK_EX | q.fcntl.LOCK_NB)
+        (root / "PAUSE").unlink()
+        self.assertEqual(self.second(), 0, self.log())
+        starts = [x for x in (t / "starts").read_text().splitlines() if "smoke" not in x]
+        self.assertEqual(starts, ["cont.bin 0", "cont.bin 1008", "qat.bin 0"])
+        self.assertIn("the net of 24 December at this point", self.log())
+        trained = [x for x in (t / "nnue-trainer-cuda.calls").read_text().splitlines() if " train " in x]
+        self.assertTrue(trained and all(f"--npm-skip {q.NPM_SKIP}" in x for x in trained))
+        self.assertTrue(json.loads((q.RUN / "done.json").read_text())["net"].endswith("qat.e2.bin"))
+
+    def test_other_routes_train_without_the_option(self):
+        q = self.q
+        self.assertNotIn("--npm-skip", q.command(q.make_pin("desktop", "full"), "cont", [], "x"))
+
     def test_resumes_after_a_crash(self):
         for fault in ("die 6", "die 1", "die 2 qat"):
             with self.subTest(fault):

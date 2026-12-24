@@ -41,6 +41,7 @@ MACHINES = {
         "manifest": AGENTS / "gpu1221/mix-files.txt",
         "val-g13": DATA / "val-g13.bin", "val-g19": DATA / "val-g19.bin", "val-t80-mar": DATA / "t80/val-t80-mar.bin",
         "init-full": DATA / "block2/Hm1.bin",
+        "init-second": AGENTS / "kb64a-both/full/main.e32.bin",
         "remap-from": Path("/mnt/e/rd-expfull2-1218/final.bin"),
         "remap-sample": AGENTS / "q4-full/sample.bin",
         "held-out": [(DATA, "val*"), (DATA / "t80", "val*"), (DATA / "t80", "*2024-03*"), (DATA, "**/leafset*")],
@@ -86,6 +87,10 @@ SHAPES = {
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
+# Route "second" (docs/net-mix-second-half.md): the second half of the net of 24 December again, from the end of its main stage, with another
+# mix of the training data. Same trainers with the option --npm-skip, built from this branch.
+SECOND = {"cpu": (AGENTS / "kb64a-mix/bin16/nnue-trainer", "@CPU@"), "gpu": (AGENTS / "kb64a-mix/bin16/nnue-trainer-cuda", "@GPU@")}
+NPM_SKIP = "30:0.407,54:0,63:0.634"     # that of the 1/10-scale arms mix-s1 and mix-s2
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
 SOURCE_SHA256 = "4a417db1d9eb1ba3be15b77dd252a8536b74452b6fcc3383626187528aadc2d1"
 ROOT = M["root"]
@@ -102,7 +107,7 @@ START_FREE = 3 * 1024 ** 3    # above MIN_FREE, to start a stage: what one write
 STOP_FREE = 6 * 1024 ** 3     # below it: the run stops
 STALL = 15 * 60         # seconds without a progress line
 POLL = 20               # seconds between looks at the log
-EXIT_BUSY, EXIT_RULE = 75, 3
+EXIT_BUSY, EXIT_RULE, EXIT_PAUSED = 75, 3, 4
 CHECKSUMS = {
     "cpu": "8ceba10d835b30a2b9fd069f22d8f04a4fbf2c7aa0b51b8108bdea6efeb671e7",
     "gpu": "7871169b047c8e9c089d8697b3abf8b9026cd0eb9ea188668d75b263d77c6d37",
@@ -111,6 +116,7 @@ CHECKSUMS = {
     "val-g19": "cc197d3b6c0d5de90a9a200e436e0db1f2aeb68cea2b5b97c1ea23fe2f2fcc29",
     "val-t80-mar": "4a9e293275e1b1eab286a6073918bcd7d6de42498f999cbcd9ae99105ea7e095",
     "init-full": "ba36caaa52a1ccedcbab55cf8067a48fa07f493ab71ffad24a35a8ad9df53690",
+    "init-second": "8e63cdb75251ffa5fef22c74557cc0a98079ca49e117f1b72c979e1f5277507f",
     "init-remap": "4b9c55bd79c5bb18a2021472bae7976d71ef27b12071888726c0427e2c81facd",
     "remap-from": "a011f02a62b60f707f6bffd704443264b46e84613778fb2df9f2449854bfafa6",
     "remap-sample": "94b0db18410e2f657c3dfadfa46f76671908560a3714c9d91a44635737ed3d88",
@@ -135,11 +141,14 @@ STAGES = {
 FULL_REF = {"main": {4: "0.018895", 8: "0.018819", 12: "0.018745", 16: "0.018633", 20: "0.018504", 24: "0.018410", 28: "0.018360", 32: "0.018364"},
             "cont": {4: "0.018424", 8: "0.018390", 12: "0.018351", 16: "0.018348"}, "qat": {1: "0.018369", 2: "0.018370", 3: "0.018358"}}
 SHAPE_STOP = {"main": {8: D("0.000500"), 16: D("0.000400"), 32: D("0.000400")}, "cont": {8: D("0.000400")}, "qat": {}}
+# Route "second" is compared with the shipped run it repeats (cont.log1 and qat.log1 of 24 December, quantised val-g13).
+SECOND_REF = {"cont": {4: "0.018403", 8: "0.018362", 12: "0.018363", 16: "0.018345"}, "qat": {1: "0.018366", 2: "0.018350", 3: "0.018349"}}
 REMAP_FIRST_STOP = D("0.000150")   # route A starts much further behind, so its first limit in "cont" is wider
-ROUTES = {"remap": ["cont", "qat"], "full": ["main", "cont", "qat"]}
-START = {"remap": "0.018906", "full": "0.019898"}   # float val-g13 loss of the init
+ROUTES = {"remap": ["cont", "qat"], "full": ["main", "cont", "qat"], "second": ["cont", "qat"]}
+START = {"remap": "0.018906", "full": "0.019898", "second": "0.018346"}   # float val-g13 loss of the init
 CONTROL = ("shipped net", "the net of 23 December")
 SHIPPED = {"val-g19": "0.019015", "val-t80-mar": "0.023369", "val-g13": "0.018408"}
+SHIPPED_1224 = {"val-g19": "0.018923", "val-t80-mar": "0.023216", "val-g13": "0.018349"}
 NUM = r"([0-9.]+|-?nan|-?inf|NaN)"
 EPOCH = re.compile(rf"^epoch (\d+) lr \S+ train {NUM} val {NUM} \(quantized {NUM}\)", re.M)
 PROGRESS = re.compile(rf"^progress .*?([\d.]+)M pos/s overall, ETA \S+ UTC \((\d+) min\), train {NUM}", re.M)
@@ -150,6 +159,10 @@ class Stop(Exception):
 
 
 class RuleStop(Stop):
+    pass
+
+
+class Paused(Exception):
     pass
 
 
@@ -219,8 +232,8 @@ def ready(shape):
     return "sha256" in SHAPES[shape] or SHAPES[shape]["init"].with_name("done.json").exists()
 
 
-def use(machine, shape="full"):
-    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS
+def use(machine, shape="full", route="full"):
+    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS, CONTROL, SHIPPED
     M, SHAPE = MACHINES[machine], shape
     if shape != "full":
         s = SHAPES[shape]
@@ -233,6 +246,14 @@ def use(machine, shape="full"):
             if s["h1"] == 16:
                 for k, (path, want) in NARROW.items():
                     M[k], CHECKSUMS[k] = path, want
+        if route == "second":
+            need(machine == "desktop" and shape == "both", "route second is for the desktop and the shape `both`")
+            M = M | {"root": AGENTS / "kb64a-mix"}
+            for k, (path, want) in SECOND.items():
+                M[k], CHECKSUMS[k] = path, want
+            for x in ROUTES[route]:
+                STAGES[x]["ref"] = {k: D(v) for k, v in SECOND_REF[x].items() if k in STAGES[x]["ref"]}
+            CONTROL, SHIPPED = (CONTROL[0], "the net of 24 December"), SHIPPED_1224
     ROOT = RUN = M["root"]
 
 
@@ -293,6 +314,8 @@ def make_pin(machine, route):
         sources.append([str(p), st.st_size, st.st_mtime_ns])
     need(names.hexdigest() == CHECKSUMS["sources"], f"{len(sources)} training files, not the 116 of the shipped net in their order")
     more = {} if SHAPE == "full" else {"shape": SHAPE}
+    if route == "second":
+        more["npm-skip"] = NPM_SKIP
     return {"machine": machine, "route": route, **more, "launcher": sha256(Path(__file__).resolve()), "inputs": inputs, "sources": sources}
 
 
@@ -314,6 +337,8 @@ def command(pin, stage, start, out, key="gpu", smoke_val=None):
           "--hidden", str(HIDDEN), "--buckets", "8", "--threads", str(M["threads"]), "--head", SHAPES[SHAPE]["head"], "--batch", str(BATCH),
           "--king-buckets", LAYOUT, "--lr", s["lr"], "--lr-end", "1e-6", "--wdl-skip", "4", "--lambda", "0.5",
           "--seed", str(s["seed"]), *s["extra"], *start, "--out", str(out)]
+    if "npm-skip" in pin:
+        c += ["--npm-skip", pin["npm-skip"]]
     if smoke_val:
         c += ["--shuffle-buffer", "1048576", "--val", str(smoke_val), "--max-batches", "8", "--checkpoint", "/dev/null"]
     else:
@@ -432,6 +457,8 @@ def epoch_done(stage, k, row, past_stop):
         note = f", {CONTROL[SHAPE != 'full']} at this point {s['ref'][k]}: {gap:+}"
     log(f"{stage} {k}/{s['epochs']}: train {row[0]} val-g13 {row[1]} (quantised {row[2]}){note}")
     stop_rule(stage, k, row, past_stop)
+    if (ROOT / "PAUSE").exists() and k < s["epochs"]:
+        raise Paused(f"{stage} {k}/{s['epochs']} is saved; the card is free until {ROOT / 'PAUSE'} is deleted and the run started again")
 
 
 def later_seconds(route, stage, rate):
@@ -534,7 +561,7 @@ def run(args):
     raw = args.pin.read_bytes()
     need(hashlib.sha256(raw).hexdigest() == args.pin_sha256, "the pin is not the reviewed one")
     pin = json.loads(raw)
-    use(pin["machine"], pin.get("shape", "full"))
+    use(pin["machine"], pin.get("shape", "full"), pin["route"])
     for k, v in (("threads", args.threads), ("loader-threads", args.loader_threads)):
         if v is not None:
             M = M | {k: v}
@@ -568,6 +595,9 @@ def run(args):
             write_json(RUN / "done.json", {"net": str(net), "sha256": sha256(net), "losses": losses, "shipped": SHIPPED,
                                            "weights": str(net.with_suffix(".wts"))})
             log("DONE " + ", ".join(f"{k} {v} (shipped {SHIPPED[k]})" for k, v in losses.items()))
+        except Paused as e:
+            log(f"PAUSED {e}")
+            return EXIT_PAUSED
         except RuleStop as e:
             log(f"STOPPED {e}. The checkpoint is kept; --past-stop goes on")
             return EXIT_RULE
@@ -634,8 +664,8 @@ def main():
     args = p.parse_args()
     try:
         if args.cmd == "prepare":
-            use(args.machine, args.shape)
-            need(args.shape == "full" or args.route == "full", "other shapes have only the full route")
+            use(args.machine, args.shape, args.route)
+            need(args.shape == "full" or args.route in ("full", "second"), "other shapes have only the full route")
             if args.route == "remap":
                 make_remap()
             print(json.dumps(make_pin(args.machine, args.route), indent=1, sort_keys=True))
