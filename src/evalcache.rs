@@ -46,12 +46,15 @@ pub(crate) struct EvalCache {
     entries: crate::hugemem::HashTable<Entry>,
     /// Pawn-structure memo consulted on eval-cache misses (exact; see eval.rs).
     pawns: PawnTable,
+    /// Mixed into the keys: changed with the evaluator's weights during a game (`NetOnline`), it makes every older
+    /// entry miss without clearing 32 MB. 0 otherwise.
+    salt: u64,
 }
 
 impl EvalCache {
     pub(crate) fn new() -> Self {
         // SAFETY: the all-zero `Entry` is `Entry::EMPTY`.
-        Self { entries: unsafe { crate::hugemem::HashTable::zeroed(EVAL_CACHE_SIZE) }, pawns: PawnTable::new() }
+        Self { entries: unsafe { crate::hugemem::HashTable::zeroed(EVAL_CACHE_SIZE) }, pawns: PawnTable::new(), salt: 0 }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -59,11 +62,19 @@ impl EvalCache {
         self.pawns.clear();
     }
 
+    pub(crate) fn set_salt(&mut self, salt: u64) {
+        self.salt = salt;
+    }
+
+    pub(crate) fn salt(&self) -> u64 {
+        self.salt
+    }
+
     /// Start loading `key`'s slot (issued with the TT prefetch when a child
     /// is made, so the child's probe does not stall). A pure hint.
     #[inline(always)]
     pub(crate) fn prefetch(&self, key: u64) {
-        let ptr = self.entries.at(key) as *const Entry;
+        let ptr = self.entries.at(key ^ self.salt) as *const Entry;
         #[cfg(target_arch = "aarch64")]
         // SAFETY: PRFM is a hint; it never faults or writes memory.
         unsafe {
@@ -81,6 +92,7 @@ impl EvalCache {
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
+        let key = key ^ self.salt;
         match self.entries.at(key).get(key) {
             Some(eval) => eval,
             None => self.miss(board, key),

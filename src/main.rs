@@ -9,11 +9,8 @@ mod eval_params;
 mod hugebox;
 mod hugemem;
 mod movegen;
-#[cfg(feature = "lab")]
-mod lab;
-#[cfg(feature = "lab")]
-mod online;
 mod nnue;
+mod online;
 mod picklist;
 mod psqt;
 mod search;
@@ -1243,8 +1240,10 @@ struct EngineState {
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
-    #[cfg(feature = "lab")]
-    online: Option<Box<online::Online>>,
+    /// The net's correction learned in the game (`NetOnline`); helpers only use the main thread's weights.
+    online: online::Online,
+    /// Whether static evals in the hash table are those of the current evaluator (not with weights that change).
+    tt_evals: bool,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1319,8 +1318,8 @@ impl EngineState {
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
             net_state: None,
-            #[cfg(feature = "lab")]
-            online: None,
+            online: online::Online::new(),
+            tt_evals: true,
         }
     }
 
@@ -1360,6 +1359,8 @@ impl EngineState {
     /// The per-thread search state (everything but the shared TT).
     fn clear_thread_tables(&mut self) {
         self.eval_cache.clear();
+        self.eval_cache.set_salt(0);
+        self.online.new_game();
         self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
         self.counter_moves = [[[None; 64]; 64]; 2];
         self.continuation_history = [[[0; 64]; 6]; 768];
@@ -1402,6 +1403,17 @@ impl EngineState {
         }
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
+        }
+    }
+
+    /// Before a search: learn from the last one, and give the board and the caches the weights in use.
+    fn update_online(&mut self, board: &mut Board, hard: Option<Duration>) {
+        self.tt_evals = self.online.mode != 1;
+        if self.online.before_search(hard) {
+            self.eval_cache.set_salt(self.eval_cache.salt().wrapping_add(0x9E37_79B9_7F4A_7C15));
+        }
+        if let Some(st) = board.nnue.as_mut() {
+            st.set_online(self.online.weights.clone());
         }
     }
 
@@ -1450,8 +1462,8 @@ impl EngineState {
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
             net_state: None,
-            #[cfg(feature = "lab")]
-            online: None,
+            online: online::Online::new(),
+            tt_evals: self.tt_evals,
         }
     }
 
@@ -1469,6 +1481,8 @@ impl EngineState {
         h.use_nnue = self.use_nnue;
         h.syzygy = self.syzygy.clone();
         h.syzygy_probe_limit = self.syzygy_probe_limit;
+        h.tt_evals = self.tt_evals;
+        h.eval_cache.set_salt(self.eval_cache.salt());
     }
 }
 
@@ -1524,6 +1538,7 @@ fn uci_main() {
             println!("option name EvalFile type string default");
             println!("option name UseNNUE type check default true");
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
+            println!("option name NetOnline type spin default 0 min 0 max 2");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
             // Search and time-management tuning: listed only in SPSA builds
@@ -1556,9 +1571,6 @@ fn uci_main() {
                 println!("option name Rule50Div type spin default 180 min 101 max 2000");
                 tunables::print_uci_options();
             }
-                if cfg!(feature = "lab") {
-                    println!("option name OnlineMode type spin default 0 min 0 max 3\noption name OnlineLambda type spin default 3000 min 1 max 1000000\noption name OnlineLabels type spin default 600 min 1 max 100000\noption name OnlineLabelNodes type spin default 300 min 1 max 100000\noption name OnlineFile type string default <empty>");
-                }
             println!("uciok");
             flush_stdout();
             continue;
@@ -1574,10 +1586,6 @@ fn uci_main() {
         if cmd == "ucinewgame" {
             board.set_startpos();
             engine.clear_for_new_game();
-            #[cfg(feature = "lab")]
-            if let Some(o) = engine.online.as_mut() {
-                o.reset();
-            }
             continue;
         }
         if cmd.starts_with("setoption") {
@@ -1591,9 +1599,6 @@ fn uci_main() {
         if cmd == "go" || cmd.starts_with("go ") {
             go_seq += 1;
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
-            #[cfg(feature = "lab")]
-            let best = online::go(cmd, &mut board, &mut engine);
-            #[cfg(not(feature = "lab"))]
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
@@ -1630,11 +1635,6 @@ fn uci_main() {
         }
         if cmd.starts_with("evalhash") {
             handle_evalhash(cmd, &mut board, engine.active_net());
-            continue;
-        }
-        #[cfg(feature = "lab")]
-        if cmd.starts_with("lab ") {
-            lab::handle(cmd);
             continue;
         }
         if cmd == "tbprobe" {

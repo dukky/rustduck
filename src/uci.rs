@@ -99,18 +99,6 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             _ => i += 1,
         }
     }
-    #[cfg(feature = "lab")]
-    if name.starts_with("Online") {
-        let o = engine.online.get_or_insert_with(|| Box::new(crate::online::Online::new()));
-        match name.as_str() {
-            "OnlineMode" => o.mode = value.parse().unwrap(),
-            "OnlineLambda" => o.lambda = value.parse::<f32>().unwrap() * 1000.0,
-            "OnlineLabels" => o.labels = value.parse().unwrap(),
-            "OnlineLabelNodes" => o.label_nodes = value.parse().unwrap(),
-            _ => o.fixed = std::fs::read(&value).unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
-        }
-        return;
-    }
 
     let n = name.to_ascii_lowercase();
     if n == "clear hash" {
@@ -223,6 +211,16 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         engine.tt.clear();
         return;
     }
+    // 0 off, 1 a correction of the net learned in the game, 2 a fixed one from other games (src/online.rs).
+    if name.eq_ignore_ascii_case("NetOnline") {
+        if let Ok(mode) = value.parse::<u8>() {
+            engine.online.set_mode(mode.min(2));
+            engine.helpers.clear();
+            engine.clear_for_new_game();
+        }
+        return;
+    }
+
     if n == "usennue" {
         let v = value.trim().to_ascii_lowercase();
         engine.use_nnue = v == "true" || v == "1" || v == "on";
@@ -662,8 +660,11 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     for fen in BENCH_FENS {
         engine.clear_for_new_game();
         handle_position(&format!("position fen {}", fen), board, engine);
-        handle_go(&format!("go depth {}", depth), board, engine);
-        total_nodes += engine.last_search_nodes;
+        // A correction learned in play first shows in the second search of a game.
+        for _ in 0..if engine.online.mode == 1 { 2 } else { 1 } {
+            handle_go(&format!("go depth {}", depth), board, engine);
+            total_nodes += engine.last_search_nodes;
+        }
     }
     let ms = (start.elapsed().as_millis() as u64).max(1);
 

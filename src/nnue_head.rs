@@ -383,10 +383,7 @@ impl HeadNet {
         #[cfg(not(target_arch = "x86_64"))]
         {
             let z1 = kernels::l1(self, b, x, &nnz[..n]);
-            let y = self.rest_fast(b, &z1);
-            #[cfg(feature = "lab")]
-            let y = y + crate::online::term(&x.0);
-            y
+            self.rest_fast(b, &z1)
         }
     }
 
@@ -2365,15 +2362,22 @@ pub(crate) mod kernels {
     pub(crate) use super::scalar::{activate, l1, update_pw, update_pw_t};
 }
 
-#[cfg(feature = "lab")]
-pub(crate) fn lab_input(us: &[i16; H], them: &[i16; H], out: &mut [i8; HALF]) {
-    let mut x = [0u8; N_IN];
-    let mut nnz = [0u16; NNZ_BUF];
-    scalar::activate(us, &mut x[..HALF], 0, &mut nnz, 0);
-    scalar::activate(them, &mut x[HALF..], HALF / 4, &mut nnz, 0);
-    for i in 0..HALF {
-        out[i] = (x[slot(i)] as i32 - x[slot(HALF + i)] as i32) as i8;
-    }
+/// `f` on the L1 input of two accumulator halves.
+pub(crate) fn with_input<R>(us: &[i16; H], them: &[i16; H], f: impl FnOnce(&[u8; H]) -> R) -> R {
+    with_scratch(|s| {
+        let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
+        kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+        f(&s.x.0)
+    })
+}
+
+/// The same input from the scalar twin.
+#[cfg(test)]
+pub(crate) fn input_scalar(us: &[i16; H], them: &[i16; H]) -> [u8; H] {
+    let (mut x, mut nnz) = ([0; H], [0; NNZ_BUF]);
+    let n = scalar::activate(us, &mut x[..HALF], 0, &mut nnz, 0);
+    scalar::activate(them, &mut x[HALF..], HALF / 4, &mut nnz, n);
+    x
 }
 
 /// This thread's head scratch (the fused update writes the L1 input there).

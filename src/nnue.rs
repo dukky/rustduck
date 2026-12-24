@@ -1778,6 +1778,8 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
     cache: RefCell<HugeBuf<CacheEntry>>,
+    /// A correction added to the net's output (`NetOnline`).
+    online: Option<Arc<crate::online::Weights>>,
     _layout: PhantomData<L>,
 }
 
@@ -1804,6 +1806,7 @@ impl<L: Layout> NnueState<L> {
             accs: RefCell::new(accs),
             top: 0,
             cache: RefCell::new(cache),
+            online: None,
             _layout: PhantomData,
         };
         s.refresh(board);
@@ -1839,13 +1842,15 @@ impl<L: Layout> NnueState<L> {
         self.accs.borrow()[self.top]
     }
 
-    /// The head's input, side to move's half minus the other's.
-    #[cfg(feature = "lab")]
-    pub(crate) fn lab_features(&self, stm: Color, out: &mut [i8; H / 2]) {
+    pub(crate) fn set_online(&mut self, w: Option<Arc<crate::online::Weights>>) {
+        self.online = w;
+    }
+
+    /// `f` on the head's input for the current position, the side to move's half first.
+    pub(crate) fn with_head_input<R>(&self, stm: Color, f: impl FnOnce(&[u8; H]) -> R) -> R {
         self.materialise();
         let acc = &self.accs.borrow()[self.top];
-        let (us, them) = (&acc.v[stm as usize], &acc.v[stm.opposite() as usize]);
-        head::lab_input(us, them, out);
+        head::with_input(&acc.v[stm as usize], &acc.v[stm.opposite() as usize], f)
     }
 
     /// Called by `make_move` before the board changes.
@@ -2008,6 +2013,16 @@ impl<L: Layout> NnueState<L> {
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
+        let v = self.evaluate_net(stm, pieces);
+        match &self.online {
+            None => v,
+            // The evaluation leaves the head's input in this thread's scratch.
+            Some(w) => (v + head::with_scratch(|s| w.term(&s.x.0))).clamp(-EVAL_LIMIT, EVAL_LIMIT),
+        }
+    }
+
+    #[inline(always)]
+    fn evaluate_net(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
