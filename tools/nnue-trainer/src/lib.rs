@@ -731,9 +731,15 @@ pub fn wdl_skip_prob(r: &Rec, strength: f32) -> f32 {
 /// Non-pawn material of both sides together (N, B 3; R 5; Q 9; 62 at the start).
 #[inline]
 pub fn rec_npm(r: &Rec) -> u32 {
-    const VAL: [u32; 16] = [0, 3, 3, 5, 9, 0, 0, 0, 0, 3, 3, 5, 9, 0, 0, 0];
-    let n = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
-    (0..n).map(|i| VAL[(r[8 + i / 2] >> (4 * (i & 1)) & 15) as usize]).sum()
+    // All 32 piece nibbles at once: colour << 3 | kind, kind 0-5 = PNBRQK;
+    // unused nibbles are 0, a pawn.
+    const ONE: u128 = u128::MAX / 15;
+    let x = u128::from_le_bytes(r[8..24].try_into().unwrap());
+    let (b0, b1, b2) = (x, x >> 1, x >> 2);
+    let minor = ((b0 ^ b1) & !b2 & ONE).count_ones();
+    let rook = (b0 & b1 & !b2 & ONE).count_ones();
+    let queen = (b2 & !b0 & ONE).count_ones();
+    3 * minor + 5 * rook + 9 * queen
 }
 
 /// `--npm-skip 30:0.4,54:0,63:0.6`: drop probability by non-pawn material
@@ -4696,6 +4702,17 @@ mod tests {
         let pawns = rec("4k3/pppp4/8/8/8/8/4PPPP/4K3 w - - 0 1");
         let black_rook = rec("4k2r/8/8/8/8/8/8/4K3 b - - 0 1");
         assert_eq!([start, queens_off, pawns, black_rook].map(|r| rec_npm(&r)), [62, 44, 0, 5]);
+        // Against the plain sum, over random piece lists.
+        let mut rng = Rng::new(7);
+        for _ in 0..2000 {
+            let (mut r, mut want) = ([0u8; REC], 0);
+            for i in 0..rng.below(33) {
+                let kind = rng.below(6);
+                want += [0, 3, 3, 5, 9, 0][kind];
+                r[8 + i / 2] |= ((rng.below(2) << 3 | kind) as u8) << (4 * (i & 1));
+            }
+            assert_eq!(rec_npm(&r), want);
+        }
         let n = NpmSkip::parse("30:0.4,54:0,63:0.6");
         assert_eq!([start, queens_off, pawns].map(|r| n.band(&r)), [2, 1, 0]);
         assert_eq!(NpmSkip::parse("40:0.5").band(&start), 1);
