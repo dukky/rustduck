@@ -66,6 +66,16 @@ fn searchmoves_filters_before_book_and_keeps_following_limits() {
     assert_eq!(engine.read_until("bestmove "), "bestmove 0000");
 }
 
+/// The match runner silently drops an option that `uci` does not list.
+#[test]
+fn the_search_switches_are_listed_and_off() {
+    let output = Command::new(env!("CARGO_BIN_EXE_rustduck")).arg("uci").arg("quit").output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    for name in ["FailLowCreditPct", "TtCutCreditPct", "LmrAlphaRaised1024", "LmrQuickRefute1024"] {
+        assert!(text.contains(&format!("option name {name} type spin default 0 min 0 max ")), "{name} in {text}");
+    }
+}
+
 #[test]
 fn infinite_go_ignores_book_and_unwinds_on_quit_or_eof() {
     for quit in [true, false] {

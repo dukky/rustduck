@@ -1163,6 +1163,30 @@ struct SearchParams {
     tm_opponent_clock_pct: i32,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
+    // The flow switches, all 0 = off (what they do: search.rs, "Learning and
+    // steering from replies"). Listed in every build's `uci` output, because
+    // the match runner drops an option that is not.
+    // Extra quiet-history credit, in % of the ordinary bonus, for a move after
+    // which every reply failed.
+    fail_low_credit_pct: i32,
+    // Quiet-history credit, in % of the ordinary bonus, for the hash move of a
+    // table cutoff.
+    tt_cut_credit_pct: i32,
+    // Late move reductions, 1/1024 ply: once a move has raised alpha here, and
+    // while the first reply keeps refuting this node's moves.
+    lmr_alpha_raised_1024: i32,
+    lmr_quick_refute_1024: i32,
+}
+
+/// The default of a switch: 0. In test builds an environment variable of its
+/// name overrides it, so every search test can be run with the switch on:
+/// `LmrQuickRefute1024=512 cargo test --release rules`.
+fn test_switch(_name: &str) -> i32 {
+    #[cfg(test)]
+    if let Ok(v) = std::env::var(_name) {
+        return v.parse().unwrap();
+    }
+    0
 }
 
 impl Default for SearchParams {
@@ -1192,6 +1216,10 @@ impl Default for SearchParams {
             tm_base_pct: 107,
             tm_opponent_clock_pct: 25,
             rule50_div: 180,
+            fail_low_credit_pct: test_switch("FailLowCreditPct"),
+            tt_cut_credit_pct: test_switch("TtCutCreditPct"),
+            lmr_alpha_raised_1024: test_switch("LmrAlphaRaised1024"),
+            lmr_quick_refute_1024: test_switch("LmrQuickRefute1024"),
         }
     }
 }
@@ -1515,6 +1543,10 @@ fn uci_main() {
             println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
             println!("option name SyzygyPath type string default <empty>");
             println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
+            println!("option name FailLowCreditPct type spin default 0 min 0 max 200");
+            println!("option name TtCutCreditPct type spin default 0 min 0 max 200");
+            println!("option name LmrAlphaRaised1024 type spin default 0 min 0 max 2048");
+            println!("option name LmrQuickRefute1024 type spin default 0 min 0 max 2048");
             // Search and time-management tuning: listed only in SPSA builds
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).

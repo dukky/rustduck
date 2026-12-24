@@ -401,6 +401,9 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// How the node last searched at each ply ended (see `REPLY_AT_ONCE`).
+    /// Its parent clears it before each move and reads it after.
+    replies: [i32; MAX_PLY],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -447,6 +450,7 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
+            replies: [REPLY_NOT_TOLD; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
@@ -716,6 +720,58 @@ fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Bo
 // a losing capture that has often cut is kept to a deeper SEE loss, one that
 // keeps failing is pruned sooner (at the default 64 the bound is worth 256 cp).
 
+// ---- Learning and steering from replies (four switches, all off by default) --
+//
+// A node leaves a note in `Search::replies` that says how its replies did; its
+// parent reads it after each move. The two rules that use it, and two more:
+//
+// FailLowCreditPct: after a quiet move every reply failed (searched or pruned), and
+//   the move beat alpha. It earns this share of the bonus for the depth its
+//   replies were searched to. The parent's own cutoff pays such a move already
+//   (99 in 100 of them), so there this is a surcharge for the better proof;
+//   the rest raised alpha without a cutoff and earned nothing before.
+// TtCutCreditPct: a table cutoff by a quiet move earns it this share of the
+//   bonus a searched cutoff at the node's depth would.
+// LmrAlphaRaised1024: late quiets are reduced this much more once an earlier
+//   move has raised alpha (only possible with an open window).
+// LmrQuickRefute1024: and this much more while the last QUICK_REFUTE_STREAK or
+//   more moves were each refuted by the first reply searched, or by the table.
+//   Moves whose child cut without any reply (static eval, null move) or needed
+//   a second one end the run. Counting every child that cut in its move loop
+//   points the other way: later moves then raise alpha more often, not less.
+//
+// No credit in a singular test (its window is lowered, a cutoff there proves
+// less) nor for a null move (no move to credit). The root's moves get none.
+
+/// Notes in `Search::replies`; a positive one is the depth at which every reply
+/// failed.
+const REPLY_NOT_TOLD: i32 = 0;
+const REPLY_AT_ONCE: i32 = -1;
+const QUICK_REFUTE_STREAK: u32 = 3;
+
+/// Credit a quiet move in the tables that rank it, at the node where it is played.
+#[inline(never)]
+fn credit_quiet(
+    engine: &mut EngineState, board: &Board, threats: u64, prev_move: Option<Move>, pawn_slot: Option<usize>, mv: Move, bonus: i32,
+) {
+    apply_history_delta(engine, board.side_to_move, threats, mv, bonus);
+    apply_continuation_history_delta(engine, board, prev_move, mv, bonus * crate::tunables::cont_history_pct() / 100);
+    apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
+}
+
+/// TtCutCreditPct: credit the move of a table cutoff if it is a quiet of the
+/// side to move (a key collision may bring any move).
+#[inline(never)]
+fn credit_table_cutoff(engine: &mut EngineState, board: &Board, prev_move: Option<Move>, mv: Move, depth: i32) {
+    let ours = board.squares[mv.from() as usize].is_some_and(|p| p.color == board.side_to_move);
+    if !ours || is_tactical_move(board, mv) {
+        return;
+    }
+    let threats = history_threats(&node_threat_maps(board, &engine.search_params), &engine.search_params);
+    let bonus = history_bonus(depth) * engine.search_params.tt_cut_credit_pct / 100;
+    credit_quiet(engine, board, threats, prev_move, pawn_slot(board), mv, bonus);
+}
+
 /// What late move reductions look at for one quiet move.
 struct LateQuiet {
     /// Deep and late enough for the extra term.
@@ -730,6 +786,10 @@ struct LateQuiet {
     improving: bool,
     /// The move's static result already reaches (nearly) alpha.
     near_alpha: bool,
+    /// An earlier move raised alpha without a cutoff.
+    alpha_raised: bool,
+    /// The moves just before were each refuted at once.
+    quick_refutes: bool,
 }
 
 impl LateQuiet {
@@ -756,6 +816,8 @@ impl LateQuiet {
         r += when(!self.improving, p.lmr_not_improving * t::LMR_ONE + t::lmr_not_improving_1024());
         // This is where a reduction hides a fail high.
         r -= when(self.near_alpha, t::lmr_child_eval_1024());
+        r += when(self.alpha_raised, p.lmr_alpha_raised_1024);
+        r += when(self.quick_refutes, p.lmr_quick_refute_1024);
         r
     }
 }
@@ -2118,11 +2180,22 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
-            match entry.bound {
-                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                _ => {}
+            let cuts = match entry.bound {
+                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => true,
+                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => true,
+                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => true,
+                _ => false,
+            };
+            if cuts {
+                if tt_score >= beta {
+                    search.replies[ply] = REPLY_AT_ONCE;
+                    if engine.search_params.tt_cut_credit_pct != 0 {
+                        if let Some(mv) = entry.best {
+                            credit_table_cutoff(engine, board, prev_move, mv, depth);
+                        }
+                    }
+                }
+                return tt_score;
             }
         }
     }
@@ -2386,6 +2459,8 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    // Moves in a row refuted at once, up to the one before this.
+    let mut quick_refutes = 0u32;
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2663,6 +2738,7 @@ fn negamax_body(
                 prefetch_child(key, board, next, engine);
             }
         }
+        search.replies[ply + 1] = REPLY_NOT_TOLD;
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2722,6 +2798,8 @@ fn negamax_body(
                     // The child evaluates itself from the same cache entry anyway.
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    alpha_raised: alpha > alpha_orig,
+                    quick_refutes: quick_refutes >= QUICK_REFUTE_STREAK,
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m], depth, &engine.search_params), depth)
             } else if !quiet
@@ -2813,10 +2891,24 @@ fn negamax_body(
             best = score;
             best_move = Some(mv);
         }
+        let replies = search.replies[ply + 1];
+        quick_refutes = if replies == REPLY_AT_ONCE { quick_refutes + 1 } else { 0 };
+        if replies > 0
+            && engine.search_params.fail_low_credit_pct != 0
+            && quiet
+            && score > alpha
+            && excluded.is_none()
+        {
+            let bonus = history_bonus(replies) * engine.search_params.fail_low_credit_pct / 100;
+            credit_quiet(engine, board, threats, prev_move, pawn_slot, mv, bonus);
+        }
         if score > alpha {
             alpha = score;
         }
         if alpha >= beta {
+            if idx == 0 && excluded.is_none() {
+                search.replies[ply] = REPLY_AT_ONCE;
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2886,6 +2978,9 @@ fn negamax_body(
     } else {
         Bound::Exact
     };
+    if bound == Bound::Upper {
+        search.replies[ply] = depth;
+    }
     if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
         update_correction(engine, board, &ci, depth, best, best_move, ce, bound);
     }
@@ -3754,12 +3849,13 @@ mod tests {
     const PLAIN: LateQuiet = LateQuiet {
         extra: false, gives_check: false, history: 0, cut_node: false,
         pv_node: false, was_pv: false, improving: true, near_alpha: false,
+        alpha_raised: false, quick_refutes: false,
     };
 
     #[test]
     fn lmr_terms_move_the_total_by_their_own_amount() {
         use crate::tunables as t;
-        let p = SearchParams::default();
+        let p = SearchParams { lmr_alpha_raised_1024: 300, lmr_quick_refute_1024: 500, ..SearchParams::default() };
         let table = build_lmr_table();
         for (depth, m) in [(3, 3), (6, 11), (12, 20), (30, 40)] {
             let base = table[depth][m];
@@ -3776,6 +3872,8 @@ mod tests {
             assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
+            assert_eq!(r(LateQuiet { alpha_raised: true, ..PLAIN }), 300);
+            assert_eq!(r(LateQuiet { quick_refutes: true, ..PLAIN }), 500);
         }
     }
 

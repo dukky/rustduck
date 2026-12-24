@@ -1316,3 +1316,272 @@ fn a_search_ends_after_the_iteration_that_reaches_its_soft_time() {
         assert!(LAST_SEARCH_DEPTH.get() < limit);
     });
 }
+
+// ---- The flow switches (search.rs, "Learning and steering from replies") ----
+//
+// Off by default, so each test turns its own on and compares with the same
+// search with it off. `replies` starts out with notes left by other nodes, which
+// must change nothing.
+
+/// Every position one legal move after `POSITIONS`, the side to move not in
+/// check and nothing learnt, searched by `run` with the switch off and on.
+fn off_and_on(
+    switch: impl Fn(&mut SearchParams) + Sync,
+    stale: i32,
+    run: impl Fn(&mut Rig) + Sync,
+    mut compare: impl FnMut(&Rig, [&Tree; 2], &EngineState) + Send,
+) {
+    big_stack(|| {
+        let (mut off, mut on) = (Rig::new(QUIET), Rig::new(QUIET));
+        for rig in [&mut off, &mut on] {
+            let p = &mut rig.engine.search_params;
+            (p.fail_low_credit_pct, p.tt_cut_credit_pct, p.lmr_alpha_raised_1024, p.lmr_quick_refute_1024) = (0, 0, 0, 0);
+        }
+        switch(&mut on.engine.search_params);
+        for (fen, _) in POSITIONS {
+            off.set(fen);
+            for first in off.legal() {
+                let [a, b] = [&mut off, &mut on].map(|rig| {
+                    rig.set(fen);
+                    rig.make(first);
+                    rig.search.replies = [stale; MAX_PLY];
+                    let in_check = rig.board.is_in_check(rig.board.side_to_move);
+                    let nodes = if in_check { Vec::new() } else { record(|| run(rig)) };
+                    Tree { name: format!("{fen} {}", move_to_uci(first)), nodes }
+                });
+                if !a.nodes.is_empty() {
+                    compare(&on, [&a, &b], &off.engine);
+                }
+            }
+        }
+    });
+}
+
+/// The slots of the quiet history in which two engines differ, for one side.
+fn history_changes(a: &EngineState, b: &EngineState, side: Color) -> Vec<(Move, i16, i16)> {
+    let mut changes = Vec::new();
+    let (a, b) = (&a.history[color_index(side)], &b.history[color_index(side)]);
+    for (x, y) in a.iter().flatten().zip(b.iter().flatten()) {
+        for from in 0..64u8 {
+            for to in 0..64u8 {
+                let (x, y) = (x[from as usize][to as usize], y[from as usize][to as usize]);
+                if x != y {
+                    changes.push((Move::new(from, to, None, false, false), x, y));
+                }
+            }
+        }
+    }
+    changes
+}
+
+fn same_squares(a: Move, b: Move) -> bool {
+    (a.from(), a.to()) == (b.from(), b.to())
+}
+
+/// A quiet move that beats alpha because every reply failed earns the extra
+/// credit, whether it cuts or not, for the side that played it; one refuted by
+/// a static eval or the table earns none.
+#[test]
+fn a_fail_low_credits_the_quiet_move_before_it() {
+    // Two plies deep: no other node of this side learns.
+    let (mut credited, mut raises, mut without) = (0, 0, 0);
+    for (alpha, width) in [(-60, 1), (-20, 1), (20, 1), (-60, 400), (-20, 400)] {
+        off_and_on(
+            |p| p.fail_low_credit_pct = 50,
+            9,
+            |rig| {
+                let eval = rig.static_eval();
+                rig.negamax(2, eval + alpha, eval + alpha + width, 3);
+            },
+            |rig, [off, on], old| {
+                let p = on.parts(0);
+                let deeper = |c: &usize| on.nodes[*c].children.iter().any(|&g| !on.parts(g).tried.is_empty() && on.nodes[g].kind == Kind::Main);
+                if p.tried.is_empty() || p.tried.iter().any(|t| t.searches.iter().any(|c| deeper(c))) {
+                    return;
+                }
+                assert_eq!(off.nodes.len(), on.nodes.len());
+                let side = rig.board.side_to_move;
+                let mut expected = Vec::new();
+                let (mut alpha, beta) = on.nodes[0].window();
+                for t in &p.tried {
+                    let score = -on.nodes[*t.searches.last().unwrap()].score;
+                    if score > alpha && !is_tactical_move(&rig.board, t.mv) {
+                        let failed_low = |&&c: &&usize| {
+                            let n = &on.nodes[c];
+                            n.kind == Kind::Main && n.score <= n.window().0 && !on.parts(c).tried.is_empty()
+                        };
+                        match t.searches.iter().rev().find(failed_low) {
+                            Some(&c) => expected.push((t.mv, history_bonus(on.move_depth(c, &on.parts(c))) / 2, score >= beta)),
+                            None => without += 1,
+                        }
+                    }
+                    alpha = alpha.max(score);
+                }
+                let changes = history_changes(old, &rig.engine, side);
+                assert_eq!(changes.len(), expected.len(), "{}", on.at(0));
+                for &(mv, credit, cut) in &expected {
+                    let mut h = 0;
+                    apply_gravity(&mut h, credit);
+                    if cut {
+                        apply_gravity(&mut h, history_bonus(2));
+                        let &(_, _, got) = changes.iter().find(|c| same_squares(c.0, mv)).unwrap();
+                        assert_eq!(got, h, "{} in {}", move_to_uci(mv), on.at(0));
+                    } else {
+                        // A later cutoff may have blamed it since.
+                        let &(_, was, is) = changes.iter().find(|c| same_squares(c.0, mv)).unwrap();
+                        assert!(is > was, "{} in {}", move_to_uci(mv), on.at(0));
+                    }
+                    credited += 1;
+                    raises += !cut as usize;
+                }
+                assert!(history_changes(old, &rig.engine, side.opposite()).is_empty(), "the wrong side learnt: {}", on.at(0));
+            },
+        );
+    }
+    assert!(credited > 20 && raises > 0 && without > 0, "{credited} credited ({raises} without a cutoff), {without} not");
+}
+
+/// A table cutoff by a quiet move credits that move, for the side to move and
+/// after the move before it; no other table result credits anything.
+#[test]
+fn a_table_cutoff_credits_its_quiet_move() {
+    big_stack(|| {
+        let mut rig = Rig::new(QUIET);
+        let mut quiets = 0;
+        let fresh = EngineState::new();
+        for (fen, _) in POSITIONS {
+            rig.set(fen);
+            for first in rig.legal() {
+                let start = |rig: &mut Rig| {
+                    rig.set(fen);
+                    rig.engine.search_params.tt_cut_credit_pct = 50;
+                    rig.make(first);
+                };
+                start(&mut rig);
+                let side = rig.board.side_to_move;
+                let check = rig.board.is_in_check(side) as i32;
+                let Some(&mv) = rig.legal().first() else { continue };
+                // The opponent's piece going back: only a key collision brings it here.
+                let foreign = Move::new(first.to(), first.from(), None, false, false);
+                for (bound, beta, best) in [
+                    (Bound::Lower, TOLD, mv),
+                    (Bound::Exact, TOLD, mv),
+                    (Bound::Exact, TOLD + 1, mv),
+                    (Bound::Upper, TOLD + 1, mv),
+                    (Bound::Lower, TOLD, foreign),
+                ] {
+                    start(&mut rig);
+                    rig.store(4, TOLD, 3, bound, Some(best), false);
+                    assert_eq!(rig.negamax(3, beta - 1, beta, 3), TOLD);
+                    let (board, engine) = (&rig.board, &rig.engine);
+                    let mut h = 0;
+                    if beta == TOLD && best == mv && !is_tactical_move(board, mv) {
+                        apply_gravity(&mut h, history_bonus(3 + check) / 2);
+                        quiets += 1;
+                    }
+                    let what = format!("{} after {} in {fen}", move_to_uci(best), move_to_uci(first));
+                    let learnt = history_changes(&fresh, engine, side);
+                    assert_eq!(learnt.len(), (h != 0) as usize, "{what}");
+                    assert!(learnt.iter().all(|c| same_squares(c.0, mv)), "{what}");
+                    let threats = history_threats(&node_threat_maps(board, &engine.search_params), &engine.search_params);
+                    assert!(h == 0 || history_score(&engine.history, side, threats, mv) == h as i32, "{what}");
+                    assert!(h == 0 || continuation_history_score(engine, board, Some(first), mv) > 0, "{what}");
+                    assert!(history_changes(&fresh, engine, side.opposite()).is_empty(), "the wrong side learnt: {what}");
+                }
+            }
+        }
+        assert!(quiets > 0);
+    });
+}
+
+/// More plies than any other term takes off.
+const PLENTY: i32 = 64 * 1024;
+
+/// The late quiets of a node three plies deep (the least that is reduced, and
+/// nothing below it is), up to the first the switch reduces more: `fires` says
+/// from the moves before whether it should. Returns how often it did and did not.
+/// `tabled`: the hash table refutes every move at once.
+fn reduced_when(
+    switch: impl Fn(&mut SearchParams) + Sync, window: (i32, i32), tabled: bool, fires: impl Fn(&Tree, &[Tried]) -> bool + Sync,
+) -> (usize, usize) {
+    let (mut more, mut same) = (0, 0);
+    off_and_on(
+        switch,
+        REPLY_AT_ONCE,
+        |rig| {
+            let eval = rig.static_eval();
+            for mv in if tabled { rig.legal() } else { Vec::new() } {
+                let undo = rig.board.make_move(mv);
+                let key = board_hash(&rig.board, &rig.engine.zobrist);
+                rig.board.undo_move(mv, undo);
+                rig.engine.tt.store(key, 9, TOLD, None, Bound::Lower, None, false);
+            }
+            rig.negamax(3, eval + window.0, eval + window.1, 3);
+        },
+        |rig, [off, on], _| {
+            let (p, q) = (off.parts(0), on.parts(0));
+            let late = rig.engine.search_params.lmr_min_move_index;
+            for i in 0..p.tried.len() {
+                let first = |t: &Tree, p: &Parts| p.tried.get(i).map(|m| (m.mv, t.nodes[m.searches[0]].depth));
+                let ((mv, was), Some((mv_on, is))) = (first(off, &p).unwrap(), first(on, &q)) else { return };
+                assert_eq!(mv, mv_on, "{}", off.at(0));
+                let reducible = i >= late && !is_tactical_move(&rig.board, mv);
+                if reducible && fires(off, &p.tried[..i]) {
+                    // As many plies as there are, but one is always left to search.
+                    assert_eq!(is, 1, "{} (was {was}) in {}", move_to_uci(mv), off.at(0));
+                    if was != is {
+                        more += 1;
+                        return;
+                    }
+                } else {
+                    assert_eq!(is, was, "{} in {}", move_to_uci(mv), off.at(0));
+                    same += reducible as usize;
+                }
+                // Below a check three plies are left, and the switch acts there too.
+                let told = |t: &Tree, p: &Parts| p.tried[i].searches.iter().map(|&c| t.nodes[c].score).collect::<Vec<_>>();
+                if told(off, &p) != told(on, &q) {
+                    return;
+                }
+            }
+        },
+    );
+    (more, same)
+}
+
+#[test]
+fn late_quiets_are_reduced_more_only_after_a_raised_alpha() {
+    let raised = |t: &Tree, before: &[Tried]| {
+        before.iter().any(|m| -t.nodes[*m.searches.last().unwrap()].score > t.nodes[0].window().0)
+    };
+    let (more, same) = reduced_when(|p| p.lmr_alpha_raised_1024 = PLENTY, (-60, 600), false, raised);
+    assert!(more > 20, "{more}");
+    // Below a window out of reach nothing is raised and nothing may change.
+    let (none, others) = reduced_when(|p| p.lmr_alpha_raised_1024 = PLENTY, (300, 900), false, raised);
+    assert!(same + others > 20 && none < more, "{same} {others} {none}");
+}
+
+#[test]
+fn late_quiets_are_reduced_more_only_after_a_run_of_quick_refutations() {
+    let at_once = |t: &Tree, m: &Tried| {
+        let c = *m.searches.last().unwrap();
+        let (n, p) = (&t.nodes[c], t.parts(c));
+        let told = n.children.is_empty()
+            && null_window(n)
+            && n.entry.is_some_and(|e| {
+                !matches!(e.bound, Bound::Upper) && e.depth as i32 >= n.depth && score_from_tt(e.score, n.ply) == n.score
+            });
+        n.kind == Kind::Main && n.fails_high() && (told || (p.tried.len() == 1 && p.handoff.is_none()))
+    };
+    let run = |t: &Tree, before: &[Tried]| {
+        before.len() >= QUICK_REFUTE_STREAK as usize
+            && before[before.len() - QUICK_REFUTE_STREAK as usize..].iter().all(|m| at_once(t, m))
+    };
+    let (mut more, mut same) = (0, 0);
+    for alpha in [-20, 20, 60] {
+        let (m, s) = reduced_when(|p| p.lmr_quick_refute_1024 = PLENTY, (alpha, alpha + 1), false, run);
+        (more, same) = (more + m, same + s);
+    }
+    assert!(more > 20 && same > 20, "{more} {same}");
+    let (tabled, _) = reduced_when(|p| p.lmr_quick_refute_1024 = PLENTY, (300, 301), true, run);
+    assert!(tabled > 20, "{tabled}");
+}
