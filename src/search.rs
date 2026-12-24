@@ -313,51 +313,83 @@ const ROOT_LMR_MIN_DEPTH: i32 = 5;
 const ROOT_LMR_MIN_INDEX: usize = 4;
 const ROOT_LMR_REDUCTION: i32 = 1;
 
+/// ln n without the platform's maths library, so every build has the same table.
+fn ln_int(n: usize) -> f64 {
+    let mut x = n as f64;
+    let mut result = 0.0f64;
+    while x >= 2.0 {
+        x /= 2.0;
+        result += 0.693_147_180_559_945_3; // ln(2)
+    }
+    // ln(1+y) for y in [0,1) via Taylor
+    let y = x - 1.0;
+    let mut term = y;
+    for k in 1..20 {
+        if k % 2 == 1 {
+            result += term / k as f64;
+        } else {
+            result -= term / k as f64;
+        }
+        term *= y;
+    }
+    result
+}
+
+/// Reductions from two margins (option LmrForm; 0 = off, the rule above).
+///
+/// Whether a reduced quiet would beat alpha at full depth is told mostly by two
+/// numbers: the static evals after and before the move, both against alpha. The
+/// slopes (1/1024 ply per 100 cp: child below and above alpha, node below and
+/// above alpha) were fitted on 2,089 such fail highs from our own 100k-node
+/// games, each searched at every reduction from the same state, for the fewest
+/// missed at an unchanged number of nodes; 932 more in other games confirmed it
+/// (scripts/diag/lmr_signals_*.py). `centre` (1, ln d, ln m, ln d * ln m)
+/// takes the mean of the margin terms back out at each depth and move number,
+/// so depth is moved between moves and not added or removed.
+pub(crate) struct LmrForm {
+    slopes: [i32; 4],
+    centre: [i32; 4],
+    /// Keep the other terms (history, cut node, PV mark, ...) or replace all but
+    /// `extra`, which depends on depth and move number only.
+    keep_terms: bool,
+}
+
+pub(crate) const LMR_FORMS: [LmrForm; 2] = [
+    LmrForm { slopes: [-983, 0, 1751, -2243], centre: [340, 147, -312, 60], keep_terms: true },
+    LmrForm { slopes: [-2499, -1024, 2243, -1219], centre: [3469, -1929, -1303, 631], keep_terms: false },
+];
+
+impl LmrForm {
+    /// The margin terms in 1/1024 ply; evals and alpha from the mover's side.
+    #[inline(always)]
+    fn margins(&self, child: i32, node: i32, alpha: i32) -> i32 {
+        let (c, n, [cl, ch, nl, nh]) = (child - alpha, node - alpha, self.slopes);
+        (c.clamp(-300, 0) * cl + c.clamp(0, 100) * ch + n.clamp(-300, 0) * nl + n.clamp(0, 150) * nh) / 100
+    }
+}
+
+/// `LmrForm::centre` by depth and move index.
+pub(crate) fn build_lmr_centres() -> [[[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; 2] {
+    let mut t = [[[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH]; 2];
+    for (table, form) in t.iter_mut().zip(&LMR_FORMS) {
+        let [a, b, c, e] = form.centre.map(f64::from);
+        for d in 1..LMR_MAX_DEPTH {
+            for m in 1..LMR_MAX_MOVES {
+                let (ln_d, ln_m) = (ln_int(d), ln_int(m));
+                table[d][m] = (a + b * ln_d + c * ln_m + e * ln_d * ln_m).round() as i32;
+            }
+        }
+    }
+    t
+}
+
 /// The late move reduction before any adjustment, by depth and move index, in
 /// 1/1024 ply (`tunables::LMR_ONE`).
 pub(crate) fn build_lmr_table() -> [[i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH] {
     let mut table = [[0i32; LMR_MAX_MOVES]; LMR_MAX_DEPTH];
     for d in 1..LMR_MAX_DEPTH {
         for m in 1..LMR_MAX_MOVES {
-            let ln_d = {
-                let mut x = d as f64;
-                let mut result = 0.0f64;
-                while x >= 2.0 {
-                    x /= 2.0;
-                    result += 0.693_147_180_559_945_3; // ln(2)
-                }
-                // ln(1+y) for y in [0,1) via Taylor
-                let y = x - 1.0;
-                let mut term = y;
-                for k in 1..20 {
-                    if k % 2 == 1 {
-                        result += term / k as f64;
-                    } else {
-                        result -= term / k as f64;
-                    }
-                    term *= y;
-                }
-                result
-            };
-            let ln_m = {
-                let mut x = m as f64;
-                let mut result = 0.0f64;
-                while x >= 2.0 {
-                    x /= 2.0;
-                    result += 0.693_147_180_559_945_3;
-                }
-                let y = x - 1.0;
-                let mut term = y;
-                for k in 1..20 {
-                    if k % 2 == 1 {
-                        result += term / k as f64;
-                    } else {
-                        result -= term / k as f64;
-                    }
-                    term *= y;
-                }
-                result
-            };
+            let (ln_d, ln_m) = (ln_int(d), ln_int(m));
             // ln d * ln m / div + base, kept in 1/1024 ply: the terms added at
             // the node could not tip the final rounding from a whole-ply table.
             let div = crate::tunables::lmr_table_div() as f64 / 1000.0;
@@ -2770,7 +2802,15 @@ fn negamax_body(
                 {
                     raw_r = late.reduction(engine.lmr_table[d][m], depth, &engine.search_params);
                 }
-                whole_plies(late.reduction(engine.lmr_table[d][m], depth, &engine.search_params), depth)
+                let mut r = late.reduction(engine.lmr_table[d][m], depth, &engine.search_params);
+                if let (Some(n), Some(node)) = ((engine.search_params.lmr_form as usize).checked_sub(1), static_eval) {
+                    let form = &LMR_FORMS[n];
+                    if !form.keep_terms {
+                        r = engine.lmr_table[d][m] + if late.extra { crate::tunables::lmr_extra_1024() } else { 0 };
+                    }
+                    r += engine.lmr_centres[n][d][m] + form.margins(-engine.eval_cache.eval(board, child_key), node, alpha);
+                }
+                whole_plies(r, depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check

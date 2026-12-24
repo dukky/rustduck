@@ -31,7 +31,7 @@ use eval::eval_for_side;
 #[cfg(test)]
 use movegen::{generate_pseudo_moves, is_square_attacked_occ};
 use movegen::{generate_legal_moves_fused, in_bounds, is_square_attacked, piece_attacks, move_to_uci, parse_square, parse_uci_move};
-use search::{build_lmr_table, handle_go};
+use search::{build_lmr_centres, build_lmr_table, handle_go};
 use tt::{approx_child_hash, board_hash, child_hash, null_move_hash, score_from_tt, score_to_tt, Bound, TransTable, Zobrist};
 use uci::{flush_stdout, handle_bench, handle_divide, handle_evalhash, spawn_input_reader, handle_perft, handle_perft_test, handle_position, handle_selftest, handle_setoption};
 
@@ -1145,6 +1145,8 @@ struct SearchParams {
     lmp_limit_d1: usize,
     // LMR adjustments by node type: + at expected cut nodes (1/1024 ply), - at PV nodes (plies).
     lmr_cut_node_1024: i32,
+    /// Reductions from two eval margins: 0 off, 1 on top of the other terms, 2 instead of them.
+    lmr_form: i32,
     lmr_pv_node: i32,
     lmp_limit_d2: usize,
     // Plies the TT move loses when not singular but its TT score is >= beta.
@@ -1181,6 +1183,7 @@ impl Default for SearchParams {
             threat_escape_bonus: 8085,
             lmp_limit_d1: 6,
             lmr_cut_node_1024: 2240,
+            lmr_form: 0,
             lmr_pv_node: 0,
             se_negative_extension: 1,
             lmp_limit_d2: 9,
@@ -1212,6 +1215,7 @@ struct EngineState {
     corr: hugebox::HugeBox<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
+    lmr_centres: [[[i32; 64]; 64]; 2],
     searches_since_decay: u8,
     threads: usize,
     hash_mb: usize,
@@ -1296,6 +1300,7 @@ impl EngineState {
             corr: search::CorrectionHistory::new_boxed(),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
+            lmr_centres: build_lmr_centres(),
             searches_since_decay: 0,
             threads: 1,
             hash_mb,
@@ -1427,6 +1432,7 @@ impl EngineState {
             corr: self.corr.clone(),
             search_params: self.search_params,
             lmr_table: self.lmr_table,
+            lmr_centres: self.lmr_centres,
             searches_since_decay: 0,
             threads: 1,
             hash_mb: self.hash_mb,
@@ -1454,6 +1460,7 @@ impl EngineState {
         h.tt = self.tt.clone();
         h.search_params = self.search_params;
         h.lmr_table = self.lmr_table;
+        h.lmr_centres = self.lmr_centres;
         h.hash_mb = self.hash_mb;
         h.position_history.clone_from(&self.position_history);
         h.move_overhead = self.move_overhead;
@@ -1532,6 +1539,7 @@ fn uci_main() {
                 println!("option name NmpDepthMul1024 type spin default 259 min 64 max 640");
                 println!("option name LmpLimitD1 type spin default 6 min 0 max 24");
                 println!("option name LmrCutNode1024 type spin default 2240 min 0 max 4096");
+                println!("option name LmrForm type spin default 0 min 0 max 2");
                 println!("option name LmrPvNode type spin default 0 min 0 max 4");
                 println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
                 println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
