@@ -66,7 +66,7 @@ macro_rules! tunables {
 tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
     se_min_depth, "SeMinDepth", 7, 4, 14;
-    se_margin_per_depth_16, "SeMarginPerDepth16", 32, 8, 96;
+    se_margin_per_depth_16, "SeMarginPerDepth16", 28, 8, 96;
     // Singular extensions, measured one at a time (docs/provenance-review.md, item 3d): how many
     // plies shallower than the node the TT entry may be; the verification search depth is
     // (depth - SeVerifyDepthOffset) / 2; the multi-cut return moves from the singular beta
@@ -80,24 +80,24 @@ tunables! {
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
-    see_quiet_margin, "SeeQuietMargin", 19, 5, 60;
+    see_quiet_margin, "SeeQuietMargin", 17, 5, 60;
     see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 91, 40, 200;
     // Root aspiration half-window (widened by 2x this per fail).
-    aspiration_window, "AspirationWindow", 30, 10, 100;
+    aspiration_window, "AspirationWindow", 21, 10, 100;
     // History bonus = min(mul * depth, max).
-    history_bonus_mul, "HistoryBonusMul", 160, 64, 400;
+    history_bonus_mul, "HistoryBonusMul", 154, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
     // LMR: table = ln d * ln m * 1000 / div + base / 1000 plies, kept in 1/1024 ply. The base
     // gives the same mean reduction (2.21 plies) as the table that was rounded to whole plies
     // with base 500, measured on the same 3.4M late quiets.
-    lmr_table_div, "LmrTableDiv", 1882, 1200, 3500;
-    lmr_table_base, "LmrTableBase", -272, -1500, 1000;
+    lmr_table_div, "LmrTableDiv", 1940, 1200, 3500;
+    lmr_table_base, "LmrTableBase", -260, -1500, 1000;
     // LMR adjustments, 1/1024 ply each.
     lmr_extra_1024, "LmrExtra1024", 1143, 0, 2048;
     lmr_check_1024, "LmrCheck1024", 963, 0, 2048;
-    lmr_priority_1024, "LmrPriority1024", 1205, 0, 2048;
+    lmr_priority_1024, "LmrPriority1024", 1040, 0, 2048;
     lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // Rounding of the summed fractional reduction (512 = to nearest).
@@ -109,7 +109,7 @@ tunables! {
     // Null move needs static eval >= beta + this.
     nmp_eval_margin, "NmpEvalMargin", 7, 0, 150;
     // Extra LMR when the static eval is not improving, 1/1024 ply (adds to LmrNotImproving).
-    lmr_not_improving_1024, "LmrNotImproving1024", 295, 0, 2048;
+    lmr_not_improving_1024, "LmrNotImproving1024", 304, 0, 2048;
     // Depth-scaled LMR at expected all-nodes (neither PV nor cut node): extra
     // LmrAllNodeSlope1024 / 1024 ply per ply of depth above LmrAllNodeMinDepth.
     // 0 = off (the old rule; a flat all-node term lost at LTC on 26 Nov).
@@ -152,7 +152,7 @@ tunables! {
     score_drop_extend_pct, "ScoreDropExtendPct", 125, 100, 250;
     // Correction history (search.rs CorrectionHistory): entry bound, bonus = residual * depth / div,
     // weights out of 1024 per table.
-    corr_limit, "CorrLimit", 1107, 256, 4096;
+    corr_limit, "CorrLimit", 1103, 256, 4096;
     corr_bonus_depth_div, "CorrBonusDepthDiv", 5, 2, 32;
     corr_weight_pawn, "CorrWeightPawn", 59, 0, 256;
     corr_weight_nonpawn, "CorrWeightNonPawn", 50, 0, 256;
