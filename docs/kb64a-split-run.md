@@ -1,0 +1,77 @@
+# A full-size net from one rented card and our own: runbook
+
+24 December 2026. The recipe is that of 23 December (`docs/archive/kb64a-full-run.md`): layout `kb64-a`, the same data, order, seeds, rates and stages. Only the head
+changes. A rented card trains as far as $2.70 goes; the desktop's GTX 1080 Ti goes on from the last checkpoint that came home.
+
+| Shape | `--head` | first layer | net |
+|---|---|---|---|
+| `skip` | pairwise-skip | 32 | 151,851,552 bytes |
+| `h16` | pairwise | 16 | 151,449,888 |
+| `both` | pairwise-skip | 16 | 151,449,888 |
+
+Stages: main 68.3, cont 34.2, qat 6.4 billion positions, 108.9 in all.
+
+## Commands (on the desktop, in `~/agent-runs/kb64a-split/src2`, a clean checkout of this branch)
+
+```bash
+F="python3 -u scripts/vast_trial/trial.py full"
+$F split --shape skip --cap 2.70                        # dry run: offers, bids, worst cost, positions; rents nothing
+$F split --shape skip --cap 2.70 --machine ID           # dry run for one machine (accepts a reliability of 0.90 for it)
+nohup setsid $F split --shape skip --cap 2.70 --machine ID --machines 1 --rent > ~/agent-runs/vast-trial/split.log 2>&1 < /dev/null &
+$F shape both                                           # another shape on the same machine, at any time
+nohup setsid $F attach >> ~/agent-runs/vast-trial/split.log 2>&1 < /dev/null &        # the script or the desktop stopped
+$F cleanup                                              # destroys everything this tool ever rented
+```
+
+- `--shape later`: rent, build and download first; name the shape with `$F shape NAME`. Without a name within 40 minutes the machine is destroyed.
+- `--stages main` ends after the first stage. The default goes on as far as the money lasts.
+- `--machines 1`: a lost or refused machine is not replaced. Without it up to five orders follow one another, within the same cap.
+- A lost run goes on with `split ... --go-on --rent` on another machine, from the checkpoint at home.
+- `--arm`: first the 1/10-scale net with both changes (seed 1, about 25 minutes, about $0.24); it lands in `~/agent-runs/kb64a-split/arm-both-s1/`.
+- `--on-demand`: machines nobody can take away; about half the positions for the money.
+
+**The desktop's half**, after the log says that the machine is destroyed:
+
+```bash
+nohup setsid scripts/kb64a_split_home.sh skip > /dev/null 2>&1 < /dev/null &      # log: ~/agent-runs/kb64a-skip/run.out and full/summary.log
+```
+
+It checks what came home, waits for `nets-gpu.lock` and other GPU trainers, tests 8 batches on the CPU and the GPU, and trains to the end. The same command goes on after a
+stop. It refuses a card limit above 150 W and a start with less than 25 GB free. Do not change the checkout meanwhile: its launcher is part of the checked inputs.
+
+## Money
+
+- The cap covers everything this mode rents (`ledger-split.json`), $2.70 at most. Usable is the smaller of what is left of it and the real credit minus $0.06, asked before each order.
+- The deadline is where that money ends, worst case: the hourly price with 170 GB of disk, 140 GB down and 26 GB up. 128 GB of that are the training data, so it is a real cost and not a reserve.
+- **We bid; Vast's pages do not say plainly what is charged.** The tool expects our own bid plus the disk, compares it with the price Vast reports for the machine, and destroys the machine if that is more than 2% dearer.
+- The bid is the highest between 1.1 and 2 times the minimum that still pays for everything asked, or else costs at most 5% of the positions.
+- Outbid, or displaced by an on-demand customer: the machine is stopped and only its disk is charged (170 GB at $0.20 a month per GB: $0.05 an hour). The tool waits 25 minutes, then destroys it. A machine
+  that nobody can reach is treated the same.
+- A checkpoint arises every 7 to 8 minutes on a 5090 and comes home every 20, and once more 5 to 15 minutes before the deadline. So at most about 30 minutes of training are lost.
+- Four things end the machine: this script, a watchdog on the desktop, a timer on the machine, and Vast when the credit is gone. While a machine is stopped its own timer does not run.
+
+## Forecast
+
+Hours on the rented card = 0.25 set-up + data (0.3 at 1 Gbit/s) + training + 0.15 for the last copy. Rates with epoch ends, from 23 December: 5090 4.79M/s in main and 5.0M/s later; the
+4090's 2.9 and 3.05M/s are scaled from the trial. The whole recipe on a 5090 takes about 6.9 hours, so $2.70 buys it only below about $0.30 an hour with disk and traffic near $0.60.
+
+The desktop, at 0.885M/s in main, about 0.99 in cont and 0.94 in qat (estimates for these shapes; the 16-wide ones were 7% faster at 1/10 scale):
+
+| What came home | left | hours |
+|---|---|---|
+| nothing after main | cont, qat | about 11.5 |
+| 76B (the best offer at 08:00 UTC on 24 December) | 26B of cont, qat | about 9.3 |
+| 57B | 11B of main, cont, qat | about 15 |
+
+## What changes at a resume
+
+Weights, optimizer and learning rate go on exactly. The data does not: the trainer mixes the position count into the seed, so it starts a new random order over all sources. Some positions
+are seen once more and some once less than without the stop. The same happened at every resume so far. The numbers of threads change neither the order of the data nor the net.
+
+## What can go wrong
+
+- **The machine is taken away early.** Set-up and data are paid again on the next one: about a quarter of the money.
+- **Limits.** The stop rules against the shipped net are replaced by wide ones against the net of 23 December (0.0004 to 0.0005): a narrower head may be a little worse, and games decide. The checks for broken losses stay.
+- **Stop with a rule (code 3):** the run is copied home and the machine destroyed; `--past-stop` goes on at home.
+- **Shape changed during training:** what the first shape reached stays in its own folder and can be finished at home. Each shape can be started once per folder.
+- **After the net:** `scripts/kb64a_full_after.sh` is written for a 32-wide pairwise head. Embedding another shape needs the engine branch that knows it.

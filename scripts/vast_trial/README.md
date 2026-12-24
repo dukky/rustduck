@@ -41,6 +41,7 @@ The rented GPU is compared with our CPU trainer and with our own 1080 Ti (`refer
 `prepare.py` builds the upload folder; it is done already and only needs repeating after a change to the trainers.
 
 The full-size run has its own mode with its own limits: `trial.py full --help` and `docs/archive/kb64a-full-run.md`.
+Another shape, split between interruptible machines and our own card: `docs/kb64a-split-run.md`.
 
 ## Money and safety
 
