@@ -559,6 +559,87 @@ class Case(test_trial.Case):
         self.assertLess(self.t - t, 1200)
         self.assertEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 0)
 
+    def test_extend_moves_every_timer(self):
+        self.extended(None)
+
+    def test_extend_changes_nothing_if_the_timer_stays(self):
+        self.extended("timer")
+
+    def extended(self, bad):
+        t = self.t
+        shell = Shell(self, minutes=1e6)
+        with self.assertRaises(full.Left):
+            self.part(minutes=300, raises="echo runs", **{"code": 0})
+        old = self.shell
+        old.minutes = 1e6
+        top = T.STATE / "results-full/x"
+        top.mkdir(parents=True)
+        (self.dir / f"f{self.folders - 1}").rename(top / "0")
+        row = json.loads((top / "0/state.json").read_text())
+        (T.STATE / "ledger-split.json").write_text(json.dumps(self.ledger.rows))
+        real, sent, killed = old.run, [], []
+        old.run = lambda c, timeout=60, real=real, sent=sent: (sent.append(c), ((5, "") if bad else (0, "moved\n")) if "guard-" in c else real(c, timeout))[1]
+        a = type("A", (), {"key_file": self.key(), "cap": 3.70, "hours": None, "go": False})
+        kw = dict(make_shell=lambda f: old, watchdog=self.dog, old_dogs=lambda l: [4242], kill=lambda i, s: killed.append(i))
+        put, self.vast.answer = self.vast.answer, None
+        self.vast.answer = lambda m, p, *x, put=put: (200, {"credit": 3.6}) if p.startswith("/v0/users/current") else put(m, p, *x)
+        n = len(self.dogs)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(full.extend(a, **kw), 0)
+            self.assertEqual((json.loads((top / "0/state.json").read_text())["deadline"], sent, killed, len(self.dogs)), (row["deadline"], [], [], n))      # a dry run
+            a.cap = 4.01
+            with self.assertRaises(T.Stop):
+                full.extend(a, **kw)
+            a.cap, a.go = 1.0, True
+            with self.assertRaisesRegex(T.Stop, "no more time"):
+                full.extend(a, **kw)
+            a.cap = 3.70
+            if bad:
+                with self.assertRaisesRegex(T.Stop, "timer was not moved"):
+                    full.extend(a, **kw)
+                self.assertEqual((json.loads((top / "0/state.json").read_text())["deadline"], killed, len(self.dogs)), (row["deadline"], [], n))
+                self.vast.machines.clear()
+                return
+            full.extend(a, **kw)
+        new = json.loads((top / "0/state.json").read_text())["deadline"]
+        self.assertGreater(new, row["deadline"] + 3600)
+        self.assertLessEqual(new - t, (3.70 - row["traffic"]) / row["price"] * 3600)
+        self.assertEqual((killed, len(self.dogs), self.dogs[-1].ended, self.vast.machines), ([4242], n + 1, True, {}))
+        self.assertTrue(row["deadline"] < self.t < new)         # it trained past the old deadline and ended before the new one
+        self.assertIn(f"-lt {int(new)} ]", sent[0] if "guard-" in sent[0] else next(c for c in sent if "guard-" in c))
+        self.assertLessEqual(sum(json.loads((T.STATE / "ledger-split.json").read_text()).values()), 3.70)
+
+    def test_timer_script(self):
+        """The shell part, with a pretend timer: the new one runs before the old one ends, and a new one that cannot reach Vast changes nothing."""
+        if not Path("/proc/self/environ").exists():
+            self.skipTest("needs /proc")
+        import os
+        import time
+        for ok in (True, False):
+            box = self.dir / f"box{ok}"
+            box.mkdir()
+            text = T.onstart("k", 1000).split("<<'GUARD'\n")[1].split("GUARD\n")[0].replace("/root/trial", str(box))
+            text = text.replace("sleep 5\n", "sleep 0.2\n").replace("until command -v curl", "until true")
+            text = "\n".join('call() { [ "$1" = GET ] && ' + ('[ "$CONTAINER_API_KEY" = kk ] && echo 200' if ok else 'false') + '; echo $1 >> ' + f"{box}/calls; }}" if x.startswith("call()") else x for x in text.split("\n"))
+            text = text.replace("-lt 1000 ]", f"-lt {int(time.time()) + 500} ]")
+            (box / "guard.sh").write_text(text)
+            old = subprocess.Popen(["bash", str(box / "guard.sh")], env={"PATH": os.environ["PATH"], "CONTAINER_API_KEY": "kk", "CONTAINER_ID": "1"}, start_new_session=True)
+            time.sleep(1)
+            new = int(time.time()) + 9000
+            script = full.TIMER.replace("@NEW@", str(new)).replace("/root/trial", str(box)).replace("seq 40", "seq 4")
+            r = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=60)
+            alive = subprocess.run(["pgrep", "-f", f"^bash {box}/guard"], capture_output=True, text=True).stdout.split()
+            args = [Path(f"/proc/{i}/cmdline").read_text() for i in alive]
+            for i in alive:
+                os.kill(int(i), 9)
+            old.kill()
+            old.wait()
+            if ok:
+                self.assertEqual((r.returncode, "moved" in r.stdout, [f"guard-{new}.sh" in x for x in args]), (0, True, [True]), r.stderr)
+            else:
+                self.assertEqual((r.returncode, "moved" in r.stdout, ["guard.sh" in x for x in args]), (5, False, [True]), r.stderr)
+            self.assertNotIn("DELETE", (box / "calls").read_text())
+
     def test_named_machine_and_credit(self):
         cheap = BIG | {"inet_down_cost": 0.002, "inet_up_cost": 0.002}
         self.vast.offers = [cheap | {"id": 1, "machine_id": 1, "min_bid": 0.1}, cheap | {"id": 2, "machine_id": 2, "min_bid": 0.25, "reliability": 0.918}]

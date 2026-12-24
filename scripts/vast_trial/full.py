@@ -23,6 +23,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 import re
 import shutil
 import signal
@@ -50,6 +51,7 @@ SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
 SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 2.70, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
 RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
+EXTENDED_CAP = 4.00         # dollars: the most that `extend` accepts as a new cap
 REFUSALS = 24               # orders that Vast refuses, or looks for a named machine in between, before the tool gives up
 SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape; without the small net's warm start
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
@@ -266,6 +268,7 @@ class Machine(T.Machine):
         self.home, self.hash, self.begun = home, None, set()
         self.sent = 0           # bytes copied home so far
         self.job = None         # `split`: {"shape": ..., "last": the last stage or None}
+        self.extended = False
         self.slowest = 0        # seconds of the slowest copy home
         self.judged = False     # whether the speed was looked at; never on attach, where the first stage may be over
 
@@ -523,6 +526,8 @@ class Machine(T.Machine):
                         self.copy(have, True)
                         return "the launcher keeps dying"
                     starts += 1
+                    if self.extended:       # after a restart the machine has its first timer again
+                        move_timer(self.sh, self.deadline)
                     T.say("the launcher is not running; starting it again from its checkpoint")
                     self.start()
                     continue
@@ -885,7 +890,7 @@ def attach(a, make_shell=Shell, watchdog=T.start_watchdog):
     api, ledger = connect_api(a.key_file), ledger_for(row["small"], split=bool(row.get("job")))
     m = Machine(api, make_shell(p.parent), row.get("id"), row["deadline"], p.parent, {}, home=Path(row["home"]))
     m.small, m.hash, m.sent = row["small"], row.get("hash"), row.get("sent", 0)
-    m.judged, m.job = True, row.get("job")
+    m.judged, m.job, m.extended = True, row.get("job"), row.get("extended", False)
     if m.job and m.job["shape"]:
         launcher.use("desktop", m.job["shape"])
     dog = watchdog(row["label"], row["deadline"] + 60, a.key_file)
@@ -910,6 +915,70 @@ def name_shape(a):
     return 0
 
 
+TIMER = r"""cd /root/trial && old=$(pgrep -f '^bash /root/trial/guard[-0-9]*[.]sh') && set -- $old || exit 3
+new=/root/trial/guard-@NEW@.sh
+sed -E 's/-lt [0-9]+ []]/-lt @NEW@ ]/' /root/trial/guard.sh > $new && grep -q -- '-lt @NEW@ ]' $new || exit 4
+rm -f armed
+( export $(tr '\0' '\n' < /proc/$1/environ | grep '^CONTAINER_'); nohup setsid bash $new > guard-new.log 2>&1 < /dev/null & )
+for i in $(seq 40); do [ -s armed ] && break; sleep 1; done
+[ -s armed ] && pgrep -f "^bash $new" > /dev/null || { pkill -f "^bash $new"; exit 5; }
+kill $old; sleep 1; echo moved"""
+
+
+def move_timer(shell, deadline):
+    """The machine's own timer gets another time: the new one must run and reach Vast before the old one is stopped. A restart of the
+    machine brings the first timer back; `watch` moves it again."""
+    rc, out = shell.run(TIMER.replace("@NEW@", str(int(deadline))), 100)
+    if rc or "moved" not in out:
+        raise T.Stop(f"the machine's timer was not moved ({rc}); the old one still counts")
+
+
+def dogs(label):
+    """Process numbers of the watchdogs here that guard this label."""
+    r = subprocess.run(["pgrep", "-f", f"trial.py watchdog {re.escape(label)} "], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split()]
+
+
+def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=os.kill):
+    """More time for a training machine after a top-up. The script that watches it must have been stopped (kill -INT); this one takes over.
+    Every step leaves the earliest of the old times in force until all of them are moved."""
+    lock = alone()
+    rows = [(p, json.loads(p.read_text())) for p in sorted((T.STATE / "results-full").glob("*/*/state.json"))]
+    rows = [(p, r) for p, r in rows if r["phase"] == "training" and r.get("job")]
+    if len(rows) != 1:
+        raise T.Stop(f"{len(rows)} training machines, one expected")
+    p, row = rows[0]
+    api, ledger = connect_api(a.key_file), T.Ledger(T.STATE / "ledger-split.json", a.cap, EXTENDED_CAP)
+    if a.cap > EXTENDED_CAP:
+        raise T.Stop(f"${EXTENDED_CAP:.2f} at most, not ${a.cap:.2f}")
+    others, credit, now = ledger.total() - ledger.rows[row["label"]], float(api.credit()), T.now()
+    by_cap = row["start"] + ((ledger.limit - others - row["traffic"]) / row["price"] * 60 - 5) * 60
+    by_credit = now + ((credit - SPLIT_CREDIT - row["traffic"]) / row["price"] * 60 - 5) * 60       # all the traffic again: careful
+    new = min(by_cap, by_credit, now + a.hours * 3600 if a.hours else 1e18)
+    if new < row["deadline"] + 600:
+        raise T.Stop(f"no more time to win: the cap allows {time.strftime('%H:%M', time.gmtime(by_cap))}, the credit of ${credit:.2f} {time.strftime('%H:%M', time.gmtime(by_credit))}, "
+                     f"the deadline is {time.strftime('%H:%M', time.gmtime(row['deadline']))} UTC")
+    worst = row["price"] * ((new - row["start"]) / 3600 + 5 / 60) + row["traffic"]
+    print(f"Deadline from {time.strftime('%H:%M', time.gmtime(row['deadline']))} to {time.strftime('%H:%M', time.gmtime(new))} UTC; this machine then costs ${worst:.2f} at most, everything ${others + worst:.2f}. Credit ${credit:.2f}.")
+    if not a.go:
+        print("Nothing changed; --go does it.")
+        return 0
+    shell = make_shell(p.parent)
+    inst = api.instance(row["id"])
+    if not inst or inst.get("actual_status") != "running" or not shell.connect(inst):
+        raise T.Stop("the machine does not run or does not answer")
+    ledger.set(row["label"], worst)
+    old = old_dogs(row["label"])
+    move_timer(shell, new)
+    dog = watchdog(row["label"], new + 60, a.key_file)
+    save(p.parent, deadline=new, extended=True)
+    for i in old:
+        kill(i, signal.SIGTERM)
+    T.say(f"extended to {time.strftime('%H:%M', time.gmtime(new))} UTC")
+    del lock
+    return attach(a, make_shell, lambda *x: dog)
+
+
 def cleanup(a):
     api = connect_api(a.key_file)
     found = api.labelled(PREFIX)
@@ -923,7 +992,7 @@ def cleanup(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="trial.py full", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = {n: sub.add_parser(n) for n in ("run", "rehearse", "split", "attach", "cleanup")}
+    s = {n: sub.add_parser(n) for n in ("run", "rehearse", "split", "extend", "attach", "cleanup")}
     for x in s.values():
         x.add_argument("--key-file", type=Path, default=T.KEY)
     for n in ("run", "rehearse", "split"):
@@ -931,6 +1000,10 @@ def main(argv):
         s[n].add_argument("--rent", action="store_true", help="really rent and spend")
         s[n].add_argument("--gpu", action="append", help="only this card (may be repeated)")
     s["rehearse"].add_argument("--early", action="store_true", help="before the upload is complete: with three small files that are there already")
+    x = s["extend"]
+    x.add_argument("--cap", type=float, required=True, help="the new cap in dollars for everything `split` rented")
+    x.add_argument("--hours", type=float, help="from now, if less than the money allows")
+    x.add_argument("--go", action="store_true", help="really move the deadline, then go on watching")
     x = s["split"]
     x.add_argument("--shape", choices=[n for n in launcher.SHAPES if n != "full"] + ["later"], required=True, help="later: named during the download with `trial.py full shape NAME`")
     sub.add_parser("shape").add_argument("name", choices=[n for n in launcher.SHAPES if n != "full"])
@@ -946,7 +1019,7 @@ def main(argv):
     x.add_argument("--rehearse", action="store_true", help=f"a cheap machine, three small files, seven short epochs: at most ${SPLIT_REHEARSAL:.2f} of the same money")
     a = p.parse_args(argv)
     try:
-        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "shape": lambda: name_shape(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
+        return {"run": lambda: order(a, False), "rehearse": lambda: order(a, True), "split": lambda: split(a), "shape": lambda: name_shape(a), "extend": lambda: extend(a), "attach": lambda: attach(a), "cleanup": lambda: cleanup(a)}[a.cmd]()
     except Left as e:
         print(f"LEFT RUNNING. {e}", file=sys.stderr)
         return 5
