@@ -1163,7 +1163,7 @@ pub(crate) mod kernels {
         let w = &net.w1[b].0;
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
-        let nnz = padded::<4>(&mut list, nnz.len());
+        let nnz = padded::<8>(&mut list, nnz.len());
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available.
         unsafe {
             match vnni() {
@@ -1174,13 +1174,13 @@ pub(crate) mod kernels {
         }
     }
 
-    /// `nnz[..n]` padded with the zero chunk to a multiple of `K` (2 or 4)
+    /// `nnz[..n]` padded with the zero chunk to a multiple of `K` (2, 4 or 8)
     /// entries, the number of chunks a kernel takes per step: no remainder
     /// loop, whose branches depend on `n % K` and are mispredicted.
     #[inline(always)]
     fn padded<const K: usize>(nnz: &mut [u16; NNZ_BUF], n: usize) -> &[u16] {
-        const { assert!(K == 2 || K == 4) };
-        nnz[n..n + 4].fill(CHUNKS as u16);
+        const { assert!(K == 2 || K == 4 || K == 8) };
+        nnz[n..n + 8].fill(CHUNKS as u16);
         &nnz[..n.next_multiple_of(K)]
     }
 
@@ -1194,7 +1194,7 @@ pub(crate) mod kernels {
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<4>(nnz, n));
+                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
             }
             match vnni() {
                 1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
@@ -1236,19 +1236,25 @@ pub(crate) mod kernels {
         unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
     }
 
+    /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
+    /// 8 sums in all. At one chunk a cycle, which is what two vector loads a
+    /// cycle allow, `vpdpbusd` (4 cycles) keeps 4 sums busy without any slack.
+    const NZ: usize = NV / 2;
+    const F512: usize = 8 / NZ;
+
     /// `l1_avx2` with zmm registers: a chunk's H1 * 4 weight bytes are
-    /// H1 / 16 zmm vectors (zmm q = the ymm vectors 2q and 2q + 1), four
+    /// H1 / 16 zmm vectors (zmm q = the ymm vectors 2q and 2q + 1), `F512`
     /// chunks in flight. The i32 sums are exact, so the result equals
     /// `l1_avx2`'s in any order of the additions.
     #[inline(always)]
     unsafe fn l1_avx512(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        const NZ: usize = NV / 2;
-        debug_assert!(nnz.len() % 4 == 0);
-        // SAFETY: the list comes from `padded::<4>`: its length is a multiple
-        // of 4 and every index is <= CHUNKS, the padding chunk of `x` and `w`,
-        // so all loads are in bounds; callers enable AVX512-VNNI (+F, BW).
+        debug_assert!(nnz.len() % F512 == 0);
+        // SAFETY: the list comes from `padded::<F512>`: its length is a
+        // multiple of F512 and every index is <= CHUNKS, the padding chunk of
+        // `x` and `w`, so all loads are in bounds; callers enable AVX512-VNNI
+        // (+F, BW).
         unsafe {
-            let mut a = [[_mm512_setzero_si512(); NZ]; 4];
+            let mut a = [[_mm512_setzero_si512(); NZ]; F512];
             let xp = x as *const Input as *const i32;
             let wp = w.as_ptr() as *const __m512i;
             // Pointers, not an index: that was compiled to four instructions
@@ -1262,12 +1268,20 @@ pub(crate) mod kernels {
                         *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
                     }
                 }
-                p = p.add(4);
+                p = p.add(F512);
             }
-            let s: [__m512i; NZ] =
-                std::array::from_fn(|q| _mm512_add_epi32(_mm512_add_epi32(a[0][q], a[1][q]), _mm512_add_epi32(a[2][q], a[3][q])));
+            // Pairwise: log2(F512) additions deep.
+            let mut n = F512;
+            while n > 1 {
+                n /= 2;
+                for k in 0..n {
+                    for q in 0..NZ {
+                        a[k][q] = _mm512_add_epi32(a[k][q], a[k + n][q]);
+                    }
+                }
+            }
             std::array::from_fn(|q| {
-                let z = s[q / 2];
+                let z = a[0][q / 2];
                 if q % 2 == 0 {
                     _mm512_castsi512_si256(z)
                 } else {
@@ -2352,7 +2366,7 @@ pub(crate) mod kernels {
         let mut v = vec![scalar::l1(net, b, x, nnz)];
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
-        let nnz = padded::<4>(&mut list, nnz.len());
+        let nnz = padded::<8>(&mut list, nnz.len());
         if avx2() {
             // SAFETY: as in `l1`.
             unsafe {
