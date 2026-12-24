@@ -2444,8 +2444,18 @@ fn negamax_body(
             continue;
         }
         // Start the child's TT/eval-cache loads before the pruning checks
-        // and make_move; the exact-key prefetch below covers the rest.
-        let early = prefetch_child(key, board, mv, engine);
+        // and make_move; the exact-key prefetch below covers the rest. A move
+        // those checks may well drop waits until it has passed them: where
+        // memory is slow to translate (virtual servers) a prefetch holds up
+        // the CPU for ~40-70 ns, wasted on a pruned move (a fifth of them).
+        // Not on Apple's CPUs and those with the AVX-512 kernels, as below.
+        let late = !(cfg!(target_vendor = "apple") || crate::emit::vector_lists())
+            && idx > 0
+            && !in_check
+            && beta - alpha <= 1
+            && depth <= crate::tunables::see_quiet_max_depth().max(crate::tunables::see_capture_max_depth())
+            && matches!(stage, Stage::PriorityQuiet | Stage::Quiet | Stage::BadCapture);
+        let early = (!late).then(|| prefetch_child(key, board, mv, engine));
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
@@ -2664,6 +2674,8 @@ fn negamax_body(
         {
             continue;
         }
+
+        let early = early.unwrap_or_else(|| prefetch_child(key, board, mv, engine));
 
         // Let the next quiet's entries arrive while this move is searched: the
         // request at the top of the loop comes too late to hide main memory.
