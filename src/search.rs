@@ -345,8 +345,10 @@ fn ln_int(n: usize) -> f64 {
 /// games, each searched at every reduction from the same state, for the fewest
 /// missed at an unchanged number of nodes; 932 more in other games confirmed it
 /// (scripts/diag/lmr_signals_*.py). `centre` (1, ln d, ln m, ln d * ln m)
-/// takes the mean of the margin terms back out at each depth and move number,
-/// so depth is moved between moves and not added or removed.
+/// takes out part of the mean of the margin terms, not all of it: against LmrForm 0,
+/// form 1 reduces 0.4 ply more at depth 9 and up in 100k-node searches, and 0.4 to 1
+/// ply more at PV nodes from depth 6 at any length. Branch `lmr-margins-1224` has
+/// the centring that holds the mean.
 pub(crate) struct LmrForm {
     slopes: [i32; 4],
     centre: [i32; 4],
