@@ -2106,7 +2106,12 @@ struct Dst<'a> {
 #[inline(always)]
 fn unstored_kind(kind: u8) -> bool {
     #[cfg(target_arch = "x86_64")]
-    return head::SKIP && kind == ROW_PAIR32 && head::kernels::has_unstored::<I8x4Pair<32>>();
+    return head::SKIP
+        && match kind {
+            ROW_PAIR32 => head::kernels::has_unstored::<I8x4Pair<32>>(),
+            ROW_I8X4 => head::kernels::has_unstored::<I8x4>(),
+            _ => false,
+        };
     #[cfg(not(target_arch = "x86_64"))]
     {
         let _ = kind;

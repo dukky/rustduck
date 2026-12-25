@@ -1467,7 +1467,7 @@ pub(crate) mod kernels {
     /// Whether `update_unstored` can run for rows of type `T`.
     #[inline(always)]
     pub(crate) fn has_unstored<T: FtRow>() -> bool {
-        T::PAIR == 32 && avx2()
+        T::PAIR == 32 && avx2() || T::PAIR == 0 && T::NARROW && pw512() == 2 && nnz_compress()
     }
 
     /// `update_pw_t::<false, T>` without storing the new accumulator: only
@@ -1476,8 +1476,22 @@ pub(crate) mod kernels {
     #[inline(always)]
     pub(crate) fn update_unstored<T: FtRow>(src: &[i16; H], adds: &[&T], subs: &[&T], x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
         assert!(has_unstored::<T>());
-        // SAFETY: AVX2 is available.
+        macro_rules! go512 {
+            ($na:literal, $ns:literal) => {
+                body512_vnni_c::<false, false, $na, $ns, T>(std::ptr::null_mut(), src, adds, subs, &OutW::ZERO, x, base, nnz, n).1
+            };
+        }
+        // SAFETY: `has_unstored` checked the CPU; without STORE `out` is not
+        // used.
         unsafe {
+            if T::PAIR == 0 {
+                return match (adds.len(), subs.len()) {
+                    (1, 1) => go512!(1, 1),
+                    (1, 2) => go512!(1, 2),
+                    (2, 2) => go512!(2, 2),
+                    _ => unreachable!("a move changes two to four features"),
+                };
+            }
             match (adds.len(), subs.len()) {
                 (1, 1) => unstored::<1, 1, T>(src, adds, subs, x, base, nnz, n),
                 (1, 2) => unstored::<1, 2, T>(src, adds, subs, x, base, nnz, n),
@@ -1697,11 +1711,30 @@ pub(crate) mod kernels {
     /// same `slot` order, so the output, the nonzero-chunk list (same
     /// order) and the sum are identical to the 256-bit kernels.
     macro_rules! update_pw512_flavour {
-        ($name:ident, $feat:literal, $vnni:literal, $compress:literal) => {
+        ($name:ident, $body:ident, $feat:literal, $vnni:literal, $compress:literal) => {
             #[allow(clippy::too_many_arguments)]
             #[target_feature(enable = $feat)]
             unsafe fn $name<const DOT: bool, const NA: usize, const NS: usize, T: FtRow>(
                 out: &mut [i16; H],
+                src: &[i16; H],
+                adds: &[&T],
+                subs: &[&T],
+                w: &OutW,
+                x: &mut [u8],
+                base: usize,
+                nnz: &mut [u16; NNZ_BUF],
+                n: usize,
+            ) -> (i64, usize) {
+                // SAFETY: the same features.
+                unsafe { $body::<DOT, true, NA, NS, T>(out.as_mut_ptr(), src, adds, subs, w, x, base, nnz, n) }
+            }
+
+            /// Without `STORE` the new lanes are not stored and `out` is not used.
+            #[allow(clippy::too_many_arguments)]
+            #[inline]
+            #[target_feature(enable = $feat)]
+            unsafe fn $body<const DOT: bool, const STORE: bool, const NA: usize, const NS: usize, T: FtRow>(
+                out: *mut i16,
                 src: &[i16; H],
                 adds: &[&T],
                 subs: &[&T],
@@ -1736,7 +1769,9 @@ pub(crate) mod kernels {
                             }
                         }
 
-                        _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
+                        if STORE {
+                            _mm512_storeu_si512(out.add(o) as *mut __m512i, v);
+                        }
                         let top = _mm512_min_epi16(v, hi);
                         if second && !DOT { top } else { _mm512_max_epi16(top, lo) }
                     };
@@ -1830,9 +1865,9 @@ pub(crate) mod kernels {
         };
     }
 
-    update_pw512_flavour!(update_pw512, "avx2,avx512f,avx512bw", false, false);
-    update_pw512_flavour!(update_pw512_vnni, "avx2,avx512f,avx512bw,avx512vnni", true, false);
-    update_pw512_flavour!(update_pw512_vnni_c, "avx2,avx512f,avx512bw,avx512vnni,avx512vbmi2,avx512vl", true, true);
+    update_pw512_flavour!(update_pw512, body512, "avx2,avx512f,avx512bw", false, false);
+    update_pw512_flavour!(update_pw512_vnni, body512_vnni, "avx2,avx512f,avx512bw,avx512vnni", true, false);
+    update_pw512_flavour!(update_pw512_vnni_c, body512_vnni_c, "avx2,avx512f,avx512bw,avx512vnni,avx512vbmi2,avx512vl", true, true);
 
     /// A finny-table refresh in one pass over the lanes:
     /// `acc += Σ adds - Σ subs` in place, the result also to `out`, and with
