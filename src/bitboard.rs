@@ -205,15 +205,21 @@ pub(crate) static BETWEEN: [[u64; 64]; 64] = {
     t
 };
 
-/// Magic-bitboard slider lookup ("plain" magics). Multipliers were found
-/// offline with a fixed-seed search; the attack table itself is built at
-/// compile time, so there is no runtime init and no lazy-init check.
+/// Magic-bitboard slider lookup ("plain" magics) in two small steps: the
+/// occupancy gives the number of the attack set, one byte, and the number
+/// gives the set. A table of the sets themselves by occupancy takes 841 KB, of
+/// which the search keeps losing its lines to the net's rows; the numbers take
+/// 105 KB and the sets 50 KB. Multipliers were found offline with a fixed-seed
+/// search; the tables are built at compile time, so there is no runtime init.
 #[derive(Copy, Clone)]
 struct Magic {
     mask: u64,
     magic: u64,
+    /// Start of the square's numbers in `SLIDER_NUMBERS`.
     offset: u32,
-    shift: u32,
+    /// Start of the square's sets in `SLIDER_SETS`.
+    sets: u16,
+    shift: u8,
 }
 
 #[rustfmt::skip]
@@ -260,6 +266,9 @@ const BISHOP_DIRS: [(i32, i32); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
 /// Sum over squares of 2^popcount(mask): 102400 for rooks, 5248 for bishops.
 const ROOK_TABLE_SIZE: usize = 102_400;
 const SLIDER_TABLE_SIZE: usize = ROOK_TABLE_SIZE + 5_248;
+/// Different attack sets, summed over the squares.
+const ROOK_SETS: usize = 4_900;
+const SLIDER_SETS_SIZE: usize = ROOK_SETS + 1_428;
 
 /// Relevant-occupancy mask (ray squares excluding the board edge) when
 /// `mask_only`, otherwise the exact attack set over occupancy `occ`.
@@ -293,28 +302,89 @@ const fn slide(sq: usize, occ: u64, dirs: &[(i32, i32); 4], mask_only: bool) -> 
     att
 }
 
-const fn build_magics(magics: &[u64; 64], dirs: &[(i32, i32); 4], base: usize) -> [Magic; 64] {
-    let mut out = [Magic { mask: 0, magic: 0, offset: 0, shift: 0 }; 64];
-    let mut offset = base;
+/// Squares from `sq` to the edge in direction `d`.
+const fn room(sq: usize, (df, dr): (i32, i32)) -> usize {
+    let (f, r) = ((sq % 8) as i32, (sq / 8) as i32);
+    let mut n = 0;
+    while f + df * (n + 1) >= 0 && f + df * (n + 1) < 8 && r + dr * (n + 1) >= 0 && r + dr * (n + 1) < 8 {
+        n += 1;
+    }
+    n as usize
+}
+
+/// Attack set `number` of `sq`, one of `set_count`: its digits are the
+/// distances slid in the four directions (at least 1 where there is room).
+const fn numbered_set(sq: usize, mut number: usize, dirs: &[(i32, i32); 4]) -> u64 {
+    let mut att = 0u64;
+    let mut d = 0;
+    while d < 4 {
+        let n = room(sq, dirs[d]);
+        if n > 0 {
+            let mut left = number % n + 1;
+            number /= n;
+            let mut at = sq as i32;
+            while left > 0 {
+                at += dirs[d].0 + 8 * dirs[d].1;
+                att |= 1 << at;
+                left -= 1;
+            }
+        }
+        d += 1;
+    }
+    att
+}
+
+/// The number of the set reached over `occ`.
+const fn set_number(sq: usize, occ: u64, dirs: &[(i32, i32); 4]) -> usize {
+    let (mut number, mut unit) = (0, 1);
+    let mut d = 0;
+    while d < 4 {
+        let n = room(sq, dirs[d]);
+        if n > 0 {
+            let mut slid = 1;
+            while slid < n && occ >> (sq as i32 + slid as i32 * (dirs[d].0 + 8 * dirs[d].1)) & 1 == 0 {
+                slid += 1;
+            }
+            number += unit * (slid - 1);
+            unit *= n;
+        }
+        d += 1;
+    }
+    number
+}
+
+const fn set_count(sq: usize, dirs: &[(i32, i32); 4]) -> usize {
+    let mut count = 1;
+    let mut d = 0;
+    while d < 4 {
+        let n = room(sq, dirs[d]);
+        if n > 0 {
+            count *= n;
+        }
+        d += 1;
+    }
+    count
+}
+
+const fn build_magics(magics: &[u64; 64], dirs: &[(i32, i32); 4], base: usize, base_sets: usize) -> [Magic; 64] {
+    let mut out = [Magic { mask: 0, magic: 0, offset: 0, sets: 0, shift: 0 }; 64];
+    let (mut offset, mut sets) = (base, base_sets);
     let mut sq = 0;
     while sq < 64 {
         let mask = slide(sq, 0, dirs, true);
         let bits = mask.count_ones();
-        out[sq] = Magic { mask, magic: magics[sq], offset: offset as u32, shift: 64 - bits };
+        out[sq] = Magic { mask, magic: magics[sq], offset: offset as u32, sets: sets as u16, shift: (64 - bits) as u8 };
         offset += 1usize << bits;
+        sets += set_count(sq, dirs);
         sq += 1;
     }
     out
 }
 
-static ROOK_MAGIC: [Magic; 64] = build_magics(&ROOK_MAGICS, &ROOK_DIRS, 0);
-static BISHOP_MAGIC: [Magic; 64] = build_magics(&BISHOP_MAGICS, &BISHOP_DIRS, ROOK_TABLE_SIZE);
+static ROOK_MAGIC: [Magic; 64] = build_magics(&ROOK_MAGICS, &ROOK_DIRS, 0, 0);
+static BISHOP_MAGIC: [Magic; 64] = build_magics(&BISHOP_MAGICS, &BISHOP_DIRS, ROOK_TABLE_SIZE, ROOK_SETS);
 
-const fn fill_table(
-    t: &mut [u64; SLIDER_TABLE_SIZE],
-    magics: &[Magic; 64],
-    dirs: &[(i32, i32); 4],
-) {
+const fn fill_numbers(t: &mut [u8; SLIDER_TABLE_SIZE], magics: &[Magic; 64], dirs: &[(i32, i32); 4]) {
     let mut sq = 0;
     while sq < 64 {
         let m = magics[sq];
@@ -322,7 +392,9 @@ const fn fill_table(
         let mut sub = 0u64;
         loop {
             let idx = m.offset as usize + (sub.wrapping_mul(m.magic) >> m.shift) as usize;
-            t[idx] = slide(sq, sub, dirs, false);
+            let number = set_number(sq, sub, dirs);
+            assert!(number < 256 && m.sets as usize + number < SLIDER_SETS_SIZE);
+            t[idx] = number as u8;
             sub = sub.wrapping_sub(m.mask) & m.mask;
             if sub == 0 {
                 break;
@@ -332,15 +404,34 @@ const fn fill_table(
     }
 }
 
-const fn build_slider_table() -> [u64; SLIDER_TABLE_SIZE] {
-    let mut t = [0u64; SLIDER_TABLE_SIZE];
-    fill_table(&mut t, &ROOK_MAGIC, &ROOK_DIRS);
-    fill_table(&mut t, &BISHOP_MAGIC, &BISHOP_DIRS);
-    t
+const fn fill_sets(t: &mut [u64; SLIDER_SETS_SIZE], magics: &[Magic; 64], dirs: &[(i32, i32); 4]) {
+    let mut sq = 0;
+    while sq < 64 {
+        let mut n = 0;
+        while n < set_count(sq, dirs) {
+            t[magics[sq].sets as usize + n] = numbered_set(sq, n, dirs);
+            n += 1;
+        }
+        sq += 1;
+    }
 }
 
+#[repr(align(64))]
+struct Lines<T>(T);
+
 #[allow(long_running_const_eval)]
-static SLIDER_ATTACKS: [u64; SLIDER_TABLE_SIZE] = build_slider_table();
+static SLIDER_NUMBERS: Lines<[u8; SLIDER_TABLE_SIZE]> = {
+    let mut t = [0; SLIDER_TABLE_SIZE];
+    fill_numbers(&mut t, &ROOK_MAGIC, &ROOK_DIRS);
+    fill_numbers(&mut t, &BISHOP_MAGIC, &BISHOP_DIRS);
+    Lines(t)
+};
+static SLIDER_SETS: Lines<[u64; SLIDER_SETS_SIZE]> = {
+    let mut t = [0; SLIDER_SETS_SIZE];
+    fill_sets(&mut t, &ROOK_MAGIC, &ROOK_DIRS);
+    fill_sets(&mut t, &BISHOP_MAGIC, &BISHOP_DIRS);
+    Lines(t)
+};
 
 #[inline(always)]
 fn magic_lookup(m: &Magic, occ: u64) -> u64 {
@@ -348,9 +439,12 @@ fn magic_lookup(m: &Magic, occ: u64) -> u64 {
     debug_assert!(idx < SLIDER_TABLE_SIZE);
     // SAFETY: every `Magic` comes from `build_magics`, where the shifted
     // product has as many bits as `mask`, and `offset + 2^bits` is at most
-    // the table size (`fill_table`, run at compile time, writes every such
-    // index with a bounds check).
-    unsafe { *SLIDER_ATTACKS.get_unchecked(idx) }
+    // the table size (`fill_numbers`, run at compile time, writes every such
+    // index with a bounds check, and checks the set each number leads to).
+    unsafe {
+        let number = *SLIDER_NUMBERS.0.get_unchecked(idx);
+        *SLIDER_SETS.0.get_unchecked(m.sets as usize + number as usize)
+    }
 }
 
 /// Sliding attacks from `sq` over occupancy `occ` along diagonal rays.
