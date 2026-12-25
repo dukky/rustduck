@@ -66,7 +66,7 @@ macro_rules! tunables {
 tunables! {
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
     se_min_depth, "SeMinDepth", 7, 4, 14;
-    se_margin_per_depth_16, "SeMarginPerDepth16", 28, 8, 96;
+    se_margin_per_depth_16, "SeMarginPerDepth16", 29, 8, 96;
     // Singular extensions, measured one at a time (docs/provenance-review.md, item 3d): how many
     // plies shallower than the node the TT entry may be; the verification search depth is
     // (depth - SeVerifyDepthOffset) / 2; the multi-cut return moves from the singular beta
@@ -86,31 +86,31 @@ tunables! {
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
-    see_quiet_margin, "SeeQuietMargin", 17, 5, 60;
+    see_quiet_margin, "SeeQuietMargin", 16, 5, 60;
     see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 91, 40, 200;
     // Root aspiration half-window (widened by 2x this per fail).
-    aspiration_window, "AspirationWindow", 21, 10, 100;
+    aspiration_window, "AspirationWindow", 22, 10, 100;
     // History bonus = min(mul * depth, max).
     history_bonus_mul, "HistoryBonusMul", 154, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
     // LMR: table = ln d * ln m * 1000 / div + base / 1000 plies, kept in 1/1024 ply. The base
     // gives the same mean reduction (2.21 plies) as the table that was rounded to whole plies
     // with base 500, measured on the same 3.4M late quiets.
-    lmr_table_div, "LmrTableDiv", 1940, 1200, 3500;
-    lmr_table_base, "LmrTableBase", -260, -1500, 1000;
+    lmr_table_div, "LmrTableDiv", 1990, 1200, 3500;
+    lmr_table_base, "LmrTableBase", -240, -1500, 1000;
     // LMR adjustments, 1/1024 ply each.
-    lmr_extra_1024, "LmrExtra1024", 1143, 0, 2048;
+    lmr_extra_1024, "LmrExtra1024", 1112, 0, 2048;
     lmr_check_1024, "LmrCheck1024", 963, 0, 2048;
-    lmr_priority_1024, "LmrPriority1024", 1040, 0, 2048;
-    lmr_child_eval_1024, "LmrChildEval1024", 1056, 0, 2048;
+    lmr_priority_1024, "LmrPriority1024", 920, 0, 2048;
+    lmr_child_eval_1024, "LmrChildEval1024", 1216, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // By how full the board is (`fullness` in search.rs), 0 = off: extra LMR in 1/1024 ply, and
     // the reverse futility and futility margins in percent, both as added on a full board and
     // taken away on an empty one.
     lmr_full_1024, "LmrFull1024", 0, -2048, 2048;
-    margin_full_pct, "MarginFullPct", 0, -80, 80;
+    margin_full_pct, "MarginFullPct", -6, -80, 80;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
@@ -127,7 +127,7 @@ tunables! {
     lmr_all_node_slope_1024, "LmrAllNodeSlope1024", 0, 0, 512;
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
-    tt_pv_lmr_1024, "TtPvLmr1024", 1024, 0, 2048;
+    tt_pv_lmr_1024, "TtPvLmr1024", 1088, 0, 2048;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the

@@ -1,0 +1,104 @@
+{
+ "gpu_log": "tune.log",
+ "nodes_a_move": 50000,
+ "games": 24000,
+ "engine": "46d9dc023ee1c143ec63f3e90f28bdc22046abc9",
+ "params": {
+  "AspirationWindow": {
+   "before": 21,
+   "tuned": 22.070192,
+   "z": 1.04,
+   "used": 22
+  },
+  "LmrCutNode1024": {
+   "before": 2240,
+   "tuned": 2244.553946,
+   "z": 0.05,
+   "used": 2240
+  },
+  "LmrPriority1024": {
+   "before": 1040,
+   "tuned": 923.86642,
+   "z": -1.81,
+   "used": 920
+  },
+  "NmpBase1024": {
+   "before": 4608,
+   "tuned": 4772.333594,
+   "z": 0.92,
+   "used": 4768
+  },
+  "ReverseFutilityMarginD2": {
+   "before": 90,
+   "tuned": 92.691032,
+   "z": 0.48,
+   "used": 93
+  },
+  "ReverseFutilityMarginD3": {
+   "before": 249,
+   "tuned": 250.490094,
+   "z": 0.13,
+   "used": 250
+  },
+  "FutilityMarginD1": {
+   "before": 75,
+   "tuned": 74.234537,
+   "z": -0.2,
+   "used": 74
+  },
+  "SeeQuietMargin": {
+   "before": 17,
+   "tuned": 15.803321,
+   "z": -1.17,
+   "used": 16
+  },
+  "SeMarginPerDepth16": {
+   "before": 28,
+   "tuned": 29.239242,
+   "z": 0.69,
+   "used": 29
+  },
+  "TtPvLmr1024": {
+   "before": 1024,
+   "tuned": 1088.248897,
+   "z": 1.0,
+   "used": 1088
+  },
+  "LmrFull1024": {
+   "before": 0,
+   "tuned": 5.195581,
+   "z": 0.09,
+   "used": 0
+  },
+  "MarginFullPct": {
+   "before": 0,
+   "tuned": -6.239557,
+   "z": -1.62,
+   "used": -6
+  },
+  "LmrChildEval1024": {
+   "before": 1056,
+   "tuned": 1212.487296,
+   "z": 2.78,
+   "used": 1216
+  },
+  "LmrExtra1024": {
+   "before": 1143,
+   "tuned": 1111.610057,
+   "z": -0.53,
+   "used": 1112
+  },
+  "LmrTableDiv": {
+   "before": 1940,
+   "tuned": 1991.688819,
+   "z": 1.01,
+   "used": 1990
+  },
+  "LmrTableBase": {
+   "before": -260,
+   "tuned": -242.477508,
+   "z": 0.85,
+   "used": -240
+  }
+ }
+}
