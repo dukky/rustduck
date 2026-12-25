@@ -843,6 +843,18 @@ fn push_either(v0: &mut Vec<Scored>, v1: &mut Vec<Scored>, to0: bool, e0: Scored
     }
 }
 
+/// Code of move generation and the picker (see `nnue::prefetch_code`).
+#[cfg(target_feature = "avx2")]
+#[inline(always)]
+pub(crate) fn prefetch_picker_code() {
+    use crate::nnue::prefetch_code;
+    prefetch_code(threat_maps as *const (), 12);
+    prefetch_code(MovePicker::new as *const (), 36);
+    prefetch_code(MovePicker::next as *const (), 20);
+    prefetch_code(see as *const (), 16);
+    prefetch_code(Board::generate_legal_moves_with as *const (), 80);
+}
+
 thread_local! {
     /// Boxed, so taking and returning a set moves one pointer. Moving the
     /// seven `Vec` headers themselves reads back, with wide loads, lengths

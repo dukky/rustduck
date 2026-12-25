@@ -2352,6 +2352,18 @@ fn prefetch_row(p: *const u8) {
     }
 }
 
+/// Ask for the first `lines` cache lines of a function's code in the second
+/// cache level: rarely run code is pushed out of it by the net's rows, and
+/// the CPU stands still for each line it then has to fetch. A pure hint.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub(crate) fn prefetch_code(f: *const (), lines: usize) {
+    for i in 0..lines {
+        // SAFETY: a prefetch is a hint that never faults or writes memory.
+        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>((f as *const i8).wrapping_add(64 * i)) };
+    }
+}
+
 /// Request the lines of a feature row that `prefetch_row` left out.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
