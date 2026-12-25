@@ -987,6 +987,7 @@ pub(crate) mod kernels {
     pub(crate) fn refresh_pw_t<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        keep: bool,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -995,6 +996,7 @@ pub(crate) mod kernels {
         nnz: &mut [u16; NNZ_BUF],
         n: usize,
     ) -> Option<(i64, usize)> {
+        debug_assert!(keep, "these kernels always store to acc");
         if !(T::NARROW && !T::LO2 && T::PAIR == 0 && dotprod()) {
             return None;
         }
@@ -1021,7 +1023,7 @@ pub(crate) mod kernels {
     ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
         let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
         let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
-        match refresh_pw_t::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n) {
+        match refresh_pw_t::<DOT, ACT, T>(&mut a, &mut o, true, adds, subs, w, &mut x, base, &mut nnz, n) {
             Some((sum, m)) => vec![("neon", a, o, x, sum, nnz[n..m].to_vec())],
             None => Vec::new(),
         }
@@ -1788,12 +1790,14 @@ pub(crate) mod kernels {
     /// output sum of the result, exactly as `update_pw_t` would give them.
     /// Any number of rows; `T` must be an 8-bit row (`[i8; H]`, `I8x4` or, for
     /// the 256-bit kernel, `I8x4Pair<32>`).
+    /// With `keep` false `acc` is only read: the result goes to `out` alone.
     /// `None` (and nothing done) for other rows and CPUs without AVX2.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(crate) fn refresh_pw_t<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        keep: bool,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -1811,9 +1815,9 @@ pub(crate) mod kernels {
         // out for the 256-bit one.)
         Some(unsafe {
             if T::PAIR == 0 && pw512() == 2 && nnz_compress() {
-                refresh_pw512::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
+                refresh_pw512::<DOT, ACT, T>(acc, out, keep, adds, subs, w, x, base, nnz, n)
             } else {
-                refresh_pw256::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
+                refresh_pw256::<DOT, ACT, T>(acc, out, keep, adds, subs, w, x, base, nnz, n)
             }
         })
     }
@@ -1837,17 +1841,23 @@ pub(crate) mod kernels {
             if !on {
                 continue;
             }
-            let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
-            let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
-            // SAFETY: the kernel's CPU features were checked above.
-            let (sum, m) = unsafe {
-                if name == "avx2" {
-                    refresh_pw256::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n)
-                } else {
-                    refresh_pw512::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n)
+            for keep in [true, false] {
+                let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
+                let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
+                // SAFETY: the kernel's CPU features were checked above.
+                let (sum, m) = unsafe {
+                    if name == "avx2" {
+                        refresh_pw256::<DOT, ACT, T>(&mut a, &mut o, keep, adds, subs, w, &mut x, base, &mut nnz, n)
+                    } else {
+                        refresh_pw512::<DOT, ACT, T>(&mut a, &mut o, keep, adds, subs, w, &mut x, base, &mut nnz, n)
+                    }
+                };
+                if !keep {
+                    assert!(*a == *acc, "{name}: acc changed without keep");
+                    a = o.clone();
                 }
-            };
-            res.push((name, a, o, x, sum, nnz[n..m].to_vec()));
+                res.push((name, a, o, x, sum, nnz[n..m].to_vec()));
+            }
         }
         res
     }
@@ -1858,6 +1868,7 @@ pub(crate) mod kernels {
     unsafe fn refresh_pw256<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        keep: bool,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -1871,6 +1882,9 @@ pub(crate) mod kernels {
         unsafe {
             let lo = _mm256_setzero_si256();
             let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
+            // Without `keep` the same lines are stored to twice: no second
+            // copy of the loop, and that costs next to nothing.
+            let kept = if keep { acc } else { out };
             let mut sum = [lo; 4];
             macro_rules! wide {
                 ($r:expr, $o:expr) => {
@@ -1945,7 +1959,7 @@ pub(crate) mod kernels {
                                 x = _mm256_slli_epi16::<2>(x);
                             }
                             *v = _mm256_add_epi16(x, _mm256_loadu_si256(acc.add(o) as *const __m256i));
-                            _mm256_storeu_si256(acc.add(o) as *mut __m256i, *v);
+                            _mm256_storeu_si256(kept.add(o) as *mut __m256i, *v);
                             _mm256_storeu_si256(out.add(o) as *mut __m256i, *v);
                         }
                         v
@@ -1978,6 +1992,7 @@ pub(crate) mod kernels {
     unsafe fn refresh_pw512<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        keep: bool,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -1991,6 +2006,7 @@ pub(crate) mod kernels {
         unsafe {
             let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
             let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
+            let kept = if keep { acc } else { out };
             let order = _mm512_set_epi64(7, 3, 5, 1, 6, 2, 4, 0);
             let mut sum = [lo; 4];
             let mut bw = _mm256_add_epi16(
@@ -2022,7 +2038,7 @@ pub(crate) mod kernels {
                         d[k] = _mm512_slli_epi16::<2>(d[k]);
                     }
                     let v = _mm512_add_epi16(d[k], _mm512_loadu_si512(acc.add(o[k]) as *const __m512i));
-                    _mm512_storeu_si512(acc.add(o[k]) as *mut __m512i, v);
+                    _mm512_storeu_si512(kept.add(o[k]) as *mut __m512i, v);
                     _mm512_storeu_si512(out.add(o[k]) as *mut __m512i, v);
                     if ACT {
                         d[k] = _mm512_min_epi16(_mm512_max_epi16(v, lo), hi);
