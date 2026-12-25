@@ -1197,8 +1197,8 @@ pub(crate) mod kernels {
                 return l1_rest_v3(net, b, x, padded::<4>(nnz, n));
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, padded::<2>(nnz, n)),
-                2 => l1_rest_v2(net, b, x, padded::<2>(nnz, n)),
+                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
+                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n)),
                 _ => l1_rest_v0(net, b, x, padded::<2>(nnz, n)),
             }
         }
@@ -1210,7 +1210,7 @@ pub(crate) mod kernels {
         unsafe {
             let z1 = match net.merged.get(b) {
                 Some(Some(m)) => l1_avx2_merged(&net.w1[BUCKETS + b].0, m, x, nnz),
-                _ => l1_avx2::<0>(&net.w1[b].0, x, nnz),
+                _ => l1_avx2::<0, 2>(&net.w1[b].0, x, nnz),
             };
             net.rest_avx2_v::<false>(b, z1)
         }
@@ -1219,13 +1219,13 @@ pub(crate) mod kernels {
     #[target_feature(enable = "avx2,avxvnni")]
     unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz)) }
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
     unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz)) }
     }
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
@@ -2175,21 +2175,21 @@ pub(crate) mod kernels {
     #[target_feature(enable = "avx2")]
     unsafe fn l1_v0(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX2 is enabled.
-        unsafe { store_z1(l1_avx2::<0>(w, x, nnz)) }
+        unsafe { store_z1(l1_avx2::<0, 2>(w, x, nnz)) }
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
     #[target_feature(enable = "avx2,avxvnni")]
     unsafe fn l1_v1(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { store_z1(l1_avx2::<1>(w, x, nnz)) }
+        unsafe { store_z1(l1_avx2::<1, { in_flight(1) }>(w, x, nnz)) }
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
     unsafe fn l1_v2(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { store_z1(l1_avx2::<2>(w, x, nnz)) }
+        unsafe { store_z1(l1_avx2::<2, { in_flight(2) }>(w, x, nnz)) }
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
@@ -2205,37 +2205,53 @@ pub(crate) mod kernels {
         out
     }
 
-    /// z1 of neurons 8q..8q + 8 in vector q.
+    /// Chunks in flight in `l1_avx2::<V>`: `vpdpbusd` adds into its sum with a
+    /// latency of 4-5 cycles and two can start per cycle, so 8 sums keep both
+    /// units busy. Without VNNI the last step is a plain addition (1 cycle).
+    const fn in_flight(v: u8) -> usize {
+        if v != 0 && NV == 2 {
+            4
+        } else {
+            2
+        }
+    }
+
+    /// z1 of neurons 8q..8q + 8 in vector q. `F` = `in_flight(V)`.
     #[inline(always)]
-    unsafe fn l1_avx2<const V: u8>(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        debug_assert!(nnz.len() % 2 == 0);
-        // SAFETY: the list comes from `padded`: its length is even and every
-        // index is <= CHUNKS, the padding chunk of `x` and `w`, so all loads
-        // are in bounds.
+    unsafe fn l1_avx2<const V: u8, const F: usize>(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
+        const { assert!(F == in_flight(V)) };
+        debug_assert!(nnz.len() % F == 0);
+        // SAFETY: the list comes from `padded`: its length is a multiple of F
+        // and every index is <= CHUNKS, the padding chunk of `x` and `w`, so
+        // all loads are in bounds.
         // A chunk's 4 input bytes repeat in every i32 lane; its H1 * 4
         // weight bytes are neurons 0..8 (first vector), 8..16 (second), ...
-        // Two chunks in flight (accumulators a[0] and a[1]).
+        // Chunk k of a step adds to the sums a[k].
         unsafe {
-            let mut a = [[_mm256_setzero_si256(); NV]; 2];
+            let mut a = [[_mm256_setzero_si256(); NV]; F];
             let xp = x as *const Input as *const i32;
             let wp = w.as_ptr() as *const __m256i;
             // Pointers, not an index: that was compiled to four instructions
             // of loop control per step.
             let (mut p, end) = (nnz.as_ptr(), nnz.as_ptr().add(nnz.len()));
             while p != end {
-                let (c0, c1) = (*p as usize, *p.add(1) as usize);
-                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
-                let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
-                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
-                for q in 0..NV {
-                    a[0][q] = dpbusd::<V>(a[0][q], x0, _mm256_load_si256(w0.add(q)));
+                for (k, a) in a.iter_mut().enumerate() {
+                    let c = *p.add(k) as usize;
+                    let xv = _mm256_set1_epi32(xp.add(c).read_unaligned());
+                    let w = own_pointer(wp.add(NV * c));
+                    for (q, a) in a.iter_mut().enumerate() {
+                        *a = dpbusd::<V>(*a, xv, _mm256_load_si256(w.add(q)));
+                    }
                 }
-                for q in 0..NV {
-                    a[1][q] = dpbusd::<V>(a[1][q], x1, _mm256_load_si256(w1.add(q)));
-                }
-                p = p.add(2);
+                p = p.add(F);
             }
-            std::array::from_fn(|q| _mm256_add_epi32(a[0][q], a[1][q]))
+            let mut z = a[0];
+            for a in &a[1..] {
+                for (z, &a) in z.iter_mut().zip(a) {
+                    *z = _mm256_add_epi32(*z, a);
+                }
+            }
+            z
         }
     }
 
