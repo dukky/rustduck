@@ -248,6 +248,7 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
 /// Folds a finished negamax node into the correction history, when its
 /// result says something about the static eval's error (see above).
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn update_correction(
     engine: &mut EngineState,
     board: &Board,
@@ -893,6 +894,7 @@ impl MovePicker {
     /// `Option`, so that it is built where it stays: moving it out of an `Option` reads
     /// fields that were just written one by one back with wide loads, which
     /// stalls on the store buffer.
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn new(
         board: &Board,
         engine: &EngineState,
@@ -975,6 +977,7 @@ impl MovePicker {
     /// `is_priority_quiet` with each history table read once per move.
     /// Out of line: most calls of `next` do not come here.
     #[inline(never)]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
         self.score_quiets_with(board, engine, Kernel::best());
     }
@@ -1115,6 +1118,7 @@ impl MovePicker {
         }
     }
 
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn next(&mut self, board: &Board, engine: &EngineState) -> Option<(Move, Stage)> {
         if !self.tt_yielded {
             self.tt_yielded = true;
@@ -1296,6 +1300,7 @@ pub(crate) fn is_repetition(rep_stack: &[u64], key: u64, halfmove_clock: u32) ->
 /// `is_repetition` would score as a draw (see `cycle.rs`). The scan stops at
 /// the last null move on the path.
 #[inline]
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn upcoming_repetition(board: &Board, rep_stack: &[u64], key: u64, search: &Search, ply: usize) -> bool {
     let max_back = rep_stack.len() - 1 - search.null_idx;
     crate::cycle::upcoming_repetition(board, rep_stack, key, max_back)
@@ -1958,6 +1963,7 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -2967,6 +2973,7 @@ fn no_king_or_pawn_move(board: &mut Board, moves: &mut Vec<Move>) -> bool {
     moves.is_empty()
 }
 
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn quiescence(
     board: &mut Board,
     mut alpha: i32,
@@ -3493,6 +3500,7 @@ fn least_valuable(mine: u64, p: &[u64; 6], t: usize) -> (u64, i32) {
 /// Works for quiet moves too: the initial gain is 0 (plus any promotion
 /// gain), then the opponent may capture the moved piece on `to` and the swap
 /// proceeds as for captures. Castling returns 0. Capture values are unchanged.
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn see(board: &Board, mv: Move) -> i32 {
     use crate::bitboard::{Onto, king_attacks, knight_attacks, pawn_attackers};
 
@@ -3592,6 +3600,7 @@ fn see(board: &Board, mv: Move) -> i32 {
 /// as much of the swap list as the answer needs. The value at each ply is
 /// `min(gain[d], -A[d + 1])`, so the test alternates between
 /// `gain >= bound` and `gain <= bound`, flipping the bound's sign every ply.
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
     use crate::bitboard::{Onto, king_attacks, knight_attacks, pawn_attackers};
 

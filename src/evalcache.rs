@@ -90,6 +90,7 @@ impl EvalCache {
     /// Evaluate and store. Out of line, so a hit runs without the
     /// evaluator's stack frame and register saves.
     #[inline(never)]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn miss(&mut self, board: &Board, key: u64) -> i32 {
         // NNUE evals are a pure function of piece placement and side to move
         // too, so they are memoised the same way (the cache is cleared

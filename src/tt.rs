@@ -244,6 +244,7 @@ impl TransTable {
         None
     }
 
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     pub(crate) fn store(
         &self,
         key: u64,
@@ -380,6 +381,7 @@ pub(crate) fn board_hash(board: &Board, zobrist: &Zobrist) -> u64 {
     key
 }
 
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 pub(crate) fn child_hash(key: u64, board_after: &Board, mv: Move, undo: Undo, zobrist: &Zobrist) -> u64 {
     let mut next = key;
     next ^= zobrist.side;

@@ -1633,6 +1633,7 @@ fn spares_entries() -> bool {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn refresh_fused<const EVAL: bool, R: FtRow>(
     net: &Network,
     e: &mut CacheEntry,
@@ -1971,6 +1972,7 @@ impl<L: Layout> NnueState<L> {
     /// Start loading the feature rows the current ply's own update will read
     /// (a refresh finds its rows later). A pure hint.
     #[inline]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     pub(crate) fn prefetch_pending(&self) {
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
@@ -2017,6 +2019,7 @@ impl<L: Layout> NnueState<L> {
     /// and of the plies they follow from: each up from the nearest ply that
     /// has it or refreshes it.
     #[inline(never)]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn materialise_at(&self, stack: &[Slot], target: usize, need: u8) {
         // Down to the first ply to compute, noting who starts where.
         let mut first = [target + 1; 2];
@@ -2041,6 +2044,7 @@ impl<L: Layout> NnueState<L> {
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
@@ -2184,6 +2188,7 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
 
 /// The paired-row instance, out of line like `apply_delta_i8`.
 #[inline(never)]
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 fn apply_delta_pair<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,

@@ -1210,6 +1210,7 @@ pub(crate) mod kernels {
     }
 
     #[target_feature(enable = "avx2")]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
         // SAFETY: AVX2 is enabled.
         unsafe {

@@ -643,6 +643,7 @@ pub(crate) fn pawn_attacks(board: &Board, by: Color) -> u64 {
     }
 }
 
+#[cfg_attr(target_os = "linux", link_section = ".text_search")]
 pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
     use crate::bitboard::{bishop_attacks, rook_attacks, king_attacks, knight_attacks};
 

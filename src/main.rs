@@ -852,6 +852,7 @@ impl Board {
         false
     }
 
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn make_move(&mut self, mv: Move) -> Undo {
         if let Some(mut st) = self.nnue.take() {
             st.push_move(self, mv);
@@ -965,6 +966,7 @@ impl Board {
         }
     }
 
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn undo_move(&mut self, mv: Move, undo: Undo) {
         if let Some(st) = self.nnue.as_mut() {
             st.pop();
@@ -1032,6 +1034,7 @@ impl Board {
     /// `generate_legal_moves` for a caller that already has every square the
     /// opponent attacks (`ThreatMaps::all`). Same moves, same order.
     #[inline]
+    #[cfg_attr(target_os = "linux", link_section = ".text_search")]
     fn generate_legal_moves_with(&mut self, captures_only: bool, enemy_attacks: Option<u64>, buf: &mut Vec<Move>) {
         let side = self.side_to_move;
         let mut st = self.legal_state(side);
