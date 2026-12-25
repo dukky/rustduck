@@ -415,13 +415,19 @@ pub(crate) struct Search {
     flushed_nodes: u64,
 }
 
+/// Keeps a value that all threads write off the cache lines of its neighbours
+/// (two lines, as some CPUs fetch them in pairs).
+#[repr(align(128))]
+struct OwnLine<T>(T);
+
 /// What the threads of one multi-threaded `go` share besides the TT.
 pub(crate) struct SmpShared {
     /// Set by the main thread when its search ends; helpers then unwind.
     stop: AtomicBool,
     /// Nodes of all threads, each adding its count every 2048 nodes (and at
     /// the end), so `info nodes` and `go nodes` count the whole search.
-    nodes: AtomicU64,
+    /// On a cache line of its own: the flags around it are only read.
+    nodes: OwnLine<AtomicU64>,
     /// `go nodes N` applied to the total; u64::MAX = no limit.
     node_limit: u64,
     /// The main thread's last completed depth; helpers start above it.
@@ -430,7 +436,7 @@ pub(crate) struct SmpShared {
 
 impl SmpShared {
     fn new(node_limit: u64) -> Self {
-        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0) }
+        Self { stop: AtomicBool::new(false), nodes: OwnLine(AtomicU64::new(0)), node_limit, main_depth: AtomicI32::new(0) }
     }
 }
 
@@ -464,7 +470,7 @@ impl Search {
             Some(smp) => {
                 let delta = self.nodes - self.flushed_nodes;
                 self.flushed_nodes = self.nodes;
-                smp.nodes.fetch_add(delta, Ordering::Relaxed) + delta
+                smp.nodes.0.fetch_add(delta, Ordering::Relaxed) + delta
             }
         }
     }
@@ -474,7 +480,7 @@ impl Search {
     pub(crate) fn total_nodes(&self) -> u64 {
         match &self.smp {
             None => self.nodes,
-            Some(smp) => smp.nodes.load(Ordering::Relaxed) + (self.nodes - self.flushed_nodes),
+            Some(smp) => smp.nodes.0.load(Ordering::Relaxed) + (self.nodes - self.flushed_nodes),
         }
     }
 
@@ -1665,6 +1671,21 @@ fn take_helpers(engine: &mut EngineState) -> Vec<crate::hugebox::HugeBox<EngineS
         engine.sync_helper(h);
     }
     helpers
+}
+
+/// Make the helpers and their net states before the first `go`: with 8 threads
+/// that takes over 100 ms, which would otherwise come off the engine's clock.
+pub(crate) fn make_helpers_ready(engine: &mut EngineState, board: &Board) {
+    if engine.threads == 1 {
+        return;
+    }
+    let mut helpers = take_helpers(engine);
+    if let Some(net) = engine.active_net() {
+        for h in helpers.iter_mut().filter(|h| h.net_state.is_none()) {
+            h.net_state = Some(Box::new(crate::nnue::NnueState::new(net.clone(), board)));
+        }
+    }
+    engine.helpers = helpers;
 }
 
 /// A Lazy SMP helper: iterative deepening from the root on the shared TT,

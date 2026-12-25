@@ -1298,7 +1298,7 @@ fn a_helper_thread_ends_when_the_main_thread_has_finished() {
         let (moves, key) = (rig.legal(), rig.key());
         helper_search(&mut rig.board, &mut rig.engine, rig.path.clone(), moves, 14, key, smp.clone(), 1, false);
         // Threads look at the shared state every so many nodes; allow for more.
-        assert!(smp.nodes.load(Ordering::Relaxed) <= 10_000);
+        assert!(smp.nodes.0.load(Ordering::Relaxed) <= 10_000);
     });
 }
 
