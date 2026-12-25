@@ -100,3 +100,20 @@ games there do not show what the extra repeats of 30-53 positions cost. The down
 - Desktop half: the arms ran at 0.88M a second, the control's speed, so nothing changes at 1/10 scale's setting.
 
 **Money.** With a fast processor about the same as on 24 December ($4.26 at most for 83 billion positions on demand). Renting needs the owner's go.
+
+## Result, seed 2 (25 Dec, 01:42 UTC): trained; the loss decides nothing here
+
+Trained 23:28-01:38 UTC, earlier than planned because the SPSA tune stopped at its own check. Mix 48.1 / 35.9 / 16.0%, option-off check on the GPU byte-identical.
+Net sha256 65cc0e53...
+
+Loss against the control `a-s2`, 95% intervals without seed noise:
+
+| set | 0-15 | 16-29 | 30-53 | 54+ | all | weighted by use |
+|---|---|---|---|---|---|---|
+| val-g19 | +0.11% +-0.29 | +0.40% +-0.31 | **-0.58% +-0.27** | +0.29% +-0.21 | +0.03% +-0.13 | -0.14% +-0.16 |
+| val-g13 | -0.07% +-0.60 | -0.14% +-0.37 | -0.52% +-0.31 | +0.14% +-0.24 | -0.14% +-0.17 | -0.26% +-0.19 |
+| T80 March | +0.25% +-0.30 | +0.16% +-0.18 | -0.76% +-0.14 | +0.17% +-0.07 | -0.07% +-0.07 | -0.28% +-0.09 |
+
+- The gain at 30-53 repeats on all three sets (seed 1: -0.63%, -0.59%, -0.61%). On val-g19 the other bands pay a little more than with seed 1.
+- Weighted by use on val-g19 it is -0.14%: seed 1's loss rule (-0.2%) would not have let it through.
+- Games: engine 54b8bd2b on both sides, bench 144708 with `mix-s2`, 142573 with `a-s2`. Engine against trainer: mean 0.250 cp, max 0.52.
