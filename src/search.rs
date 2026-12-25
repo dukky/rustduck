@@ -1958,6 +1958,83 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+/// `negamax` for a child after a move that does not give check: at depth 0,
+/// half of all nodes, it goes to quiescence without the stack frame and the
+/// argument copies of a full node.
+#[inline(always)]
+fn search_child(
+    board: &mut Board,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    mv: Move,
+    gives_check: bool,
+    cut_node: bool,
+) -> i32 {
+    #[cfg(test)]
+    let direct = !rules::recording();
+    #[cfg(not(test))]
+    let direct = true;
+    if direct && depth <= 0 && !gives_check {
+        leaf(board, alpha, beta, ply, search, engine, rep_stack, key, mv)
+    } else {
+        negamax(board, depth, alpha, beta, ply, search, engine, rep_stack, key, Some(mv), true, Some(gives_check), cut_node)
+    }
+}
+
+/// What `negamax` does at depth 0 outside check.
+#[inline(never)]
+fn leaf(
+    board: &mut Board,
+    alpha: i32,
+    beta: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    mv: Move,
+) -> i32 {
+    search.nodes += 1;
+    if search.should_stop() {
+        cold_path();
+        return 0;
+    }
+    if ply >= MAX_PLY - 1 {
+        cold_path();
+        return eval_for_side(board);
+    }
+    if board.halfmove_clock >= 100 {
+        return fifty_move_score(board, ply);
+    }
+    if is_repetition(rep_stack, key, board.halfmove_clock) {
+        return 0;
+    }
+    if is_insufficient_material(board) {
+        return insufficient_material_score(board, ply);
+    }
+    let (mut alpha, mut floor) = (alpha, -INF);
+    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
+        if beta <= 0 {
+            return 0;
+        }
+        (alpha, floor) = (0, 0);
+    }
+    debug_assert!(search.excluded[ply].is_none());
+    alpha = alpha.max(-MATE_SCORE + ply as i32);
+    let beta = beta.min(MATE_SCORE - ply as i32 - 1);
+    if alpha >= beta {
+        cold_path();
+        return alpha.max(floor);
+    }
+    quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check: false }), Some(mv)).max(floor)
+}
+
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -2696,7 +2773,7 @@ fn negamax_body(
 
         let mut score;
         if idx == 0 {
-            score = -negamax(
+            score = -search_child(
                 board,
                 depth - 1 + extension,
                 -beta,
@@ -2706,9 +2783,8 @@ fn negamax_body(
                 engine,
                 rep_stack,
                 child_key,
-                Some(mv),
-                true,
-                Some(gives_check),
+                mv,
+                gives_check,
                 !pv_node && !cut_node,
             );
         } else {
@@ -2771,7 +2847,7 @@ fn negamax_body(
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
-            score = -negamax(
+            score = -search_child(
                 board,
                 reduced_depth,
                 -alpha - 1,
@@ -2781,14 +2857,13 @@ fn negamax_body(
                 engine,
                 rep_stack,
                 child_key,
-                Some(mv),
-                true,
-                Some(gives_check),
+                mv,
+                gives_check,
                 reduced || !cut_node,
             );
 
             if reduced && score > alpha && !search.stop {
-                score = -negamax(
+                score = -search_child(
                     board,
                     depth - 1,
                     -alpha - 1,
@@ -2798,15 +2873,14 @@ fn negamax_body(
                     engine,
                     rep_stack,
                     child_key,
-                    Some(mv),
-                    true,
-                    Some(gives_check),
+                    mv,
+                    gives_check,
                     !cut_node,
                 );
             }
 
             if score > alpha && score < beta && !search.stop {
-                score = -negamax(
+                score = -search_child(
                     board,
                     depth - 1,
                     -beta,
@@ -2816,9 +2890,8 @@ fn negamax_body(
                     engine,
                     rep_stack,
                     child_key,
-                    Some(mv),
-                    true,
-                    Some(gives_check),
+                    mv,
+                    gives_check,
                     false,
                 );
             }
