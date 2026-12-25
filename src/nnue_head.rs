@@ -1672,7 +1672,12 @@ pub(crate) mod kernels {
                     let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
                     let ld = |p: *const i16| _mm512_loadu_si512(p as *const __m512i);
                     let row = |r: &T| r as *const T as *const i16;
-                    let mut delta = |o: usize| {
+                    // The lanes `o..o + 32`, updated, stored and clamped to
+                    // 0..=255; `second` lanes (a pair's `b`) from above only,
+                    // unless the output sum needs them: `a >= 0`, so with
+                    // `b < 0` the rounded product is <= 0 and `packus` below
+                    // makes it 0 all the same.
+                    let mut delta = |o: usize, second: bool| {
                         let mut v = ld(src.as_ptr().add(o));
                         if T::NARROW {
                             v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
@@ -1686,7 +1691,8 @@ pub(crate) mod kernels {
                         }
 
                         _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
-                        _mm512_min_epi16(_mm512_max_epi16(v, lo), hi)
+                        let top = _mm512_min_epi16(v, hi);
+                        if second && !DOT { top } else { _mm512_max_epi16(top, lo) }
                     };
                     // packus interleaves its two sources per 128-bit lane (8
                     // bytes each): qwords x0.0 x1.0 x0.1 x1.1 ... This order
@@ -1705,7 +1711,7 @@ pub(crate) mod kernels {
                     macro_rules! step {
                         ($i:expr) => {{
                             let o = 2 * $i;
-                            [delta(o), delta(o + 32), delta(o + 64), delta(o + 96)]
+                            [delta(o, false), delta(o + 32, true), delta(o + 64, false), delta(o + 96, true)]
                         }};
                     }
                     macro_rules! activate {
@@ -2025,7 +2031,11 @@ pub(crate) mod kernels {
                     _mm512_storeu_si512(acc.add(o[k]) as *mut __m512i, v);
                     _mm512_storeu_si512(out.add(o[k]) as *mut __m512i, v);
                     if ACT {
-                        d[k] = _mm512_min_epi16(_mm512_max_epi16(v, lo), hi);
+                        // As in `update_pw512`: no lower clamp for the second lanes.
+                        d[k] = _mm512_min_epi16(v, hi);
+                        if DOT || k < 2 {
+                            d[k] = _mm512_max_epi16(d[k], lo);
+                        }
                         if DOT {
                             let cw = _mm512_mullo_epi16(d[k], _mm512_loadu_si512(w.w.as_ptr().add(o[k]) as *const __m512i));
                             sum[k] = _mm512_dpwssd_epi32(sum[k], cw, d[k]);
