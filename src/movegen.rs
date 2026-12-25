@@ -675,7 +675,7 @@ pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
     let mut b = p[4];
     while b != 0 {
         let s = b.trailing_zeros() as usize;
-        all |= bishop_attacks(s, occ) | rook_attacks(s, occ);
+        all |= crate::bitboard::Onto::new(s, !0, !0).sliders(occ);
         b &= b - 1;
     }
     if p[5] != 0 {
@@ -957,9 +957,7 @@ pub(crate) fn is_square_attacked(board: &Board, sq: u8, by: Color) -> bool {
 /// board's real occupancy (e.g. with the moving king lifted off).
 #[inline(always)]
 pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64) -> bool {
-    use crate::bitboard::{
-        bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS,
-    };
+    use crate::bitboard::{KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
 
     let c = color_index(by);
     let bb = &board.bb;
@@ -969,7 +967,7 @@ pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64)
     // piece costs more branches than the two lookups it saves.
     let p = &bb.pieces[c];
     let leapers = (PAWN_ATTACKERS[c][s] & p[0]) | (KNIGHT_ATTACKS[s] & p[1]) | (KING_ATTACKS[s] & p[5]);
-    let sliders = (bishop_attacks(s, occ) & (p[2] | p[4])) | (rook_attacks(s, occ) & (p[3] | p[4]));
+    let sliders = crate::bitboard::Onto::new(s, p[2] | p[4], p[3] | p[4]).sliders(occ);
     leapers | sliders != 0
 }
 
