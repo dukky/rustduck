@@ -164,10 +164,11 @@ impl CorrIdx {
 
 #[derive(Clone, Copy)]
 pub(crate) struct CorrectionHistory {
-    /// [side to move][CK_* slice][key slot]
-    tables: [[[i16; CORR_SIZE]; CK_COUNT]; 2],
-    /// [side to move][piece_index(moved piece) * 64 + to]
-    cont: [[i16; 12 * 64]; 2],
+    /// [CK_* slice][key slot][side to move]. A move leaves most slices as they
+    /// are, so a node finds these entries in the lines its parent loaded.
+    tables: [[[i16; 2]; CORR_SIZE]; CK_COUNT],
+    /// [piece_index(moved piece) * 64 + to]; the piece tells the side to move.
+    cont: [i16; 12 * 64],
 }
 
 impl CorrectionHistory {
@@ -178,20 +179,20 @@ impl CorrectionHistory {
 
     pub(crate) fn clear(&mut self) {
         self.tables.as_flattened_mut().as_flattened_mut().fill(0);
-        self.cont.as_flattened_mut().fill(0);
+        self.cont.fill(0);
     }
 
     /// Correction in centipawns for the side to move.
     #[inline]
     fn correction(&self, idx: &CorrIdx) -> i32 {
-        let t = &self.tables[idx.stm];
+        let t = &self.tables;
         let weights = corr_weights();
         let mut sum = 0i32;
         for k in 0..CK_COUNT {
-            sum += weights[k] * t[k][idx.slots[k] as usize] as i32;
+            sum += weights[k] * t[k][idx.slots[k] as usize][idx.stm] as i32;
         }
         if let Some(i) = idx.cont {
-            sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
+            sum += crate::tunables::corr_weight_cont() * self.cont[i as usize] as i32;
         }
         sum >> CORR_WEIGHT_SHIFT
     }
@@ -200,9 +201,8 @@ impl CorrectionHistory {
     /// before the net runs, whose evaluation then hides the loads.
     #[inline(always)]
     fn prefetch(&self, idx: &CorrIdx) {
-        let t = &self.tables[idx.stm];
-        for k in 0..CK_COUNT {
-            crate::tt::prefetch_line(&t[k][idx.slots[k] as usize]);
+        for (k, t) in self.tables.iter().enumerate() {
+            crate::tt::prefetch_line(&t[idx.slots[k] as usize]);
         }
     }
 
@@ -222,12 +222,11 @@ impl CorrectionHistory {
             let v = *e as i32;
             *e = (v + bonus - v * bonus.abs() / limit).clamp(-limit, limit) as i16;
         }
-        let t = &mut self.tables[idx.stm];
-        for k in 0..CK_COUNT {
-            gravity(&mut t[k][idx.slots[k] as usize], bonus);
+        for (k, t) in self.tables.iter_mut().enumerate() {
+            gravity(&mut t[idx.slots[k] as usize][idx.stm], bonus);
         }
         if let Some(i) = idx.cont {
-            gravity(&mut self.cont[idx.stm][i as usize], bonus);
+            gravity(&mut self.cont[i as usize], bonus);
         }
     }
 }
