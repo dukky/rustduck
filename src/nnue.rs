@@ -1615,15 +1615,12 @@ fn diff_rows<'a, 'b, R: FtRow>(
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const NEAR_ROWS: usize = 4;
 
-/// Whether refreshes near their entry leave it: not timed with the 512-bit
-/// kernel or on AArch64.
+/// Whether refreshes near their entry leave it: not on AArch64, whose kernels
+/// always write it.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 fn spares_entries() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return head::kernels::pw512() == 0;
-    #[cfg(not(target_arch = "x86_64"))]
-    false
+    cfg!(target_arch = "x86_64")
 }
 
 /// `refresh_cached` by the one-pass kernel; with `act` also the head's
