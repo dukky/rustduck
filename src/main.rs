@@ -12,6 +12,8 @@ mod movegen;
 mod nnue;
 mod picklist;
 mod psqt;
+#[cfg(feature = "pruneprobe")]
+mod pruneprobe;
 mod search;
 mod syzygy;
 mod tt;
@@ -1569,6 +1571,11 @@ fn uci_main() {
         }
         if cmd.starts_with("position") {
             handle_position(cmd, &mut board, &mut engine);
+            continue;
+        }
+        #[cfg(feature = "pruneprobe")]
+        if let Some(args) = cmd.strip_prefix("pruneprobe ") {
+            pruneprobe::configure(args);
             continue;
         }
         if cmd == "go" || cmd.starts_with("go ") {

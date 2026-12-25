@@ -2418,7 +2418,8 @@ fn negamax_body(
         && beta - alpha <= 1
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
-        && crate::tunables::lmp_hist_mul_16() == 0;
+        && crate::tunables::lmp_hist_mul_16() == 0
+        && !cfg!(feature = "pruneprobe");
     let node_futility = static_eval.map_or(i32::MAX, |se| {
         se + crate::tunables::futility_base() + engine.search_params.futility_margin_d1 * depth / 2
     });
@@ -2552,6 +2553,79 @@ fn negamax_body(
                 0
             };
 
+        #[cfg(feature = "pruneprobe")]
+        if quiet
+            && !prune_exempt
+            && !in_check
+            && beta - alpha <= 1
+            && idx > 0
+            && best > -(MATE_SCORE - 1000)
+            && ply + 2 < MAX_PLY
+            && !search.stop
+            && crate::pruneprobe::sample(depth)
+        {
+            let p = &engine.search_params;
+            let checks = CheckInfo::new(board).gives_check(board, mv);
+            let good = quiet_history > 0 || quiet_continuation > 0;
+            let lmp = match depth {
+                1 => idx >= p.lmp_limit_d1,
+                2 => idx >= p.lmp_limit_d2,
+                3 => idx >= p.lmp_limit_d3,
+                _ => false,
+            };
+            let fut = depth <= crate::tunables::futility_max_depth() && node_futility <= alpha && !checks;
+            let loss = see(board, mv);
+            let exch = depth <= crate::tunables::see_quiet_max_depth() && loss < -crate::tunables::see_quiet_margin() * depth * depth;
+            let line = format!(
+                "{} {depth} {idx} {} {loss} {} {coupled_history} {} {} {} {} {}",
+                crate::pruneprobe::rate_at(depth),
+                static_eval.map_or(99999, |se| se - alpha),
+                good as u8,
+                checks as u8,
+                cut_node as u8,
+                (tt_pv && !pv_node) as u8,
+                improving as u8,
+                lmp as u8 + 2 * fut as u8 + 4 * exch as u8,
+            );
+            let mut arm = |full: bool| {
+                crate::pruneprobe::in_child(|| {
+                    let start = search.nodes;
+                    search.node_limit = start + crate::pruneprobe::ARM_NODES;
+                    let undo = board.make_move(mv);
+                    let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
+                    rep_stack.push(child_key);
+                    let check = board.is_in_check(board.side_to_move);
+                    let mut r = 0;
+                    if !full && depth >= engine.search_params.lmr_min_depth && idx >= engine.search_params.lmr_min_move_index {
+                        let p = &engine.search_params;
+                        let late = LateQuiet {
+                            extra: depth >= p.lmr_extra_depth && idx >= p.lmr_extra_move_index,
+                            gives_check: check,
+                            history: if good { crate::tunables::lmr_priority_1024() } else { 0 },
+                            cut_node,
+                            pv_node,
+                            was_pv: tt_pv && !pv_node,
+                            improving,
+                            near_alpha: !check
+                                && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                        };
+                        r = whole_plies(late.reduction(engine.lmr_table[(depth as usize).min(63)][idx.min(63)], depth, p), depth);
+                    }
+                    let mut go = |d: i32, cut: bool| {
+                        -negamax(board, d, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, child_key, Some(mv), true, Some(check), cut)
+                    };
+                    let mut score = go((depth - 1 - r).max(0), r > 0 || !cut_node);
+                    if r > 0 && score > alpha {
+                        score = go(depth - 1, !cut_node);
+                    }
+                    crate::pruneprobe::row(&format!("{} {} {}", (score > alpha) as u8, search.nodes - start, search.stop as u8), full);
+                });
+            };
+            crate::pruneprobe::row(&line, true);
+            arm(true);
+            arm(false);
+        }
+
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2580,7 +2654,7 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if crate::tunables::lmp_hist_mul_16() == 0 && !cfg!(feature = "pruneprobe") {
                     picker.bufs.quiets.clear();
                 }
                 continue;
