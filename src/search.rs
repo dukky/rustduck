@@ -4,7 +4,7 @@ use crate::picklist::QuietInputs;
 use super::*;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 // Singular extensions: minimum depth, and singular-beta margin per ply of depth.
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
@@ -426,11 +426,32 @@ pub(crate) struct SmpShared {
     node_limit: u64,
     /// The main thread's last completed depth; helpers start above it.
     main_depth: AtomicI32,
+    /// The deepest iteration any helper finished: depth, score, best move.
+    deepest: Mutex<Option<(i32, i32, Move)>>,
 }
 
 impl SmpShared {
     fn new(node_limit: u64) -> Self {
-        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0) }
+        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0), deepest: Mutex::new(None) }
+    }
+
+    /// A helper finished an iteration.
+    #[cold]
+    #[inline(never)]
+    fn finished(&self, depth: i32, score: i32, mv: Move) {
+        let mut deepest = self.deepest.lock().unwrap();
+        if deepest.is_none_or(|(d, ..)| depth > d) {
+            *deepest = Some((depth, score, mv));
+        }
+    }
+
+    /// The helpers' deepest iteration, if it is deeper than the main thread's
+    /// `depth` and that one's `score` is not a proven result.
+    #[cold]
+    #[inline(never)]
+    fn deeper_than(&self, depth: i32, score: i32) -> Option<(i32, i32, Move)> {
+        let proven = score.abs() >= syzygy::TB_WIN - MAX_PLY as i32;
+        self.deepest.lock().unwrap().filter(|&(d, ..)| d > depth && !proven)
     }
 }
 
@@ -1478,7 +1499,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     // Lazy SMP: with Threads > 1, helper threads run their own iterative
     // deepening from the root on the shared TT until this (main) thread's
-    // search ends. The main thread alone manages time and picks the move.
+    // search ends. The main thread alone manages time; the thread that
+    // finished the deepest iteration picks the move.
     let threaded = engine.threads > 1;
     let mut helpers = Vec::new();
     let mut helper_inputs = Vec::new();
@@ -1580,6 +1602,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     } else {
         run_main();
     }
+    // A helper that finished a deeper iteration than this thread knows better:
+    // play its move. A mate or tablebase score of our own stands.
+    if let Some((d, score, mv)) = smp.as_ref().and_then(|smp| smp.deeper_than(completed_depth, best_score)) {
+        (completed_depth, best_score, best_move) = (d, score, Some(mv));
+        if !QUIET_SEARCH.with(|q| q.get()) {
+            reported_nodes = search.total_nodes();
+            print_info(d, score, reported_nodes, start.elapsed().as_millis() as u64, best_move);
+        }
+    }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
     // Include unfinished iterations and the helpers' final batches. A separate
@@ -1669,7 +1700,8 @@ fn take_helpers(engine: &mut EngineState) -> Vec<crate::hugebox::HugeBox<EngineS
 
 /// A Lazy SMP helper: iterative deepening from the root on the shared TT,
 /// with its own history, killers and eval cache, until the main thread
-/// stops it. Its results reach the main thread only through the TT.
+/// stops it. Its results reach the main thread through the TT; the deepest
+/// finished iteration of all helpers can also choose the move.
 /// Helpers keep level with the main thread: each iteration starts above
 /// the main thread's last completed depth, odd-numbered helpers one ply
 /// further ahead, so the threads spread over two depths instead of all
@@ -1705,6 +1737,7 @@ fn helper_search(
         best_score = score;
         last_depth = d;
         if let Some(m) = mv {
+            smp.finished(d, score, m);
             if let Some(pos) = root_moves.iter().position(|x| *x == m) {
                 root_moves.swap(0, pos);
             }
