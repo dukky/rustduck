@@ -1169,11 +1169,11 @@ struct SearchParams {
 impl Default for SearchParams {
     fn default() -> Self {
         Self {
-            futility_margin_d1: 75,
+            futility_margin_d1: 101,
             reverse_futility_margin_d1: 43,
-            reverse_futility_margin_d2: 90,
-            reverse_futility_margin_d3: 249,
-            null_reduction_base_1024: 4608,
+            reverse_futility_margin_d2: 127,
+            reverse_futility_margin_d3: 326,
+            null_reduction_base_1024: 5798,
             null_reduction_depth_1024: 259,
             threat_history: true,
             threat_escape_bonus: 8085,
@@ -1520,11 +1520,11 @@ fn uci_main() {
             // (`--features tune`) so GUI users do not change them; `setoption`
             // still accepts them in every build (scripts, tests).
             if cfg!(feature = "tune") {
-                println!("option name FutilityMarginD1 type spin default 75 min 0 max 500");
+                println!("option name FutilityMarginD1 type spin default 101 min 0 max 500");
                 println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
-                println!("option name ReverseFutilityMarginD2 type spin default 90 min 0 max 700");
-                println!("option name ReverseFutilityMarginD3 type spin default 249 min 0 max 900");
-                println!("option name NmpBase1024 type spin default 4608 min 1024 max 7168");
+                println!("option name ReverseFutilityMarginD2 type spin default 127 min 0 max 700");
+                println!("option name ReverseFutilityMarginD3 type spin default 326 min 0 max 900");
+                println!("option name NmpBase1024 type spin default 5798 min 1024 max 7168");
                 println!("option name ThreatHistory type check default true");
                 println!("option name ThreatEscapeBonus type spin default 8085 min 0 max 30000");
                 println!("option name NmpDepthMul1024 type spin default 259 min 64 max 640");

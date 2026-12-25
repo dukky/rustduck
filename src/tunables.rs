@@ -86,7 +86,7 @@ tunables! {
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
-    see_quiet_margin, "SeeQuietMargin", 17, 5, 60;
+    see_quiet_margin, "SeeQuietMargin", 24, 5, 60;
     see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
     rfp_deep_step, "RfpDeepStep", 91, 40, 200;
@@ -99,7 +99,7 @@ tunables! {
     // gives the same mean reduction (2.21 plies) as the table that was rounded to whole plies
     // with base 500, measured on the same 3.4M late quiets.
     lmr_table_div, "LmrTableDiv", 1940, 1200, 3500;
-    lmr_table_base, "LmrTableBase", -260, -1500, 1000;
+    lmr_table_base, "LmrTableBase", -396, -1500, 1000;
     // LMR adjustments, 1/1024 ply each.
     lmr_extra_1024, "LmrExtra1024", 1143, 0, 2048;
     lmr_check_1024, "LmrCheck1024", 963, 0, 2048;
