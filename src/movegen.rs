@@ -700,7 +700,7 @@ pub(crate) struct CheckInfo {
 
 impl CheckInfo {
     pub(crate) fn new(board: &Board) -> Self {
-        use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        use crate::bitboard::{bishop_attacks, rook_attacks, BETWEEN, EMPTY_BISHOP, EMPTY_ROOK, KNIGHT_ATTACKS, PAWN_ATTACKERS};
 
         let c = color_index(board.side_to_move);
         let bb = &board.bb;
@@ -717,20 +717,13 @@ impl CheckInfo {
 
         // Our sliders on an empty-board line with the king; a lone own piece
         // between one of them and the king is a discovered-check candidate.
-        let king_bit = 1u64 << king;
-        let mut snipers = (bishop_attacks(k, 0) & diag) | (rook_attacks(k, 0) & ortho);
+        let mut snipers = (EMPTY_BISHOP[k] & diag) | (EMPTY_ROOK[k] & ortho);
         let mut discoverers = 0u64;
         while snipers != 0 {
             let s = snipers.trailing_zeros() as usize;
             snipers &= snipers - 1;
-            let s_bit = 1u64 << s;
-            let between = if bishop_attacks(k, 0) & s_bit != 0 {
-                bishop_attacks(k, s_bit) & bishop_attacks(s, king_bit)
-            } else {
-                rook_attacks(k, s_bit) & rook_attacks(s, king_bit)
-            };
-            let blockers = between & occ;
-            if blockers.count_ones() == 1 && blockers & bb.occ[c] != 0 {
+            let blockers = BETWEEN[k][s] & occ;
+            if blockers & blockers.wrapping_sub(1) == 0 && blockers & bb.occ[c] != 0 {
                 discoverers |= blockers;
             }
         }

@@ -2686,13 +2686,16 @@ fn negamax_body(
                 prefetch_child(key, board, next, engine);
             }
         }
+        // From the node's own view of the enemy king, so that a move costs a
+        // bit test, not two slider lookups over its own occupancy.
+        let gives_check = check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv);
         let undo = board.make_move(mv);
+        debug_assert_eq!(gives_check, board.is_in_check(board.side_to_move));
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
-        let gives_check = board.is_in_check(board.side_to_move);
 
         let mut score;
         if idx == 0 {
