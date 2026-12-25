@@ -111,6 +111,21 @@ tunables! {
     // taken away on an empty one.
     lmr_full_1024, "LmrFull1024", 0, -2048, 2048;
     margin_full_pct, "MarginFullPct", -8, -80, 80;
+    // Second values for deep nodes, 0 = the same as everywhere. They come in from 12 plies of
+    // remaining depth and count in full from 14 (`deep` in search.rs). Added there to: the late
+    // move reduction (1/1024 ply, and % of the table's value), its cut-node and former-PV terms,
+    // the null-move reduction (1/1024 ply); the singular margin (1/16 cp per ply), the double
+    // extension margin (cp), the plies x4 a singular ply costs, what the singular test leaves
+    // out before it halves the depth (plies).
+    deep_lmr_1024, "DeepLmr1024", 0, -2048, 2048;
+    deep_lmr_pct, "DeepLmrPct", 0, -60, 60;
+    deep_cut_node_1024, "DeepCutNode1024", 0, -2240, 2240;
+    deep_tt_pv_1024, "DeepTtPv1024", 0, -2048, 2048;
+    deep_nmp_1024, "DeepNmp1024", 0, -4096, 4096;
+    deep_se_margin_16, "DeepSeMargin16", 0, -28, 80;
+    deep_se_double, "DeepSeDouble", 0, -48, 200;
+    deep_se_path_x4, "DeepSePathX4", 0, -6, 24;
+    deep_se_verify, "DeepSeVerify", 0, -8, 8;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:

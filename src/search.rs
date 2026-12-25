@@ -730,6 +730,14 @@ fn by_fullness(margin: i32, full: i32) -> i32 {
     margin + margin * crate::tunables::margin_full_pct() * full / (100 * FULL_SPAN)
 }
 
+/// How much of its deep value a node takes, in thirds: none below 12 plies of
+/// remaining depth, all from 14. The Deep* settings are 0, so today it changes nothing.
+const DEEP_ALL: i32 = 3;
+#[inline(always)]
+fn deep(depth: i32) -> i32 {
+    (depth - 11).clamp(0, DEEP_ALL)
+}
+
 /// What late move reductions look at for one quiet move.
 struct LateQuiet {
     /// Deep and late enough for the extra term.
@@ -747,6 +755,16 @@ struct LateQuiet {
 }
 
 impl LateQuiet {
+    /// What a deep node adds, in 1/1024 ply.
+    #[inline(always)]
+    fn deep_part(&self, base: i32) -> i32 {
+        use crate::tunables as t;
+        let when = |on: bool, term: i32| if on { term } else { 0 };
+        t::deep_lmr_1024() + base * t::deep_lmr_pct() / 100
+            + when(self.cut_node, t::deep_cut_node_1024())
+            - when(self.was_pv, t::deep_tt_pv_1024())
+    }
+
     /// The reduction in 1/1024 ply: `base`, the table's value, and every term
     /// in the same unit. Rounded only by `whole_plies`.
     #[inline(always)]
@@ -770,7 +788,7 @@ impl LateQuiet {
         r += when(!self.improving, p.lmr_not_improving * t::LMR_ONE + t::lmr_not_improving_1024());
         // This is where a reduction hides a fail high.
         r -= when(self.near_alpha, t::lmr_child_eval_1024());
-        r
+        r + self.deep_part(base) * deep(depth) / DEEP_ALL
     }
 }
 
@@ -2261,7 +2279,10 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let p = &engine.search_params;
-            let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE;
+            let reduction = (p.null_reduction_base_1024
+                + depth * p.null_reduction_depth_1024
+                + crate::tunables::deep_nmp_1024() * deep(depth) / DEEP_ALL)
+                / crate::tunables::LMR_ONE;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2483,7 +2504,9 @@ fn negamax_body(
         // ~40% of the depth-16 tree. Over budget the node skips the
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
-            i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
+            i32::from(search.se_ext[ply])
+                * (DEEP_ALL * crate::tunables::se_path_plies_x4() + crate::tunables::deep_se_path_x4() * deep(depth))
+                < DEEP_ALL * 4 * ply as i32;
         if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             cold_path();
             if let Some(entry) = tt_entry {
@@ -2493,14 +2516,16 @@ fn negamax_body(
                     && entry.depth as i32 >= depth - crate::tunables::se_tt_depth_slack()
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
-                    let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    let margin_16 = crate::tunables::se_margin_per_depth_16()
+                        + crate::tunables::deep_se_margin_16() * deep(depth) / DEEP_ALL;
+                    let singular_beta = tt_score - margin_16 * depth / 16;
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
                     let s = negamax(
                         board,
-                        (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
+                        (depth - crate::tunables::se_verify_depth_offset() - crate::tunables::deep_se_verify() * deep(depth) / DEEP_ALL) / 2 - in_check as i32,
                         singular_beta - 1,
                         singular_beta,
                         ply,
@@ -2518,7 +2543,7 @@ fn negamax_body(
                         return 0;
                     }
                     if s < singular_beta {
-                        extension = singular_plies(singular_beta - s, pv_node);
+                        extension = singular_plies(singular_beta - s - crate::tunables::deep_se_double() * deep(depth) / DEEP_ALL, pv_node);
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
@@ -3798,8 +3823,11 @@ mod tests {
             // Expected all-nodes (neither cut nor PV node), PLAIN among them,
             // carry a depth-scaled term of their own, 0 by default.
             let all_node = t::lmr_all_node_slope_1024() * (depth as i32 - t::lmr_all_node_min_depth()).max(0);
-            assert_eq!(PLAIN.reduction(base, depth as i32, &p), base + all_node);
-            let r = |q: LateQuiet| q.reduction(base, depth as i32, &p) - base - all_node;
+            // The deep part comes on top, a third of it for each ply from 12 on.
+            let steps = [(3, 0), (6, 0), (12, 1), (30, 3)].into_iter().find(|s| s.0 == depth).unwrap().1;
+            let own = |q: &LateQuiet| q.reduction(base, depth as i32, &p) - q.deep_part(base) * steps / 3;
+            assert_eq!(own(&PLAIN), base + all_node);
+            let r = |q: LateQuiet| own(&q) - base - all_node;
             assert_eq!(r(LateQuiet { extra: true, ..PLAIN }), t::lmr_extra_1024());
             assert_eq!(r(LateQuiet { gives_check: true, ..PLAIN }), -t::lmr_check_1024());
             assert_eq!(r(LateQuiet { history: 77, ..PLAIN }), -77);
@@ -3809,6 +3837,12 @@ mod tests {
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
         }
+    }
+
+    #[test]
+    fn deep_values_come_in_from_twelve_to_fourteen_plies() {
+        let shares: Vec<i32> = [0, 5, 11, 12, 13, 14, 15, 60].into_iter().map(deep).collect();
+        assert_eq!(shares, [0, 0, 0, 1, 2, 3, 3, 3]);
     }
 
     /// A term of x / 1024 ply must change the whole-ply reduction for about
