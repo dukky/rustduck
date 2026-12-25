@@ -2372,6 +2372,11 @@ fn negamax_body(
         }
     }
 
+    // The TT move is searched first: its child's entries arrive while the
+    // moves are generated and the exchanges worked out.
+    if let (Some(mv), None) = (tt_move, excluded) {
+        prefetch_child(key, board, mv, engine);
+    }
     let counter_move = counter_move_for(engine, board.side_to_move, prev_move);
     let killers = search.killers[ply];
     let pawn_slot = pawn_slot(board);
@@ -3066,6 +3071,9 @@ fn quiescence(
         }
     }
 
+    if let Some(mv) = tt_move {
+        prefetch_child(key, board, mv, engine);
+    }
     board.generate_legal_moves(!in_check, &mut search.move_buf);
     if search.move_buf.is_empty() {
         if in_check {
