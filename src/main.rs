@@ -694,7 +694,7 @@ impl Board {
         let Some(king_sq) = self.king_square(color) else {
             return st;
         };
-        use crate::bitboard::{BETWEEN, EMPTY_BISHOP, EMPTY_ROOK, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        use crate::bitboard::{BETWEEN, empty_bishop, empty_rook, king_attacks, knight_attacks, pawn_attackers};
 
         let c = color_index(color);
         let e = 1 - c;
@@ -704,9 +704,9 @@ impl Board {
         let own = bb.occ[c];
         let occ = own | bb.occ[e];
 
-        let mut leapers = (PAWN_ATTACKERS[e][k] & bb.pieces[e][0])
-            | (KNIGHT_ATTACKS[k] & bb.pieces[e][1])
-            | (KING_ATTACKS[k] & bb.pieces[e][5]);
+        let mut leapers = (pawn_attackers(e, k) & bb.pieces[e][0])
+            | (knight_attacks(k) & bb.pieces[e][1])
+            | (king_attacks(k) & bb.pieces[e][5]);
         while leapers != 0 {
             let sq = leapers.trailing_zeros() as u8;
             leapers &= leapers - 1;
@@ -719,7 +719,7 @@ impl Board {
         let ortho = bb.pieces[e][3] | bb.pieces[e][4];
         // Enemy sliders on an empty-board line with the king: with nothing
         // between, a checker; with exactly one own piece between, a pin.
-        let mut snipers = (EMPTY_BISHOP[k] & diag) | (EMPTY_ROOK[k] & ortho);
+        let mut snipers = (empty_bishop(k) & diag) | (empty_rook(k) & ortho);
         let mut slot = 0;
         while snipers != 0 {
             let s = snipers.trailing_zeros() as usize;
@@ -747,7 +747,7 @@ impl Board {
         let Some(king_sq) = self.king_square(color) else {
             return (check_count, evasion_mask, pin_masks);
         };
-        use crate::bitboard::{DIAG_RAYS, KING_ATTACKS, KNIGHT_ATTACKS, ORTHO_RAYS, PAWN_ATTACKERS};
+        use crate::bitboard::{DIAG_RAYS, king_attacks, knight_attacks, ORTHO_RAYS, pawn_attackers};
 
         let c = color_index(color);
         let e = 1 - c;
@@ -758,9 +758,9 @@ impl Board {
         let occ = own | bb.occ[e];
 
         // Leaper checkers: the evasion target is the checker's square.
-        let mut leapers = (PAWN_ATTACKERS[e][k] & bb.pieces[e][0])
-            | (KNIGHT_ATTACKS[k] & bb.pieces[e][1])
-            | (KING_ATTACKS[k] & bb.pieces[e][5]);
+        let mut leapers = (pawn_attackers(e, k) & bb.pieces[e][0])
+            | (knight_attacks(k) & bb.pieces[e][1])
+            | (king_attacks(k) & bb.pieces[e][5]);
         while leapers != 0 {
             let sq = leapers.trailing_zeros() as u8;
             leapers &= leapers - 1;
@@ -832,14 +832,14 @@ impl Board {
     #[cold]
     #[inline(never)]
     fn ep_legal(&self, pushed_to: u8, capturer: Color, mut pawns: u64) -> bool {
-        use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        use crate::bitboard::{bishop_attacks, rook_attacks, knight_attacks, pawn_attackers};
         let Some(king) = self.king_square(capturer) else { return true };
         let k = king as usize;
         let e = color_index(capturer.opposite());
         let enemy = &self.bb.pieces[e];
         let pushed = 1u64 << pushed_to;
         let target = if capturer == Color::White { pushed << 8 } else { pushed >> 8 };
-        if (PAWN_ATTACKERS[e][k] & enemy[0] & !pushed) | (KNIGHT_ATTACKS[k] & enemy[1]) != 0 {
+        if (pawn_attackers(e, k) & enemy[0] & !pushed) | (knight_attacks(k) & enemy[1]) != 0 {
             return false;
         }
         while pawns != 0 {
@@ -1045,14 +1045,14 @@ impl Board {
         let mut ep_legal_from = 0u64;
         if let Some(ep) = self.en_passant {
             cold_path();
-            use crate::bitboard::PAWN_ATTACKERS;
+            use crate::bitboard::pawn_attackers;
             let c = color_index(side);
             let ep_bit = square_mask(ep);
             let mut pawns = self.bb.pieces[c][0];
             while pawns != 0 {
                 let sq = pawns.trailing_zeros() as u8;
                 pawns &= pawns - 1;
-                if PAWN_ATTACKERS[1 - c][sq as usize] & ep_bit != 0 {
+                if pawn_attackers(1 - c, sq as usize) & ep_bit != 0 {
                     let mv = Move::new(sq, ep, None, true, false);
                     let undo = self.make_move(mv);
                     let legal = !self.is_in_check(side);

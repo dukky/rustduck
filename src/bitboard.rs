@@ -153,10 +153,6 @@ const fn build_ray_table(dirs: [(i32, i32); 4]) -> [[u64; 64]; 4] {
     t
 }
 
-pub(crate) static KNIGHT_ATTACKS: [u64; 64] = build_knight_table();
-pub(crate) static KING_ATTACKS: [u64; 64] = build_king_table();
-pub(crate) static PAWN_ATTACKERS: [[u64; 64]; 2] = build_pawn_attacker_table();
-
 /// Directional ray tables. The first two directions of each set run toward
 /// higher bit indices (blocker found via trailing_zeros), the last two toward
 /// lower ones (leading_zeros).
@@ -164,20 +160,6 @@ pub(crate) static DIAG_RAYS: [[u64; 64]; 4] =
     build_ray_table([(1, 1), (-1, 1), (1, -1), (-1, -1)]);
 pub(crate) static ORTHO_RAYS: [[u64; 64]; 4] =
     build_ray_table([(0, 1), (1, 0), (0, -1), (-1, 0)]);
-
-const fn ray_union(t: &[[u64; 64]; 4]) -> [u64; 64] {
-    let mut out = [0u64; 64];
-    let mut sq = 0;
-    while sq < 64 {
-        out[sq] = t[0][sq] | t[1][sq] | t[2][sq] | t[3][sq];
-        sq += 1;
-    }
-    out
-}
-
-/// Bishop and rook attacks on an empty board.
-pub(crate) static EMPTY_BISHOP: [u64; 64] = ray_union(&DIAG_RAYS);
-pub(crate) static EMPTY_ROOK: [u64; 64] = ray_union(&ORTHO_RAYS);
 
 /// Squares strictly between two squares on a common line (else empty).
 pub(crate) static BETWEEN: [[u64; 64]; 64] = {
@@ -205,165 +187,201 @@ pub(crate) static BETWEEN: [[u64; 64]; 64] = {
     t
 };
 
-/// Magic-bitboard slider lookup ("plain" magics). Multipliers were found
-/// offline with a fixed-seed search; the attack table itself is built at
-/// compile time, so there is no runtime init and no lazy-init check.
+/// All that the search looks up about one square, in one cache line: 4 KB in
+/// all. As a table per piece the same took 5 KB and up to six lines a square, and the
+/// search keeps losing its lines to the net's rows.
 #[derive(Copy, Clone)]
-struct Magic {
-    mask: u64,
-    magic: u64,
-    offset: u32,
-    shift: u32,
+#[repr(C, align(64))]
+struct Square {
+    /// The lines through the square, without it. Slider attacks are computed
+    /// from these: a table of the attacks by occupancy takes 841 KB.
+    diag: u64,
+    anti: u64,
+    file: u64,
+    /// Its bit with the ranks in reverse order.
+    back: u64,
+    knight: u64,
+    king: u64,
+    /// Where a white and a black pawn attack it from.
+    pawns: [u64; 2],
 }
 
-#[rustfmt::skip]
-const ROOK_MAGICS: [u64; 64] = [
-    0x0080008040002018, 0x0040100040002001, 0x09000d0010200040, 0x8080080010008004,
-    0xa280080002340080, 0x2500050024000208, 0x0280010000800200, 0x1100144380220100,
-    0xa92080048c204002, 0x0802804003200080, 0x0108802000100089, 0x8060800800801002,
-    0xa002000822000410, 0x950a001002000824, 0x1202000408010200, 0x02950008408a0100,
-    0x40a0a18000814000, 0x0080848020004011, 0x0800828010002000, 0x0500420010200a00,
-    0x0008818004000802, 0x0000808004000200, 0x0000040001020810, 0x0081120000442081,
-    0x0522400180002090, 0x2800200040401000, 0x402004a180100481, 0x0880420200200810,
-    0x000a040080800800, 0x080a000404001020, 0x0000010400820810, 0x4000d08200004c09,
-    0x0100804000800020, 0xcc01028026004200, 0x0081002001004010, 0x0000800800801000,
-    0x0009800401802800, 0x0002000902000410, 0x0000180144001022, 0x00008100c6002884,
-    0x1200800040008024, 0x2000200050044000, 0x0090882200420010, 0x6a1810200a020040,
-    0x0480040008008080, 0x0206001108160014, 0xc010040200010100, 0x000001018046000c,
-    0x00b0400880042080, 0x0040002010080220, 0x0020004228110100, 0x0150000804004140,
-    0x0028008004000980, 0x0801000804000300, 0x2c80210208900400, 0x0000040130408200,
-    0x4001409100258001, 0x0005004002883021, 0x019041e003001019, 0x8000200900041001,
-    0x4021001002040801, 0x0011000400080201, 0x1600010210408804, 0x2010810084003042,
-];
-#[rustfmt::skip]
-const BISHOP_MAGICS: [u64; 64] = [
-    0x0032482800818200, 0x0819022820450000, 0x4242108204880008, 0x8044404080410224,
-    0x1407104000080100, 0x1b01100210004000, 0x0b0c0888841010c1, 0x08a0108201104020,
-    0x00003888654c0410, 0x0010220202520a00, 0x4003048400820001, 0x1007022082000002,
-    0x3c22040420040a18, 0x3440508820080030, 0x1204208090082100, 0x0000930501012000,
-    0x0010842002d00100, 0x0202000404484208, 0x0008000100410602, 0x0088000404200800,
-    0xa004100202020232, 0x0004200100a01002, 0x0201000208020200, 0x2022010022020200,
-    0x80100410100410b0, 0x3010704848011100, 0x2000380010048320, 0x8068080000202120,
-    0x0001010080104000, 0x4808004120806000, 0x5000821000823008, 0x0004010000504224,
-    0x0088044010040808, 0x0812022000032814, 0xa000280800110202, 0x2882200802010105,
-    0x0508082400024100, 0x8001010200030800, 0x4001260e00019820, 0x0c02040308507180,
-    0x0880884441009000, 0x20a84202a0011000, 0x00010410820c1000, 0x4000002018000108,
-    0x0080091124004a00, 0x0409010302010700, 0x0088128802040040, 0x1801010408801100,
-    0x0184010190110800, 0x0000404208210000, 0x0000120908880000, 0x9006180020884020,
-    0x900000400488410a, 0x0410218401020100, 0x0004d00428008100, 0x0002021404008400,
-    0x0911410150222026, 0x0300202088041040, 0x0100a06124122800, 0x001c042000420200,
-    0x0004018208030400, 0x0044040405080200, 0x040820200402b680, 0x0204200411020410,
-];
-
-const ROOK_DIRS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
-const BISHOP_DIRS: [(i32, i32); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
-/// Sum over squares of 2^popcount(mask): 102400 for rooks, 5248 for bishops.
-const ROOK_TABLE_SIZE: usize = 102_400;
-const SLIDER_TABLE_SIZE: usize = ROOK_TABLE_SIZE + 5_248;
-
-/// Relevant-occupancy mask (ray squares excluding the board edge) when
-/// `mask_only`, otherwise the exact attack set over occupancy `occ`.
-const fn slide(sq: usize, occ: u64, dirs: &[(i32, i32); 4], mask_only: bool) -> u64 {
-    let f0 = (sq % 8) as i32;
-    let r0 = (sq / 8) as i32;
-    let mut att = 0u64;
-    let mut d = 0;
-    while d < 4 {
-        let (df, dr) = dirs[d];
-        let mut f = f0 + df;
-        let mut r = r0 + dr;
-        while f >= 0 && f < 8 && r >= 0 && r < 8 {
-            if mask_only {
-                let nf = f + df;
-                let nr = r + dr;
-                if !(nf >= 0 && nf < 8 && nr >= 0 && nr < 8) {
-                    break;
-                }
-            }
-            let bit = 1u64 << (r * 8 + f);
-            att |= bit;
-            if occ & bit != 0 {
-                break;
-            }
-            f += df;
-            r += dr;
-        }
-        d += 1;
+static SQUARES: [Square; 64] = {
+    let (knight, king, pawns) = (build_knight_table(), build_king_table(), build_pawn_attacker_table());
+    let mut t = [Square { diag: 0, anti: 0, file: 0, back: 0, knight: 0, king: 0, pawns: [0; 2] }; 64];
+    let mut s = 0;
+    while s < 64 {
+        t[s] = Square {
+            diag: DIAG_RAYS[0][s] | DIAG_RAYS[3][s],
+            anti: DIAG_RAYS[1][s] | DIAG_RAYS[2][s],
+            file: ORTHO_RAYS[0][s] | ORTHO_RAYS[2][s],
+            back: (1u64 << s).swap_bytes(),
+            knight: knight[s],
+            king: king[s],
+            pawns: [pawns[0][s], pawns[1][s]],
+        };
+        s += 1;
     }
-    att
-}
-
-const fn build_magics(magics: &[u64; 64], dirs: &[(i32, i32); 4], base: usize) -> [Magic; 64] {
-    let mut out = [Magic { mask: 0, magic: 0, offset: 0, shift: 0 }; 64];
-    let mut offset = base;
-    let mut sq = 0;
-    while sq < 64 {
-        let mask = slide(sq, 0, dirs, true);
-        let bits = mask.count_ones();
-        out[sq] = Magic { mask, magic: magics[sq], offset: offset as u32, shift: 64 - bits };
-        offset += 1usize << bits;
-        sq += 1;
-    }
-    out
-}
-
-static ROOK_MAGIC: [Magic; 64] = build_magics(&ROOK_MAGICS, &ROOK_DIRS, 0);
-static BISHOP_MAGIC: [Magic; 64] = build_magics(&BISHOP_MAGICS, &BISHOP_DIRS, ROOK_TABLE_SIZE);
-
-const fn fill_table(
-    t: &mut [u64; SLIDER_TABLE_SIZE],
-    magics: &[Magic; 64],
-    dirs: &[(i32, i32); 4],
-) {
-    let mut sq = 0;
-    while sq < 64 {
-        let m = magics[sq];
-        // Carry-rippler enumeration of every subset of the mask.
-        let mut sub = 0u64;
-        loop {
-            let idx = m.offset as usize + (sub.wrapping_mul(m.magic) >> m.shift) as usize;
-            t[idx] = slide(sq, sub, dirs, false);
-            sub = sub.wrapping_sub(m.mask) & m.mask;
-            if sub == 0 {
-                break;
-            }
-        }
-        sq += 1;
-    }
-}
-
-const fn build_slider_table() -> [u64; SLIDER_TABLE_SIZE] {
-    let mut t = [0u64; SLIDER_TABLE_SIZE];
-    fill_table(&mut t, &ROOK_MAGIC, &ROOK_DIRS);
-    fill_table(&mut t, &BISHOP_MAGIC, &BISHOP_DIRS);
     t
-}
-
-#[allow(long_running_const_eval)]
-static SLIDER_ATTACKS: [u64; SLIDER_TABLE_SIZE] = build_slider_table();
+};
 
 #[inline(always)]
-fn magic_lookup(m: &Magic, occ: u64) -> u64 {
-    let idx = m.offset as usize + ((occ & m.mask).wrapping_mul(m.magic) >> m.shift) as usize;
-    debug_assert!(idx < SLIDER_TABLE_SIZE);
-    // SAFETY: every `Magic` comes from `build_magics`, where the shifted
-    // product has as many bits as `mask`, and `offset + 2^bits` is at most
-    // the table size (`fill_table`, run at compile time, writes every such
-    // index with a bounds check).
-    unsafe { *SLIDER_ATTACKS.get_unchecked(idx) }
+pub(crate) fn knight_attacks(sq: usize) -> u64 {
+    SQUARES[sq].knight
+}
+
+#[inline(always)]
+pub(crate) fn king_attacks(sq: usize) -> u64 {
+    SQUARES[sq].king
+}
+
+/// Squares from which a pawn of `color` attacks `sq`.
+#[inline(always)]
+pub(crate) fn pawn_attackers(color: usize, sq: usize) -> u64 {
+    SQUARES[sq].pawns[color]
+}
+
+/// Bishop attacks on an empty board.
+#[inline(always)]
+pub(crate) fn empty_bishop(sq: usize) -> u64 {
+    SQUARES[sq].diag | SQUARES[sq].anti
+}
+
+/// Rook attacks on an empty board.
+#[inline(always)]
+pub(crate) fn empty_rook(sq: usize) -> u64 {
+    SQUARES[sq].file | ((0xff << (sq & 56)) ^ (1 << sq))
+}
+
+/// Attacks along a rank, by the occupancy of its six inner squares (the edges
+/// never block anything behind them) and the slider's file.
+static RANK_ATTACKS: [u8; 512] = {
+    let mut t = [0u8; 512];
+    let mut i = 0;
+    while i < 512 {
+        let (occ, file) = ((i / 8) << 1, i % 8);
+        let mut to = file;
+        while to < 7 {
+            to += 1;
+            t[i] |= 1 << to;
+            if occ >> to & 1 != 0 {
+                break;
+            }
+        }
+        to = file;
+        while to > 0 {
+            to -= 1;
+            t[i] |= 1 << to;
+            if occ >> to & 1 != 0 {
+                break;
+            }
+        }
+        i += 1;
+    }
+    t
+};
+
+/// Attacks along a `line` that has one square per rank. Taking the slider's
+/// bit from the blockers borrows from the nearest one above it, which changes
+/// just the bits up to and including that one; with the ranks reversed the
+/// same finds the squares below.
+#[inline(always)]
+fn along(occ: u64, line: u64, bit: u64, back: u64) -> u64 {
+    let blockers = occ & line;
+    let up = blockers.wrapping_sub(bit);
+    let down = blockers.swap_bytes().wrapping_sub(back).swap_bytes();
+    (up ^ down) & line
+}
+
+/// Attacks from `sq` along its rank.
+#[inline(always)]
+fn along_rank(sq: usize, occ: u64) -> u64 {
+    let rank = sq & 56;
+    let inner = (occ >> rank) as usize & 0x7e;
+    (RANK_ATTACKS[inner * 4 + sq % 8] as u64) << rank
 }
 
 /// Sliding attacks from `sq` over occupancy `occ` along diagonal rays.
-#[inline]
+#[inline(always)]
 pub(crate) fn bishop_attacks(sq: usize, occ: u64) -> u64 {
-    magic_lookup(&BISHOP_MAGIC[sq], occ)
+    let (l, bit) = (&SQUARES[sq], 1u64 << sq);
+    along(occ, l.diag, bit, l.back) | along(occ, l.anti, bit, l.back)
 }
 
 /// Sliding attacks from `sq` over occupancy `occ` along orthogonal rays.
-#[inline]
+#[inline(always)]
 pub(crate) fn rook_attacks(sq: usize, occ: u64) -> u64 {
-    magic_lookup(&ROOK_MAGIC[sq], occ)
+    let l = &SQUARES[sq];
+    along(occ, l.file, 1u64 << sq, l.back) | along_rank(sq, occ)
 }
+
+/// The sliders among `diag` and `ortho` (bishops and queens, rooks and queens)
+/// that see one square, for one or more occupancies: both kinds of line are
+/// worked out together, on AVX2 in one vector.
+#[derive(Copy, Clone)]
+pub(crate) struct Onto {
+    sq: usize,
+    diag: u64,
+    ortho: u64,
+}
+
+impl Onto {
+    #[inline(always)]
+    pub(crate) fn new(sq: usize, diag: u64, ortho: u64) -> Self {
+        Self { sq, diag, ortho }
+    }
+
+    #[cfg(not(target_feature = "avx2"))]
+    #[inline(always)]
+    pub(crate) fn sliders(&self, occ: u64) -> u64 {
+        bishop_attacks(self.sq, occ) & self.diag | rook_attacks(self.sq, occ) & self.ortho
+    }
+
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    pub(crate) fn sliders(&self, occ: u64) -> u64 {
+        use std::arch::x86_64::*;
+        let l = &VECTORS[self.sq];
+        // SAFETY: AVX2 is enabled for the whole build; the loads are of whole
+        // aligned vectors.
+        let slanted = unsafe {
+            let load = |v: &[u64; 4]| _mm256_load_si256(v.as_ptr() as *const __m256i);
+            let reverse = _mm256_set_epi8(8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
+            let line = load(&l.lines);
+            let bits = load(&l.bits);
+            let sets = _mm256_blend_epi32::<0xf0>(_mm256_set1_epi64x(self.diag as i64), _mm256_set1_epi64x(self.ortho as i64));
+            let blockers = _mm256_and_si256(_mm256_set1_epi64x(occ as i64), line);
+            // As `along`, on three lines at once.
+            let up = _mm256_sub_epi64(blockers, _mm256_unpacklo_epi64(bits, bits));
+            let down = _mm256_sub_epi64(_mm256_shuffle_epi8(blockers, reverse), _mm256_unpackhi_epi64(bits, bits));
+            let seen = _mm256_and_si256(_mm256_xor_si256(up, _mm256_shuffle_epi8(down, reverse)), _mm256_and_si256(line, sets));
+            let two = _mm_or_si128(_mm256_castsi256_si128(seen), _mm256_extracti128_si256::<1>(seen));
+            _mm_cvtsi128_si64(_mm_or_si128(two, _mm_unpackhi_epi64(two, two))) as u64
+        };
+        slanted | along_rank(self.sq, occ) & self.ortho
+    }
+}
+
+/// The lines of `SQUARES` as vectors: the two diagonals, the file and nothing; then the
+/// square's bit and that bit with the ranks reversed, twice.
+#[cfg(target_feature = "avx2")]
+#[repr(align(64))]
+struct Vectors {
+    lines: [u64; 4],
+    bits: [u64; 4],
+}
+
+#[cfg(target_feature = "avx2")]
+static VECTORS: [Vectors; 64] = {
+    let mut t = [const { Vectors { lines: [0; 4], bits: [0; 4] } }; 64];
+    let mut s = 0;
+    while s < 64 {
+        let l = &SQUARES[s];
+        t[s] = Vectors { lines: [l.diag, l.anti, l.file, 0], bits: [1 << s, l.back, 1 << s, l.back] };
+        s += 1;
+    }
+    t
+};
 
 #[cfg(test)]
 mod tests {
@@ -392,14 +410,19 @@ mod tests {
     #[test]
     fn slider_attacks_exhaustive_over_relevant_occupancies() {
         // Every subset of every square's relevant mask, plus random noise on
-        // the edge/irrelevant squares that the magic lookup must ignore.
+        // the squares that cannot block.
         let mut rng = 0x2545_f491_4f6c_dd1du64;
         for sq in 0..64 {
-            for (magics, dirs, f) in [
-                (&ROOK_MAGIC, ROOK_DIRS, rook_attacks as fn(usize, u64) -> u64),
-                (&BISHOP_MAGIC, BISHOP_DIRS, bishop_attacks as fn(usize, u64) -> u64),
+            for (rays, dirs, f) in [
+                (&ORTHO_RAYS, [(0, 1), (1, 0), (0, -1), (-1, 0)], rook_attacks as fn(usize, u64) -> u64),
+                (&DIAG_RAYS, [(1, 1), (-1, 1), (1, -1), (-1, -1)], bishop_attacks as fn(usize, u64) -> u64),
             ] {
-                let mask = magics[sq].mask;
+                // All but the last square of each ray can block.
+                let mask = (0..4).fold(0, |m, d| {
+                    let ray = rays[d][sq];
+                    let last = if ray == 0 { 0 } else if d < 2 { 1 << (63 - ray.leading_zeros()) } else { ray & ray.wrapping_neg() };
+                    m | ray & !last
+                });
                 let mut sub = 0u64;
                 loop {
                     rng ^= rng << 13;
@@ -426,6 +449,12 @@ mod tests {
             rng ^= rng << 17;
             let occ = rng;
             let sq = (rng >> 32) as usize % 64;
+            let (diag, ortho) = (rng.wrapping_mul(0x9e37_79b9_7f4a_7c15), rng.rotate_left(29) ^ sq as u64);
+            assert_eq!(
+                Onto::new(sq, diag, ortho).sliders(occ),
+                bishop_attacks(sq, occ) & diag | rook_attacks(sq, occ) & ortho,
+                "both sq {sq} occ {occ:#x}"
+            );
             assert_eq!(
                 bishop_attacks(sq, occ),
                 slow_slider(sq, occ, &[(1, 1), (-1, 1), (1, -1), (-1, -1)]),

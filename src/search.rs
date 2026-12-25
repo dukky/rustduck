@@ -3048,7 +3048,7 @@ fn stalemated(board: &mut Board, moves: &mut Vec<Move>) -> bool {
 fn no_king_or_pawn_move(board: &mut Board, moves: &mut Vec<Move>) -> bool {
     let us = board.side_to_move;
     let Some(king) = board.king_square(us) else { return false };
-    let mut escapes = crate::bitboard::KING_ATTACKS[king as usize] & !board.bb.occ[color_index(us)];
+    let mut escapes = crate::bitboard::king_attacks(king as usize) & !board.bb.occ[color_index(us)];
     let occ_without_king = board.bb.occ_all() & !(1u64 << king);
     while escapes != 0 {
         let to = escapes.trailing_zeros() as u8;
@@ -3588,7 +3588,7 @@ fn least_valuable(mine: u64, p: &[u64; 6], t: usize) -> (u64, i32) {
 /// gain), then the opponent may capture the moved piece on `to` and the swap
 /// proceeds as for captures. Castling returns 0. Capture values are unchanged.
 fn see(board: &Board, mv: Move) -> i32 {
-    use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+    use crate::bitboard::{Onto, king_attacks, knight_attacks, pawn_attackers};
 
     if mv.is_castle() {
         cold_path();
@@ -3636,12 +3636,12 @@ fn see(board: &Board, mv: Move) -> i32 {
     let t = mv.to() as usize;
     let diag_sliders = pc[0][2] | pc[0][4] | pc[1][2] | pc[1][4];
     let ortho_sliders = pc[0][3] | pc[0][4] | pc[1][3] | pc[1][4];
-    let mut attackers = (PAWN_ATTACKERS[0][t] & pc[0][0])
-        | (PAWN_ATTACKERS[1][t] & pc[1][0])
-        | (KNIGHT_ATTACKS[t] & (pc[0][1] | pc[1][1]))
-        | (KING_ATTACKS[t] & (pc[0][5] | pc[1][5]))
-        | (bishop_attacks(t, occ) & diag_sliders)
-        | (rook_attacks(t, occ) & ortho_sliders);
+    let onto = Onto::new(t, diag_sliders, ortho_sliders);
+    let mut attackers = (pawn_attackers(0, t) & pc[0][0])
+        | (pawn_attackers(1, t) & pc[1][0])
+        | (knight_attacks(t) & (pc[0][1] | pc[1][1]))
+        | (king_attacks(t) & (pc[0][5] | pc[1][5]))
+        | onto.sliders(occ);
 
     let mut side = board.side_to_move.opposite();
     let mut occupant_value = piece_value(placed_kind);
@@ -3674,7 +3674,7 @@ fn see(board: &Board, mv: Move) -> i32 {
         // Any piece but a knight can uncover a slider behind it. Which kind
         // left is hard to predict, so both lines are looked up again; for
         // the ones it did not stand on that changes nothing.
-        attackers |= (bishop_attacks(t, occ) & diag_sliders) | (rook_attacks(t, occ) & ortho_sliders);
+        attackers |= onto.sliders(occ);
         occupant_value = value;
         side = side.opposite();
     }
@@ -3687,7 +3687,7 @@ fn see(board: &Board, mv: Move) -> i32 {
 /// `min(gain[d], -A[d + 1])`, so the test alternates between
 /// `gain >= bound` and `gain <= bound`, flipping the bound's sign every ply.
 fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
-    use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+    use crate::bitboard::{Onto, king_attacks, knight_attacks, pawn_attackers};
 
     if mv.is_castle() {
         cold_path();
@@ -3738,12 +3738,12 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
     let t = mv.to() as usize;
     let diag_sliders = pc[0][2] | pc[0][4] | pc[1][2] | pc[1][4];
     let ortho_sliders = pc[0][3] | pc[0][4] | pc[1][3] | pc[1][4];
-    let mut attackers = (PAWN_ATTACKERS[0][t] & pc[0][0])
-        | (PAWN_ATTACKERS[1][t] & pc[1][0])
-        | (KNIGHT_ATTACKS[t] & (pc[0][1] | pc[1][1]))
-        | (KING_ATTACKS[t] & (pc[0][5] | pc[1][5]))
-        | (bishop_attacks(t, occ) & diag_sliders)
-        | (rook_attacks(t, occ) & ortho_sliders);
+    let onto = Onto::new(t, diag_sliders, ortho_sliders);
+    let mut attackers = (pawn_attackers(0, t) & pc[0][0])
+        | (pawn_attackers(1, t) & pc[1][0])
+        | (knight_attacks(t) & (pc[0][1] | pc[1][1]))
+        | (king_attacks(t) & (pc[0][5] | pc[1][5]))
+        | onto.sliders(occ);
 
     let mut side = board.side_to_move.opposite();
     // At most 31 pieces can recapture.
@@ -3773,7 +3773,7 @@ fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
         // Any piece but a knight can uncover a slider behind it. Which kind
         // left is hard to predict, so both lines are looked up again; for
         // the ones it did not stand on that changes nothing.
-        attackers |= (bishop_attacks(t, occ) & diag_sliders) | (rook_attacks(t, occ) & ortho_sliders);
+        attackers |= onto.sliders(occ);
         occupant_value = value;
         side = side.opposite();
     }

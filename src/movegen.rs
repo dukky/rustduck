@@ -3,7 +3,7 @@ use super::*;
 #[cfg(test)]
 pub(crate) fn generate_pseudo_moves(board: &Board, captures_only: bool, moves: &mut Vec<Move>) {
     use crate::bitboard::{
-        bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS,
+        bishop_attacks, rook_attacks, king_attacks, knight_attacks, pawn_attackers,
     };
 
     moves.clear();
@@ -66,7 +66,7 @@ pub(crate) fn generate_pseudo_moves(board: &Board, captures_only: bool, moves: &
 
         // A pawn's attack squares equal the enemy pawn-attacker set of its
         // own square (mirrored table).
-        let attacks = PAWN_ATTACKERS[them_idx][sq as usize];
+        let attacks = pawn_attackers(them_idx, sq as usize);
         let mut caps = attacks & them;
         while caps != 0 {
             let to = caps.trailing_zeros() as u8;
@@ -86,7 +86,7 @@ pub(crate) fn generate_pseudo_moves(board: &Board, captures_only: bool, moves: &
     while knights != 0 {
         let sq = knights.trailing_zeros() as u8;
         knights &= knights - 1;
-        let mut targets = KNIGHT_ATTACKS[sq as usize] & target_mask;
+        let mut targets = knight_attacks(sq as usize) & target_mask;
         while targets != 0 {
             let to = targets.trailing_zeros() as u8;
             targets &= targets - 1;
@@ -116,7 +116,7 @@ pub(crate) fn generate_pseudo_moves(board: &Board, captures_only: bool, moves: &
     let kings = bb.pieces[c][5];
     if kings != 0 {
         let sq = kings.trailing_zeros() as u8;
-        let mut targets = KING_ATTACKS[sq as usize] & target_mask;
+        let mut targets = king_attacks(sq as usize) & target_mask;
         while targets != 0 {
             let to = targets.trailing_zeros() as u8;
             targets &= targets - 1;
@@ -314,7 +314,7 @@ fn gen_pawns_setwise<const V: u8>(
     non_king: bool,
     sink: &mut MoveSink<V>,
 ) {
-    use crate::bitboard::PAWN_ATTACKERS;
+    use crate::bitboard::pawn_attackers;
 
     let white = board.side_to_move == Color::White;
     let c = color_index(board.side_to_move);
@@ -382,7 +382,7 @@ fn gen_pawns_setwise<const V: u8>(
             } else if is_promo {
                 emit_shifted(sink, one & allowed, fwd, 4);
             }
-            let caps = PAWN_ATTACKERS[1 - c][sq as usize] & them & allowed;
+            let caps = pawn_attackers(1 - c, sq as usize) & them & allowed;
             for (d, files) in [(west, NOT_A_FILE), (east, NOT_H_FILE)] {
                 let t = shift(bit & files, d) & caps;
                 if is_promo {
@@ -446,7 +446,7 @@ fn gen_castling<const V: u8>(board: &Board, st: &LegalState, sq: u8, base: u8, k
 /// board, so sliders x-ray through its square) and castling.
 #[inline(always)]
 fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalState, target_mask: u64, sink: &mut MoveSink<V>) {
-    use crate::bitboard::KING_ATTACKS;
+    use crate::bitboard::king_attacks;
 
     let us = board.side_to_move;
     let bb = &board.bb;
@@ -457,7 +457,7 @@ fn gen_king_moves<const V: u8>(board: &Board, captures_only: bool, st: &LegalSta
     let sq = kings.trailing_zeros() as u8;
     let enemy = us.opposite();
     let occ_no_king = bb.occ_all() & !kings;
-    let mut targets = KING_ATTACKS[sq as usize] & target_mask;
+    let mut targets = king_attacks(sq as usize) & target_mask;
     if let Some(attacked) = st.enemy_attacks {
         // Not in check, so no slider sees through the king's square and the
         // attacks over the real occupancy are those with the king lifted.
@@ -537,7 +537,7 @@ pub(crate) fn fused_impl<const V: u8>(
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
 ) {
-    use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS};
+    use crate::bitboard::{bishop_attacks, rook_attacks, knight_attacks};
 
     moves.clear();
     moves.reserve(MOVE_BUF_CAPACITY);
@@ -562,7 +562,7 @@ pub(crate) fn fused_impl<const V: u8>(
         while knights != 0 {
             let sq = knights.trailing_zeros() as u8;
             knights &= knights - 1;
-            emit_from(&mut sink, sq, KNIGHT_ATTACKS[sq as usize] & target_mask & st.evasion_mask);
+            emit_from(&mut sink, sq, knight_attacks(sq as usize) & target_mask & st.evasion_mask);
         }
 
         let p = &bb.pieces[c];
@@ -591,19 +591,19 @@ pub(crate) fn fused_impl<const V: u8>(
 #[inline(always)]
 pub(crate) fn piece_attacks(sq: u8, piece: Piece, occ: u64) -> u64 {
     use crate::bitboard::{
-        bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS,
+        bishop_attacks, rook_attacks, king_attacks, knight_attacks, pawn_attackers,
     };
 
     let s = sq as usize;
     match piece.kind {
         // A pawn's attack squares equal the squares an enemy pawn would
         // attack this square from, so the attacker table works mirrored.
-        PieceType::Pawn => PAWN_ATTACKERS[color_index(piece.color.opposite())][s],
-        PieceType::Knight => KNIGHT_ATTACKS[s],
+        PieceType::Pawn => pawn_attackers(color_index(piece.color.opposite()), s),
+        PieceType::Knight => knight_attacks(s),
         PieceType::Bishop => bishop_attacks(s, occ),
         PieceType::Rook => rook_attacks(s, occ),
         PieceType::Queen => bishop_attacks(s, occ) | rook_attacks(s, occ),
-        PieceType::King => KING_ATTACKS[s],
+        PieceType::King => king_attacks(s),
     }
 }
 
@@ -644,7 +644,7 @@ pub(crate) fn pawn_attacks(board: &Board, by: Color) -> u64 {
 }
 
 pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
-    use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS};
+    use crate::bitboard::{bishop_attacks, rook_attacks, king_attacks, knight_attacks};
 
     let c = color_index(by);
     let bb = &board.bb;
@@ -655,7 +655,7 @@ pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
     let mut minor = pawn;
     let mut b = p[1];
     while b != 0 {
-        minor |= KNIGHT_ATTACKS[b.trailing_zeros() as usize];
+        minor |= knight_attacks(b.trailing_zeros() as usize);
         b &= b - 1;
     }
     let mut b = p[2];
@@ -675,11 +675,11 @@ pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
     let mut b = p[4];
     while b != 0 {
         let s = b.trailing_zeros() as usize;
-        all |= bishop_attacks(s, occ) | rook_attacks(s, occ);
+        all |= crate::bitboard::Onto::new(s, !0, !0).sliders(occ);
         b &= b - 1;
     }
     if p[5] != 0 {
-        all |= KING_ATTACKS[p[5].trailing_zeros() as usize];
+        all |= king_attacks(p[5].trailing_zeros() as usize);
     }
 
     ThreatMaps { pawn, minor, rook, all }
@@ -700,7 +700,7 @@ pub(crate) struct CheckInfo {
 
 impl CheckInfo {
     pub(crate) fn new(board: &Board) -> Self {
-        use crate::bitboard::{bishop_attacks, rook_attacks, KNIGHT_ATTACKS, PAWN_ATTACKERS};
+        use crate::bitboard::{bishop_attacks, rook_attacks, knight_attacks, pawn_attackers};
 
         let c = color_index(board.side_to_move);
         let bb = &board.bb;
@@ -713,7 +713,7 @@ impl CheckInfo {
         let k = king as usize;
         let occ = bb.occ_all();
         let (b_att, r_att) = (bishop_attacks(k, occ), rook_attacks(k, occ));
-        let check_squares = [PAWN_ATTACKERS[c][k], KNIGHT_ATTACKS[k], b_att, r_att, b_att | r_att, 0];
+        let check_squares = [pawn_attackers(c, k), knight_attacks(k), b_att, r_att, b_att | r_att, 0];
 
         // Our sliders on an empty-board line with the king; a lone own piece
         // between one of them and the king is a discovered-check candidate.
@@ -957,9 +957,7 @@ pub(crate) fn is_square_attacked(board: &Board, sq: u8, by: Color) -> bool {
 /// board's real occupancy (e.g. with the moving king lifted off).
 #[inline(always)]
 pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64) -> bool {
-    use crate::bitboard::{
-        bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS, PAWN_ATTACKERS,
-    };
+    use crate::bitboard::{king_attacks, knight_attacks, pawn_attackers};
 
     let c = color_index(by);
     let bb = &board.bb;
@@ -968,8 +966,8 @@ pub(crate) fn is_square_attacked_occ(board: &Board, sq: u8, by: Color, occ: u64)
     // One test for all of it: the answer is mostly no, and testing piece by
     // piece costs more branches than the two lookups it saves.
     let p = &bb.pieces[c];
-    let leapers = (PAWN_ATTACKERS[c][s] & p[0]) | (KNIGHT_ATTACKS[s] & p[1]) | (KING_ATTACKS[s] & p[5]);
-    let sliders = (bishop_attacks(s, occ) & (p[2] | p[4])) | (rook_attacks(s, occ) & (p[3] | p[4]));
+    let leapers = (pawn_attackers(c, s) & p[0]) | (knight_attacks(s) & p[1]) | (king_attacks(s) & p[5]);
+    let sliders = crate::bitboard::Onto::new(s, p[2] | p[4], p[3] | p[4]).sliders(occ);
     leapers | sliders != 0
 }
 

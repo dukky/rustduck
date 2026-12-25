@@ -121,78 +121,83 @@ pub(crate) unsafe fn hot_table<T>(n: usize) -> crate::hugemem::HugeBuf<T> {
 type W1 = [i8; (CHUNKS + 1) * H1 * 4];
 
 /// W1 of one bucket split as `w + fix` (`w` is `HeadNet::w1[BUCKETS + b]`) for the AVX2 kernel that adds the
-/// products of two chunks in i16 before widening them (`l1_avx2_merged`).
+/// products of `k` chunks in i16 before widening them (`l1_avx2_merged`).
 ///
-/// Invariant (`Merged::new`): for any two different chunks of `w`, the
+/// Invariant (`Merged::split`): for any `k` different chunks of `w`, the
 /// adjacent weights `(w[0], w[1])` that `maddubs` sums into one i16 lane have
-/// positive parts summing to at most `PAIR_MAX` over both chunks, and
+/// positive parts summing to at most `PAIR_MAX` over these chunks, and
 /// negative parts likewise. With inputs in 0..=127 every partial sum of such
 /// a lane is then within +-127 * 258 = +-32766: no saturation, no overflow.
-/// Few weights are too large for that (0-6 vectors per bucket of the
-/// December 2026 net, 46 and 106 in the two outer buckets); what is cut off
-/// them is in `fix`, added on its own.
+/// Few weights are too large for that; they are in `fix`, added on its own.
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone)]
 struct Merged {
-    fix: Vec<Fix>,
+    k: usize,
+    /// The weights taken out for neurons `8q..8q + 8`, per `q`.
+    fix: [Vec<Fix>; NV],
 }
 
-/// The cut-off parts of chunk `c`'s weights for neurons `8q..8q + 8`.
+/// The weights taken out of chunk `c`, for 8 neurons.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(32))]
 #[derive(Clone)]
 struct Fix {
     w: [i8; 32],
     c: usize,
-    q: usize,
 }
 
 #[cfg(target_arch = "x86_64")]
 impl Merged {
     const PAIR_MAX: i32 = i16::MAX as i32 / 127;
-    /// More corrections than this cost more than merging saves (a pair of
-    /// chunks saves `NV` multiply-adds, ~35 pairs per eval; a fix costs two
-    /// and a broadcast): such a bucket keeps the plain kernel.
-    const MAX_FIX: usize = 16;
+    /// More fixes than this cost more than merging saves. With 105 nonzero
+    /// chunks, four at a time instead of two save `NV * 26` multiply-adds, and
+    /// two instead of one `NV * 52`; a fix costs two and a broadcast. (The
+    /// December 2026 net: 0-10 fixes in the buckets merged by four.)
+    const MAX_FIX: usize = 6 * NV;
 
-    /// The split of `w1`; its `w` part goes to `w`.
+    /// The split to use for `w1` (its `w` part goes to `w`), if any pays.
     fn new(w1: &W1Bucket, w: &mut W1Bucket) -> Option<Self> {
+        // By four only where it pays (`fewer_lines`; tests build both).
+        let by: &[usize] = if cfg!(test) || kernels::fewer_lines() { &[4, 2] } else { &[2] };
+        by.iter().map(|&k| Self::split(k, w1, w)).find(|m| m.fix.iter().map(Vec::len).sum::<usize>() <= Self::MAX_FIX)
+    }
+
+    /// The split of `w1` for `k` chunks at a time; its `w` part goes to `w`.
+    fn split(k: usize, w1: &W1Bucket, w: &mut W1Bucket) -> Self {
         const ROW: usize = H1 * 4;
-        let part = |w: i8, neg: bool| if neg { -(w as i32) } else { w as i32 }.max(0);
         *w = *w1;
-        let mut fix = std::collections::BTreeMap::new();
-        for neg in [false, true] {
-            // The largest and second-largest pair sum over the chunks.
-            let mut top = [(0i32, 0i32); ROW / 2];
-            for row in w1.0.chunks_exact(ROW) {
-                for (t, p) in top.iter_mut().zip(row.chunks_exact(2)) {
-                    let v = part(p[0], neg) + part(p[1], neg);
-                    *t = if v > t.0 { (v, t.0) } else { (t.0, t.1.max(v)) };
-                }
-            }
-            for (c, row) in w.0.chunks_exact_mut(ROW).enumerate() {
-                for (i, (t, p)) in top.iter().zip(row.chunks_exact_mut(2)).enumerate() {
-                    // Either only the largest is above half of PAIR_MAX (then
-                    // it gets what the second leaves), or all are cut to half.
-                    let cap = Self::PAIR_MAX - t.1.min(Self::PAIR_MAX / 2);
-                    let mut over = part(p[0], neg) + part(p[1], neg) - cap;
-                    for (j, w) in p.iter_mut().enumerate() {
-                        let cut = over.min(part(*w, neg));
-                        if cut > 0 {
-                            let cut8 = if neg { -cut } else { cut } as i8;
-                            *w -= cut8;
-                            fix.entry((c, i / 16)).or_insert([0i8; 32])[2 * (i % 16) + j] += cut8;
-                            over -= cut;
+        let mut fix: [std::collections::BTreeMap<usize, [i8; 32]>; NV] = Default::default();
+        for i in (0..ROW).step_by(2) {
+            for neg in [false, true] {
+                let part = |w: i8| if neg { -(w as i32) } else { w as i32 }.max(0);
+                let mut by_size: Vec<(i32, usize)> =
+                    w1.0.chunks_exact(ROW).enumerate().map(|(c, row)| (part(row[i]) + part(row[i + 1]), c)).collect();
+                by_size.sort_unstable_by(|a, b| b.cmp(a));
+                // Take out the fewest: the largest, until the next `k` fit.
+                let fits = |n: &usize| by_size[*n..].iter().take(k).map(|v| v.0).sum::<i32>() <= Self::PAIR_MAX;
+                let n = (0..).find(fits).unwrap();
+                for &(_, c) in &by_size[..n] {
+                    for j in i..i + 2 {
+                        let v = &mut w.0[c * ROW + j];
+                        if part(*v) > 0 {
+                            fix[j / 32].entry(c).or_insert([0; 32])[j % 32] = std::mem::take(v);
                         }
                     }
                 }
             }
         }
-        if fix.len() > Self::MAX_FIX && !cfg!(test) {
-            return None;
-        }
-        Some(Self { fix: fix.into_iter().map(|((c, q), w)| Fix { w, c, q }).collect() })
+        Self { k, fix: fix.map(|f| f.into_iter().map(|(c, w)| Fix { w, c }).collect()) }
     }
+}
+
+/// Where a refresh stores its result: the finny entry it started from (`acc`),
+/// the ply's accumulator (`out`), or both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // AArch64: always both
+pub(crate) enum Dest {
+    Both,
+    Entry,
+    Ply,
 }
 
 /// The L1 input, and after it the padding chunk `CHUNKS`: always zero (only
@@ -341,7 +346,7 @@ impl HeadNet {
             debug_assert!(it.next().is_none());
         }
         #[cfg(target_arch = "x86_64")]
-        if cfg!(test) || kernels::merges() {
+        if kernels::merges() {
             let (w1, w) = h.w1.split_at_mut(BUCKETS);
             h.merged = w1.iter().zip(w).map(|(w1, w)| Merged::new(w1, w)).collect();
         }
@@ -987,6 +992,7 @@ pub(crate) mod kernels {
     pub(crate) fn refresh_pw_t<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        to: Dest,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -995,6 +1001,7 @@ pub(crate) mod kernels {
         nnz: &mut [u16; NNZ_BUF],
         n: usize,
     ) -> Option<(i64, usize)> {
+        debug_assert!(to == Dest::Both, "these kernels always store to both");
         if !(T::NARROW && !T::LO2 && T::PAIR == 0 && dotprod()) {
             return None;
         }
@@ -1021,7 +1028,7 @@ pub(crate) mod kernels {
     ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
         let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
         let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
-        match refresh_pw_t::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n) {
+        match refresh_pw_t::<DOT, ACT, T>(&mut a, &mut o, Dest::Both, adds, subs, w, &mut x, base, &mut nnz, n) {
             Some((sum, m)) => vec![("neon", a, o, x, sum, nnz[n..m].to_vec())],
             None => Vec::new(),
         }
@@ -1163,7 +1170,7 @@ pub(crate) mod kernels {
         let w = &net.w1[b].0;
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
-        let nnz = padded::<4>(&mut list, nnz.len());
+        let nnz = padded::<8>(&mut list, nnz.len());
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available.
         unsafe {
             match vnni() {
@@ -1174,13 +1181,13 @@ pub(crate) mod kernels {
         }
     }
 
-    /// `nnz[..n]` padded with the zero chunk to a multiple of `K` (2 or 4)
+    /// `nnz[..n]` padded with the zero chunk to a multiple of `K` (2, 4 or 8)
     /// entries, the number of chunks a kernel takes per step: no remainder
     /// loop, whose branches depend on `n % K` and are mispredicted.
     #[inline(always)]
     fn padded<const K: usize>(nnz: &mut [u16; NNZ_BUF], n: usize) -> &[u16] {
-        const { assert!(K == 2 || K == 4) };
-        nnz[n..n + 4].fill(CHUNKS as u16);
+        const { assert!(K == 2 || K == 4 || K == 8) };
+        nnz[n..n + 8].fill(CHUNKS as u16);
         &nnz[..n.next_multiple_of(K)]
     }
 
@@ -1194,23 +1201,24 @@ pub(crate) mod kernels {
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<4>(nnz, n));
+                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, padded::<2>(nnz, n)),
-                2 => l1_rest_v2(net, b, x, padded::<2>(nnz, n)),
-                _ => l1_rest_v0(net, b, x, padded::<2>(nnz, n)),
+                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
+                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n)),
+                _ => l1_rest_v0(net, b, x, nnz, n),
             }
         }
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
         // SAFETY: AVX2 is enabled.
         unsafe {
             let z1 = match net.merged.get(b) {
-                Some(Some(m)) => l1_avx2_merged(&net.w1[BUCKETS + b].0, m, x, nnz),
-                _ => l1_avx2::<0>(&net.w1[b].0, x, nnz),
+                Some(Some(m)) if m.k == 4 => l1_avx2_merged::<4>(&net.w1[BUCKETS + b].0, m, x, padded::<4>(nnz, n)),
+                Some(Some(m)) => l1_avx2_merged::<2>(&net.w1[BUCKETS + b].0, m, x, padded::<2>(nnz, n)),
+                _ => l1_avx2::<0, 2>(&net.w1[b].0, x, padded::<2>(nnz, n)),
             };
             net.rest_avx2_v::<false>(b, z1)
         }
@@ -1219,13 +1227,13 @@ pub(crate) mod kernels {
     #[target_feature(enable = "avx2,avxvnni")]
     unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz)) }
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
     unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz)) }
     }
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
@@ -1236,19 +1244,25 @@ pub(crate) mod kernels {
         unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
     }
 
+    /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
+    /// 8 sums in all. At one chunk a cycle, which is what two vector loads a
+    /// cycle allow, `vpdpbusd` (4 cycles) keeps 4 sums busy without any slack.
+    const NZ: usize = NV / 2;
+    const F512: usize = 8 / NZ;
+
     /// `l1_avx2` with zmm registers: a chunk's H1 * 4 weight bytes are
-    /// H1 / 16 zmm vectors (zmm q = the ymm vectors 2q and 2q + 1), four
+    /// H1 / 16 zmm vectors (zmm q = the ymm vectors 2q and 2q + 1), `F512`
     /// chunks in flight. The i32 sums are exact, so the result equals
     /// `l1_avx2`'s in any order of the additions.
     #[inline(always)]
     unsafe fn l1_avx512(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        const NZ: usize = NV / 2;
-        debug_assert!(nnz.len() % 4 == 0);
-        // SAFETY: the list comes from `padded::<4>`: its length is a multiple
-        // of 4 and every index is <= CHUNKS, the padding chunk of `x` and `w`,
-        // so all loads are in bounds; callers enable AVX512-VNNI (+F, BW).
+        debug_assert!(nnz.len() % F512 == 0);
+        // SAFETY: the list comes from `padded::<F512>`: its length is a
+        // multiple of F512 and every index is <= CHUNKS, the padding chunk of
+        // `x` and `w`, so all loads are in bounds; callers enable AVX512-VNNI
+        // (+F, BW).
         unsafe {
-            let mut a = [[_mm512_setzero_si512(); NZ]; 4];
+            let mut a = [[_mm512_setzero_si512(); NZ]; F512];
             let xp = x as *const Input as *const i32;
             let wp = w.as_ptr() as *const __m512i;
             // Pointers, not an index: that was compiled to four instructions
@@ -1262,12 +1276,20 @@ pub(crate) mod kernels {
                         *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
                     }
                 }
-                p = p.add(4);
+                p = p.add(F512);
             }
-            let s: [__m512i; NZ] =
-                std::array::from_fn(|q| _mm512_add_epi32(_mm512_add_epi32(a[0][q], a[1][q]), _mm512_add_epi32(a[2][q], a[3][q])));
+            // Pairwise: log2(F512) additions deep.
+            let mut n = F512;
+            while n > 1 {
+                n /= 2;
+                for k in 0..n {
+                    for q in 0..NZ {
+                        a[k][q] = _mm512_add_epi32(a[k][q], a[k + n][q]);
+                    }
+                }
+            }
             std::array::from_fn(|q| {
-                let z = s[q / 2];
+                let z = a[0][q / 2];
                 if q % 2 == 0 {
                     _mm512_castsi512_si256(z)
                 } else {
@@ -1450,13 +1472,71 @@ pub(crate) mod kernels {
                 n: usize,
             ) -> (i64, usize) {
                 // SAFETY: the features of flavour $v are enabled.
-                unsafe { update_pw_body::<DOT, NA, NS, $v, T>(out, src, adds, subs, w, x, base, nnz, n) }
+                unsafe { update_pw_body::<DOT, true, NA, NS, $v, T>(out.as_mut_ptr(), src, adds, subs, w, x, base, nnz, n) }
             }
         };
     }
     update_pw_flavour!(update_pw_avx2, "avx2", 0);
     update_pw_flavour!(update_pw_v1, "avx2,avxvnni", 1);
     update_pw_flavour!(update_pw_v2, "avx2,avx512f,avx512vnni,avx512vl", 2);
+
+    /// Whether `update_unstored` can run for rows of type `T`.
+    #[inline(always)]
+    pub(crate) fn has_unstored<T: FtRow>() -> bool {
+        T::PAIR == 32 && avx2()
+    }
+
+    /// `update_pw_t::<false, T>` without storing the new accumulator: only
+    /// the L1 input and the list of its nonzero chunks. `has_unstored::<T>()`
+    /// must hold.
+    #[inline(always)]
+    pub(crate) fn update_unstored<T: FtRow>(src: &[i16; H], adds: &[&T], subs: &[&T], x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
+        assert!(has_unstored::<T>());
+        // SAFETY: AVX2 is available.
+        unsafe {
+            match (adds.len(), subs.len()) {
+                (1, 1) => unstored::<1, 1, T>(src, adds, subs, x, base, nnz, n),
+                (1, 2) => unstored::<1, 2, T>(src, adds, subs, x, base, nnz, n),
+                (2, 2) => unstored::<2, 2, T>(src, adds, subs, x, base, nnz, n),
+                _ => unreachable!("a move changes two to four features"),
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn unstored<const NA: usize, const NS: usize, T: FtRow>(
+        src: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        n: usize,
+    ) -> usize {
+        // SAFETY: AVX2 is enabled; without STORE `out` is not used.
+        unsafe { update_pw_body::<false, false, NA, NS, 0, T>(std::ptr::null_mut(), src, adds, subs, &OutW::ZERO, x, base, nnz, n).1 }
+    }
+
+    /// Whether to spare multiplications and cache lines at the price of more
+    /// bookkeeping: input chunks merged by four, finny entries and
+    /// accumulators written only when they look needed, finny entries
+    /// requested early. All of it plays the same. Time per node, 25 December
+    /// 2026: -2.6 +-0.2% on a Broadwell server, but on Zen 5 +1.7 +-0.2% with
+    /// the 256-bit kernels and +0.4 +-0.1% with the 512-bit ones. So: with the
+    /// 256-bit kernels, on CPUs not made by AMD.
+    /// `RUSTDUCK_FEWER_LINES=0` / `=1` overrides the CPU choice (tests).
+    #[inline(always)]
+    pub(crate) fn fewer_lines() -> bool {
+        static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *HAVE.get_or_init(|| {
+            pw512() == 0
+                && match crate::env_var("FEWER_LINES").ok().as_deref() {
+                    Some("0") => false,
+                    Some("1") => true,
+                    _ => amd_family() == 0,
+                }
+        })
+    }
 
     /// Which 512-bit fused update to use: 0 = none (the 256-bit kernels),
     /// 1 = AVX-512BW, 2 = AVX-512BW + VNNI. On only where 512-bit vectors
@@ -1533,8 +1613,8 @@ pub(crate) mod kernels {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
-        out: &mut [i16; H],
+    unsafe fn update_pw_body<const DOT: bool, const STORE: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
+        out: *mut i16,
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
@@ -1545,7 +1625,8 @@ pub(crate) mod kernels {
         mut n: usize,
     ) -> (i64, usize) {
         assert!(x.len() == HALF && HALF % 32 == 0 && adds.len() == NA && subs.len() == NS);
-        // SAFETY: AVX2 per caller; offsets are < H - 16 (lanes) / HALF - 32 (bytes).
+        // SAFETY: AVX2 per caller; offsets are < H - 16 (lanes) / HALF - 32
+        // (bytes); with STORE `out` covers H i16s.
         unsafe {
             // Macros, not closures: this body is inlined into #[target_feature]
             // wrappers, but a closure here is compiled without AVX2, so in
@@ -1562,11 +1643,13 @@ pub(crate) mod kernels {
                     (*$r as *const T as *const i16)
                 };
             }
-            // Store the new lanes, and return them.
+            // Store the new lanes (with STORE), and return them.
             macro_rules! store {
                 ($v:expr, $o:expr) => {{
                     let v = $v;
-                    _mm256_storeu_si256(out.as_mut_ptr().add($o) as *mut __m256i, v);
+                    if STORE {
+                        _mm256_storeu_si256(out.add($o) as *mut __m256i, v);
+                    }
                     v
                 }};
             }
@@ -1672,7 +1755,12 @@ pub(crate) mod kernels {
                     let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
                     let ld = |p: *const i16| _mm512_loadu_si512(p as *const __m512i);
                     let row = |r: &T| r as *const T as *const i16;
-                    let mut delta = |o: usize| {
+                    // The lanes `o..o + 32`, updated, stored and clamped to
+                    // 0..=255; `second` lanes (a pair's `b`) from above only,
+                    // unless the output sum needs them: `a >= 0`, so with
+                    // `b < 0` the rounded product is <= 0 and `packus` below
+                    // makes it 0 all the same.
+                    let mut delta = |o: usize, second: bool| {
                         let mut v = ld(src.as_ptr().add(o));
                         if T::NARROW {
                             v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
@@ -1686,7 +1774,8 @@ pub(crate) mod kernels {
                         }
 
                         _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
-                        _mm512_min_epi16(_mm512_max_epi16(v, lo), hi)
+                        let top = _mm512_min_epi16(v, hi);
+                        if second && !DOT { top } else { _mm512_max_epi16(top, lo) }
                     };
                     // packus interleaves its two sources per 128-bit lane (8
                     // bytes each): qwords x0.0 x1.0 x0.1 x1.1 ... This order
@@ -1705,7 +1794,7 @@ pub(crate) mod kernels {
                     macro_rules! step {
                         ($i:expr) => {{
                             let o = 2 * $i;
-                            [delta(o), delta(o + 32), delta(o + 64), delta(o + 96)]
+                            [delta(o, false), delta(o + 32, true), delta(o + 64, false), delta(o + 96, true)]
                         }};
                     }
                     macro_rules! activate {
@@ -1794,6 +1883,7 @@ pub(crate) mod kernels {
     pub(crate) fn refresh_pw_t<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        to: Dest,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -1811,9 +1901,9 @@ pub(crate) mod kernels {
         // out for the 256-bit one.)
         Some(unsafe {
             if T::PAIR == 0 && pw512() == 2 && nnz_compress() {
-                refresh_pw512::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
+                refresh_pw512::<DOT, ACT, T>(acc, out, to, adds, subs, w, x, base, nnz, n)
             } else {
-                refresh_pw256::<DOT, ACT, T>(acc, out, adds, subs, w, x, base, nnz, n)
+                refresh_pw256::<DOT, ACT, T>(acc, out, to, adds, subs, w, x, base, nnz, n)
             }
         })
     }
@@ -1837,17 +1927,30 @@ pub(crate) mod kernels {
             if !on {
                 continue;
             }
-            let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
-            let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
-            // SAFETY: the kernel's CPU features were checked above.
-            let (sum, m) = unsafe {
-                if name == "avx2" {
-                    refresh_pw256::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n)
-                } else {
-                    refresh_pw512::<DOT, ACT, T>(&mut a, &mut o, adds, subs, w, &mut x, base, &mut nnz, n)
+            for to in [Dest::Both, Dest::Entry, Dest::Ply] {
+                let (mut a, mut o) = (Box::new(*acc), Box::new([0i16; H]));
+                let (mut x, mut nnz) = (vec![0u8; if ACT { HALF } else { 0 }], [0u16; NNZ_BUF]);
+                // SAFETY: the kernel's CPU features were checked above.
+                let (sum, m) = unsafe {
+                    if name == "avx2" {
+                        refresh_pw256::<DOT, ACT, T>(&mut a, &mut o, to, adds, subs, w, &mut x, base, &mut nnz, n)
+                    } else {
+                        refresh_pw512::<DOT, ACT, T>(&mut a, &mut o, to, adds, subs, w, &mut x, base, &mut nnz, n)
+                    }
+                };
+                match to {
+                    Dest::Both => {}
+                    Dest::Entry => {
+                        assert!(*o == [0; H], "{name}: out changed");
+                        o = a.clone();
+                    }
+                    Dest::Ply => {
+                        assert!(*a == *acc, "{name}: acc changed");
+                        a = o.clone();
+                    }
                 }
-            };
-            res.push((name, a, o, x, sum, nnz[n..m].to_vec()));
+                res.push((name, a, o, x, sum, nnz[n..m].to_vec()));
+            }
         }
         res
     }
@@ -1858,6 +1961,7 @@ pub(crate) mod kernels {
     unsafe fn refresh_pw256<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        to: Dest,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -1871,6 +1975,13 @@ pub(crate) mod kernels {
         unsafe {
             let lo = _mm256_setzero_si256();
             let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
+            // For one destination the same lines are stored to twice: no
+            // second copy of the loop, and that costs next to nothing.
+            let (kept, out) = match to {
+                Dest::Both => (acc, out),
+                Dest::Entry => (acc, acc),
+                Dest::Ply => (out, out),
+            };
             let mut sum = [lo; 4];
             macro_rules! wide {
                 ($r:expr, $o:expr) => {
@@ -1945,7 +2056,7 @@ pub(crate) mod kernels {
                                 x = _mm256_slli_epi16::<2>(x);
                             }
                             *v = _mm256_add_epi16(x, _mm256_loadu_si256(acc.add(o) as *const __m256i));
-                            _mm256_storeu_si256(acc.add(o) as *mut __m256i, *v);
+                            _mm256_storeu_si256(kept.add(o) as *mut __m256i, *v);
                             _mm256_storeu_si256(out.add(o) as *mut __m256i, *v);
                         }
                         v
@@ -1978,6 +2089,7 @@ pub(crate) mod kernels {
     unsafe fn refresh_pw512<const DOT: bool, const ACT: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
+        to: Dest,
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
@@ -1991,6 +2103,11 @@ pub(crate) mod kernels {
         unsafe {
             let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
             let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
+            let (kept, out) = match to {
+                Dest::Both => (acc, out),
+                Dest::Entry => (acc, acc),
+                Dest::Ply => (out, out),
+            };
             let order = _mm512_set_epi64(7, 3, 5, 1, 6, 2, 4, 0);
             let mut sum = [lo; 4];
             let mut bw = _mm256_add_epi16(
@@ -2022,10 +2139,14 @@ pub(crate) mod kernels {
                         d[k] = _mm512_slli_epi16::<2>(d[k]);
                     }
                     let v = _mm512_add_epi16(d[k], _mm512_loadu_si512(acc.add(o[k]) as *const __m512i));
-                    _mm512_storeu_si512(acc.add(o[k]) as *mut __m512i, v);
+                    _mm512_storeu_si512(kept.add(o[k]) as *mut __m512i, v);
                     _mm512_storeu_si512(out.add(o[k]) as *mut __m512i, v);
                     if ACT {
-                        d[k] = _mm512_min_epi16(_mm512_max_epi16(v, lo), hi);
+                        // As in `update_pw512`: no lower clamp for the second lanes.
+                        d[k] = _mm512_min_epi16(v, hi);
+                        if DOT || k < 2 {
+                            d[k] = _mm512_max_epi16(d[k], lo);
+                        }
                         if DOT {
                             let cw = _mm512_mullo_epi16(d[k], _mm512_loadu_si512(w.w.as_ptr().add(o[k]) as *const __m512i));
                             sum[k] = _mm512_dpwssd_epi32(sum[k], cw, d[k]);
@@ -2175,21 +2296,21 @@ pub(crate) mod kernels {
     #[target_feature(enable = "avx2")]
     unsafe fn l1_v0(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX2 is enabled.
-        unsafe { store_z1(l1_avx2::<0>(w, x, nnz)) }
+        unsafe { store_z1(l1_avx2::<0, 2>(w, x, nnz)) }
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
     #[target_feature(enable = "avx2,avxvnni")]
     unsafe fn l1_v1(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { store_z1(l1_avx2::<1>(w, x, nnz)) }
+        unsafe { store_z1(l1_avx2::<1, { in_flight(1) }>(w, x, nnz)) }
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
     unsafe fn l1_v2(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { store_z1(l1_avx2::<2>(w, x, nnz)) }
+        unsafe { store_z1(l1_avx2::<2, { in_flight(2) }>(w, x, nnz)) }
     }
 
     #[allow(dead_code)] // tests (the engine uses l1_rest)
@@ -2205,51 +2326,68 @@ pub(crate) mod kernels {
         out
     }
 
-    /// z1 of neurons 8q..8q + 8 in vector q.
+    /// Chunks in flight in `l1_avx2::<V>`: `vpdpbusd` adds into its sum with a
+    /// latency of 4-5 cycles and two can start per cycle, so 8 sums keep both
+    /// units busy. Without VNNI the last step is a plain addition (1 cycle).
+    const fn in_flight(v: u8) -> usize {
+        if v != 0 && NV == 2 {
+            4
+        } else {
+            2
+        }
+    }
+
+    /// z1 of neurons 8q..8q + 8 in vector q. `F` = `in_flight(V)`.
     #[inline(always)]
-    unsafe fn l1_avx2<const V: u8>(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        debug_assert!(nnz.len() % 2 == 0);
-        // SAFETY: the list comes from `padded`: its length is even and every
-        // index is <= CHUNKS, the padding chunk of `x` and `w`, so all loads
-        // are in bounds.
+    unsafe fn l1_avx2<const V: u8, const F: usize>(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
+        const { assert!(F == in_flight(V)) };
+        debug_assert!(nnz.len() % F == 0);
+        // SAFETY: the list comes from `padded`: its length is a multiple of F
+        // and every index is <= CHUNKS, the padding chunk of `x` and `w`, so
+        // all loads are in bounds.
         // A chunk's 4 input bytes repeat in every i32 lane; its H1 * 4
         // weight bytes are neurons 0..8 (first vector), 8..16 (second), ...
-        // Two chunks in flight (accumulators a[0] and a[1]).
+        // Chunk k of a step adds to the sums a[k].
         unsafe {
-            let mut a = [[_mm256_setzero_si256(); NV]; 2];
+            let mut a = [[_mm256_setzero_si256(); NV]; F];
             let xp = x as *const Input as *const i32;
             let wp = w.as_ptr() as *const __m256i;
             // Pointers, not an index: that was compiled to four instructions
             // of loop control per step.
             let (mut p, end) = (nnz.as_ptr(), nnz.as_ptr().add(nnz.len()));
             while p != end {
-                let (c0, c1) = (*p as usize, *p.add(1) as usize);
-                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
-                let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
-                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
-                for q in 0..NV {
-                    a[0][q] = dpbusd::<V>(a[0][q], x0, _mm256_load_si256(w0.add(q)));
+                for (k, a) in a.iter_mut().enumerate() {
+                    let c = *p.add(k) as usize;
+                    let xv = _mm256_set1_epi32(xp.add(c).read_unaligned());
+                    let w = own_pointer(wp.add(NV * c));
+                    for (q, a) in a.iter_mut().enumerate() {
+                        *a = dpbusd::<V>(*a, xv, _mm256_load_si256(w.add(q)));
+                    }
                 }
-                for q in 0..NV {
-                    a[1][q] = dpbusd::<V>(a[1][q], x1, _mm256_load_si256(w1.add(q)));
-                }
-                p = p.add(2);
+                p = p.add(F);
             }
-            std::array::from_fn(|q| _mm256_add_epi32(a[0][q], a[1][q]))
+            let mut z = a[0];
+            for a in &a[1..] {
+                for (z, &a) in z.iter_mut().zip(a) {
+                    *z = _mm256_add_epi32(*z, a);
+                }
+            }
+            z
         }
     }
 
-    /// `l1_avx2::<0>` with the i16 products of two chunks added before the
-    /// widening multiply: three multiplies per two chunks instead of four.
-    /// Exact by the invariant of `Merged`.
+    /// `l1_avx2::<0>` with the i16 products of `K` chunks (2 or 4) added
+    /// before the widening multiply: `K + 1` multiplies instead of `2 * K`,
+    /// all on one port of Intel cores before Skylake. Exact by the invariant
+    /// of `Merged`.
     #[inline(always)]
-    unsafe fn l1_avx2_merged(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
-        debug_assert!(nnz.len() % 2 == 0);
-        // SAFETY: the list comes from `padded`: its length is even and every
-        // index is <= CHUNKS, the padding chunk of `x` and `w` (a fix's is
-        // < CHUNKS by `Merged::new`), so all loads are in bounds; callers
-        // enable AVX2. The chunks of `nnz` are all different (the padding one
-        // adds zero).
+    unsafe fn l1_avx2_merged<const K: usize>(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
+        debug_assert!(nnz.len() % K == 0 && m.k == K);
+        // SAFETY: the list comes from `padded::<K>`: its length is a multiple
+        // of K and every index is <= CHUNKS, the padding chunk of `x` and `w`
+        // (a fix's is < CHUNKS by `Merged::split`), so all loads are in bounds;
+        // callers enable AVX2. The chunks of `nnz` are all different (the
+        // padding one adds zero).
         unsafe {
             let ones = _mm256_set1_epi16(1);
             let mut a = [_mm256_setzero_si256(); NV];
@@ -2259,30 +2397,42 @@ pub(crate) mod kernels {
             // of loop control per step.
             let (mut p, end) = (nnz.as_ptr(), nnz.as_ptr().add(nnz.len()));
             while p != end {
-                let (c0, c1) = (*p as usize, *p.add(1) as usize);
-                let x0 = _mm256_set1_epi32(xp.add(c0).read_unaligned());
-                let x1 = _mm256_set1_epi32(xp.add(c1).read_unaligned());
-                let (w0, w1) = (own_pointer(wp.add(NV * c0)), own_pointer(wp.add(NV * c1)));
-                for (q, a) in a.iter_mut().enumerate() {
-                    let p0 = _mm256_maddubs_epi16(x0, _mm256_load_si256(w0.add(q)));
-                    let p1 = _mm256_maddubs_epi16(x1, _mm256_load_si256(w1.add(q)));
-                    *a = _mm256_add_epi32(*a, _mm256_madd_epi16(_mm256_add_epi16(p0, p1), ones));
+                let mut s = [_mm256_setzero_si256(); NV];
+                for k in 0..K {
+                    let c = *p.add(k) as usize;
+                    let xv = _mm256_set1_epi32(xp.add(c).read_unaligned());
+                    let w = own_pointer(wp.add(NV * c));
+                    for (q, s) in s.iter_mut().enumerate() {
+                        let y = _mm256_maddubs_epi16(xv, _mm256_load_si256(w.add(q)));
+                        *s = if k == 0 { y } else { _mm256_add_epi16(*s, y) };
+                    }
                 }
-                p = p.add(2);
+                for (a, s) in a.iter_mut().zip(s) {
+                    *a = _mm256_add_epi32(*a, _mm256_madd_epi16(s, ones));
+                }
+                p = p.add(K);
             }
-            for f in &m.fix {
-                let xv = _mm256_set1_epi32(xp.add(f.c).read_unaligned());
-                a[f.q] = dp0(a[f.q], xv, _mm256_load_si256(f.w.as_ptr() as *const __m256i));
+            for (a, fix) in a.iter_mut().zip(&m.fix) {
+                for f in fix {
+                    let xv = _mm256_set1_epi32(xp.add(f.c).read_unaligned());
+                    *a = dp0(*a, xv, _mm256_load_si256(f.w.as_ptr() as *const __m256i));
+                }
             }
             a
         }
     }
 
+    /// The merging kernel on W1 split for 4 and for 2 chunks (tests).
     #[cfg(test)]
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_merged(w: &W1, m: &Merged, x: &Input, nnz: &[u16]) -> [i32; H1] {
+    unsafe fn l1_merged(w: &W1, m: &Merged, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> [i32; H1] {
         // SAFETY: AVX2 is enabled.
-        unsafe { store_z1(l1_avx2_merged(w, m, x, nnz)) }
+        unsafe {
+            store_z1(match m.k {
+                4 => l1_avx2_merged::<4>(w, m, x, padded::<4>(nnz, n)),
+                _ => l1_avx2_merged::<2>(w, m, x, padded::<2>(nnz, n)),
+            })
+        }
     }
 
     /// Every fused-update flavour this machine can run, as
@@ -2338,17 +2488,22 @@ pub(crate) mod kernels {
 
     /// The L1 kernel flavours on this machine (tests).
     #[cfg(test)]
-    pub(crate) fn l1_all(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> Vec<[i32; H1]> {
+    pub(super) fn l1_all(net: &HeadNet, b: usize, splits: &[(Box<W1Bucket>, Merged)], x: &Input, nnz: &[u16]) -> Vec<[i32; H1]> {
         let w = &net.w1[b].0;
         let mut v = vec![scalar::l1(net, b, x, nnz)];
         let mut list = [0; NNZ_BUF];
         list[..nnz.len()].copy_from_slice(nnz);
-        let nnz = padded::<4>(&mut list, nnz.len());
+        if avx2() {
+            for (w, m) in splits {
+                // SAFETY: as in `l1`.
+                v.push(unsafe { l1_merged(&w.0, m, x, &mut list, nnz.len()) });
+            }
+        }
+        let nnz = padded::<8>(&mut list, nnz.len());
         if avx2() {
             // SAFETY: as in `l1`.
             unsafe {
                 v.push(l1_v0(w, x, nnz));
-                v.push(l1_merged(&net.w1[BUCKETS + b].0, net.merged[b].as_ref().unwrap(), x, nnz));
                 if is_x86_feature_detected!("avxvnni") {
                     v.push(l1_v1(w, x, nnz));
                 }
@@ -2637,6 +2792,12 @@ mod tests {
                 assert_eq!((got, o == want, gx == x, &gn[n0..n]), ((dot, n), true, true, &nz[n0..n]), "update, case {t}");
                 let got = kernels::update_pw_t::<false, T>(&mut o, &acc, &adds, &subs, &ow, &mut gx, base, &mut gn, n0);
                 assert_eq!((got, o == want, gx == x), ((0, n), true, true), "update without sum, case {t}");
+                #[cfg(target_arch = "x86_64")]
+                if kernels::has_unstored::<T>() {
+                    let (mut gx, mut gn) = ([0u8; HALF], [0u16; NNZ_BUF]);
+                    let got = kernels::update_unstored::<T>(&acc, &adds, &subs, &mut gx, base, &mut gn, n0);
+                    assert_eq!((got, gx == x, &gn[n0..n]), (n, true, &nz[n0..n]), "update not stored, case {t}");
+                }
             }
             same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &ow, base, n0));
             same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &ow, base, n0));
@@ -2659,10 +2820,23 @@ mod tests {
         check_refresh::<I8x4Pair<32>>(paired::<32>);
     }
 
+    /// W1 of bucket `b` split for 4 and for 2 chunks.
+    #[cfg(target_arch = "x86_64")]
+    fn splits(head: &HeadNet, b: usize) -> Vec<(Box<W1Bucket>, Merged)> {
+        [4, 2]
+            .map(|k| {
+                let mut w = Box::new(head.w1[b]);
+                let m = Merged::split(k, &head.w1[b], &mut w);
+                (w, m)
+            })
+            .into()
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn l1_flavours_agree() {
         let head = HeadNet::from_words(random_words(9));
+        let splits: Vec<_> = (0..BUCKETS).map(|b| splits(&head, b)).collect();
         let mut r = rng(5);
         for t in 0..50 {
             let (us, them) = (random_acc(&mut r, 60), random_acc(&mut r, 80));
@@ -2670,7 +2844,7 @@ mod tests {
             let mut nnz = [0u16; NNZ_BUF];
             let n = scalar::activate(&us, &mut x.0[..HALF], 0, &mut nnz, 0);
             let n = scalar::activate(&them, &mut x.0[HALF..], HALF / 4, &mut nnz, n);
-            let all = kernels::l1_all(&head, t % BUCKETS, &x, &nnz[..n]);
+            let all = kernels::l1_all(&head, t % BUCKETS, &splits[t % BUCKETS], &x, &nnz[..n]);
             assert!(all.iter().all(|z| *z == all[0]), "case {t}: {} flavours disagree", all.len());
         }
     }
@@ -2690,21 +2864,27 @@ mod tests {
         heads.extend(crate::nnue::Network::embedded().head.as_deref().cloned());
         for (h, head) in heads.iter().enumerate() {
             for b in 0..BUCKETS {
-                let (m, w) = (head.merged[b].as_ref().unwrap(), &head.w1[BUCKETS + b].0);
-                let mut sum: Vec<i32> = w.iter().map(|&w| w as i32).collect();
-                for f in &m.fix {
-                    for (j, &w) in f.w.iter().enumerate() {
-                        sum[f.c * H1 * 4 + f.q * 32 + j] += w as i32;
+                let splits = splits(head, b);
+                for (w, m) in &splits {
+                    let mut sum: Vec<i32> = w.0.iter().map(|&w| w as i32).collect();
+                    for (q, f) in m.fix.iter().enumerate().flat_map(|(q, f)| f.iter().map(move |f| (q, f))) {
+                        for (j, &w) in f.w.iter().enumerate() {
+                            sum[f.c * H1 * 4 + q * 32 + j] += w as i32;
+                        }
+                    }
+                    assert!(sum.iter().zip(&head.w1[b].0).all(|(s, w)| *s == *w as i32), "net {h} bucket {b}: split is not exact");
+                    for sign in [1, -1] {
+                        for o in (0..H1 * 4).step_by(2) {
+                            let part = |i: usize| (sign * w.0[i] as i32).max(0);
+                            let mut v: Vec<i32> = (0..CHUNKS).map(|c| part(c * H1 * 4 + o) + part(c * H1 * 4 + o + 1)).collect();
+                            v.sort_unstable();
+                            assert!(127 * v[CHUNKS - m.k..].iter().sum::<i32>() <= i16::MAX as i32, "net {h} bucket {b} lane {o}");
+                        }
                     }
                 }
-                assert!(sum.iter().zip(&head.w1[b].0).all(|(s, w)| *s == *w as i32), "net {h} bucket {b}: split is not exact");
-                for sign in [1, -1] {
-                    for o in (0..H1 * 4).step_by(2) {
-                        let part = |i: usize| (sign * w[i] as i32).max(0);
-                        let mut v: Vec<i32> = (0..CHUNKS).map(|c| part(c * H1 * 4 + o) + part(c * H1 * 4 + o + 1)).collect();
-                        v.sort_unstable();
-                        assert!(127 * (v[CHUNKS - 1] + v[CHUNKS - 2]) <= i16::MAX as i32, "net {h} bucket {b} lane {o}");
-                    }
+                if h == 2 && kernels::merges() {
+                    let f = |m: &Merged| (m.k, m.fix.iter().map(Vec::len).sum::<usize>());
+                    eprintln!("embedded net, bucket {b}: (chunks, fixes) {:?}, used {:?}", splits.iter().map(|s| f(&s.1)).collect::<Vec<_>>(), head.merged[b].as_ref().map(f));
                 }
                 if !kernels::avx2() {
                     continue;
@@ -2729,10 +2909,10 @@ mod tests {
                             for &c in &order[n..] {
                                 y.0[4 * c..4 * c + 4].fill(0);
                             }
-                            let all = kernels::l1_all(head, b, &y, &nnz);
+                            let all = kernels::l1_all(head, b, &splits, &y, &nnz);
                             assert!(all.iter().all(|z| *z == all[0]), "net {h} bucket {b} neuron {k} sign {sign}");
                             nnz.reverse();
-                            assert_eq!(kernels::l1_all(head, b, &y, &nnz)[2], all[0]);
+                            assert!(kernels::l1_all(head, b, &splits, &y, &nnz).iter().all(|z| *z == all[0]));
                         }
                     }
                 }
