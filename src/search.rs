@@ -1020,7 +1020,7 @@ impl MovePicker {
             let raw = |m: Option<Move>| m.map_or(0, Move::raw);
             let inputs = QuietInputs {
                 hist: side_hist,
-                cont: row.map(|r| (&engine.continuation_history, r)),
+                cont: row.map(|r| (&*engine.continuation_history, r)),
                 pieces: &board.bb.pieces[color_index(side)],
                 threats,
                 threatened,
