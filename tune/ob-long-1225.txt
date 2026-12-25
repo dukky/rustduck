@@ -1,0 +1,9 @@
+DeepLmr1024, int, 0, -1600, 1600, 400, 0.002
+DeepLmrPct, int, 0, -45, 45, 12, 0.002
+DeepCutNode1024, int, 0, -2000, 2000, 500, 0.002
+DeepTtPv1024, int, 0, -1024, 1600, 500, 0.002
+DeepNmp1024, int, 0, -3000, 3500, 900, 0.002
+DeepSeMargin16, int, 0, -14, 50, 9, 0.002
+DeepSeDouble, int, 0, -40, 160, 28, 0.002
+DeepSePathX4, int, 0, -3, 16, 3, 0.002
+DeepSeVerify, int, 0, -6, 8, 2, 0.002
