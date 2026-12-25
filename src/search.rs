@@ -948,6 +948,16 @@ impl MovePicker {
             lost[3] = guarded & (v[0] | v[1] | v[2]);
             lost[4] = guarded & (v[0] | v[1] | v[2] | v[3]);
         }
+        // A capture on its own has no order to find: only its stage matters,
+        // which often needs no attack lookup.
+        if let [mv] = moves[..] {
+            let good = see_ge(board, mv, 0);
+            if good || !captures_only {
+                let e = Scored::new(mv, 0);
+                push_either(&mut b.good_captures, &mut b.bad_captures, good, e, e);
+            }
+            return picker;
+        }
         for mv in moves.iter().copied() {
             if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
                 debug_assert!(see(board, mv) < 0);
@@ -955,7 +965,18 @@ impl MovePicker {
             }
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
-            let see_score = see(board, mv);
+            // Nothing can take back on a square the opponent does not attack,
+            // unless the move opened a line, which then attacked `from`. (An
+            // en passant capture opens another line; an empty map is no map.)
+            let safe = picker.maps.all != 0
+                && picker.maps.all & (1 << mv.from() | 1 << mv.to()) == 0
+                && mv.raw() & 0x7000 == 0;
+            let see_score = if safe {
+                board.squares[mv.to() as usize].map_or(0, |p| piece_value(p.kind))
+            } else {
+                see(board, mv)
+            };
+            debug_assert_eq!(see_score, see(board, mv));
             // Both capture-only callers discard the entire losing stage.
             // TT moves above still use the caller's own SEE threshold.
             if captures_only && see_score < 0 {
