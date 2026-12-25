@@ -193,7 +193,8 @@ pub(crate) static BETWEEN: [[u64; 64]; 64] = {
 #[derive(Copy, Clone)]
 #[repr(C, align(64))]
 struct Square {
-    /// The lines through the square, without it. Slider attacks are computed
+    /// The lines through the square, without it, in the order `Onto` loads
+    /// them (`repr(C)`). Slider attacks are computed
     /// from these: a table of the attacks by occupancy takes 841 KB.
     diag: u64,
     anti: u64,
@@ -341,47 +342,28 @@ impl Onto {
     #[inline(always)]
     pub(crate) fn sliders(&self, occ: u64) -> u64 {
         use std::arch::x86_64::*;
-        let l = &VECTORS[self.sq];
-        // SAFETY: AVX2 is enabled for the whole build; the loads are of whole
-        // aligned vectors.
+        let l = &SQUARES[self.sq];
+        // SAFETY: AVX2 is enabled for the whole build; the load is of the first
+        // half of a `Square`, which is 64 bytes and aligned to them.
         let slanted = unsafe {
-            let load = |v: &[u64; 4]| _mm256_load_si256(v.as_ptr() as *const __m256i);
             let reverse = _mm256_set_epi8(8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
-            let line = load(&l.lines);
-            let bits = load(&l.bits);
+            // Diagonal, antidiagonal, file, and a fourth lane left out below.
+            let line = _mm256_load_si256(l as *const Square as *const __m256i);
+            let back = _mm256_set1_epi64x(l.back as i64);
+            let bit = _mm256_shuffle_epi8(back, reverse);
             let sets = _mm256_blend_epi32::<0xf0>(_mm256_set1_epi64x(self.diag as i64), _mm256_set1_epi64x(self.ortho as i64));
             let blockers = _mm256_and_si256(_mm256_set1_epi64x(occ as i64), line);
             // As `along`, on three lines at once.
-            let up = _mm256_sub_epi64(blockers, _mm256_unpacklo_epi64(bits, bits));
-            let down = _mm256_sub_epi64(_mm256_shuffle_epi8(blockers, reverse), _mm256_unpackhi_epi64(bits, bits));
+            let up = _mm256_sub_epi64(blockers, bit);
+            let down = _mm256_sub_epi64(_mm256_shuffle_epi8(blockers, reverse), back);
             let seen = _mm256_and_si256(_mm256_xor_si256(up, _mm256_shuffle_epi8(down, reverse)), _mm256_and_si256(line, sets));
-            let two = _mm_or_si128(_mm256_castsi256_si128(seen), _mm256_extracti128_si256::<1>(seen));
-            _mm_cvtsi128_si64(_mm_or_si128(two, _mm_unpackhi_epi64(two, two))) as u64
+            let slants = _mm256_castsi256_si128(seen);
+            let slants = _mm_or_si128(slants, _mm_unpackhi_epi64(slants, slants));
+            _mm_cvtsi128_si64(_mm_or_si128(slants, _mm256_extracti128_si256::<1>(seen))) as u64
         };
         slanted | along_rank(self.sq, occ) & self.ortho
     }
 }
-
-/// The lines of `SQUARES` as vectors: the two diagonals, the file and nothing; then the
-/// square's bit and that bit with the ranks reversed, twice.
-#[cfg(target_feature = "avx2")]
-#[repr(align(64))]
-struct Vectors {
-    lines: [u64; 4],
-    bits: [u64; 4],
-}
-
-#[cfg(target_feature = "avx2")]
-static VECTORS: [Vectors; 64] = {
-    let mut t = [const { Vectors { lines: [0; 4], bits: [0; 4] } }; 64];
-    let mut s = 0;
-    while s < 64 {
-        let l = SQUARES[s];
-        t[s] = Vectors { lines: [l.diag, l.anti, l.file, 0], bits: [1 << s, l.back, 1 << s, l.back] };
-        s += 1;
-    }
-    t
-};
 
 #[cfg(test)]
 mod tests {
