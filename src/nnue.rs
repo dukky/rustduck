@@ -1615,10 +1615,11 @@ fn diff_rows<'a, 'b, R: FtRow>(
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const NEAR_ROWS: usize = 4;
 
-/// Whether refreshes near their entry leave it: not timed on AArch64.
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+/// Whether to use the write-sparing paths (`LEAN`): asked once per evaluation,
+/// not at every step, and compiled apart, so that they cost nothing on the
+/// CPUs that do without them.
 #[inline(always)]
-fn spares_entries() -> bool {
+fn lean() -> bool {
     #[cfg(target_arch = "x86_64")]
     return head::kernels::fewer_lines();
     #[cfg(not(target_arch = "x86_64"))]
@@ -1632,7 +1633,7 @@ fn spares_entries() -> bool {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn refresh_fused<const EVAL: bool, R: FtRow>(
+fn refresh_fused<const EVAL: bool, const LEAN: bool, R: FtRow>(
     net: &Network,
     e: &mut CacheEntry,
     persp: Color,
@@ -1646,7 +1647,7 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<(i64, bool)> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
-    let keep = !spares_entries() || adds.len() + subs.len() > NEAR_ROWS;
+    let keep = !LEAN || adds.len() + subs.len() > NEAR_ROWS;
     let to = match (keep, store) {
         (false, _) => head::Dest::Ply,
         (true, false) => head::Dest::Entry,
@@ -2008,7 +2009,11 @@ impl<L: Layout> NnueState<L> {
         let stack = self.stack.borrow();
         let need = BOTH & !stack[self.top].valid.get();
         if need != 0 {
-            self.materialise_at(&stack, self.top, need);
+            if lean() {
+                self.materialise_at::<true>(&stack, self.top, need);
+            } else {
+                self.materialise_at::<false>(&stack, self.top, need);
+            }
         }
     }
 
@@ -2016,7 +2021,7 @@ impl<L: Layout> NnueState<L> {
     /// and of the plies they follow from: each up from the nearest ply that
     /// has it or refreshes it.
     #[inline(never)]
-    fn materialise_at(&self, stack: &[Slot], target: usize, need: u8) {
+    fn materialise_at<const LEAN: bool>(&self, stack: &[Slot], target: usize, need: u8) {
         // Down to the first ply to compute, noting who starts where.
         let mut first = [target + 1; 2];
         for (pi, first) in first.iter_mut().enumerate() {
@@ -2031,8 +2036,10 @@ impl<L: Layout> NnueState<L> {
         for k in first[0].min(first[1])..=target {
             let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
             let (lo, hi) = accs.split_at_mut(k);
-            apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0], store: true }, &self.cache, pis);
-            stack[k - 1].wanted.set(true);
+            apply_delta::<L, LEAN>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0], store: true }, &self.cache, pis);
+            if LEAN {
+                stack[k - 1].wanted.set(true);
+            }
             stack[k].valid.set(stack[k].valid.get() | pis);
         }
     }
@@ -2041,6 +2048,15 @@ impl<L: Layout> NnueState<L> {
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
+        if lean() {
+            self.evaluate_t::<true>(stm, pieces)
+        } else {
+            self.evaluate_t::<false>(stm, pieces)
+        }
+    }
+
+    #[inline]
+    fn evaluate_t<const LEAN: bool>(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2055,14 +2071,18 @@ impl<L: Layout> NnueState<L> {
                     need &= !(m.refresh[0] as u8 | (m.refresh[1] as u8) << 1);
                 }
                 if need != 0 {
-                    self.materialise_at(&stack, k, need);
+                    self.materialise_at::<LEAN>(&stack, k, need);
                 }
             }
             // Three in four of the accumulators evaluated are never built upon.
             // One that looks like it is not stored: 6 KB less to write, and
             // `materialise_at` computes it if it is needed after all.
-            stack[k].wanted.set(true);
-            let store = m.wanted.replace(false) || !(HEAD && unstored_kind(net.ft_kind()));
+            let store = if LEAN {
+                stack[k].wanted.set(true);
+                m.wanted.replace(false) || !(HEAD && unstored_kind(net.ft_kind()))
+            } else {
+                true
+            };
             m.valid.set(if store { BOTH } else { 0 });
             let b = bucket(pieces);
             let mut accs = self.accs.borrow_mut();
@@ -2074,15 +2094,15 @@ impl<L: Layout> NnueState<L> {
                 return head::with_scratch(|sc| {
                     sc.n = 0;
                     let sum = if head::SKIP {
-                        apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
+                        apply_delta_with::<L, false, LEAN>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     } else {
-                        apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
+                        apply_delta_with::<L, true, LEAN>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     };
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
                     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
                 });
             }
-            let sum = apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, None, BOTH);
+            let sum = apply_delta_with::<L, true, LEAN>(net, &lo[k], &mut dst, &self.cache, stm, b, None, BOTH);
             return finish(net, b, sum);
         }
         drop(stack);
@@ -2108,7 +2128,7 @@ struct Dst<'a> {
 #[inline(always)]
 fn unstored_kind(kind: u8) -> bool {
     #[cfg(target_arch = "x86_64")]
-    return head::SKIP && head::kernels::fewer_lines() && kind == ROW_PAIR32 && head::kernels::has_unstored::<I8x4Pair<32>>();
+    return head::SKIP && kind == ROW_PAIR32 && head::kernels::has_unstored::<I8x4Pair<32>>();
     #[cfg(not(target_arch = "x86_64"))]
     {
         let _ = kind;
@@ -2119,8 +2139,8 @@ fn unstored_kind(kind: u8) -> bool {
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
 /// pass; a perspective marked for refresh is rebuilt from the finny table.
 #[inline(always)]
-fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<HugeBuf<CacheEntry>>, pis: u8) {
-    apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None, pis);
+fn apply_delta<L: Layout, const LEAN: bool>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<HugeBuf<CacheEntry>>, pis: u8) {
+    apply_delta_with::<L, false, LEAN>(net, src, dst, cache, Color::White, 0, None, pis);
 }
 
 /// `apply_delta`, and with `EVAL` also the output sum of the result for
@@ -2131,7 +2151,7 @@ fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache
 /// perspectives in `pis` are updated; with `EVAL` it must be `BOTH`.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn apply_delta_with<L: Layout, const EVAL: bool>(
+fn apply_delta_with<L: Layout, const EVAL: bool, const LEAN: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2142,18 +2162,18 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     pis: u8,
 ) -> i64 {
     match net.ft_kind() {
-        ROW_I16 => apply_delta_i16::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
-        ROW_I8 => apply_delta_i8::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
-        ROW_I10 => apply_delta_i10::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
-        ROW_PAIR32 => apply_delta_pair::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
-        _ => apply_delta_i8x4::<L, EVAL>(net, src, dst, cache, stm, b, act, pis),
+        ROW_I16 => apply_delta_i16::<L, EVAL, LEAN>(net, src, dst, cache, stm, b, act, pis),
+        ROW_I8 => apply_delta_i8::<L, EVAL, LEAN>(net, src, dst, cache, stm, b, act, pis),
+        ROW_I10 => apply_delta_i10::<L, EVAL, LEAN>(net, src, dst, cache, stm, b, act, pis),
+        ROW_PAIR32 => apply_delta_pair::<L, EVAL, LEAN>(net, src, dst, cache, stm, b, act, pis),
+        _ => apply_delta_i8x4::<L, EVAL, LEAN>(net, src, dst, cache, stm, b, act, pis),
     }
 }
 
 /// The i16-row instance (nets without narrow rows only), out of line like
 /// `apply_delta_i8`: inlined, it gave every eval its large stack frame.
 #[inline(never)]
-fn apply_delta_i16<L: Layout, const EVAL: bool>(
+fn apply_delta_i16<L: Layout, const EVAL: bool, const LEAN: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2163,12 +2183,12 @@ fn apply_delta_i16<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
     pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, [i16; H]>(net, src, dst, cache, stm, b, act, pis)
+    apply_delta_t::<L, EVAL, LEAN, [i16; H]>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The i10-row instance, out of line like `apply_delta_i8`.
 #[inline(never)]
-fn apply_delta_i10<L: Layout, const EVAL: bool>(
+fn apply_delta_i10<L: Layout, const EVAL: bool, const LEAN: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2178,12 +2198,12 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
     pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I10>(net, src, dst, cache, stm, b, act, pis)
+    apply_delta_t::<L, EVAL, LEAN, I10>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The paired-row instance, out of line like `apply_delta_i8`.
 #[inline(never)]
-fn apply_delta_pair<L: Layout, const EVAL: bool>(
+fn apply_delta_pair<L: Layout, const EVAL: bool, const LEAN: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2193,12 +2213,12 @@ fn apply_delta_pair<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
     pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I8x4Pair<32>>(net, src, dst, cache, stm, b, act, pis)
+    apply_delta_t::<L, EVAL, LEAN, I8x4Pair<32>>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The i8x4-row instance, out of line like `apply_delta_i8`.
 #[inline(never)]
-fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
+fn apply_delta_i8x4<L: Layout, const EVAL: bool, const LEAN: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2208,12 +2228,12 @@ fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
     pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, I8x4>(net, src, dst, cache, stm, b, act, pis)
+    apply_delta_t::<L, EVAL, LEAN, I8x4>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// The i8-row instance, out of line: one of five, and only one is used.
 #[inline(never)]
-fn apply_delta_i8<L: Layout, const EVAL: bool>(
+fn apply_delta_i8<L: Layout, const EVAL: bool, const LEAN: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2223,12 +2243,12 @@ fn apply_delta_i8<L: Layout, const EVAL: bool>(
     act: Option<&mut head::Scratch>,
     pis: u8,
 ) -> i64 {
-    apply_delta_t::<L, EVAL, [i8; H]>(net, src, dst, cache, stm, b, act, pis)
+    apply_delta_t::<L, EVAL, LEAN, [i8; H]>(net, src, dst, cache, stm, b, act, pis)
 }
 
 /// `apply_delta_with` for feature rows of type `R`.
 #[inline(always)]
-fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
+fn apply_delta_t<L: Layout, const EVAL: bool, const LEAN: bool, R: FtRow>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
@@ -2241,7 +2261,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     let m = dst.m;
     let d = &m.delta;
     #[cfg(target_arch = "x86_64")]
-    let store = dst.store;
+    let store = !LEAN || dst.store;
     let mut sum = 0i64;
     #[cfg(target_arch = "x86_64")]
     if pis == BOTH && !(L::REFRESH && m.refresh[1]) && head::kernels::pw512() != 0 {
@@ -2264,8 +2284,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
-                let store = dst.store || EVAL;
-                if let Some((x, stored)) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut(), store) {
+                let store = !LEAN || dst.store || EVAL;
+                if let Some((x, stored)) = refresh_fused::<EVAL, LEAN, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut(), store) {
                     if !store && stored {
                         m.valid.set(m.valid.get() | 1 << pi);
                     }
