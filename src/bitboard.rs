@@ -205,6 +205,8 @@ struct Square {
     /// Where a white and a black pawn attack it from.
     pawns: [u64; 2],
 }
+// `Onto::sliders` loads the first four fields as one vector.
+const _: () = assert!(std::mem::offset_of!(Square, diag) == 0 && std::mem::offset_of!(Square, back) == 24);
 
 static SQUARES: [Square; 64] = {
     let (knight, king, pawns) = (build_knight_table(), build_king_table(), build_pawn_attacker_table());
@@ -293,6 +295,14 @@ fn along(occ: u64, line: u64, bit: u64, back: u64) -> u64 {
     (up ^ down) & line
 }
 
+/// Attacks from `sq` along its rank.
+#[inline(always)]
+fn along_rank(sq: usize, occ: u64) -> u64 {
+    let rank = sq & 56;
+    let inner = (occ >> rank) as usize & 0x7e;
+    (RANK_ATTACKS[inner * 4 + sq % 8] as u64) << rank
+}
+
 /// Sliding attacks from `sq` over occupancy `occ` along diagonal rays.
 #[inline(always)]
 pub(crate) fn bishop_attacks(sq: usize, occ: u64) -> u64 {
@@ -304,9 +314,54 @@ pub(crate) fn bishop_attacks(sq: usize, occ: u64) -> u64 {
 #[inline(always)]
 pub(crate) fn rook_attacks(sq: usize, occ: u64) -> u64 {
     let l = &SQUARES[sq];
-    let rank = sq & 56;
-    let inner = (occ >> rank) as usize & 0x7e;
-    along(occ, l.file, 1u64 << sq, l.back) | (RANK_ATTACKS[inner * 4 + sq % 8] as u64) << rank
+    along(occ, l.file, 1u64 << sq, l.back) | along_rank(sq, occ)
+}
+
+/// The sliders among `diag` and `ortho` (bishops and queens, rooks and queens)
+/// that see one square, for one or more occupancies: both kinds of line are
+/// worked out together, on AVX2 in one vector.
+#[derive(Copy, Clone)]
+pub(crate) struct Onto {
+    sq: usize,
+    diag: u64,
+    ortho: u64,
+}
+
+impl Onto {
+    #[inline(always)]
+    pub(crate) fn new(sq: usize, diag: u64, ortho: u64) -> Self {
+        Self { sq, diag, ortho }
+    }
+
+    #[cfg(not(target_feature = "avx2"))]
+    #[inline(always)]
+    pub(crate) fn sliders(&self, occ: u64) -> u64 {
+        bishop_attacks(self.sq, occ) & self.diag | rook_attacks(self.sq, occ) & self.ortho
+    }
+
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    pub(crate) fn sliders(&self, occ: u64) -> u64 {
+        use std::arch::x86_64::*;
+        let l = &SQUARES[self.sq];
+        // SAFETY: AVX2 is enabled for the whole build. `Square` is `repr(C)`
+        // and aligned to 64 bytes: its first four fields are one whole vector.
+        let slanted = unsafe {
+            let reverse = _mm256_set_epi8(8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
+            // Both diagonals, the file and `back`, which the sets leave out.
+            let line = _mm256_load_si256(l as *const Square as *const __m256i);
+            let sets = _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(_mm_set1_epi64x(self.diag as i64)), _mm_cvtsi64_si128(self.ortho as i64));
+            let back = _mm256_set1_epi64x(l.back as i64);
+            let blockers = _mm256_and_si256(_mm256_set1_epi64x(occ as i64), line);
+            // As `along`, on three lines at once.
+            let up = _mm256_sub_epi64(blockers, _mm256_shuffle_epi8(back, reverse));
+            let down = _mm256_sub_epi64(_mm256_shuffle_epi8(blockers, reverse), back);
+            let seen = _mm256_and_si256(_mm256_xor_si256(up, _mm256_shuffle_epi8(down, reverse)), _mm256_and_si256(line, sets));
+            let two = _mm_or_si128(_mm256_castsi256_si128(seen), _mm256_extracti128_si256::<1>(seen));
+            _mm_cvtsi128_si64(_mm_or_si128(two, _mm_unpackhi_epi64(two, two))) as u64
+        };
+        slanted | along_rank(self.sq, occ) & self.ortho
+    }
 }
 
 #[cfg(test)]
@@ -375,6 +430,12 @@ mod tests {
             rng ^= rng << 17;
             let occ = rng;
             let sq = (rng >> 32) as usize % 64;
+            let (diag, ortho) = (rng.wrapping_mul(0x9e37_79b9_7f4a_7c15), rng.rotate_left(29) ^ sq as u64);
+            assert_eq!(
+                Onto::new(sq, diag, ortho).sliders(occ),
+                bishop_attacks(sq, occ) & diag | rook_attacks(sq, occ) & ortho,
+                "both sq {sq} occ {occ:#x}"
+            );
             assert_eq!(
                 bishop_attacks(sq, occ),
                 slow_slider(sq, occ, &[(1, 1), (-1, 1), (1, -1), (-1, -1)]),
