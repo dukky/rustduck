@@ -1,92 +1,64 @@
 {
-  "status": "H1",
-  "llr": 3.276,
+  "status": "continue",
+  "llr": -0.333,
   "llr_bounds": [
     -2.944,
     2.944
   ],
-  "elo0": -5.0,
-  "elo1": 0.0,
+  "elo0": 0.0,
+  "elo1": 5.0,
   "ptnml": [
-    3,
-    198,
-    417,
-    245,
-    4
+    0,
+    28,
+    56,
+    24,
+    0
   ],
-  "pairs": 867,
-  "games": 1734,
-  "elo": 9.82,
+  "pairs": 108,
+  "games": 216,
+  "elo": -6.43,
   "elo_ci95": [
-    1.32,
-    18.33
+    -29.21,
+    16.28
   ],
-  "test_id": "q-double-se-1225-1225-0319",
-  "candidate": "double-se-1225",
-  "base": "87b815f",
-  "candidate_sha": "ca0e1d1e08d59471830fc171fce616b0665d7a4e",
-  "base_sha": "87b815fa32c680aa17d3908a9016d0358c3e3996",
-  "tc": "10+0.1",
-  "wave": 2,
-  "final": true,
-  "shard_logs": 17,
-  "updated_at": "2026-12-25T03:39:44+00:00",
+  "test_id": "q-spsa-1225-cand-1225-1145",
+  "candidate": "spsa-1225-cand",
+  "base": "ff84d6c",
+  "candidate_sha": "05a13c6223d085f314b3e6bb1977ce419ae8eb83",
+  "base_sha": "ff84d6cc8b4c7ae5aad7a321705d2d98138da6dd",
+  "tc": "60+0.6",
+  "wave": 1,
+  "final": false,
+  "shard_logs": 18,
+  "updated_at": "2026-12-25T12:01:31+00:00",
   "history": [
     {
-      "test_id": "q-double-se-1225-1225-0319",
+      "test_id": "q-spsa-1225-cand-1225-1145",
       "wave": 1,
-      "games": 578,
-      "llr": 0.756,
+      "games": 216,
+      "llr": -0.333,
       "llr_bounds": [
         -2.944,
         2.944
       ],
-      "elo": 5.41,
+      "elo": -6.43,
       "elo_ci95": [
-        -8.77,
-        19.6
+        -29.21,
+        16.28
       ],
       "ptnml": [
         0,
-        67,
-        147,
-        74,
-        1
+        28,
+        56,
+        24,
+        0
       ],
       "status": "continue",
       "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-25T03:28:04+00:00"
-    },
-    {
-      "test_id": "q-double-se-1225-1225-0319",
-      "wave": 2,
-      "games": 1734,
-      "llr": 3.276,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 9.82,
-      "elo_ci95": [
-        1.32,
-        18.33
-      ],
-      "ptnml": [
-        3,
-        198,
-        417,
-        245,
-        4
-      ],
-      "status": "H1",
-      "final": true,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-25T03:39:44+00:00"
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-25T12:01:31+00:00"
     }
   ]
 }
