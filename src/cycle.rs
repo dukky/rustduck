@@ -16,7 +16,7 @@
 //! pair, the other end is empty and, for sliders, nothing stands in between.
 //!
 //! The amounts are kept in a small cuckoo hash table (two candidate slots per
-//! key), so each history entry costs two probes.
+//! key), behind a bitmap that settles most history entries with one probe.
 //!
 //! Legality is not checked: a hit may be a pinned piece's move or a king step
 //! into check. Search uses the result only to raise alpha to the draw score,
@@ -40,6 +40,10 @@ const EMPTY: u16 = 0;
 /// The reversible-move table: `deltas[s]` is a key difference, `moves[s]` the
 /// move that produces it packed as `piece_index << 12 | sq_lo << 6 | sq_hi`.
 pub(crate) struct CycleTable {
+    /// One bit per value of a difference's low 16 bits, set for those of the
+    /// reversible moves (5% of all). A search asks about random differences,
+    /// which 8 KB answer here where the table below spreads over 80.
+    some: Box<[u64; 1024]>,
     deltas: Box<[u64]>,
     moves: Box<[u16]>,
     mul_a: u64,
@@ -129,7 +133,11 @@ impl CycleTable {
                 return None;
             }
         }
-        Some(Self { deltas, moves, mul_a, mul_b })
+        let mut some = Box::new([0; 1024]);
+        for &(delta, _) in items {
+            some[delta as usize >> 6 & 1023] |= 1 << (delta & 63);
+        }
+        Some(Self { some, deltas, moves, mul_a, mul_b })
     }
 
     fn build(zobrist: &Zobrist) -> Self {
@@ -167,8 +175,16 @@ impl CycleTable {
         self.moves.iter().filter(|&&m| m != EMPTY).count()
     }
 
-    #[inline]
+    #[inline(always)]
     fn lookup(&self, delta: u64) -> Option<u16> {
+        if self.some[delta as usize >> 6 & 1023] >> (delta & 63) & 1 == 0 {
+            return None;
+        }
+        self.find(delta)
+    }
+
+    #[inline(never)]
+    fn find(&self, delta: u64) -> Option<u16> {
         let a = slot(delta, self.mul_a);
         if self.deltas[a] == delta && self.moves[a] != EMPTY {
             return Some(self.moves[a]);
