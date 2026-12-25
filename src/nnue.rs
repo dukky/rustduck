@@ -1608,6 +1608,24 @@ fn diff_rows<'a, 'b, R: FtRow>(
     unsafe { (std::slice::from_raw_parts(buf[0].as_ptr().cast(), n[0]), std::slice::from_raw_parts(buf[1].as_ptr().cast(), n[1])) }
 }
 
+/// A refresh that applied at most this many rows leaves the finny entry as it
+/// was: 3 KB written to lines that soon leave the near caches cost more than
+/// the rows it saves the next refresh (5.87 a refresh instead of 5.74, 44%
+/// fewer entries written).
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const NEAR_ROWS: usize = 4;
+
+/// Whether refreshes near their entry leave it: not timed with the 512-bit
+/// kernel or on AArch64.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[inline(always)]
+fn spares_entries() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return head::kernels::pw512() == 0;
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// `refresh_cached` by the one-pass kernel; with `act` also the head's
 /// L1 input and (`EVAL`) output sum of the result. `None` (nothing done)
 /// when the row type or the CPU has no such kernel.
@@ -1627,17 +1645,20 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<i64> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
+    let keep = !spares_entries() || adds.len() + subs.len() > NEAR_ROWS;
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
-        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
+        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, keep, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
         a.n = n;
         sum
     } else {
-        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
+        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, keep, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
         if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
-    e.bb = *bb;
+    if keep {
+        e.bb = *bb;
+    }
     Some(sum)
 }
 
