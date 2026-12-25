@@ -1554,6 +1554,7 @@ fn uci_main() {
             if let Some(line) = hugemem::report_change() {
                 println!("info string {line}");
             }
+            search::make_helpers_ready(&mut engine, &board);
             println!("readyok");
             flush_stdout();
             continue;
