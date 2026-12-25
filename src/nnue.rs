@@ -1734,6 +1734,10 @@ struct Slot {
     refresh: [bool; 2],
     /// Which perspectives of this ply's accumulator are computed (bit `pi`).
     valid: Cell<u8>,
+    /// Whether an update started from the last accumulator evaluated at this
+    /// ply (kept when the slot is reused): a guess whether the next one will
+    /// be needed. Right for five in six of those it calls unneeded.
+    wanted: Cell<bool>,
     bb: PieceBBs,
 }
 
@@ -1743,6 +1747,7 @@ impl Slot {
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
         valid: Cell::new(0),
+        wanted: Cell::new(true),
         bb: [[0; 6]; 2],
     };
 
@@ -1990,7 +1995,8 @@ impl<L: Layout> NnueState<L> {
         for k in first[0].min(first[1])..=target {
             let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
             let (lo, hi) = accs.split_at_mut(k);
-            apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0] }, &self.cache, pis);
+            apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0], store: true }, &self.cache, pis);
+            stack[k - 1].wanted.set(true);
             stack[k].valid.set(stack[k].valid.get() | pis);
         }
     }
@@ -2016,11 +2022,16 @@ impl<L: Layout> NnueState<L> {
                     self.materialise_at(&stack, k, need);
                 }
             }
-            m.valid.set(BOTH);
+            // Three in four of the accumulators evaluated are never built upon.
+            // One that looks like it is not stored: 6 KB less to write, and
+            // `materialise_at` computes it if it is needed after all.
+            stack[k].wanted.set(true);
+            let store = m.wanted.replace(false) || !(HEAD && unstored_kind(net.ft_kind()));
+            m.valid.set(if store { BOTH } else { m.refresh[0] as u8 | (m.refresh[1] as u8) << 1 });
             let b = bucket(pieces);
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
-            let mut dst = Dst { m, acc: &mut hi[0] };
+            let mut dst = Dst { m, acc: &mut hi[0], store };
             if HEAD {
                 // The update also writes the head's L1 input (and, unless
                 // SKIP, the linear output sum) in the same pass.
@@ -2052,6 +2063,20 @@ const BOTH: u8 = 3;
 struct Dst<'a> {
     m: &'a Slot,
     acc: &'a mut Accumulator,
+    /// Whether an evaluation stores the perspectives that are not refreshed.
+    store: bool,
+}
+
+/// Whether evaluations with this kind of rows can leave the accumulator out.
+#[inline(always)]
+fn unstored_kind(kind: u8) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return head::SKIP && kind == ROW_PAIR32 && head::kernels::has_unstored::<I8x4Pair<32>>();
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = kind;
+        false
+    }
 }
 
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
@@ -2178,6 +2203,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
 ) -> i64 {
     let m = dst.m;
     let d = &m.delta;
+    #[cfg(target_arch = "x86_64")]
+    let store = dst.store;
     let mut sum = 0i64;
     #[cfg(target_arch = "x86_64")]
     if pis == BOTH && !(L::REFRESH && m.refresh[1]) && head::kernels::pw512() != 0 {
@@ -2222,6 +2249,11 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
                 let (x, nnz) = (&mut a.x.0[half * hx..(half + 1) * hx], &mut a.nnz);
+                #[cfg(target_arch = "x86_64")]
+                if !EVAL && !store {
+                    a.n = head::kernels::update_unstored::<R>(s, adds, subs, x, half * hx / 4, nnz, a.n);
+                    return 0;
+                }
                 let (sum, n) = head::kernels::update_pw_t::<EVAL, R>(o, s, adds, subs, w, x, half * hx / 4, nnz, a.n);
                 a.n = n;
                 return sum;

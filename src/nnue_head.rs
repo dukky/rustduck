@@ -1450,13 +1450,50 @@ pub(crate) mod kernels {
                 n: usize,
             ) -> (i64, usize) {
                 // SAFETY: the features of flavour $v are enabled.
-                unsafe { update_pw_body::<DOT, NA, NS, $v, T>(out, src, adds, subs, w, x, base, nnz, n) }
+                unsafe { update_pw_body::<DOT, true, NA, NS, $v, T>(out.as_mut_ptr(), src, adds, subs, w, x, base, nnz, n) }
             }
         };
     }
     update_pw_flavour!(update_pw_avx2, "avx2", 0);
     update_pw_flavour!(update_pw_v1, "avx2,avxvnni", 1);
     update_pw_flavour!(update_pw_v2, "avx2,avx512f,avx512vnni,avx512vl", 2);
+
+    /// Whether `update_unstored` can run for rows of type `T`.
+    #[inline(always)]
+    pub(crate) fn has_unstored<T: FtRow>() -> bool {
+        T::PAIR == 32 && avx2()
+    }
+
+    /// `update_pw_t::<false, T>` without storing the new accumulator: only
+    /// the L1 input and the list of its nonzero chunks. `has_unstored::<T>()`
+    /// must hold.
+    #[inline(always)]
+    pub(crate) fn update_unstored<T: FtRow>(src: &[i16; H], adds: &[&T], subs: &[&T], x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
+        assert!(has_unstored::<T>());
+        // SAFETY: AVX2 is available.
+        unsafe {
+            match (adds.len(), subs.len()) {
+                (1, 1) => unstored::<1, 1, T>(src, adds, subs, x, base, nnz, n),
+                (1, 2) => unstored::<1, 2, T>(src, adds, subs, x, base, nnz, n),
+                (2, 2) => unstored::<2, 2, T>(src, adds, subs, x, base, nnz, n),
+                _ => unreachable!("a move changes two to four features"),
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn unstored<const NA: usize, const NS: usize, T: FtRow>(
+        src: &[i16; H],
+        adds: &[&T],
+        subs: &[&T],
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        n: usize,
+    ) -> usize {
+        // SAFETY: AVX2 is enabled; without STORE `out` is not used.
+        unsafe { update_pw_body::<false, false, NA, NS, 0, T>(std::ptr::null_mut(), src, adds, subs, &OutW::ZERO, x, base, nnz, n).1 }
+    }
 
     /// Which 512-bit fused update to use: 0 = none (the 256-bit kernels),
     /// 1 = AVX-512BW, 2 = AVX-512BW + VNNI. On only where 512-bit vectors
@@ -1533,8 +1570,8 @@ pub(crate) mod kernels {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    unsafe fn update_pw_body<const DOT: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
-        out: &mut [i16; H],
+    unsafe fn update_pw_body<const DOT: bool, const STORE: bool, const NA: usize, const NS: usize, const V: u8, T: FtRow>(
+        out: *mut i16,
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
@@ -1545,7 +1582,8 @@ pub(crate) mod kernels {
         mut n: usize,
     ) -> (i64, usize) {
         assert!(x.len() == HALF && HALF % 32 == 0 && adds.len() == NA && subs.len() == NS);
-        // SAFETY: AVX2 per caller; offsets are < H - 16 (lanes) / HALF - 32 (bytes).
+        // SAFETY: AVX2 per caller; offsets are < H - 16 (lanes) / HALF - 32
+        // (bytes); with STORE `out` covers H i16s.
         unsafe {
             // Macros, not closures: this body is inlined into #[target_feature]
             // wrappers, but a closure here is compiled without AVX2, so in
@@ -1562,11 +1600,13 @@ pub(crate) mod kernels {
                     (*$r as *const T as *const i16)
                 };
             }
-            // Store the new lanes, and return them.
+            // Store the new lanes (with STORE), and return them.
             macro_rules! store {
                 ($v:expr, $o:expr) => {{
                     let v = $v;
-                    _mm256_storeu_si256(out.as_mut_ptr().add($o) as *mut __m256i, v);
+                    if STORE {
+                        _mm256_storeu_si256(out.add($o) as *mut __m256i, v);
+                    }
                     v
                 }};
             }
@@ -2637,6 +2677,12 @@ mod tests {
                 assert_eq!((got, o == want, gx == x, &gn[n0..n]), ((dot, n), true, true, &nz[n0..n]), "update, case {t}");
                 let got = kernels::update_pw_t::<false, T>(&mut o, &acc, &adds, &subs, &ow, &mut gx, base, &mut gn, n0);
                 assert_eq!((got, o == want, gx == x), ((0, n), true, true), "update without sum, case {t}");
+                #[cfg(target_arch = "x86_64")]
+                if kernels::has_unstored::<T>() {
+                    let (mut gx, mut gn) = ([0u8; HALF], [0u16; NNZ_BUF]);
+                    let got = kernels::update_unstored::<T>(&acc, &adds, &subs, &mut gx, base, &mut gn, n0);
+                    assert_eq!((got, gx == x, &gn[n0..n]), (n, true, &nz[n0..n]), "update not stored, case {t}");
+                }
             }
             same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &ow, base, n0));
             same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &ow, base, n0));
