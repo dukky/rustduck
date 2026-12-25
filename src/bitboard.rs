@@ -153,10 +153,6 @@ const fn build_ray_table(dirs: [(i32, i32); 4]) -> [[u64; 64]; 4] {
     t
 }
 
-pub(crate) static KNIGHT_ATTACKS: [u64; 64] = build_knight_table();
-pub(crate) static KING_ATTACKS: [u64; 64] = build_king_table();
-pub(crate) static PAWN_ATTACKERS: [[u64; 64]; 2] = build_pawn_attacker_table();
-
 /// Directional ray tables. The first two directions of each set run toward
 /// higher bit indices (blocker found via trailing_zeros), the last two toward
 /// lower ones (leading_zeros).
@@ -164,20 +160,6 @@ pub(crate) static DIAG_RAYS: [[u64; 64]; 4] =
     build_ray_table([(1, 1), (-1, 1), (1, -1), (-1, -1)]);
 pub(crate) static ORTHO_RAYS: [[u64; 64]; 4] =
     build_ray_table([(0, 1), (1, 0), (0, -1), (-1, 0)]);
-
-const fn ray_union(t: &[[u64; 64]; 4]) -> [u64; 64] {
-    let mut out = [0u64; 64];
-    let mut sq = 0;
-    while sq < 64 {
-        out[sq] = t[0][sq] | t[1][sq] | t[2][sq] | t[3][sq];
-        sq += 1;
-    }
-    out
-}
-
-/// Bishop and rook attacks on an empty board.
-pub(crate) static EMPTY_BISHOP: [u64; 64] = ray_union(&DIAG_RAYS);
-pub(crate) static EMPTY_ROOK: [u64; 64] = ray_union(&ORTHO_RAYS);
 
 /// Squares strictly between two squares on a common line (else empty).
 pub(crate) static BETWEEN: [[u64; 64]; 64] = {
@@ -205,32 +187,71 @@ pub(crate) static BETWEEN: [[u64; 64]; 64] = {
     t
 };
 
-/// The lines through a square, without the square, and its bit with the ranks
-/// in reverse order. Slider attacks are computed from these 2 KB: a table of
-/// the attacks by occupancy takes 841 KB, and the search keeps losing its
-/// lines to the net's rows.
+/// All that the search looks up about one square, in one cache line: 4 KB in
+/// all. As a table per piece the same took 5 KB and up to six lines a square, and the
+/// search keeps losing its lines to the net's rows.
 #[derive(Copy, Clone)]
-struct Lines {
+#[repr(C, align(64))]
+struct Square {
+    /// The lines through the square, without it. Slider attacks are computed
+    /// from these: a table of the attacks by occupancy takes 841 KB.
     diag: u64,
     anti: u64,
     file: u64,
+    /// Its bit with the ranks in reverse order.
     back: u64,
+    knight: u64,
+    king: u64,
+    /// Where a white and a black pawn attack it from.
+    pawns: [u64; 2],
 }
 
-static LINES: [Lines; 64] = {
-    let mut t = [Lines { diag: 0, anti: 0, file: 0, back: 0 }; 64];
+static SQUARES: [Square; 64] = {
+    let (knight, king, pawns) = (build_knight_table(), build_king_table(), build_pawn_attacker_table());
+    let mut t = [Square { diag: 0, anti: 0, file: 0, back: 0, knight: 0, king: 0, pawns: [0; 2] }; 64];
     let mut s = 0;
     while s < 64 {
-        t[s] = Lines {
+        t[s] = Square {
             diag: DIAG_RAYS[0][s] | DIAG_RAYS[3][s],
             anti: DIAG_RAYS[1][s] | DIAG_RAYS[2][s],
             file: ORTHO_RAYS[0][s] | ORTHO_RAYS[2][s],
             back: (1u64 << s).swap_bytes(),
+            knight: knight[s],
+            king: king[s],
+            pawns: [pawns[0][s], pawns[1][s]],
         };
         s += 1;
     }
     t
 };
+
+#[inline(always)]
+pub(crate) fn knight_attacks(sq: usize) -> u64 {
+    SQUARES[sq].knight
+}
+
+#[inline(always)]
+pub(crate) fn king_attacks(sq: usize) -> u64 {
+    SQUARES[sq].king
+}
+
+/// Squares from which a pawn of `color` attacks `sq`.
+#[inline(always)]
+pub(crate) fn pawn_attackers(color: usize, sq: usize) -> u64 {
+    SQUARES[sq].pawns[color]
+}
+
+/// Bishop attacks on an empty board.
+#[inline(always)]
+pub(crate) fn empty_bishop(sq: usize) -> u64 {
+    SQUARES[sq].diag | SQUARES[sq].anti
+}
+
+/// Rook attacks on an empty board.
+#[inline(always)]
+pub(crate) fn empty_rook(sq: usize) -> u64 {
+    SQUARES[sq].file | ((0xff << (sq & 56)) ^ (1 << sq))
+}
 
 /// Attacks along a rank, by the occupancy of its six inner squares (the edges
 /// never block anything behind them) and the slider's file.
@@ -275,14 +296,14 @@ fn along(occ: u64, line: u64, bit: u64, back: u64) -> u64 {
 /// Sliding attacks from `sq` over occupancy `occ` along diagonal rays.
 #[inline(always)]
 pub(crate) fn bishop_attacks(sq: usize, occ: u64) -> u64 {
-    let (l, bit) = (&LINES[sq], 1u64 << sq);
+    let (l, bit) = (&SQUARES[sq], 1u64 << sq);
     along(occ, l.diag, bit, l.back) | along(occ, l.anti, bit, l.back)
 }
 
 /// Sliding attacks from `sq` over occupancy `occ` along orthogonal rays.
 #[inline(always)]
 pub(crate) fn rook_attacks(sq: usize, occ: u64) -> u64 {
-    let l = &LINES[sq];
+    let l = &SQUARES[sq];
     let rank = sq & 56;
     let inner = (occ >> rank) as usize & 0x7e;
     along(occ, l.file, 1u64 << sq, l.back) | (RANK_ATTACKS[inner * 4 + sq % 8] as u64) << rank

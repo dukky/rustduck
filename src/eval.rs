@@ -95,13 +95,13 @@ fn king_safety<T: Tracer>(
     own_no_king: u64,
     enemy_all: u64,
 ) {
-    use crate::bitboard::{bishop_attacks, kind_index, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS};
+    use crate::bitboard::{bishop_attacks, kind_index, rook_attacks, king_attacks, knight_attacks};
 
     let Some(ksq) = board.king_square(color) else {
         return;
     };
     let ci = color_index(color);
-    let zone = KING_ATTACKS[ksq as usize] | (1u64 << ksq);
+    let zone = king_attacks(ksq as usize) | (1u64 << ksq);
 
     // Attacks on the king zone, per attacker kind, and the per-kind attack
     // unions used for safe checks.
@@ -161,7 +161,7 @@ fn king_safety<T: Tracer>(
     let diag = bishop_attacks(ksq as usize, occ);
     let ortho = rook_attacks(ksq as usize, occ);
     let checks = |bb: u64| -sign * (bb & safe).count_ones() as i32;
-    s.add(P::KsSafeCheckKnight, checks(KNIGHT_ATTACKS[ksq as usize] & kind_att[1]));
+    s.add(P::KsSafeCheckKnight, checks(knight_attacks(ksq as usize) & kind_att[1]));
     s.add(P::KsSafeCheckBishop, checks(diag & kind_att[2]));
     s.add(P::KsSafeCheckRook, checks(ortho & kind_att[3]));
     s.add(P::KsSafeCheckQueen, checks((diag | ortho) & kind_att[4]));
@@ -232,7 +232,7 @@ fn has_pawn_bits(mask: &[u8; 8], file: usize, bits: u8) -> bool {
 
 fn is_supported_by_pawn(board: &Board, sq: u8, color: Color) -> bool {
     // Own pawns diagonally behind == own-colored pawn attackers of this square.
-    crate::bitboard::PAWN_ATTACKERS[color_index(color)][sq as usize]
+    crate::bitboard::pawn_attackers(color_index(color), sq as usize)
         & board.bb.pieces[color_index(color)][0]
         != 0
 }
@@ -279,7 +279,7 @@ fn is_backward_pawn(board: &Board, pawn_masks: &[u8; 8], sq: u8, color: Color, p
     let advance_sq = (advance_rank as u8) * 8 + (f as u8);
     // Enemy pawns attacking the advance square block it: same set as the
     // enemy-colored pawn attackers of that square.
-    crate::bitboard::PAWN_ATTACKERS[color_index(enemy)][advance_sq as usize]
+    crate::bitboard::pawn_attackers(color_index(enemy), advance_sq as usize)
         & board.bb.pieces[color_index(enemy)][0]
         != 0
 }
@@ -288,7 +288,7 @@ fn pawn_has_lever(board: &Board, sq: u8, color: Color) -> bool {
     // Enemy pawns this pawn attacks == enemy pawns on our forward diagonals;
     // the mirrored attacker table gives exactly those squares.
     let enemy = color.opposite();
-    crate::bitboard::PAWN_ATTACKERS[color_index(enemy)][sq as usize]
+    crate::bitboard::pawn_attackers(color_index(enemy), sq as usize)
         & board.bb.pieces[color_index(enemy)][0]
         != 0
 }
