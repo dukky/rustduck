@@ -83,6 +83,18 @@ tunables! {
     // Double extensions are common in current engines (public forum posts); node type, margin and
     // budget here come from our own counts.
     se_double_margin, "SeDoubleMargin", 48, 0, 100000;
+    // PV nodes: two plies above this gap (the maximum = off). About a quarter of the singular moves at
+    // PV nodes pass 48. With gaps of 48-200 and one ply more, the move's verdict at a PV node was wrong
+    // 16% of the time against four plies more, the highest of all kinds of node (144 samples).
+    se_pv_double_margin, "SePvDoubleMargin", 48, 0, 100000;
+    // Third ply at non-PV nodes above this gap (the maximum = off).
+    se_triple_margin, "SeTripleMargin", 100000, 0, 100000;
+    // Not singular at an expected cut node of at least SeNegMinDepth: plies taken off the table
+    // move when its table score beats beta, and when it does not. SeNegMinDepth 100 = both off
+    // (then SeNegativeExtension, one ply where the table score beats beta, holds everywhere).
+    se_neg_min_depth, "SeNegMinDepth", 10, 5, 100;
+    se_neg_cut_beats, "SeNegCutBeats", 3, 0, 4;
+    se_neg_cut_below, "SeNegCutBelow", 2, 0, 4;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.

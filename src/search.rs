@@ -2054,12 +2054,30 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
 }
 
 /// Plies to extend a singular TT move whose alternatives stayed `gap` cp below
-/// the singular beta: two at non-PV nodes when they are far below, else one.
+/// the singular beta: one, and more the further below they are.
 fn singular_plies(gap: i32, pv_node: bool) -> i32 {
-    if !pv_node && gap > crate::tunables::se_double_margin() {
-        2
+    if pv_node {
+        1 + i32::from(gap > crate::tunables::se_pv_double_margin())
     } else {
-        1
+        1 + i32::from(gap > crate::tunables::se_double_margin()) + i32::from(gap > crate::tunables::se_triple_margin())
+    }
+}
+
+/// Plies to take off a TT move that is not singular. Deep expected cut nodes
+/// take off more: another move is likely to cut as well, and there the plies
+/// are dear while the move's verdict hardly depends on them. `usual` is the
+/// amount elsewhere, where only a TT score that beats beta costs any.
+fn not_singular_plies(tt_beats_beta: bool, cut_node: bool, depth: i32, usual: i32) -> i32 {
+    if cut_node && depth >= crate::tunables::se_neg_min_depth() {
+        if tt_beats_beta {
+            crate::tunables::se_neg_cut_beats()
+        } else {
+            crate::tunables::se_neg_cut_below()
+        }
+    } else if tt_beats_beta {
+        usual
+    } else {
+        0
     }
 }
 
@@ -2460,8 +2478,8 @@ fn negamax_body(
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
         // Singular path budget: at most one ply of singular extension per
-        // SePathPliesX4 / 4 plies from the root (a double extension takes two,
-        // so it may overshoot by one). Unbounded, a line of singular
+        // SePathPliesX4 / 4 plies from the root (a double extension takes two
+        // and a triple three, so it may overshoot by that less one). Unbounded, a line of singular
         // TT moves (most often the PV) is extended at every ply and its depth
         // stops running down; singular verification and its extensions are
         // ~40% of the depth-16 tree. Over budget the node skips the
@@ -2508,10 +2526,15 @@ fn negamax_body(
                         // both beat beta.
                         return singular_beta
                             - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
-                    } else if tt_score >= beta {
-                        // Negative extension: not singular, and the TT score
-                        // already beats beta, so an alternative likely cuts too.
-                        extension = -engine.search_params.se_negative_extension;
+                    } else {
+                        // Negative extension: an alternative comes close to
+                        // the TT move, so it may well do instead.
+                        extension = -not_singular_plies(
+                            tt_score >= beta,
+                            cut_node,
+                            depth,
+                            engine.search_params.se_negative_extension,
+                        );
                     }
                 }
             }
@@ -4563,23 +4586,46 @@ mod tests {
     }
 
     #[test]
-    fn double_singular_extension_needs_a_wide_gap_outside_the_pv() {
+    fn a_singular_move_is_extended_further_the_wider_its_gap() {
         let margin = crate::tunables::se_double_margin();
         assert_eq!(singular_plies(margin + 1, false), 2);
         assert_eq!(singular_plies(margin, false), 1);
         assert_eq!(singular_plies(1, false), 1);
-        assert_eq!(singular_plies(margin + 1, true), 1);
-        // The top of the option's range switches it off, even for lost mates.
+        let (triple, pv) = (crate::tunables::se_triple_margin(), crate::tunables::se_pv_double_margin());
+        assert_eq!(singular_plies(triple.max(margin) + 1, false), 3);
+        assert_eq!(singular_plies(pv, true), 1);
+        assert_eq!(singular_plies(pv + 1, true), 2);
+        // The top of the options' range switches them off, even for lost mates.
         assert!(2 * MATE_SCORE < 100_000);
+    }
+
+    #[test]
+    fn a_table_move_that_is_not_singular_loses_most_at_deep_cut_nodes() {
+        let deep = crate::tunables::se_neg_min_depth();
+        let (beats, below) = (crate::tunables::se_neg_cut_beats(), crate::tunables::se_neg_cut_below());
+        for depth in [deep - 1, deep] {
+            let there = depth >= deep;
+            assert_eq!(not_singular_plies(true, true, depth, 1), if there { beats } else { 1 });
+            assert_eq!(not_singular_plies(false, true, depth, 1), if there { below } else { 0 });
+            assert_eq!(not_singular_plies(true, false, depth, 1), 1);
+            assert_eq!(not_singular_plies(false, false, depth, 1), 0);
+        }
+        // Even the largest amount leaves the shallowest such node a real search.
+        assert!(deep - 1 - 4 > 0);
     }
 
     /// Rxd5 wins the queen and nothing else comes near: far below the singular
     /// beta. The path count handed to the child shows how far it was extended.
     #[test]
-    fn clearly_singular_move_is_extended_twice_only_off_the_pv() {
+    fn a_clearly_singular_move_climbs_the_ladder_within_its_budget() {
         thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
             // (alpha, singular plies already on the path, expected at the child)
-            for (alpha, used, expected) in [(299, 0, 2), (290, 0, 1), (299, 1, 1)] {
+            let far = 500;
+            for (alpha, used, expected) in [
+                (299, 0, singular_plies(far, false)),
+                (290, 0, singular_plies(far, true)),
+                (299, 1, 1),
+            ] {
                 let mut board = Board::new();
                 board.set_fen("k7/8/8/3q4/8/8/8/K2R4 w - - 0 1");
                 let mv = parse_uci_move(&mut board, "d1d5").unwrap();
@@ -4593,7 +4639,7 @@ mod tests {
                     &mut vec![key], key, None, false, None, alpha == 299,
                 );
                 assert!(score >= 300, "the table move must cut: {score}");
-                assert_eq!(search.se_ext[3], expected, "alpha {alpha}, used {used}");
+                assert_eq!(i32::from(search.se_ext[3]), expected, "alpha {alpha}, used {used}");
             }
         }).unwrap().join().unwrap();
     }

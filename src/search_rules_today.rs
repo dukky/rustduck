@@ -831,32 +831,39 @@ fn a_singular_test_looks_at_the_alternatives() {
 #[test]
 #[ignore = "describes today's search rule"]
 fn singular_extensions_on_a_path_stay_within_their_budget() {
-    let _rule = Rule("Singular extensions on a path stay within their budget.");
-    let mut most = 0;
+    let _rule = Rule("Singular extensions are granted, of one ply or more, only while the plies already granted on the path are within budget.");
+    let (mut most, mut widest) = (0, 0);
     every_node(|t, id, n| {
         if n.kind == Kind::Root {
             return false;
         }
-        // Count them on the way up, and compare with the search's own count.
+        // Count the plies on the way up, and compare with the search's own count.
+        let granted = |i: usize| {
+            let child = &t.nodes[i];
+            let Some(up) = child.parent.map(|p| &t.nodes[p]) else { return 0 };
+            let normal = up.depth + up.in_check as i32 - 1;
+            let moved = child.kind == Kind::Main && up.kind == Kind::Main && child.ply > up.ply;
+            if moved { (child.depth - normal).max(0) } else { 0 }
+        };
         let (mut taken, mut i) = (0, id);
         while let Some(parent) = t.nodes[i].parent {
-            let (up, child) = (&t.nodes[parent], &t.nodes[i]);
-            let extended = child.kind == Kind::Main
-                && up.kind == Kind::Main
-                && child.ply > up.ply
-                && child.depth > up.depth + up.in_check as i32 - 1;
-            taken += extended as i32;
+            taken += granted(i);
             i = parent;
         }
         if n.ply < MAX_PLY && n.kind == Kind::Main {
             assert_eq!(n.singular_on_path, taken, "{}", t.at(id));
         }
-        // One is granted while the path is still within budget.
-        assert!((taken - 1) * crate::tunables::se_path_plies_x4() < 4 * n.ply as i32, "{taken}: {}", t.at(id));
+        // The last grant may overshoot; the plies before it may not.
+        let own = granted(id);
+        if own > 0 {
+            let at = t.nodes[n.parent.unwrap()].ply as i32;
+            assert!((taken - own) * crate::tunables::se_path_plies_x4() < 4 * at, "{taken}, {own} here: {}", t.at(id));
+        }
         most = most.max(taken);
-        taken > 0
+        widest = widest.max(own);
+        own > 0
     });
-    assert!(most > 1);
+    assert!(most > 1 && widest > 1);
 }
 
 // ---- Quiescence ------------------------------------------------------------
