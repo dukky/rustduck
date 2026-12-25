@@ -415,6 +415,8 @@ pub(crate) struct Search {
     flushed_nodes: u64,
     poll: u64,
     iters: Vec<(i32, i32, Option<Move>)>,
+    defer: i32,
+    deferred: Vec<(Move, Stage)>,
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -460,6 +462,8 @@ impl Search {
             flushed_nodes: 0,
             poll: 2047,
             iters: Vec::new(),
+            defer: i32::MAX,
+            deferred: Vec::new(),
         }
     }
 
@@ -1500,6 +1504,9 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if threaded {
         // `go nodes` limits the total over all threads.
         search.smp = Some(Arc::new(SmpShared::new(search.node_limit)));
+        if crate::lab::get(&crate::lab::DEFER) > 0 {
+            search.defer = crate::lab::get(&crate::lab::DEFER);
+        }
         helpers = take_helpers(engine);
         helper_inputs = helpers
             .iter_mut()
@@ -1717,6 +1724,9 @@ fn helper_search(
     let mut search = Search::new(None);
     search.restricted_root = restricted_root;
     search.poll = crate::lab::get(&crate::lab::POLL) as u64;
+    if crate::lab::get(&crate::lab::DEFER) > 0 {
+        search.defer = crate::lab::get(&crate::lab::DEFER);
+    }
     search.smp = Some(smp.clone());
     let mut best_score = -INF;
     let mut last_depth = 0i32;
@@ -2465,6 +2475,8 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let may_defer = depth >= search.defer;
+    let (defer_base, mut defer_next) = (search.deferred.len(), search.deferred.len());
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2503,8 +2515,14 @@ fn negamax_body(
                 }
             }
         }
-        let Some((mv, stage)) = picker.next(board, engine) else {
-            break;
+        let (mv, stage, second) = match picker.next(board, engine) {
+            Some((m, s)) => (m, s, false),
+            None if may_defer && defer_next < search.deferred.len() => {
+                let (m, s) = search.deferred[defer_next];
+                defer_next += 1;
+                (m, s, true)
+            }
+            None => break,
         };
         if Some(mv) == excluded {
             cold_path();
@@ -2733,6 +2751,16 @@ fn negamax_body(
             continue;
         }
 
+        let mut sig = 0;
+        if may_defer && idx > 0 {
+            sig = crate::lab::busy_sig(early, depth);
+            if !second && crate::lab::busy(sig) {
+                search.deferred.push((mv, stage));
+                continue;
+            }
+            crate::lab::mark(sig);
+        }
+
         // Let the next quiet's entries arrive while this move is searched: the
         // request at the top of the loop comes too late to hide main memory.
         // Only on Apple's CPUs (-3% time) and those with the AVX-512 kernels,
@@ -2884,6 +2912,9 @@ fn negamax_body(
         rep_stack.pop();
         board.undo_move(mv, undo);
 
+        if sig != 0 {
+            crate::lab::unmark(sig);
+        }
         if search.stop {
             cold_path();
             return 0;
@@ -2897,6 +2928,9 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if may_defer {
+                search.deferred.truncate(defer_base);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2956,6 +2990,9 @@ fn negamax_body(
         idx += 1;
     }
 
+    if may_defer {
+        search.deferred.truncate(defer_base);
+    }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
