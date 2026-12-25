@@ -2123,6 +2123,7 @@ pub(crate) mod kernels {
     /// For an 8-bit mask of ZERO chunks, the positions (0..8) of the
     /// nonzero ones packed first (as u8, so one `pmovzxbw` loads them), and
     /// how many there are. Indexing by the zero mask saves the inversion.
+    #[cfg_attr(target_feature = "bmi2", allow(dead_code))]
     static ZLUT8: [[u8; 8]; 256] = {
         let mut t = [[0u8; 8]; 256];
         let mut m = 0;
@@ -2156,7 +2157,16 @@ pub(crate) mod kernels {
         // SAFETY: zmask < 256 (an 8-lane movemask); n <= CHUNKS - 8 before
         // the last group, so the 16-byte store stays inside NNZ_BUF.
         unsafe {
-            let idx = _mm_cvtepu8_epi16(_mm_loadl_epi64(ZLUT8.get_unchecked(zmask).as_ptr() as *const __m128i));
+            // With BMI2 the row of `ZLUT8` is computed: the table's 2 KB would
+            // push as much out of the first cache level in every evaluation.
+            #[cfg(target_feature = "bmi2")]
+            let row = {
+                let zero = _pdep_u64(zmask as u64, 0x0101_0101_0101_0101).wrapping_mul(0xff);
+                _mm_cvtsi64_si128(_pext_u64(0x0706_0504_0302_0100, !zero) as i64)
+            };
+            #[cfg(not(target_feature = "bmi2"))]
+            let row = _mm_loadl_epi64(ZLUT8.get_unchecked(zmask).as_ptr() as *const __m128i);
+            let idx = _mm_cvtepu8_epi16(row);
             _mm_storeu_si128(nnz.as_mut_ptr().add(n) as *mut __m128i, _mm_add_epi16(idx, base));
             // popcnt (x86-64-v2+) instead of a table load: fewer load-port uops.
             n + 8 - (zmask as u32).count_ones() as usize
