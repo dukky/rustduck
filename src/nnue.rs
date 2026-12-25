@@ -1946,6 +1946,15 @@ impl<L: Layout> NnueState<L> {
         for pi in 0..2 {
             if L::REFRESH && slot.refresh[pi] {
                 cold_path();
+                // The refresh finds its rows from the board in its finny
+                // entry, usually long gone from the near caches: without
+                // this it waits for that first, then for the rows.
+                #[cfg(target_arch = "x86_64")]
+                {
+                    let e = self.cache.borrow().as_ptr().wrapping_add(pi * 2 * L::KB + slot.ctx[pi].slot()) as *const u8;
+                    prefetch_row(e.wrapping_add(std::mem::offset_of!(CacheEntry, bb)));
+                    prefetch_row(e);
+                }
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
