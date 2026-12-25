@@ -1628,7 +1628,8 @@ fn spares_entries() -> bool {
 
 /// `refresh_cached` by the one-pass kernel; with `act` also the head's
 /// L1 input and (`EVAL`) output sum of the result. `None` (nothing done)
-/// when the row type or the CPU has no such kernel.
+/// when the row type or the CPU has no such kernel. Without `store` the result
+/// may be left out of `out` (only with `act`); returns the sum and whether `out` has it.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
@@ -1642,24 +1643,30 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     w: &head::OutW,
     half: usize,
     act: Option<&mut head::Scratch>,
-) -> Option<i64> {
+    store: bool,
+) -> Option<(i64, bool)> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
     let keep = !spares_entries() || adds.len() + subs.len() > NEAR_ROWS;
+    let to = match (keep, store) {
+        (false, _) => head::Dest::Ply,
+        (true, false) => head::Dest::Entry,
+        (true, true) => head::Dest::Both,
+    };
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
-        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, keep, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
+        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, to, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
         a.n = n;
         sum
     } else {
-        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, keep, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
+        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, to, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
         if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
     if keep {
         e.bb = *bb;
     }
-    Some(sum)
+    Some((sum, to != head::Dest::Entry))
 }
 
 /// Feature changes of one move, packed: per perspective four u16 feature
@@ -2057,7 +2064,7 @@ impl<L: Layout> NnueState<L> {
             // `materialise_at` computes it if it is needed after all.
             stack[k].wanted.set(true);
             let store = m.wanted.replace(false) || !(HEAD && unstored_kind(net.ft_kind()));
-            m.valid.set(if store { BOTH } else { m.refresh[0] as u8 | (m.refresh[1] as u8) << 1 });
+            m.valid.set(if store { BOTH } else { 0 });
             let b = bucket(pieces);
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
@@ -2093,7 +2100,8 @@ const BOTH: u8 = 3;
 struct Dst<'a> {
     m: &'a Slot,
     acc: &'a mut Accumulator,
-    /// Whether an evaluation stores the perspectives that are not refreshed.
+    /// Whether an evaluation must store the accumulator. If not, a refresh
+    /// that stores one anyway marks it valid.
     store: bool,
 }
 
@@ -2257,7 +2265,11 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
-                if let Some(x) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut()) {
+                let store = dst.store || EVAL;
+                if let Some((x, stored)) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut(), store) {
+                    if !store && stored {
+                        m.valid.set(m.valid.get() | 1 << pi);
+                    }
                     sum += x;
                     continue;
                 }
