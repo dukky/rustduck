@@ -158,18 +158,8 @@ impl<T> HashTable<T> {
         unsafe { self.buf.get_unchecked(key as usize & self.mask) }
     }
 
-    #[inline(always)]
-    pub(crate) fn at_mut(&mut self, key: u64) -> &mut T {
-        // SAFETY: as in `at`.
-        unsafe { self.buf.get_unchecked_mut(key as usize & self.mask) }
-    }
-
     pub(crate) fn all(&self) -> &[T] {
         &self.buf
-    }
-
-    pub(crate) fn all_mut(&mut self) -> &mut [T] {
-        &mut self.buf
     }
 }
 

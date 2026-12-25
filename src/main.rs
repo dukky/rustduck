@@ -1234,8 +1234,8 @@ struct EngineState {
     /// Largest piece count probed in search (`SyzygyProbeLimit`).
     syzygy_probe_limit: u32,
     /// Lazy SMP helper threads' state (Threads - 1 of them, created by the
-    /// first multi-threaded `go`). Each keeps its own history, killers, eval
-    /// cache and correction history across searches; only `tt` is shared.
+    /// first multi-threaded `go`). Each keeps its own history, killers
+    /// and correction history across searches; `tt` and `eval_cache` are shared.
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
@@ -1342,6 +1342,7 @@ impl EngineState {
 
     fn clear_for_new_game(&mut self) {
         self.tt.clear();
+        self.eval_cache.clear();
         self.clear_thread_tables();
         for h in self.helpers.iter_mut() {
             h.clear_thread_tables();
@@ -1349,9 +1350,8 @@ impl EngineState {
         self.position_history.clear();
     }
 
-    /// The per-thread search state (everything but the shared TT).
+    /// The tables that each thread has to itself.
     fn clear_thread_tables(&mut self) {
-        self.eval_cache.clear();
         self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
         self.counter_moves = [[[None; 64]; 64]; 2];
         self.continuation_history = [[[0; 64]; 6]; 768];
@@ -1410,13 +1410,13 @@ impl EngineState {
         }
     }
 
-    /// A new Lazy SMP helper: shares the TT, starts from this thread's
-    /// history and correction tables, and has its own (empty) eval cache.
+    /// A new Lazy SMP helper: shares the TT and the eval cache, and
+    /// starts from a copy of this thread's history and correction tables.
     fn helper_clone(&self) -> Self {
         Self {
             zobrist: self.zobrist.clone(),
             tt: self.tt.clone(),
-            eval_cache: evalcache::EvalCache::new(),
+            eval_cache: self.eval_cache.share(),
             history: self.history,
             counter_moves: self.counter_moves,
             continuation_history: self.continuation_history,
