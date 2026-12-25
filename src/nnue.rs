@@ -1987,6 +1987,10 @@ impl<L: Layout> NnueState<L> {
                     let e = self.cache.borrow().as_ptr().wrapping_add(pi * 2 * L::KB + slot.ctx[pi].slot()) as *const u8;
                     prefetch_row(e.wrapping_add(std::mem::offset_of!(CacheEntry, bb)));
                     prefetch_row(e);
+                    #[cfg(target_feature = "avx2")]
+                    if head::SKIP && spares_entries() && self.net.ft_kind() == ROW_PAIR32 {
+                        prefetch_code(refresh_fused::<false, I8x4Pair<32>> as *const (), 56);
+                    }
                 }
                 continue;
             }
@@ -2349,6 +2353,18 @@ fn prefetch_row(p: *const u8) {
         }
         #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         let _ = line;
+    }
+}
+
+/// Ask for the first `lines` cache lines of a function's code in the second
+/// cache level: rarely run code is pushed out of it by the net's rows, and
+/// the CPU stands still for each line it then has to fetch. A pure hint.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub(crate) fn prefetch_code(f: *const (), lines: usize) {
+    for i in 0..lines {
+        // SAFETY: a prefetch is a hint that never faults or writes memory.
+        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>((f as *const i8).wrapping_add(64 * i)) };
     }
 }
 
