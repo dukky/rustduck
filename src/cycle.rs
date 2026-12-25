@@ -23,7 +23,7 @@
 //! and the same approximation applies to every node, so this is accepted.
 
 use super::*;
-use crate::bitboard::{bishop_attacks, rook_attacks, KING_ATTACKS, KNIGHT_ATTACKS};
+use crate::bitboard::{bishop_attacks, rook_attacks, king_attacks, knight_attacks};
 use crate::tt::{piece_index, splitmix64};
 use std::sync::OnceLock;
 
@@ -64,11 +64,11 @@ fn unpack(m: u16) -> (usize, usize, usize) {
 /// Every square reachable from `sq` in one move by `kind` on an empty board.
 fn empty_board_targets(kind: PieceType, sq: usize) -> u64 {
     match kind {
-        PieceType::Knight => KNIGHT_ATTACKS[sq],
+        PieceType::Knight => knight_attacks(sq),
         PieceType::Bishop => bishop_attacks(sq, 0),
         PieceType::Rook => rook_attacks(sq, 0),
         PieceType::Queen => bishop_attacks(sq, 0) | rook_attacks(sq, 0),
-        PieceType::King => KING_ATTACKS[sq],
+        PieceType::King => king_attacks(sq),
         PieceType::Pawn => 0,
     }
 }
