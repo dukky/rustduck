@@ -413,6 +413,8 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    poll: u64,
+    iters: Vec<(i32, i32, Option<Move>)>,
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -426,11 +428,14 @@ pub(crate) struct SmpShared {
     node_limit: u64,
     /// The main thread's last completed depth; helpers start above it.
     main_depth: AtomicI32,
+    /// How many threads are searching each depth now.
+    busy: [AtomicI32; 256],
+    results: std::sync::Mutex<Vec<(usize, Vec<(i32, i32, Option<Move>)>)>>,
 }
 
 impl SmpShared {
     fn new(node_limit: u64) -> Self {
-        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0) }
+        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0), busy: [const { AtomicI32::new(0) }; 256], results: Default::default() }
     }
 }
 
@@ -453,6 +458,8 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            poll: 2047,
+            iters: Vec::new(),
         }
     }
 
@@ -496,8 +503,15 @@ impl Search {
             self.stop = true;
             return true;
         }
-        if self.nodes & 2047 == 0 {
+        if self.nodes & self.poll == 0 {
             cold_path();
+            if self.nodes & 2047 != 0 {
+                if self.smp.as_ref().is_some_and(|s| s.stop.load(Ordering::Relaxed)) {
+                    self.stop = true;
+                    return true;
+                }
+                return false;
+            }
             if stop_requested()
                 || (self.stop_on_input_close && INPUT_CLOSED.load(Ordering::Relaxed))
                 || (self.smp.is_some() && self.smp_should_stop())
@@ -1480,6 +1494,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     // deepening from the root on the shared TT until this (main) thread's
     // search ends. The main thread alone manages time and picks the move.
     let threaded = engine.threads > 1;
+    THREADS.store(engine.threads as i32, Ordering::Relaxed);
     let mut helpers = Vec::new();
     let mut helper_inputs = Vec::new();
     if threaded {
@@ -1558,6 +1573,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
     };
 
+    let mut stop_at = None;
     if let Some(smp) = &smp {
         thread::scope(|scope| {
             for (i, (h, (mut b, rs, rm))) in helpers.iter_mut().zip(helper_inputs).enumerate() {
@@ -1571,12 +1587,24 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                     })
                     .expect("spawn a search thread");
             }
+            let spawned = start.elapsed();
             run_main();
+            stop_at = Some((spawned, start.elapsed()));
             // The scope then joins the helpers; each sees this within 2048
             // of its own nodes.
             smp.stop.store(true, Ordering::Relaxed);
         });
         engine.helpers = helpers;
+        if crate::lab::get(&crate::lab::LOG) != 0 {
+            let (a, b) = stop_at.unwrap();
+            println!("info string smp spawned {} us, join {} us", a.as_micros(), (start.elapsed() - b).as_micros());
+            println!("info string vote 0 {completed_depth} {best_score} {}", best_move.map(move_to_uci).unwrap_or_default());
+            for (i, r) in smp.results.lock().unwrap().iter() {
+                for (d, s, m) in r.iter().rev().take(3) {
+                    println!("info string vote {i} {d} {s} {}", m.map(move_to_uci).unwrap_or_default());
+                }
+            }
+        }
     } else {
         run_main();
     }
@@ -1685,23 +1713,46 @@ fn helper_search(
     idx: usize,
     restricted_root: bool,
 ) {
-    engine.tick_history_decay();
+    engine.tick_history_decay(true);
     let mut search = Search::new(None);
     search.restricted_root = restricted_root;
+    search.poll = crate::lab::get(&crate::lab::POLL) as u64;
     search.smp = Some(smp.clone());
     let mut best_score = -INF;
     let mut last_depth = 0i32;
     loop {
         let main_depth = smp.main_depth.load(Ordering::Relaxed);
-        let d = (last_depth + 1).max(main_depth + 1 + (idx & 1) as i32);
+        let i = idx as i32;
+        let next = last_depth + 1;
+        let d = match crate::lab::get(&crate::lab::SKIP) {
+            0 => next.max(main_depth + 1 + (i & 1)),
+            1 => next.max(main_depth + 1),
+            2 => next.max(main_depth + 1 + i % 3),
+            3 => next.max(main_depth),
+            4 => {
+                // The shallowest new depth that fewer than half of the threads search.
+                let half = (engine_threads() + 1) / 2;
+                let mut d = next.max(main_depth + 1);
+                while d < 250 && smp.busy[d as usize].load(Ordering::Relaxed) + (d == main_depth + 1) as i32 >= half {
+                    d += 1;
+                }
+                d
+            }
+            5 => next.max(main_depth + 1 + (i & 3 == 3) as i32),
+            _ => next.max(main_depth + 1 + i / 2),
+        };
+        let slot = d.clamp(0, 255) as usize;
         if d > max_depth.max(1) || search.should_stop() {
             break;
         }
+        smp.busy[slot].fetch_add(1, Ordering::Relaxed);
         let (score, mv, completed) =
             aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
+        smp.busy[slot].fetch_sub(1, Ordering::Relaxed);
         if !completed {
             break;
         }
+        search.iters.push((d, score, mv));
         best_score = score;
         last_depth = d;
         if let Some(m) = mv {
@@ -1711,7 +1762,13 @@ fn helper_search(
         }
     }
     search.flush_nodes();
+    smp.results.lock().unwrap().push((idx, search.iters));
 }
+
+fn engine_threads() -> i32 {
+    THREADS.load(Ordering::Relaxed)
+}
+static THREADS: AtomicI32 = AtomicI32::new(1);
 
 fn root_node_index(mv: Move) -> usize {
     mv.from() as usize * 64 + mv.to() as usize

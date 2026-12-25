@@ -5,6 +5,7 @@ mod datagen;
 mod emit;
 mod eval;
 mod evalcache;
+mod lab;
 mod eval_params;
 mod hugebox;
 mod hugemem;
@@ -1201,13 +1202,13 @@ struct EngineState {
     zobrist: Zobrist,
     tt: TransTable,
     eval_cache: evalcache::EvalCache,
-    history: HistoryTable,
+    history: lab::Tab<HistoryTable>,
     counter_moves: CounterMoveTable,
-    continuation_history: ContinuationHistoryTable,
-    capture_history: CaptureHistoryTable,
+    continuation_history: lab::Tab<ContinuationHistoryTable>,
+    capture_history: lab::Tab<CaptureHistoryTable>,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
-    pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
-    corr: hugebox::HugeBox<search::CorrectionHistory>,
+    pawn_history: lab::Tab<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
+    corr: lab::Tab<search::CorrectionHistory>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
     searches_since_decay: u8,
@@ -1285,13 +1286,12 @@ impl EngineState {
             zobrist,
             tt: TransTable::new(hash_mb),
             eval_cache,
-            history: [[[[[0; 64]; 64]; 2]; 2]; 2],
+            history: lab::Tab::zeroed(),
             counter_moves: [[[None; 64]; 64]; 2],
-            continuation_history: [[[0; 64]; 6]; 768],
-            capture_history: [[[[0; 6]; 64]; 6]; 2],
-            // SAFETY: all-zero is a valid table of integers.
-            pawn_history: unsafe { hugebox::HugeBox::zeroed() },
-            corr: search::CorrectionHistory::new_boxed(),
+            continuation_history: lab::Tab::zeroed(),
+            capture_history: lab::Tab::zeroed(),
+            pawn_history: lab::Tab::zeroed(),
+            corr: lab::Tab::wrap(search::CorrectionHistory::new_boxed()),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
             searches_since_decay: 0,
@@ -1352,11 +1352,11 @@ impl EngineState {
     /// The per-thread search state (everything but the shared TT).
     fn clear_thread_tables(&mut self) {
         self.eval_cache.clear();
-        self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
+        *self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
         self.counter_moves = [[[None; 64]; 64]; 2];
-        self.continuation_history = [[[0; 64]; 6]; 768];
+        *self.continuation_history = [[[0; 64]; 6]; 768];
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
-        self.capture_history = [[[[0; 6]; 64]; 6]; 2];
+        *self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
         self.searches_since_decay = 0;
     }
@@ -1383,15 +1383,21 @@ impl EngineState {
     // only fades stale entries that are no longer being updated.
     // Halves every entry once; walked in memory order (the 2 MB
     // continuation table used to be strided, ~4% of a 5000-node search).
-    fn decay_history(&mut self) {
+    fn decay_history(&mut self, helper: bool) {
+        let (skip_h, skip_c, skip_k) = (helper && lab::share(16), helper && lab::share(8), helper && lab::share(32));
         let history = self.history.as_flattened_mut().as_flattened_mut().as_flattened_mut().as_flattened_mut();
         let cont = self.continuation_history.as_flattened_mut().as_flattened_mut();
+        if !skip_h {
         for e in history.iter_mut() {
             *e /= 2;
         }
+        }
+        if !skip_c {
         for e in cont.iter_mut() {
             *e /= 2;
         }
+        }
+        if skip_k { return; }
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
         }
@@ -1399,13 +1405,13 @@ impl EngineState {
 
     fn prepare_for_search(&mut self) {
         self.tt.new_search();
-        self.tick_history_decay();
+        self.tick_history_decay(false);
     }
 
-    fn tick_history_decay(&mut self) {
+    fn tick_history_decay(&mut self, helper: bool) {
         self.searches_since_decay = self.searches_since_decay.saturating_add(1);
         if self.searches_since_decay >= 4 {
-            self.decay_history();
+            self.decay_history(helper);
             self.searches_since_decay = 0;
         }
     }
@@ -1416,13 +1422,13 @@ impl EngineState {
         Self {
             zobrist: self.zobrist.clone(),
             tt: self.tt.clone(),
-            eval_cache: evalcache::EvalCache::new(),
-            history: self.history,
+            eval_cache: self.eval_cache.dup(),
+            history: self.history.dup(16),
             counter_moves: self.counter_moves,
-            continuation_history: self.continuation_history,
-            capture_history: self.capture_history,
-            pawn_history: self.pawn_history.clone(),
-            corr: self.corr.clone(),
+            continuation_history: self.continuation_history.dup(8),
+            capture_history: self.capture_history.dup(32),
+            pawn_history: self.pawn_history.dup(4),
+            corr: self.corr.dup(2),
             search_params: self.search_params,
             lmr_table: self.lmr_table,
             searches_since_decay: 0,

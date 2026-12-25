@@ -43,19 +43,30 @@ pub(crate) struct EvalCache {
     /// miss the TLB. At 8 MB, 8.4% of NNUE evals in 12M-node searches
     /// recomputed a position evicted earlier in the same search; at 32 MB
     /// 3.6% (docs/research-2026-12-12-eval-less.md).
-    entries: crate::hugemem::HashTable<Entry>,
+    entries: std::sync::Arc<crate::hugemem::HashTable<Entry>>,
+    ptr: *mut Entry,
     /// Pawn-structure memo consulted on eval-cache misses (exact; see eval.rs).
     pawns: PawnTable,
 }
 
+unsafe impl Send for EvalCache {}
 impl EvalCache {
     pub(crate) fn new() -> Self {
         // SAFETY: the all-zero `Entry` is `Entry::EMPTY`.
-        Self { entries: unsafe { crate::hugemem::HashTable::zeroed(EVAL_CACHE_SIZE) }, pawns: PawnTable::new() }
+        Self::with(std::sync::Arc::new(unsafe { crate::hugemem::HashTable::zeroed(EVAL_CACHE_SIZE) }))
     }
+    fn with(entries: std::sync::Arc<crate::hugemem::HashTable<Entry>>) -> Self {
+        let ptr = entries.all().as_ptr() as *mut Entry;
+        Self { entries, ptr, pawns: PawnTable::new() }
+    }
+    pub(crate) fn dup(&self) -> Self {
+        if crate::lab::share(1) { Self::with(self.entries.clone()) } else { Self::new() }
+    }
+    #[inline(always)]
+    fn slot(&self, key: u64) -> *mut Entry { unsafe { self.ptr.add(key as usize & (EVAL_CACHE_SIZE - 1)) } }
 
     pub(crate) fn clear(&mut self) {
-        self.entries.all_mut().fill(Entry::EMPTY);
+        unsafe { std::ptr::write_bytes(self.ptr, 0, EVAL_CACHE_SIZE) };
         self.pawns.clear();
     }
 
@@ -63,7 +74,7 @@ impl EvalCache {
     /// is made, so the child's probe does not stall). A pure hint.
     #[inline(always)]
     pub(crate) fn prefetch(&self, key: u64) {
-        let ptr = self.entries.at(key) as *const Entry;
+        let ptr = self.slot(key) as *const Entry;
         #[cfg(target_arch = "aarch64")]
         // SAFETY: PRFM is a hint; it never faults or writes memory.
         unsafe {
@@ -81,7 +92,7 @@ impl EvalCache {
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
-        match self.entries.at(key).get(key) {
+        match unsafe { self.slot(key).read_volatile() }.get(key) {
             Some(eval) => eval,
             None => self.miss(board, key),
         }
@@ -100,7 +111,7 @@ impl EvalCache {
             None => eval_for_side_cached(board, &mut self.pawns),
         };
         if let Ok(e) = i16::try_from(eval) {
-            *self.entries.at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
+            unsafe { self.slot(key).write_volatile(Entry(Entry::tag(key) | e as u16 as u64)) };
         }
         eval
     }
