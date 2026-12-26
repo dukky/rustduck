@@ -33,10 +33,13 @@ Below +5: closed at this size.
 | the 768 "under attack" rows of 21 Dec | 0.026888 | 1.4% |
 | `wide` | 0.026155 | 4.1% |
 | `--rel full`, all columns | 0.025753 | 5.6% |
+| `--rel full`, 96 of 256 columns | 0.025659 | 5.9% |
 | `--rel kinds`, all columns | 0.025605 | 6.1% |
+| `--rel full`, all columns, and `wide` | 0.025628 | 6.0% |
 
 The old rows were worth about +7 Elo at fixed nodes in a full net and level on the clock. How much of these larger gains is left at H1536 is unknown: a big net knows more by itself.
 `kinds` is `full` without the attacker's square, a tenth of the rows, and does as well here. 50M positions are few for 75,040 rows, so this does not say which is better at 1/10 scale.
+Writing to a third of the columns lost nothing here, which is why the arm uses 512 of 1,536. `wide` on top of the relations adds nothing, so there is no combined arm. Differences between the relation rows of this table are too small for one seed.
 `full` runs first because it holds everything `kinds` holds: if it brings little, `kinds` is unlikely to bring more; if it pays at fixed nodes, `kinds` (arm `kinds512`, ready) is the obvious cheaper form.
 
 ## Finding what changed, on paper
@@ -55,7 +58,7 @@ Guess with 1 to 4: 1,000 to 1,300 instructions instead of 3,200, and with the ro
 ## Tests before the start
 
 - Trainer: gradients against finite differences, batch trainer against the reference bit for bit on every instruction set, features against slow square-by-square versions.
-- Engine (`net-inputs-games-1226` 046f2298, on the games engine 54b8bd2b; the rows follow the net in its file): 2,000 evaluations against the trainer, mean difference 0.25 cp and at most 0.52 for both sets, on nets of 24 batches.
+- Engine (`net-inputs-games-1226` 0cd24728, on the games engine 54b8bd2b; the rows follow the net in its file): 2,000 evaluations against the trainer, mean difference 0.25 cp and at most 0.52 for both sets, on nets of 24 batches.
 - Card, 26 Dec: inputs off gives the control's net byte for byte (60 batches). `wide`: z1 and its gradient equal the host's. `rel512`: after 24 batches at a high rate the piece rows differ from the CPU trainer's as much as
   they do for the checked `wide` net (62% and 64% of values equal), the relation rows less. A direct check of the relation kernels against the host is written but has not run on the card; `run.sh` makes it first and drops `rel512` if it fails.
 - Trainer speed at 150 W, 700 batches: control 885k positions/s, `wide` 772k (about 2.5 h for the arm), `rel512` 552k (about 3.5 h), 256 columns 687k, all columns 315k. Memory in use 3.6 GB at 512 columns.

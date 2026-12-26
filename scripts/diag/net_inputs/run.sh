@@ -29,6 +29,7 @@ cmp chk/o-q4-merge.bin chk/o-net-inputs.bin || die "inputs off is not byte-ident
 NNUE_CUDA_REL_CHECK=2 $N $G train $C --max-batches 6 $(inputs rel512) --out chk/oc.bin > chk/rel.log 2>&1 9>&-
 awk '/rel-check/ { n++; for (i = 1; i < NF; i++) if ($i == "diff") { if ($(i+1) > 1e-4 * ($(i+3) + 0)) bad = 1 } } END { exit !(n >= 4 && !bad) }' chk/rel.log && say "checks passed: off byte-identical; $(grep -c rel-check chk/rel.log) relation checks" || { say "relation check NOT passed: $(grep -E 'rel-check|panicked' chk/rel.log | tail -1)"; RELBAD=1; }
 rm -f chk/o*
+[ -n "$TEST" ] && RELBAD= CTL=(0 1 1 1 1)
 for a in "$@"; do
   [ $a != wide ] && [ -n "$RELBAD" ] && { say "ARM $a FAILED: its kernels did not pass"; continue; }
   [ -s run/$a/done.txt ] && { say "ARM $a is already done"; continue; }
@@ -41,7 +42,7 @@ for a in "$@"; do
     if [ $e -gt $seen ]; then seen=$e; v=$(grep -E "^epoch $e " $L | grep -oE 'val [0-9.]+' | cut -c5-); say "ARM $a epoch $e val-g13 $v (a-s1 ${CTL[$e]})"
       # the epoch's files are not needed: 230 MB each
       rm -f run/$a/net.e$((e-1)).bin run/$a/net.e$((e-1)).bin.rel run/$a/net.e$((e-1)).bin.thr
-      if [ $e -lt 4 ] && awk -v v=$v -v c=${CTL[$e]} 'BEGIN { exit !(v > 1.02 * c) }'; then stop=1; kill $p; fi
+      if [ $e -lt 4 ] && awk -v v=$v -v c=${CTL[$e]} 'BEGIN { exit !(v > 1.02 * c) }'; then stop=1; kill $p 2>/dev/null; fi
     fi
   done
   wait $p; rc=$?; m=$(((SECONDS - t0) / 60)); rm -f run/$a/net.e?.bin run/$a/net.e?.bin.rel run/$a/net.e?.bin.thr
