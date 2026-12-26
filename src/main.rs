@@ -1475,6 +1475,9 @@ pub(crate) fn env_var(name: &str) -> Result<String, std::env::VarError> {
 /// overflow; running the loop on our own thread makes every build (including
 /// a plain `cargo build` on Windows) behave the same.
 fn main() {
+    if std::env::var_os("S11_OFF").is_some() {
+        picklist::KEEP_FIRST.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     let uci = thread::Builder::new().name("uci".into()).stack_size(8 * 1024 * 1024).spawn(uci_main).expect("spawn the UCI thread");
     if uci.join().is_err() {
         std::process::exit(101);

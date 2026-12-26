@@ -113,6 +113,7 @@ pub(crate) struct QuietList {
     ahead: i32,
 }
 
+pub(crate) static KEEP_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 const BLOCK: usize = 16;
 const QUIET_CAP: usize = PICK_CAP + BLOCK;
 const DEAD: i32 = i32::MIN;
@@ -180,7 +181,7 @@ impl QuietList {
     fn set_len_ahead(&mut self, n: usize, ahead: i32) {
         self.set_len(n);
         // Near the cap, positions behind the last entry wrap and spoil `ahead`.
-        self.ahead = if n > PICK_CAP - BLOCK { DEAD } else { ahead };
+        self.ahead = if n > PICK_CAP - BLOCK || !KEEP_FIRST.load(std::sync::atomic::Ordering::Relaxed) { DEAD } else { ahead };
         debug_assert!(n == 0 || self.ahead == DEAD || ahead == self.largest());
     }
 
