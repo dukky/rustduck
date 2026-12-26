@@ -11,7 +11,7 @@ at the same average is worth +60.6 [52.9, 68.4] Elo. Does it also make better tr
 |---|---|---|
 | Program | `datagen-raw` 4f7c4318, net 2441f8e1, label scale 1024 | the same file on the servers |
 | Limit | `5000` | `200000 softnodes=2225`: stops after the first depth that ends past 2,225 nodes |
-| Average nodes a move | 4,996 | 4,977 in the first 4,000 games; must stay within 1% of 4,996 |
+| Average nodes a move | 4,996 | 4,981 in the first 22,000 games; must stay within 1% of 4,996 |
 | Seed | 900001, games 1,697,000 to 2,976,999 | 900102, a million game numbers a machine |
 | Positions | 111,374,446 (seven files of 20 December) | the same number, cut from the end |
 
@@ -78,3 +78,9 @@ passes are chosen again and learning by heart starts earlier: a yes stays a yes,
 
 What OpenBench would add is one list of all jobs with priorities. `behind` starts only after the machine's OpenBench worker has had nothing to do for 90 seconds and stops when it starts
 anything. Rehearsed with a stand-in for the worker, not yet with a real one.
+
+## State, 26 December 10:40 UTC
+
+22,000 games, 2.1M positions, on four lent servers. Against the seven hard files (figures in brackets, from the four of them with totals): 4,981 nodes a move (4,996), mean
+finished depth 8.53 (8.25), 95.9 positions a game (96.2), 134.8 plies (135.5), 75.9% of positions kept (75.8%), draws 43.0% (44.1%). Every block passes a check of its records.
+A replay of 120 games on another machine gave the same records byte for byte, and all 15,314 searches in them ended with a finished depth.
