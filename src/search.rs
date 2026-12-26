@@ -2137,6 +2137,24 @@ pub(crate) mod bb {
         board.undo_move(mv, undo);
         v > alpha
     }
+    pub(crate) fn fen(b: &super::Board) -> String {
+        let mut s = String::new();
+        for r in (0..8).rev() { let mut e = 0;
+            for f in 0..8 { match b.squares[r * 8 + f] {
+                None => e += 1,
+                Some(p) => { if e > 0 { s += &e.to_string(); e = 0; }
+                    let c = match p.kind { super::PieceType::Pawn => 'p', super::PieceType::Knight => 'n', super::PieceType::Bishop => 'b', super::PieceType::Rook => 'r', super::PieceType::Queen => 'q', super::PieceType::King => 'k' };
+                    s.push(if p.color == super::Color::White { c.to_ascii_uppercase() } else { c }); }
+            } }
+            if e > 0 { s += &e.to_string(); } if r > 0 { s.push('/'); } }
+        s += if b.side_to_move == super::Color::White { " w " } else { " b " };
+        if b.castling == 0 { s.push('-'); }
+        for (i, c) in ['K', 'Q', 'k', 'q'].into_iter().enumerate() { if b.castling >> i & 1 == 1 { s.push(c); } }
+        s.push(' ');
+        match b.en_passant { None => s.push('-'), Some(q) => { s.push((b'a' + q % 8) as char); s.push((b'1' + q / 8) as char); } }
+        s + &format!(" {} 1", b.halfmove_clock)
+    }
+
     /// The quiescence value with an error fixed for the position, where captures were tried.
     #[inline(always)]
     pub(crate) fn noisy(v: i32, key: u64, search: &Search) -> i32 {
@@ -2966,7 +2984,7 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(zone_red(verdict, depth) + (if depth <= 5 { crate::tunables::bb_low_red() } else { 0 }) + engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                whole_plies(late.reduction(zone_red(verdict, depth) + (if depth <= 5 { crate::tunables::bb_low_red() } else { 0 }) + (if pv_node { crate::tunables::bb_pv_red() } else { 0 }) + engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2990,6 +3008,7 @@ fn negamax_body(
             };
             let reduction = if reduction > 0 && crate::tunables::bb_lmr_oracle() != 0 && !search.helper
                 && depth >= crate::tunables::bb_lmr_oracle() && depth <= crate::tunables::bb_lmr_oracle_max()
+                && match crate::tunables::bb_oracle_pv() { 1 => pv_node, 2 => !pv_node, _ => true }
             {
                 search.ring_n = search.ring_n.wrapping_add(1);
                 let draw = |salt: u64| {
@@ -3026,6 +3045,18 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            if crate::tunables::bb_sample() > 0 && !search.helper && !search.stop && quiet && reduced && depth >= 6 {
+                let full = -bb::ask(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node);
+                search.ring_n = search.ring_n.wrapping_add(1);
+                if full > alpha || (search.ring_n.wrapping_mul(2654435761) >> 12) as i32 % crate::tunables::bb_sample() == 0 {
+                    board.undo_move(mv, undo);
+                    let fen = bb::fen(board);
+                    let undo2 = board.make_move(mv);
+                    debug_assert!(undo2.halfmove_clock == undo.halfmove_clock);
+                    println!("info string LQ\t{fen}\t{}\t{depth}\t{reduction}\t{idx}\t{quiet_history}\t{quiet_continuation}\t{}\t{}\t{alpha}\t{score}\t{full}\t{}\t{}",
+                        move_to_uci(mv), cut_node as i32, pv_node as i32, (full > alpha) as i32, (score > alpha) as i32);
+                }
+            }
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
