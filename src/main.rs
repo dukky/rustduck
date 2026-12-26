@@ -28,7 +28,7 @@ use book::{build_opening_book, try_book_move, BookEntry};
 use eval::eval_for_side;
 #[cfg(test)]
 use movegen::{generate_pseudo_moves, is_square_attacked_occ};
-use movegen::{generate_legal_moves_fused, in_bounds, is_square_attacked, piece_attacks, move_to_uci, parse_square, parse_uci_move};
+use movegen::{generate_legal_moves_fused, Gen, in_bounds, is_square_attacked, piece_attacks, move_to_uci, parse_square, parse_uci_move};
 use search::{build_lmr_table, handle_go};
 use tt::{approx_child_hash, board_hash, child_hash, null_move_hash, score_from_tt, score_to_tt, Bound, TransTable, Zobrist};
 use uci::{flush_stdout, handle_bench, handle_divide, handle_evalhash, spawn_input_reader, handle_perft, handle_perft_test, handle_position, handle_selftest, handle_setoption};
@@ -1062,7 +1062,19 @@ impl Board {
                 }
             }
         }
-        generate_legal_moves_fused(self, captures_only, &st, ep_legal_from, buf);
+        let gen = if captures_only { Gen::Captures } else { Gen::All };
+        generate_legal_moves_fused(self, gen, &st, ep_legal_from, buf);
+    }
+
+    /// The legal moves a `captures_only` list leaves out, in the order of the
+    /// full list. `enemy_attacks` as for `generate_legal_moves_with`.
+    #[inline]
+    fn generate_quiet_moves(&self, enemy_attacks: Option<u64>, buf: &mut Vec<Move>) {
+        let mut st = self.legal_state(self.side_to_move);
+        if st.check_count == 0 {
+            st.enemy_attacks = enemy_attacks;
+        }
+        generate_legal_moves_fused(self, Gen::Quiets, &st, 0, buf);
     }
 
     #[cfg(test)]
@@ -1682,6 +1694,16 @@ mod legal_filter_tests {
             // The same list, order included, from the enemy attack map.
             let attacks = movegen::threat_maps(board, board.side_to_move.opposite()).all;
             let mut mapped = Vec::new();
+            if !captures_only {
+                // The two parts of the list, each in the order of the whole.
+                let (mut caps, mut quiets) = (Vec::new(), Vec::new());
+                board.generate_legal_moves(true, &mut caps);
+                for map in [None, Some(attacks)] {
+                    board.generate_quiet_moves(map, &mut quiets);
+                    let part = |tactical: bool| fused.iter().copied().filter(|m| caps.contains(m) == tactical).collect::<Vec<_>>();
+                    assert_eq!((part(true), part(false)), (caps.clone(), quiets.clone()), "{ctx}");
+                }
+            }
             board.generate_legal_moves_with(captures_only, Some(attacks), &mut mapped);
             assert!(mapped == fused, "attack map, captures_only={captures_only} {ctx}");
         }
