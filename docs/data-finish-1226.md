@@ -10,8 +10,8 @@ at the same average is worth +60.6 [52.9, 68.4] Elo. Does it also make better tr
 | | hard (exists) | finish (new) |
 |---|---|---|
 | Program | `datagen-raw` 4f7c4318, net 2441f8e1, label scale 1024 | the same file on the servers |
-| Limit | `5000` | `200000 softnodes=2250`: stops after the first depth that ends past 2,250 nodes |
-| Average nodes a move | 4,996 | 5,010 expected; must stay within 1% of 4,996 |
+| Limit | `5000` | `200000 softnodes=2225`: stops after the first depth that ends past 2,225 nodes |
+| Average nodes a move | 4,996 | 4,977 in the first 4,000 games; must stay within 1% of 4,996 |
 | Seed | 900001, games 1,697,000 to 2,976,999 | 900102, a million game numbers a machine |
 | Positions | 111,374,446 (seven files of 20 December) | the same number, cut from the end |
 
@@ -20,7 +20,8 @@ at the same average is worth +60.6 [52.9, 68.4] Elo. Does it also make better tr
 - The 140.9M positions of 18 to 19 December come from an older engine and net (`4352b5d2`), so they stay out. A finishing twin would need
   that engine and its own limit (2,300 gives 5,231 +-107).
 - Proof of the engine: the source built on another machine gives the first 200 records of a file of each batch byte for byte.
-- **How the limit was found** (whole games): 1,800 gives 3,998 +-118 (100 games), 2,300 gives 5,111 +-46 (910 games).
+- **How the limit was found** (whole games): 1,800 gives 3,998 +-118 (100 games), 2,300 gives 5,111 +-46 (910 games),
+  2,250 gave 5,043 on the servers (5,000 games, 0.9% too many: kept apart, not used), so 2,225 it is.
   At 2,300 the median is 4,030, a tenth of the moves use under 2,561, a tenth over 8,746, one in a hundred over 18,991. One move in 115,711
   reached the cap. Mean finished depth 8.62; hard has 8.25.
 
@@ -58,5 +59,22 @@ the luck of a single training weighs half as much in variance).
 
 ## With less data
 
-Machines are lent only when idle. 111M is the full test. With 60M the hard side is cut to the same games count and the same test runs, but
+Machines are lent only when idle. 111M is the full test. With 60M the hard side is cut to the same number of positions and the same test runs, but
 passes are chosen again and learning by heart starts earlier: a yes stays a yes, a no would then be weak.
+
+## Would OpenBench's own datagen do this work?
+
+**No: our own `datagen` behind the worker is better.** Read in the client and server code of our copy (version 57), measured on one server.
+
+| | OpenBench datagen | `collect.sh ... behind` |
+|---|---|---|
+| Speed, hard 5,000 nodes, 4 games at once, 400 games, twice | 656 and 650 moves a second, plus set-up and upload for each batch | 819 and 814: **1.25 times as fast** |
+| Gives way to a test | only when its batch of games ends; a new test does not interrupt it | within about a second; the block is played again |
+| Rules | two programs with separate tables, so the same soft limit gives fewer nodes; resign after 2 moves each at 1,000 and draw after 5 each at 10 fit; ends at once on a mate score: missing; 400-ply cap: no field for it | exactly those of our old data |
+| Openings | needs a `genfens N seed S book B` command in the engine (missing); random seeds from the server, so no batch can be made again | any block can be made again, byte for byte |
+| Finishing the depth | needs a new engine option (missing) | exists |
+| Output | games as compressed PGN, about 400 bytes a game: 0.5 GB for 111M positions, stored on the OpenBench server (77 GB free); can be downloaded only after the workload has ended | packed or text blocks on each machine |
+| Conversion | a new reader that replays the moves, applies the filters and multiplies the score; nothing is lost, as the PGN keeps 1/100 pawn, our search's own unit | none |
+
+What OpenBench would add is one list of all jobs with priorities. `behind` starts only after the machine's OpenBench worker has had nothing to do for 90 seconds and stops when it starts
+anything. Rehearsed with a stand-in for the worker, not yet with a real one.
