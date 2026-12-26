@@ -1185,13 +1185,30 @@ fn decode_dtz(raw: u32, flags: u8, maps: Option<&[Vec<u8>; 4]>, w: i32) -> i32 {
     }
 }
 
+/// What the tables say about a root they cover.
+pub(crate) struct RootTables {
+    /// The kept moves win within the 50-move rule.
+    pub(crate) won: bool,
+    /// The kept moves with their plies to the next zeroing move (0 = mate).
+    moves: Vec<(i32, Move)>,
+}
+
+impl RootTables {
+    /// The kept move nearest to a capture, pawn move or mate, so that a won
+    /// game always moves on. Moves that `draws` (by repetition) come last;
+    /// `preferred` decides between equals.
+    pub(crate) fn progress_move(&self, preferred: Option<Move>, mut draws: impl FnMut(Move) -> bool) -> Option<Move> {
+        self.moves.iter().min_by_key(|&&(plies, mv)| (draws(mv), plies, Some(mv) != preferred)).map(|&(_, mv)| mv)
+    }
+}
+
 /// Root move filter: when the root is in the tables, keep only the moves
 /// with the best tablebase outcome under the 50-move rule (given the current
 /// halfmove clock); after a repetition, keep only DTZ-optimal winning moves.
-/// Leaves `moves` untouched when any needed table is missing.
-pub(crate) fn filter_root_moves(tb: &Tablebases, board: &mut Board, moves: &mut Vec<Move>, repeated: bool) -> bool {
+/// Returns None and leaves `moves` untouched when any needed table is missing.
+pub(crate) fn filter_root_moves(tb: &Tablebases, board: &mut Board, moves: &mut Vec<Move>, repeated: bool) -> Option<RootTables> {
     if board.castling != 0 || piece_count(board) as usize > tb.max_pieces || moves.is_empty() {
-        return false;
+        return None;
     }
     let clock = board.halfmove_clock as i32;
     let mut ranked: Vec<(i32, i32, Move)> = Vec::with_capacity(moves.len());
@@ -1226,7 +1243,7 @@ pub(crate) fn filter_root_moves(tb: &Tablebases, board: &mut Board, moves: &mut 
             Some((rank, if zeroing { 1 } else { 1 + d }))
         })();
         board.undo_move(mv, undo);
-        let Some((rank, d)) = res else { return false };
+        let (rank, d) = res?;
         ranked.push((rank, d, mv));
     }
     let best = ranked.iter().map(|r| r.0).max().unwrap_or(0);
@@ -1237,7 +1254,7 @@ pub(crate) fn filter_root_moves(tb: &Tablebases, board: &mut Board, moves: &mut 
     }
     let kept: Vec<Move> = keep.iter().map(|r| r.2).collect();
     moves.retain(|m| kept.contains(m));
-    true
+    Some(RootTables { won: best >= 999, moves: keep.into_iter().map(|(_, d, mv)| (d, mv)).collect() })
 }
 
 /// `tbprobe`: print WDL and DTZ of the current position (debug command).
@@ -1308,7 +1325,7 @@ mod tests {
         let mut moves = Vec::new();
         board.generate_legal_moves(false, &mut moves);
         let original = moves.clone();
-        assert!(!filter_root_moves(&tb, &mut board, &mut moves, false));
+        assert!(filter_root_moves(&tb, &mut board, &mut moves, false).is_none());
         assert_eq!(moves, original);
         assert_eq!(crate::tt::board_hash(&board, &zobrist), key);
         assert_eq!(board.halfmove_clock, 0);
@@ -1333,6 +1350,35 @@ mod tests {
     }
 
     #[test]
+    fn progress_move_is_nearest_to_zeroing_and_avoids_repetition() {
+        let Some(path) = test_tb_path() else { return };
+        let tb = Tablebases::open(&path);
+        let mut board = Board::new();
+        let mut kept = |fen: &str| {
+            board.set_fen(fen);
+            let mut moves = Vec::new();
+            board.generate_legal_moves(false, &mut moves);
+            filter_root_moves(&tb, &mut board, &mut moves, false).unwrap()
+        };
+        let uci = crate::movegen::move_to_uci;
+        // Many moves keep this win; only taking the rook ends it at once.
+        let t = kept("7k/8/8/8/8/1r6/2K5/3Q4 w - - 4 1");
+        assert!(t.won && t.moves.len() > 1);
+        let best = t.progress_move(None, |_| false).unwrap();
+        assert_eq!(uci(best), "c2b3");
+        assert_ne!(t.progress_move(None, |mv| mv == best), Some(best));
+        // Drawing moves are still played when there is nothing else.
+        assert_eq!(t.progress_move(None, |_| true), Some(best));
+        // Between equals the search's move is kept.
+        let least = t.moves.iter().map(|m| m.0).min().unwrap();
+        for &(_, mv) in t.moves.iter().filter(|m| m.0 == least) {
+            assert_eq!(t.progress_move(Some(mv), |_| false), Some(mv));
+        }
+        assert!(!kept("7k/8/8/8/8/2q5/8/K7 w - - 0 1").won);
+        assert!(!kept("8/8/8/4k3/8/8/4P3/4K3 b - - 0 1").won);
+    }
+
+    #[test]
     fn repeated_win_takes_the_immediate_zeroing_move() {
         let Some(path) = test_tb_path() else { return };
         let tb = Tablebases::open(&path);
@@ -1340,7 +1386,7 @@ mod tests {
         board.set_fen("7k/8/8/8/8/1r6/2K5/3Q4 w - - 4 1");
         let mut moves = Vec::new();
         board.generate_legal_moves(false, &mut moves);
-        assert!(filter_root_moves(&tb, &mut board, &mut moves, true));
+        assert!(filter_root_moves(&tb, &mut board, &mut moves, true).is_some());
         let kept: Vec<String> = moves.iter().map(|&m| crate::movegen::move_to_uci(m)).collect();
         assert_eq!(kept, ["c2b3"]);
     }
