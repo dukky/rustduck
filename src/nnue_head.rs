@@ -2114,6 +2114,12 @@ pub(crate) mod kernels {
                 _mm256_set1_epi16(base as i16),
                 _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
             );
+            // Ask for the start of every row at once.
+            for r in adds.iter().chain(subs) {
+                for o in (0..4).map(|l| 64 * l) {
+                    _mm_prefetch::<_MM_HINT_T0>((*r as *const T as *const i8).wrapping_add(o));
+                }
+            }
             macro_rules! wide {
                 ($r:expr, $o:expr) => {
                     _mm512_cvtepi8_epi16(_mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i))
