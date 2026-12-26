@@ -2483,8 +2483,12 @@ fn negamax_body(
             continue;
         }
         // Start the child's TT/eval-cache loads before the pruning checks
-        // and make_move; the exact-key prefetch below covers the rest.
-        let early = prefetch_child(key, board, mv, engine);
+        // and make_move; the exact-key prefetch below covers the rest. On x86
+        // without the AVX-512 kernels after those checks, as a fifth of the
+        // moves fail them: where addresses are slow to translate (virtual
+        // servers) the CPU stands still for up to 70 ns at each request.
+        let ahead = cfg!(target_vendor = "apple") || crate::emit::vector_lists();
+        let mut early = if ahead { prefetch_child(key, board, mv, engine) } else { 0 };
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
@@ -2703,6 +2707,10 @@ fn negamax_body(
             )
         {
             continue;
+        }
+
+        if !ahead {
+            early = prefetch_child(key, board, mv, engine);
         }
 
         // Let the next quiet's entries arrive while this move is searched: the
