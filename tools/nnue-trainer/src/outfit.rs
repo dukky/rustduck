@@ -110,6 +110,7 @@ pub fn cmd_sample(args: &[String]) {
 /// `forward` with the bucket's transposed W1.
 pub fn forward_acc(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32], w1t: &[f32]) -> f32 {
     let h = sh.h;
+    assert!(sh.rel_len() == 0, "outfit does not know --rel");
     let fb = &p[sh.ft_b()..sh.ft_b() + h];
     for side in 0..2 {
         let a = &mut acc[side * h..(side + 1) * h];

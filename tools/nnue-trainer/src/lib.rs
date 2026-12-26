@@ -76,6 +76,7 @@ pub mod packed;
 pub mod attacks;
 mod outfit;
 pub mod pawns;
+pub mod rel;
 mod simd;
 pub mod stream;
 pub mod wide;
@@ -709,10 +710,16 @@ pub struct Sample {
     /// takes the same first `MAX_THREATS`). Empty without `--threats`.
     pub t: [u16; MAX_THREATS],
     pub nt: usize,
+    /// `--rel`: the record this came from and whether it was mirrored
+    /// (`rel::fill` reads the relations from it).
+    pub rec: Rec,
+    pub mirror: bool,
+    /// File flip (0 or 7) of each perspective's king context.
+    pub kflip: [u8; 2],
 }
 
 impl Sample {
-    pub const BLANK: Sample = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, t: [0; MAX_THREATS], nt: 0 };
+    pub const BLANK: Sample = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, t: [0; MAX_THREATS], nt: 0, rec: [0; REC], mirror: false, kflip: [0; 2] };
 }
 
 // ---------------------------------------------------------------- threat inputs
@@ -969,6 +976,9 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             s.nt += 1;
         }
         s.n += 1;
+    }
+    if rel::mode() != 0 {
+        (s.rec, s.mirror, s.kflip) = (*r, mirror, [ctx[0].1 as u8, ctx[1].1 as u8]);
     }
     if rows_mode() & 8 != 0 {
         wide::push(r, mirror, &mut s);
@@ -1241,9 +1251,16 @@ impl Shape {
     pub fn threat_off(&self) -> usize {
         self.file_len()
     }
-    /// Training params: the net file's, then the threat rows.
-    pub fn len(&self) -> usize {
+    /// `--rel` (pairwise heads only): the relation rows (`rel.rs`), after the threat rows.
+    pub fn rel_len(&self) -> usize {
+        if self.pw() { rel::rows() * rel::width(self.h) } else { 0 }
+    }
+    pub fn rel_off(&self) -> usize {
         self.file_len() + self.threat_len()
+    }
+    /// Training params: the net file's, the threat rows, the relation rows.
+    pub fn len(&self) -> usize {
+        self.rel_off() + self.rel_len()
     }
     /// Size of the exported i16 file.
     fn file_bytes(&self) -> usize {
@@ -1339,6 +1356,11 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
             }
         }
     }
+    if sh.rel_len() > 0 {
+        let mut r = rel::Rels::NONE;
+        rel::fill(s, &mut r);
+        rel::add(&p[sh.rel_off()..sh.len()], h, &r, acc);
+    }
     let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
     let mut out = p[sh.out_b() + s.bucket];
     let mut sum = 0.0f32;
@@ -1427,6 +1449,14 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
                 }
                 if x > 0.0 && x < 1.0 { (grad * ow[i] + e) * 2.0 * a } else { 0.0 }
             };
+        }
+    }
+    if sh.rel_len() > 0 {
+        let mut r = rel::Rels::NONE;
+        rel::fill(s, &mut r);
+        for c0 in [0, h / 2] {
+            // SAFETY: the block lies inside `g`, dacc has 2H values.
+            unsafe { rel::back(g.as_mut_ptr().add(sh.rel_off()), h, &r, dacc.as_ptr(), c0, h / 2) };
         }
     }
     let (gw, rest) = g.split_at_mut(sh.ft_b());
@@ -1946,7 +1976,7 @@ fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     let mut out = Vec::with_capacity(sh.file_bytes());
     let (fc, ftb) = (ft_clip(), sh.ft_b());
     for (i, &x) in p[..sh.len()].iter().enumerate() {
-        let x = if is_pw_w1(sh, i) || i >= sh.file_len() { q_w1(x) } else { x };
+        let x = if i < sh.rel_off() && (is_pw_w1(sh, i) || i >= sh.file_len()) { q_w1(x) } else { x };
         // `--ft-clip`: training keeps these in the box already (a guard).
         let x = if fc < CLIP && i < ftb { x.clamp(-fc, fc) } else { x };
         // `--ft-step`: the export is the grid net (a hard projection).
@@ -1957,8 +1987,10 @@ fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
             QB
         } else if i < sh.head_off() {
             QA * QB
-        } else {
+        } else if i < sh.rel_off() {
             HEAD_Q
+        } else {
+            QA
         };
         let q = (x * scale).round().clamp(-32768.0, 32767.0) as i16;
         out.extend_from_slice(&q.to_le_bytes());
@@ -1966,19 +1998,29 @@ fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     out
 }
 
-/// Write `quantize` output: the net file, and `<path>.thr` with the threat
-/// rows when there are any (`--threats`).
+/// Write `quantize` output: the net file, `<path>.thr` with the threat rows
+/// when there are any (`--threats`) and `<path>.rel` with the relation rows (`--rel`).
 fn write_net(path: &Path, q: &[u8], sh: Shape) {
     File::create(path).unwrap().write_all(&q[..sh.file_bytes().min(q.len())]).unwrap();
     if q.len() > sh.file_bytes() {
-        File::create(thr_path(path)).unwrap().write_all(&q[sh.file_bytes()..]).unwrap();
+        let (t, r) = q[sh.file_bytes()..].split_at(2 * sh.threat_len());
+        for (part, end) in [(t, "thr"), (r, "rel")] {
+            if !part.is_empty() {
+                std::fs::write(side_path(path, end), part).unwrap();
+            }
+        }
     }
 }
 
 /// `<net>.thr`: the threat rows next to a net file.
 pub fn thr_path(net: &Path) -> std::path::PathBuf {
+    side_path(net, "thr")
+}
+/// `<net>.<end>`.
+fn side_path(net: &Path, end: &str) -> std::path::PathBuf {
     let mut s = net.as_os_str().to_owned();
-    s.push(".thr");
+    s.push(".");
+    s.push(end);
     std::path::PathBuf::from(s)
 }
 
@@ -2018,6 +2060,17 @@ fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
                 println!("threats: rows from {}", thr_path(path).display());
                 p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / HEAD_Q));
             }
+            _ => p.resize(sh.rel_off(), 0.0),
+        }
+    }
+    if sh.rel_len() > 0 {
+        // Relation rows: likewise, zero without a file.
+        match std::fs::read(side_path(path, "rel")) {
+            Ok(t) if t.len() == 2 * sh.rel_len() => {
+                println!("relations: rows from {}", side_path(path, "rel").display());
+                p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / QA));
+            }
+            Ok(t) => panic!("{}: {} bytes, not the {} of this --rel", side_path(path, "rel").display(), t.len(), 2 * sh.rel_len()),
             _ => p.resize(sh.len(), 0.0),
         }
     }
@@ -3534,7 +3587,13 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 /// `--threats`, `--pawns`, `--pawn-control`, `--wide` (no value) for every subcommand, taken out of the args.
 fn threat_args(args: Vec<String>) -> Vec<String> {
     const FLAGS: [&str; 4] = ["--threats", "--pawns", "--pawn-control", "--wide"];
-    let (on, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
+    let (on, mut rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
+    // `--rel kinds|full` and `--rel-width W` (`rel.rs`).
+    let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
+    let mode = val("--rel").map_or(0, |v| 1 + ["kinds", "full"].iter().position(|m| *m == v).expect("--rel kinds|full") as u32);
+    let width = val("--rel-width").map_or(0, |v| v.parse().expect("--rel-width"));
+    assert!(width % 32 == 0, "--rel-width must be a multiple of 32");
+    rel::set(mode, width);
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
@@ -3580,6 +3639,114 @@ mod tests {
             .unwrap();
         let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() && log.contains("1 passed"), "child failed:\n{log}");
+    }
+
+    /// `--rel` is process-wide too.
+    #[test]
+    fn relations_gradients_and_files() {
+        for mode in ["1:0", "2:32"] {
+            let o = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
+                .env("NNUE_REL_CHILD", mode)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        }
+    }
+
+    #[test]
+    #[ignore = "run by relations_gradients_and_files in a child process"]
+    fn relations_child() {
+        let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
+        let (m, w) = m.split_once(':').unwrap();
+        rel::set(m.parse().unwrap(), w.parse().unwrap());
+        // Hand-checked: Ne5 attacks d7 (pawn); the pawn d6 attacks e5; Kd8 defends d7 (and nothing else).
+        let r = encode("3k4/3p4/3p4/4N3/8/8/8/4K3 w - - 0 1 | 0 | 0.5").unwrap();
+        let full = m == "2";
+        let list = |s: &Sample| {
+            let mut x = rel::Rels::NONE;
+            rel::fill(s, &mut x);
+            [0, 1].map(|p| { let mut v = x.f[p][..x.n].to_vec(); v.sort(); v })
+        };
+        let f = |ca, ka, a, cv, kv, v| rel::index(full, ca, ka, a, cv, kv, v) as u32;
+        let mut want = [
+            vec![f(0, 1, 36, 1, 0, 51), f(1, 0, 43, 0, 1, 36), f(1, 5, 59, 1, 0, 51)],
+            vec![f(1, 1, 36 ^ 56, 0, 0, 51 ^ 56), f(0, 0, 43 ^ 56, 1, 1, 36 ^ 56), f(0, 5, 59 ^ 56, 0, 0, 51 ^ 56)],
+        ];
+        want.iter_mut().for_each(|v| v.sort());
+        assert_eq!(list(&decode(&r, 0.5, 8, false, NO_BUCKETS)), want);
+        // A position and its colour-swapped, rank-flipped twin (the other side to move) agree;
+        // a file-mirrored board gives the same under a mirroring layout with the king on the other half.
+        for (a, b) in [
+            ("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4", "rnbqk2r/pppp1ppp/5n2/2b1p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R b KQkq - 4 4"),
+        ] {
+            let s = [a, b].map(|x| encode(&format!("{x} | 35 | 1.0")).unwrap());
+            assert_eq!(list(&decode(&s[0], 0.5, 8, false, NO_BUCKETS)), list(&decode(&s[1], 0.5, 8, false, NO_BUCKETS)));
+            let kl = KingLayout::by_name("kb64-a");
+            assert_eq!(list(&decode(&s[0], 0.5, 8, false, kl)), list(&decode(&s[0], 0.5, 8, true, kl)));
+        }
+        // Gradient against finite differences, and the batch trainer against the reference.
+        for (h, buckets, kl, factorise) in [(64, 8, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb4"), true)] {
+            let sh = Shape { h, buckets, kb: kl.kb(), hd: 2 };
+            let fac = Fac::new(sh, factorise);
+            let mut rng = Rng::new(13);
+            let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+            for x in &mut p[sh.ft_b()..sh.out_w()] {
+                *x = 0.2;
+            }
+            let ro = sh.rel_off();
+            assert_eq!(sh.len() - ro, rel::rows() * rel::width(h));
+            for x in &mut p[ro..sh.len()] {
+                *x = rng.uniform(0.05);
+            }
+            let (recs, mirror) = test_recs(301);
+            let n = p.len();
+            if !factorise {
+                NO_QAT.with(|c| c.set(true));
+                let s = decode(&encode("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4 | 35 | 1.0").unwrap(), 0.5, buckets, false, kl);
+                let mut g = vec![0.0f32; n];
+                let (mut acc, mut dacc) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
+                train_sample(&p, sh, &s, &mut g, &mut acc, &mut dacc);
+                let loss = |p: &[f32]| (sigmoid(forward(p, sh, &s, &mut vec![0.0; 2 * h])) as f64 - s.target as f64).powi(2);
+                let mut on: Vec<usize> = (ro..n).filter(|&i| g[i].abs() > 1e-6).collect();
+                assert!(on.len() > 100, "{}", on.len());
+                on.sort_by(|a, b| g[*b].abs().total_cmp(&g[*a].abs()));
+                for &i in &on[..20] {
+                    let (mut a, mut b) = (p.clone(), p.clone());
+                    a[i] += 4e-3;
+                    b[i] -= 4e-3;
+                    let num = (loss(&a) - loss(&b)) / 8e-3;
+                    assert!((num - g[i] as f64).abs() < 1e-4 + 3e-2 * num.abs(), "row param {}: {num} vs {}", i - ro, g[i]);
+                }
+                NO_QAT.with(|c| c.set(false));
+                // Files.
+                let path = std::env::temp_dir().join(format!("rel-test-{}.bin", std::process::id()));
+                write_net(&path, &quantize(&p, sh), sh);
+                assert_eq!(std::fs::metadata(&path).unwrap().len() as usize, sh.file_bytes());
+                let (back, _) = load_net(&path, sh.buckets, sh.kb);
+                assert_eq!(back.len(), sh.len());
+                assert!((ro..n).all(|i| (back[i] - p[i]).abs() < 0.51 / QA));
+                for q in [path.clone(), side_path(&path, "rel")] {
+                    std::fs::remove_file(q).unwrap();
+                }
+            }
+            let mut ropt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+            let (gref, lref, pref) = reference_step(&p, sh, kl, fac, false, &recs, &mirror, &mut ropt);
+            for (isa, threads) in isas().into_iter().flat_map(|i| [(i, 1), (i, 3)]) {
+                let what = format!("relations H={h} {} {isa:?} threads={threads}", kl.name);
+                let mut bt = batch::BatchTrainer::new(sh, 64, true, fac.fl, false);
+                bt.isa = isa;
+                let mut p2 = p.clone();
+                let mut opt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+                batch::Pool::with(threads, |pool| {
+                    assert_eq!(bt.batch(pool, &p2, &recs, &mirror, 0.5, kl), lref, "{what}: loss");
+                    let g = bt.gradient();
+                    assert!(g.iter().zip(&gref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: gradient");
+                    bt.adam(pool, &mut p2, &mut opt, 1e-3, 0.01, 1.0 / recs.len() as f32);
+                });
+                assert!(p2.iter().zip(&pref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: Adam step");
+            }
+        }
     }
 
     #[test]

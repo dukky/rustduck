@@ -1,0 +1,256 @@
+//! Relation inputs (`--rel full|kinds`): which piece attacks or defends which
+//! piece, as sparse features of each perspective's accumulator
+//! (docs/net-inputs-1226.md). One feature per pair (A, V) of pieces where A's
+//! plain attack set on the current occupancy holds V's square and V is no
+//! king. Squares are seen from the perspective (flipped and mirrored like its
+//! piece features); the king buckets do not apply.
+//!
+//! - `full`: A's colour, kind and square, V's colour, kind and square. A
+//!   (from, to) pair exists only where a piece of A's kind can go on an empty
+//!   board, so rows = 2 colours x 3,752 pairs x 10 victims = 75,040.
+//! - `kinds`: the same without A's square: 12 attackers x 10 victims x 64
+//!   = 7,680 rows; two like attackers of one piece count twice.
+//!
+//! The rows are `width` wide (`--rel-width`, all H columns by default): the
+//! first `width / 2` columns of each half of the accumulator, so whole
+//! products of the pairwise layer. They are stored after the head's extra
+//! rows, train in float like the piece rows and are exported to `<net>.rel`
+//! as i16 at QA.
+
+use super::{attacks::*, Sample};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+/// Relations kept per perspective (more only in positions nobody reaches).
+pub const MAX: usize = 128;
+/// 0 off, 1 kinds, 2 full; and the width (0 = H).
+static MODE: AtomicU32 = AtomicU32::new(0);
+static WIDTH: AtomicU32 = AtomicU32::new(0);
+
+pub fn mode() -> u32 {
+    MODE.load(Relaxed)
+}
+pub fn set(mode: u32, width: usize) {
+    MODE.store(mode, Relaxed);
+    WIDTH.store(width as u32, Relaxed);
+}
+/// Columns of a row in a net of `h`: `0..w/2` and `h/2..h/2 + w/2`.
+pub fn width(h: usize) -> usize {
+    match WIDTH.load(Relaxed) as usize {
+        0 => h,
+        w => w.min(h),
+    }
+}
+
+/// Squares a piece reaches on an empty board; kind 0 = a pawn moving north
+/// (its attacks), 6 = one moving south.
+const fn reach(kind: usize, s: usize) -> u64 {
+    let (mut m, mut t) = (0u64, 0);
+    let (f, r) = ((s % 8) as i32, (s / 8) as i32);
+    while t < 64 {
+        let (df, dr) = ((t % 8) as i32 - f, (t / 8) as i32 - r);
+        let (af, ar) = (df.abs(), dr.abs());
+        let diag = af == ar && af > 0;
+        let line = (af == 0) != (ar == 0);
+        let on = match kind {
+            0 => af == 1 && dr == 1 && r > 0 && r < 7,
+            6 => af == 1 && dr == -1 && r > 0 && r < 7,
+            1 => af * ar == 2,
+            2 => diag,
+            3 => line,
+            4 => diag || line,
+            _ => (diag || line) && af <= 1 && ar <= 1,
+        };
+        if on {
+            m |= 1 << t;
+        }
+        t += 1;
+    }
+    m
+}
+const REACH: [[u64; 64]; 7] = {
+    let mut t = [[0u64; 64]; 7];
+    let mut k = 0;
+    while k < 7 {
+        let mut s = 0;
+        while s < 64 {
+            t[k][s] = reach(k, s);
+            s += 1;
+        }
+        k += 1;
+    }
+    t
+};
+/// Pairs before `(kind, from)`; own pieces use kinds 0..=5, the other side's
+/// 6 (pawns south), 1..=5, `PAIRS` further on.
+const BASE: ([[u32; 64]; 7], u32) = {
+    let mut t = [[0u32; 64]; 7];
+    let mut n = 0;
+    let mut k = 0;
+    while k < 6 {
+        let mut s = 0;
+        while s < 64 {
+            t[k][s] = n;
+            n += REACH[k][s].count_ones();
+            s += 1;
+        }
+        k += 1;
+    }
+    let mut s = 0;
+    let mut p = 0;
+    while s < 64 {
+        t[6][s] = p;
+        p += REACH[6][s].count_ones();
+        s += 1;
+    }
+    (t, n)
+};
+pub const PAIRS: usize = BASE.1 as usize;
+pub const FULL: usize = 2 * PAIRS * 10;
+pub const KINDS: usize = 12 * 10 * 64;
+
+pub fn rows() -> usize {
+    match mode() {
+        0 => 0,
+        1 => KINDS,
+        _ => FULL,
+    }
+}
+
+/// Feature of attacker `(ca, ka, a)` on victim `(cv, kv, v)`; colours 0 = the
+/// perspective's own, squares from its side.
+#[inline(always)]
+pub fn index(full: bool, ca: usize, ka: usize, a: usize, cv: usize, kv: usize, v: usize) -> usize {
+    if !full {
+        return ((ca * 6 + ka) * 10 + cv * 5 + kv) * 64 + v;
+    }
+    let k = if ca == 1 && ka == 0 { 6 } else { ka };
+    let pair = BASE.0[k][a] as usize + (REACH[k][a] & ((1u64 << v) - 1)).count_ones() as usize;
+    (ca * PAIRS + pair) * 10 + cv * 5 + kv
+}
+
+/// Both perspectives' relations of a record, 0 = the side to move.
+#[derive(Clone, Copy)]
+pub struct Rels {
+    pub f: [[u32; MAX]; 2],
+    pub n: usize,
+}
+impl Rels {
+    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0 };
+}
+
+/// The relations of sample `s` (its record, mirrored if it says so), into `out`.
+pub fn fill(s: &Sample, out: &mut Rels) {
+    let r = &s.rec;
+    out.n = 0;
+    let full = match mode() {
+        0 => return,
+        m => m == 2,
+    };
+    let bb = boards(r);
+    let stm = (r[27] == 1) as usize;
+    let side = [0, 1].map(|c: usize| bb[c].iter().fold(0, |a, b| a | b));
+    let occ = side[0] | side[1];
+    let mut kind = [0u8; 64];
+    for b in &bb {
+        for (k, &m) in b.iter().enumerate() {
+            let mut x = m;
+            while x != 0 {
+                kind[x.trailing_zeros() as usize] = k as u8;
+                x &= x - 1;
+            }
+        }
+    }
+    // Square of each perspective: its own flips on top of `mirror`.
+    let files = if s.mirror { 7 } else { 0 };
+    let flip = [0, 1].map(|p| (if stm ^ p == 1 { 56 } else { 0 }) ^ files ^ s.kflip[p] as usize);
+    let victims = occ & !(bb[0][5] | bb[1][5]);
+    for c in 0..2 {
+        for k in 0..6 {
+            let mut x = bb[c][k];
+            while x != 0 {
+                let a = x.trailing_zeros() as usize;
+                x &= x - 1;
+                let mut t = victims & if k == 0 { pawn_attacks(1 << a, c == 1) } else { attacks(k, a, occ) };
+                while t != 0 && out.n < MAX {
+                    let v = t.trailing_zeros() as usize;
+                    t &= t - 1;
+                    let cv = (side[1] >> v & 1) as usize;
+                    for (p, persp) in [stm, 1 - stm].into_iter().enumerate() {
+                        out.f[p][out.n] = index(full, (c != persp) as usize, k, a ^ flip[p], (cv != persp) as usize, kind[v] as usize, v ^ flip[p]) as u32;
+                    }
+                    out.n += 1;
+                }
+            }
+        }
+    }
+}
+
+/// acc (2H) += the rows of `r`; `w` = the row block.
+#[inline]
+pub fn add(w: &[f32], h: usize, r: &Rels, acc: &mut [f32]) {
+    let wd = width(h);
+    for side in 0..2 {
+        let (lo, hi) = acc[side * h..(side + 1) * h].split_at_mut(h / 2);
+        for &f in &r.f[side][..r.n] {
+            let row = &w[f as usize * wd..(f as usize + 1) * wd];
+            for (d, src) in [(&mut lo[..wd / 2], &row[..wd / 2]), (&mut hi[..wd / 2], &row[wd / 2..])] {
+                for (x, y) in d.iter_mut().zip(src) {
+                    *x += *y;
+                }
+            }
+        }
+    }
+}
+
+/// Row gradients of accumulator columns `c0..c0 + n` (one side of a half):
+/// g[row] += dacc.
+///
+/// # Safety
+/// `g` = the block's gradient, `dacc` the sample's 2H values.
+#[inline]
+pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize, n: usize) {
+    let wd = width(h);
+    let q = c0 % (h / 2);
+    if q >= wd / 2 {
+        return;
+    }
+    let n = n.min(wd / 2 - q);
+    let at = q + if c0 >= h / 2 { wd / 2 } else { 0 };
+    for side in 0..2 {
+        let d = std::slice::from_raw_parts(dacc.add(side * h + c0), n);
+        for &f in &r.f[side][..r.n] {
+            let o = std::slice::from_raw_parts_mut(g.add(f as usize * wd + at), n);
+            for (x, y) in o.iter_mut().zip(d) {
+                *x += *y;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_distinct_and_dense() {
+        assert_eq!((PAIRS, FULL), (3752, 75040));
+        for full in [false, true] {
+            let mut seen = vec![0u32; if full { FULL } else { KINDS }];
+            for ca in 0..2 {
+                for ka in 0..6 {
+                    for a in 0..64 {
+                        let m = REACH[if ca == 1 && ka == 0 { 6 } else { ka }][a];
+                        for v in (0..64).filter(|v| m >> v & 1 == 1) {
+                            for x in 0..10 {
+                                seen[index(full, ca, ka, a, x / 5, x % 5, v)] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if full {
+                assert!(seen.iter().all(|&n| n == 1));
+            }
+        }
+    }
+}

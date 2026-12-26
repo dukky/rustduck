@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -261,6 +261,17 @@ impl SPtr {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RPtr(*mut rel::Rels);
+unsafe impl Send for RPtr {}
+unsafe impl Sync for RPtr {}
+impl RPtr {
+    #[inline(always)]
+    fn at(self, i: usize) -> *mut rel::Rels {
+        if self.0.is_null() { self.0 } else { self.0.wrapping_add(i) }
+    }
+}
+
 // ---------------------------------------------------------------- trainer
 
 pub struct BatchTrainer {
@@ -292,8 +303,9 @@ pub struct BatchTrainer {
     /// `--head`: W1 of every output bucket transposed to `[2H][H1]` (rebuilt
     /// from `p` each batch; layout only, see `head_forward`).
     w1t: Vec<f32>,
-    /// The batch's decoded samples.
+    /// The batch's decoded samples, and (`--rel`) their relations.
     samples: Vec<Sample>,
+    rels: Vec<rel::Rels>,
     /// Per sub-batch, its `(sample << 1) | side` pairs stably sorted by the
     /// side's king bucket (`2 * sb` slots per sub-batch).
     pairs: Vec<u32>,
@@ -351,6 +363,7 @@ impl BatchTrainer {
             dac: std::array::from_fn(|_| ABuf::new(if sh.pw() { sb * 2 * sh.h } else { 0 })),
             w1t: vec![0.0; sh.buckets * if sh.hd > 0 { sh.head_in() * H1 } else { 0 }],
             samples: vec![blank; sb],
+            rels: Vec::new(),
             pairs: Vec::new(),
             grad: Vec::new(),
             loss: Vec::new(),
@@ -493,6 +506,7 @@ impl BatchTrainer {
         self.loss.resize(n, 0.0);
         let blank = Sample::BLANK;
         self.samples.resize(n, blank);
+        self.rels.resize(if self.sh.rel_len() > 0 { n } else { 0 }, rel::Rels::NONE);
         if !self.wt_ok {
             self.sync_weights(p);
         }
@@ -514,6 +528,7 @@ impl BatchTrainer {
         }
         let w1t = &self.w1t[..];
         let samples = SPtr(self.samples.as_mut_ptr());
+        let rels = RPtr(if self.rels.is_empty() { std::ptr::null_mut() } else { self.rels.as_mut_ptr() });
         let pairs = UPtr(self.pairs.as_mut_ptr());
         let grad = Ptr(self.grad.as_mut_ptr());
         let loss = Ptr(self.loss.as_mut_ptr());
@@ -638,7 +653,7 @@ impl BatchTrainer {
                     let len = sb_len(k);
                     let ss = std::slice::from_raw_parts(samples.get().add(k * sb), len);
                     let gr = std::slice::from_raw_parts(grad.get().add(k * sb), len);
-                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
+                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), rels: rels.at(k * sb), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
                     bwd_dispatch(isa, &a);
                     tile_k[u].store(k + 1, Ordering::Release);
                     bwd_done[k].fetch_add(1, Ordering::AcqRel);
@@ -679,6 +694,7 @@ impl BatchTrainer {
                         p,
                         ss,
                         acc: accs[k % NACC].get().add(s0 * 2 * sh.h),
+                        rels: rels.at(base + s0),
                         grad: grad.get().add(base + s0),
                         loss: loss.get().add(base + s0),
                         hs: hscs[k % NACC].get().add(s0 * HS),
@@ -796,7 +812,9 @@ struct OutArgs<'a> {
     p: &'a [f32],
     /// A block of samples and its accumulators, output gradients and losses.
     ss: &'a [Sample],
-    acc: *const f32,
+    acc: *mut f32,
+    /// `--rel`: the block's relations, filled here (null = off).
+    rels: *mut rel::Rels,
     grad: *mut f32,
     loss: *mut f32,
     /// `--head`: the block's head scratch out (`ss.len() * HS`), and the
@@ -817,6 +835,8 @@ struct BwdArgs<'a> {
     hs: *const f32,
     /// Pairwise heads: the sub-batch's dLoss/dacc.
     dacc: *const f32,
+    /// `--rel`: the sub-batch's relations (null = off).
+    rels: *const rel::Rels,
     grad: &'a [f32],
     gft: *mut f32,
     grest: *mut f32,
@@ -906,6 +926,11 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
     let h = sh.h;
     for (j, s) in a.ss.iter().enumerate() {
         let acc = a.acc.add(j * 2 * h);
+        if !a.rels.is_null() {
+            let r = &mut *a.rels.add(j);
+            rel::fill(s, r);
+            rel::add(&a.p[sh.rel_off()..sh.len()], h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
+        }
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
         let sum = if EXACT {
             // `forward`'s sequential sum.
@@ -1090,6 +1115,9 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
                     V::load(q).add(d[k]).store(q);
                 }
             }
+        }
+        if !a.rels.is_null() {
+            rel::back(a.grest.add(sh.rel_off() - sh.ft_b()), h, &*a.rels.add(j), a.dacc.add(j * 2 * h), col, TB);
         }
     }
 }
