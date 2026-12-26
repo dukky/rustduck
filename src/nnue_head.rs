@@ -257,11 +257,43 @@ pub(crate) struct Scratch {
     pub(crate) x: Input,
     pub(crate) nnz: [u16; NNZ_BUF],
     pub(crate) n: usize,
+    /// Which evaluation wrote `x`, `nnz` and `n` (`stamp`), and for which side to move.
+    pub(crate) id: u64,
+    pub(crate) stm: usize,
 }
 
 impl Scratch {
     pub(crate) const fn new() -> Self {
-        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0 }
+        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, id: 0, stm: 0 }
+    }
+
+    /// Mark the input now in the scratch as new. Ids are unique across threads
+    /// (each counts on from its own multiple of 2^40) and never 0.
+    #[inline(always)]
+    pub(crate) fn stamp(&mut self, stm: usize) -> u64 {
+        if self.id == 0 {
+            crate::cold_path();
+            static THREADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            self.id = THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 40;
+        }
+        self.id += 1;
+        self.stm = stm;
+        self.id
+    }
+
+    /// The same position with `stm` to move: the halves of the input trade places.
+    pub(crate) fn turn(&mut self, stm: usize) {
+        if self.stm == stm {
+            return;
+        }
+        self.stm = stm;
+        let (a, b) = self.x.0.split_at_mut(HALF);
+        a.swap_with_slice(b);
+        const PER_HALF: u16 = (HALF / 4) as u16;
+        // The list holds one half's chunks and then the other's, White's first.
+        for c in &mut self.nnz[..self.n] {
+            *c = if *c < PER_HALF { *c + PER_HALF } else { *c - PER_HALF };
+        }
     }
 }
 
@@ -366,9 +398,11 @@ impl HeadNet {
             // SAFETY: the only borrow of this thread's scratch; forward
             // does not re-enter.
             let s = unsafe { &mut *s.get() };
+            // `stm` is not known here: whoever wants the input kept stamps it.
+            s.stamp(0);
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
-            let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
-            self.l1_rest(b, &s.x, &mut s.nnz, n)
+            s.n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+            self.forward_scratch(b, s)
         })
     }
 

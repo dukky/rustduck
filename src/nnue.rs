@@ -1765,6 +1765,9 @@ struct Slot {
     /// ply (kept when the slot is reused): a guess whether the next one will
     /// be needed. Right for five in six of those it calls unneeded.
     wanted: Cell<bool>,
+    /// The head input of this ply's position, if the thread's scratch still
+    /// has it (`Scratch::id`); 0 = never evaluated.
+    head: Cell<u64>,
     bb: PieceBBs,
 }
 
@@ -1775,6 +1778,7 @@ impl Slot {
         refresh: [false; 2],
         valid: Cell::new(0),
         wanted: Cell::new(true),
+        head: Cell::new(0),
         bb: [[0; 6]; 2],
     };
 
@@ -1858,6 +1862,7 @@ impl<L: Layout> NnueState<L> {
         self.top = 0;
         let stack = self.stack.get_mut();
         stack[0].valid.set(BOTH);
+        stack[0].head.set(0);
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
@@ -1891,6 +1896,7 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        slot.head.set(0);
         if L::REFRESH {
             let delta = &slot.delta;
             slot.ctx = below[self.top - 1].ctx;
@@ -2044,6 +2050,22 @@ impl<L: Layout> NnueState<L> {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
+        // Evaluated a moment ago with the other side to move (the null move
+        // changes nothing else): the head's input only trades its halves.
+        if HEAD && head::SKIP && m.head.get() != 0 {
+            cold_path();
+            let kept = head::with_scratch(|sc| {
+                (m.head.get() == sc.id).then(|| {
+                    sc.turn(stm as usize);
+                    let b = bucket(pieces);
+                    let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
+                    head::finish(net.out_b[b], net.out_scale[b], 0, h, EVAL_LIMIT)
+                })
+            });
+            if let Some(eval) = kept {
+                return eval;
+            }
+        }
         if m.valid.get() == 0 && net.small_out {
             // Bring the ply below up to date where this one builds on it,
             // then update both perspectives for this ply and take their
@@ -2073,6 +2095,7 @@ impl<L: Layout> NnueState<L> {
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
                     sc.n = 0;
+                    m.head.set(sc.stamp(stm as usize));
                     let sum = if head::SKIP {
                         apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     } else {
@@ -3940,6 +3963,47 @@ mod tests {
         let mut hce = Board::new();
         hce.attach_nnue(None);
         assert!(hce.clone_with_net_state(spare).nnue.is_none());
+    }
+
+    /// The second side to move reuses the first one's head input, and only
+    /// while the scratch still holds it: two boards take turns on one thread.
+    #[test]
+    fn both_sides_to_move_in_a_row() {
+        let net = Arc::new(Network::embedded());
+        let mut next = rng(20261226);
+        let mut boards: Vec<Board> = [FENS[0], FENS[1]].iter().map(|fen| {
+            let mut b = Board::new();
+            b.set_fen(fen);
+            b.attach_nnue(Some(net.clone()));
+            b
+        }).collect();
+        let mut legal = Vec::new();
+        for ply in 0..150 {
+            for b in boards.iter_mut() {
+                b.generate_legal_moves(false, &mut legal);
+                if !legal.is_empty() {
+                    b.make_move(legal[next() as usize % legal.len()]);
+                }
+            }
+            for turn in 0..6 {
+                let b = &boards[if ply % 2 == 0 { turn / 3 } else { turn % 2 }];
+                let stm = [Color::Black, Color::White][(next() >> 40) as usize % 2];
+                let n = b.bb.occ_all().count_ones();
+                // Another thread's scratch, so that the reference leaves this one's alone.
+                let want = std::thread::scope(|s| {
+                    let (net, copy) = (&net, b.squares);
+                    s.spawn(move || {
+                        let mut fresh = Board::new();
+                        fresh.squares = copy;
+                        fresh.bb = fresh.recompute_bb();
+                        let king = |c| (0..64u8).find(|&q| copy[q as usize] == Some(Piece { color: c, kind: PieceType::King }));
+                        (fresh.white_king_sq, fresh.black_king_sq) = (king(Color::White), king(Color::Black));
+                        evaluate_acc(net, &Accumulator::refresh(net, &fresh), stm, n)
+                    }).join().unwrap()
+                });
+                assert_eq!(b.nnue.as_ref().unwrap().evaluate(stm, n), want, "ply {ply} turn {turn}");
+            }
+        }
     }
 
     /// Accumulators below survive the growth of the stack (a long game).
