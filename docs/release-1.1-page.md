@@ -21,6 +21,8 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 
 ## New since 1.0
 
+- **Stronger:** +86 Elo (+75 to +96) against 1.0 in 1,036 games at 60+0.6. Matches between two versions of one engine
+  exaggerate; against other engines expect much less, as the rating above shows.
 - **Larger network**, trained longer. It uses different input weights depending on what the opponent has left, an idea
   from the public write-ups of [Triumviratus](https://github.com/Tors3/Triumviratus), in our own implementation.
 - **Search:** settings tuned twice for the new networks, a deeper look at a move that is clearly the best, a limit on how

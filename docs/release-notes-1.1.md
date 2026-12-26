@@ -32,8 +32,8 @@ Check a download:
 
 **Strength**
 - On our rating scale (self-tested, CCRL Blitz scale, not an official CCRL rating) 1.1 measures 3715; 1.0 measured 3690.
-- In a direct match at 60+0.6 (1,532 games, finished 23 December), our version of 22 December scored +55 Elo against
-  1.0 (95% interval +47 to +64). That was before the two newest networks and the tuning below. Matches between two
+- In a direct match at 60+0.6 (1 thread, 256 MB hash, 1,036 games, 26 December), 1.1 scored +86 Elo against 1.0 (95%
+  interval +75 to +96): 370 wins, 546 draws, 120 losses, with no crash, time loss or illegal move. Matches between two
   versions of one engine exaggerate: against other engines expect much less, as the rating shows.
 
 **Evaluation**

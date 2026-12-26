@@ -124,9 +124,10 @@ publishes itself.
 - [x] Syzygy: 3-5-piece positions played out against the tables, no result given away.
 - [x] Trial build [51943310947](https://github.com/dukky/rustduck/actions/runs/51943310947): every build green, seven files, bench 146525, both `avx2` files
       profile-guided. The arm64 Mac file was run on an M3, the Windows `avx2` file on a Ryzen 9600X (40 games at 5+0.05, no time losses).
-- [ ] Match against 1.0 at 60+0.6: being played, runs
-      [51941762547](https://github.com/dukky/rustduck/actions/runs/51941762547) (448 games) and a second part (576). A health
-      check (crashes, time losses), not a gate.
+- [x] Match against 1.0 at 60+0.6 (a health check, not a gate), runs
+      [51941762547](https://github.com/dukky/rustduck/actions/runs/51941762547) and
+      [51949852860](https://github.com/dukky/rustduck/actions/runs/51949852860): 1,036 games, +85.5 [+75.4, +95.7], 370 wins,
+      546 draws, 120 losses; no crash, time loss or illegal move. It played the plain build.
 - [ ] Optional: the fix for slow moves in won tablebase endings (`tb-root-clock-1226`), only if reviewed and accepted by
       27 Dec 12:00 UTC. It is then another build: the 3714.6 and the match above stay figures of `4cb09edb`, and the notes say so.
 - [ ] Owner: yes to tag, later yes to publish.
