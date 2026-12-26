@@ -216,7 +216,7 @@ tunables! {
     help_random, "HelpRandom", 0, 0, 1;
     help_log, "HelpLog", 0, 0, 2;
     // A real helper's limits: it takes one question every HelpGap nodes (0 = any number at once) and drops those that
-    // would wait longer than HelpDelay. HelpAgain = 1: a position whose answer was not deep enough may be asked about again.
+    // would wait for more than 64 others. HelpAgain = 1: a position whose answer was not deep enough may be asked about again.
     help_gap, "HelpGap", 0, 0, 1000000;
     // Of 100,000 reduced quiets with 6+ plies left, how many to label (written to stderr; the search is not touched).
     help_label, "HelpLabel", 0, 0, 100000;

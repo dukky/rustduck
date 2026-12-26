@@ -91,7 +91,7 @@ pub(crate) fn ask(
     let known = o.answers.get(&key).copied().filter(|a| crate::tunables::help_again() == 0 || a.depth >= depth || a.ready > now);
     let gap = crate::tunables::help_gap() as u64;
     let delay = crate::tunables::help_delay() as u64;
-    if known.is_none() && gap > 0 && o.free.max(now) > now + delay {
+    if known.is_none() && gap > 0 && o.free > now + 64 * gap {
         engine.oracle = Some(o);
         return None;
     }
