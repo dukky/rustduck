@@ -1,16 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "spsa-1226-deep",
-    "mode": "ltc",
-    "expect": 2.0,
-    "test_id": "q-spsa-1226-deep-1226-0958",
-    "sha": "9850ad984f7f8342798bd79acae179ce4532f7d7",
-    "base_sha": "4057b338bab4e14d0daf09d08880243cf64dcc0a",
-    "started": "2026-12-26T09:58:35Z",
-    "bench": 146525,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
