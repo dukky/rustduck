@@ -2587,7 +2587,8 @@ mod permute {
     #[test]
     fn embedded_layout_matches_offline_permutation() {
         let order = &super::super::layout::ORDER;
-        if HEAD && H == 2 * order.len() {
+        // A net with relation rows keeps its file's order.
+        if HEAD && H == 2 * order.len() && crate::EMBEDDED_NET_FILE.len() <= super::super::NET_BYTES {
             assert_eq!(Network::embedded().to_bytes(), permute_bytes(&crate::EMBEDDED_NET, order));
         }
     }
