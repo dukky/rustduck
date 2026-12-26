@@ -1558,7 +1558,9 @@ fn uci_main() {
             flush_stdout();
             continue;
         }
+        if cmd == "bbdump" { crate::search::bb::dump(); continue; }
         if cmd == "ucinewgame" {
+            crate::search::bb::new_game();
             board.set_startpos();
             engine.clear_for_new_game();
             continue;

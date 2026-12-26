@@ -399,6 +399,11 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    pub(crate) helper: bool,
+    pub(crate) z: [u64; bb::ZN],
+    pub(crate) flagged: u32,
+    pub(crate) ring: [[u8; 32]; 32],
+    pub(crate) ring_n: u32,
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -446,6 +451,11 @@ impl Search {
             root_best: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            helper: false,
+            z: [0; bb::ZN],
+            flagged: 0,
+            ring: [[0; 32]; 32],
+            ring_n: 0,
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -2077,6 +2087,65 @@ fn singular_plies(gap: i32, pv_node: bool) -> i32 {
     }
 }
 
+/// Ceiling tests of 26 December 2026 (never for merging).
+pub(crate) mod bb {
+    use super::*;
+    use std::cell::RefCell;
+    pub(crate) const ZN: usize = 512;
+    thread_local! {
+        static ORACLE: RefCell<Option<Box<EngineState>>> = const { RefCell::new(None) };
+        static ZT: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
+        pub(crate) static STAT: RefCell<Box<[[u64; 6]; 64]>> = RefCell::new(Box::new([[0; 6]; 64]));
+    }
+    #[cold]
+    #[inline(never)]
+    fn make() -> Box<EngineState> { let mut e = Box::new(EngineState::new()); e.tt = TransTable::new(64); e }
+    pub(crate) fn new_game() {
+        ORACLE.with_borrow_mut(|o| if let Some(e) = o { e.tt.clear(); e.eval_cache.clear(); e.corr.clear(); });
+    }
+    /// Value of the position by a search of `depth` plies in another engine's tables; its nodes are not counted.
+    #[inline(never)]
+    pub(crate) fn oracle(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32) -> i32 {
+        ORACLE.with_borrow_mut(|o| {
+            let e = o.get_or_insert_with(make);
+            let mut s = Search::new(None);
+            s.helper = true;
+            let v = if depth <= 0 {
+                quiescence(board, -INF, INF, &mut s, e, rep_stack, key, 1, None, None)
+            } else {
+                negamax(board, depth, -INF, INF, 1, &mut s, e, rep_stack, key, None, true, None, false)
+            };
+            v.clamp(-3000, 3000)
+        })
+    }
+    pub(crate) fn zput(key: u64, z: u64) {
+        ZT.with_borrow_mut(|t| { if t.is_empty() { t.resize(1 << 21, (0, 0)); } t[(key >> 43) as usize] = (key, z); });
+    }
+    pub(crate) fn zget(key: u64) -> u64 {
+        ZT.with_borrow(|t| if t.is_empty() { !0 } else { let e = t[(key >> 43) as usize]; if e.0 == key { e.1 } else { !0 } })
+    }
+    pub(crate) fn path(mv: Move) -> u64 {
+        let (a, b) = (mv.from() as i32, mv.to() as i32);
+        let (dr, df) = (b / 8 - a / 8, b % 8 - a % 8);
+        let mut z = 1u64 << a | 1u64 << b;
+        if dr == 0 || df == 0 || dr.abs() == df.abs() {
+            let step = dr.signum() * 8 + df.signum();
+            let mut q = a + step;
+            while q != b { z |= 1 << q; q += step; }
+        }
+        z
+    }
+    pub(crate) fn dump() {
+        STAT.with_borrow(|s| for (i, r) in s.iter().enumerate() { if r[0] > 0 { println!("info string BB {i} {} {} {} {} {} {}", r[0], r[1], r[2], r[3], r[4], r[5]); } });
+    }
+}
+
+#[inline(always)]
+fn zone_red(verdict: u8, depth: i32) -> i32 {
+    if crate::tunables::bb_zones() < 2 || depth < crate::tunables::bb_red_depth() { return 0; }
+    match verdict { 1 => crate::tunables::bb_clear_red(), 2 => crate::tunables::bb_touch_red(), _ => 0 }
+}
+
 fn negamax_body(
     board: &mut Board,
     mut depth: i32,
@@ -2121,6 +2190,8 @@ fn negamax_body(
     // Singular verification searches omit one move. Quiescence searches
     // the unrestricted node, so verification needs at least one full ply.
     let excluded = search.excluded[ply];
+    let zones = crate::tunables::bb_zones() != 0;
+    if zones { search.z[ply] = 0; }
     if depth <= 0 {
         if excluded.is_none() {
             return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
@@ -2134,6 +2205,7 @@ fn negamax_body(
     let mut tt_move = None;
     // The position is or was on the principal variation (sticky TT bit).
     let tt_pv = pv_node || tt_entry.is_some_and(|e| e.pv);
+    if zones { search.z[ply] = bb::zget(key); }
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
         // A moveless entry means this node will take the IIR ply below, so
@@ -2151,6 +2223,7 @@ fn negamax_body(
         }
     }
 
+    if zones { search.z[ply] = 0; }
     // Syzygy WDL probe (off unless SyzygyPath is set): only right after a
     // zeroing move, where the tables' 50-move semantics are exact, and not at
     // the root (root moves are filtered with DTZ instead).
@@ -2183,7 +2256,15 @@ fn negamax_body(
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
-    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
+    let judged = if crate::tunables::bb_mix() > 0 && !search.helper && excluded.is_none() && depth >= crate::tunables::bb_min_depth() {
+        corr_eval.map(|ce| {
+            let o = bb::oracle(board, rep_stack, key, crate::tunables::bb_oracle_depth());
+            ce + (o - ce) * crate::tunables::bb_mix() / 100
+        })
+    } else {
+        corr_eval
+    };
+    let static_eval = judged.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -2292,6 +2373,7 @@ fn negamax_body(
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
+                if zones { search.z[ply] = search.z[ply + 1]; bb::zput(key, search.z[ply]); }
                 return if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
             }
         }
@@ -2373,6 +2455,7 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    if zones { search.z[ply] = bb::path(mv) | search.z[ply + 1]; bb::zput(key, search.z[ply]); }
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2424,6 +2507,9 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let mut zacc = 0u64;
+    let mut standing: [Option<u64>; 8] = [None; 8];
+    let mut nstanding = 0usize;
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2702,6 +2788,30 @@ fn negamax_body(
                 prefetch_child(key, board, next, engine);
             }
         }
+        let mvz = 1u64 << mv.from() | 1u64 << mv.to();
+        let (mut flag, mut flag_empty) = (false, false);
+        if zones && quiet && !in_check && !pv_node && idx > 0 {
+            for z in standing[..nstanding.min(8)].iter().flatten() {
+                if *z == 0 { flag_empty = true; } else if z & mvz == 0 { flag = true; }
+            }
+        }
+        // 1 = keeps clear of a standing refutation, 2 = touches every one
+        let mut verdict = if flag { 1u8 } else if nstanding > 0 && !flag_empty { 2 } else { 0 };
+        if crate::tunables::bb_zones() >= 2 && quiet && !in_check && !pv_node && idx > 0 {
+            if crate::tunables::bb_zones() == 3 {
+                search.ring_n = search.ring_n.wrapping_add(1);
+                let k = (search.ring_n.wrapping_mul(2654435761) >> 27) as usize;
+                verdict = std::mem::replace(&mut search.ring[(depth as usize).min(31)][k], verdict);
+            }
+            if crate::tunables::bb_skip_depth() > 0
+                && depth >= crate::tunables::bb_skip_depth()
+                && verdict == 1
+                && best > -(MATE_SCORE - 1000)
+                && !check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv)
+            {
+                continue;
+            }
+        }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let Some(st) = board.nnue.as_deref() {
@@ -2709,6 +2819,10 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        if gives_check { flag = false; flag_empty = false; }
+        let zn0 = search.nodes;
+        let outer = search.flagged == 0;
+        if flag { search.flagged += 1; }
 
         let mut score;
         if idx == 0 {
@@ -2762,7 +2876,7 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                whole_plies(late.reduction(zone_red(verdict, depth) + engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2842,10 +2956,29 @@ fn negamax_body(
 
         rep_stack.pop();
         board.undo_move(mv, undo);
+        if flag { search.flagged -= 1; }
 
         if search.stop {
             cold_path();
             return 0;
+        }
+        if zones && !search.helper {
+            let cz = search.z[ply + 1];
+            zacc |= cz;
+            if quiet && !in_check && !pv_node && idx > 0 {
+                let n = search.nodes - zn0;
+                let cat = if flag { 2 } else if flag_empty { 1 } else if nstanding > 0 { 3 } else { 0 };
+                bb::STAT.with_borrow_mut(|s| {
+                    let r = &mut s[(depth.min(15) as usize) * 4 + cat];
+                    r[0] += 1; r[1] += n; r[2] += (score > alpha) as u64;
+                    if outer { r[3] += n; }
+                });
+            }
+            // A refutation that does not depend on the move it refutes stands against the others too.
+            if score <= alpha && cz & mvz == 0 && !gives_check {
+                standing[nstanding % 8] = Some(cz);
+                nstanding += 1;
+            }
         }
 
         if score > best {
@@ -2891,6 +3024,7 @@ fn negamax_body(
                     }
                 }
             }
+            if zones { search.z[ply] = bb::path(mv) | search.z[ply + 1]; if excluded.is_none() { bb::zput(key, search.z[ply]); } }
             if excluded.is_none() {
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
@@ -2915,6 +3049,7 @@ fn negamax_body(
         idx += 1;
     }
 
+    if zones { search.z[ply] = zacc; if excluded.is_none() { bb::zput(key, zacc); } }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -3034,6 +3169,9 @@ fn quiescence(
     }
 
     let alpha_orig = alpha;
+    let zones = crate::tunables::bb_zones() != 0 && ply + 1 < bb::ZN;
+    if zones { search.z[ply] = bb::zget(key); }
+    let mut zacc = 0u64;
     let tt_entry = engine.tt.probe(key);
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
@@ -3052,6 +3190,7 @@ fn quiescence(
     }
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    if zones { search.z[ply] = 0; }
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
     let raw_static_eval = corr_idx.map(|ci| {
@@ -3139,7 +3278,9 @@ fn quiescence(
             return 0;
         }
 
+        if zones { zacc |= search.z[ply + 1]; }
         if score >= beta {
+            if zones { search.z[ply] = bb::path(mv) | search.z[ply + 1]; bb::zput(key, search.z[ply]); }
             engine
                 .tt
                 .store(
@@ -3162,6 +3303,7 @@ fn quiescence(
 
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
+    if zones { search.z[ply] = zacc; bb::zput(key, zacc); }
     let best = if best == -INF { alpha } else { best };
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine

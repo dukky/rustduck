@@ -64,6 +64,14 @@ macro_rules! tunables {
 }
 
 tunables! {
+    bb_mix, "BbMix", 0, 0, 100;
+    bb_min_depth, "BbMinDepth", 5, 1, 30;
+    bb_oracle_depth, "BbOracleDepth", 4, 0, 12;
+    bb_zones, "BbZones", 0, 0, 3;
+    bb_skip_depth, "BbSkipDepth", 0, 0, 30;
+    bb_red_depth, "BbRedDepth", 3, 0, 30;
+    bb_clear_red, "BbClearRed", 0, -4096, 4096;
+    bb_touch_red, "BbTouchRed", 0, -4096, 4096;
     // Singular extensions: minimum depth; margin below the TT score in 1/16 cp per ply.
     se_min_depth, "SeMinDepth", 7, 4, 14;
     se_margin_per_depth_16, "SeMarginPerDepth16", 29, 8, 96;
