@@ -2067,6 +2067,19 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
     None
 }
 
+/// What a table entry says about its position against `alpha` seen from there:
+/// 0 nothing, 1 at most alpha, 2 above alpha, 3 undecided.
+#[inline(always)]
+fn table_verdict(e: Option<crate::tt::TTEntry>, alpha: i32, ply: usize) -> usize {
+    let Some(e) = e else { return 0 };
+    let score = score_from_tt(e.score, ply);
+    match e.bound {
+        Bound::Upper | Bound::Exact if score <= alpha => 1,
+        Bound::Lower | Bound::Exact if score > alpha => 2,
+        _ => 3,
+    }
+}
+
 /// Plies to extend a singular TT move whose alternatives stayed `gap` cp below
 /// the singular beta: two at non-PV nodes when they are far below, else one.
 fn singular_plies(gap: i32, pv_node: bool) -> i32 {
@@ -2434,11 +2447,15 @@ fn negamax_body(
         && beta - alpha <= 1
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
-        && crate::tunables::lmp_hist_mul_16() == 0;
+        && crate::tunables::lmp_hist_mul_16() == 0
+        && !cfg!(feature = "budgetprobe");
     let node_futility = static_eval.map_or(i32::MAX, |se| {
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
-    futile_node &= node_futility <= alpha;
+    let by_budget = crate::tunables::budget() != 0 && !in_check;
+    futile_node &= node_futility <= alpha && !by_budget;
+    // Moves the picker has handed out, searched or not.
+    let mut seen = 0usize;
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2469,6 +2486,7 @@ fn negamax_body(
             cold_path();
             continue;
         }
+        seen += 1;
         // Start the child's TT/eval-cache loads before the pruning checks
         // and make_move; the exact-key prefetch below covers the rest.
         let early = prefetch_child(key, board, mv, engine);
@@ -2568,10 +2586,147 @@ fn negamax_body(
                 0
             };
 
+        #[cfg(feature = "budgetprobe")]
+        if excluded.is_none()
+            && !in_check
+            && idx > 0
+            && best > -(MATE_SCORE - 1000)
+            && ply + 2 < MAX_PLY
+            && !search.stop
+            && crate::budgetprobe::sample(depth)
+        {
+            let ci = CheckInfo::new(board);
+            let checks = ci.gives_check(board, mv);
+            let p = &engine.search_params;
+            let loss = see(board, mv);
+            let t = &picker.maps;
+            let child = engine.tt.probe(early);
+            // The child fails high (2) when the move does not beat alpha.
+            let child_says = [0, 2, 1, 3][table_verdict(child, -alpha - 1, ply + 1)];
+            let gone = if quiet {
+                let lmp = match depth {
+                    1 => idx >= p.lmp_limit_d1,
+                    2 => idx >= p.lmp_limit_d2,
+                    3 => idx >= p.lmp_limit_d3,
+                    _ => false,
+                };
+                let zero = !pv_node && !prune_exempt;
+                (zero && lmp) as u8
+                    + 2 * (zero && depth <= crate::tunables::futility_max_depth() && node_futility <= alpha && !checks) as u8
+                    + 4 * (zero && depth <= crate::tunables::see_quiet_max_depth() && loss < -crate::tunables::see_quiet_margin() * depth * depth) as u8
+            } else {
+                8 * (stage == Stage::BadCapture
+                    && !pv_node
+                    && depth <= crate::tunables::see_capture_max_depth()
+                    && loss < -crate::tunables::see_capture_margin() * depth
+                        - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div()) as u8
+            };
+            let line = format!(
+                "{} {depth} {idx} {seen} {} {} {} {loss} {} {quiet_history} {quiet_continuation} {} {} {} {} {} {} {} {} {} {} {} {} {gone}",
+                crate::budgetprobe::rate_at(depth),
+                if pv_node { 0 } else if cut_node { 1 } else { 2 },
+                stage as u8,
+                static_eval.map_or(0, |se| se - alpha),
+                best - alpha,
+                if quiet { 0 } else { capture_history_score(engine, side, board, mv) },
+                prune_exempt as u8,
+                checks as u8,
+                improving as u8,
+                (tt_pv && !pv_node) as u8,
+                tt_move.is_some() as u8,
+                table_verdict(tt_entry, alpha, ply),
+                child_says,
+                child.map_or(-1, |e| e.depth as i32),
+                (t.all >> mv.from() & 1) as u8,
+                (t.all >> mv.to() & 1) as u8,
+                fullness(board),
+            );
+            crate::budgetprobe::row(&line, true);
+            crate::budgetprobe::quietly(|| {
+                let (start, limit) = (search.nodes, search.node_limit);
+                search.node_limit = start + crate::budgetprobe::ARM_NODES;
+                let undo = board.make_move(mv);
+                let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
+                rep_stack.push(child_key);
+                let check = board.is_in_check(board.side_to_move);
+                let child_eval = if check { static_eval.unwrap_or(0) } else { -engine.eval_cache.eval(board, child_key) };
+                let mut r = 0;
+                if quiet && depth >= engine.search_params.lmr_min_depth && idx >= engine.search_params.lmr_min_move_index {
+                    let p = &engine.search_params;
+                    let late = LateQuiet {
+                        extra: depth >= p.lmr_extra_depth && idx >= p.lmr_extra_move_index,
+                        gives_check: check,
+                        history: if prune_exempt || quiet_history > 0 || quiet_continuation > 0 { crate::tunables::lmr_priority_1024() } else { 0 },
+                        cut_node,
+                        pv_node,
+                        was_pv: tt_pv && !pv_node,
+                        improving,
+                        near_alpha: !check && child_eval > alpha - crate::tunables::lmr_child_eval_margin(),
+                    };
+                    r = whole_plies(late.reduction(engine.lmr_table[(depth as usize).min(63)][idx.min(63)], depth, p), depth);
+                }
+                let score = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, child_key, Some(mv), true, Some(check), !cut_node);
+                crate::budgetprobe::row(
+                    &format!("{} {r} {} {} {}", child_eval - alpha, (score > alpha) as u8, search.nodes - start, search.stop as u8),
+                    false,
+                );
+                rep_stack.pop();
+                board.undo_move(mv, undo);
+                search.stop = false;
+                search.nodes = start;
+                search.node_limit = limit;
+            });
+        }
+
+        // Budget search: the move's probability decides, instead of the four
+        // prunes below and the late move reductions.
+        let late = (by_budget && idx > 0).then(|| {
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            let child = engine.tt.probe(early);
+            let all = picker.maps.all;
+            crate::budget::Late {
+                node: if pv_node { 0 } else if cut_node { 1 } else { 2 },
+                depth,
+                seen,
+                class: match stage {
+                    Stage::GoodCapture => 2,
+                    Stage::BadCapture => 3,
+                    _ => prune_exempt as usize,
+                },
+                eval: static_eval.map_or(0, |se| se - alpha),
+                see: see(board, mv),
+                near: best - alpha,
+                history: quiet_history,
+                continuation: quiet_continuation,
+                capture_history: if quiet { 0 } else { capture_history_score(engine, side, board, mv) },
+                check: ci.gives_check(board, mv),
+                improving,
+                was_pv: tt_pv && !pv_node,
+                no_hash_move: tt_move.is_none(),
+                table: table_verdict(tt_entry, alpha, ply),
+                child_table: [0, 2, 1, 3][table_verdict(child, -alpha - 1, ply + 1)],
+                child_depth: child.map_or(-1, |e| e.depth as i32),
+                escape: all >> mv.from() & 1 != 0 && all >> mv.to() & 1 == 0,
+                full: fullness(board),
+            }
+        });
+        if let Some(late) = &late {
+            if !pv_node
+                && best > -(MATE_SCORE - 1000)
+                && late.hopeless(late.odds(&crate::budget_weights::BEFORE, None))
+            {
+                if node_futility <= alpha {
+                    best = best.max(node_futility);
+                }
+                continue;
+            }
+        }
+
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
         if quiet
+            && !by_budget
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2596,7 +2751,7 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if crate::tunables::lmp_hist_mul_16() == 0 && !cfg!(feature = "budgetprobe") {
                     picker.bufs.quiets.clear();
                 }
                 continue;
@@ -2608,6 +2763,7 @@ fn negamax_body(
         // Fail-soft: the pruned move is assumed to score up to the futility
         // value, so the node's upper bound (`best`) must not claim less.
         if quiet
+            && !by_budget
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2645,6 +2801,7 @@ fn negamax_body(
         // more material before it is pruned, bad history less (SeeQuietHistMul
         // cp per HIST_UNIT).
         if quiet
+            && !by_budget
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2674,6 +2831,7 @@ fn negamax_body(
         // at depth 1: there it proves right more often than other losing
         // captures the SEE prune would drop.
         if stage == Stage::BadCapture
+            && !by_budget
             && !in_check
             && !(depth == 1
                 && board.squares[mv.from() as usize].is_some_and(|p| p.kind == PieceType::Rook)
@@ -2728,7 +2886,11 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if quiet
+            let reduction = if let Some(late) = &late {
+                let child = if gives_check { late.eval } else { -engine.eval_cache.eval(board, child_key) - alpha };
+                let cost = late.cost(late.odds(&crate::budget_weights::AFTER, Some(child)));
+                whole_plies(cost, depth)
+            } else if quiet
                 && !in_check
                 && depth >= engine.search_params.lmr_min_depth
                 && idx >= engine.search_params.lmr_min_move_index

@@ -1,5 +1,9 @@
 mod bitboard;
 mod book;
+mod budget;
+mod budget_weights;
+#[cfg(feature = "budgetprobe")]
+mod budgetprobe;
 mod cycle;
 mod datagen;
 mod emit;
@@ -1569,6 +1573,11 @@ fn uci_main() {
         }
         if cmd.starts_with("position") {
             handle_position(cmd, &mut board, &mut engine);
+            continue;
+        }
+        #[cfg(feature = "budgetprobe")]
+        if let Some(args) = cmd.strip_prefix("budgetprobe ") {
+            budgetprobe::configure(args);
             continue;
         }
         if cmd == "go" || cmd.starts_with("go ") {

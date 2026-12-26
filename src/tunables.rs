@@ -194,6 +194,21 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+
+    // ---- Budget search (src/budget.rs, docs/budget-search.md): 1 = on. A move that is not the
+    // first costs Base + node term + slope * bits (1/1024 ply; bits = -log2 of its probability).
+    // Slope at depth 8, changing by Shallow per halving and Deep per doubling of the depth;
+    // captures pay CapturePct % of it. Not searched above Skip + SkipStep * (depth - 1) bits / 1024.
+    budget, "Budget", 0, 0, 1;
+    bg_base, "BgBase", 0, -6144, 4096;
+    bg_slope, "BgSlope", 330, 0, 2048;
+    bg_shallow, "BgShallow", 175, -1024, 1024;
+    bg_deep, "BgDeep", 0, -1024, 1024;
+    bg_skip, "BgSkip", 4800, 0, 20000;
+    bg_skip_step, "BgSkipStep", 1450, 0, 6000;
+    bg_cut, "BgCut", 0, -3072, 4096;
+    bg_pv, "BgPv", 0, -3072, 4096;
+    bg_capture_pct, "BgCapturePct", 100, 0, 250;
 }
 
 #[cfg(test)]
