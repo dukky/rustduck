@@ -38,6 +38,10 @@ pub trait ChunkSource: Send + Sync {
     fn positions(&self) -> u64 {
         (0..self.chunks()).map(|i| self.chunk_len(i)).sum()
     }
+    /// Neighbouring records are neighbours in a game (`ahead.rs`).
+    fn in_game_order(&self) -> bool {
+        false
+    }
 }
 
 struct PackedSource {
@@ -60,6 +64,10 @@ impl ChunkSource for PackedSource {
     }
     fn positions(&self) -> u64 {
         self.pf.positions
+    }
+    /// The chained format takes 3 to 4 bytes a position in game order, about 20 shuffled.
+    fn in_game_order(&self) -> bool {
+        self.file.metadata().is_ok_and(|m| m.len() < 8 * self.pf.positions)
     }
 }
 
@@ -468,6 +476,7 @@ pub fn cmd_stream_plan(args: &[String]) {
 pub fn cmd_stream(args: &[String]) {
     use std::io::Write;
     let (mut data, mut cap, mut threads, mut seed, mut stride) = (Vec::new(), DEFAULT_BUFFER, 1usize, 1u64, 1u64);
+    let mut look = crate::ahead::Ahead::OFF;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -477,10 +486,11 @@ pub fn cmd_stream(args: &[String]) {
             "--threads" => threads = v().parse().unwrap(),
             "--seed" => seed = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--ahead-blend" | "--ahead-decay" | "--ahead-end" => look.option(a, &v()),
             other => panic!("unknown option {other}"),
         }
     }
-    let mut s = Stream::with_stride(open_sources(&data), cap, threads, seed, stride);
+    let mut s = Stream::with_stride(crate::ahead::wrap(open_sources(&data), look), cap, threads, seed, stride);
     eprintln!("stream: {} positions per pass, shuffle buffer {cap}", s.positions);
     let mut out = std::io::BufWriter::with_capacity(1 << 22, std::io::stdout().lock());
     let mut recs = Vec::new();
