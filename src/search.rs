@@ -384,7 +384,7 @@ thread_local! {
 pub(crate) struct Search {
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
-    node_limit: u64,
+    pub(crate) node_limit: u64,
     deadline: Option<Instant>,
     pub(crate) stop: bool,
     stop_on_input_close: bool,
@@ -397,6 +397,8 @@ pub(crate) struct Search {
     /// Plies of singular extension on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
+    /// Helper's correction (White's view, cp) for the evals at and below each ply.
+    pub(crate) help_off: [i32; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
@@ -448,6 +450,7 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            help_off: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -1425,6 +1428,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     };
 
     engine.prepare_for_search();
+    crate::help::begin(engine);
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
@@ -1596,6 +1600,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
+    crate::help::end(engine);
     // Include unfinished iterations and the helpers' final batches. A separate
     // line without depth keeps the completed-depth curve and PV intact.
     if engine.last_search_nodes != reported_nodes
@@ -1619,7 +1624,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
 
 /// One iteration at depth `d` with an aspiration window around the previous
 /// iteration's score, widened and re-searched on a fail high or low.
-fn aspiration_search(
+pub(crate) fn aspiration_search(
     board: &mut Board,
     d: i32,
     prev_score: i32,
@@ -2096,6 +2101,7 @@ fn negamax_body(
     // path's singular count; the move loop sets it per move.
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
+        search.help_off[ply + 1] = search.help_off[ply];
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
@@ -2183,7 +2189,39 @@ fn negamax_body(
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
-    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
+    let mut help_move = None;
+    let mut node_eval = corr_eval.map(|ce| crate::help::shifted(ce, search.help_off[ply], board));
+    if engine.oracle.is_some() && excluded.is_none() && depth >= crate::tunables::help_min_depth() {
+        cold_path();
+        if let Some(h) = crate::help::ask(board, depth, node_eval, search, engine, rep_stack, key, tt_move.is_some(), pv_node, cut_node) {
+            if crate::tunables::help_cut() != 0 && !pv_node && h.depth >= depth {
+                return h.score;
+            }
+            let plain = h.score.abs() < MATE_SCORE - 1000;
+            if let (Some(ne), true) = (node_eval, plain) {
+                if h.quiet && crate::tunables::help_leaf() != 0 {
+                    let off = (h.score - ne) * crate::tunables::help_leaf() / 100;
+                    search.help_off[ply] += if board.side_to_move == Color::White { off } else { -off };
+                    if ply + 1 < MAX_PLY {
+                        search.help_off[ply + 1] = search.help_off[ply];
+                    }
+                    node_eval = Some(crate::help::shifted(ne, if board.side_to_move == Color::White { off } else { -off }, board));
+                }
+                if crate::tunables::help_eval() != 0 {
+                    node_eval = Some(h.score);
+                }
+            }
+            let far = crate::tunables::help_far();
+            if far > 0 && !pv_node && plain && (h.score >= beta + far * depth || h.score <= alpha - far * depth) {
+                depth = (depth - crate::tunables::help_far_plies()).max(1);
+            }
+            if crate::tunables::help_move() == 2 || (crate::tunables::help_move() == 1 && tt_move.is_none()) {
+                tt_move = Some(h.mv);
+            }
+            help_move = Some(h.mv);
+        }
+    }
+    let static_eval = node_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -2762,7 +2800,8 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let rest = if help_move.is_some_and(|h| h != mv) { crate::tunables::help_rest() } else { 0 };
+                whole_plies(late.reduction(rest + engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -3064,7 +3103,10 @@ fn quiescence(
     let static_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
-        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply));
+        .map(|(raw, ci)| {
+            let ce = crate::help::shifted(engine.corr.apply(&ci, raw), search.help_off[ply.min(MAX_PLY - 1)], board);
+            tt_refine_eval(tt_entry, ce, ply)
+        });
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3130,6 +3172,9 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        if ply + 1 < MAX_PLY {
+            search.help_off[ply + 1] = search.help_off[ply];
+        }
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
         board.undo_move(mv, undo);
@@ -3196,7 +3241,7 @@ fn order_moves(
     });
 }
 
-fn is_capture_move(board: &Board, mv: Move) -> bool {
+pub(crate) fn is_capture_move(board: &Board, mv: Move) -> bool {
     mv.is_en_passant() || board.squares[mv.to() as usize].is_some()
 }
 

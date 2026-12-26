@@ -8,6 +8,7 @@ mod evalcache;
 mod eval_params;
 mod hugebox;
 mod hugemem;
+mod help;
 mod movegen;
 mod nnue;
 mod picklist;
@@ -1239,6 +1240,7 @@ struct EngineState {
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
+    oracle: Option<Box<help::Oracle>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1313,6 +1315,7 @@ impl EngineState {
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
             net_state: None,
+            oracle: None,
         }
     }
 
@@ -1342,6 +1345,7 @@ impl EngineState {
 
     fn clear_for_new_game(&mut self) {
         self.tt.clear();
+        self.oracle = None;
         self.clear_thread_tables();
         for h in self.helpers.iter_mut() {
             h.clear_thread_tables();
@@ -1442,6 +1446,7 @@ impl EngineState {
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
             net_state: None,
+            oracle: None,
         }
     }
 

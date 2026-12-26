@@ -194,6 +194,27 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+    // ---- Experiment help-ceiling (src/help.rs): an uncharged helper answers for deep nodes. All off by default.
+    // Depth left from which nodes are asked about (0 = no helper); nodes of the helper's search; its hash in MB.
+    help_min_depth, "HelpMinDepth", 0, 0, 64;
+    help_nodes, "HelpNodes", 1000, 1, 100000000;
+    help_hash, "HelpHash", 16, 1, 256;
+    // An answer may be used once this many nodes have passed since the question (1 = from the second visit).
+    help_delay, "HelpDelay", 0, 0, 100000000;
+    // Uses. Eval: the answer's score is the node's static eval. Leaf: percent of (score - static eval) added to
+    // every static eval below the node, quiet answers only. Move: 1 = first move where the table has none, 2 = always.
+    help_eval, "HelpEval", 0, 0, 1;
+    help_leaf, "HelpLeaf", 0, 0, 200;
+    help_move, "HelpMove", 0, 0, 2;
+    // Cut: used as an exact hash entry of the depth it reached. Rest: extra reduction of other quiets (1/1024 ply).
+    help_cut, "HelpCut", 0, 0, 1;
+    help_rest, "HelpRest", 0, 0, 4096;
+    // Far: scores further from the window than HelpFar cp per ply lose HelpFarPlies plies (0 = off).
+    help_far, "HelpFar", 0, 0, 1000;
+    help_far_plies, "HelpFarPlies", 2, 1, 6;
+    // Control: 1 = the error found at another node and a random legal move instead of the answer.
+    help_random, "HelpRandom", 0, 0, 1;
+    help_log, "HelpLog", 0, 0, 2;
 }
 
 #[cfg(test)]
