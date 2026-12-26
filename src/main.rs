@@ -2,6 +2,8 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+#[cfg(feature = "lastlayer")]
+mod lastgames;
 mod emit;
 mod eval;
 mod evalcache;
@@ -1594,6 +1596,13 @@ fn uci_main() {
         }
         if cmd.starts_with("selftest") {
             handle_selftest(cmd, &mut board);
+            continue;
+        }
+        #[cfg(feature = "lastlayer")]
+        if let Some(args) = cmd.strip_prefix("lastgames ") {
+            if let Err(e) = lastgames::run(args) {
+                println!("lastgames: {e}");
+            }
             continue;
         }
         if cmd.starts_with("datagen ") {

@@ -1366,6 +1366,11 @@ impl Network {
         }
     }
 
+    #[cfg(feature = "lastlayer")]
+    pub(crate) fn last_words(&self) -> Vec<i16> {
+        self.head.as_ref().expect("a net with a head").last_words()
+    }
+
     pub(crate) fn load(path: &str) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
         Self::from_bytes(&bytes)

@@ -299,6 +299,47 @@ const _: () = {
     assert!(offset_of!(HeadNet, b2) % 64 == 0 && offset_of!(HeadNet, w3) % 64 == 0);
 };
 
+/// The numbers of the last layer in all buckets, in the file's order: a bucket's weights, its bias.
+#[cfg(feature = "lastlayer")]
+pub(crate) const LAST_WORDS: usize = BUCKETS * (H2 + 1);
+
+/// A last layer in place of the net's own, for the games of `lastgames`.
+#[cfg(feature = "lastlayer")]
+#[repr(C, align(64))]
+pub(crate) struct LastLayer {
+    w3: [[f32; H2]; BUCKETS],
+    b3: [f32; BUCKETS],
+}
+
+#[cfg(feature = "lastlayer")]
+thread_local! {
+    static ACTIVE: std::cell::Cell<*const LastLayer> = const { std::cell::Cell::new(std::ptr::null()) };
+}
+
+#[cfg(feature = "lastlayer")]
+impl LastLayer {
+    pub(crate) fn from_words(w: &[i16]) -> Self {
+        let mut l = Self { w3: [[0.0; H2]; BUCKETS], b3: [0.0; BUCKETS] };
+        for (b, row) in w.chunks_exact(H2 + 1).enumerate() {
+            for (x, &v) in l.w3[b].iter_mut().zip(row) {
+                *x = v as f32 / HEAD_Q;
+            }
+            l.b3[b] = row[H2] as f32 / HEAD_Q;
+        }
+        l
+    }
+
+    /// This thread's searches use it until another is set or `clear_active`; it must live as long.
+    /// Whoever remembers evaluations must keep them apart by layer.
+    pub(crate) fn set_active(&self) {
+        ACTIVE.with(|a| a.set(self));
+    }
+
+    pub(crate) fn clear_active() {
+        ACTIVE.with(|a| a.set(std::ptr::null()));
+    }
+}
+
 impl HeadNet {
     /// From the trainer's `HEAD_WORDS` i16 words (at `HEAD_Q`).
     pub(crate) fn from_words(raw: Vec<i16>) -> Self {
@@ -352,6 +393,31 @@ impl HeadNet {
         }
         h.raw = raw;
         h
+    }
+
+    /// The last layer of bucket `b`: its 32 weights and its bias.
+    #[cfg(not(feature = "lastlayer"))]
+    #[inline(always)]
+    fn last(&self, b: usize) -> (&[f32; H2], f32) {
+        (&self.w3[b], self.b3[b])
+    }
+
+    /// With the `lastlayer` feature: the searching thread's own, if it has set one.
+    #[cfg(feature = "lastlayer")]
+    #[inline(always)]
+    fn last(&self, b: usize) -> (&[f32; H2], f32) {
+        let p = ACTIVE.with(|a| a.get());
+        // SAFETY: null, or set by `set_active` from a layer that lives until the thread sets
+        // another or clears it (`lastgames`).
+        match unsafe { p.as_ref() } {
+            Some(l) => (&l.w3[b], l.b3[b]),
+            None => (&self.w3[b], self.b3[b]),
+        }
+    }
+
+    #[cfg(feature = "lastlayer")]
+    pub(crate) fn last_words(&self) -> Vec<i16> {
+        self.raw.chunks_exact(BUCKET_WORDS).flat_map(|b| b[BUCKET_WORDS - H2 - 1..].iter().copied()).collect()
     }
 
     #[allow(dead_code)] // to_bytes (tests)
@@ -489,10 +555,11 @@ impl HeadNet {
                 }
                 z2
             };
+            let (w3, b3) = self.last(b);
             let mut t = [zero; H2 / 8];
             for r in 0..H2 / 8 {
                 let c = _mm256_min_ps(_mm256_max_ps(z2[r], zero), one);
-                t[r] = _mm256_mul_ps(_mm256_loadu_ps(self.w3[b].as_ptr().add(8 * r)), _mm256_mul_ps(c, c));
+                t[r] = _mm256_mul_ps(_mm256_loadu_ps(w3.as_ptr().add(8 * r)), _mm256_mul_ps(c, c));
             }
             // The scalar tree: t[m] += t[m + w] for w = 16, 8 (whole
             // vectors), then 4, 2, 1 inside the first vector.
@@ -500,7 +567,7 @@ impl HeadNet {
             let q = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps::<1>(v));
             let h = _mm_add_ps(q, _mm_movehl_ps(q, q));
             let s = _mm_cvtss_f32(h) + _mm_cvtss_f32(_mm_shuffle_ps::<1>(h, h));
-            let mut out = self.b3[b] + s;
+            let mut out = b3 + s;
             if SKIP {
                 out += _mm256_extract_epi32::<7>(z1[NV - 1]) as f32 * (1.0 / Z1_DIV) + self.b1[b][H1 - 1];
             }
@@ -551,10 +618,11 @@ impl HeadNet {
                     *z = vaddq_f32(*z, vmulq_f32(vld1q_f32(w2[k].as_ptr().add(4 * r)), uk));
                 }
             }
+            let (w3, b3) = self.last(b);
             let mut t = [vdupq_n_f32(0.0); H2 / 4];
             for r in 0..H2 / 4 {
                 let c = vminq_f32(vmaxq_f32(z2[r], zero), one);
-                t[r] = vmulq_f32(vld1q_f32(self.w3[b].as_ptr().add(4 * r)), vmulq_f32(c, c));
+                t[r] = vmulq_f32(vld1q_f32(w3.as_ptr().add(4 * r)), vmulq_f32(c, c));
             }
             // The scalar tree: t[m] += t[m + w] for w = 16, 8, 4 (whole
             // vectors), then 2 and 1 inside the first vector.
@@ -567,7 +635,7 @@ impl HeadNet {
             let v = vaddq_f32(t[0], t[1]);
             let v2 = vadd_f32(vget_low_f32(v), vget_high_f32(v));
             let s = vget_lane_f32::<0>(v2) + vget_lane_f32::<1>(v2);
-            let mut out = self.b3[b] + s;
+            let mut out = b3 + s;
             if SKIP {
                 out += z1[H1 - 1] as f32 * (1.0 / Z1_DIV) + self.b1[b][H1 - 1];
             }
@@ -594,10 +662,11 @@ impl HeadNet {
                 z2[m] += w2[k][m] * u;
             }
         }
+        let (w3, b3) = self.last(b);
         let mut t = [0.0f32; H2];
         for m in 0..H2 {
             let c = z2[m].clamp(0.0, 1.0);
-            t[m] = self.w3[b][m] * (c * c);
+            t[m] = w3[m] * (c * c);
         }
         // Fixed pairwise tree (vectorises; same result everywhere).
         let mut w = H2 / 2;
@@ -607,7 +676,7 @@ impl HeadNet {
             }
             w /= 2;
         }
-        let mut out = self.b3[b] + t[0];
+        let mut out = b3 + t[0];
         if SKIP {
             out += z[H1 - 1];
         }
