@@ -33,6 +33,17 @@ class Rounds(unittest.TestCase):
         left = sum(h * (a - b) ** 2 for a, b in zip(centre, best))
         self.assertLess(left, 0.3 * 32)  # 32 Elo were missing
 
+    def test_above_credits_the_bucket_before(self):
+        pairs = {k: (0, [0, 0, 0, 0.1, 0.2 * tune.signs(1, k, 32)[12], 0, 0, 0]) for k in range(400)}
+        buckets = [b for b in range(8) for _ in range(4)]
+        self.assertAlmostEqual(tune.slopes(pairs, buckets, 1, "above")[12][0], 0.2, delta=0.02)
+        self.assertLess(abs(tune.slopes(pairs, buckets, 1, "part")[12][0]), 0.03)
+
+    def test_h_by_bucket(self):
+        rounds = [([0.0] * 32, [(0.01, 1e-12)] * 32)]
+        t, _ = tune.estimate(rounds, 7, [0.01] * 7 + [0.02], 10)
+        self.assertAlmostEqual(t[0], 2 * t[31], places=3)
+
     def test_half_a_line_is_no_pair(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
             f.write("# start\nP 0 1 0.5 0 0 0 0 0 0 0 0.25 .\nP 1 1 0.5 0 0 0 0")

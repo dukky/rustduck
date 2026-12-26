@@ -45,3 +45,43 @@ The tuning score never counts as evidence of strength.
 - **Stop after round 1** if the sum of z squared over the 32 slopes is below 40 (chance gives 32 +- 8): then there is probably less than 2 Elo to find here. No other look decides.
 - **Confirmation:** tuned net against today's, 10,000 pairs at 25,000 nodes, openings used by nothing before. Interval above 0: on to the normal long gate at 60+0.6, which alone can merge. Otherwise closed.
 - Never tuned on, or checked against, a validation set.
+
+## Results, 26 December 2026
+
+**Known-answer check: passed.** nuremberg: damage -31.1 [-36.5, -25.8], won back +27.2 [+21.8, +32.6], against the undamaged net +3.5 [-1.7, +8.7]. Laptop (smaller):
+-33.6 [-44.7, -22.6], +20.7 [+10.0, +31.4], +5.2 [-5.3, +15.7].
+
+**Real tune, round 1:** 12,000 games at 25,000 nodes, sum of z squared 33.0, stopped by the rule (mark 40).
+
+**Correction, same evening: that stop rested on a fault in the method.** The logs of the known-answer check, where the truth is known, show where in a game a direction's effect
+appears (Elo of the whole damage, seen through each part; the matches say about 29):
+
+| credited with | Elo seen | |
+|---|---|---|
+| the bucket itself (used so far) | 11.1 +- 1.3 | 38% |
+| the bucket before it, alone | 8.8 +- 1.3 | a search looks ahead into the next bucket; this was thrown away |
+| both | 19.8 +- 1.8 | 68%; each check alone: 18.8 +- 2.2 and 22.4 +- 3.2 |
+| the result of the game | 23.2 +- 3.4 | least missed, most noise |
+
+- So the claim that round 1 notices 2 Elo at least 95% of the time was wrong; with the old credit it was about 46%.
+- Buckets 0 to 2 (up to 13 pieces) hardly matter: moving their values by 10 units costs about 2.6 of the 19.8 Elo.
+- The same 12,000 games with the right credit: **sum of z squared 46.6** (chance 32 +- 8, about 1 in 20). Best guess of what the last layer still has to give 2.5 Elo, at
+  most 8.0 (95%). Not evidence of a gain: the credit was chosen from other games, but after round 1 had been read once.
+
+## The layer before the last (W2, b2, b1): looked at offline, not played
+
+- Of the effect on the eval that equal changes of these 527 numbers a bucket have, 83 to 90% can be had from the last layer and the eval's size. What is left is spread out: the
+  first 4 directions carry 21 to 34% of it, the first 8 carry 37 to 49%, 24 carry 66 to 76%. No few directions stand for the layer.
+- Fitting the static eval to 25,000-node scores in 9,000 games, read on games not fitted: beyond the last layer these numbers explain 30 +- 28 units squared (sum over buckets), about 0.3 Elo
+  by the measured cost of a unit. Fitted to results: nothing (-17 +- 80).
+- Such fits are a poor guide anyway: for the last layer they promise 24 Elo, and the slopes measured in games support 3 +- 2% of that (old credit).
+- 64 directions and 24,000 games would notice 2 Elo; a gain of 0.5 to 1 Elo would take 330,000 to 1,300,000 games to confirm.
+
+## Round 2 of the last layer: rules, fixed before its first game
+
+- Same 32 directions, step 7, 25,000 nodes, seed 1228, same centre (today's net): pairs 6,000 to 17,999, 24,000 new games.
+- Credit: the bucket and the one before it. Sizes h by bucket from the known-answer logs, prior 2.9 units (tune/last-layer-state-1226.json, round 1 is in it).
+- **Go on only if the new games alone** have a sum of z squared of at least 40. Chance passes 15%; simulated, a true 2 Elo passes 85%, 3 Elo 95%. Below: the last layer of this net is closed.
+- Then the centre moves once, from all 36,000 games, and plays today's net: 20,000 pairs at 25,000 nodes, openings 40,000 to 59,999, used by nothing before. Interval above 0: the
+  normal long gate. Otherwise closed, whatever the middle value.
+- Expected, simulated: with 2 Elo to be had the tuned layer gains about 1.1 and the match shows it 19% of the time; with 3 Elo 1.9 and 43%; with 5 Elo 3.4 and 81%.
