@@ -1,6 +1,16 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "aspiration-widen-1226",
+    "mode": "nonreg",
+    "front": true,
+    "test_id": "q-aspiration-widen-1226-1226-1401",
+    "sha": "981e3a61c77696fee8624dc8f6b3708112827d21",
+    "base_sha": "440038b0c137d9439e59240ecf36d255cecca323",
+    "started": "2026-12-26T14:01:53Z",
+    "bench": 145239,
+    "evalhash": "1ccf2ef0d3778df2"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 2,
   "merges_since_ladder": 2,
