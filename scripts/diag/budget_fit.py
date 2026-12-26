@@ -91,14 +91,16 @@ if __name__ == '__main__':
     base = np.column_stack([np.ones(len(y)), d['node'] == 1, d['node'] == 0, np.log(d['seen']), np.log(d['depth']), np.log(d['seen']) * np.log(d['depth'])]).astype(float)
     w = logit(base[tr], y[tr]); z = base[te] @ w
     print(f'rank, depth, node type      auc {auc(z, y[te]):.4f} bits {loss(z, y[te]):.5f}')
-    for late in (False, True):
-        n, X = feats(d, late); w = logit(X[tr], y[tr]); z = X[te] @ w
+    for late in (False, True, None):                       # None: after the move, without what the table says about the child
+        n, X = feats(d, late is not False)
+        if late is None: k = [i for i, a in enumerate(n) if a[:2] != 'ch' or a == 'check']; n, X = [n[i] for i in k], X[:, k]
+        w = logit(X[tr], y[tr]); z = X[te] @ w
         print(f'model late={late}            auc {auc(z, y[te]):.4f} bits {loss(z, y[te]):.5f}')
         print(' '.join(f'{a}={b / np.log(2):+.2f}' for a, b in zip(n, w)))
         for lo in range(-14, 3, 2):
             b = z / np.log(2); m = (b >= lo) & (b < lo + 2)
             if m.sum() > 200: print(f'  log2 odds {lo:4d}: n {m.sum():7d} said {(1 / (1 + np.exp(-z[m]))).mean():.5f} was {y[te][m].mean():.5f}')
-        out = globals().setdefault('OUT', []); out.append(rust('AFTER' if late else 'BEFORE', dict(zip(n, logit(X, y)))))
+        out = globals().setdefault('OUT', []); out.append(rust({False: 'BEFORE', True: 'AFTER', None: 'AFTER_PLAIN'}[late], dict(zip(n, logit(X, y)))))
     open('budget_weights.rs', 'w').write('''//! Written by scripts/diag/budget_fit.py: log2 odds that a move beats alpha,
 //! in 1/1024 bit, before the move is made and with the static result after it.
 pub(crate) struct Weights {

@@ -209,6 +209,9 @@ tunables! {
     bg_skip_step, "BgSkipStep", 1450, 0, 6000;
     bg_cut, "BgCut", 0, -3072, 4096;
     bg_pv, "BgPv", 0, -3072, 4096;
+    // Bits count up to this for the cost; BgPlain = 1: weights that ignore the child's table entry.
+    bg_most, "BgMost", 30720, 2048, 30720;
+    bg_plain, "BgPlain", 0, 0, 1;
     bg_capture_pct, "BgCapturePct", 100, 0, 250;
 }
 

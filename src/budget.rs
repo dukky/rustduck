@@ -107,6 +107,6 @@ impl Late {
         let slope = t::bg_slope() + (t::bg_shallow() * from8.min(0) + t::bg_deep() * from8.max(0)) / 1024;
         let slope = if self.class >= 2 { slope * t::bg_capture_pct() / 100 } else { slope };
         let node = [-t::bg_pv(), t::bg_cut(), 0][self.node];
-        (t::bg_base() + node + (Self::bits(odds) as i64 * slope as i64 / 1024) as i32).max(0)
+        (t::bg_base() + node + (Self::bits(odds).min(t::bg_most()) as i64 * slope as i64 / 1024) as i32).max(0)
     }
 }
