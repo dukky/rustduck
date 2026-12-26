@@ -1102,6 +1102,8 @@ impl MovePicker {
     /// Drop the scored quiets for which `keep` is false. The kept ones come
     /// out in the same order as before: by score, and a list whose kept
     /// moves tie (where the order depends on list positions) is left whole.
+    /// Out of line: its 256 bytes are not for the stack frame of every node.
+    #[inline(never)]
     fn retain_quiets(&mut self, mut keep: impl FnMut(Move) -> bool) {
         let b = &mut **self.bufs;
         for list in [&mut b.priority_quiets, &mut b.quiets] {
@@ -2086,6 +2088,98 @@ fn singular_plies(gap: i32, pv_node: bool) -> i32 {
     }
 }
 
+/// The search of `negamax_body`'s ProbCut: the node's result if a capture
+/// proves it. A function of its own, so that its picker and its calls take no
+/// room in the stack frame of every node.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn probcut(
+    board: &mut Board,
+    depth: i32,
+    probcut_beta: i32,
+    see_threshold: i32,
+    ply: usize,
+    search: &mut Search,
+    engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>,
+    key: u64,
+    tt_move: Option<Move>,
+    raw_static_eval: Option<i32>,
+    tt_pv: bool,
+    cut_node: bool,
+) -> Option<i32> {
+    board.generate_legal_moves(true, &mut search.move_buf);
+    let mut picker = MovePicker::new(
+        board,
+        engine,
+        tt_move,
+        None,
+        None,
+        &[None, None],
+        None,
+        None,
+        &mut search.move_buf,
+    );
+    while let Some((mv, _)) = picker.next(board, engine) {
+        if !see_ge(board, mv, see_threshold) {
+            continue;
+        }
+        let undo = board.make_move(mv);
+        let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
+        engine.tt.prefetch(child_key);
+        engine.eval_cache.prefetch(child_key);
+        rep_stack.push(child_key);
+        let mut score = -quiescence(
+            board,
+            -probcut_beta,
+            -probcut_beta + 1,
+            search,
+            engine,
+            rep_stack,
+            child_key,
+            ply + 1,
+            None,
+            Some(mv),
+        );
+        if score >= probcut_beta && !search.stop {
+            score = -negamax(
+                board,
+                depth - 1 - PROBCUT_REDUCTION,
+                -probcut_beta,
+                -probcut_beta + 1,
+                ply + 1,
+                search,
+                engine,
+                rep_stack,
+                child_key,
+                Some(mv),
+                true,
+                None,
+                !cut_node,
+            );
+        }
+        rep_stack.pop();
+        board.undo_move(mv, undo);
+        if search.stop {
+            return Some(0);
+        }
+        if score >= probcut_beta {
+            engine.tt.store(
+                key,
+                depth - 3,
+                score_to_tt(score, ply),
+                raw_static_eval,
+                Bound::Lower,
+                Some(mv),
+                tt_pv,
+            );
+            return Some(score);
+        }
+    }
+    None
+}
+
 fn negamax_body(
     board: &mut Board,
     mut depth: i32,
@@ -2329,74 +2423,11 @@ fn negamax_body(
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
             cold_path();
-            let see_threshold = probcut_beta - se;
-            board.generate_legal_moves(true, &mut search.move_buf);
-            let mut picker = MovePicker::new(
-                board,
-                engine,
-                tt_move,
-                None,
-                None,
-                &[None, None],
-                None,
-                None,
-                &mut search.move_buf,
-            );
-            while let Some((mv, _)) = picker.next(board, engine) {
-                if !see_ge(board, mv, see_threshold) {
-                    continue;
-                }
-                let undo = board.make_move(mv);
-                let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
-                engine.tt.prefetch(child_key);
-                engine.eval_cache.prefetch(child_key);
-                rep_stack.push(child_key);
-                let mut score = -quiescence(
-                    board,
-                    -probcut_beta,
-                    -probcut_beta + 1,
-                    search,
-                    engine,
-                    rep_stack,
-                    child_key,
-                    ply + 1,
-                    None,
-                    Some(mv),
-                );
-                if score >= probcut_beta && !search.stop {
-                    score = -negamax(
-                        board,
-                        depth - 1 - PROBCUT_REDUCTION,
-                        -probcut_beta,
-                        -probcut_beta + 1,
-                        ply + 1,
-                        search,
-                        engine,
-                        rep_stack,
-                        child_key,
-                        Some(mv),
-                        true,
-                        None,
-                        !cut_node,
-                    );
-                }
-                rep_stack.pop();
-                board.undo_move(mv, undo);
-                if search.stop {
-                    return 0;
-                }
-                if score >= probcut_beta {
-                    engine.tt.store(
-                        key,
-                        depth - 3,
-                        score_to_tt(score, ply),
-                        raw_static_eval,
-                        Bound::Lower,
-                        Some(mv),
-                        tt_pv,
-                    );
-                    return score;
-                }
+            if let Some(score) = probcut(
+                board, depth, probcut_beta, probcut_beta - se, ply, search, engine, rep_stack, key, tt_move,
+                raw_static_eval, tt_pv, cut_node,
+            ) {
+                return score;
             }
         }
     }
