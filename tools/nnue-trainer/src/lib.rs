@@ -71,6 +71,7 @@
 //! `(sigmoid(o) - target)^2` with
 //! `target = lambda * wdl + (1 - lambda) * sigmoid(score_cp / SCALE)`.
 
+pub mod ahead;
 pub mod batch;
 pub mod packed;
 mod outfit;
@@ -800,7 +801,11 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         wdl = 1.0 - wdl;
         sc = -sc;
     }
-    s.target = lambda * wdl + (1.0 - lambda) * sigmoid(sc / SCALE);
+    let p = match ahead::target(r) {
+        None => sigmoid(sc / SCALE),
+        Some(t) => if stm_black { 1.0 - t } else { t }, // `--ahead-blend`
+    };
+    s.target = lambda * wdl + (1.0 - lambda) * p;
     s
 }
 
@@ -2703,6 +2708,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
     let mut data_weights = Vec::<f64>::new(); // `--data-weight`, one per --data
+    let mut look = ahead::Ahead::OFF; // `ahead.rs`
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -2758,6 +2764,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
             "--loader-threads" => loader_threads = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--ahead-blend" | "--ahead-decay" | "--ahead-end" => look.option(a, &v()),
             other => panic!("unknown option {other}"),
         }
     }
@@ -2769,6 +2776,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let weighted = data_weights.iter().any(|&w| w != 1.0);
     let streaming = shuffle_buffer.is_some() || stride > 1 || weighted || stream::wanted(&data);
     let (sources, source_weights) = if streaming { stream::open_weighted(&data, &data_weights) } else { Default::default() };
+    assert!(look == ahead::Ahead::OFF || streaming, "--ahead-blend needs packed game-ordered data");
+    let sources = ahead::wrap(sources, look);
     assert!(!weighted || epoch_size > 0, "--data-weight needs --epoch-size");
     if epoch_size == 0 {
         epoch_size = if streaming {
