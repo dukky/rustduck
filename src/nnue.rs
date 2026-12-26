@@ -2331,7 +2331,7 @@ const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 128 } else { 6
 const PREFETCH_BYTES: usize = PF_LINES * PREFETCH_STRIDE;
 /// Two on x86, where rows are read as one stream (`head::lane`): eight gained
 /// nothing on Zen 5 and cost 0.7% on Broadwell.
-const PF_LINES: usize = if cfg!(target_arch = "aarch64") { 8 } else { 2 };
+const PF_LINES: usize = if cfg!(target_arch = "aarch64") { 8 } else if cfg!(target_feature = "avx512f") { 2 } else { 1 };
 const _: () = assert!(PREFETCH_BYTES <= H);
 
 /// Hint the CPU to start loading the feature row at `p`. No architectural effect.
