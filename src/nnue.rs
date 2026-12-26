@@ -566,7 +566,7 @@ pub(crate) const NET_BYTES: usize = net_bytes(KB);
 // kernels unroll for it); a net of another width needs `H` changed with it,
 // which `netloop.py embed` does. A mismatch fails the build, not startup.
 const _: () = assert!(
-    crate::EMBEDDED_NET_FILE.len() == NET_BYTES || crate::EMBEDDED_NET_FILE.len() == packed_i8_bytes(KB),
+    crate::EMBEDDED_NET_FILE.len() >= NET_BYTES || crate::EMBEDDED_NET_FILE.len() == packed_i8_bytes(KB),
     "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs"
 );
 
@@ -1115,6 +1115,8 @@ pub(crate) struct Network {
     small_out: bool,
     /// `HEAD`: the deeper head (None otherwise).
     head: Option<Box<head::HeadNet>>,
+    /// Relation rows, for a net trained with `--rel` (`crate::rel`).
+    rel: Option<Box<crate::rel::Rows>>,
     /// The feature weights as narrow rows: filled at load when every
     /// weight fits (`auto_kind`), else empty unless `FtStore` asks for it.
     ft8: I8Rows,
@@ -1146,6 +1148,13 @@ impl Network {
     }
 
     fn decode(bytes: &[u8], kb: usize, reorder: bool) -> Result<Self, String> {
+        if bytes.len() > net_bytes(kb) {
+            // Relation rows follow the net; they keep the file's neuron order, so the net does too.
+            let (net, rows) = bytes.split_at(net_bytes(kb));
+            let mut net = Self::decode(net, kb, false)?;
+            net.rel = Some(Box::new(crate::rel::Rows::from_bytes(rows)?));
+            return Ok(net);
+        }
         let n = kb * INPUTS * H;
         // A compact 8-bit file with shift 0 or 2 becomes narrow rows straight
         // from its bytes (no i16 copy of the feature weights is ever made);
@@ -1249,6 +1258,7 @@ impl Network {
             out_b,
             small_out,
             head,
+            rel: None,
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
             auto: ROW_I16,
@@ -1314,6 +1324,7 @@ impl Network {
             out_b: self.out_b,
             small_out: self.small_out,
             head: self.head.clone(),
+            rel: self.rel.clone(),
             ft8: I8Rows::empty(),
             ft_kind: self.ft_kind,
             auto: self.auto,
@@ -1915,6 +1926,17 @@ impl<L: Layout> NnueState<L> {
 
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
+    /// `evaluate` of the board this state follows, with the net's relation rows if it has any.
+    #[inline]
+    pub(crate) fn evaluate_board(&self, board: &Board) -> i32 {
+        let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
+        let Some(rel) = &self.net.rel else { return self.evaluate(stm, pieces) };
+        self.materialise();
+        let mut acc = self.accs.borrow()[self.top].clone();
+        rel.add(&board.bb, &mut acc.v);
+        evaluate_acc(&self.net, &acc, stm, pieces)
+    }
+
     #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
         let net = &*self.net;

@@ -2359,7 +2359,7 @@ mod fixture {
             let mut board = Board::new();
             board.set_fen(fen.trim());
             let st = NnueState::<Active>::new(net.clone(), &board);
-            let got = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) as f64;
+            let got = st.evaluate_board(&board) as f64;
             let acc = Accumulator::refresh(&net, &board);
             let (mut x, mut idx) = ([0u8; HALF], [0u16; NNZ_BUF]);
             nnz_sum += scalar::activate(&acc.v[0], &mut x, 0, &mut idx, 0) + scalar::activate(&acc.v[1], &mut x, 0, &mut idx, 0);

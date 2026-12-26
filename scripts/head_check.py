@@ -110,6 +110,8 @@ def main():
                     help="a --head pairwise-skip net (no linear output): sets head::SKIP")
     ap.add_argument("--h1", type=int, default=16, choices=(16, 32),
                     help="head L1 width (32: nets from an `--features h1-32` trainer; pass that trainer)")
+    ap.add_argument("--rows", help="relation rows (`<net>.rel` of a `--rel` net), appended to the net for the engine")
+    ap.add_argument("--trainer-args", default="", help="more arguments for the trainer's fen-eval, e.g. '--rel full --rel-width 512'")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--write-fixture", action="store_true",
                     help="after a passing check, write the trainer evals to net/head_fixture.txt (the gate fixture)")
@@ -144,7 +146,7 @@ def main():
     hsrc = set_const(hsrc, "SKIP", "bool", "true" if args.skip_head else "false")
     hsrc = set_const(hsrc, "H1", "usize", args.h1)
     head_rs.write_text(hsrc)
-    shutil.copyfile(net, wd / "net/nnue.bin")
+    (wd / "net/nnue.bin").write_bytes(net.read_bytes() + (Path(args.rows).expanduser().read_bytes() if args.rows else b""))
     env = dict(os.environ, CARGO_TARGET_DIR=str(wd / "target"))
 
     if not args.no_check:
@@ -161,7 +163,7 @@ def main():
         (wd / "fens.txt").write_text("\n".join(fens) + "\n")
         out = subprocess.run([args.trainer, "fen-eval", "--net", str(net), "--buckets", str(args.buckets),
                               "--king-buckets", args.king_buckets, "--fens", str(wd / "fens.txt")]
-                             + (["--head", "pairwise-skip"] if args.skip_head else []),
+                             + (["--head", "pairwise-skip"] if args.skip_head else []) + args.trainer_args.split(),
                              check=True, capture_output=True, text=True).stdout
         (wd / "fixture.txt").write_text(out)
         env_t = dict(env, RUSTDUCK_HEAD_FIXTURE=str(wd / "fixture.txt"))
