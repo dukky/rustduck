@@ -2283,6 +2283,12 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             }
             continue;
         }
+        #[cfg(target_arch = "x86_64")]
+        if pi == 1 && !EVAL && head::kernels::fewer_lines() {
+            if let Some(a) = act.as_deref() {
+                head::kernels::request_w1(net.head.as_ref().expect("HEAD net without head"), b, &a.nnz[..a.n]);
+            }
+        }
         let f = |lane: usize| R::get(net, d.row(pi, lane, k));
         let (a0, s0) = (f(0), f(1));
         let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);

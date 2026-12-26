@@ -1211,6 +1211,17 @@ pub(crate) mod kernels {
         }
     }
 
+    /// Request the W1 lines of the chunks listed so far, while the second
+    /// perspective is still to be computed.
+    #[inline(always)]
+    pub(crate) fn request_w1(net: &HeadNet, b: usize, nnz: &[u16]) {
+        let w = &net.w1[if matches!(net.merged.get(b), Some(Some(_))) { BUCKETS + b } else { b }].0;
+        for &c in nnz {
+            // SAFETY: a prefetch is a hint that never faults or writes memory.
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(w.as_ptr().wrapping_add(c as usize * H1 * 4)) };
+        }
+    }
+
     #[target_feature(enable = "avx2")]
     unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
         // SAFETY: AVX2 is enabled.
