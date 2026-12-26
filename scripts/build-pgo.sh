@@ -104,33 +104,63 @@ RUSTFLAGS="$BASE_FLAGS -Cprofile-generate=$NATIVE_PROF_DIR" \
 GEN=target/pgo-gen/$SUBDIR/rustduck$EXE
 
 # The settings of each pass; the finished binary is checked with the same ones.
+# RUSTDUCK_FEWER_LINES picks between two ways through the 256-bit kernels: 1 on Intel, 0 on AMD
+# (nnue_head.rs, `fewer_lines`). Set in every pass that uses them, or the machine that builds would choose.
+PLAIN_FEWER="RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1 RUSTDUCK_FEWER_LINES=1"   # Haswell to Comet Lake
+PLAIN_MORE="RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1 RUSTDUCK_FEWER_LINES=0"    # Zen 1 to Zen 3
 case "$missing" in
   not-x86) PASSES=(PGO_PASS=default) ;;
-  *avx512f*|*avx512bw*) PASSES=(PGO_PASS=default RUSTDUCK_NO_VNNI=1) ;;
+  *avx512f*|*avx512bw*) PASSES=(PGO_PASS=default "$PLAIN_FEWER" "$PLAIN_MORE") ;;
   *) PASSES=(
-    "RUSTDUCK_PW512=1"                          # Zen 5
-    "RUSTDUCK_PW512=0"                          # Sapphire Rapids
-    "RUSTDUCK_PW512=0 RUSTDUCK_NO_AVXVNNI=1"    # Ice Lake, Zen 4
-    "RUSTDUCK_PW512=0 RUSTDUCK_NO_VNNI=1"       # Skylake-X
-    "RUSTDUCK_NO_AVX512=1"                      # Alder Lake
-    "RUSTDUCK_NO_AVX512=1 RUSTDUCK_NO_VNNI=1"   # Haswell to Zen 3
+    "RUSTDUCK_PW512=1"                                                  # Zen 5
+    "RUSTDUCK_PW512=0 RUSTDUCK_FEWER_LINES=1"                           # Sapphire Rapids
+    "RUSTDUCK_PW512=0 RUSTDUCK_NO_AVXVNNI=1 RUSTDUCK_FEWER_LINES=1"     # Ice Lake
+    "RUSTDUCK_PW512=0 RUSTDUCK_NO_AVXVNNI=1 RUSTDUCK_FEWER_LINES=0"     # Zen 4
+    "RUSTDUCK_PW512=0 RUSTDUCK_NO_VNNI=1 RUSTDUCK_FEWER_LINES=1"        # Skylake-X
+    "RUSTDUCK_NO_AVX512=1 RUSTDUCK_FEWER_LINES=1"                       # Alder Lake
+    "$PLAIN_FEWER"
+    "$PLAIN_MORE"
   ) ;;
 esac
 
 echo "build-pgo: [2/4] training workload" >&2
-workload() {  # [VAR=value ...]: one pass with these environment settings
+workload() {  # number [VAR=value ...]: one pass with these environment settings, its profiles named by number
+  set -- "LLVM_PROFILE_FILE=$NATIVE_PROF_DIR/pass$1-%m-%p.profraw" "${@:2}"
   printf 'bench\nbench %s\nquit\n' "$BENCH_DEPTH" | env "$@" "$GEN" | grep -E 'Nodes searched|SIMD' >&2
   echo "datagen $NATIVE_PROF_DIR/datagen.txt $DG_GAMES 5000 1 7 0" | env "$@" "$GEN" 2>&1 | grep 'datagen done' >&2
   printf 'uci\nisready\nposition startpos\ngo nodes 500000\nquit\n' | env "$@" "$GEN" | grep bestmove >&2
 }
-for p in "${PASSES[@]}"; do workload $p; done
+for i in "${!PASSES[@]}"; do workload "$i" ${PASSES[$i]}; done
 
 echo "build-pgo: [3/4] merging profiles" >&2
 "$PROFDATA" merge -o "$PROF_DIR/merged.profdata" "$PROF_DIR"/*.profraw
+counts() { "$PROFDATA" show --all-functions --counts "$1" | tr -d '\r'; }
+if [ "$missing" != not-x86 ]; then
+  # Both settings of RUSTDUCK_FEWER_LINES must be in the profile: with 1 the net code runs blocks that 0
+  # never reaches (86 on 26 December 2026). None would mean the setting was ignored.
+  for i in "${!PASSES[@]}"; do
+    case "${PASSES[$i]}" in "$PLAIN_FEWER") n=fewer ;; "$PLAIN_MORE") n=more ;; *) continue ;; esac
+    "$PROFDATA" merge -o "$PROF_DIR/$n.profdata" "$PROF_DIR/pass$i"-*.profraw
+    counts "$PROF_DIR/$n.profdata" > "$PROF_DIR/$n.txt"
+  done
+  only=$(awk '
+    FNR == 1 { file++ }
+    /^  [^ ].*:/ { f = $0 }
+    /Block counts:/ && f ~ /4nnue/ {
+      sub(/.*\[/, ""); sub(/\].*/, ""); n = split($0, c, /, */)
+      for (i = 1; i <= n; i++) if (c[i] > 0) { if (file == 1) ran[f, i] = 1; else delete ran[f, i] }
+    }
+    END { for (k in ran) blocks++; print blocks + 0 }' "$PROF_DIR/fewer.txt" "$PROF_DIR/more.txt")
+  echo "build-pgo: both RUSTDUCK_FEWER_LINES settings trained; 1 runs $only blocks of net code that 0 does not" >&2
+  if [ "$only" -lt 20 ]; then
+    echo "build-pgo: refusing: the two RUSTDUCK_FEWER_LINES passes ran the same code" >&2; exit 1
+  fi
+fi
 if [ "${PGO_REQUIRE_ALL:-0}" = 1 ] && [ "$missing" != not-x86 ]; then
   # The kernels of the embedded net on each path (the plain AVX2 ones are inlined). Renamed one? Update the list.
-  "$PROFDATA" show --all-functions --counts "$PROF_DIR/merged.profdata" > "$PROF_DIR/counts.txt"
-  for k in l1_rest_v1 l1_rest_v2 l1_rest_v3 update_pw_v1 update_pw_v2 update_pw512_vnni_c refresh_pw512 fused_avx512; do
+  # A net without a linear output has no update_pw_v1 / _v2: those only add up that output.
+  counts "$PROF_DIR/merged.profdata" > "$PROF_DIR/counts.txt"
+  for k in l1_rest_v1 l1_rest_v2 l1_rest_v3 update_pw512_vnni_c refresh_pw512 fused_avx512; do
     awk -v k="$k" '/^  [^ ].*:/ { f = $0 } /Block counts:/ && f ~ k && /[1-9]/ { ok = 1 } END { exit !ok }' "$PROF_DIR/counts.txt" ||
       { echo "build-pgo: refusing: the workload never ran the $k kernels" >&2; exit 1; }
   done
@@ -142,7 +172,7 @@ RUSTFLAGS="$BASE_FLAGS -Cprofile-use=$NATIVE_PROF_DIR/merged.profdata" \
 mkdir -p "$(dirname "$OUT")"
 cp "target/pgo-use/$SUBDIR/rustduck$EXE" "$OUT"
 
-if [ "${PGO_KEEP:-0}" != 1 ]; then rm -rf target/pgo-gen "$PROF_DIR"/*.profraw "$PROF_DIR/datagen.txt"; fi
+if [ "${PGO_KEEP:-0}" != 1 ]; then rm -rf target/pgo-gen "$PROF_DIR"/*.profraw "$PROF_DIR"/{datagen,fewer,more,counts}.txt; fi
 
 if [ "${PGO_SKIP_CHECK:-0}" != 1 ]; then
   signature() {  # binary [VAR=value ...]: bench nodes and eval hashes on that path
