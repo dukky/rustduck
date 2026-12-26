@@ -1,4 +1,5 @@
 use super::*;
+use crate::syzygy::TB_WIN;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
@@ -34,14 +35,26 @@ impl Default for TTEntry {
 }
 
 impl TTEntry {
+    /// Whether a mate or tablebase score can still be trusted at this
+    /// fifty-move clock: the position key omits the clock.
     /// Stored mate distance is relative to this position, not the root.
-    /// The position key omits the clock and a TT entry cannot prove a
-    /// zeroing move on the line. Re-search if mate would run past 100.
-    /// Mate exactly on the hundredth halfmove still takes precedence.
+    /// A TT entry cannot prove a zeroing move on the line. Re-search if mate
+    /// would run past 100. Mate exactly on the hundredth halfmove still takes
+    /// precedence.
+    /// A tablebase score comes from a table read at clock zero and does not
+    /// say how long the win takes: re-search above TB_CLOCK.
     #[inline]
-    pub(crate) fn mate_fits_clock(self, clock: u32) -> bool {
+    pub(crate) fn fits_clock(self, clock: u32) -> bool {
         let score = self.score.abs();
-        score < MATE_SCORE - 1000 || MATE_SCORE - score <= 100 - clock as i32
+        if score < TB_FLOOR {
+            return true;
+        }
+        cold_path();
+        if score >= MATE_SCORE - 1000 {
+            MATE_SCORE - score <= 100 - clock as i32
+        } else {
+            score > TB_WIN || clock <= TB_CLOCK
+        }
     }
 
     pub(crate) fn static_eval(self) -> Option<i32> {
@@ -72,6 +85,14 @@ struct TTSlot {
     key: AtomicU64,
     data: AtomicU64,
 }
+
+/// Tablebase results, also with a pruning margin taken off (24,387 was seen).
+/// Above TB_WIN, below the mates, lie only mates less such a margin.
+const TB_FLOOR: i32 = TB_WIN - 1000;
+/// Highest fifty-move clock at which a stored tablebase score is reused. Half
+/// the count is more than most wins need, and refusing them at every clock
+/// would throw away the savings of the tables.
+const TB_CLOCK: u32 = 50;
 
 const MOVE_BITS: u64 = 0x1ffff;
 const AGE_MASK: u8 = 0x0f;
@@ -497,10 +518,21 @@ mod tests {
         for sign in [-1, 1] {
             let mut entry = TTEntry::default();
             entry.score = score_to_tt(sign * (MATE_SCORE - 10), 7);
-            assert!(entry.mate_fits_clock(97));
-            assert!(!entry.mate_fits_clock(98));
+            assert!(entry.fits_clock(97));
+            assert!(!entry.fits_clock(98));
             entry.score = sign * 500;
-            assert!(entry.mate_fits_clock(99));
+            assert!(entry.fits_clock(99));
+        }
+    }
+
+    #[test]
+    fn tt_tablebase_scores_hold_for_half_the_fifty_move_count() {
+        for score in [TB_WIN, TB_WIN - 1, TB_WIN - 100, TB_WIN - 613] {
+            for sign in [-1, 1] {
+                let entry = TTEntry { score: sign * score, ..TTEntry::default() };
+                assert!(entry.fits_clock(0) && entry.fits_clock(TB_CLOCK));
+                assert!(!entry.fits_clock(TB_CLOCK + 1) && !entry.fits_clock(99));
+            }
         }
     }
 

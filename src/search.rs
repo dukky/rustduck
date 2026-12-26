@@ -787,11 +787,12 @@ fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) 
     prev_move.and_then(|mv| engine.counter_moves[color_index(side)][mv.from() as usize][mv.to() as usize])
 }
 
-/// Tightens a static eval with the TT entry's score bound, if not a mate score.
-fn tt_refine_eval(tt_entry: Option<crate::tt::TTEntry>, mut se: i32, ply: usize) -> i32 {
+/// Tightens a static eval with the TT entry's score bound, if not a mate score
+/// or a tablebase score that the fifty-move clock has overtaken.
+fn tt_refine_eval(tt_entry: Option<crate::tt::TTEntry>, mut se: i32, ply: usize, clock: u32) -> i32 {
     let Some(entry) = tt_entry else { return se };
     let tt_score = score_from_tt(entry.score, ply);
-    if tt_score.abs() < MATE_SCORE - 1000 {
+    if tt_score.abs() < MATE_SCORE - 1000 && entry.fits_clock(clock) {
         match entry.bound {
             Bound::Lower => se = se.max(tt_score),
             Bound::Upper => se = se.min(tt_score),
@@ -1823,7 +1824,7 @@ fn search_root(
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
         let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
-        tt_refine_eval(root_entry, corr, 0)
+        tt_refine_eval(root_entry, corr, 0, board.halfmove_clock)
     };
     order_moves(
         board,
@@ -2169,9 +2170,9 @@ fn negamax_body(
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Upper if tt_score <= alpha && entry.fits_clock(board.halfmove_clock) => return tt_score,
                 _ => {}
             }
         }
@@ -2209,7 +2210,7 @@ fn negamax_body(
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
-    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply));
+    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -3069,9 +3070,9 @@ fn quiescence(
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact if entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
-                Bound::Lower if tt_score >= beta && entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
-                Bound::Upper if tt_score <= alpha && entry.mate_fits_clock(board.halfmove_clock) => return tt_score.max(floor),
+                Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score.max(floor),
+                Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score.max(floor),
+                Bound::Upper if tt_score <= alpha && entry.fits_clock(board.halfmove_clock) => return tt_score.max(floor),
                 _ => {}
             }
         }
@@ -3090,7 +3091,7 @@ fn quiescence(
     let static_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
-        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply));
+        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -4115,6 +4116,82 @@ mod tests {
                 assert!(search(0, 4) <= -MATE_SCORE + 1000);
                 assert!(search(98, 1).abs() < MATE_SCORE - 1000);
                 assert_eq!(search(98, 2), 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A tablebase bound kept in the TT from a lower fifty-move clock must not
+    /// decide the node once the clock leaves no time for the win: either sign,
+    /// negamax and quiescence, read here or carried up from a capture.
+    #[test]
+    fn warm_tablebase_bound_does_not_survive_the_fifty_move_clock() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let win = syzygy::TB_WIN;
+                // Black is lost, White is won; at clock 99 no move mates or captures.
+                for (fen, sign) in [("k7/8/8/8/8/8/7Q/7K b - -", -1), ("k7/8/8/8/8/8/7Q/7K w - -", 1)] {
+                    let bound = if sign > 0 { Bound::Lower } else { Bound::Upper };
+                    let (alpha, beta) = if sign > 0 { (0, 1) } else { (-1, 0) };
+                    let run = |clock: u32, distance: Option<i32>, qsearch: bool| {
+                        let mut engine = EngineState::new();
+                        engine.set_hash(1);
+                        let mut board = Board::new();
+                        board.set_fen(&format!("{fen} {clock} 80"));
+                        let key = board_hash(&board, &engine.zobrist);
+                        if let Some(d) = distance {
+                            engine.tt.store(key, 20, score_to_tt(sign * (win - 1 - d), 1), None, bound, None, false);
+                        }
+                        let (mut search, mut reps) = (Search::new(None), vec![key]);
+                        if qsearch {
+                            quiescence(&mut board, alpha, beta, &mut search, &mut engine, &mut reps, key, 1, None, None)
+                        } else {
+                            negamax(&mut board, 4, alpha, beta, 1, &mut search, &mut engine, &mut reps, key, None, true, None, false)
+                        }
+                    };
+                    for qsearch in [false, true] {
+                        // In time: the bound cuts.
+                        assert_eq!(run(0, Some(0), qsearch), sign * (win - 1));
+                        assert_eq!(run(50, Some(10), qsearch), sign * (win - 11));
+                        // Too late: as with an empty table.
+                        for distance in [0, 2, 10] {
+                            assert_eq!(run(99, Some(distance), qsearch), run(99, None, qsearch), "{fen} {distance} {qsearch}");
+                        }
+                    }
+                    // A draw, or White's own eval by static pruning.
+                    assert!(run(99, None, false).abs() < 1000);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The same through the real tables: the clock-0 search fills the TT.
+    #[test]
+    fn warm_tablebase_probe_does_not_survive_the_fifty_move_clock() {
+        let Some(path) = syzygy::test_tb_path() else { return };
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                for (stm, sign, alpha) in [("b", -1, -1), ("w", 1, 0)] {
+                    let mut engine = EngineState::new();
+                    engine.set_hash(1);
+                    engine.syzygy = Some(Arc::new(syzygy::Tablebases::open(&path)));
+                    let mut run = |clock| {
+                        let mut board = Board::new();
+                        board.set_fen(&format!("k7/8/8/8/8/8/7Q/7K {stm} - - {clock} 80"));
+                        let key = board_hash(&board, &engine.zobrist);
+                        let (mut search, mut reps) = (Search::new(None), vec![key]);
+                        negamax(&mut board, 4, alpha, alpha + 1, 1, &mut search, &mut engine, &mut reps, key, None, true, None, false)
+                    };
+                    assert_eq!(run(0), sign * (syzygy::TB_WIN - 1));
+                    // Black: every move draws. White: static pruning gives its eval.
+                    let late = run(99);
+                    assert!(if sign < 0 { late == 0 } else { late.abs() < 1000 }, "{late}");
+                }
             })
             .unwrap()
             .join()
