@@ -2948,7 +2948,7 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(zone_red(verdict, depth) + engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                whole_plies(late.reduction(zone_red(verdict, depth) + (if depth <= 5 { crate::tunables::bb_low_red() } else { 0 }) + engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2971,7 +2971,7 @@ fn negamax_body(
                 0
             };
             let reduction = if reduction > 0 && crate::tunables::bb_lmr_oracle() != 0 && !search.helper
-                && depth >= crate::tunables::bb_lmr_oracle()
+                && depth >= crate::tunables::bb_lmr_oracle() && depth <= crate::tunables::bb_lmr_oracle_max()
                 && ((child_key >> 20) % 100) < crate::tunables::bb_oracle_hit() as u64
                 && -bb::ask(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node) > alpha { 0 } else { reduction };
             let reduced = reduction > 0;
