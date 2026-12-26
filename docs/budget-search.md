@@ -1,0 +1,37 @@
+# Search by a budget shared out by probability (26 December 2026)
+
+Branch `budget-search-1226`. Design and marks below were written before any data was collected or game played.
+
+## Design
+
+Today a late move is first judged by four separate rules (move count, futility, exchange value of quiets and of losing
+captures) and, if it survives, loses a sum of hand-made reduction terms. Here one number does both jobs:
+
+1. `bits` = -log2 of the probability that the move, searched to full depth, beats alpha. A logistic model with a few
+   integer weights, fitted on our own trees. Applies to quiets and captures alike, at every node not in check, from the second move on.
+2. `cost` = Base + Slope * bits (in 1/1024 ply, never negative). The child gets depth - 1 - cost.
+3. If that is less than -Skip, the move is not searched. Nothing else throws moves away: the four rules are off.
+4. A reduced move that beats alpha is searched again at full depth, as now.
+
+Rules for whole nodes (reverse futility, razoring, null move, ProbCut, internal reduction, singular search) stay.
+For a move that is unlikely, log odds and log probability are nearly the same, so the cost is close to a sum of terms. That is the
+honest limit of the idea: the novelty is in where the weights come from, that captures and pruning share them, and in the inputs.
+
+Earlier work: searching by the probability of a line is published (realization probability search; RankCut); the ideas are used, no code or constants.
+
+## Data
+
+A forked copy of the engine searches the sampled move at full depth from the same tables, so the running search is not touched. Moves are sampled
+at random BEFORE any rule sees them, so moves main never searches are in the log. Judged on positions from other openings than those fitted.
+
+## Marks (fixed 26 Dec before any run)
+
+- All against main at the same commit, UHO openings, Hash 32, 100,000 nodes a move, 95% ranges.
+- **First look:** the fitted model with Base, Slope and Skip chosen only so that nodes to equal depth match main's. 1,000 games. This is information, not a verdict,
+  except: below -60 after also trying one tighter and one looser setting = dead at once.
+- **Tuning by games:** at most 12 values, one tune (about 15,000 to 20,000 games at 25,000 nodes), then the scale values again at 100,000.
+- **Verdict:** the tuned version, one setting named beforehand, 4,000 fresh games at 100,000 nodes (about +-6).
+  **Dead** if the estimate is below 0. **Alive** if it is +10 or more. Between 0 and +10: not proven, one timed match decides (needs > 0 there), no second tune.
+- Stop a verdict match early only for a loss: upper end of the range below 0 after 2,000 games.
+- **Time cost:** more than 3% fewer nodes a second than main must be paid for in the timed match.
+- Every setting that is played gets listed, winners and losers.
