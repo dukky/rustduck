@@ -91,6 +91,8 @@ tunables! {
     bb_sample, "BbSample", 0, 0, 100000;
     bb_oracle_pv, "BbOraclePv", 0, 0, 2;
     bb_pv_red, "BbPvRed", 0, -4096, 4096;
+    bb_spare, "BbSpare", 0, 0, 2;
+    bb_spare_line, "BbSpareLine", 0, -20000, 20000;
     bb_skip_depth, "BbSkipDepth", 0, 0, 30;
     bb_red_depth, "BbRedDepth", 3, 0, 30;
     bb_clear_red, "BbClearRed", 0, -4096, 4096;

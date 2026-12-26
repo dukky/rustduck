@@ -2155,6 +2155,33 @@ pub(crate) mod bb {
         s + &format!(" {} 1", b.halfmove_clock)
     }
 
+    /// After a quiet: what does the mover win if the opponent now passes? Quiescence value for the mover, free.
+    #[inline(never)]
+    pub(crate) fn threat(board: &mut Board, key: u64) -> i32 {
+        ORACLE.with_borrow_mut(|o| {
+            let e = o.get_or_insert_with(make);
+            let mut s = Search::new(None);
+            s.helper = true;
+            let (ep, st) = (board.en_passant, board.side_to_move);
+            let ck = null_move_hash(key, ep, &e.zobrist);
+            board.en_passant = None;
+            board.side_to_move = st.opposite();
+            let mut rep = vec![ck];
+            let v = quiescence(board, -INF, INF, &mut s, e, &mut rep, ck, 1, None, None);
+            board.en_passant = ep;
+            board.side_to_move = st;
+            v.clamp(-3000, 3000)
+        })
+    }
+    pub(crate) fn ask_nodes(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32, beta: i32, prev: Move, cut: bool) -> (i32, u64) {
+        ORACLE.with_borrow_mut(|o| {
+            let e = o.get_or_insert_with(make);
+            let mut s = Search::new(None);
+            s.helper = true;
+            let v = negamax(board, depth, beta - 1, beta, 1, &mut s, e, rep_stack, key, Some(prev), true, None, cut);
+            (v, s.nodes)
+        })
+    }
     /// The quiescence value with an error fixed for the position, where captures were tried.
     #[inline(always)]
     pub(crate) fn noisy(v: i32, key: u64, search: &Search) -> i32 {
@@ -3026,6 +3053,20 @@ fn negamax_body(
             } else {
                 reduction
             };
+            let reduction = if reduction > 0 && crate::tunables::bb_spare() != 0 && !search.helper {
+                let c = |v: i32| v.clamp(-400, 400) as f32 / 100.0;
+                let ce = c(-engine.eval_cache.eval(board, child_key) - alpha);
+                let (ld, li) = ((depth as f32).ln(), (idx as f32 + 1.0).ln());
+                let risk = if crate::tunables::bb_spare() == 1 {
+                    let t = if gives_check { 4.0 } else { c(bb::threat(board, child_key) - alpha) };
+                    -1.828 * ld - 0.495 * li + 0.174 * ce + 0.491 * t + 0.48 * cut_node as i32 as f32 + 0.774 * pv_node as i32 as f32
+                } else {
+                    -2.381 * ld - 0.625 * li + 0.517 * ce + 0.01 * c(static_eval.unwrap_or(0) - alpha) + 0.553 * cut_node as i32 as f32 + 0.834 * pv_node as i32 as f32
+                };
+                if risk > crate::tunables::bb_spare_line() as f32 / 1000.0 { 0 } else { reduction }
+            } else {
+                reduction
+            };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -3045,16 +3086,19 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
-            if crate::tunables::bb_sample() > 0 && !search.helper && !search.stop && quiet && reduced && depth >= 6 {
-                let full = -bb::ask(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node);
+            if crate::tunables::bb_sample() > 0 && !search.helper && !search.stop && quiet && reduced {
+                let tt = engine.tt.probe(child_key);
+                let _ = tt;
+                let red_nodes = search.nodes - zn0;
+                let (full, fnodes) = bb::ask_nodes(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node);
+                let full = -full;
                 search.ring_n = search.ring_n.wrapping_add(1);
                 if full > alpha || (search.ring_n.wrapping_mul(2654435761) >> 12) as i32 % crate::tunables::bb_sample() == 0 {
-                    board.undo_move(mv, undo);
-                    let fen = bb::fen(board);
-                    let undo2 = board.make_move(mv);
-                    debug_assert!(undo2.halfmove_clock == undo.halfmove_clock);
-                    println!("info string LQ\t{fen}\t{}\t{depth}\t{reduction}\t{idx}\t{quiet_history}\t{quiet_continuation}\t{}\t{}\t{alpha}\t{score}\t{full}\t{}\t{}",
-                        move_to_uci(mv), cut_node as i32, pv_node as i32, (full > alpha) as i32, (score > alpha) as i32);
+                    let big = full > alpha && -bb::ask(board, rep_stack, child_key, depth - 1, -alpha - 50, mv, !cut_node) > alpha + 50;
+                    let ce = -engine.eval_cache.eval(board, child_key);
+                    let th = if gives_check { 5000 } else { bb::threat(board, child_key) };
+                    println!("info string LX {depth} {reduction} {idx} {quiet_history} {quiet_continuation} {} {} {} {} {} {} {} {} {} {verdict} {red_nodes} {fnodes} {}",
+                        cut_node as i32, pv_node as i32, gives_check as i32, ce - alpha, static_eval.unwrap_or(0) - alpha, th - alpha, th - ce, (score > alpha) as i32, (full > alpha) as i32 + big as i32, score - alpha);
                 }
             }
             if reduced && score > alpha && !search.stop {
