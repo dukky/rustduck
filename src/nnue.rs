@@ -2357,7 +2357,7 @@ fn prefetch_row(p: *const u8) {
 fn prefetch_row_tail(p: *const u8, bytes: usize) {
     for i in (PREFETCH_BYTES..bytes).step_by(PREFETCH_STRIDE) {
         // SAFETY: a prefetch is a hint that never faults or writes memory.
-        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.wrapping_add(i) as *const i8) };
+        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>(p.wrapping_add(i) as *const i8) };
     }
 }
 
