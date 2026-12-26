@@ -2990,8 +2990,23 @@ fn negamax_body(
             };
             let reduction = if reduction > 0 && crate::tunables::bb_lmr_oracle() != 0 && !search.helper
                 && depth >= crate::tunables::bb_lmr_oracle() && depth <= crate::tunables::bb_lmr_oracle_max()
-                && ((child_key >> 20) % 100) < crate::tunables::bb_oracle_hit() as u64
-                && -bb::ask(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node) > alpha { 0 } else { reduction };
+            {
+                search.ring_n = search.ring_n.wrapping_add(1);
+                let draw = |salt: u64| {
+                    let h = (search.nodes ^ child_key.rotate_left(17) ^ salt ^ (search.ring_n as u64) << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    (h ^ (h >> 29)).wrapping_mul(0xD6E8_FEB8_6659_FD93) >> 32
+                };
+                let known = if crate::tunables::bb_hit_visit() != 0 { draw(1) % 100 } else { (child_key >> 20) % 100 } < crate::tunables::bb_oracle_hit() as u64;
+                let d = depth - 1 - crate::tunables::bb_oracle_less();
+                let min = crate::tunables::bb_miss_min();
+                let max = crate::tunables::bb_miss_max();
+                let hit = known
+                    && -bb::ask(board, rep_stack, child_key, d, -alpha - min, mv, !cut_node) > alpha + min
+                    && (max == 0 || -bb::ask(board, rep_stack, child_key, d, -alpha - max, mv, !cut_node) <= alpha + max);
+                if hit || draw(2) % 1000 < crate::tunables::bb_false() as u64 { 0 } else { reduction }
+            } else {
+                reduction
+            };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 

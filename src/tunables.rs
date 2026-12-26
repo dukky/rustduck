@@ -83,6 +83,11 @@ tunables! {
     bb_lmr_oracle_max, "BbLmrOracleMax", 99, 0, 99;
     bb_low_red, "BbLowRed", 0, -4096, 4096;
     bb_qs_noise, "BbQsNoise", 0, 0, 500;
+    bb_hit_visit, "BbHitVisit", 0, 0, 1;
+    bb_oracle_less, "BbOracleLess", 0, 0, 20;
+    bb_miss_min, "BbMissMin", 0, 0, 2000;
+    bb_miss_max, "BbMissMax", 0, 0, 2000;
+    bb_false, "BbFalse", 0, 0, 1000;
     bb_skip_depth, "BbSkipDepth", 0, 0, 30;
     bb_red_depth, "BbRedDepth", 3, 0, 30;
     bb_clear_red, "BbClearRed", 0, -4096, 4096;
