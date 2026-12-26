@@ -215,6 +215,9 @@ tunables! {
     // Never reduced, for finding out where a loss comes from: 1 captures, 2 the first moves as in
     // the old rule, 4 killers and the counter move.
     bg_spare, "BgSpare", 0, 0, 7;
+    // Off the cost of the first moves (searched moves below LmrMinMoveIndex), and of killers.
+    bg_first, "BgFirst", 0, -3072, 6144;
+    bg_killer, "BgKiller", 0, -3072, 6144;
     bg_capture_pct, "BgCapturePct", 100, 0, 250;
 }
 
