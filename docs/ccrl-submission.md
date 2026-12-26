@@ -134,7 +134,8 @@ publishes itself.
 - [x] Fix for hundreds of repeated searches after a mate or tablebase score (`9e1d5dbc`, `ddd1b1a1`), reviewed.
 - [ ] Check games of the released build against `6bd92fd1`: CHECK GAMES (the texts have a hidden comment with this mark).
 - [ ] Rating of the exact released build: LATER RATING (same).
-- [ ] Trial build [52020667889](https://github.com/dukky/rustduck/actions/runs/52020667889) of `ddd1b1a1`.
+- [x] Trial build [52020667889](https://github.com/dukky/rustduck/actions/runs/52020667889) of `ddd1b1a1`: green, seven files, bench
+      146525, both `avx2` files profile-guided; the arm64 Mac file run on an M3 (bench, perft, one tablebase ending).
 - [ ] Owner: yes to tag, later yes to publish.
 
 ### Release day, build ddd1b1a1
