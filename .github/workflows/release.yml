@@ -35,9 +35,8 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.os }}-${{ matrix.tier }}${{ matrix.pgo && format('-pgo-{0}', matrix.pgo) || '' }}${{ matrix.spare && format('-{0}', matrix.spare) || '' }}
+    name: ${{ matrix.os }}-${{ matrix.tier }}${{ matrix.pgo && format('-pgo-{0}', matrix.pgo) || '' }}
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.spare && true || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -54,10 +53,10 @@ jobs:
           - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: avx2, cpu: x86-64-v3, ext: "" }
           # ARM: NEON (and dotprod where the CPU reports it) need no tiers.
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux,   tier: aarch64,   cpu: "",        ext: "" }
-          # Two images for the arm64 Mac, one is enough: on 24 Dec 2026 GitHub never gave the job a machine
-          # ("not acquired by Runner", after 20 minutes) and the run failed. `collect` needs one of them.
-          - { runner: macos-latest,     target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "", spare: 1 }
-          - { runner: macos-15,         target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "", spare: 2 }
+          # Built on an Intel Mac: GitHub had no arm64 Mac to give for 20 minutes and more on 24 and 26 Dec 2026
+          # ("not acquired by Runner"), which failed the whole run. The builder cannot run the file (`cross`), so
+          # it must be run on an arm64 Mac before the release is published; the `arm64-check` job tries to.
+          - { runner: macos-15-intel,   target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "", cross: true }
           # Intel Macs: every Mac that runs a supported macOS has AVX2.
           - { runner: macos-15-intel,   target: x86_64-apple-darwin,       os: macos,   tier: x86-64,    cpu: x86-64-v3, ext: "" }
           # Profile-guided v3 builds (scripts/build-pgo.sh, about 3% less time per node). They need a
@@ -182,7 +181,7 @@ jobs:
           esac
 
       - name: UCI smoke
-        if: steps.cpu.outputs.skip != 'true'
+        if: steps.cpu.outputs.skip != 'true' && !matrix.cross
         env:
           BIN: ${{ steps.bin.outputs.file }}
         run: |
@@ -193,7 +192,7 @@ jobs:
           grep -qE '^bestmove [a-h][1-8][a-h][1-8]' <<<"$out"
 
       - name: Perft
-        if: steps.cpu.outputs.skip != 'true'
+        if: steps.cpu.outputs.skip != 'true' && !matrix.cross
         env:
           BIN: ${{ steps.bin.outputs.file }}
         run: |
@@ -202,7 +201,7 @@ jobs:
           grep -qE 'perfttest summary ([0-9]+)/\1 passed' <<<"$out"
 
       - name: Bench (must equal the Bench trailer)
-        if: steps.cpu.outputs.skip != 'true'
+        if: steps.cpu.outputs.skip != 'true' && !matrix.cross
         env:
           BIN: ${{ steps.bin.outputs.file }}
           BASE: ${{ steps.bin.outputs.base }}
@@ -216,10 +215,20 @@ jobs:
           echo "| \`$BASE\` | $nodes | $nps | $simd |" > "dist/$BASE.bench.md"
           echo "### $BASE: bench $nodes nodes, $nps nps, SIMD $simd" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Not run here (cross build)
+        if: matrix.cross
+        env:
+          BIN: ${{ steps.bin.outputs.file }}
+          BASE: ${{ steps.bin.outputs.base }}
+        run: |
+          lipo -archs "$BIN" | grep -qx arm64
+          codesign --verify --verbose "$BIN"   # an arm64 Mac refuses to start a file without a valid (ad-hoc) signature
+          echo "| \`$BASE\` | not run on the builder, an Intel Mac | | |" > "dist/$BASE.bench.md"
+
       - uses: actions/upload-artifact@v4
         if: steps.cpu.outputs.skip != 'true'
         with:
-          name: ${{ matrix.pgo && format('pgo-{0}-{1}', matrix.os, matrix.pgo) || matrix.spare && format('mac-arm64-{0}', matrix.spare) || steps.bin.outputs.base }}
+          name: ${{ matrix.pgo && format('pgo-{0}-{1}', matrix.os, matrix.pgo) || steps.bin.outputs.base }}
           path: dist/
           if-no-files-found: error
 
@@ -261,6 +270,28 @@ jobs:
           name: release-files
           path: out/
           if-no-files-found: error
+
+  # The arm64 Mac file on an arm64 Mac, if GitHub has one. Nothing waits for it: without it, run `bench` by hand.
+  arm64-check:
+    needs: collect
+    runs-on: macos-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: files
+      - name: Bench and perft
+        run: |
+          f=$(ls files/*-macos-arm64)
+          chmod +x "$f"
+          python3 scripts/check_bench.py --engine "./$f"
+          printf 'perfttest\nquit\n' | "./$f" | tail -1 | tee /dev/stderr | grep -qE 'summary ([0-9]+)/\1 passed'
+          echo "### $(basename "$f"): bench and perft passed on an arm64 Mac" >> "$GITHUB_STEP_SUMMARY"
 
   # Should an x86-64-v4 (AVX-512 at compile time) build ship next to v3? Both
   # are built on one AVX-512 runner, checked for identical bench nodes, and
