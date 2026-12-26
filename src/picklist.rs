@@ -108,7 +108,8 @@ pub(crate) struct QuietList {
     /// As words too, so that one shuffle orders both arrays.
     moves: [u32; QUIET_CAP],
     len: usize,
-    /// The largest word if `peek` has found it since the last change, or `DEAD`.
+    /// The largest word if `peek` or the scoring pass has found it since the
+    /// last change, or `DEAD`.
     ahead: i32,
 }
 
@@ -122,6 +123,19 @@ const _: () = assert!(PICK_CAP == 1 << POS_BITS);
 /// largest possible one is two histories (i16), a refutation bonus, the escape
 /// bonus and a promotion, together below a quarter of this.
 const QUIET_SCORE_MAX: i32 = (1 << (31 - POS_BITS)) - 1;
+
+/// The largest of eight words.
+#[cfg(target_feature = "avx2")]
+#[inline(always)]
+fn highest(m: std::arch::x86_64::__m256i) -> i32 {
+    use std::arch::x86_64::*;
+    // SAFETY: AVX2 is enabled for the whole build.
+    unsafe {
+        let m = _mm_max_epi32(_mm256_castsi256_si128(m), _mm256_extracti128_si256::<1>(m));
+        let m = _mm_max_epi32(m, _mm_unpackhi_epi64(m, m));
+        _mm_cvtsi128_si32(_mm_max_epi32(m, _mm_shuffle_epi32::<1>(m)))
+    }
+}
 
 impl Default for QuietList {
     fn default() -> Self {
@@ -157,6 +171,17 @@ impl QuietList {
         self.keys[n..n + BLOCK].fill(DEAD);
         self.len = n;
         self.ahead = DEAD;
+    }
+
+    /// As `set_len`, with the largest word of the list already known. (Any
+    /// value will do if the list is empty.)
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    fn set_len_ahead(&mut self, n: usize, ahead: i32) {
+        self.set_len(n);
+        // Near the cap, positions behind the last entry wrap and spoil `ahead`.
+        self.ahead = if n > PICK_CAP - BLOCK { DEAD } else { ahead };
+        debug_assert!(n == 0 || self.ahead == DEAD || ahead == self.largest());
     }
 
     #[inline(always)]
@@ -197,10 +222,7 @@ impl QuietList {
                 b = _mm256_max_epi32(b, _mm256_load_si256(p.add(i / 8 + 1)));
                 i += BLOCK;
             }
-            let m = _mm256_max_epi32(a, b);
-            let m = _mm_max_epi32(_mm256_castsi256_si128(m), _mm256_extracti128_si256::<1>(m));
-            let m = _mm_max_epi32(m, _mm_unpackhi_epi64(m, m));
-            _mm_cvtsi128_si32(_mm_max_epi32(m, _mm_shuffle_epi32::<1>(m)))
+            highest(_mm256_max_epi32(a, b))
         }
     }
 
@@ -211,7 +233,9 @@ impl QuietList {
         if self.len == 0 {
             return None;
         }
-        self.ahead = self.largest();
+        if self.ahead == DEAD {
+            self.ahead = self.largest();
+        }
         Some(self.mv(PICK_CAP - 1 - (self.ahead as usize & (PICK_CAP - 1))))
     }
 
@@ -354,6 +378,8 @@ pub(crate) mod avx2 {
             let zero = _mm256_setzero_si256();
             let lanes = _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0);
             let (mut n_first, mut n_second) = (0, 0);
+            let dead = _mm256_set1_epi32(DEAD);
+            let (mut top_first, mut top_second) = (dead, dead);
             let mut base = 0;
             while base < len {
                 let m = _mm256_loadu_si256(quiets.as_ptr().add(base) as *const __m256i);
@@ -418,10 +444,18 @@ pub(crate) mod avx2 {
                     let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
                     let live = if count - half * 8 >= 8 { 0xff } else { (1usize << (count - half * 8)) - 1 };
                     let take = _mm256_movemask_ps(_mm256_castsi256_ps(priority)) as usize;
-                    for (list, n, take) in [(&mut *first, &mut n_first, take & live), (&mut *second, &mut n_second, !take & live)] {
+                    // The lanes a list does not take are `DEAD`. Behind those it takes, the
+                    // shuffle repeats lane 0: `DEAD` too, or an entry already there, lower
+                    // with its later position. So `top` sees the largest word of the list.
+                    let (yes, no) = (_mm256_blendv_epi8(dead, k, priority), _mm256_blendv_epi8(k, dead, priority));
+                    for (list, n, take, k, top) in [
+                        (&mut *first, &mut n_first, take & live, yes, &mut top_first),
+                        (&mut *second, &mut n_second, !take & live, no, &mut top_second),
+                    ] {
                         let front = _mm256_cvtepu8_epi32(_mm_loadl_epi64(&FRONT[take] as *const u64 as *const __m128i));
                         let at = _mm256_sub_epi32(_mm256_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes);
                         let k = _mm256_or_si256(_mm256_permutevar8x32_epi32(k, front), at);
+                        *top = _mm256_max_epi32(*top, k);
                         _mm256_storeu_si256(list.keys.as_mut_ptr().add(*n) as *mut __m256i, k);
                         _mm256_storeu_si256(list.moves.as_mut_ptr().add(*n) as *mut __m256i, _mm256_permutevar8x32_epi32(m, front));
                         *n += take.count_ones() as usize;
@@ -429,8 +463,8 @@ pub(crate) mod avx2 {
                 }
                 base += 16;
             }
-            first.set_len(n_first);
-            second.set_len(n_second);
+            first.set_len_ahead(n_first, highest(top_first));
+            second.set_len_ahead(n_second, highest(top_second));
         }
     }
 }
@@ -468,6 +502,8 @@ pub(crate) mod avx512 {
         let lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
         let row_start = _mm512_set1_epi32(row as i32 * 6 * 64);
         let (mut n_first, mut n_second) = (0, 0);
+        let dead = _mm512_set1_epi32(DEAD);
+        let (mut top_first, mut top_second) = (dead, dead);
         for chunk in quiets.chunks(16) {
             let live = (u32::MAX >> (32 - chunk.len())) as __mmask16;
             // SAFETY: `Move` is a u16; the masked load reads `chunk` only.
@@ -515,13 +551,15 @@ pub(crate) mod avx512 {
             let esc = _mm512_maskz_set1_epi32(safe & has(q.threatened, from_high, from), q.escape);
 
             let priority = refutation | _mm512_cmpgt_epi32_mask(h, zero) | _mm512_cmpgt_epi32_mask(ch, zero);
-            for (list, n, take, s) in [
-                (&mut *first, &mut n_first, live & priority, score),
-                (&mut *second, &mut n_second, live & !priority, _mm512_max_epi32(score, h)),
+            for (list, n, take, s, top) in [
+                (&mut *first, &mut n_first, live & priority, score, &mut top_first),
+                (&mut *second, &mut n_second, live & !priority, _mm512_max_epi32(score, h), &mut top_second),
             ] {
-                // Scores and positions as `QuietList::put` packs them.
-                let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
+                // Scores and positions as `QuietList::put` packs them. The
+                // lanes behind them stay below any entry, for `top`.
+                let k = _mm512_mask_compress_epi32(dead, take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
                 let k = _mm512_or_si512(k, _mm512_sub_epi32(_mm512_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes));
+                *top = _mm512_max_epi32(*top, k);
                 let v = _mm512_maskz_compress_epi32(take, m);
                 // SAFETY: fewer than `quiets.len()` entries precede this store
                 // of 16, and the arrays have 16 more than the most quiets.
@@ -532,8 +570,8 @@ pub(crate) mod avx512 {
                 *n += take.count_ones() as usize;
             }
         }
-        first.set_len(n_first);
-        second.set_len(n_second);
+        first.set_len_ahead(n_first, _mm512_reduce_max_epi32(top_first));
+        second.set_len_ahead(n_second, _mm512_reduce_max_epi32(top_second));
     }
 }
 
