@@ -400,6 +400,7 @@ pub(crate) struct Search {
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
     pub(crate) helper: bool,
+    pub(crate) tact: bool,
     pub(crate) z: [u64; bb::ZN],
     pub(crate) zr: [u64; bb::ZN],
     pub(crate) flagged: u32,
@@ -453,6 +454,7 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             helper: false,
+            tact: false,
             z: [0; bb::ZN],
             zr: [0; bb::ZN],
             flagged: 0,
@@ -2135,6 +2137,16 @@ pub(crate) mod bb {
         board.undo_move(mv, undo);
         v > alpha
     }
+    /// The quiescence value with an error fixed for the position, where captures were tried.
+    #[inline(always)]
+    pub(crate) fn noisy(v: i32, key: u64, search: &Search) -> i32 {
+        let sd = crate::tunables::bb_qs_noise();
+        if sd == 0 || search.helper || !search.tact || v.abs() > 5000 || v == 0 { return v; }
+        // Sum of 12 uniforms on 0..=255 less its mean: standard deviation 256.
+        let (mut h, mut t) = (key ^ 0x9E37_79B9_7F4A_7C15, -1530i64);
+        for _ in 0..12 { h = (h ^ (h >> 31)).wrapping_mul(0xD6E8_FEB8_6659_FD93); t += (h >> 56) as i64; }
+        v + (t * sd as i64 / 256) as i32
+    }
     /// Value of the position by a search of `depth` plies in another engine's tables; its nodes are not counted.
     #[inline(never)]
     pub(crate) fn oracle(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32) -> i32 {
@@ -2226,7 +2238,10 @@ fn negamax_body(
     if zones { search.z[ply] = 0; search.zr[ply] = 0; }
     if depth <= 0 {
         if excluded.is_none() {
-            return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+            {
+                let v = quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                return bb::noisy(v, key, search);
+            }
         }
         depth = 1;
     }
@@ -2340,7 +2355,10 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
-                return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                {
+                let v = quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                return bb::noisy(v, key, search);
+            }
             }
         }
 
@@ -3244,6 +3262,8 @@ fn quiescence(
         }
     }
 
+    let first = handoff.is_some();
+    if first { search.tact = true; }
     let alpha_orig = alpha;
     let zones = crate::tunables::bb_zones() != 0 && ply + 1 < bb::ZN;
     if zones { (search.z[ply], search.zr[ply]) = bb::zget(key); }
@@ -3275,6 +3295,7 @@ fn quiescence(
             .and_then(|entry| entry.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    if first { search.tact = false; }
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .zip(corr_idx)
@@ -3346,6 +3367,7 @@ fn quiescence(
         }
         rep_stack.push(child_key);
         let qn0 = search.nodes;
+        search.tact = true;
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         if crate::tunables::bb_qs_free() != 0 && !search.stop { search.nodes = qn0; }
         rep_stack.pop();

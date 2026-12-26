@@ -82,6 +82,7 @@ tunables! {
     bb_rescue_margin, "BbRescueMargin", 0, -500, 500;
     bb_lmr_oracle_max, "BbLmrOracleMax", 99, 0, 99;
     bb_low_red, "BbLowRed", 0, -4096, 4096;
+    bb_qs_noise, "BbQsNoise", 0, 0, 500;
     bb_skip_depth, "BbSkipDepth", 0, 0, 30;
     bb_red_depth, "BbRedDepth", 3, 0, 30;
     bb_clear_red, "BbClearRed", 0, -4096, 4096;
