@@ -3,7 +3,7 @@
 # and writes hard.txt, finish.txt and count.txt for train.sh. Takes exactly WANTED positions (0 = all); the last server's file is cut.
 # Run it when the machines have no match: packing uses one core for some minutes.
 set -euo pipefail
-V=~/rustduck-data/vssh S=~/rustduck-data/dssh; want=$1; shift; sum=0
+V=~/rustduck-data/vssh S=~/rustduck-data/dssh; want=$1; shift; sum=0 i=0
 $S 'mkdir -p ~/rustduck-data/finish-1226; [ $(df --output=avail -BG / | tail -1 | tr -dc 0-9) -ge 25 ]' || { echo "desktop: too little space"; exit 1; }
 for h in "$@"; do
   left=$([ "$want" = 0 ] && echo 0 || echo $((want - sum))); [ "$want" != 0 ] && [ "$left" -le 0 ] && break
