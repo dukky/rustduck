@@ -2,9 +2,9 @@
 
 | Release | Rustduck 1.1 |
 |---|---|
-| Strength | **[RATING]** (95% interval [LOW]-[HIGH]), self-tested on the CCRL Blitz scale, 1 thread, [GAMES] games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) |
-| Bench | `131490` nodes: every binary must print this for `bench` |
-| Code | tag `v1.1`; apart from the version number the engine is `e5678c94`, the commit we rated |
+| Strength | **3715** (95% interval 3709-3720), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) |
+| Bench | `146525` nodes: every binary must print this for `bench` |
+| Code | tag `v1.1`; apart from the version number the engine is `4cb09edb`, the commit we rated |
 
 ## Which file
 
@@ -23,9 +23,9 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 
 - **Larger network**, trained longer. It uses different input weights depending on what the opponent has left, an idea
   from the public write-ups of [Triumviratus](https://github.com/Tors3/Triumviratus), in our own implementation.
-- **Search:** 18 settings tuned together for the new network, a limit on how often one line is searched deeper than
-  planned, and time use that also looks at the opponent's clock.
-- **Faster** on Intel, AMD and ARM. The `avx2` files are built with profile-guided optimisation. {{Confirm for both files.}}
+- **Search:** settings tuned twice for the new networks, a deeper look at a move that is clearly the best, a limit on how
+  often one line is searched deeper than planned, and time use that also looks at the opponent's clock.
+- **Faster** on Intel, AMD and ARM: about 50-60% more positions per second than 1.0 on the two x86 machines we timed. The `avx2` files are built with profile-guided optimisation.
 - **Windows large pages** if your account has the "Lock pages in memory" right.
 - **Fixes:** `go searchmoves` works, `go movetime` keeps the `Move Overhead` reserve, illegal moves in `position` are
   reported, and several rare draw, stalemate, fifty-move and tablebase cases are scored correctly.
@@ -34,8 +34,10 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 
 - Same UCI options and defaults as 1.0 (`Hash` 256 MB, `Threads` 1). Ratings are measured with one thread.
 - Node counts and nodes per second cannot be compared with 1.0, which counted some positions twice.
-- Files are about 79 MB (40 MB in 1.0). Networks made for 1.0 do not load in 1.1.
+- Files are about 77 MB (40 MB in 1.0). Networks made for 1.0 do not load in 1.1.
 - Not supported: pondering, MultiPV, Chess960, `go mate`. Search output shows the best move only, not the full line.
+- Known issue: in an ending the tablebases already show as won, one move can occasionally take far too long (145 seconds seen
+  once at 12 minutes + 8 seconds). The move still won.
 
 Full notes: [`docs/release-notes-1.1.md`](https://github.com/dukky/rustduck/blob/v1.1/docs/release-notes-1.1.md).
 
