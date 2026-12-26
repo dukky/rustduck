@@ -2,7 +2,7 @@
 
 What CCRL testers need from the engine (Rustduck; crate and binary
 `rustduck`, repository `dukky/rustduck`, formerly `dukky/rustfish`), how to cut a release that gives it to
-them, and what is left before the next one. Updated 24 Dec 2026.
+them, and what is left before the next one. Updated 26 Dec 2026.
 
 Rustduck 1.0 shipped on 13 Dec 2026. The next release is 1.1: see "Release 1.1" below; its notes are
 drafted in [`release-notes-1.1.md`](release-notes-1.1.md).
@@ -114,60 +114,45 @@ options above. `setoption` still accepts them in every build; SPSA builds
 ### Checklist
 Texts: [`release-notes-1.1.md`](release-notes-1.1.md) (full notes), [`release-1.1-page.md`](release-1.1-page.md)
 (release page) and [`release-1.1-forum.md`](release-1.1-forum.md) (announcement). Everything is on
-`release-1.1-prep-1224`: the measured engine `e5678c94`, version 1.1.0, bench 131490. A tag only makes a draft; nothing
+`release-1.1-prep-1226`: the measured engine `4cb09edb`, version 1.1.0, bench 146525. A tag only makes a draft; nothing
 publishes itself.
 
-Before release day:
-- [x] Version, notes, credits and provenance (24 Dec). Tests, perft, bench and a few games passed on an M3.
-- [ ] Rating run [51573042658](https://github.com/dukky/rustduck/actions/runs/51573042658), attempt 1: 95% lower bound at
-      least 3700.
-- [ ] Owner: may the joint tune ship without a long match (60+0.6) of its own?
-- [ ] Trial build of the release branch. The last one was for 88045c3c, before the new network. It starts 27 jobs and took
-      8 minutes on an idle queue, so it waits for the rating run:
-      `gh workflow run release.yml --ref release-1.1-prep-1224 -f version=1.1-rc`
-- [ ] Owner, with the trial's Windows `avx2` file: add it to a GUI, analyse and stop, play one game at 40 moves in 15 minutes
-      and one with 4 threads.
+- [x] Version, notes, credits and provenance (26 Dec).
+- [x] Rating run [51900858690](https://github.com/dukky/rustduck/actions/runs/51900858690): 3714.6 [3708.9, 3720.4], lower
+      bound at least 3700 as the rule asks (also with the stricter 2.50 standard errors proposed for a third attempt: 3707).
+- [x] Long matches (60+0.6) of the parts new since `e5678c94`: see `provenance-review.md`, 5h and 5k.
+- [x] Syzygy: 3-5-piece positions played out against the tables, no result given away.
+- [x] Trial build [51943310947](https://github.com/dukky/rustduck/actions/runs/51943310947): every build green, seven files, bench 146525, both `avx2` files
+      profile-guided. The arm64 Mac file was run on an M3, the Windows `avx2` file on a Ryzen 9600X (40 games at 5+0.05, no time losses).
+- [ ] Match against 1.0 at 60+0.6: being played, runs
+      [51941762547](https://github.com/dukky/rustduck/actions/runs/51941762547) (448 games) and a second part (576). A health
+      check (crashes, time losses), not a gate.
+- [ ] Optional: the fix for slow moves in won tablebase endings (`tb-root-clock-1226`), only if reviewed and accepted by
+      27 Dec 12:00 UTC. It is then another build: the 3714.6 and the match above stay figures of `4cb09edb`, and the notes say so.
+- [ ] Owner: yes to tag, later yes to publish.
 
-### Release day, build e5678c94
-Run in the main checkout.
+### Release day, build 4cb09edb
+1. Tag the branch and push the tag (owner). This builds and drafts, 10 to 30 minutes; it does not publish:
+   ```bash
+   git fetch origin && git tag -a v1.1 -m "Rustduck 1.1" origin/release-1.1-prep-1226 && git push origin v1.1
+   ```
+2. Check the draft: 7 binaries and `SHA256SUMS`, every bench 146525, both `avx2` files "profile-guided build". The arm64 Mac
+   file is built on an Intel Mac and not run there. Run it on an Apple Silicon Mac, then say so in the table:
+   ```bash
+   gh release download v1.1 -p '*macos-arm64' -D /tmp/r11 && chmod +x /tmp/r11/*
+   printf 'uci\nbench\nquit\n' | /tmp/r11/rustduck-1.1-macos-arm64 | grep -E '^id name|Nodes searched'
+   gh release view v1.1 --json body -q .body |
+     sed 's/not run on the builder, an Intel Mac/146525, built on an Intel Mac, run on an M3/' > /tmp/r11/table.md
+   git show v1.1:docs/release-1.1-page.md | cat - /tmp/r11/table.md > /tmp/r11/body.md
+   gh release edit v1.1 --title "Rustduck 1.1" --notes-file /tmp/r11/body.md
+   ```
+3. Publish (owner): `gh release edit v1.1 --draft=false --latest`
+4. Afterwards: merge the branch to `main` over SSH (it changes `release.yml`); a row in `docs/releases.json` (the dashboard
+   reads it), `plan.md`, the announcement (owner). If `main` has a newer engine by then, keep its `Bench:` line the newest:
+   the merge commit must carry the bench of the merged tree.
 
-1. Read the result; the run's artifact has the numbers for the row in `tests/ladder-log.jsonl`:
-   ```bash
-   gh run view 51573042658
-   gh run download 51573042658 -n ccrl-ladder-results -D /tmp/rating-1.1
-   ```
-2. Fill in the texts on the branch, commit with `[skip ci]`, push. The second command must print nothing:
-   ```bash
-   git switch release-1.1-prep-1224
-   grep -nE '\[(RATING|LOW|HIGH|GAMES|ATTEMPT)\]|\{\{|DRAFT' README.md docs/release-notes-1.1.md docs/release-1.1-*.md
-   ```
-   If there was no trial build, assume profile-guided `avx2` files and check that in step 5.
-3. After the owner's yes, bring it to `main`. The diff must be empty and the bench 131490:
-   ```bash
-   git switch main && git pull --ff-only && git merge --no-ff release-1.1-prep-1224
-   git diff --stat e5678c94 HEAD -- src net
-   cargo test --release && python3 scripts/check_bench.py
-   git push git@github.com:dukky/rustduck.git main   # SSH: the branch changes release.yml
-   ```
-   If the diff is not empty, `main` has moved on: do not push the merge; tag the branch in step 4 instead
-   (`git tag -a v1.1 -m "Rustduck 1.1" release-1.1-prep-1224`).
-4. Tag (owner). This builds and drafts, about 8 minutes, and does not publish:
-   ```bash
-   git tag -a v1.1 -m "Rustduck 1.1" && git push origin v1.1
-   gh run list --workflow release.yml --limit 1
-   ```
-5. Check the draft: 7 binaries and `SHA256SUMS`, every bench 131490, both `avx2` files "profile-guided build". Put the page
-   text above the build table:
-   ```bash
-   gh release view v1.1 --json body -q .body > /tmp/table.md
-   cat docs/release-1.1-page.md /tmp/table.md > /tmp/body.md
-   gh release edit v1.1 --title "Rustduck 1.1" --notes-file /tmp/body.md
-   ```
-6. Publish (owner): `gh release edit v1.1 --draft=false --latest`
-7. Afterwards: a row in `docs/releases.json` (the dashboard reads it), the rating row, `plan.md`, the announcement (owner).
-
-If a build fails, no draft appears. Delete the tag, fix, tag again:
-`git push --delete origin v1.1 && git tag -d v1.1`.
+If a build fails, no draft appears. If GitHub gave a job no machine, use "Re-run failed jobs" on the run. Otherwise delete the
+tag, fix, tag again: `git push --delete origin v1.1 && git tag -d v1.1`.
 
 ### If another build is released
 For example a build with a newer network, a day later.
@@ -181,12 +166,12 @@ For example a build with a newer network, a day later.
    one finds the old ones:
    ```bash
    git switch -c release-1.1-prep-r3 <full sha>
-   git cherry-pick e5678c94..release-1.1-prep-1224
+   git cherry-pick 8e1132eb..origin/release-1.1-prep-1226
    cargo build --release && printf 'bench\nquit\n' | ./target/release/rustduck | grep 'Nodes searched'
-   grep -rnE '131490|e5678c94' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
+   grep -rnE '146525|4cb09edb' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
    ```
    Commit with a `Bench: <nodes>` line. The workflow compares every binary with the newest such line.
-3. Re-read `git log e5678c94..<sha>` and correct the network lines, the file size, the credits (does the shape or the
+3. Re-read `git log 4cb09edb..<sha>` and correct the network lines, the file size, the credits (does the shape or the
    data come from a new source?) and the provenance table.
 4. Trial build, owner's Windows check, then the steps above with the new branch and SHA.
 
@@ -227,10 +212,11 @@ gave 3713 [3700, 3725], and 1,500 games on the same play that night gave 3695. S
 
 ### Profile-guided `avx2` files
 The `avx2` files are built with a profile (`scripts/build-pgo.sh`), which needs a runner that has every SIMD path. The
-workflow tries 8 Linux and 12 Windows runners. On 22 Dec 2 of 5 and 1 of 5 fitted; at those (rough) rates all tries fail
-about 2% and 7% of the time, and the plain build ships instead, with a warning. `bench` and `evalhash` of the profiled
-file must equal the plain build's, or its job fails. If the draft says "plain, not PGO" for a file, delete the draft and
-use "Re-run all jobs" on the run, or accept the plain file (2-4% slower).
+workflow tries 8 Linux and 12 Windows runners. On 22 Dec 2 of 5 and 1 of 5 fitted, on 26 Dec 5 of 8 and 3 of 12; if all tries fail,
+the plain build ships instead, with a warning. The profile covers both settings of `RUSTDUCK_FEWER_LINES` (Intel uses 1, AMD
+0); the script stops if they ran the same code. `bench` and `evalhash` of the profiled file must equal the plain build's, or
+its job fails. If the draft says "plain, not PGO" for a file, delete the draft and use "Re-run all jobs" on the run, or accept
+the plain file (2-4% slower).
 
 ## Cutting a release
 1. Make sure `main` is green (CI) and the commit you want is on it.
@@ -241,7 +227,8 @@ use "Re-run all jobs" on the run, or accept the plain file (2-4% slower).
    ```
 3. The `Release` workflow builds the seven binaries and smoke-tests each:
    `uci` (CRLF input), `go depth 8`, `perfttest`, and `scripts/check_bench.py`
-   (the `bench` count must equal the newest `Bench:` trailer). It then
+   (the `bench` count must equal the newest `Bench:` trailer). The arm64 Mac
+   file is built on an Intel Mac and has to be run by hand (see "Release day"). It then
    **drafts** the GitHub release `v1.1` with the binaries, `SHA256SUMS` and
    the bench counts in the notes. Nothing is published: review the draft on
    the releases page and press "Publish". If any build or smoke test fails,

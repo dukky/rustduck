@@ -92,7 +92,7 @@ usual default) or `[always]`.
 
 - **Rated configuration:** every strength figure we publish was measured with `Threads=1`.
 - **Threads:** Lazy SMP, up to 32 threads. In our self-play tests 4 threads measured about +80 Elo over 1
-  thread (short time control); 8 or more threads work but have not been measured yet.
+  thread (short time control); 8 threads +168 over 1 (25 December 2026); more than 8 work but have not been measured.
 - **Hash:** 1-2048 MB (default 256). Each search
   thread also uses a 32 MB evaluation cache, and the embedded net takes about 76 MB (40 MB in 1.0).
 - **Which binary:** `avx2` for x86-64 CPUs from 2013 on (Intel Haswell and later, every AMD Ryzen),
