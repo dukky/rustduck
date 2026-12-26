@@ -199,7 +199,8 @@ tunables! {
     // first costs Base + node term + slope * bits (1/1024 ply; bits = -log2 of its probability).
     // Slope at depth 8, changing by Shallow per halving and Deep per doubling of the depth;
     // captures pay CapturePct % of it. Not searched above Skip + SkipStep * (depth - 1) bits / 1024.
-    budget, "Budget", 0, 0, 1;
+    // Budget = 2: only the cost (the old prunes stay); 3: only the skipping (the old reductions stay).
+    budget, "Budget", 0, 0, 3;
     bg_base, "BgBase", 0, -6144, 4096;
     bg_slope, "BgSlope", 330, 0, 2048;
     bg_shallow, "BgShallow", 175, -1024, 1024;

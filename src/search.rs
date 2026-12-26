@@ -2453,7 +2453,8 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     let by_budget = crate::tunables::budget() != 0 && !in_check;
-    futile_node &= node_futility <= alpha && !by_budget;
+    let skip_by_budget = by_budget && crate::tunables::budget() != 2;
+    futile_node &= node_futility <= alpha && !skip_by_budget;
     // Moves the picker has handed out, searched or not.
     let mut seen = 0usize;
 
@@ -2712,6 +2713,7 @@ fn negamax_body(
         });
         if let Some(late) = &late {
             if !pv_node
+                && skip_by_budget
                 && best > -(MATE_SCORE - 1000)
                 && late.hopeless(late.odds(&crate::budget_weights::BEFORE, None))
             {
@@ -2726,7 +2728,7 @@ fn negamax_body(
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
         if quiet
-            && !by_budget
+            && !skip_by_budget
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2763,7 +2765,7 @@ fn negamax_body(
         // Fail-soft: the pruned move is assumed to score up to the futility
         // value, so the node's upper bound (`best`) must not claim less.
         if quiet
-            && !by_budget
+            && !skip_by_budget
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2801,7 +2803,7 @@ fn negamax_body(
         // more material before it is pruned, bad history less (SeeQuietHistMul
         // cp per HIST_UNIT).
         if quiet
-            && !by_budget
+            && !skip_by_budget
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2831,7 +2833,7 @@ fn negamax_body(
         // at depth 1: there it proves right more often than other losing
         // captures the SEE prune would drop.
         if stage == Stage::BadCapture
-            && !by_budget
+            && !skip_by_budget
             && !in_check
             && !(depth == 1
                 && board.squares[mv.from() as usize].is_some_and(|p| p.kind == PieceType::Rook)
@@ -2886,7 +2888,7 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if let Some(late) = &late {
+            let reduction = if let Some(late) = late.as_ref().filter(|_| crate::tunables::budget() != 3) {
                 let child = if gives_check { late.eval } else { -engine.eval_cache.eval(board, child_key) - alpha };
                 let cost = late.cost(late.odds(&crate::budget_weights::AFTER, Some(child)));
                 whole_plies(cost, depth)
