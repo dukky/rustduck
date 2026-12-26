@@ -66,6 +66,64 @@ __device__ __forceinline__ float add_threats(float z, const float *wthr, const u
     return z;
 }
 
+// --rel (nnue_trainer::rel): relation rows, S floats each, on the columns
+// 0..S/2 and H/2..H/2 + S/2 of the accumulators.
+__device__ __forceinline__ int rel_col(int q, int H, int S) { return q < S / 2 ? q : H / 2 + q - S / 2; }
+
+// Before forward: acc[pair][rel_col(q)] = the sum of the pair's relation rows
+// (pair = 2 j + side; its rows list[2 off[j] + side n ..], n = off[j + 1] - off[j],
+// in list order). forward2 then starts from it. Block = pair, S / 4 threads.
+extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S) {
+    int j = blockIdx.x, side = blockIdx.y, q = threadIdx.x * 4;
+    uint32_t o = off[j], n = off[j + 1] - o;
+    const uint32_t *l = list + 2 * (size_t)o + side * n;
+    float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        float4 w[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) w[u] = __ldg((const float4 *)(wr + (size_t)__ldg(l + i + u) * S + q));
+#pragma unroll
+        for (int u = 0; u < 4; u++) { a.x += w[u].x; a.y += w[u].y; a.z += w[u].z; a.w += w[u].w; }
+    }
+    for (; i < n; i++) {
+        float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
+        a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
+    }
+    *(float4 *)(acc + ((size_t)j * 2 + side) * H + rel_col(q, H, S)) = a;
+}
+
+// Row gradients. The host sorts the batch's (row, pair) incidences by row and
+// cuts each row's run into segments of up to RSEG pairs: one block of 128
+// columns per segment, then the segments of a row in order.
+struct RSeg { uint32_t start, n; };
+extern "C" __global__ void rel_backward(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    RSeg sg = segs[blockIdx.y];
+    const uint32_t *p = pairs + sg.start;
+    int c = rel_col(q, H, S);
+    float g = 0.0f;
+    uint32_t i = 0;
+    for (; i + 4 <= sg.n; i += 4) {
+        float v[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) v[u] = __ldg(dacc + (size_t)__ldg(p + i + u) * H + c);
+        g += v[0]; g += v[1]; g += v[2]; g += v[3];
+    }
+    for (; i < sg.n; i++) g += dacc[(size_t)p[i] * H + c];
+    part[(size_t)blockIdx.y * S + q] = g;
+}
+// rows[r] = (row, its first segment), one entry past the end for the last count.
+extern "C" __global__ void rel_reduce(const float *part, const uint2 *rows, float *g, int S) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    uint2 r = rows[blockIdx.y];
+    float s = 0.0f;
+    for (uint32_t k = r.y, e = rows[blockIdx.y + 1].y; k < e; k++) s += part[(size_t)k * S + q];
+    g[(size_t)r.x * S + q] = s;
+}
+
 struct GSample {
     uint16_t f[2][32];
     uint8_t n, bucket;
@@ -219,7 +277,7 @@ extern "C" __global__ void forward_half(const GSample *ss, const uint32_t *order
 template <typename W>
 __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
                                               float *acc, float *gout, float *loss, int H, int buckets, int hd,
-                                              float *dacc, uint8_t *hin8) {
+                                              float *dacc, uint8_t *hin8, int S) {
     int sample = order[blockIdx.x];
     const GSample &s = ss[sample];
     int q = H / 4, t = threadIdx.x, c = t * 4;
@@ -232,6 +290,12 @@ __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t 
     const uint16_t *f0 = (const uint16_t *)fs, *f1 = f0 + 32;
     int n = ns;
     float4 a = *(const float4 *)(ftb + c), b = a;
+    if (S && c % (H / 2) < S / 2) {
+        // --rel: rel_forward left the relation sums here.
+        float4 x = *(const float4 *)(acc + (size_t)sample * 2 * H + c), y = *(const float4 *)(acc + (size_t)sample * 2 * H + H + c);
+        a.x += x.x; a.y += x.y; a.z += x.z; a.w += x.w;
+        b.x += y.x; b.y += y.y; b.z += y.z; b.w += y.w;
+    }
     int i = 0;
 #ifndef F2U
 #define F2U 4
@@ -331,15 +395,15 @@ __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t 
 
 extern "C" __global__ void __launch_bounds__(512) forward2(const GSample *ss, const uint32_t *order, const float *wt,
                                                            const float *rest, float *acc, float *gout, float *loss,
-                                                           int H, int buckets, int hd, float *dacc, uint8_t *hin8) {
-    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
+                                                           int H, int buckets, int hd, float *dacc, uint8_t *hin8, int S) {
+    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8, S);
 }
 
 extern "C" __global__ void __launch_bounds__(512) forward2_half(const GSample *ss, const uint32_t *order,
                                                                 const __half *wt, const float *rest, float *acc,
                                                                 float *gout, float *loss, int H, int buckets, int hd,
-                                                                float *dacc, uint8_t *hin8) {
-    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
+                                                                float *dacc, uint8_t *hin8, int S) {
+    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8, S);
 }
 
 // ---------------------------------------------------------------- head forward (--head)
