@@ -232,6 +232,9 @@ impl CorrectionHistory {
     }
 }
 
+/// Default of `Rule50Div`.
+pub(crate) const RULE50_DIV: i32 = 180;
+
 /// Drawishness scaling of the static eval, applied to the raw net output
 /// before correction history (the TT and eval cache keep the unscaled value:
 /// the halfmove clock is not part of their key). Positions fade towards 0 as
@@ -242,7 +245,13 @@ impl CorrectionHistory {
 #[inline]
 fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
     let clock = (board.halfmove_clock as i32).min(100);
-    raw * (p.rule50_div - clock) / p.rule50_div
+    // The usual divisor as a constant: a multiplication instead of a division.
+    if p.rule50_div == RULE50_DIV {
+        raw * (RULE50_DIV - clock) / RULE50_DIV
+    } else {
+        cold_path();
+        raw * (p.rule50_div - clock) / p.rule50_div
+    }
 }
 
 /// Folds a finished negamax node into the correction history, when its

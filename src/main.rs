@@ -1167,7 +1167,7 @@ impl Default for SearchParams {
             node_tm_scale: 75,
             tm_base_pct: 131,
             tm_opponent_clock_pct: 29,
-            rule50_div: 180,
+            rule50_div: search::RULE50_DIV,
         }
     }
 }
