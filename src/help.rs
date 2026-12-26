@@ -22,6 +22,8 @@ pub(crate) struct Oracle {
     answers: HashMap<u64, Answer>,
     /// Nodes searched in this game before the current search, twice over: the opponent thinks as long.
     clock: u64,
+    /// When the helper can take the next question.
+    free: u64,
     asked: u64,
     used: u64,
     nodes: u64,
@@ -49,7 +51,7 @@ pub(crate) fn begin(engine: &mut EngineState) {
         eng.tt = crate::tt::TransTable::new(crate::tunables::help_hash() as usize);
         eng.clear_thread_tables();
         engine.oracle = Some(Box::new(Oracle {
-            eng, answers: HashMap::new(), clock: 0, asked: 0, used: 0, nodes: 0, last_gap: 0, rng: 0x9e37_79b9_7f4a_7c15, log: Vec::new(),
+            eng, answers: HashMap::new(), clock: 0, free: 0, asked: 0, used: 0, nodes: 0, last_gap: 0, rng: 0x9e37_79b9_7f4a_7c15, log: Vec::new(),
         }));
     }
     if let Some(o) = engine.oracle.as_mut() {
@@ -86,10 +88,19 @@ pub(crate) fn ask(
         engine.oracle = Some(o);
         return None;
     }
-    let known = o.answers.get(&key).copied();
+    let known = o.answers.get(&key).copied().filter(|a| crate::tunables::help_again() == 0 || a.depth >= depth || a.ready > now);
+    let gap = crate::tunables::help_gap() as u64;
+    let delay = crate::tunables::help_delay() as u64;
+    if known.is_none() && gap > 0 && o.free.max(now) > now + delay {
+        engine.oracle = Some(o);
+        return None;
+    }
     let ans = known.or_else(|| {
         let a = small_search(board, &mut o, rep_stack, key)?;
-        let a = Answer { ready: now + crate::tunables::help_delay() as u64, ..a };
+        let a = Answer { ready: o.free.max(now) + delay, ..a };
+        if gap > 0 {
+            o.free = o.free.max(now) + gap;
+        }
         o.asked += 1;
         o.answers.insert(key, a);
         Some(a)
