@@ -1989,39 +1989,50 @@ pub(crate) mod kernels {
                 };
             }
             const LOOK_AHEAD: usize = 256;
-            // Paired rows (`I8x4Pair`): one list of (added, subtracted) rows, the
-            // shorter side filled up with the zero row, so each walk is one loop.
-            let mut pairs = [std::mem::MaybeUninit::<[*const u8; 2]>::uninit(); 64];
-            let m = if T::PAIR != 0 { adds.len().max(subs.len()) } else { 0 };
+            // Paired rows (`I8x4Pair`): one list of any two rows each, with the
+            // factors of their bytes, so each walk is one loop. While both sides
+            // last a pair is (added, subtracted); then come two of the longer
+            // side, at last one with the zero row.
+            let mut pairs = [std::mem::MaybeUninit::<([*const u8; 2], [i8; 2])>::uninit(); 64];
+            let m = if T::PAIR != 0 { (adds.len() + subs.len()).div_ceil(2) } else { 0 };
             assert!(m <= pairs.len());
+            let both = adds.len().min(subs.len());
+            let (long, f) = if adds.len() > both { (&adds[both..], 4) } else { (&subs[both..], -4) };
+            // The bytes are 128 too large: that cancels only in mixed pairs.
+            let bias = _mm256_set1_epi16((if T::PAIR != 0 { (m - both) as i16 } else { 0 }).wrapping_mul(-2 * 128 * f as i16));
             for (k, p) in pairs[..m].iter_mut().enumerate() {
-                let row = |r: &[&T]| r.get(k).map_or_else(|| T::zero_row() as *const T, |&r| r as *const T) as *const u8;
-                for &r in p.write([row(adds), row(subs)]).iter() {
+                let pair = if k < both {
+                    ([adds[k] as *const T as *const u8, subs[k] as *const T as *const u8], [4, -4])
+                } else {
+                    let row = |i: usize| long.get(i).map_or_else(|| T::zero_row() as *const T, |&r| r as *const T) as *const u8;
+                    ([row(2 * (k - both)), row(2 * (k - both) + 1)], [f, f])
+                };
+                for &r in p.write(pair).0.iter() {
                     // The lines the look-ahead below is too late for.
                     for o in (0..LOOK_AHEAD).step_by(64) {
                         _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(o) as *const i8);
                     }
                 }
             }
-            let pairs = std::slice::from_raw_parts(pairs.as_ptr().cast::<[*const u8; 2]>(), m);
-            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            let pairs = std::slice::from_raw_parts(pairs.as_ptr().cast::<([*const u8; 2], [i8; 2])>(), m);
             // The `$q`-th 32 bytes of a pair of rows, as `ftp::x86::pairs256`.
             // Written out for each `$q`: as a loop it was unrolled in some
             // builds and kept the sums in memory in others.
             macro_rules! pair {
-                ($d:ident, $a:ident, $s:ident, $($q:literal)*) => {$(
+                ($d:ident, $a:ident, $s:ident, $by:ident, $($q:literal)*) => {$(
                     let a = _mm256_load_si256($a.add(32 * $q) as *const __m256i);
                     let s = _mm256_load_si256($s.add(32 * $q) as *const __m256i);
-                    $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
-                    $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
+                    $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), $by));
+                    $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), $by));
                 )*};
             }
             // 128 lanes (64 pairs) per walk over the rows: as many sums as fit
             // the registers, so the row loops run as few times as possible.
             for i in (0..HALF).step_by(64) {
-                let mut d = [lo; 8];
+                let mut d = [bias; 8];
                 if T::PAIR != 0 {
-                    for &[a, s] in pairs {
+                    for &([a, s], by) in pairs {
+                        let by = _mm256_set1_epi16(i16::from_le_bytes([by[0] as u8, by[1] as u8]));
                         // Ask for each row's lines two steps ahead: with a dozen
                         // rows at once the hardware prefetcher keeps up on Zen 5
                         // but not on Intel servers. Not past the row's end:
@@ -2033,7 +2044,7 @@ pub(crate) mod kernels {
                             }
                         }
                         let (a, s) = (a.add(2 * i), s.add(2 * i));
-                        pair!(d, a, s, 0 1 2 3);
+                        pair!(d, a, s, by, 0 1 2 3);
                     }
                 } else {
                     for r in adds {
