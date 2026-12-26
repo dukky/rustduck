@@ -59,8 +59,8 @@ the luck of a single training weighs half as much in variance).
 
 ## With less data
 
-Machines are lent only when idle. 111M is the full test. With 60M the hard side is cut to the same number of positions and the same test runs, but
-passes are chosen again and learning by heart starts earlier: a yes stays a yes, a no would then be weak.
+Machines are lent only when idle. 111M is the full set. If collecting stops earlier, `gather.sh` cuts the hard side to the same number of positions and the
+same test runs; from about 90M on the difference is of no account. Near 60M learning by heart starts earlier: a yes stays a yes, a no would be weak.
 
 ## Would OpenBench's own datagen do this work?
 
@@ -84,3 +84,6 @@ anything. Rehearsed with a stand-in for the worker, not yet with a real one.
 22,000 games, 2.1M positions, on four lent servers. Against the seven hard files (figures in brackets, from the four of them with totals): 4,981 nodes a move (4,996), mean
 finished depth 8.53 (8.25), 95.9 positions a game (96.2), 134.8 plies (135.5), 75.9% of positions kept (75.8%), draws 43.0% (44.1%). Every block passes a check of its records.
 A replay of 120 games on another machine gave the same records byte for byte, and all 15,314 searches in them ended with a finished depth.
+
+From 11:01 UTC a fifth server and the desktop's processor help (six threads, cores 4 to 7 left free): the desktop gives the first 300 games of the seed
+byte for byte as a server does.
