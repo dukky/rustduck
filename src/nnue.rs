@@ -759,6 +759,9 @@ impl std::ops::Deref for AlignedI16 {
 /// i8 feature rows (`FtI8`), each H bytes, 64-byte aligned (H % 64 == 0);
 /// empty when off. Only for nets whose weights all fit i8, or (`ROW_I8X4`)
 /// are all multiples of 4 whose quarters fit i8 (exact either way).
+///
+/// Rows of H bytes stand two to a 4 KB page (`I8Rows::place`): packed tightly one
+/// in four crosses into the next page, where the hardware prefetchers stop.
 #[derive(Clone)]
 struct I8Rows {
     lines: crate::hugemem::HugeBuf<Line>,
@@ -773,14 +776,50 @@ impl I8Rows {
         Self { lines: unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(0) }, rows: 0, stride: H }
     }
 
+    /// Whether rows of `stride` bytes stand two to a page.
+    #[inline(always)]
+    const fn paged(stride: usize) -> bool {
+        stride == H && H == 1536 && !cfg!(target_arch = "aarch64")
+    }
+
+    /// Byte offset of row `f` for rows of `stride` bytes. Every other page
+    /// starts with its spare 1 KB, so the rows use all cache sets alike.
+    #[inline(always)]
+    const fn place(f: usize, stride: usize) -> usize {
+        if Self::paged(stride) {
+            f / 2 * 4096 + f % 2 * H + f / 2 % 2 * 1024
+        } else {
+            f * stride
+        }
+    }
+
+    /// Zeroed room for `rows` rows. They are written one after the other
+    /// first (`bytes_mut`); `spread` then puts them in place.
+    fn room(rows: usize, stride: usize) -> crate::hugemem::HugeBuf<Line> {
+        let bytes = if Self::paged(stride) { rows.div_ceil(2) * 4096 } else { rows * stride };
+        // SAFETY: all-zero is a valid `Line`.
+        unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(bytes / 64) }
+    }
+
+    /// Move the rows from one after the other to their places.
+    fn spread(mut self) -> Self {
+        let (rows, stride) = (self.rows, self.stride);
+        // SAFETY: `lines` is plain bytes, `64 * lines.len()` of them.
+        let b = unsafe { std::slice::from_raw_parts_mut(self.lines.as_mut_ptr() as *mut u8, self.lines.len() * 64) };
+        // From the last one down: no row's place starts below where it was.
+        for f in (0..rows).rev() {
+            b.copy_within(f * stride..(f + 1) * stride, Self::place(f, stride));
+        }
+        self
+    }
+
     /// Rows of `w >> shift` (shift 0 or 2); `None` unless every weight
     /// is a multiple of `1 << shift` and `w >> shift` fits [-128, 127].
     fn new(ft_w: &[i16], shift: u32) -> Option<Self> {
         if !fits_i8(ft_w, shift) {
             return None;
         }
-        // SAFETY: all-zero is a valid `Line`.
-        let mut lines = unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(ft_w.len() / 64) };
+        let mut lines = Self::room(ft_w.len() / H, H);
         // SAFETY: the buffer holds ft_w.len() bytes.
         let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut i8, ft_w.len()) };
         b.iter_mut().zip(ft_w).for_each(|(b, &w)| *b = (w >> shift) as i8);
@@ -790,8 +829,7 @@ impl I8Rows {
     /// Rows straight from the packed file's i8 feature bytes, each stored
     /// as `byte << shl` (exact: the caller checked it fits i8).
     fn from_packed(bytes: &[u8], shl: u32) -> Self {
-        // SAFETY: all-zero is a valid `Line`.
-        let mut lines = unsafe { crate::hugemem::HugeBuf::<Line>::zeroed(bytes.len() / 64) };
+        let mut lines = Self::room(bytes.len() / H, H);
         // SAFETY: the buffer holds bytes.len() bytes.
         let b = unsafe { std::slice::from_raw_parts_mut(lines.as_mut_ptr() as *mut i8, bytes.len()) };
         b.iter_mut().zip(bytes).for_each(|(b, &x)| *b = (x as i8) << shl);
@@ -811,7 +849,7 @@ impl I8Rows {
         }
     }
 
-    /// The rows' bytes, row-major (`rows * stride`).
+    /// The rows' bytes, row-major (`rows * stride`), before `spread`.
     fn bytes_mut(&mut self) -> &mut [i8] {
         // SAFETY: rows * stride bytes were allocated.
         unsafe { std::slice::from_raw_parts_mut(self.lines.as_mut_ptr() as *mut i8, self.rows * self.stride) }
@@ -868,8 +906,8 @@ impl I8Rows {
     #[inline(always)]
     fn row(&self, f: usize) -> &[i8; H] {
         assert!(f < self.rows);
-        // SAFETY: rows * stride >= rows * H bytes were allocated and f < rows.
-        unsafe { &*((self.lines.as_ptr() as *const i8).add(f * self.stride) as *const [i8; H]) }
+        // SAFETY: `room` made room for the H bytes at the place of every f < rows.
+        unsafe { &*((self.lines.as_ptr() as *const i8).add(Self::place(f, self.stride)) as *const [i8; H]) }
     }
 }
 
@@ -1225,6 +1263,7 @@ impl Network {
                 if kind == ROW_PAIR32 {
                     ft8.pair(32);
                 }
+                let ft8 = ft8.spread();
                 let mut net = Self::from_parts_kb(AlignedI16::new(&[]), kb, ft_b, out_w, out_b);
                 (net.ft8, net.ft_kind, net.auto) = (ft8, kind, kind);
                 net
@@ -1332,6 +1371,7 @@ impl Network {
         if kind == ROW_PAIR32 {
             ft8.pair(32);
         }
+        let ft8 = ft8.spread();
         let narrow = ft8.rows > 0;
         let ft_w = if narrow { AlignedI16::new(&[]) } else { AlignedI16::new(&w) };
         drop(w);
@@ -1421,13 +1461,13 @@ impl Network {
         net
     }
 
-    /// Start of the feature rows and the bytes from one to the next.
+    /// Where feature row `f` starts, for a prefetch.
     #[inline(always)]
-    fn row_layout(&self) -> (*const u8, usize) {
+    fn row_start(&self, f: usize) -> *const u8 {
         if self.ft_kind == ROW_I16 {
-            (self.ft_w.as_ptr() as *const u8, 2 * H)
+            (self.ft_w.as_ptr() as *const u8).wrapping_add(f * 2 * H)
         } else {
-            (self.ft8.lines.as_ptr() as *const u8, self.ft8.stride)
+            (self.ft8.lines.as_ptr() as *const u8).wrapping_add(I8Rows::place(f, self.ft8.stride))
         }
     }
 
@@ -1973,7 +2013,6 @@ impl<L: Layout> NnueState<L> {
     pub(crate) fn prefetch_pending(&self) {
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
-        let (rows, stride) = self.net.row_layout();
         let d = &slot.delta;
         for pi in 0..2 {
             if L::REFRESH && slot.refresh[pi] {
@@ -1991,7 +2030,7 @@ impl<L: Layout> NnueState<L> {
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             for i in 0..d.n {
-                prefetch_row(rows.wrapping_add(d.row(pi, i, k) * stride));
+                prefetch_row(self.net.row_start(d.row(pi, i, k)));
             }
         }
     }
