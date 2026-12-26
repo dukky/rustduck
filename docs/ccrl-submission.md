@@ -130,7 +130,8 @@ publishes itself.
       546 draws, 120 losses; no crash, time loss or illegal move. It played the plain build.
 - [x] Fix for slow moves once the tables have decided the root (`6bd92fd1`), reviewed. Rating and match above are figures of
       `4cb09edb`, without it; the notes say so. Without the fix: release branch `release-1.1-prep-1226`.
-- [ ] Trial build of this branch.
+- [x] Trial build of this branch [51954532383](https://github.com/dukky/rustduck/actions/runs/51954532383): green, seven files, bench 146525,
+      both `avx2` files profile-guided; the arm64 Mac file run on an M3 (bench, perft, KPPvKP at 720+8 in 1.0 s).
 - [ ] Owner: yes to tag, later yes to publish.
 
 ### Release day, build 6bd92fd1
