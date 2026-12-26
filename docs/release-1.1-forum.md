@@ -8,6 +8,8 @@ Rustduck is a free UCI engine written in Rust (Apache 2.0). New since 1.0: a lar
 In our own test it scores 3715 (95% interval 3709-3720, 3,000 games at 120+1, 1 thread) on the CCRL Blitz scale;
 1.0 scored 3690 (3676-3704). That is self-tested, not an official CCRL rating, and other testers may well get less. In a
 direct match at 60+0.6 (1,036 games) 1.1 beat 1.0 by 86 Elo (75 to 96); such matches exaggerate the gain against others.
+Both were measured just before a last fix for slow play in endings the tablebases have decided; the fix does nothing unless
+the tables cover the position on the board.
 
 Binaries for Windows, Linux and macOS are on the page. Most PCs want the `avx2` file, which also uses AVX-512 where the
 CPU has it. Pondering, MultiPV and Chess960 are not supported.

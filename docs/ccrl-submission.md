@@ -114,7 +114,7 @@ options above. `setoption` still accepts them in every build; SPSA builds
 ### Checklist
 Texts: [`release-notes-1.1.md`](release-notes-1.1.md) (full notes), [`release-1.1-page.md`](release-1.1-page.md)
 (release page) and [`release-1.1-forum.md`](release-1.1-forum.md) (announcement). Everything is on
-`release-1.1-prep-1226`: the measured engine `4cb09edb`, version 1.1.0, bench 146525. A tag only makes a draft; nothing
+`release-1.1-prep-tb-1226`: engine `6bd92fd1` (the rated `4cb09edb` plus the tablebase fix), version 1.1.0, bench 146525. A tag only makes a draft; nothing
 publishes itself.
 
 - [x] Version, notes, credits and provenance (26 Dec).
@@ -122,20 +122,21 @@ publishes itself.
       bound at least 3700 as the rule asks (also with the stricter 2.50 standard errors proposed for a third attempt: 3707).
 - [x] Long matches (60+0.6) of the parts new since `e5678c94`: see `provenance-review.md`, 5h and 5k.
 - [x] Syzygy: 3-5-piece positions played out against the tables, no result given away.
-- [x] Trial build [51943310947](https://github.com/dukky/rustduck/actions/runs/51943310947): every build green, seven files, bench 146525, both `avx2` files
+- [x] Trial build without the fix [51943310947](https://github.com/dukky/rustduck/actions/runs/51943310947): every build green, seven files, bench 146525, both `avx2` files
       profile-guided. The arm64 Mac file was run on an M3, the Windows `avx2` file on a Ryzen 9600X (40 games at 5+0.05, no time losses).
 - [x] Match against 1.0 at 60+0.6 (a health check, not a gate), runs
       [51941762547](https://github.com/dukky/rustduck/actions/runs/51941762547) and
       [51949852860](https://github.com/dukky/rustduck/actions/runs/51949852860): 1,036 games, +85.5 [+75.4, +95.7], 370 wins,
       546 draws, 120 losses; no crash, time loss or illegal move. It played the plain build.
-- [ ] Optional: the fix for slow moves in won tablebase endings (`tb-root-clock-1226`), only if reviewed and accepted by
-      27 Dec 12:00 UTC. It is then another build: the 3714.6 and the match above stay figures of `4cb09edb`, and the notes say so.
+- [x] Fix for slow moves once the tables have decided the root (`6bd92fd1`), reviewed. Rating and match above are figures of
+      `4cb09edb`, without it; the notes say so. Without the fix: release branch `release-1.1-prep-1226`.
+- [ ] Trial build of this branch.
 - [ ] Owner: yes to tag, later yes to publish.
 
-### Release day, build 4cb09edb
+### Release day, build 6bd92fd1
 1. Tag the branch and push the tag (owner). This builds and drafts, 10 to 30 minutes; it does not publish:
    ```bash
-   git fetch origin && git tag -a v1.1 -m "Rustduck 1.1" origin/release-1.1-prep-1226 && git push origin v1.1
+   git fetch origin && git tag -a v1.1 -m "Rustduck 1.1" origin/release-1.1-prep-tb-1226 && git push origin v1.1
    ```
 2. Check the draft: 7 binaries and `SHA256SUMS`, every bench 146525, both `avx2` files "profile-guided build". The arm64 Mac
    file is built on an Intel Mac and not run there. Run it on an Apple Silicon Mac, then say so in the table:
@@ -167,12 +168,12 @@ For example a build with a newer network, a day later.
    one finds the old ones:
    ```bash
    git switch -c release-1.1-prep-r3 <full sha>
-   git cherry-pick 8e1132eb..origin/release-1.1-prep-1226
+   git cherry-pick 6bd92fd1..origin/release-1.1-prep-tb-1226
    cargo build --release && printf 'bench\nquit\n' | ./target/release/rustduck | grep 'Nodes searched'
-   grep -rnE '146525|4cb09edb' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
+   grep -rnE '146525|4cb09edb|6bd92fd1' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
    ```
    Commit with a `Bench: <nodes>` line. The workflow compares every binary with the newest such line.
-3. Re-read `git log 4cb09edb..<sha>` and correct the network lines, the file size, the credits (does the shape or the
+3. Re-read `git log 6bd92fd1..<sha>` and correct the network lines, the file size, the credits (does the shape or the
    data come from a new source?) and the provenance table.
 4. Trial build, owner's Windows check, then the steps above with the new branch and SHA.
 

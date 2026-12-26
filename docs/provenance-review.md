@@ -3,7 +3,7 @@
 This is the public record of where Rustduck's (formerly rustfish's) search code and constants come from: what was checked,
 what was found, what changed and what is still open. It summarises the internal review of 4 Dec 2026
 (kept in full on branch `provenance-review`) and is updated as items close. Last update: 26 Dec 2026
-(everything up to `4cb09edb`, the engine of 1.1; see "Changes after 1.0" below and "Open items" at the end).
+(everything up to `6bd92fd1`, the engine of 1.1; see "Changes after 1.0" below and "Open items" at the end).
 
 ## What was checked and how
 
@@ -65,7 +65,7 @@ Each engine change below passed the merge queue (`docs/development.md`); results
 ## Changes after 1.0 (13 to 26 Dec 2026)
 
 This table was made from the merge log and the commit messages. Unlike the 4 Dec review, it did not compare each new
-value with other engines. Commits are on `main`. Test names and results are from `log.jsonl` on the `queue-state` branch unless noted.
+value with other engines. Commits are on `main`, except 5n. Test names and results are from `log.jsonl` on the `queue-state` branch unless noted.
 
 | # | Item (commits) | Where the idea comes from | How the values were reached | Status |
 |---|---|---|---|---|
@@ -80,6 +80,7 @@ value with other engines. Commits are on `main`. Test names and results are from
 | 5k | Double singular extension (`ca0e1d1e`, 25 Dec) | A publicly described refinement used by several engines; first publisher not established. Credited. | Off the PV only; it draws on our own limit per line (5b). The margin 48 cp was the median gap in our own counts, then 44 by the second joint tune. +6.1 in 4,834 games at 60+0.6. | **Keep.** |
 | 5l | Network of 24 Dec (`b8b47ba6`): first small layer 16 wide, one neuron straight to the output, no separate linear output | The direct neuron follows the split known from Stockfish's networks (`docs/nnue-deeper-head.md`). Credited. | Own trainer and code; same data, seeds and recipe as the network before it (5e). +11.9 [+7.8, +15.9], 8,002 games at 10+0.1. | **Keep**; the data notice is unchanged. |
 | 5m | Pruning margins that depend on the material on the board (`9766b7af`, `MarginFullPct`) | Our own games: stronger opponents gain on us while the board is full. | -8% by the second joint tune (5h). Its size measured alone: -2.8 [-6.8, +1.3], 12,020 games at 10,000 nodes a move. | **Keep** as part of the tune. |
+| 5n | Short thinking time once the tablebases have decided the root (`6bd92fd1`, 26 Dec) | Our own finding while testing 1.1. | Own rule: an eighth of the normal time and at most 1 s when won, a quarter and at most 2 s otherwise; the limits are round numbers, not tuned. Not rated: the ladder and the match against 1.0 played `4cb09edb`. | **Keep** (fix). |
 | 5i | Fixes and speed work | Our own audits and timings. | Not listed one by one; see `git log v1.0..`. | **Keep.** |
 | 5j | Piece-square tables of the hand-written fallback | Checked 24 Dec: the six middlegame tables of the first commit (`8a4a1db6`, 20 March 2026) hold the same 384 values as Tomasz Michniewski's published Simplified Evaluation Function. | Replaced on 30 Oct 2026 (`6c0fbd56`) by values fitted to our own positions starting from those tables, and re-fitted since. The network does not use them. The other weights of the fallback were not compared with published ones. | **Keep.** Credited since 24 Dec. |
 

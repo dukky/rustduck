@@ -4,7 +4,7 @@
 |---|---|
 | Strength | **3715** (95% interval 3709-3720), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) |
 | Bench | `146525` nodes: every binary must print this for `bench` |
-| Code | tag `v1.1`; apart from the version number the engine is `4cb09edb`, the commit we rated |
+| Code | tag `v1.1`; apart from the version number the engine is `6bd92fd1`: the rated commit `4cb09edb` plus one tablebase fix |
 
 ## Which file
 
@@ -22,7 +22,8 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 ## New since 1.0
 
 - **Stronger:** +86 Elo (+75 to +96) against 1.0 in 1,036 games at 60+0.6. Matches between two versions of one engine
-  exaggerate; against other engines expect much less, as the rating above shows.
+  exaggerate; against other engines expect much less, as the rating above shows. Rating and match were measured before the
+  last tablebase fix, which does nothing unless the tables cover the position on the board.
 - **Larger network**, trained longer. It uses different input weights depending on what the opponent has left, an idea
   from the public write-ups of [Triumviratus](https://github.com/Tors3/Triumviratus), in our own implementation.
 - **Search:** settings tuned twice for the new networks, a deeper look at a move that is clearly the best, a limit on how
@@ -30,7 +31,9 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 - **Faster** on Intel, AMD and ARM: about 50-60% more positions per second than 1.0 on the two x86 machines we timed. The `avx2` files are built with profile-guided optimisation.
 - **Windows large pages** if your account has the "Lock pages in memory" right.
 - **Fixes:** `go searchmoves` works, `go movetime` keeps the `Move Overhead` reserve, illegal moves in `position` are
-  reported, and several rare draw, stalemate, fifty-move and tablebase cases are scored correctly.
+  reported, and several rare draw, stalemate, fifty-move and tablebase cases are scored correctly. Once
+  the tablebases have decided the position on the board, it moves within 1 to 2 seconds and always makes progress towards
+  the win.
 
 ## For testers
 
@@ -38,8 +41,7 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 - Node counts and nodes per second cannot be compared with 1.0, which counted some positions twice.
 - Files are about 77 MB (40 MB in 1.0). Networks made for 1.0 do not load in 1.1.
 - Not supported: pondering, MultiPV, Chess960, `go mate`. Search output shows the best move only, not the full line.
-- Known issue: in an ending the tablebases already show as won, one move can occasionally take far too long (145 seconds seen
-  once at 12 minutes + 8 seconds). The move still won.
+- Known limit: with one piece more than your tablebases cover, a single move can still take very long.
 
 Full notes: [`docs/release-notes-1.1.md`](https://github.com/dukky/rustduck/blob/v1.1/docs/release-notes-1.1.md).
 

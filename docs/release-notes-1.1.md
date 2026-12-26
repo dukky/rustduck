@@ -7,7 +7,7 @@
 |---|---|
 | Strength | **3715** (95% interval 3709-3720), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) in a smaller test (440 games, 11 opponents, 64 MB hash) |
 | Bench | `146525` nodes: every binary must print this for `bench` |
-| Code | tag `v1.1`; apart from the version number the engine is `4cb09edb`, the commit the ladder measured |
+| Code | tag `v1.1`; apart from the version number the engine is `6bd92fd1`: `4cb09edb`, the commit the ladder measured, plus the tablebase fix described under "Fixes" |
 
 ## Which file
 
@@ -35,6 +35,8 @@ Check a download:
 - In a direct match at 60+0.6 (1 thread, 256 MB hash, 1,036 games, 26 December), 1.1 scored +86 Elo against 1.0 (95%
   interval +75 to +96): 370 wins, 546 draws, 120 losses, with no crash, time loss or illegal move. Matches between two
   versions of one engine exaggerate: against other engines expect much less, as the rating shows.
+- Rating and match were both measured on `4cb09edb`, before the last tablebase fix (see "Fixes"). The fix does nothing
+  unless the tables cover the position on the board.
 
 **Evaluation**
 - A larger network, trained longer: each side now has five sets of input weights and uses the one that fits what the
@@ -83,6 +85,9 @@ Check a download:
 - Tablebases: missing DTZ files are handled, `SyzygyProbeLimit` also applies to the position on the board, ties between
   equally good tablebase moves are resolved correctly after a repetition, and tablebase results no longer distort the
   evaluation of other positions.
+- Once the tablebases have decided the position on the board, the engine moves within 1 to 2 seconds and always makes
+  progress towards the win. Before this fix it could think for minutes there: 145 seconds were seen once with 12 minutes +
+  8 seconds on the clock. The clock rule had the same gap in 1.0.
 - An infinite search stops when the GUI closes the engine's input, and the final node count is right after `stop`.
 
 ## For testers: what changed
@@ -106,8 +111,8 @@ Check a download:
 - `info` lines show the best move only, not the full line, and no `seldepth` or `hashfull`; `nps` comes once, at the end
   of the search. The 1.0 notes announced fuller output; it is not done yet.
 - The Linux files need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9), as in 1.0. On older systems build from source.
-- In an ending that the tablebases already show as won, the engine can occasionally take far too long over one move: 145
-  seconds were seen once with 12 minutes + 8 seconds on the clock. The move still won. The clock rule has the same gap in 1.0.
+- With one piece more than your tablebases cover, a single move can still take very long: 173 seconds were seen once with 12
+  minutes + 8 seconds on the clock.
 - Syzygy: up to 5 pieces by default. The prober was checked on 3-5-piece tables only, not on 6 and 7.
 
 ## How the strength was measured
@@ -120,7 +125,8 @@ played 3,000 games at 120+1 against 15 engines with published CCRL Blitz ratings
 two before it, both of 24 December, also met it
 ([3709](https://github.com/dukky/rustduck/actions/runs/51573042658) and
 [3710](https://github.com/dukky/rustduck/actions/runs/51647085544), 3,000 games each).
-The measured build is a normal build, not the profile-guided one; both play the same moves for the same number of
+The measured build is `4cb09edb`, without the last tablebase fix, which has not been rated. It is also a normal build, not
+the profile-guided one; those two play the same moves for the same number of
 positions. CCRL testers use other hardware, books
 and opponents, so an official rating may differ, quite possibly downward.
 
