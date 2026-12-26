@@ -28,7 +28,7 @@ impl Scored {
         Move::from_raw(self.0 as u16 | 0x8000)
     }
 
-    #[cfg(test)]
+    #[inline(always)]
     pub(crate) fn score(self) -> i32 {
         (self.0 >> 32) as i32
     }

@@ -806,6 +806,9 @@ struct PickerBufs {
     // need a malus, so a cutoff move never enters either list.
     quiets_tried: Vec<Move>,
     captures_tried: Vec<Move>,
+    /// Captures `weigh` has not looked at yet, in generation order, with their
+    /// share of the score from capture history.
+    captures: Vec<Scored>,
     good_captures: Vec<Scored>,
     bad_captures: Vec<Scored>,
     priority_quiets: QuietList,
@@ -821,6 +824,7 @@ impl PickerBufs {
         Box::new(Self {
             quiets_tried: Vec::with_capacity(PICK_CAP),
             captures_tried: Vec::with_capacity(PICK_CAP),
+            captures: Vec::with_capacity(SCORED_CAP),
             good_captures: Vec::with_capacity(SCORED_CAP),
             bad_captures: Vec::with_capacity(SCORED_CAP),
             priority_quiets: QuietList::default(),
@@ -832,6 +836,7 @@ impl PickerBufs {
     /// Empty the move lists; they keep the room `new` made.
     #[inline(always)]
     fn clear(&mut self) {
+        self.captures.clear();
         self.good_captures.clear();
         self.bad_captures.clear();
         self.priority_quiets.clear();
@@ -874,6 +879,48 @@ enum Stage {
     BadCapture,
 }
 
+/// Put `captures`, each with its share of the score from capture history, into
+/// the winning or the losing list by exchange value.
+#[inline(always)]
+fn sort_captures(
+    board: &Board,
+    captures_only: bool,
+    captures: impl Iterator<Item = (Move, i32)>,
+    good: &mut Vec<Scored>,
+    bad: &mut Vec<Scored>,
+) {
+    let side = board.side_to_move;
+    // Per mover, the victims a capture-only node need not look at: with a
+    // pawn guarding a victim worth over a pawn less than the mover, the
+    // exchange loses whatever follows.
+    let mut lost = [0u64; 8];
+    if captures_only {
+        let guarded = crate::movegen::pawn_attacks(board, side.opposite());
+        let v = &board.bb.pieces[color_index(side.opposite())];
+        lost[1] = guarded & v[0];
+        lost[2] = lost[1];
+        lost[3] = guarded & (v[0] | v[1] | v[2]);
+        lost[4] = guarded & (v[0] | v[1] | v[2] | v[3]);
+    }
+    for (mv, history) in captures {
+        if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
+            debug_assert!(see(board, mv) < 0);
+            continue;
+        }
+        // Queen promotions are tactical: ordered (and pruned) with the
+        // captures by SEE, never treated as quiets.
+        let see_score = see(board, mv);
+        // Both capture-only callers discard the entire losing stage.
+        // TT moves above still use the caller's own SEE threshold.
+        if captures_only && see_score < 0 {
+            continue;
+        }
+        let score = capture_stage_score_from_see(board, mv, see_score) + history;
+        let e = Scored::new(mv, score);
+        push_either(good, bad, see_score >= 0, e, e);
+    }
+}
+
 struct MovePicker {
     tt_move: Option<Move>,
     tt_yielded: bool,
@@ -889,6 +936,10 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    /// The callers without `maps`, which never look at a losing capture.
+    captures_only: bool,
+    /// The node's key, for the loads `weigh_captures` starts.
+    key: u64,
 }
 
 impl Drop for MovePicker {
@@ -941,6 +992,8 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            captures_only,
+            key: 0,
         };
 
         let b = &mut **picker.bufs;
@@ -950,38 +1003,37 @@ impl MovePicker {
         if crate::emit::split_tactical(moves, &mut b.unscored_quiets, them, tt_move) {
             picker.tt_move = tt_move;
         }
-        // Per mover, the victims a capture-only node need not look at: with a
-        // pawn guarding a victim worth over a pawn less than the mover, the
-        // exchange loses whatever follows.
-        let mut lost = [0u64; 8];
-        if captures_only {
-            let guarded = crate::movegen::pawn_attacks(board, side.opposite());
-            let v = &board.bb.pieces[color_index(side.opposite())];
-            lost[1] = guarded & v[0];
-            lost[2] = lost[1];
-            lost[3] = guarded & (v[0] | v[1] | v[2]);
-            lost[4] = guarded & (v[0] | v[1] | v[2] | v[3]);
-        }
-        for mv in moves.iter().copied() {
-            if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
-                debug_assert!(see(board, mv) < 0);
-                continue;
-            }
-            // Queen promotions are tactical: ordered (and pruned) with the
-            // captures by SEE, never treated as quiets.
-            let see_score = see(board, mv);
-            // Both capture-only callers discard the entire losing stage.
-            // TT moves above still use the caller's own SEE threshold.
-            if captures_only && see_score < 0 {
-                continue;
-            }
-            let score = capture_stage_score_from_see(board, mv, see_score)
-                + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
-            let e = Scored::new(mv, score);
-            push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
+        // The table move comes first and often ends the node: the captures are
+        // then left as they are, with their history of now, for `weigh`.
+        let history = |mv| {
+            if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() }
+        };
+        let captures = moves.iter().map(|&mv| (mv, history(mv)));
+        if picker.tt_move.is_some() {
+            b.captures.extend(captures.map(|(mv, history)| Scored::new(mv, history)));
+        } else {
+            sort_captures(board, captures_only, captures, &mut b.good_captures, &mut b.bad_captures);
         }
 
         picker
+    }
+
+    /// Sort the captures left over from `new` into winning and losing ones by
+    /// exchange value, and start the loads of those that come next.
+    #[inline(never)]
+    fn weigh_captures(&mut self, board: &Board, engine: &EngineState) {
+        let PickerBufs { captures, good_captures, bad_captures, .. } = &mut **self.bufs;
+        sort_captures(board, self.captures_only, captures.drain(..).map(|e| (e.mv(), e.score())), good_captures, bad_captures);
+        if !self.captures_only {
+            prefetch_captures(self.key, board, self, engine);
+        }
+    }
+
+    #[inline(always)]
+    fn weigh(&mut self, board: &Board, engine: &EngineState) {
+        if !self.bufs.captures.is_empty() {
+            self.weigh_captures(board, engine);
+        }
     }
 
     /// Score the quiet moves with the history as it is now (after the
@@ -1086,7 +1138,8 @@ impl MovePicker {
 
     /// The next move comes from quiets that have not been scored yet.
     #[inline(always)]
-    fn quiets_next(&self) -> bool {
+    fn quiets_next(&mut self, board: &Board, engine: &EngineState) -> bool {
+        self.weigh(board, engine);
         self.tt_yielded && self.bufs.good_captures.is_empty() && !self.bufs.unscored_quiets.is_empty()
     }
 
@@ -1136,6 +1189,7 @@ impl MovePicker {
                 return Some((mv, Stage::Tt));
             }
         }
+        self.weigh(board, engine);
 
         if let Some(mv) = take_best(&mut self.bufs.good_captures) {
             return Some((mv, Stage::GoodCapture));
@@ -2414,6 +2468,7 @@ fn negamax_body(
         &mut search.move_buf,
     );
 
+    picker.key = key;
     prefetch_captures(key, board, &picker, engine);
 
     let threats = picker.threats;
@@ -2441,7 +2496,7 @@ fn negamax_body(
     futile_node &= node_futility <= alpha;
 
     loop {
-        if futile_node && idx > 0 && picker.quiets_next() {
+        if futile_node && idx > 0 && picker.quiets_next(board, engine) {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
