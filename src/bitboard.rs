@@ -318,7 +318,8 @@ pub(crate) fn rook_attacks(sq: usize, occ: u64) -> u64 {
 }
 
 /// The sliders among `diag` and `ortho` (bishops and queens, rooks and queens)
-/// that see one square, for one or more occupancies: both kinds of line are
+/// that see one square, for one or more occupancies (or, with all squares in
+/// place of either set, a slider's attacks from it): both kinds of line are
 /// worked out together, on AVX2 in one vector.
 #[derive(Copy, Clone)]
 pub(crate) struct Onto {

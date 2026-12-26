@@ -537,7 +537,7 @@ pub(crate) fn fused_impl<const V: u8>(
     ep_legal_from: u64,
     moves: &mut Vec<Move>,
 ) {
-    use crate::bitboard::{bishop_attacks, rook_attacks, knight_attacks};
+    use crate::bitboard::{knight_attacks, Onto};
 
     moves.clear();
     moves.reserve(MOVE_BUF_CAPACITY);
@@ -571,13 +571,9 @@ pub(crate) fn fused_impl<const V: u8>(
             let sq = sliders.trailing_zeros() as u8;
             let bit = sliders & sliders.wrapping_neg();
             sliders &= sliders - 1;
-            let mut attacks = 0;
-            if bit & (p[2] | p[4]) != 0 {
-                attacks |= bishop_attacks(sq as usize, occ);
-            }
-            if bit & (p[3] | p[4]) != 0 {
-                attacks |= rook_attacks(sq as usize, occ);
-            }
+            // Which lines it moves along is hard to predict: no branch.
+            let when = |set: u64| ((set & bit != 0) as u64).wrapping_neg();
+            let attacks = Onto::new(sq as usize, when(p[2] | p[4]), when(p[3] | p[4])).sliders(occ);
             emit_from(&mut sink, sq, attacks & target_mask & st.allowed(sq));
         }
     }
