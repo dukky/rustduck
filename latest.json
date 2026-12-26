@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": 2.66,
+  "llr": 2.468,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,18 +8,18 @@
   "elo0": -5.0,
   "elo1": 0.0,
   "ptnml": [
-    18,
-    1092,
-    3305,
-    1038,
-    25
+    26,
+    1325,
+    3995,
+    1250,
+    34
   ],
-  "pairs": 5478,
-  "games": 10956,
-  "elo": -1.27,
+  "pairs": 6630,
+  "games": 13260,
+  "elo": -1.55,
   "elo_ci95": [
-    -4.25,
-    1.71
+    -4.27,
+    1.18
   ],
   "test_id": "q-aspiration-widen-1226-1226-1401",
   "candidate": "aspiration-widen-1226",
@@ -27,10 +27,10 @@
   "candidate_sha": "981e3a61c77696fee8624dc8f6b3708112827d21",
   "base_sha": "440038b0c137d9439e59240ecf36d255cecca323",
   "tc": "10+0.1",
-  "wave": 6,
+  "wave": 7,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-26T15:49:17+00:00",
+  "updated_at": "2026-12-26T16:08:56+00:00",
   "history": [
     {
       "test_id": "q-aspiration-widen-1226-1226-1401",
@@ -199,6 +199,34 @@
       "elo0": -5.0,
       "elo1": 0.0,
       "updated_at": "2026-12-26T15:49:17+00:00"
+    },
+    {
+      "test_id": "q-aspiration-widen-1226-1226-1401",
+      "wave": 7,
+      "games": 13260,
+      "llr": 2.468,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -1.55,
+      "elo_ci95": [
+        -4.27,
+        1.18
+      ],
+      "ptnml": [
+        26,
+        1325,
+        3995,
+        1250,
+        34
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "10+0.1",
+      "elo0": -5.0,
+      "elo1": 0.0,
+      "updated_at": "2026-12-26T16:08:56+00:00"
     }
   ]
 }
