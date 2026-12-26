@@ -2226,6 +2226,31 @@ fn negamax_body(
     }
 
     if zones { search.z[ply] = 0; search.zr[ply] = 0; }
+    let mut far = false;
+    if crate::tunables::bb_far() != 0 && excluded.is_none() && !pv_node && depth >= crate::tunables::bb_far_depth() {
+        if let Some(e) = tt_entry {
+            let (miss, v) = (depth - e.depth as i32, score_from_tt(e.score, ply));
+            if miss > 0 && miss <= crate::tunables::bb_far_miss() && e.depth > 0 && v.abs() < 5000 && beta.abs() < 5000 {
+                let m = crate::tunables::bb_far_base() + miss * crate::tunables::bb_far_step();
+                far = crate::tunables::bb_far() & 1 != 0 && !matches!(e.bound, Bound::Upper) && v >= beta + m
+                    || crate::tunables::bb_far() & 2 != 0 && !matches!(e.bound, Bound::Lower) && v <= alpha - m;
+                if far && crate::tunables::bb_far() & 4 == 0 { return v; }
+            }
+        }
+    }
+    let (far_n0, far_outer) = (search.nodes, far && search.flagged == 0);
+    if far_outer {
+        // Count only: the node is searched as usual, its nodes are booked.
+        search.flagged += 1;
+        let v = negamax_body(board, depth - in_check as i32, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, Some(in_check), cut_node);
+        search.flagged -= 1;
+        if !search.stop {
+            let high = tt_entry.is_some_and(|e| score_from_tt(e.score, ply) >= beta);
+            let n = search.nodes - far_n0;
+            bb::STAT.with_borrow_mut(|s| { let r = &mut s[depth.min(15) as usize * 4 + high as usize]; r[0] += 1; r[1] += n; r[3] += n; r[2] += (high != (v >= beta)) as u64; });
+        }
+        return v;
+    }
     // Syzygy WDL probe (off unless SyzygyPath is set): only right after a
     // zeroing move, where the tables' 50-move semantics are exact, and not at
     // the root (root moves are filtered with DTZ instead).
@@ -3150,7 +3175,7 @@ fn quiescence(
         return rules::quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
     }
     // A handoff is the position negamax already counted: count it once.
-    if handoff.is_none() {
+    if handoff.is_none() && crate::tunables::bb_qs_free() == 0 {
         search.nodes += 1;
     }
     if search.should_stop() {
@@ -3283,7 +3308,9 @@ fn quiescence(
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
+        let qn0 = search.nodes;
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
+        if crate::tunables::bb_qs_free() != 0 && !search.stop { search.nodes = qn0; }
         rep_stack.pop();
         board.undo_move(mv, undo);
 
