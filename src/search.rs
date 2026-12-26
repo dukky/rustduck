@@ -1662,17 +1662,21 @@ fn aspiration_search(
     }
 }
 
-/// Fails of one iteration that widen the window step by step; the next ones
-/// open the failed side.
-const ASPIRATION_STEP_FAILS: u32 = 6;
+/// Scores from here on come from a tablebase or a mate, also after a pruning
+/// margin was taken off (24,387 for a tablebase win was seen). The net's own
+/// scores end at 20,000.
+const DECIDED_SCORE: i32 = 22_500;
+
+/// Safety stop: a mate found by the null move comes back cut to the window
+/// edge, so the score does not always tell how far away the result lies.
+const ASPIRATION_STEP_FAILS: u32 = 40;
 
 /// The new place of a window edge that `score` failed (written for the upper
-/// edge; the lower one passes negated values). Small misses move it by `step`.
-/// The side opens at once when the score is a tablebase result or a mate, and
-/// after many fails: both lie far beyond the edge, and stepping there took
-/// hundreds of searches.
+/// edge; the lower one passes negated values). Ordinary scores move it by
+/// `step`. A decided score lies thousands of points from an ordinary edge:
+/// stepping there took hundreds of searches, so the side opens at once.
 fn widened_edge(edge: i32, score: i32, step: i32, fails: u32) -> i32 {
-    if fails > ASPIRATION_STEP_FAILS || score >= syzygy::TB_WIN - MAX_PLY as i32 {
+    if score >= DECIDED_SCORE || edge.abs() >= DECIDED_SCORE || fails > ASPIRATION_STEP_FAILS {
         INF
     } else {
         (edge + step).min(INF)
@@ -3815,17 +3819,17 @@ mod tests {
     }
 
     #[test]
-    fn window_edges_step_for_small_misses_and_open_for_far_ones() {
-        for fails in 1..=ASPIRATION_STEP_FAILS {
+    fn window_edges_step_for_ordinary_scores_and_open_for_decided_ones() {
+        for fails in [1, ASPIRATION_STEP_FAILS] {
             assert_eq!(widened_edge(120, 150, 40, fails), 160);
             assert_eq!(-widened_edge(-80, -50, 40, fails), 40);
         }
         assert_eq!(widened_edge(120, 150, 40, ASPIRATION_STEP_FAILS + 1), INF);
-        let tb = syzygy::TB_WIN - MAX_PLY as i32;
-        assert_eq!(widened_edge(120, tb - 1, 40, 1), 160);
-        assert_eq!(widened_edge(120, tb, 40, 1), INF);
-        assert_eq!(widened_edge(120, MATE_SCORE - 5, 40, 1), INF);
+        // A tablebase win less a pruning margin.
+        assert_eq!(widened_edge(120, 24_387, 40, 1), INF);
         assert_eq!(-widened_edge(120, MATE_SCORE - 5, 40, 1), -INF);
+        // A mate score that did not hold: the edge is far above the new score.
+        assert_eq!(-widened_edge(-(MATE_SCORE - 45), -30, 40, 1), -INF);
     }
 
     /// A mate appearing at depth 9 to 14 restarted these searches about 700
