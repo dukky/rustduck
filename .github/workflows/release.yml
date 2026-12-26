@@ -35,8 +35,9 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.os }}-${{ matrix.tier }}${{ matrix.pgo && format('-pgo-{0}', matrix.pgo) || '' }}
+    name: ${{ matrix.os }}-${{ matrix.tier }}${{ matrix.pgo && format('-pgo-{0}', matrix.pgo) || '' }}${{ matrix.spare && format('-{0}', matrix.spare) || '' }}
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.spare && true || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +54,10 @@ jobs:
           - { runner: ubuntu-latest,    target: x86_64-unknown-linux-gnu,  os: linux,   tier: avx2, cpu: x86-64-v3, ext: "" }
           # ARM: NEON (and dotprod where the CPU reports it) need no tiers.
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux,   tier: aarch64,   cpu: "",        ext: "" }
-          - { runner: macos-latest,     target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "" }
+          # Two images for the arm64 Mac, one is enough: on 24 Dec 2026 GitHub never gave the job a machine
+          # ("not acquired by Runner", after 20 minutes) and the run failed. `collect` needs one of them.
+          - { runner: macos-latest,     target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "", spare: 1 }
+          - { runner: macos-15,         target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "", spare: 2 }
           # Intel Macs: every Mac that runs a supported macOS has AVX2.
           - { runner: macos-15-intel,   target: x86_64-apple-darwin,       os: macos,   tier: x86-64,    cpu: x86-64-v3, ext: "" }
           # Profile-guided v3 builds (scripts/build-pgo.sh, about 3% less time per node). They need a
@@ -215,7 +219,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.cpu.outputs.skip != 'true'
         with:
-          name: ${{ matrix.pgo && format('pgo-{0}-{1}', matrix.os, matrix.pgo) || steps.bin.outputs.base }}
+          name: ${{ matrix.pgo && format('pgo-{0}-{1}', matrix.os, matrix.pgo) || matrix.spare && format('mac-arm64-{0}', matrix.spare) || steps.bin.outputs.base }}
           path: dist/
           if-no-files-found: error
 
@@ -250,6 +254,8 @@ jobs:
           done > out/pgo-notes.md
           cat out/pgo-notes.md | tee -a "$GITHUB_STEP_SUMMARY"
           (cd out && sha256sum *)
+          n=$(ls out | grep -vc '\.md$')
+          if [ "$n" != 7 ]; then echo "::error::$n binaries, not 7: see the build jobs above"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
