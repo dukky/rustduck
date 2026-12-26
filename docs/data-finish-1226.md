@@ -87,3 +87,10 @@ A replay of 120 games on another machine gave the same records byte for byte, an
 
 From 11:01 UTC a fifth server and the desktop's processor help (six threads, cores 4 to 7 left free): the desktop gives the first 300 games of the seed
 byte for byte as a server does.
+
+## Label errors, known before any net was trained (26 December 13:46 UTC, by the agent that studies search limits)
+
+6,250 self-play positions, today's engine, about 5,000 nodes on average for each way, compared with searches of 1,000,000 nodes. Mean squared error of
+finish against hard: +3.9% (-4.5 to +13.2) on the positions that training would keep, -0.2% (-7.0 to +7.6) on all. For scale: doubling the nodes of hard takes
+14% off. So the labels are not measurably better, and a "yes" would have to come from better games. That makes a gain of 10 Elo less likely. The design, the marks and the games
+stay as written: label error has predicted nets badly here before.
