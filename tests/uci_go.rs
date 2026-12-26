@@ -99,3 +99,55 @@ fn movetime_keeps_the_move_overhead_in_reserve() {
     engine.send("go movetime 100");
     assert_ne!(engine.read_until("bestmove "), "bestmove 0000");
 }
+
+#[test]
+fn isready_is_answered_during_an_infinite_search() {
+    for burst in [true, false] {
+        for _ in 0..5 {
+            let mut engine = Engine::start();
+            if burst {
+                // One write: the reader has all of it before the search starts.
+                engine.send("position startpos\ngo infinite\nisready");
+            } else {
+                engine.send("position startpos\ngo infinite");
+                engine.read_until("info depth 1 ");
+                engine.send("isready");
+            }
+            // read_until panics on an earlier bestmove.
+            engine.read_until("readyok");
+            engine.send("stop");
+            engine.read_until("bestmove ");
+            engine.send("isready");
+            engine.read_until("readyok");
+        }
+    }
+}
+
+#[test]
+fn readyok_follows_the_option_changes_before_it() {
+    // A missing net file is reported when the option is applied.
+    let option = "setoption name EvalFile value /nonexistent.bin";
+    for burst in ["", "\nposition startpos\ngo infinite"] {
+        let mut engine = Engine::start();
+        engine.send(&format!("{option}{burst}\nisready"));
+        let first = loop {
+            let line = engine.lines.recv_timeout(Duration::from_secs(5)).unwrap();
+            if line == "readyok" || line.starts_with("info string EvalFile error") {
+                break line;
+            }
+        };
+        assert_ne!(first, "readyok");
+        engine.read_until("readyok");
+        engine.send("stop");
+    }
+    // Queued behind a search that ends by itself: still answered.
+    let mut engine = Engine::start();
+    engine.send("position startpos\ngo depth 1\ngo depth 2\nisready");
+    let mut left = vec!["bestmove", "bestmove", "readyok"];
+    while !left.is_empty() {
+        let line = engine.lines.recv_timeout(Duration::from_secs(5)).unwrap();
+        if let Some(i) = left.iter().position(|p| line.starts_with(p)) {
+            left.remove(i);
+        }
+    }
+}

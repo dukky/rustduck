@@ -281,6 +281,8 @@ fn update_correction(
 pub(crate) static GO_ISSUED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static STOP_UPTO: AtomicU64 = AtomicU64::new(0);
 pub(crate) static ACTIVE_GO: AtomicU64 = AtomicU64::new(0);
+/// The last `go` whose search has begun; ACTIVE_GO is set before it.
+pub(crate) static GO_STARTED: AtomicU64 = AtomicU64::new(0);
 /// Set by the stdin reader on quit or EOF.
 pub(crate) static INPUT_CLOSED: AtomicBool = AtomicBool::new(false);
 
