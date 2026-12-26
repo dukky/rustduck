@@ -68,6 +68,7 @@ tunables! {
     bb_min_depth, "BbMinDepth", 5, 1, 30;
     bb_oracle_depth, "BbOracleDepth", 4, 0, 12;
     bb_zones, "BbZones", 0, 0, 3;
+    bb_attack, "BbAttack", 0, 0, 1;
     bb_skip_depth, "BbSkipDepth", 0, 0, 30;
     bb_red_depth, "BbRedDepth", 3, 0, 30;
     bb_clear_red, "BbClearRed", 0, -4096, 4096;
