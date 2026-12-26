@@ -143,9 +143,39 @@ pub fn open_sources(paths: &[PathBuf]) -> Vec<Arc<dyn ChunkSource>> {
         .collect()
 }
 
-/// Chunk visiting order of pass `pass`: every (source, chunk) once.
-fn pass_order(sources: &[Arc<dyn ChunkSource>], seed: u64, pass: u64) -> Vec<(u32, u32)> {
-    let mut v: Vec<(u32, u32)> = sources.iter().enumerate().flat_map(|(s, src)| (0..src.chunks()).map(move |c| (s as u32, c as u32))).collect();
+/// Fixed-point 1.0 of a source weight.
+const ONE: u64 = 1 << 20;
+
+/// `--data-weight` in fixed point: the chunks of this source visited per
+/// pass, as a multiple of its chunk count.
+pub fn weight_units(w: f64) -> u64 {
+    assert!(w > 0.0 && w <= 64.0, "--data-weight must be in (0, 64]");
+    ((w * ONE as f64).round() as u64).max(1)
+}
+
+/// How often chunk `c` was visited before pass `pass`: floor(pass * w +
+/// phase). The phases (golden-ratio steps) spread a pass's chunks evenly
+/// over the file, and successive passes take the chunks not yet visited
+/// before any comes back. Weight 1: exactly `pass`.
+fn visits(w: u64, c: usize, pass: u64) -> u64 {
+    let phase = (c as u64).wrapping_mul(648_055) & (ONE - 1);
+    (pass * w + phase) / ONE
+}
+
+/// One chunk to read: (source, chunk, how often it was read before).
+type Item = (u32, u32, u64);
+
+/// Chunk visiting order of pass `pass`: every (source, chunk) once, or as
+/// often as the source's weight says (`weights` empty = all 1).
+fn pass_order(sources: &[Arc<dyn ChunkSource>], weights: &[u64], seed: u64, pass: u64) -> Vec<Item> {
+    let mut v: Vec<Item> = Vec::new();
+    for (s, src) in sources.iter().enumerate() {
+        let w = weights.get(s).copied().unwrap_or(ONE);
+        for c in 0..src.chunks() {
+            v.extend((visits(w, c, pass)..visits(w, c, pass + 1)).map(|k| (s as u32, c as u32, k)));
+        }
+    }
+    assert!(!v.is_empty(), "a pass without chunks: raise the data weights");
     shuffle(&mut v, &mut Rng::new(seed ^ pass.wrapping_mul(0xD6E8_FEB8_6659_FD93)));
     v
 }
@@ -154,20 +184,21 @@ fn pass_order(sources: &[Arc<dyn ChunkSource>], seed: u64, pass: u64) -> Vec<(u3
 /// the order does not depend on timing) or the consumer itself.
 enum Chunks {
     Threads { rxs: Vec<Receiver<Vec<Rec>>>, next: usize },
-    Inline { sources: Arc<Vec<Arc<dyn ChunkSource>>>, seed: u64, stride: u64, pass: u64, order: Vec<(u32, u32)>, pos: usize },
+    Inline { sources: Arc<Vec<Arc<dyn ChunkSource>>>, weights: Vec<u64>, seed: u64, stride: u64, pass: u64, order: Vec<Item>, pos: usize },
 }
 
-/// Chunk `(s, c)` as read in pass `pass`: with `stride` k > 1 only every
-/// k-th record, at an offset that runs through all residues in k
-/// consecutive passes (so k passes emit every record exactly once, and a
-/// game's positions are spread over k passes instead of one buffer window).
-fn read(sources: &[Arc<dyn ChunkSource>], (s, c): (u32, u32), pass: u64, stride: u64) -> Vec<Rec> {
+/// Chunk `(s, c)` as read on its visit number `visit` (the pass, for weight
+/// 1): with `stride` k > 1 only every k-th record, at an offset that runs
+/// through all residues in k consecutive visits (so k visits emit every
+/// record exactly once, and a game's positions are spread over k visits
+/// instead of one buffer window).
+fn read(sources: &[Arc<dyn ChunkSource>], (s, c, visit): Item, stride: u64) -> Vec<Rec> {
     let src = &sources[s as usize];
     let mut out = Vec::with_capacity(src.chunk_len(c as usize) as usize);
     src.read_chunk(c as usize, &mut out).unwrap_or_else(|e| panic!("{e}"));
     if stride > 1 {
         let mix = (s as u64).wrapping_mul(0x9E37_79B9) ^ (c as u64).wrapping_mul(0x85EB_CA6B);
-        let off = ((pass + mix) % stride) as usize;
+        let off = ((visit + mix) % stride) as usize;
         out = out.into_iter().skip(off).step_by(stride as usize).collect();
     }
     out
@@ -193,29 +224,37 @@ impl Stream {
 
     /// `stride`: see `read` (1 = every record in every pass).
     pub fn with_stride(sources: Vec<Arc<dyn ChunkSource>>, cap: usize, threads: usize, seed: u64, stride: u64) -> Self {
+        Self::weighted(sources, Vec::new(), cap, threads, seed, stride)
+    }
+
+    /// `weights`: per source, in units of `weight_units`; empty = all 1.
+    pub fn weighted(sources: Vec<Arc<dyn ChunkSource>>, weights: Vec<u64>, cap: usize, threads: usize, seed: u64, stride: u64) -> Self {
+        assert!(weights.is_empty() || weights.len() == sources.len(), "one weight per source");
         let positions: u64 = sources.iter().map(|s| s.positions()).sum();
         assert!(positions > 0, "no training positions");
         let stride = stride.max(1);
         let sources = Arc::new(sources);
         if threads == 0 {
-            let chunks = Chunks::Inline { sources, seed, stride, pass: 0, order: Vec::new(), pos: 0 };
+            let chunks = Chunks::Inline { sources, weights, seed, stride, pass: 0, order: Vec::new(), pos: 0 };
             return Self { chunks, cur: Vec::new(), cur_pos: 0, buf: Vec::with_capacity(cap), cap, rng: Rng::new(seed ^ 0x5EED_B0F), positions };
         }
         let rxs = (0..threads)
             .map(|t| {
                 let (tx, rx) = sync_channel::<Vec<Rec>>(2);
-                let sources = Arc::clone(&sources);
+                let (sources, weights) = (Arc::clone(&sources), weights.clone());
                 std::thread::spawn(move || {
                     // Thread t decodes items t, t + threads, ... of the
                     // sequence of all passes' chunk orders, concatenated.
-                    let per_pass = sources.iter().map(|s| s.chunks()).sum::<usize>() as u64;
-                    let (mut pass, mut order) = (u64::MAX, Vec::new());
+                    // `first` is the sequence number of the pass's first item.
+                    let (mut pass, mut first) = (0u64, 0u64);
+                    let mut order = pass_order(&sources, &weights, seed, pass);
                     for g in (t as u64..).step_by(threads) {
-                        if g / per_pass != pass {
-                            pass = g / per_pass;
-                            order = pass_order(&sources, seed, pass);
+                        while g - first >= order.len() as u64 {
+                            first += order.len() as u64;
+                            pass += 1;
+                            order = pass_order(&sources, &weights, seed, pass);
                         }
-                        if tx.send(read(&sources, order[(g % per_pass) as usize], pass, stride)).is_err() {
+                        if tx.send(read(&sources, order[(g - first) as usize], stride)).is_err() {
                             return;
                         }
                     }
@@ -239,14 +278,14 @@ impl Stream {
                     *next = (*next + 1) % rxs.len();
                     c
                 }
-                Chunks::Inline { sources, seed, stride, pass, order, pos } => {
+                Chunks::Inline { sources, weights, seed, stride, pass, order, pos } => {
                     if *pos == order.len() {
-                        *order = pass_order(sources, *seed, *pass);
+                        *order = pass_order(sources, weights, *seed, *pass);
                         *pass += 1;
                         *pos = 0;
                     }
                     *pos += 1;
-                    read(sources, order[*pos - 1], *pass - 1, *stride)
+                    read(sources, order[*pos - 1], *stride)
                 }
             };
             self.cur_pos = 0;
@@ -359,6 +398,66 @@ pub fn cmd_shuffle_check(args: &[String]) {
         n / secs / 1e6,
         (t1 - t0).as_secs_f64()
     );
+}
+
+/// `--data`s with their `--data-weight`s: the sources, and one weight per
+/// source (empty if all are 1: the plain path).
+pub fn open_weighted(data: &[PathBuf], weights: &[f64]) -> (Vec<Arc<dyn ChunkSource>>, Vec<u64>) {
+    assert_eq!(data.len(), weights.len());
+    let (mut src, mut w) = (Vec::new(), Vec::new());
+    for (d, &x) in data.iter().zip(weights) {
+        src.extend(open_sources(std::slice::from_ref(d)));
+        w.resize(src.len(), weight_units(x));
+    }
+    if w.iter().all(|&x| x == ONE) {
+        w.clear();
+    }
+    (src, w)
+}
+
+/// `stream-plan --data <..> [--data-weight w] ... --read N [--seed 1]
+/// [--stream-stride 4]`: walks the order `train` would use (same seed, start
+/// at 0) without decoding anything until N records are read, and prints per
+/// source the records read, their share, and how often a record is read:
+/// on average and at most.
+pub fn cmd_stream_plan(args: &[String]) {
+    let (mut data, mut weights, mut n, mut seed, mut stride) = (Vec::new(), Vec::new(), 0u64, 1u64, 1u64);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
+        match a.as_str() {
+            "--data" => {
+                data.push(PathBuf::from(v()));
+                weights.push(1.0);
+            }
+            "--data-weight" => *weights.last_mut().expect("--data-weight follows its --data") = v().parse().unwrap(),
+            "--read" => n = v().parse().unwrap(),
+            "--seed" => seed = v().parse().unwrap(),
+            "--stream-stride" => stride = v().parse().unwrap(),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let (src, w) = open_weighted(&data, &weights);
+    let (mut got, mut most) = (vec![0u64; src.len()], vec![0u64; src.len()]);
+    let (mut total, mut pass) = (0u64, 0u64);
+    'all: loop {
+        for (s, c, k) in pass_order(&src, &w, seed ^ 0xF00D, pass) {
+            if total >= n {
+                break 'all;
+            }
+            let (s, len) = (s as usize, src[s as usize].chunk_len(c as usize));
+            let mix = (s as u64).wrapping_mul(0x9E37_79B9) ^ (c as u64).wrapping_mul(0x85EB_CA6B);
+            let m = (len + stride - 1 - (k + mix) % stride) / stride;
+            got[s] += m;
+            total += m;
+            most[s] = most[s].max(k / stride + 1);
+        }
+        pass += 1;
+    }
+    println!("total {total} passes {pass} sources {}", src.len());
+    for (i, s) in src.iter().enumerate() {
+        println!("{} {} {:.6} {:.4} {} {}", got[i], s.positions(), got[i] as f64 / total as f64, got[i] as f64 / s.positions() as f64, most[i], s.name());
+    }
 }
 
 /// `stream --data <..>... [--shuffle-buffer N] [--threads 1] [--seed 1]`:
@@ -479,6 +578,40 @@ mod tests {
             ids.sort();
             assert_eq!(ids, (0..total).collect::<Vec<_>>(), "threads {threads}");
         }
+    }
+
+    #[test]
+    fn weights_set_the_shares_and_repeat_late() {
+        // Two sources of 100 chunks of 40 records; the first at weight w.
+        let source = |base: u32| -> Arc<dyn ChunkSource> { Arc::new(Mem((0..100).map(|c| (0..40).map(|i| rec(base + 40 * c + i)).collect()).collect())) };
+        for (w, passes, most) in [(0.4f64, 5usize, 1u32), (0.5, 8, 1), (1.4, 5, 2), (2.0, 2, 1), (1.0, 4, 1)] {
+            let mut want = Vec::new();
+            for threads in [0, 1, 3] {
+                let mut s = Stream::weighted(vec![source(0), source(4000)], vec![weight_units(w), ONE], 0, threads, 7, 4);
+                let per_pass = 1000.0 * (w + 1.0);
+                let mut out = Vec::new();
+                s.batch(&mut out, (per_pass * passes as f64).round() as usize);
+                let mut seen = vec![0u32; 8000];
+                out.iter().for_each(|r| seen[u32::from_le_bytes(r[..4].try_into().unwrap()) as usize] += 1);
+                let (a, b) = seen.split_at(4000);
+                let share = a.iter().sum::<u32>() as f64 / out.len() as f64;
+                assert!((share - w / (w + 1.0)).abs() < 0.01, "weight {w}: share {share}");
+                assert!(*a.iter().max().unwrap() <= most && *b.iter().max().unwrap() <= 2, "weight {w}: a record read too often");
+                if threads == 0 {
+                    want = out;
+                } else {
+                    assert!(want == out, "weight {w}: {threads} threads change the stream");
+                }
+            }
+        }
+        // Weight 1 is the plain stream.
+        let run = |w: Vec<u64>| {
+            let mut out = Vec::new();
+            Stream::weighted(vec![source(0), source(4000)], w, 500, 0, 7, 4).batch(&mut out, 9000);
+            out
+        };
+        assert!(run(Vec::new()) == run(vec![ONE, ONE]));
+        assert!(run(Vec::new()) != run(vec![ONE, ONE / 2]));
     }
 
     #[test]

@@ -56,6 +56,11 @@ Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
   RNG stream (from `--seed`), so the run is deterministic and shuffle /
   mirror draws are unchanged; `seen` and `--epoch-size` count kept
   positions. The epoch line logs the dropped fraction.
+- `--data-weight W` after a `--data`: that source's chunks are visited W times
+  per pass (default 1; needs `--epoch-size`). Unread chunks and records come
+  first, so nothing repeats before the source is used up. Without the option
+  the stream is unchanged. `stream-plan` (same options, `--read N`) prints
+  each source's share and repeats without training.
 - `buckets --data D... [--source LABEL] [--max-per-file N] [--wdl-skip 1,2,4]
   [--threads N]`: the distribution over the 8 output (material) buckets per
   file, per source and overall (the trainer's bucket function), with the

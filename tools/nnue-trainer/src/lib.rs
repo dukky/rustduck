@@ -2702,11 +2702,16 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
+    let mut data_weights = Vec::<f64>::new(); // `--data-weight`, one per --data
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
         match a.as_str() {
-            "--data" => data.push(PathBuf::from(v())),
+            "--data" => {
+                data.push(PathBuf::from(v()));
+                data_weights.push(1.0);
+            }
+            "--data-weight" => *data_weights.last_mut().expect("--data-weight follows its --data") = v().parse().unwrap(),
             "--val" => val_path = Some(PathBuf::from(v())),
             "--out" => out = PathBuf::from(v()),
             "--hidden" => sh.h = v().parse().unwrap(),
@@ -2761,8 +2766,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     assert!(!factorise || sh.kb > 1, "--factorise needs a king-bucket layout with KB > 1");
     let fac = Fac::new(sh, factorise);
     let wd_active = wd_active.unwrap_or(sh.kb > 1);
-    let streaming = shuffle_buffer.is_some() || stride > 1 || stream::wanted(&data);
-    let sources = if streaming { stream::open_sources(&data) } else { Vec::new() };
+    let weighted = data_weights.iter().any(|&w| w != 1.0);
+    let streaming = shuffle_buffer.is_some() || stride > 1 || weighted || stream::wanted(&data);
+    let (sources, source_weights) = if streaming { stream::open_weighted(&data, &data_weights) } else { Default::default() };
+    assert!(!weighted || epoch_size > 0, "--data-weight needs --epoch-size");
     if epoch_size == 0 {
         epoch_size = if streaming {
             sources.iter().map(|s| s.positions()).sum()
@@ -2871,8 +2878,11 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let loader = {
         let mut feed: Box<dyn Feeder> = if streaming {
             let cap = shuffle_buffer.unwrap_or(stream::DEFAULT_BUFFER);
+            if weighted {
+                println!("data weights {data_weights:?}");
+            }
             println!("streaming {} sources, shuffle buffer {cap}, stride {stride}, {loader_threads} decoder threads", sources.len());
-            Box::new(stream::Stream::with_stride(sources, cap, loader_threads, seed ^ 0xF00D ^ seen, stride))
+            Box::new(stream::Stream::weighted(sources, source_weights, cap, loader_threads, seed ^ 0xF00D ^ seen, stride))
         } else {
             Box::new(Feed::new(data, seed ^ 0xF00D ^ seen))
         };
@@ -3281,7 +3291,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 
 pub fn cli(gpu: Option<&MakeBackend>) {
     let args = head_args(std::env::args().skip(1).collect());
-    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|shuffle-check|buckets> ... (see the module docs)";
+    let usage = "usage: nnue-trainer <convert|shuffle|train|eval|fen-eval|permute|scalecheck|rescale|pack|unpack|stream|stream-plan|shuffle-check|buckets> ... (see the module docs)";
     let (cmd, rest) = args.split_first().unwrap_or_else(|| panic!("{usage}"));
     match cmd.as_str() {
         "convert" => cmd_convert(rest),
@@ -3299,6 +3309,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "unpack" => packed::cmd_unpack(rest),
         "shuffle-check" => stream::cmd_shuffle_check(rest),
         "stream" => stream::cmd_stream(rest),
+        "stream-plan" => stream::cmd_stream_plan(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
