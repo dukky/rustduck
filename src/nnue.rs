@@ -1854,6 +1854,7 @@ impl<L: Layout> NnueState<L> {
 
     /// Rebuild from scratch and reset the stack to one entry. The finny table
     /// stays: its entries hold for the net, whatever the position.
+    pub(crate) fn ply(&self) -> usize { self.top }
     pub(crate) fn refresh(&mut self, board: &Board) {
         self.top = 0;
         let stack = self.stack.get_mut();

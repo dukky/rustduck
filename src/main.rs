@@ -12,6 +12,7 @@ mod movegen;
 mod nnue;
 mod picklist;
 mod psqt;
+mod rel;
 mod search;
 mod syzygy;
 mod tt;
@@ -957,6 +958,7 @@ impl Board {
             self.fullmove_number += 1;
         }
         self.side_to_move = self.side_to_move.opposite();
+        if let Some(st) = self.nnue.as_ref() { crate::rel::probe_push(st.ply(), &self.bb) }
 
         Undo {
             captured,
@@ -1482,6 +1484,7 @@ fn main() {
 }
 
 fn uci_main() {
+    rel::probe_init();
     let input = spawn_input_reader();
     let mut board = Board::new();
     board.set_startpos();

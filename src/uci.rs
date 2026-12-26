@@ -665,6 +665,11 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", total_nodes * 1000 / ms);
     println!("NNUE SIMD       : {}", crate::nnue::simd_name());
+    #[allow(static_mut_refs)]
+    if let Some(p) = unsafe { crate::rel::PROBE.as_ref() } {
+        let f = |x: u64| x as f64 / p.n[1] as f64;
+        println!("rel: evals/node {:.3} makes/node {:.3} | per eval: diffs {:.3}, changes {:.2}, plies {:.2}, refreshes {:.3}", p.n[1] as f64 / total_nodes as f64, p.n[0] as f64 / total_nodes as f64, f(p.n[2]), f(p.n[3]), f(p.n[5]), f(p.n[4]));
+    }
     // Last line in the short form OpenBench's client parses.
     println!("{} nodes {} nps", total_nodes, total_nodes * 1000 / ms);
     flush_stdout();

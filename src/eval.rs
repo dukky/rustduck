@@ -1111,6 +1111,7 @@ pub(crate) const NNUE_EVAL_DIV: i32 = 2;
 /// The net's eval for the side to move, in engine units (`st` = `board.nnue`).
 #[inline(always)]
 pub(crate) fn nnue_for_side(board: &Board, st: &crate::nnue::NnueState) -> i32 {
+    if unsafe { crate::rel::KIND } != 0 { crate::rel::probe_eval(st.ply(), &board.bb) }
     st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / NNUE_EVAL_DIV
 }
 
