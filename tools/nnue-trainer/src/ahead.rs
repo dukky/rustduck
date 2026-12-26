@@ -57,6 +57,12 @@ pub fn target(r: &Rec) -> Option<f32> {
     (t != 0).then(|| (t - 1) as f32 / 65534.0)
 }
 
+/// Stores `t` (0 to 1, White's view) as the record's score target.
+#[inline]
+pub fn set_target(r: &mut Rec, t: f32) {
+    r[28..30].copy_from_slice(&(1 + (t * 65534.0).round() as u16).to_le_bytes());
+}
+
 impl Ahead {
     pub const OFF: Ahead = Ahead { blend: 0.0, decay: 0.8, to_result: false };
 
@@ -91,7 +97,7 @@ impl Ahead {
             let own = p(&recs[i]);
             let g = if n > 0.0 { x / n } else { own };
             let t = (1.0 - self.blend) * own + self.blend * g;
-            recs[i][28..30].copy_from_slice(&(1 + (t * 65534.0).round() as u16).to_le_bytes());
+            set_target(&mut recs[i], t);
             if self.to_result {
                 x = (1.0 - self.decay) * own + self.decay * x;
             } else {

@@ -82,6 +82,7 @@ mod remap;
 mod simd;
 pub mod stream;
 pub mod wide;
+pub mod teacher;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -3008,6 +3009,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
     let mut data_weights = Vec::<f64>::new(); // `--data-weight`, one per --data
     let mut look = ahead::Ahead::OFF; // `ahead.rs`
+    let mut teach = teacher::Teacher::default(); // `teacher.rs`
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -3063,6 +3065,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--shuffle-buffer" => shuffle_buffer = Some(v().parse().unwrap()),
             "--loader-threads" => loader_threads = v().parse().unwrap(),
             "--stream-stride" => stride = v().parse().unwrap(),
+            "--teacher-scores" => teach.dir = Some(PathBuf::from(v())),
+            "--teacher-mix" => teach.mix(&v()),
             "--ahead-blend" | "--ahead-decay" | "--ahead-end" => look.option(a, &v()),
             other => panic!("unknown option {other}"),
         }
@@ -3077,6 +3081,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (sources, source_weights) = if streaming { stream::open_weighted(&data, &data_weights) } else { Default::default() };
     assert!(look == ahead::Ahead::OFF || streaming, "--ahead-blend needs packed game-ordered data");
     let sources = ahead::wrap(sources, look);
+    assert!(teach.dir.is_none() || (streaming && look == ahead::Ahead::OFF), "--teacher-scores needs packed data and no --ahead-blend");
+    let sources = teach.wrap(sources);
     assert!(!weighted || epoch_size > 0, "--data-weight needs --epoch-size");
     if epoch_size == 0 {
         epoch_size = if streaming {
@@ -3645,6 +3651,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "shuffle-check" => stream::cmd_shuffle_check(rest),
         "stream" => stream::cmd_stream(rest),
         "stream-plan" => stream::cmd_stream_plan(rest),
+        "teacher-score" => teacher::cmd_teacher_score(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
