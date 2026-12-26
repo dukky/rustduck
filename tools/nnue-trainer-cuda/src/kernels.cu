@@ -52,6 +52,20 @@ __device__ __forceinline__ float sq01(float z) {
 }
 __device__ __forceinline__ float dsq01(float z) { return (z > 0.f && z < 1.f) ? 2.0f * z : 0.0f; }
 
+// --threats (nnue_trainer::MAX_THREATS, THREAT_FEATURES): per sample up to
+// MT threat features in thr[j * MT ..], thrn[j] of them; W_t (TF x H1,
+// feature-major, after the heads in `rest`) adds q_w1(W_t[f][q]) to the
+// head's z1[q] for every active f, after b1 + W1 x (features in list order).
+// wthr = null: off.
+#define MT 16
+#define TF 768
+__device__ __forceinline__ float add_threats(float z, const float *wthr, const uint16_t *thr, const uint8_t *thrn, int j, int q) {
+    if (!wthr) return z;
+    const uint16_t *t = thr + (size_t)j * MT;
+    for (int i = 0, n = thrn[j]; i < n; i++) z += q_w1(wthr[(size_t)t[i] * H1 + q]);
+    return z;
+}
+
 struct GSample {
     uint16_t f[2][32];
     uint8_t n, bucket;
@@ -345,7 +359,8 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
                                                               const int8_t *qw, const float *wf, float *gout,
                                                               float *loss, float *hs,
                                                               float *hin, float *dacc, int H, int buckets, int hd,
-                                                              float l1) {
+                                                              float l1, const float *wthr, const uint16_t *thr,
+                                                              const uint8_t *thrn) {
     int j = blockIdx.x, t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -431,7 +446,7 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
             for (int l = lane; l < nin; l += 32) z += in_s[l] * r[l];
         }
         for (int o = 16; o; o >>= 1) z += __shfl_down_sync(0xffffffff, z, o);
-        if (lane == 0) z1s[q] = b1[q] + z;
+        if (lane == 0) z1s[q] = add_threats(b1[q] + z, wthr, thr, thrn, j, q);
     }
     __syncthreads();
     if (t < 32) {
@@ -566,7 +581,9 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                                                                 float *__restrict__ hs, const uint8_t *__restrict__ hin8,
                                                                 float *__restrict__ dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
-                                                                const uint32_t *grp, float *pr, int chunks) {
+                                                                const uint32_t *grp, float *pr, int chunks,
+                                                                const float *wthr, const uint16_t *thr,
+                                                                const uint8_t *thrn) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -672,7 +689,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                 for (int s = 0; s < HG; s++) {
                     float zz = z[i][s];
                     for (int o = 16; o; o >>= 1) zz += __shfl_down_sync(0xffffffff, zz, o);
-                    if (lane == 0 && s < cnt) z1s[s][q] = b1[q] + zz;
+                    if (lane == 0 && s < cnt) z1s[s][q] = add_threats(b1[q] + zz, wthr, thr, thrn, js[s], q);
                 }
             }
         }
@@ -1118,6 +1135,19 @@ extern "C" __global__ void reduce_head(const float *ph, float *grest, int H, int
     float sm = 0.0f;
     for (int k = 0; k < chunks; k++) sm += ph[(size_t)k * nh + i];
     grest[H + buckets * 2 * H + buckets + i] = sm;
+}
+
+// --threats: W_t gradient (straight through q_w1): element (f, q) = sum of
+// dz1[q] over the samples with feature f active, in sample order
+// (tlist[toff[f] .. toff[f + 1]], built by the host). Written into the rest
+// gradient at W_t's offset (gt); adam_flat then treats it as any head param.
+extern "C" __global__ void backward_threats(const float *hs, const uint32_t *toff, const uint32_t *tlist, float *gt) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= TF * H1) return;
+    int f = i / H1, q = i % H1;
+    float s = 0.0f;
+    for (uint32_t u = toff[f], e = toff[f + 1]; u < e; u++) s += hs[(size_t)tlist[u] * HS + H1 + H2 + q];
+    gt[i] = s;
 }
 
 // ---------------------------------------------------------------- AdamW
