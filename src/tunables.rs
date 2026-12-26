@@ -200,7 +200,9 @@ tunables! {
     // Slope at depth 8, changing by Shallow per halving and Deep per doubling of the depth;
     // captures pay CapturePct % of it. Not searched above Skip + SkipStep * (depth - 1) bits / 1024.
     // Budget = 2: only the cost (the old prunes stay); 3: only the skipping (the old reductions stay).
-    budget, "Budget", 0, 0, 3;
+    // 4: all rules as they are, but a quiet with fewer than BgSure bits is not reduced.
+    budget, "Budget", 0, 0, 4;
+    bg_sure, "BgSure", 3584, 0, 20000;
     bg_base, "BgBase", 0, -6144, 4096;
     bg_slope, "BgSlope", 330, 0, 2048;
     bg_shallow, "BgShallow", 175, -1024, 1024;

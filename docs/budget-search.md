@@ -35,3 +35,11 @@ at random BEFORE any rule sees them, so moves main never searches are in the log
 - Stop a verdict match early only for a loss: upper end of the range below 0 after 2,000 games.
 - **Time cost:** more than 3% fewer nodes a second than main must be paid for in the timed match.
 - Every setting that is played gets listed, winners and losers.
+
+## Second question, registered 26 Dec 11:50 UTC, before any game with it: sparing the surest moves
+
+Separate from the bet above; its marks do not change. All rules stay as on main; a quiet that would be reduced is searched at full depth if the model gives it
+fewer than 3.5 bits (p above about 9%). On held-out openings that is 0.3% of the reduced quiets, holds 24% of those that beat alpha (172 seen), with 3.2 false alarms for each,
+for an estimated +4% on the cost of reduced quiets. Free perfect knowledge of the same moves is worth +62.8 [+49.9, +75.9] at 50,000 nodes (other branch), so +5 to +10 is possible.
+
+- One setting (`Budget=4`, 3.5 bits), 3,000 games at 100,000 nodes against main. Below 0: dead. +4 or more: a timed match. In between: 3,000 more games, then the same two lines at 0 and +4.

@@ -2453,7 +2453,7 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     let by_budget = crate::tunables::budget() != 0 && !in_check;
-    let skip_by_budget = by_budget && crate::tunables::budget() != 2;
+    let skip_by_budget = by_budget && matches!(crate::tunables::budget(), 1 | 3);
     futile_node &= node_futility <= alpha && !skip_by_budget;
     // Moves the picker has handed out, searched or not.
     let mut seen = 0usize;
@@ -2681,7 +2681,7 @@ fn negamax_body(
 
         // Budget search: the move's probability decides, instead of the four
         // prunes below and the late move reductions.
-        let late = (by_budget && idx > 0).then(|| {
+        let move_odds = (by_budget && idx > 0 && (crate::tunables::budget() != 4 || quiet && depth >= 3)).then(|| {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let child = engine.tt.probe(early);
             let all = picker.maps.all;
@@ -2711,7 +2711,7 @@ fn negamax_body(
                 full: fullness(board),
             }
         });
-        if let Some(late) = &late {
+        if let Some(late) = &move_odds {
             if !pv_node
                 && skip_by_budget
                 && best > -(MATE_SCORE - 1000)
@@ -2888,7 +2888,7 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if let Some(late) = late.as_ref().filter(|_| crate::tunables::budget() != 3) {
+            let reduction = if let Some(late) = move_odds.as_ref().filter(|_| crate::tunables::budget() <= 2) {
                 let child = if gives_check { late.eval } else { -engine.eval_cache.eval(board, child_key) - alpha };
                 let cost = late.cost(late.odds(if crate::tunables::bg_plain() == 0 { &crate::budget_weights::AFTER } else { &crate::budget_weights::AFTER_PLAIN }, Some(child)), idx < engine.search_params.lmr_min_move_index);
                 let spare = crate::tunables::bg_spare();
@@ -2934,7 +2934,14 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let r = whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth);
+                match &move_odds {
+                    Some(l) if r > 0 => {
+                        let child = if gives_check { l.eval } else { -engine.eval_cache.eval(board, child_key) - alpha };
+                        if crate::budget::Late::bits(l.odds(&crate::budget_weights::AFTER, Some(child))) < crate::tunables::bg_sure() { 0 } else { r }
+                    }
+                    _ => r,
+                }
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
