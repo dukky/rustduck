@@ -1500,7 +1500,7 @@ type PieceBBs = [[u64; 6]; 2];
 /// context for the pieces in `bb`. Refreshing applies only the difference
 /// between `bb` and the new position, then stores the result back.
 #[derive(Clone, Copy)]
-#[repr(C, align(64))]
+#[repr(C, align(4096))]
 struct CacheEntry {
     acc: [i16; H],
     bb: PieceBBs,
