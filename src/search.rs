@@ -2891,7 +2891,15 @@ fn negamax_body(
             let reduction = if let Some(late) = late.as_ref().filter(|_| crate::tunables::budget() != 3) {
                 let child = if gives_check { late.eval } else { -engine.eval_cache.eval(board, child_key) - alpha };
                 let cost = late.cost(late.odds(if crate::tunables::bg_plain() == 0 { &crate::budget_weights::AFTER } else { &crate::budget_weights::AFTER_PLAIN }, Some(child)));
-                whole_plies(cost, depth)
+                let spare = crate::tunables::bg_spare();
+                if spare & 1 != 0 && !quiet
+                    || spare & 2 != 0 && idx < engine.search_params.lmr_min_move_index
+                    || spare & 4 != 0 && prune_exempt
+                {
+                    0
+                } else {
+                    whole_plies(cost, depth)
+                }
             } else if quiet
                 && !in_check
                 && depth >= engine.search_params.lmr_min_depth

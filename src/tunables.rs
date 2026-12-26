@@ -212,6 +212,9 @@ tunables! {
     // Bits count up to this for the cost; BgPlain = 1: weights that ignore the child's table entry.
     bg_most, "BgMost", 30720, 2048, 30720;
     bg_plain, "BgPlain", 0, 0, 1;
+    // Never reduced, for finding out where a loss comes from: 1 captures, 2 the first moves as in
+    // the old rule, 4 killers and the counter move.
+    bg_spare, "BgSpare", 0, 0, 7;
     bg_capture_pct, "BgCapturePct", 100, 0, 250;
 }
 
