@@ -78,6 +78,8 @@ tunables! {
     bb_lmr_oracle, "BbLmrOracle", 0, 0, 30;
     bb_prune_oracle, "BbPruneOracle", 0, 0, 30;
     bb_oracle_hit, "BbOracleHit", 100, 0, 100;
+    bb_rescue, "BbRescue", 0, 0, 2;
+    bb_rescue_margin, "BbRescueMargin", 0, -500, 500;
     bb_skip_depth, "BbSkipDepth", 0, 0, 30;
     bb_red_depth, "BbRedDepth", 3, 0, 30;
     bb_clear_red, "BbClearRed", 0, -4096, 4096;

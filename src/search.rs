@@ -2122,7 +2122,15 @@ pub(crate) mod bb {
         let undo = board.make_move(mv);
         let ck = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(ck);
-        let v = -ask(board, rep_stack, ck, depth - 1, -alpha, mv, cut);
+        let v = match crate::tunables::bb_rescue() {
+            0 => -ask(board, rep_stack, ck, depth - 1, -alpha, mv, cut),
+            1 => -ask(board, rep_stack, ck, 0, -alpha, mv, cut),
+            // The net alone, freed of its cost: the static value after the move.
+            _ => ORACLE.with_borrow_mut(|o| {
+                let e = o.get_or_insert_with(make);
+                if board.is_in_check(board.side_to_move) { alpha } else { -e.eval_cache.eval(board, ck) - crate::tunables::bb_rescue_margin() }
+            }),
+        };
         rep_stack.pop();
         board.undo_move(mv, undo);
         v > alpha
