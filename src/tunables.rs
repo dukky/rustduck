@@ -75,6 +75,7 @@ tunables! {
     bb_far_base, "BbFarBase", 40, 0, 2000;
     bb_far_step, "BbFarStep", 40, 0, 2000;
     bb_qs_free, "BbQsFree", 0, 0, 1;
+    bb_lmr_oracle, "BbLmrOracle", 0, 0, 30;
     bb_skip_depth, "BbSkipDepth", 0, 0, 30;
     bb_red_depth, "BbRedDepth", 3, 0, 30;
     bb_clear_red, "BbClearRed", 0, -4096, 4096;

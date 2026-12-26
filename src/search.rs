@@ -2105,6 +2105,16 @@ pub(crate) mod bb {
     pub(crate) fn new_game() {
         ORACLE.with_borrow_mut(|o| if let Some(e) = o { e.tt.clear(); e.eval_cache.clear(); e.corr.clear(); });
     }
+    /// Null-window answer of the other engine (nodes not counted): the score for the side to move.
+    #[inline(never)]
+    pub(crate) fn ask(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32, beta: i32, prev: Move, cut: bool) -> i32 {
+        ORACLE.with_borrow_mut(|o| {
+            let e = o.get_or_insert_with(make);
+            let mut s = Search::new(None);
+            s.helper = true;
+            negamax(board, depth, beta - 1, beta, 1, &mut s, e, rep_stack, key, Some(prev), true, None, cut)
+        })
+    }
     /// Value of the position by a search of `depth` plies in another engine's tables; its nodes are not counted.
     #[inline(never)]
     pub(crate) fn oracle(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32) -> i32 {
@@ -2937,6 +2947,9 @@ fn negamax_body(
             } else {
                 0
             };
+            let reduction = if reduction > 0 && crate::tunables::bb_lmr_oracle() != 0 && !search.helper
+                && depth >= crate::tunables::bb_lmr_oracle()
+                && -bb::ask(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node) > alpha { 0 } else { reduction };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
