@@ -36,7 +36,7 @@ at random BEFORE any rule sees them, so moves main never searches are in the log
 - **Time cost:** more than 3% fewer nodes a second than main must be paid for in the timed match.
 - Every setting that is played gets listed, winners and losers.
 
-## Second question, registered 26 Dec 11:50 UTC, before any game with it: sparing the surest moves
+## Second question, registered 26 Dec 11:33 UTC, before any game with it: sparing the surest moves
 
 Separate from the bet above; its marks do not change. All rules stay as on main; a quiet that would be reduced is searched at full depth if the model gives it
 fewer than 3.5 bits (p above about 9%). On held-out openings that is 0.3% of the reduced quiets, holds 24% of those that beat alpha (172 seen), with 3.2 false alarms for each,
