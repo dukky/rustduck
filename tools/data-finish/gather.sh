@@ -5,7 +5,8 @@
 set -euo pipefail
 V=~/rustduck-data/vssh S=~/rustduck-data/dssh FULL=111374446; want=$1; shift; sum=0 i=0; [ "$want" = 0 ] && want=$FULL
 O='$HOME/rustduck-data/finish-1226'
-on() { local h=$1; shift; if [ "$h" = desktop ]; then DSSH_TIMEOUT=3000 $S "$@"; else $V "$h" "$@" < /dev/null; fi; }
+LOW='renice -n 19 $$ > /dev/null; ' TWO='taskset -cp 0-1 $$ > /dev/null; '   # lowest priority; two threads on the desktop
+on() { local h=$1; shift; if [ "$h" = desktop ]; then DSSH_TIMEOUT=3000 $S "$LOW$TWO$1"; else $V "$h" "$LOW$1" < /dev/null; fi; }
 $S "mkdir -p $O"'; [ $(df --output=avail -BG / | tail -1 | tr -dc 0-9) -ge 26 ]' || { echo "desktop: too little space"; exit 1; }
 for h in "$@"; do
   left=$((want - sum)); [ "$left" -gt 0 ] || break
@@ -23,7 +24,7 @@ for h in "$@"; do
   sum=$((sum + n)); echo "part$k from $h: $n positions, total $sum"
 done
 # the hard side: whole files in name order, the last one cut (the stats files give each file's count)
-DSSH_TIMEOUT=3000 $S "set -e; O=$O; P=~/datafinish/packer; left=$sum; : > \$O/hard.txt
+DSSH_TIMEOUT=3000 $S "$LOW$TWO""set -e; O=$O; P=~/datafinish/packer; left=$sum; : > \$O/hard.txt
 for f in ~/rustduck-data/vps/900001-20dec/*.rfp; do
   [ \$left -gt 0 ] || break
   n=\$(grep -oE '[0-9]+ positions gz' \${f%.rfp}.stats | cut -d' ' -f1)

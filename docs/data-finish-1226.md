@@ -94,3 +94,9 @@ byte for byte as a server does.
 finish against hard: +3.9% (-4.5 to +13.2) on the positions that training would keep, -0.2% (-7.0 to +7.6) on all. For scale: doubling the nodes of hard takes
 14% off. So the labels are not measurably better, and a "yes" would have to come from better games. That makes a gain of 10 Elo less likely. The design, the marks and the games
 stay as written: label error has predicted nets badly here before.
+
+## The set, 26 December 18:18 UTC
+
+840,000 games, **80,867,763 positions** (4,980 nodes a move, finished depth 8.54, draws 43.3%), stopped at 17:15 UTC and not topped up. The hard side is cut to the same number:
+five whole files of 20 December and the first 762,337 positions of a sixth. Every file was read back and its count is right. With fewer positions, learning by heart starts a little earlier, so
+a "no" is slightly weaker; the marks stay.
