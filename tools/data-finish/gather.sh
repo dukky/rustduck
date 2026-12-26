@@ -9,7 +9,8 @@ for h in "$@"; do
   left=$([ "$want" = 0 ] && echo 0 || echo $((want - sum))); [ "$want" != 0 ] && [ "$left" -le 0 ] && break
   n=$($V "$h" "cd ~/datafinish/s2225/done && { ls *.gz | sort -n | xargs cat | gunzip; } | { [ $left = 0 ] && cat || awk 'NR <= $left'; } | tee >(wc -l > ../count) | nice ~/datafinish/packer pack ../all.rfp - > ../pack.log 2>&1; sleep 1; grep -q '0 unparsed lines, 0 invalid' ../pack.log && cat ../count" < /dev/null | tr -d ' ')
   [ -n "$n" ] || { echo "$h: packing failed"; exit 1; }
-  k=$((++i)); $V "$h" 'cat ~/datafinish/s2225/all.rfp' < /dev/null | $S "cat > ~/rustduck-data/finish-1226/part$k.rfp"
+  k=$((++i)); t=$(mktemp); $V "$h" 'cat ~/datafinish/s2225/all.rfp' < /dev/null > "$t"
+  $S true && scp -q -o BatchMode=yes -o ConnectTimeout=10 "$t" "${DESKTOP:?user@host of the desktop}:rustduck-data/finish-1226/part$k.rfp" < /dev/null; rm -f "$t"
   a=$($V "$h" 'sha256sum < ~/datafinish/s2225/all.rfp' < /dev/null); b=$($S "sha256sum < ~/rustduck-data/finish-1226/part$k.rfp" < /dev/null)
   [ "$a" = "$b" ] || { echo "$h: copy differs"; exit 1; }
   sum=$((sum + n)); echo "part$k $n positions, total $sum"
