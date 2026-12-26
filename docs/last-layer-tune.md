@@ -85,3 +85,28 @@ appears (Elo of the whole damage, seen through each part; the matches say about 
 - Then the centre moves once, from all 36,000 games, and plays today's net: 20,000 pairs at 25,000 nodes, openings 40,000 to 59,999, used by nothing before. Interval above 0: the
   normal long gate. Otherwise closed, whatever the middle value.
 - Expected, simulated: with 2 Elo to be had the tuned layer gains about 1.1 and the match shows it 19% of the time; with 3 Elo 1.9 and 43%; with 5 Elo 3.4 and 81%.
+
+## A longer last attempt on this net: worked out, not recommended (26 December, 22:30 UTC)
+
+Round 2: the 24,000 new games alone gave 45.9 (mark 40), the layer moved once, and the match gave +0.82 [-1.17, +2.80] in 40,000 games. Is there more to find?
+
+- **The two rounds do not agree.** Each had a high sum (46.6 and 45.9), but they point different ways: the sum of products of their z is 2.4, chance is 0 +- 5.7, and 2.5 Elo to be had would give
+  about 20. With wrong signs the same games give 32.4 +- 8.5, so the noise is reckoned rightly. The mark on the sum alone was too weak a test.
+- **What is left:** 0.9 to 1.4 Elo on average, about 1 chance in 6 of 2 or more, none worth naming of 4 (from the slopes and the match, for four different beliefs beforehand).
+- **Best design for one night:** all games around today's net, pooled with the 36,000 there are; one move (three moves gain nothing more); step 10, not 7 (twice the information a game; both players lose about 30 Elo,
+  and the loss still grew with the square there); 48,000 games of tuning and a match of 80,000, about 5.3 hours.
+- **It would gain about 1 Elo and the match would prove it 31% of the time, 16 to 26% if small gains were likelier to begin with.** Nothing between 20% and 40% of the games for tuning changes that by more than 2 points.
+
+**For the next big net** (simulated, step 10, one move; Elo gained on average):
+
+| to be had | 12,000 games | 24,000 | 48,000 | 96,000 |
+|---|---|---|---|---|
+| 2 | 0.9 | 1.2 | 1.4 | 1.7 |
+| 3 | 1.6 | 2.1 | 2.4 | 2.6 |
+| 5 | 3.2 | 3.8 | 4.3 | 4.5 |
+| 8 | 5.8 | 6.7 | 7.2 | 7.5 |
+
+So: two separate rounds of 24,000 games at step 10 (about 2 hours on 16 cores), go on only if they agree with each other (sum of products of z), one move, one match. More than 48,000 games of tuning is not worth it.
+The known-answer check has to be repeated at step 10 first; the sizes h come from it.
+
+**Openings.** Used here: 0 to 27,999 (tunes and checks) and 40,000 to 59,999 (match) of the file of 60,000. Unused: 28,000 to 39,999, and the other file of 40,000, which shares none with it (this work has not used it; the card's tunes of search constants have used parts).
