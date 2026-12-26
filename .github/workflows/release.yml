@@ -55,7 +55,7 @@ jobs:
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, os: linux,   tier: aarch64,   cpu: "",        ext: "" }
           # Built on an Intel Mac: GitHub had no arm64 Mac to give for 20 minutes and more on 24 and 26 Dec 2026
           # ("not acquired by Runner"), which failed the whole run. The builder cannot run the file (`cross`), so
-          # it must be run on an arm64 Mac before the release is published; the `arm64-check` job tries to.
+          # it must be run on an arm64 Mac by hand before the release is published (docs/ccrl-submission.md).
           - { runner: macos-15-intel,   target: aarch64-apple-darwin,      os: macos,   tier: arm64,     cpu: "",        ext: "", cross: true }
           # Intel Macs: every Mac that runs a supported macOS has AVX2.
           - { runner: macos-15-intel,   target: x86_64-apple-darwin,       os: macos,   tier: x86-64,    cpu: x86-64-v3, ext: "" }
@@ -270,28 +270,6 @@ jobs:
           name: release-files
           path: out/
           if-no-files-found: error
-
-  # The arm64 Mac file on an arm64 Mac, if GitHub has one. Nothing waits for it: without it, run `bench` by hand.
-  arm64-check:
-    needs: collect
-    runs-on: macos-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-files
-          path: files
-      - name: Bench and perft
-        run: |
-          f=$(ls files/*-macos-arm64)
-          chmod +x "$f"
-          python3 scripts/check_bench.py --engine "./$f"
-          printf 'perfttest\nquit\n' | "./$f" | tail -1 | tee /dev/stderr | grep -qE 'summary ([0-9]+)/\1 passed'
-          echo "### $(basename "$f"): bench and perft passed on an arm64 Mac" >> "$GITHUB_STEP_SUMMARY"
 
   # Should an x86-64-v4 (AVX-512 at compile time) build ship next to v3? Both
   # are built on one AVX-512 runner, checked for identical bench nodes, and
