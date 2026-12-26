@@ -2034,11 +2034,14 @@ fn negamax(
         (alpha, floor) = (0, 0);
     }
     // One call site, so the body is inlined and its 13 arguments stay put.
-    negamax_body(
+    // A node may add to the helper's correction for its own subtree: its siblings must not see that.
+    let help_off = search.help_off[ply];
+    let score = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
-    )
-    .max(floor)
+    );
+    search.help_off[ply] = help_off;
+    score.max(floor)
 }
 
 /// negamax after the draw and repetition checks.
