@@ -442,7 +442,7 @@ For refactors:
 ## Current strategic priorities
 See `plan.md` for the live version (its Status table is the source of truth; the dated log up to 12 Dec 2026 is
 `docs/archive/plan-log-2026-12-12.md`). Before relying on an older "closed" or "ruled out", check
-[`docs/claims-audit-2026-12-22.md`](docs/claims-audit-2026-12-22.md). In short (2026-12-22, 3697 self-tested CCRL-scale, not an official CCRL rating):
+[`docs/claims-audit-2026-12-22.md`](docs/claims-audit-2026-12-22.md). In short (2026-12-26, 3714.6 self-tested CCRL-scale, not an official CCRL rating):
 1. Release 1.1 when a pre-registered ladder's lower bound is >= 3700 (1.0 shipped 13 Dec), then CCRL Blitz top 10 (3758 on the 12 Dec list).
 2. **The Clover 9.1 gap** (22 Dec): +11 at 100k nodes a move, about -10 at 500k and 2M, **-48 at 10+0.1**. Speed explains
    part of it (Clover ~1.36x faster in CI matches before the 22 Dec speed merge), not clearly all of it. The older "fixed ~2x per-node cost"

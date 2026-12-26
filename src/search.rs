@@ -1642,22 +1642,40 @@ fn aspiration_search(
     // Widening step per fail; it grows by AspirationWidenGrowthPct % per fail
     // (default 0: linear widening, the original rule).
     let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
+    let mut fails = 0;
     loop {
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
         if !result.2 || d < 4 {
             return result;
         }
-        if result.0 <= alpha {
-            alpha = (alpha - widen).max(-INF);
-            widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
-            continue;
+        let failed_low = result.0 <= alpha;
+        if !failed_low && result.0 < beta {
+            return result;
         }
-        if result.0 >= beta {
-            beta = (beta + widen).min(INF);
-            widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
-            continue;
+        fails += 1;
+        if failed_low {
+            alpha = -widened_edge(-alpha, -result.0, widen, fails);
+        } else {
+            beta = widened_edge(beta, result.0, widen, fails);
         }
-        return result;
+        widen = (widen + widen * crate::tunables::aspiration_widen_growth_pct() / 100).min(INF);
+    }
+}
+
+/// Fails of one iteration that widen the window step by step; the next ones
+/// open the failed side.
+const ASPIRATION_STEP_FAILS: u32 = 6;
+
+/// The new place of a window edge that `score` failed (written for the upper
+/// edge; the lower one passes negated values). Small misses move it by `step`.
+/// The side opens at once when the score is a tablebase result or a mate, and
+/// after many fails: both lie far beyond the edge, and stepping there took
+/// hundreds of searches.
+fn widened_edge(edge: i32, score: i32, step: i32, fails: u32) -> i32 {
+    if fails > ASPIRATION_STEP_FAILS || score >= syzygy::TB_WIN - MAX_PLY as i32 {
+        INF
+    } else {
+        (edge + step).min(INF)
     }
 }
 
@@ -1770,6 +1788,12 @@ fn clock_limits(
     (adjusted as u64, hard)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Root searches on this thread, retries included.
+    static ROOT_SEARCHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 fn search_root(
     board: &mut Board,
     depth: i32,
@@ -1781,6 +1805,8 @@ fn search_root(
     root_moves: &mut Vec<Move>,
     rep_stack: &mut Vec<u64>,
 ) -> (i32, Option<Move>, bool) {
+    #[cfg(test)]
+    ROOT_SEARCHES.with(|n| n.set(n.get() + 1));
     let alpha_orig = alpha;
     let root_entry = engine.tt.probe(key);
     let mut tt_move = root_entry.and_then(|e| e.best);
@@ -3786,6 +3812,37 @@ mod tests {
         for full in [-22, 0, 7, 22] {
             assert_eq!(by_fullness(200, full), 200 + 2 * crate::tunables::margin_full_pct() * full / 22);
         }
+    }
+
+    #[test]
+    fn window_edges_step_for_small_misses_and_open_for_far_ones() {
+        for fails in 1..=ASPIRATION_STEP_FAILS {
+            assert_eq!(widened_edge(120, 150, 40, fails), 160);
+            assert_eq!(-widened_edge(-80, -50, 40, fails), 40);
+        }
+        assert_eq!(widened_edge(120, 150, 40, ASPIRATION_STEP_FAILS + 1), INF);
+        let tb = syzygy::TB_WIN - MAX_PLY as i32;
+        assert_eq!(widened_edge(120, tb - 1, 40, 1), 160);
+        assert_eq!(widened_edge(120, tb, 40, 1), INF);
+        assert_eq!(widened_edge(120, MATE_SCORE - 5, 40, 1), INF);
+        assert_eq!(-widened_edge(120, MATE_SCORE - 5, 40, 1), -INF);
+    }
+
+    /// A mate appearing at depth 9 to 14 restarted these searches about 700
+    /// times per depth.
+    #[test]
+    fn a_new_mate_does_not_restart_the_search_hundreds_of_times() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let mut engine = EngineState::new();
+            let mut board = Board::new();
+            for fen in ["6Q1/5pp1/4b1k1/7p/2pp4/3P3q/4P2P/5K2 w - - 1 49", "k7/8/8/3K4/2Q5/8/8/8 w - - 0 1"] {
+                handle_position(&format!("position fen {fen}"), &mut board, &mut engine);
+                ROOT_SEARCHES.with(|n| n.set(0));
+                assert!(handle_go("go depth 14", &mut board, &mut engine).is_some());
+                let n = ROOT_SEARCHES.with(|n| n.get());
+                assert!((14..14 * 9).contains(&n), "{fen}: {n} root searches");
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]
