@@ -22,7 +22,7 @@ scores only (weights add to 1 over what is left of the game), or running into th
 
 **Where whole games exist.** 84.9% of the training pool is still in game order and can be relabelled while it is read: own files other than pool8 (27.7%) and Lc0 2024 (57.2%).
 pool8 (15.1%) was shuffled position by position; its order is gone. The packed format has no game marks, but in 3.9M sampled neighbours a new game always shows
-as a different result, more pieces or more than 16 changed squares (a handful of doubtful pairs per million in Lc0). Scores and results are stored from White's side, so no signs turn.
+as a different result, more pieces or more than 16 changed squares (doubtful pairs: about 600 per million in Lc0, next to none in own data). Scores and results are stored from White's side, so no signs turn.
 
 **Check** (12,000 searches of 1M nodes, one position per game; 11,822 used). Chosen on the first half: scores only, d = 0.7, b = 1/4. Change of squared error against the deep search, second half:
 
