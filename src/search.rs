@@ -1977,7 +1977,7 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
-fn negamax(
+pub(crate) fn negamax(
     board: &mut Board,
     depth: i32,
     alpha: i32,
@@ -2826,6 +2826,12 @@ fn negamax_body(
             } else {
                 0
             };
+            if quiet && reduction > 0 && depth >= 6 && engine.oracle.is_some() && !search.stop {
+                crate::help::label(
+                    board, undo, engine, search.nodes, rep_stack, child_key, mv, depth, alpha, !cut_node,
+                    [reduction, idx as i32, quiet_history, quiet_continuation, cut_node as i32, pv_node as i32, improving as i32, static_eval.unwrap_or(0) - alpha, tt_move.is_some() as i32, prune_exempt as i32, gives_check as i32],
+                );
+            }
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 

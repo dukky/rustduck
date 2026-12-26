@@ -159,3 +159,31 @@ fn small_search(board: &mut Board, o: &mut Oracle, rep_stack: &[u64], key: u64) 
     let quiet = !in_check && mv.promotion().is_none() && !is_capture_move(board, mv);
     Some(Answer { score, mv, depth, quiet, ready: 0 })
 }
+
+/// One line for a sampled late quiet: would it beat alpha at full depth? Judged by the helper's own tables, not counted.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn label(
+    board: &mut Board, undo: crate::Undo, engine: &mut EngineState, nodes: u64, rep_stack: &mut Vec<u64>, child_key: u64, mv: Move, depth: i32, alpha: i32, cut: bool, f: [i32; 11],
+) {
+    let pm = crate::tunables::help_label() as u64;
+    if pm == 0 || alpha.abs() > 2000 {
+        return;
+    }
+    let Some(mut o) = engine.oracle.take() else { return };
+    let mut x = child_key ^ nodes.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    if x % 100_000 < pm {
+        let raw = board.is_in_check(board.side_to_move);
+        let child_eval = if raw { 0 } else { -o.eng.eval_cache.eval(board, child_key) - alpha };
+        let mut s = Search::new(None);
+        let v = -crate::search::negamax(board, depth - 1, -alpha - 1, -alpha, 1, &mut s, &mut o.eng, rep_stack, child_key, Some(mv), true, None, cut);
+        o.nodes += s.nodes;
+        board.undo_move(mv, undo);
+        let fen = crate::datagen::board_to_fen(board);
+        let _ = board.make_move(mv);
+        eprintln!("Q|{}|{}|{}|{}|{}|{}|{:?}", fen, crate::move_to_uci(mv), depth, alpha, v - alpha, child_eval, f);
+    }
+    engine.oracle = Some(o);
+}
