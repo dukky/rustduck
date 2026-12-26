@@ -66,3 +66,8 @@ a flat reduction that ignores the probability did as well (-10 +-17) as the redu
   (bench 146525 off, 116961 on; one depth 16 search). Read once, when both parts are complete.
 - **Closes it:** an estimate below +4. (Below 0 dead; 0 to +4 not worth its time per node.)
 - **Earns more:** +4 or above. Then, in this order: measure the time per node and make it cheap (it must cost less than 3%), one tune of the skipping line only (at most 4 values), one timed match.
+
+## Second question, result (26 Dec 13:18 UTC): dead
+
+Sparing the surest moves: **-2.2 [-8.8, +4.4]**, 3,000 games at 100,000 nodes (W703 D1575 L722). Below 0, closed by its mark. It fits the other branch's oracle that knows 35% of these moves
+and never raises a false alarm: only +10.4 [-1.5, +22.3].
