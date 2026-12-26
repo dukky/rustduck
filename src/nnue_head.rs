@@ -1321,6 +1321,18 @@ pub(crate) mod kernels {
         ($dot:expr, $v:expr, $a0:expr, $a1:expr, $b0:expr, $b1:expr, $w:expr, $x:expr, $i:expr, $sum:ident) => {{
             let z = _mm256_setzero_si256();
             let i: usize = $i;
+            if !$dot {
+                // Clamped in 16 bits: narrowing to clamp and widening again takes
+                // six more shuffles, for which Intel cores have one port. `a` in
+                // 0..=255, `b` from above only: with b < 0 the product is <= 0 and
+                // the last step makes it 0. (64ab + 2^14) >> 15 = (ab + 256) >> 9.
+                let top = _mm256_set1_epi16(255);
+                let a0 = _mm256_slli_epi16::<6>(_mm256_max_epi16(_mm256_min_epi16($a0, top), z));
+                let a1 = _mm256_slli_epi16::<6>(_mm256_max_epi16(_mm256_min_epi16($a1, top), z));
+                let y0 = _mm256_mulhrs_epi16(a0, _mm256_min_epi16($b0, top));
+                let y1 = _mm256_mulhrs_epi16(a1, _mm256_min_epi16($b1, top));
+                _mm256_storeu_si256($x.as_mut_ptr().add(i) as *mut __m256i, _mm256_packus_epi16(y0, y1)); // chunks in `slot` order
+            } else {
             let (pa, pb) = (_mm256_packus_epi16($a0, $a1), _mm256_packus_epi16($b0, $b1));
             let (a0h, a1h) = (_mm256_unpacklo_epi8(z, pa), _mm256_unpackhi_epi8(z, pa));
             let (b0, b1) = (_mm256_unpacklo_epi8(pb, z), _mm256_unpackhi_epi8(pb, z));
@@ -1345,6 +1357,7 @@ pub(crate) mod kernels {
             let y = _mm256_packus_epi16(_mm256_mulhi_epu16(a0h, b0), _mm256_mulhi_epu16(a1h, b1));
             let v = _mm256_avg_epu8(y, z); // chunks in `slot` order
             _mm256_storeu_si256($x.as_mut_ptr().add(i) as *mut __m256i, v);
+            }
         }};
     }
 
