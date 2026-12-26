@@ -1,0 +1,71 @@
+{
+ "openbench_test": 164,
+ "games": 19200,
+ "engine": "27c9db71",
+ "Q": 3.1,
+ "params": {
+  "DeepLmr1024": {
+   "tuned": 0.721,
+   "chance_sd": 83.926,
+   "z": 0.01,
+   "overlap": -48,
+   "used": 0
+  },
+  "DeepLmrPct": {
+   "tuned": -3.564,
+   "chance_sd": 2.518,
+   "z": -1.42,
+   "overlap": 0,
+   "used": -4
+  },
+  "DeepCutNode1024": {
+   "tuned": 174.684,
+   "chance_sd": 104.907,
+   "z": 1.67,
+   "overlap": 0,
+   "used": 176
+  },
+  "DeepTtPv1024": {
+   "tuned": -73.403,
+   "chance_sd": 104.907,
+   "z": -0.7,
+   "overlap": -80,
+   "used": 0
+  },
+  "DeepNmp1024": {
+   "tuned": 618.858,
+   "chance_sd": 188.833,
+   "z": 3.28,
+   "overlap": -96,
+   "used": 528
+  },
+  "DeepSeMargin16": {
+   "tuned": -4.098,
+   "chance_sd": 1.888,
+   "z": -2.17,
+   "overlap": -1,
+   "used": -5
+  },
+  "DeepSeDouble": {
+   "tuned": 7.615,
+   "chance_sd": 5.875,
+   "z": 1.3,
+   "overlap": 4,
+   "used": 12
+  },
+  "DeepSePathX4": {
+   "tuned": -1.454,
+   "chance_sd": 0.629,
+   "z": -2.31,
+   "overlap": 0,
+   "used": -1
+  },
+  "DeepSeVerify": {
+   "tuned": 0.178,
+   "chance_sd": 0.42,
+   "z": 0.42,
+   "overlap": 0,
+   "used": 0
+  }
+ }
+}
