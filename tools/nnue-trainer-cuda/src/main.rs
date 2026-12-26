@@ -803,6 +803,48 @@ struct RelState {
     part: DBuf<f32>,
 }
 
+/// `NNUE_CUDA_REL_CHECK=N`: steps 1, N + 1, ... compare the relation kernels with the host.
+fn rel_check(step: u64) -> bool {
+    std::env::var("NNUE_CUDA_REL_CHECK").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| n > 0 && step % n == 1 % n)
+}
+
+impl RelState {
+    /// The relation sums `rel_forward` left in `acc`, against `rel::add` (same rows and order).
+    fn check_forward(&self, x: &RelSlot, acc: &DBuf<f32>, n: usize, h: usize) {
+        let (mut p, mut a) = (vec![0.0f32; self.p.n], vec![0.0f32; n * 2 * h]);
+        self.p.down_at(0, &mut p);
+        acc.down_at(0, &mut a);
+        let (half, w) = (h / 2, rel::width(h) / 2);
+        let (mut worst, mut top) = (0.0f32, 0.0f32);
+        for (j, r) in x.rels[..n].iter().enumerate() {
+            let mut want = vec![0.0f32; 2 * h];
+            rel::add(&p, h, r, &mut want);
+            for i in (0..2 * h).filter(|i| i % half < w) {
+                worst = worst.max((want[i] - a[j * 2 * h + i]).abs());
+                top = top.max(want[i].abs());
+            }
+        }
+        eprintln!("rel-check forward: {n} samples, {} relations, max diff {worst:.2e} of {top:.2e}", x.total / 2);
+    }
+
+    /// The row gradients against `rel::back` on the same dacc.
+    fn check_backward(&self, x: &RelSlot, dacc: &DBuf<f32>, n: usize, h: usize) {
+        let (mut g, mut d) = (vec![0.0f32; self.g.n], vec![0.0f32; n * 2 * h]);
+        self.g.down_at(0, &mut g);
+        dacc.down_at(0, &mut d);
+        let mut want = vec![0.0f32; g.len()];
+        for (j, r) in x.rels[..n].iter().enumerate() {
+            for c0 in [0, h / 2] {
+                // SAFETY: `want` is the whole row block, dacc has 2H values a sample.
+                unsafe { rel::back(want.as_mut_ptr(), h, r, d[j * 2 * h..].as_ptr(), c0, h / 2) };
+            }
+        }
+        let worst = want.iter().zip(&g).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        let off = want.iter().zip(&g).filter(|(a, b)| (*a == &0.0) != (*b == &0.0)).count();
+        eprintln!("rel-check backward: {} rows, {} segments, max diff {worst:.2e} of {:.2e}, zero on one side only {off}", x.nrow, x.nseg, want.iter().fold(0.0f32, |m, a| m.max(a.abs())));
+    }
+}
+
 /// Pairs per gradient segment (kernels.cu `rel_backward`).
 const RSEG: usize = 256;
 
@@ -1263,6 +1305,10 @@ impl Backend for GpuTrainer {
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
             assert!(f2 && rw % 32 == 0, "--rel needs forward2");
             launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw)]);
+            if rel_check(opt.step) {
+                ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                r.check_forward(x, &self.acc, n, h);
+            }
         }
         launch(fwd, (n as u32, 1), fthreads as u32, st, &fargs);
         mark(2);
@@ -1307,6 +1353,10 @@ impl Backend for GpuTrainer {
             let tiles = (rw as u32).div_ceil(128);
             launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);
             launch(k.rel_reduce, (tiles, x.nrow as u32), 128, st, &[P(r.part.ptr), P(x.rows.ptr), P(r.g.ptr), I(rw)]);
+            if rel_check(opt.step) {
+                ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                r.check_backward(x, &self.dacc, n, h);
+            }
         }
         launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
         mark(4);

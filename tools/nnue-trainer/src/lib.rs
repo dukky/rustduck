@@ -2036,8 +2036,10 @@ fn dequantize(bytes: &[u8], sh: Shape) -> Vec<f32> {
                 QB
             } else if i < sh.head_off() {
                 QA * QB
-            } else {
+            } else if i < sh.rel_off() {
                 HEAD_Q
+            } else {
+                QA
             };
             q / scale
         })
@@ -3725,6 +3727,7 @@ mod tests {
                 assert_eq!(std::fs::metadata(&path).unwrap().len() as usize, sh.file_bytes());
                 let (back, _) = load_net(&path, sh.buckets, sh.kb);
                 assert_eq!(back.len(), sh.len());
+                assert_eq!(back, dequantize(&quantize(&p, sh), sh));
                 assert!((ro..n).all(|i| (back[i] - p[i]).abs() < 0.51 / QA));
                 for q in [path.clone(), side_path(&path, "rel")] {
                     std::fs::remove_file(q).unwrap();

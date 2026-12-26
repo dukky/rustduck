@@ -317,3 +317,10 @@ than one unit from `f*w`. `--plain` disables this.
 per 1% on val17x2, the size of typical candidate gains), so a fixed-scale
 comparison is only as good as the normaliser. `eval --best-scale` profiles
 the scale out instead (loss at the loss-optimal factor).
+
+## Extra inputs (off by default; `docs/net-inputs-1226.md`)
+
+- `--threats`, `--pawns`, `--wide`: sparse features whose rows (H1 values) are added to the head's first layer; rows in `<net>.thr`.
+- `--rel full|kinds` with `--rel-width W`: relation inputs (which piece attacks or defends which) into `W` of the accumulator's columns; rows in `<net>.rel`, i16 at 255.
+
+Give the same flags to `train`, `eval` and `fen-eval`. A net without its rows file loads with zero rows. In the CUDA trainer `NNUE_CUDA_THR_CHECK=N` and `NNUE_CUDA_REL_CHECK=N` compare the kernels with the host every N batches.
