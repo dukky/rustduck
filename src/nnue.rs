@@ -1117,6 +1117,8 @@ pub(crate) struct Network {
     head: Option<Box<head::HeadNet>>,
     /// Relation rows, for a net trained with `--rel` (`crate::rel`).
     rel: Option<Box<crate::rel::Rows>>,
+    /// First-layer rows, for a net trained with `--wide` (`crate::wide`).
+    wide: Option<Box<crate::wide::Rows>>,
     /// The feature weights as narrow rows: filled at load when every
     /// weight fits (`auto_kind`), else empty unless `FtStore` asks for it.
     ft8: I8Rows,
@@ -1149,10 +1151,14 @@ impl Network {
 
     fn decode(bytes: &[u8], kb: usize, reorder: bool) -> Result<Self, String> {
         if bytes.len() > net_bytes(kb) {
-            // Relation rows follow the net; they keep the file's neuron order, so the net does too.
+            // Extra rows follow the net; they keep the file's neuron order, so the net does too.
             let (net, rows) = bytes.split_at(net_bytes(kb));
             let mut net = Self::decode(net, kb, false)?;
-            net.rel = Some(Box::new(crate::rel::Rows::from_bytes(rows)?));
+            if rows.len() == crate::wide::BYTES {
+                net.wide = Some(Box::new(crate::wide::Rows::from_bytes(rows)?));
+            } else {
+                net.rel = Some(Box::new(crate::rel::Rows::from_bytes(rows)?));
+            }
             return Ok(net);
         }
         let n = kb * INPUTS * H;
@@ -1259,6 +1265,7 @@ impl Network {
             small_out,
             head,
             rel: None,
+            wide: None,
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
             auto: ROW_I16,
@@ -1325,6 +1332,7 @@ impl Network {
             small_out: self.small_out,
             head: self.head.clone(),
             rel: self.rel.clone(),
+            wide: self.wide.clone(),
             ft8: I8Rows::empty(),
             ft_kind: self.ft_kind,
             auto: self.auto,
@@ -1930,6 +1938,16 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn evaluate_board(&self, board: &Board) -> i32 {
         let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
+        if let Some(rows) = &self.net.wide {
+            self.materialise();
+            let acc = &self.accs.borrow()[self.top];
+            let (us, them) = (&acc.v[stm as usize], &acc.v[1 - stm as usize]);
+            let (net, b) = (&*self.net, bucket(pieces));
+            let sum = if head::SKIP { 0 } else { output_sum(net, b, us, them) };
+            let off = rows.sum(&board.bb, stm == Color::Black);
+            let h = net.head.as_ref().expect("HEAD net without head").forward_off(b, us, them, &off);
+            return head::finish(net.out_b[b], sum, h, EVAL_LIMIT);
+        }
         let Some(rel) = &self.net.rel else { return self.evaluate(stm, pieces) };
         self.materialise();
         let mut acc = self.accs.borrow()[self.top].clone();

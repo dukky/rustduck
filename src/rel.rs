@@ -66,7 +66,7 @@ pub(crate) fn index(full: bool, ca: usize, ka: usize, a: usize, cv: usize, kv: u
 pub(crate) type Pair = [u8; 6];
 
 #[inline(always)]
-fn attacks(c: usize, k: usize, s: usize, occ: u64) -> u64 {
+pub(crate) fn attacks(c: usize, k: usize, s: usize, occ: u64) -> u64 {
     match k {
         0 => PAWN_ATTACKERS[1 - c][s],
         1 => KNIGHT_ATTACKS[s],

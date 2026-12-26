@@ -51,7 +51,7 @@ const _: () = assert!(H1 == 16 || H1 == 32);
 #[allow(dead_code)]
 const NV: usize = H1 / 8;
 /// Export scale of every head parameter in the trainer's net file.
-const HEAD_Q: f32 = 8192.0;
+pub(crate) const HEAD_Q: f32 = 8192.0;
 /// Pairwise inputs per perspective, and in all.
 const HALF: usize = H / 2;
 const N_IN: usize = H;
@@ -62,7 +62,7 @@ const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
 /// i16 words the head adds to the net file.
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).
-const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+pub(crate) const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
 /// L1 neurons that feed L2.
 const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
@@ -186,6 +186,21 @@ impl HeadNet {
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
             self.l1_rest(b, &s.x.0, &s.nnz[..n])
+        })
+    }
+
+    /// `forward` with `off` added to z1 (`crate::wide`).
+    pub(crate) fn forward_off(&self, b: usize, us: &[i16; H], them: &[i16; H], off: &[i32; H1]) -> f32 {
+        SCRATCH.with(|s| {
+            // SAFETY: as in `forward`.
+            let s = unsafe { &mut *s.get() };
+            let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
+            let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+            let mut z1 = kernels::l1(self, b, &s.x.0, &s.nnz[..n]);
+            for (x, y) in z1.iter_mut().zip(off) {
+                *x += *y;
+            }
+            self.rest(b, &z1)
         })
     }
 
