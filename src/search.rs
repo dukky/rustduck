@@ -2185,6 +2185,10 @@ fn negamax_body(
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
+        // Read only after the evaluation, and rarely enough to be far away.
+        if let Some(mv) = prev_move {
+            crate::tt::prefetch_line(&engine.counter_moves[color_index(board.side_to_move)][mv.from() as usize][mv.to() as usize]);
+        }
         tt_entry
             .and_then(|entry| entry.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
