@@ -1,6 +1,7 @@
 mod bitboard;
 mod book;
 mod cycle;
+mod diag;
 mod datagen;
 mod emit;
 mod eval;
@@ -1621,6 +1622,7 @@ fn uci_main() {
             continue;
         }
         if cmd == "quit" {
+            diag::dump();
             break;
         }
         if cmd == "stop" {

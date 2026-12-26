@@ -172,7 +172,7 @@ impl QuietList {
     /// The largest word of a non-empty list.
     #[cfg(not(target_feature = "avx2"))]
     #[inline(always)]
-    fn largest(&self) -> i32 {
+    pub(crate) fn largest(&self) -> i32 {
         let mut best = [DEAD; BLOCK];
         for block in self.keys.chunks_exact(BLOCK).take(self.len.div_ceil(BLOCK)) {
             for (b, &k) in best.iter_mut().zip(block) {
@@ -184,7 +184,7 @@ impl QuietList {
 
     #[cfg(target_feature = "avx2")]
     #[inline(always)]
-    fn largest(&self) -> i32 {
+    pub(crate) fn largest(&self) -> i32 {
         use std::arch::x86_64::*;
         // SAFETY: AVX2 is enabled for the whole build. `keys` is aligned to
         // 64 bytes, and the blocks holding `len <= PICK_CAP` entries are in it.
@@ -204,6 +204,13 @@ impl QuietList {
         }
     }
 
+    #[inline(always)]
+    fn scan(&self) -> i32 {
+        if crate::diag::CNT { crate::diag::add(55, 1); crate::diag::add(56, self.len.div_ceil(16)); }
+        if crate::diag::TWICE_SCAN { std::hint::black_box(self.largest()); }
+        self.largest()
+    }
+
     /// The move `take_best` gives next if the list stays as it is. The scan
     /// is not wasted: `take_best` then starts from its result.
     #[inline]
@@ -211,7 +218,7 @@ impl QuietList {
         if self.len == 0 {
             return None;
         }
-        self.ahead = self.largest();
+        self.ahead = self.scan();
         Some(self.mv(PICK_CAP - 1 - (self.ahead as usize & (PICK_CAP - 1))))
     }
 
@@ -221,7 +228,7 @@ impl QuietList {
         if self.len == 0 {
             return None;
         }
-        let best = if self.ahead == DEAD { self.largest() } else { self.ahead };
+        let best = if self.ahead == DEAD { self.scan() } else { self.ahead };
         self.ahead = DEAD;
         let i = PICK_CAP - 1 - (best as usize & (PICK_CAP - 1));
         let mv = self.mv(i);

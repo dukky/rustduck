@@ -889,10 +889,34 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    d: DiagPick,
+}
+
+#[derive(Default)]
+struct DiagPick { site: usize, sees: usize, looked: bool, bad_stage: bool, good: usize, bad: usize, taken: usize, exact: usize, first: bool }
+
+/// (no recapture at all, some recapture exists but the sign is settled)
+fn diag_class(board: &Board, mv: Move) -> (bool, bool) {
+    let v = see(board, mv);
+    let k = |sq: u8| board.squares[sq as usize].map_or(0, |p| piece_value(p.kind));
+    let won = if mv.is_en_passant() { 100 } else { k(mv.to()) } + mv.promotion().map_or(0, |p| piece_value(p) - 100);
+    let placed = mv.promotion().map_or(k(mv.from()), piece_value);
+    (v == won, won >= placed)
 }
 
 impl Drop for MovePicker {
     fn drop(&mut self) {
+        if crate::diag::CNT {
+            use crate::diag::add;
+            let d = &self.d;
+            if d.site == 3 {
+                add(27, d.good); add(28, d.taken); add(29, d.exact);
+            } else if d.site == 0 {
+                if !d.looked { add(32, d.sees); }
+                add(33, d.good); add(34, d.taken); add(35, d.exact); add(36, d.bad);
+                if d.bad_stage { add(37, d.bad); }
+            }
+        }
         // SAFETY: `bufs` is initialised by `new`, taken only here, and not
         // used after `drop` (its `ManuallyDrop` glue does nothing).
         let bufs = unsafe { std::mem::ManuallyDrop::take(&mut self.bufs) };
@@ -941,6 +965,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            d: DiagPick::default(),
         };
 
         let b = &mut **picker.bufs;
@@ -962,6 +987,39 @@ impl MovePicker {
             lost[3] = guarded & (v[0] | v[1] | v[2]);
             lost[4] = guarded & (v[0] | v[1] | v[2] | v[3]);
         }
+        let site = crate::diag::SITE.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        if crate::diag::CNT {
+            use crate::diag::add;
+            picker.d.site = site;
+            add(2 + site, 1);
+            add(48, b.unscored_quiets.len());
+            add(49, !b.unscored_quiets.is_empty() as usize);
+            let mut seen = 0u64;
+            let mut tiers: Vec<i32> = Vec::new();
+            for &mv in moves.iter() {
+                if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 { continue; }
+                add(8 + site, 1);
+                picker.d.sees += 1;
+                let (free, sign) = diag_class(board, mv);
+                let again = seen >> mv.to() & 1 != 0;
+                seen |= 1 << mv.to();
+                let good = see(board, mv) >= 0;
+                if good {
+                    picker.d.good += 1;
+                    let v = board.squares[mv.to() as usize].map_or(100, |p| piece_value(p.kind));
+                    tiers.push(if v == 330 { 320 } else { v });
+                } else { picker.d.bad += 1; }
+                if site == 0 {
+                    add(16, free as usize);
+                    add(17, (maps.all & (1 << mv.from() | 1 << mv.to()) == 0) as usize);
+                    add(18, sign as usize); add(19, again as usize);
+                    add(20, (maps.pawn >> mv.to() & 1 != 0 && !good) as usize);
+                } else if site == 3 {
+                    add(24, free as usize); add(25, sign as usize); add(26, again as usize);
+                }
+            }
+            picker.d.exact = tiers.iter().filter(|&t| tiers.iter().filter(|&u| u == t).count() > 1).count();
+        }
         for mv in moves.iter().copied() {
             if (lost[mover_kind(board, mv)] >> mv.to()) & 1 != 0 {
                 debug_assert!(see(board, mv) < 0);
@@ -970,6 +1028,7 @@ impl MovePicker {
             // Queen promotions are tactical: ordered (and pruned) with the
             // captures by SEE, never treated as quiets.
             let see_score = see(board, mv);
+            if crate::diag::TWICE_SEE { std::hint::black_box(see(board, std::hint::black_box(mv))); }
             // Both capture-only callers discard the entire losing stage.
             // TT moves above still use the caller's own SEE threshold.
             if captures_only && see_score < 0 {
@@ -990,7 +1049,19 @@ impl MovePicker {
     /// Out of line: most calls of `next` do not come here.
     #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
+        if crate::diag::CNT { crate::diag::add(50, 1); crate::diag::add(51, self.bufs.unscored_quiets.len()); self.d.first = true; }
+        if crate::diag::TWICE_SCORE {
+            let n = self.bufs.unscored_quiets.len();
+            self.score_quiets_with(board, engine, Kernel::best());
+            // SAFETY: the kernels only read the list; its length is put back.
+            unsafe { self.bufs.unscored_quiets.set_len(std::hint::black_box(n)) };
+        }
         self.score_quiets_with(board, engine, Kernel::best());
+        if crate::diag::TWICE_FIRST {
+            let b = &mut **self.bufs;
+            let l = if b.priority_quiets.len() > 0 { &mut b.priority_quiets } else { &mut b.quiets };
+            if l.len() > 0 { std::hint::black_box(l.largest()); }
+        }
     }
 
     /// `score_quiets` with the given kernel (a scalar one for pawn history).
@@ -1137,11 +1208,26 @@ impl MovePicker {
             }
         }
 
+        if crate::diag::CNT { self.d.looked = true; }
         if let Some(mv) = take_best(&mut self.bufs.good_captures) {
+            if crate::diag::CNT { self.d.taken += 1; }
             return Some((mv, Stage::GoodCapture));
         }
         if !self.bufs.unscored_quiets.is_empty() {
             self.score_quiets(board, engine);
+        }
+        if crate::diag::CNT {
+            use crate::diag::add;
+            let b = &**self.bufs;
+            let (p, q) = (b.priority_quiets.len(), b.quiets.len());
+            if p + q > 0 {
+                add(54, 1);
+                if self.d.first {
+                    self.d.first = false;
+                    add(if p > 0 { 52 } else { 53 }, 1);
+                    add(57, if p > 0 { p } else { q }.div_ceil(16));
+                }
+            } else { self.d.bad_stage = true; }
         }
         self.bufs.priority_quiets.take_best()
             .map(|mv| (mv, Stage::PriorityQuiet))
@@ -2022,7 +2108,7 @@ fn negamax(
             board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
         );
     }
-    search.nodes += 1;
+    search.nodes += 1; crate::diag::add(0, 1);
     if search.should_stop() {
         cold_path();
         return 0;
@@ -2344,6 +2430,7 @@ fn negamax_body(
             cold_path();
             let see_threshold = probcut_beta - se;
             board.generate_legal_moves(true, &mut search.move_buf);
+            crate::diag::site(2);
             let mut picker = MovePicker::new(
                 board,
                 engine,
@@ -2356,6 +2443,7 @@ fn negamax_body(
                 &mut search.move_buf,
             );
             while let Some((mv, _)) = picker.next(board, engine) {
+                crate::diag::add(40, 1);
                 if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
@@ -2428,6 +2516,7 @@ fn negamax_body(
         }
         return 0;
     }
+    crate::diag::site(excluded.is_some() as u64);
     let mut picker = MovePicker::new(
         board,
         engine,
@@ -2691,7 +2780,9 @@ fn negamax_body(
             let attacked = picker.maps.all;
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
+            crate::diag::add(if safe { 41 } else { 42 }, 1);
             if !safe && !see_ge(board, mv, threshold) {
+                crate::diag::add(43, 1);
                 continue;
             }
         }
@@ -2709,12 +2800,14 @@ fn negamax_body(
             && depth <= crate::tunables::see_capture_max_depth()
             && idx > 0
             && best > -(MATE_SCORE - 1000)
+            && { crate::diag::add(44, 1); true }
             && !see_ge(
                 board,
                 mv,
                 -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
             )
         {
+            crate::diag::add(45, 1);
             continue;
         }
 
@@ -3028,7 +3121,7 @@ fn quiescence(
     }
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
-        search.nodes += 1;
+        search.nodes += 1; crate::diag::add(1, 1);
     }
     if search.should_stop() {
         cold_path();
@@ -3127,6 +3220,7 @@ fn quiescence(
             prefetch_child(key, board, mv, engine);
         }
     }
+    crate::diag::site(if in_check { 4 } else { 3 });
     let mut picker = MovePicker::new(
         board,
         engine,
@@ -3145,6 +3239,7 @@ fn quiescence(
 
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
+        if !in_check && stage == Stage::Tt { crate::diag::add(46, 1); }
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
         }
@@ -3635,6 +3730,11 @@ fn see(board: &Board, mv: Move) -> i32 {
 /// `min(gain[d], -A[d + 1])`, so the test alternates between
 /// `gain >= bound` and `gain <= bound`, flipping the bound's sign every ply.
 fn see_ge(board: &Board, mv: Move, threshold: i32) -> bool {
+    if crate::diag::TWICE_SEE_GE { std::hint::black_box(see_ge_once(board, std::hint::black_box(mv), threshold)); }
+    see_ge_once(board, mv, threshold)
+}
+
+fn see_ge_once(board: &Board, mv: Move, threshold: i32) -> bool {
     use crate::bitboard::{Onto, king_attacks, knight_attacks, pawn_attackers};
 
     if mv.is_castle() {
