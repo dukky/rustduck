@@ -2024,7 +2024,11 @@ pub(crate) mod kernels {
             for i in (0..HALF).step_by(64) {
                 let mut d = [lo; 8];
                 if T::PAIR != 0 {
-                    for &[a, s] in pairs {
+                    // Not a `for`: the compiler would unroll these few rounds.
+                    let (mut p, end) = (pairs.as_ptr(), pairs.as_ptr().add(pairs.len()));
+                    while p != end {
+                        let [a, s] = *p;
+                        p = own_pointer(p.add(1));
                         // Ask for each row's lines two steps ahead: with a dozen
                         // rows at once the hardware prefetcher keeps up on Zen 5
                         // but not on Intel servers. Not past the row's end:
@@ -2379,7 +2383,7 @@ pub(crate) mod kernels {
                         *a = dpbusd::<V>(*a, xv, _mm256_load_si256(w.add(q)));
                     }
                 }
-                p = p.add(F);
+                p = own_pointer(p.add(F)); // not to be unrolled, as in `l1_avx512`
             }
             let mut z = a[0];
             for a in &a[1..] {
@@ -2425,7 +2429,7 @@ pub(crate) mod kernels {
                 for (a, s) in a.iter_mut().zip(s) {
                     *a = _mm256_add_epi32(*a, _mm256_madd_epi16(s, ones));
                 }
-                p = p.add(K);
+                p = own_pointer(p.add(K)); // not to be unrolled, as in `l1_avx512`
             }
             for (a, fix) in a.iter_mut().zip(&m.fix) {
                 for f in fix {
