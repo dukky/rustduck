@@ -44,6 +44,13 @@ class Rounds(unittest.TestCase):
         t, _ = tune.estimate(rounds, 7, [0.01] * 7 + [0.02], 10)
         self.assertAlmostEqual(t[0], 2 * t[31], places=3)
 
+    def test_a_round_with_a_step_of_its_own(self):
+        """The same best place, 3 units away, seen with steps 7 and 10."""
+        def seen(c):
+            return ([0.0] * 32, [(4 * 0.01 * 3 * c * tune.SCORE_PER_ELO, 1e-10)] * 32, c)
+        t, _ = tune.estimate([seen(7)[:2], seen(10)], 7, 0.01, 10)
+        self.assertAlmostEqual(t[0], 3, places=2)
+
     def test_half_a_line_is_no_pair(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
             f.write("# start\nP 0 1 0.5 0 0 0 0 0 0 0 0.25 .\nP 1 1 0.5 0 0 0 0")

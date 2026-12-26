@@ -110,3 +110,15 @@ So: two separate rounds of 24,000 games at step 10 (about 2 hours on 16 cores), 
 The known-answer check has to be repeated at step 10 first; the sizes h come from it.
 
 **Openings.** Used here: 0 to 27,999 (tunes and checks) and 40,000 to 59,999 (match) of the file of 60,000. Unused: 28,000 to 39,999, and the other file of 40,000, which shares none with it (this work has not used it; the card's tunes of search constants have used parts).
+
+## Round 3, the last on this net: rules, fixed before its first game (26 December, 22:30 UTC)
+
+The owner decided to tune for longer. The simulation above only chose the design; its odds stand.
+
+- **Tuning: 80,000 games** at 25,000 nodes around today's net (pairs 18,000 to 57,999, seed 1228, skip 2,000: openings 20,000 to 59,999, partly used before, which does no harm in a tune), step 10.
+- **One move,** from all 116,000 tuning games, each with its own step; prior 2.9 as before. The +0.82 match has no part in it. Nothing is decided on the way: sums and agreement are only reported.
+- **One final match: 70,000 games,** tuned against today's net, 25,000 nodes, the first 35,000 openings of the other file (40,000, sharing none with the first), which this work has never used. One look, at the end.
+  A match cut off has no result; it is finished later or not reported.
+- **Interval above 0:** the normal long gate, which alone can merge. **Otherwise the last layer of this net is closed for good.** Earlier matches are not pooled with it.
+- Odds (simulated): the tuned layer gains about 1.1 Elo and the match, +-1.5, shows it 32% of the time; less if small gains were likelier to begin with. By how the games are split: 56,000 + 80,000 32%, 72,000 + 78,000 34%, 90,000 + 60,000 30%.
+- For the next net: gain and agreement after 36,000 and after 116,000 games say what a longer tune adds.

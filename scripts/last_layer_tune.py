@@ -8,7 +8,8 @@ log lines. This script says what to play and turns the logs into the next centre
   last_layer_tune.py round  STATE LOG...                 take in the finished round's logs, move the centre
   last_layer_tune.py show   STATE                        the estimates and how sure they are
   last_layer_tune.py damage DIRS IN.layer OUT.layer SIZE SEED USE    move every direction by SIZE, signs at random
-  last_layer_tune.py add    STATE FROM TO LOG...         take in pairs FROM to TO-1, played at the present centre; tells what they say alone
+  last_layer_tune.py add    STATE FROM TO [c=STEP] [at=start] LOG...   take in pairs FROM to TO-1, played at the present centre, or at=start around the base, by the
+                                                         tune's step or by c; tells what they say alone and how far they agree with those before
   last_layer_tune.py move   STATE OUT.layer              centre from everything taken in so far
   last_layer_tune.py elo    FROM TO LOG...               a match from the logs of all its machines
   last_layer_tune.py start  STATE key=value...           dirs= base= use= c= h= prior= pairs= seed= [estimator=above|part|result]
@@ -108,18 +109,19 @@ def slopes(pairs, buckets, seed, estimator):
 def estimate(rounds, c, h, prior):
     """Where the best is, from every round's centre and slopes: Elo is taken to fall off as h x squared
     distance in every direction, so a slope at a centre points at a place; the places are averaged by
-    their precision, with the start as one more witness. rounds: [(centre, [(slope, variance)])]."""
+    their precision, with the start as one more witness. rounds: [(centre, [(slope, variance)][, step if not c])]."""
     t, z = [], []
     n = len(rounds[0][0])
     for j in range(n):
-        k = 4 * (h[j * BUCKETS // n] if isinstance(h, list) else h) * c * SCORE_PER_ELO
+        unit = 4 * (h[j * BUCKETS // n] if isinstance(h, list) else h) * SCORE_PER_ELO
         top, weight, raw, raw_var = 0.0, 1 / prior ** 2, 0.0, 0.0
-        for centre, s in rounds:
+        for centre, s, *step in rounds:
+            k = unit * (step[0] if step else c)
             w = k * k / s[j][1]
             top += w * (centre[j] + s[j][0] / k)
             weight += w
-            raw += s[j][0]
-            raw_var += s[j][1]
+            raw += k * s[j][0] / s[j][1]
+            raw_var += k * k / s[j][1]
         t.append(top / weight)
         z.append(raw / math.sqrt(raw_var))
     return t, z
@@ -174,15 +176,28 @@ def main():
         s, first, last = load(a[1]), int(a[2]), int(a[3])
         if any(first < y and x < last for x, y in s.setdefault("taken", [])):
             sys.exit("some of these pairs are in already")
+        step, centre = s["c"], s["centre"]
+        for x in [x for x in a[4:] if x.startswith(("c=", "at="))]:
+            if x.startswith("c="):
+                step = float(x[2:])
+            elif x == "at=start":
+                centre = [0.0] * len(centre)
+            else:
+                sys.exit(f"{x}?")
+            a.remove(x)
         dirs, pairs = read_dirs(s["dirs"], s["use"]), read_pairs(a[4:], first, last)
         if len(pairs) != last - first:
             sys.exit(f"{len(pairs)} of {last - first} pairs: not taken in")
         new = slopes(pairs, [b for b, _ in dirs], s["seed"], s["estimator"])
-        s["rounds"].append([s["centre"], new])
+        old = estimate(s["rounds"], s["c"], s["h"], s["prior"])[1] if s["rounds"] else None
+        s["rounds"].append([centre, new, step])
         s["taken"].append([first, last])
         _, s["z"] = estimate(s["rounds"], s["c"], s["h"], s["prior"])
         save(a[1], s)
         print(f"pairs {first} to {last - 1} alone: sum of z squared {sum(x * x / v for x, v in new):.1f}, chance {len(new)} +- {math.sqrt(2 * len(new)):.0f}")
+        if old:
+            both = sum(z * x / math.sqrt(v) for z, (x, v) in zip(old, new))
+            print(f"agreement with the pairs before (sum of products of z): {both:.1f}, chance 0 +- {math.sqrt(sum(z * z for z in old)):.1f}")
     elif a[:1] == ["move"] and len(a) == 3:
         s = load(a[1])
         s["centre"], s["z"] = estimate(s["rounds"], s["c"], s["h"], s["prior"])
