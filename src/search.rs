@@ -2108,12 +2108,24 @@ pub(crate) mod bb {
     /// Null-window answer of the other engine (nodes not counted): the score for the side to move.
     #[inline(never)]
     pub(crate) fn ask(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32, beta: i32, prev: Move, cut: bool) -> i32 {
+        if depth <= 0 && crate::tunables::bb_prune_oracle() == 0 { return beta; }
         ORACLE.with_borrow_mut(|o| {
             let e = o.get_or_insert_with(make);
             let mut s = Search::new(None);
             s.helper = true;
             negamax(board, depth, beta - 1, beta, 1, &mut s, e, rep_stack, key, Some(prev), true, None, cut)
         })
+    }
+    /// Would this quiet, about to be pruned, beat alpha at full depth?
+    #[inline(never)]
+    pub(crate) fn rescue(board: &mut Board, rep_stack: &mut Vec<u64>, key: u64, depth: i32, alpha: i32, mv: Move, cut: bool, engine: &EngineState) -> bool {
+        let undo = board.make_move(mv);
+        let ck = child_hash(key, board, mv, undo, &engine.zobrist);
+        rep_stack.push(ck);
+        let v = -ask(board, rep_stack, ck, depth - 1, -alpha, mv, cut);
+        rep_stack.pop();
+        board.undo_move(mv, undo);
+        v > alpha
     }
     /// Value of the position by a search of `depth` plies in another engine's tables; its nodes are not counted.
     #[inline(never)]
@@ -2562,6 +2574,8 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
+    let saver = crate::tunables::bb_prune_oracle() != 0 && !search.helper && !pv_node && !in_check && depth >= crate::tunables::bb_prune_oracle();
+    if saver { futile_node = false; }
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2691,6 +2705,7 @@ fn negamax_body(
                 0
             };
 
+        let mut saved = false;
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2715,11 +2730,11 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
-            if idx >= limit.max(1) {
+            if idx >= limit.max(1) && !(saver && { saved = saved || bb::rescue(board, rep_stack, key, depth, alpha, mv, !cut_node, engine); saved }) {
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if crate::tunables::lmp_hist_mul_16() == 0 && !saver {
                     picker.bufs.quiets.clear();
                 }
                 continue;
@@ -2747,7 +2762,7 @@ fn negamax_body(
             let futility_value = static_eval.map_or(i32::MAX, |se| {
                 se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full) + history_margin
             });
-            if futility_value <= alpha {
+            if futility_value <= alpha && !saved && !(saver && { saved = bb::rescue(board, rep_stack, key, depth, alpha, mv, !cut_node, engine); saved }) {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
@@ -2788,7 +2803,7 @@ fn negamax_body(
             let attacked = picker.maps.all;
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
-            if !safe && !see_ge(board, mv, threshold) {
+            if !safe && !see_ge(board, mv, threshold) && !saved && !(saver && bb::rescue(board, rep_stack, key, depth, alpha, mv, !cut_node, engine)) {
                 continue;
             }
         }
@@ -2949,6 +2964,7 @@ fn negamax_body(
             };
             let reduction = if reduction > 0 && crate::tunables::bb_lmr_oracle() != 0 && !search.helper
                 && depth >= crate::tunables::bb_lmr_oracle()
+                && ((child_key >> 20) % 100) < crate::tunables::bb_oracle_hit() as u64
                 && -bb::ask(board, rep_stack, child_key, depth - 1, -alpha, mv, !cut_node) > alpha { 0 } else { reduction };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
