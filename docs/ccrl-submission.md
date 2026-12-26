@@ -114,12 +114,14 @@ options above. `setoption` still accepts them in every build; SPSA builds
 ### Checklist
 Texts: [`release-notes-1.1.md`](release-notes-1.1.md) (full notes), [`release-1.1-page.md`](release-1.1-page.md)
 (release page) and [`release-1.1-forum.md`](release-1.1-forum.md) (announcement). Everything is on
-`release-1.1-prep-tb-1226`: engine `6bd92fd1` (the rated `4cb09edb` plus the tablebase fix), version 1.1.0, bench 146525. A tag only makes a draft; nothing
+`release-1.1-prep-asp-1226`: engine `ddd1b1a1` (the rated `6bd92fd1` plus the search-window fix), version 1.1.0, bench 146525. A tag only makes a draft; nothing
 publishes itself.
 
 - [x] Version, notes, credits and provenance (26 Dec).
-- [x] Rating run [51900858690](https://github.com/dukky/rustduck/actions/runs/51900858690): 3714.6 [3708.9, 3720.4], lower
-      bound at least 3700 as the rule asks (also with the stricter 2.50 standard errors proposed for a third attempt: 3707).
+- [x] Rating run [51975515470](https://github.com/dukky/rustduck/actions/runs/51975515470): 3715.0 [3709.0, 3721.0], no losses on
+      time, lower bound at least 3700 as the rule asks. It played `6bd92fd1` (0172b9e0), **without the search-window fix**. The
+      run before it, on `4cb09edb`: 3714.6 [3708.9, 3720.4]
+      ([51900858690](https://github.com/dukky/rustduck/actions/runs/51900858690)).
 - [x] Long matches (60+0.6) of the parts new since `e5678c94`: see `provenance-review.md`, 5h and 5k.
 - [x] Syzygy: 3-5-piece positions played out against the tables, no result given away.
 - [x] Trial build without the fix [51943310947](https://github.com/dukky/rustduck/actions/runs/51943310947): every build green, seven files, bench 146525, both `avx2` files
@@ -128,16 +130,17 @@ publishes itself.
       [51941762547](https://github.com/dukky/rustduck/actions/runs/51941762547) and
       [51949852860](https://github.com/dukky/rustduck/actions/runs/51949852860): 1,036 games, +85.5 [+75.4, +95.7], 370 wins,
       546 draws, 120 losses; no crash, time loss or illegal move. It played the plain build.
-- [x] Fix for slow moves once the tables have decided the root (`6bd92fd1`), reviewed. Rating and match above are figures of
-      `4cb09edb`, without it; the notes say so. Without the fix: release branch `release-1.1-prep-1226`.
-- [x] Trial build of this branch [51954532383](https://github.com/dukky/rustduck/actions/runs/51954532383): green, seven files, bench 146525,
-      both `avx2` files profile-guided; the arm64 Mac file run on an M3 (bench, perft, KPPvKP at 720+8 in 1.0 s).
+- [x] Fix for slow moves once the tables have decided the root (`6bd92fd1`), reviewed. The match above was played without it.
+- [x] Fix for hundreds of repeated searches after a mate or tablebase score (`9e1d5dbc`, `ddd1b1a1`), reviewed.
+- [ ] Check games of the released build against `6bd92fd1`: CHECK GAMES (the texts have a hidden comment with this mark).
+- [ ] Rating of the exact released build: LATER RATING (same).
+- [ ] Trial build [52020667889](https://github.com/dukky/rustduck/actions/runs/52020667889) of `ddd1b1a1`.
 - [ ] Owner: yes to tag, later yes to publish.
 
-### Release day, build 6bd92fd1
+### Release day, build ddd1b1a1
 1. Tag the branch and push the tag (owner). This builds and drafts, 10 to 30 minutes; it does not publish:
    ```bash
-   git fetch origin && git tag -a v1.1 -m "Rustduck 1.1" origin/release-1.1-prep-tb-1226 && git push origin v1.1
+   git fetch origin && git tag -a v1.1 -m "Rustduck 1.1" origin/release-1.1-prep-asp-1226 && git push origin v1.1
    ```
 2. Check the draft: 7 binaries and `SHA256SUMS`, every bench 146525, both `avx2` files "profile-guided build". The arm64 Mac
    file is built on an Intel Mac and not run there. Run it on an Apple Silicon Mac, then say so in the table:
@@ -169,12 +172,12 @@ For example a build with a newer network, a day later.
    one finds the old ones:
    ```bash
    git switch -c release-1.1-prep-r3 <full sha>
-   git cherry-pick 6bd92fd1..origin/release-1.1-prep-tb-1226
+   git cherry-pick 6bd92fd1..0172b9e0
    cargo build --release && printf 'bench\nquit\n' | ./target/release/rustduck | grep 'Nodes searched'
-   grep -rnE '146525|4cb09edb|6bd92fd1' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
+   grep -rnE '146525|4cb09edb|6bd92fd1|ddd1b1a1' docs/release-notes-1.1.md docs/release-1.1-*.md docs/ccrl-submission.md docs/provenance-review.md
    ```
    Commit with a `Bench: <nodes>` line. The workflow compares every binary with the newest such line.
-3. Re-read `git log 6bd92fd1..<sha>` and correct the network lines, the file size, the credits (does the shape or the
+3. Re-read `git log ddd1b1a1..<sha>` and correct the network lines, the file size, the credits (does the shape or the
    data come from a new source?) and the provenance table.
 4. Trial build, owner's Windows check, then the steps above with the new branch and SHA.
 

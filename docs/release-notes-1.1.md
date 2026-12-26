@@ -5,9 +5,9 @@
 
 | Release | Rustduck 1.1 |
 |---|---|
-| Strength | **3715** (95% interval 3709-3720), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) in a smaller test (440 games, 11 opponents, 64 MB hash) |
+| Strength | **3715** (95% interval 3709-3721), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games, measured just before the last search fix; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) in a smaller test (440 games, 11 opponents, 64 MB hash) |
 | Bench | `146525` nodes: every binary must print this for `bench` |
-| Code | tag `v1.1`; apart from the version number the engine is `6bd92fd1`: `4cb09edb`, the commit the ladder measured, plus the tablebase fix described under "Fixes" |
+| Code | tag `v1.1`; apart from the version number the engine is `ddd1b1a1`: `6bd92fd1`, the engine the ladder measured, plus the search fix described first under "Fixes" |
 
 ## Which file
 
@@ -35,8 +35,11 @@ Check a download:
 - In a direct match at 60+0.6 (1 thread, 256 MB hash, 1,036 games, 26 December), 1.1 scored +86 Elo against 1.0 (95%
   interval +75 to +96): 370 wins, 546 draws, 120 losses, with no crash, time loss or illegal move. Matches between two
   versions of one engine exaggerate: against other engines expect much less, as the rating shows.
-- Rating and match were both measured on `4cb09edb`, before the last tablebase fix (see "Fixes"). The fix does nothing
-  unless the tables cover the position on the board.
+- **What was measured on which build.** The rating was measured on `6bd92fd1`, without the last fix below (the search
+  window after a mate or tablebase score). The match against 1.0 was played by `4cb09edb`, before that fix and the
+  tablebase clock fix. The released build itself has not been rated.
+  <!-- CHECK GAMES: released build against 6bd92fd1, result here -->
+  <!-- LATER RATING: rating of the released build here -->
 
 **Evaluation**
 - A larger network, trained longer: each side now has five sets of input weights and uses the one that fits what the
@@ -72,6 +75,9 @@ Check a download:
   right. The engine says in an `info string` whether it got them. Without the right it works as before.
 
 **Fixes**
+- A sudden mate or tablebase score could make the engine repeat one search depth hundreds of times, because it widened its
+  score window in small steps; 1.0 has the same rule. Now it opens the window at once. On 700 positions with 4 to 8 pieces and
+  tablebases it needs about a third of the positions searched to reach the same depth (125 million against 365 million).
 - `go searchmoves` is supported.
 - `go movetime` keeps the `Move Overhead` reserve; 1.0 used the full time.
 - An illegal move in a `position` command is reported and the rest of the list ignored; 1.0 skipped it and played on.
@@ -117,17 +123,16 @@ Check a download:
 
 ## How the strength was measured
 
-The rule was fixed on 21 December: release when the lower end of a build's 95% interval is 3700 or more. The build of 1.1
-played 3,000 games at 120+1 against 15 engines with published CCRL Blitz ratings from 3487 to 3773, one thread each,
-256 MB hash, 3-4-5-piece Syzygy tablebases where the engine supports them, and the clock scaled to each machine's speed:
-3714.6 (3708.9 to 3720.4), no losses on time
-([run](https://github.com/dukky/rustduck/actions/runs/51900858690)). It was the third build rated under this rule; the
-two before it, both of 24 December, also met it
-([3709](https://github.com/dukky/rustduck/actions/runs/51573042658) and
-[3710](https://github.com/dukky/rustduck/actions/runs/51647085544), 3,000 games each).
-The measured build is `4cb09edb`, without the last tablebase fix, which has not been rated. It is also a normal build, not
-the profile-guided one; those two play the same moves for the same number of
-positions. CCRL testers use other hardware, books
+The rule was fixed on 21 December: release when the lower end of a build's 95% interval is 3700 or more. The rated build,
+`6bd92fd1`, played 3,000 games at 120+1 against 15 engines with published CCRL Blitz ratings from 3487 to 3773, one thread
+each, 256 MB hash, 3-4-5-piece Syzygy tablebases where the engine supports them, and the clock scaled to each machine's
+speed: 3715.0 (3709.0 to 3721.0), no losses on time
+([run](https://github.com/dukky/rustduck/actions/runs/51975515470)). It was the fourth build rated under this rule; the
+three before it also met it ([3709](https://github.com/dukky/rustduck/actions/runs/51573042658),
+[3710](https://github.com/dukky/rustduck/actions/runs/51647085544) and
+[3715](https://github.com/dukky/rustduck/actions/runs/51900858690), 3,000 games each).
+The released build adds one search fix that was not in the rated one. The rated build was also a normal build, not the
+profile-guided one; for the same source, those two play the same moves for the same number of positions. CCRL testers use other hardware, books
 and opponents, so an official rating may differ, quite possibly downward.
 
 ## Credits and licences
