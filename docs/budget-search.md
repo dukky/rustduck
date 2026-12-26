@@ -54,3 +54,15 @@ The probability decides what is not searched; reductions stay as on main (`Budge
 -8 +-20. In the log it loses fewer good moves at the same share skipped: 22% against 29% at depth 1, 12% against 15% at depth 2, 7% against 11% at depth 3.
 
 - 3,000 games at 100,000 nodes. Below 0: dead. +4 or more: a timed match. In between: not worth a second round, because it also costs time per node.
+
+## Closed, 26 Dec 12:31 UTC: the whole replacement
+
+**Closed at -47.9 [-60.1, -35.7]; its tune was skipped by decision of the coordinator, so this is an untuned result**, not a failed tune. Reason: a tune would have to find about 50 Elo, and
+a flat reduction that ignores the probability did as well (-10 +-17) as the reductions set by it (-17 and -21, each +-17).
+
+## Third question, how it is played and read (26 Dec 12:31 UTC, its score not looked at yet)
+
+- 3,000 games in all, fixed split: the first 1,400 on canada, 1,600 on nuremberg (after the sparing test) with other openings. Same commit on both; node counts identical on both
+  (bench 146525 off, 116961 on; one depth 16 search). Read once, when both parts are complete.
+- **Closes it:** an estimate below +4. (Below 0 dead; 0 to +4 not worth its time per node.)
+- **Earns more:** +4 or above. Then, in this order: measure the time per node and make it cheap (it must cost less than 3%), one tune of the skipping line only (at most 4 values), one timed match.
