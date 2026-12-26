@@ -1784,11 +1784,6 @@ pub(crate) mod kernels {
                     let order = _mm512_set_epi64(7, 3, 5, 1, 6, 2, 4, 0);
                     let mut sum = [_mm512_setzero_si512(); 4];
                     let mut bv = _mm_set1_epi16(base as i16);
-                    // Chunk numbers of a 16-chunk step, for the compress path.
-                    let mut bw = _mm256_add_epi16(
-                        _mm256_set1_epi16(base as i16),
-                        _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
-                    );
                     // The next lanes are updated before the last ones are
                     // activated, as in `update_pw_body`.
                     macro_rules! step {
@@ -1818,18 +1813,9 @@ pub(crate) mod kernels {
                                 let x1 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(a1), b1);
                                 let v = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(x0, x1));
                                 _mm512_storeu_si512(x.as_mut_ptr().add(i) as *mut __m512i, v);
-                                // Bit j: chunk j of these 16 is all zero.
-                                if $compress {
-                                    // The nonzero chunks' numbers, packed in order by
-                                    // one VPCOMPRESSW (the same list push8z builds).
-                                    let keep = _mm512_test_epi32_mask(v, v);
-                                    debug_assert!(n + 16 <= NNZ_BUF);
-                                    _mm256_storeu_si256(
-                                        nnz.as_mut_ptr().add(n) as *mut __m256i,
-                                        _mm256_maskz_compress_epi16(keep, bw),
-                                    );
-                                    n += keep.count_ones() as usize;
-                                } else {
+                                // Bit j: chunk j of these 16 is all zero. (With
+                                // compress the chunks are listed at the end.)
+                                if !$compress {
                                     let z = _mm512_cmpeq_epi32_mask(v, lo) as usize;
                                     n = push8z(nnz, n, bv, z & 0xFF);
                                     n = push8z(nnz, n, _mm_add_epi16(bv, _mm_set1_epi16(8)), z >> 8);
@@ -1840,12 +1826,13 @@ pub(crate) mod kernels {
                     for i in (64..HALF).step_by(64) {
                         let u = step!(i);
                         activate!(i - 64, v);
-                        // 16 chunks a step, in whichever form the flavour uses.
-                        bv = _mm_add_epi16(bv, _mm_set1_epi16(16));
-                        bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
+                        bv = _mm_add_epi16(bv, _mm_set1_epi16(16)); // 16 chunks a step
                         v = u;
                     }
                     activate!(HALF - 64, v);
+                    if $compress {
+                        n = list_chunks512(x, base, nnz, n);
+                    }
                     let total = if DOT {
                         let wide = |v: __m512i| {
                             _mm512_add_epi64(
@@ -2110,10 +2097,6 @@ pub(crate) mod kernels {
             };
             let order = _mm512_set_epi64(7, 3, 5, 1, 6, 2, 4, 0);
             let mut sum = [lo; 4];
-            let mut bw = _mm256_add_epi16(
-                _mm256_set1_epi16(base as i16),
-                _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
-            );
             macro_rules! wide {
                 ($r:expr, $o:expr) => {
                     _mm512_cvtepi8_epi16(_mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i))
@@ -2158,12 +2141,10 @@ pub(crate) mod kernels {
                     let x1 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(d[1]), d[3]);
                     let v = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(x0, x1));
                     _mm512_storeu_si512(x.as_mut_ptr().add(i) as *mut __m512i, v);
-                    let keep = _mm512_test_epi32_mask(v, v);
-                    debug_assert!(n + 16 <= NNZ_BUF);
-                    _mm256_storeu_si256(nnz.as_mut_ptr().add(n) as *mut __m256i, _mm256_maskz_compress_epi16(keep, bw));
-                    n += keep.count_ones() as usize;
-                    bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
                 }
+            }
+            if ACT {
+                n = list_chunks512(x, base, nnz, n);
             }
             let mut total = 0i64;
             if ACT && DOT {
@@ -2250,6 +2231,34 @@ pub(crate) mod kernels {
             for i in (0..HALF).step_by(32) {
                 n = push8z(nnz, n, bv, zero_mask(_mm256_loadu_si256(x.as_ptr().add(i) as *const __m256i)));
                 bv = _mm_add_epi16(bv, _mm_set1_epi16(8));
+            }
+        }
+        n
+    }
+
+    /// `list_chunks` with VPCOMPRESSW, 16 chunks at a time: in a loop of its own
+    /// for the same reason. Inside the update the address of each step's store
+    /// waited for the mask of the step before.
+    ///
+    /// # Safety
+    /// `nnz[n..]` has room for the chunks of `x` and 16 more.
+    #[inline]
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni,avx512vbmi2,avx512vl")]
+    unsafe fn list_chunks512(x: &[u8], base: usize, nnz: &mut [u16; NNZ_BUF], mut n: usize) -> usize {
+        assert!(x.len() == HALF && HALF % 64 == 0);
+        // SAFETY: loads of 64 bytes at i <= HALF - 64; the stores per the caller.
+        unsafe {
+            let mut at = _mm256_add_epi16(
+                _mm256_set1_epi16(base as i16),
+                _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+            );
+            for i in (0..HALF).step_by(64) {
+                let v = _mm512_loadu_si512(x.as_ptr().add(i) as *const __m512i);
+                let keep = _mm512_test_epi32_mask(v, v);
+                debug_assert!(n + 16 <= NNZ_BUF);
+                _mm256_storeu_si256(nnz.as_mut_ptr().add(n) as *mut __m256i, _mm256_maskz_compress_epi16(keep, at));
+                n += keep.count_ones() as usize;
+                at = _mm256_add_epi16(at, _mm256_set1_epi16(16));
             }
         }
         n
