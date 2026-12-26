@@ -43,3 +43,14 @@ fewer than 3.5 bits (p above about 9%). On held-out openings that is 0.3% of the
 for an estimated +4% on the cost of reduced quiets. Free perfect knowledge of the same moves is worth +62.8 [+49.9, +75.9] at 50,000 nodes (other branch), so +5 to +10 is possible.
 
 - One setting (`Budget=4`, 3.5 bits), 3,000 games at 100,000 nodes against main. Below 0: dead. +4 or more: a timed match. In between: 3,000 more games, then the same two lines at 0 and +4.
+
+## First look, 26 Dec 12:28 UTC
+
+-47.9 [-60.1, -35.7], 1,000 games at 100,000 nodes, whole replacement at main's nodes to equal depth. Not below -60, so the tune goes ahead as planned.
+
+## Third question, registered 26 Dec 12:32 UTC, before any game at 100,000 nodes: only the skipping
+
+The probability decides what is not searched; reductions stay as on main (`Budget=3`, line 4800 + 1450 a ply, as fitted to main's own share of skipped moves). At 25,000 nodes it was level,
+-8 +-20. In the log it loses fewer good moves at the same share skipped: 22% against 29% at depth 1, 12% against 15% at depth 2, 7% against 11% at depth 3.
+
+- 3,000 games at 100,000 nodes. Below 0: dead. +4 or more: a timed match. In between: not worth a second round, because it also costs time per node.
