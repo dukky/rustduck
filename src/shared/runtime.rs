@@ -160,8 +160,9 @@ impl<'r> Search<'_, 'r> {
         let Some(tb) = self.engine.syzygy.clone() else { return NONE };
         syzygy::probe_wdl(&tb, self.board).unwrap_or(NONE)
     }
+    /// What it is given says which other tables the node will read: the card fetches them on the same way.
     #[inline(always)]
-    pub(crate) fn probe(&mut self) -> Entry { self.engine.tt.probe_word(self.key) }
+    pub(crate) fn probe(&mut self, _check: bool, _prev: Move) -> Entry { self.engine.tt.probe_word(self.key) }
     #[inline(always)]
     pub(crate) fn fits(&self, e: Entry) -> bool {
         crate::tt::mate_fits(tt_score(e), self.board.halfmove_clock)
