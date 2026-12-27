@@ -9,7 +9,12 @@ compiler in engine-learning (`experiments/gpu-compiler`) makes the graphics card
 | `src/shared/runtime.rs` | What the rules stand on: board, picker, tables, prefetches, net, clock, stop, helper threads, the recorder of the search tests |
 | `src/search.rs` | UCI `go`, time limits, the tables themselves, the picker and its lists, exchange values, tests |
 
-**To change the search,** edit the rules. The subset of Rust they use is described at the top of the file. A change needs the usual gates; nothing about the card. If it needs something new from the runtime, add a method to `Search` in `runtime.rs`.
+**To change the search,** edit the rules. The subset of Rust they use is described at the top of the file; `scripts/diag/rules_subset.py src/shared/rules.rs` checks it in some milliseconds, also in CI, and names the line. A change needs the usual gates; nothing about the card. If it needs something new from the runtime, add a method to `Searcher` in `runtime.rs`; CI does not ask for the card's half of it.
+
+**Kept apart by the compiler:** `Ply` and `Depth` are types of their own, so are bounds, stages and kinds of draw; a move that may be missing is an `Option<Move>`. The draw floor of a position that can be repeated is applied in one
+place, around `node`. A move list used before it was made stops with a message in every build.
+
+**Scores of quiets** are the exception to "one place": the AVX-512 and AVX2 kernels in `picklist.rs` repeat `quiet_score`, and `vector_quiet_scores_match_scalar` compares them.
 
 **Same play?** `scripts/diag/same_search.py OLD NEW --tb DIR` compares two builds: bench, 2,000 searches with game histories, some root moves only, endgames with tables in use, high fifty-move clocks. With `--options 2` and two builds with
 `--features tune`, every option too.

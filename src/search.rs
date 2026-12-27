@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 /// The search itself, written once for this engine and for the graphics card, and what it stands on here.
 #[path = "shared/rules.rs"]
-mod shared;
+mod shared_rules;
 #[path = "shared/runtime.rs"]
-mod runtime;
-use runtime::{deepen, Pace, Root};
-use shared::*;
+mod shared_runtime;
+use shared_runtime::{deepen, Depth, Pace, Root};
+use shared_rules::*;
 #[cfg(test)]
-pub(crate) use shared::{fits_clock, TB_CLOCK};
+pub(crate) use shared_rules::{fits_clock, TB_CLOCK};
 #[cfg(test)]
-use runtime::parts::{negamax, quiescence, *};
+use shared_runtime::parts::{history_bonus, negamax, quiescence, whole_plies, LateQuiet, *};
 
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
 const MAX_SEARCH_DEPTH: i32 = 64;
@@ -203,7 +203,7 @@ impl CorrectionHistory {
     }
 
     /// Pushes every entry used at a node toward `residual` (score - corrected eval).
-    fn update(&mut self, idx: &CorrIdx, depth: i32, residual: i32) {
+    fn update(&mut self, idx: &CorrIdx, depth: Depth, residual: i32) {
         let bonus = correction_step(residual, depth);
         #[inline(always)]
         fn gravity(e: &mut i16, bonus: i32) {
@@ -240,7 +240,7 @@ fn update_correction(
     engine: &mut EngineState,
     board: &Board,
     idx: &CorrIdx,
-    depth: i32,
+    depth: impl Into<Depth>,
     best: i32,
     best_move: Option<Move>,
     corr_eval: i32,
@@ -249,11 +249,10 @@ fn update_correction(
     if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
         return;
     }
-    let bound = match bound { Bound::Lower => runtime::LOWER, Bound::Upper => runtime::UPPER, Bound::Exact => runtime::EXACT };
     if !teaches(best, corr_eval, bound) {
         return;
     }
-    engine.corr.update(idx, depth, best - corr_eval);
+    engine.corr.update(idx, depth.into(), best - corr_eval);
 }
 
 // Stop requests from the stdin reader (uci.rs). Each `go` the reader forwards
@@ -686,9 +685,9 @@ fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) 
 }
 
 struct PickerBufs {
-    // Shares the picker's lifetime and allocation pool. The moves searched so
-    // far: quiets from the front, captures from the back.
-    quiets_tried: Vec<Move>,
+    /// Shares the picker's lifetime and allocation pool. The moves searched so
+    /// far: quiets from the front, captures from the back.
+    tried: [Option<Move>; PICK_CAP],
     good_captures: Vec<Scored>,
     bad_captures: Vec<Scored>,
     priority_quiets: QuietList,
@@ -702,7 +701,7 @@ impl PickerBufs {
     /// `push_either` never reallocates.
     fn new() -> Box<Self> {
         Box::new(Self {
-            quiets_tried: Vec::with_capacity(PICK_CAP),
+            tried: [None; PICK_CAP],
             good_captures: Vec::with_capacity(SCORED_CAP),
             bad_captures: Vec::with_capacity(SCORED_CAP),
             priority_quiets: QuietList::default(),
@@ -1585,7 +1584,7 @@ pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
     let q = if board.halfmove_clock >= 100 {
         fifty_move_score(board, 0)
     } else {
-        runtime::settled(board, &mut search, engine, &mut rep_stack, key)
+        shared_runtime::settled(board, &mut search, engine, &mut rep_stack, key)
     };
     (q - eval_for_side(board)).abs()
 }
