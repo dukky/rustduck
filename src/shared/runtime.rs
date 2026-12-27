@@ -163,10 +163,9 @@ impl<'r> Search<'_, 'r> {
     /// What it is given says which other tables the node will read: the card fetches them on the same way.
     #[inline(always)]
     pub(crate) fn probe(&mut self, _check: bool, _prev: Move) -> Entry { self.engine.tt.probe_word(self.key) }
+    /// The fifty-move clock, in halfmoves.
     #[inline(always)]
-    pub(crate) fn fits(&self, e: Entry) -> bool {
-        crate::tt::mate_fits(tt_score(e), self.board.halfmove_clock)
-    }
+    pub(crate) fn clock(&self) -> i32 { self.board.halfmove_clock as i32 }
     #[inline(always)]
     pub(crate) fn expect_null(&mut self) {
         if crate::emit::vector_lists() {
@@ -577,7 +576,9 @@ pub(super) mod parts {
     pub(in crate::search) fn upcoming_repetition(board: &crate::Board, rep: &[u64], key: u64, search: &super::super::Search, ply: usize) -> bool {
         super::upcoming(board, rep, key, search.null_idx, search.excluded.get(ply).copied().flatten())
     }
-    pub(in crate::search) fn tt_refine_eval(e: Option<crate::tt::TTEntry>, v: i32, ply: usize) -> i32 { crate::search::shared::refined(e.map_or(0, |e| e.word()), v, ply as i32) }
+    pub(in crate::search) fn tt_refine_eval(e: Option<crate::tt::TTEntry>, v: i32, ply: usize, clock: u32) -> i32 {
+        crate::search::shared::refined(e.map_or(0, |e| e.word()), v, ply as i32, clock as i32)
+    }
     pub(in crate::search) fn is_tactical_move(board: &crate::Board, mv: Mv) -> bool { is_queening(mv.raw()) || is_capture_move(board, mv) }
     pub(in crate::search) fn insufficient_material_score(board: &mut crate::Board, ply: usize) -> i32 {
         if (board.bb.pieces[0][1] | board.bb.pieces[1][1]).count_ones() == 2 { two_knights_score(board, ply) } else { 0 }

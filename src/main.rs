@@ -1574,6 +1574,7 @@ fn uci_main() {
         if cmd == "go" || cmd.starts_with("go ") {
             go_seq += 1;
             search::ACTIVE_GO.store(go_seq, std::sync::atomic::Ordering::SeqCst);
+            search::GO_STARTED.store(go_seq, std::sync::atomic::Ordering::SeqCst);
             let best = handle_go(cmd, &mut board, &mut engine);
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));

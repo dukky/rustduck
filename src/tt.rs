@@ -35,20 +35,11 @@ impl Default for TTEntry {
     }
 }
 
-/// See `TTEntry::mate_fits_clock`.
-#[inline(always)]
-pub(crate) fn mate_fits(score: i32, clock: u32) -> bool {
-    score.abs() < MATE_SCORE - 1000 || MATE_SCORE - score.abs() <= 100 - clock as i32
-}
-
 impl TTEntry {
-    /// Stored mate distance is relative to this position, not the root.
-    /// The position key omits the clock and a TT entry cannot prove a
-    /// zeroing move on the line. Re-search if mate would run past 100.
-    /// Mate exactly on the hundredth halfmove still takes precedence.
+    /// The rules' `fits_clock` for this entry.
     #[cfg(test)]
-    pub(crate) fn mate_fits_clock(self, clock: u32) -> bool {
-        mate_fits(self.score, clock)
+    pub(crate) fn fits_clock(self, clock: u32) -> bool {
+        crate::search::fits_clock(self.score, clock as i32)
     }
 
     /// The entry as the table's word, which the search rules read.
@@ -524,10 +515,23 @@ mod tests {
         for sign in [-1, 1] {
             let mut entry = TTEntry::default();
             entry.score = score_to_tt(sign * (MATE_SCORE - 10), 7);
-            assert!(entry.mate_fits_clock(97));
-            assert!(!entry.mate_fits_clock(98));
+            assert!(entry.fits_clock(97));
+            assert!(!entry.fits_clock(98));
             entry.score = sign * 500;
-            assert!(entry.mate_fits_clock(99));
+            assert!(entry.fits_clock(99));
+        }
+    }
+
+    #[test]
+    fn tt_tablebase_scores_hold_for_half_the_fifty_move_count() {
+        use crate::syzygy::TB_WIN;
+        const TB_CLOCK: u32 = crate::search::TB_CLOCK as u32;
+        for score in [TB_WIN, TB_WIN - 1, TB_WIN - 100, TB_WIN - 613] {
+            for sign in [-1, 1] {
+                let entry = TTEntry { score: sign * score, ..TTEntry::default() };
+                assert!(entry.fits_clock(0) && entry.fits_clock(TB_CLOCK));
+                assert!(!entry.fits_clock(TB_CLOCK + 1) && !entry.fits_clock(99));
+            }
         }
     }
 

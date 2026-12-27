@@ -1,5 +1,5 @@
 use super::*;
-use crate::search::{ACTIVE_GO, GO_ISSUED, INPUT_CLOSED, STOP_UPTO};
+use crate::search::{ACTIVE_GO, GO_ISSUED, GO_STARTED, INPUT_CLOSED, STOP_UPTO};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
@@ -47,10 +47,20 @@ pub(crate) fn spawn_input_reader() -> mpsc::Receiver<String> {
                 STOP_UPTO.store(GO_ISSUED.load(Ordering::SeqCst), Ordering::SeqCst);
                 continue;
             }
-            if cmd == "isready" && ACTIVE_GO.load(Ordering::SeqCst) != 0 {
-                println!("readyok");
-                flush_stdout();
-                continue;
+            if cmd == "isready" {
+                // A `go` just forwarded may not have begun: queued behind it, this
+                // would wait for the end of the search. Earlier commands are done
+                // once a search is running.
+                while ACTIVE_GO.load(Ordering::SeqCst) == 0
+                    && GO_STARTED.load(Ordering::SeqCst) < GO_ISSUED.load(Ordering::SeqCst)
+                {
+                    thread::sleep(std::time::Duration::from_millis(1));
+                }
+                if ACTIVE_GO.load(Ordering::SeqCst) != 0 {
+                    println!("readyok");
+                    flush_stdout();
+                    continue;
+                }
             }
             if cmd == "go" || cmd.starts_with("go ") {
                 GO_ISSUED.fetch_add(1, Ordering::SeqCst);

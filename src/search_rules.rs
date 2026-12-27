@@ -192,7 +192,7 @@ fn call(
     } else {
         let raw = engine.eval_cache.eval(board, key);
         let corrected = engine.corr.apply(&CorrIdx::new(board, prev), scale_static_eval(board, raw, &engine.search_params));
-        (raw, tt_refine_eval(entry, corrected, ply))
+        (raw, tt_refine_eval(entry, corrected, ply, board.halfmove_clock))
     };
     let killers = search.killers.get(ply).copied().unwrap_or_default();
     let node = Node {
@@ -631,7 +631,7 @@ fn a_bound_moves_the_static_eval_only_in_the_direction_it_proves() {
         let mut rig = Rig::new(QUIET);
         let mut refined = |bound, score, eval| {
             rig.store(5, score, 3, bound, None, false);
-            tt_refine_eval(rig.engine.tt.probe(rig.path[0]), eval, 3)
+            tt_refine_eval(rig.engine.tt.probe(rig.path[0]), eval, 3, 0)
         };
         assert_eq!([refined(Bound::Lower, 100, 40), refined(Bound::Lower, 100, 140)], [100, 140]);
         assert_eq!([refined(Bound::Upper, 100, 40), refined(Bound::Upper, 100, 140)], [40, 100]);

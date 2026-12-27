@@ -14,6 +14,8 @@ mod runtime;
 use runtime::{deepen, Pace, Root};
 use shared::*;
 #[cfg(test)]
+pub(crate) use shared::{fits_clock, TB_CLOCK};
+#[cfg(test)]
 use runtime::parts::{negamax, quiescence, *};
 
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
@@ -262,6 +264,8 @@ fn update_correction(
 pub(crate) static GO_ISSUED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static STOP_UPTO: AtomicU64 = AtomicU64::new(0);
 pub(crate) static ACTIVE_GO: AtomicU64 = AtomicU64::new(0);
+/// The last `go` whose search has begun; ACTIVE_GO is set before it.
+pub(crate) static GO_STARTED: AtomicU64 = AtomicU64::new(0);
 /// Set by the stdin reader on quit or EOF.
 pub(crate) static INPUT_CLOSED: AtomicBool = AtomicBool::new(false);
 
@@ -1289,16 +1293,27 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         }
         return None;
     }
+    // Clock management proper: fixed depth, node, movetime and infinite
+    // searches (bench, datagen) are left alone by the two rules below.
+    let on_clock = soft_ms.is_some() && !depth_given && node_limit.is_none();
+    let mut soft_ms = soft_ms;
+    let mut root_tables = None;
     if let Some(tb) = engine.syzygy.as_ref().filter(|_| syzygy::piece_count(board) <= engine.syzygy_probe_limit) {
         let h = board_hash(board, &engine.zobrist);
         let repeated = engine.position_history.iter().filter(|&&x| x == h).count() >= 2;
-        syzygy::filter_root_moves(tb, board, &mut root_moves, repeated);
+        root_tables = syzygy::filter_root_moves(tb, board, &mut root_moves, repeated).filter(|_| on_clock);
+    }
+    // The tables have settled the result: think briefly, and stop inside a
+    // depth too.
+    if let (Some(tables), Some(soft)) = (&root_tables, soft_ms) {
+        let budget = tables_budget(soft, tables.won);
+        soft_ms = Some(budget);
+        let limit = Instant::now() + Duration::from_millis(budget);
+        search.deadline = Some(search.deadline.map_or(limit, |dl| dl.min(limit)));
     }
     // A forced reply needs no thinking time: under clock management, search
-    // one ply (so a score and PV are still reported) and play it. Fixed
-    // depth, node, movetime and infinite searches (bench, datagen) are left
-    // alone.
-    let depth = if root_moves.len() == 1 && soft_ms.is_some() && !depth_given && node_limit.is_none() {
+    // one ply (so a score and PV are still reported) and play it.
+    let depth = if root_moves.len() == 1 && on_clock {
         1
     } else {
         depth
@@ -1378,6 +1393,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         let nps = u128::from(nodes) * 1_000_000_000 / elapsed.as_nanos().max(1);
         println!("info nodes {nodes} time {} nps {nps}", elapsed.as_millis());
     }
+    // A won root the search found no mate in: play the tables' way forward
+    // rather than one of many moves that merely keep the win.
+    if let Some(tables) = root_tables.filter(|t| t.won && best_score < MATE_SCORE - MAX_PLY as i32) {
+        best_move = tables.progress_move(best_move, |mv| allows_threefold(board, engine, hash, mv));
+    }
     // Wait after reporting the elapsed search time. The GUI may leave a
     // depth-limited infinite search idle before sending stop.
     if infinite {
@@ -1454,6 +1474,33 @@ fn helper_search(
 
 fn root_node_index(mv: Move) -> usize {
     mv.from() as usize * 64 + mv.to() as usize
+}
+
+/// Time in ms for a move whose result the tables have settled, given the
+/// normal soft target: enough to look for a mate, and twice that to set
+/// problems in a drawn or lost position, where the opponent can still err.
+fn tables_budget(soft: u64, won: bool) -> u64 {
+    let (share, cap) = if won { (8, 1000) } else { (4, 2000) };
+    (soft / share).clamp(10, cap).min(soft)
+}
+
+/// Whether `mv` reaches a position seen twice before in the game, or lets the
+/// opponent's reply reach one.
+fn allows_threefold(board: &mut Board, engine: &EngineState, key: u64, mv: Move) -> bool {
+    let seen_twice = |k: u64| engine.position_history.iter().filter(|&&x| x == k).count() >= 2;
+    let undo = board.make_move(mv);
+    let child = child_hash(key, board, mv, undo, &engine.zobrist);
+    let mut replies = Vec::new();
+    board.generate_legal_moves(false, &mut replies);
+    let found = seen_twice(child)
+        || replies.into_iter().any(|reply| {
+            let undo = board.make_move(reply);
+            let k = child_hash(child, board, reply, undo, &engine.zobrist);
+            board.undo_move(reply, undo);
+            seen_twice(k)
+        });
+    board.undo_move(mv, undo);
+    found
 }
 
 /// Soft target and hard limit in ms for a clock search. The soft target is
@@ -2426,6 +2473,135 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// A tablebase bound kept in the TT from a lower fifty-move clock must not
+    /// decide the node once the clock leaves no time for the win: either sign,
+    /// negamax and quiescence, read here or carried up from a capture.
+    #[test]
+    fn warm_tablebase_bound_does_not_survive_the_fifty_move_clock() {
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let win = syzygy::TB_WIN;
+                // Black is lost, White is won; at clock 99 no move mates or captures.
+                for (fen, sign) in [("k7/8/8/8/8/8/7Q/7K b - -", -1), ("k7/8/8/8/8/8/7Q/7K w - -", 1)] {
+                    let bound = if sign > 0 { Bound::Lower } else { Bound::Upper };
+                    let (alpha, beta) = if sign > 0 { (0, 1) } else { (-1, 0) };
+                    let run = |clock: u32, distance: Option<i32>, qsearch: bool| {
+                        let mut engine = EngineState::new();
+                        engine.set_hash(1);
+                        let mut board = Board::new();
+                        board.set_fen(&format!("{fen} {clock} 80"));
+                        let key = board_hash(&board, &engine.zobrist);
+                        if let Some(d) = distance {
+                            engine.tt.store(key, 20, score_to_tt(sign * (win - 1 - d), 1), None, bound, None, false);
+                        }
+                        let (mut search, mut reps) = (Search::new(None), vec![key]);
+                        if qsearch {
+                            quiescence(&mut board, alpha, beta, &mut search, &mut engine, &mut reps, key, 1, None, None)
+                        } else {
+                            negamax(&mut board, 4, alpha, beta, 1, &mut search, &mut engine, &mut reps, key, None, true, None, false)
+                        }
+                    };
+                    for qsearch in [false, true] {
+                        // In time: the bound cuts.
+                        assert_eq!(run(0, Some(0), qsearch), sign * (win - 1));
+                        assert_eq!(run(50, Some(10), qsearch), sign * (win - 11));
+                        // Too late: as with an empty table.
+                        for distance in [0, 2, 10] {
+                            assert_eq!(run(99, Some(distance), qsearch), run(99, None, qsearch), "{fen} {distance} {qsearch}");
+                        }
+                    }
+                    // A draw, or White's own eval by static pruning.
+                    assert!(run(99, None, false).abs() < 1000);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The same through the real tables: the clock-0 search fills the TT.
+    #[test]
+    fn warm_tablebase_probe_does_not_survive_the_fifty_move_clock() {
+        let Some(path) = syzygy::test_tb_path() else { return };
+        thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                for (stm, sign, alpha) in [("b", -1, -1), ("w", 1, 0)] {
+                    let mut engine = EngineState::new();
+                    engine.set_hash(1);
+                    engine.syzygy = Some(Arc::new(syzygy::Tablebases::open(&path)));
+                    let mut run = |clock| {
+                        let mut board = Board::new();
+                        board.set_fen(&format!("k7/8/8/8/8/8/7Q/7K {stm} - - {clock} 80"));
+                        let key = board_hash(&board, &engine.zobrist);
+                        let (mut search, mut reps) = (Search::new(None), vec![key]);
+                        negamax(&mut board, 4, alpha, alpha + 1, 1, &mut search, &mut engine, &mut reps, key, None, true, None, false)
+                    };
+                    assert_eq!(run(0), sign * (syzygy::TB_WIN - 1));
+                    // Black: every move draws. White: static pruning gives its eval.
+                    let late = run(99);
+                    assert!(if sign < 0 { late == 0 } else { late.abs() < 1000 }, "{late}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn tables_budget_is_a_small_capped_share() {
+        for won in [true, false] {
+            assert_eq!(tables_budget(1, won), 1);
+            assert_eq!(tables_budget(40, won), 10);
+            for soft in 1..20_000 {
+                assert!((1..=soft).contains(&tables_budget(soft, won)));
+            }
+        }
+        assert_eq!((tables_budget(800, true), tables_budget(800, false)), (100, 200));
+        assert_eq!((tables_budget(48_000, true), tables_budget(48_000, false)), (1000, 2000));
+    }
+
+    #[test]
+    fn settled_roots_are_played_quickly_on_the_clock_only() {
+        let Some(path) = syzygy::test_tb_path() else { return };
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            let clock = "go wtime 720000 btime 720000 winc 8000 binc 8000";
+            let mut board = Board::new();
+            let mut engine = EngineState::new();
+            engine.syzygy = Some(Arc::new(syzygy::Tablebases::open(&path)));
+            // Won, drawn and lost: the normal soft target is over 40 s.
+            for fen in ["1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1", "4k3/7R/r7/3KP3/8/8/8/8 b - - 0 1", "8/8/3k4/8/3r4/8/8/K6Q b - - 0 1"] {
+                handle_position(&format!("position fen {fen}"), &mut board, &mut engine);
+                let start = Instant::now();
+                assert!(handle_go(clock, &mut board, &mut engine).is_some());
+                assert!(start.elapsed() < Duration::from_secs(5), "{fen}");
+            }
+            // With the clock nearly gone the win still moves on: Kxb3.
+            handle_position("position fen 7k/8/8/8/8/1r6/2K5/3Q4 w - - 4 1", &mut board, &mut engine);
+            assert_eq!(handle_go("go wtime 12 btime 12", &mut board, &mut engine).as_deref(), Some("c2b3"));
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn moves_that_allow_a_threefold_are_seen() {
+        let mut board = Board::new();
+        let mut engine = EngineState::new();
+        handle_position("position startpos moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1", &mut board, &mut engine);
+        let key = board_hash(&board, &engine.zobrist);
+        let mut moves = Vec::new();
+        board.generate_legal_moves(false, &mut moves);
+        let bad: Vec<String> = moves.into_iter().filter(|&mv| allows_threefold(&mut board, &engine, key, mv)).map(move_to_uci).collect();
+        // f6g8 is the third start position itself.
+        assert_eq!(bad, ["f6g8"]);
+        assert_eq!(board_hash(&board, &engine.zobrist), key);
+        // One move earlier the reply f6g8 is what would complete it.
+        handle_position("position startpos moves g1f3 g8f6 f3g1 f6g8 g1f3 g8f6", &mut board, &mut engine);
+        let key = board_hash(&board, &engine.zobrist);
+        let back = crate::movegen::parse_uci_move(&mut board, "f3g1").unwrap();
+        assert!(allows_threefold(&mut board, &engine, key, back));
     }
 
     #[test]

@@ -8,7 +8,8 @@ repetitions and the fifty-move clock are part of them; the hash table stays full
   bench       depths 1 to 14
   searches    --searches searches with --nodes nodes each
   some root moves only: 300 searches with `searchmoves`
-  tables      with --tb: 600 endgames of 3 to 7 pieces, some with a running clock, and 400 close to the fifty-move draw,
+  tables      with --tb: 600 endgames of 3 to 7 pieces, some with a running clock, 400 close to the fifty-move draw, and 300
+              searched at clock 0 and then at two later ones with the hash table still warm,
               tables of DIR in use: both engines must find files, answer known positions and search differently for them
   options     with --options N: every spin or check option the search has, N values each at 12 positions, then
               300 random sets of values. Build both with `--features tune` to have all of them.
@@ -152,6 +153,9 @@ def main():
         ends = endgames(600, rng)
         near = [re.sub(r'- - \d+ 80$', f'- - {rng.randint(86, 100)} 120', x) for x in endgames(400, rng)]
         tell('tables, clock at 86 to 100 of 100', pool.map(lambda c: compare('tables', a.old, a.new, c, (f'SyzygyPath value {a.tb}',), f'nodes {a.nodes}'), [near[i::a.jobs * 2] for i in range(a.jobs * 2)]))
+        warm = [[re.sub(r'- - \d+ 80$', f'- - {clock} 120', x) for clock in (0, rng.randint(40, 60), rng.randint(51, 99))] for x in endgames(300, rng)]
+        tell('tables, the same ending at a low and then at higher clocks', pool.map(lambda c: compare('tables', a.old, a.new, c, (f'SyzygyPath value {a.tb}',), f'nodes {a.nodes}'),
+             [[p for x in warm[i::a.jobs * 2] for p in x] for i in range(a.jobs * 2)]))
         tell('tables', pool.map(lambda c: compare('tables', a.old, a.new, c, (f'SyzygyPath value {a.tb}',), f'nodes {a.nodes}'), [ends[i::a.jobs * 2] for i in range(a.jobs * 2)]))
     if a.options:
         e = Engine(a.new); listed = e.listed; e.close(); old = Engine(a.old); bad += old.listed != listed; old.close(); todo, all_ = [], []
