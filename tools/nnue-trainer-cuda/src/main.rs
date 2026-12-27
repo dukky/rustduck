@@ -401,6 +401,10 @@ struct Kernels {
     rel_forward: Handle,
     rel_backward: Handle,
     rel_backward_t: Handle,
+    rel_backward_p: Handle,
+    rel_forward_t: Handle,
+    rel_adam: Handle,
+    rel_catchup: Handle,
     rel_reduce: Handle,
 }
 
@@ -562,6 +566,10 @@ impl GpuTrainer {
             rel_forward: get("rel_forward"),
             rel_backward: get("rel_backward"),
             rel_backward_t: get("rel_backward_t"),
+            rel_backward_p: get("rel_backward_p"),
+            rel_forward_t: get("rel_forward_t"),
+            rel_adam: get("rel_adam"),
+            rel_catchup: get("rel_catchup"),
             rel_reduce: get("rel_reduce"),
         };
         let max_items = (2 * b).div_ceil(WI) + sh.kb;
@@ -644,7 +652,12 @@ impl GpuTrainer {
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
             thr,
-            rel: (nrel > 0).then(|| RelState { p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0) }),
+            rel: (nrel > 0).then(|| {
+                let how = RelHow::new(lazy, rel::width(h));
+                eprintln!("nnue-trainer-cuda: relation kernels: tiles {}, passes {}, lazy {}", how.tiles, how.passes, how.lazy);
+                let n = if how.lazy { rel::rows() } else { 0 };
+                RelState { p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0), pos: [DBuf::new(0), DBuf::new(0)], how, last: vec![0; n], all: DBuf::new(2 * n) }
+            }),
         }
     }
 
@@ -669,7 +682,8 @@ impl GpuTrainer {
     /// Uploads the training state from the host vectors.
     fn import(&mut self, p: &[f32], opt: &Adam) {
         let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());
-        if let Some(r) = &self.rel {
+        if let Some(r) = &mut self.rel {
+            r.last.fill(opt.step);
             for (dst, src) in [(&r.p, &p[ro..n]), (&r.m, &opt.m[ro..n]), (&r.v, &opt.v[ro..n])] {
                 dst.up(src);
             }
@@ -768,6 +782,13 @@ impl GpuTrainer {
     /// Lazy AdamW: replays the skipped steps (up to step `t`, whose constants
     /// are `prev_c`) of the `n` (row, last update) pairs at `list`, so those
     /// rows read as in a dense run.
+    /// After `catch_up` for the same `t`, which stores the constants.
+    fn rel_catch_up(&self, r: &RelState, list: CuPtr, n: usize, t: u64, st: Handle) {
+        use Arg::*;
+        let w = rel::width(self.sh.h);
+        launch(self.k.rel_catchup, (w.div_ceil(128) as u32, n as u32), 128, st, &[P(self.hist.ptr), I(self.hist.n as i32), I(t as i32), P(list), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), I(w as i32), F(rel::clip()), F(0.0), F(1.0)]);
+    }
+
     fn catch_up(&self, list: CuPtr, n: usize, t: u64, st: Handle) {
         let h = self.sh.h;
         let bs = if h % 256 == 0 { 256 } else { 64 };
@@ -803,6 +824,37 @@ struct RelState {
     v: DBuf<f32>,
     g: DBuf<f32>,
     part: DBuf<f32>,
+    /// Where each segment goes on in the next pass (`rel_backward_p`), read and written in turn.
+    pos: [DBuf<u32>; 2],
+    how: RelHow,
+    /// `how.lazy`: per row the step of its last update, and a list of all rows for the export.
+    last: Vec<u64>,
+    all: DBuf<u32>,
+}
+
+/// Which of the equivalent relation kernels run (`NNUE_CUDA_REL`, a comma list; the same bits every way):
+/// `f` = the forward in column tiles, `b2` / `b4` / `b8` = the row gradients in that many passes over the batch,
+/// `a` = only the rows of the batch are stepped, the others when they are next needed.
+#[derive(Clone, Copy, Default)]
+struct RelHow {
+    tiles: bool,
+    passes: usize,
+    lazy: bool,
+}
+
+impl RelHow {
+    fn new(lazy_ok: bool, w: usize) -> Self {
+        let mut h = RelHow { passes: 1, ..Default::default() };
+        for x in std::env::var("NNUE_CUDA_REL").unwrap_or_default().split(',').filter(|x| !x.is_empty()) {
+            match x {
+                "f" => h.tiles = w % 128 == 0,
+                "b2" | "b4" | "b8" => h.passes = x[1..].parse().unwrap(),
+                "a" => h.lazy = lazy_ok,
+                _ => panic!("NNUE_CUDA_REL: f, b2, b4, b8 or a, not {x}"),
+            }
+        }
+        h
+    }
 }
 
 /// `NNUE_CUDA_REL_CHECK=N`: steps 1, N + 1, ... compare the relation kernels with the host.
@@ -861,6 +913,10 @@ struct RelSlot {
     pairs: DBuf<u32>,
     segs: DBuf<[u32; 2]>,
     rows: DBuf<[u32; 2]>,
+    /// (row, last update) of the rows to bring up to date before this batch.
+    hcu: HBuf<u32>,
+    cu: DBuf<u32>,
+    ncu: usize,
     total: usize,
     nseg: usize,
     nrow: usize,
@@ -894,6 +950,9 @@ impl RelSlot {
             pairs: DBuf::new(inc),
             segs: DBuf::new(segs),
             rows: DBuf::new(rows + 1),
+            hcu: HBuf::new(2 * rows),
+            cu: DBuf::new(2 * rows),
+            ncu: 0,
             total: 0,
             nseg: 0,
             nrow: 0,
@@ -920,6 +979,9 @@ impl RelSlot {
         self.pairs.up_async(&self.hpairs, self.total, cs);
         self.segs.up_async(&self.hsegs, self.nseg, cs);
         self.rows.up_async(&self.hrows, self.nrow + 1, cs);
+        if self.ncu > 0 {
+            self.cu.up_async(&self.hcu, 2 * self.ncu, cs);
+        }
     }
 }
 
@@ -1132,6 +1194,25 @@ impl Backend for GpuTrainer {
             if full {
                 self.last_full = t;
             }
+            if let (Some(r), Some(x)) = (self.rel.as_mut().filter(|r| r.how.lazy), sl.rel.as_mut()) {
+                assert!(wd == 0.0, "NNUE_CUDA_REL=a needs --wd 0");
+                x.ncu = 0;
+                let cu = x.hcu.slice();
+                let mut one = |row: usize, l: &mut u64| {
+                    if *l < t {
+                        (cu[2 * x.ncu], cu[2 * x.ncu + 1]) = (row as u32, *l as u32);
+                        x.ncu += 1;
+                        *l = t;
+                    }
+                };
+                if full {
+                    r.last.iter_mut().enumerate().for_each(|(row, l)| one(row, l));
+                }
+                for &[row, _] in &x.hrows.slice()[..x.nrow] {
+                    one(row as usize, &mut r.last[row as usize]);
+                    r.last[row as usize] = t + 1;
+                }
+            }
             // adam_ft updates this batch's rows at step t + 1.
             for (l, &a) in self.last.iter_mut().zip(act.iter()) {
                 if a != 0 {
@@ -1195,6 +1276,11 @@ impl Backend for GpuTrainer {
         if self.lazy {
             // Also stores step t's constants (prev_c) in hist.
             self.catch_up(cu, ncu, opt.step - 1, st);
+            if let (Some(r), Some(x)) = (&self.rel, &self.slots[si].rel) {
+                if x.ncu > 0 {
+                    self.rel_catch_up(r, x.cu.ptr, x.ncu, opt.step - 1, st);
+                }
+            }
             self.prev_c = c;
         }
         let sl = &self.slots[si];
@@ -1230,6 +1316,7 @@ impl Backend for GpuTrainer {
             if r.part.n < want {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");
                 r.part = DBuf::new(want + want / 4);
+                r.pos = [0, 1].map(|_| DBuf::new((want + want / 4) / rel::width(h)));
             }
         }
         let prof = self.prof.as_ref();
@@ -1259,7 +1346,11 @@ impl Backend for GpuTrainer {
         }
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
             assert!(f2 && rw % 32 == 0, "--rel needs forward2");
-            launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw)]);
+            if r.how.tiles {
+                launch(k.rel_forward_t, ((2 * n as u32).div_ceil(4), rw as u32 / 128), 128, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), I(2 * n as i32)]);
+            } else {
+                launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw)]);
+            }
             if rel_check(opt.step) {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");
                 r.check_forward(x, &self.acc, n, h);
@@ -1304,15 +1395,22 @@ impl Backend for GpuTrainer {
             None => st,
         };
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
-            ck(unsafe { cuMemsetD8Async(r.g.ptr, 0, 4 * r.g.n, st) }, "memset");
             let tiles = (rw as u32).div_ceil(128);
             // The same sums in two orders: 32 columns of every segment, then the next 32 (the default), or all of a segment.
-            if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
+            if r.how.passes > 1 {
+                for i in 0..r.how.passes {
+                    let limit = 2 * n * (i + 1) / r.how.passes;
+                    launch(k.rel_backward_p, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32), P(r.pos[i % 2].ptr), P(r.pos[1 - i % 2].ptr), I(limit as i32), I((i == 0) as i32)]);
+                }
+            } else if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
                 launch(k.rel_backward_t, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32)]);
             } else {
                 launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);
             }
-            launch(k.rel_reduce, (tiles, x.nrow as u32), 128, st, &[P(r.part.ptr), P(x.rows.ptr), P(r.g.ptr), I(rw)]);
+            if !r.how.lazy || rel_check(opt.step) {
+                ck(unsafe { cuMemsetD8Async(r.g.ptr, 0, 4 * r.g.n, st) }, "memset");
+                launch(k.rel_reduce, (tiles, x.nrow as u32), 128, st, &[P(r.part.ptr), P(x.rows.ptr), P(r.g.ptr), I(rw)]);
+            }
             if rel_check(opt.step) {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");
                 r.check_backward(x, &self.dacc, n, h);
@@ -1378,7 +1476,9 @@ impl Backend for GpuTrainer {
             ck(unsafe { cuStreamWaitEvent(st, join, 0) }, "wait event");
         }
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32), F(CLIP)]);
-        if let Some(r) = &self.rel {
+        if let (Some(r), Some(x), true) = (&self.rel, &sl.rel, self.rel.as_ref().is_some_and(|r| r.how.lazy)) {
+            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip())]);
+        } else if let Some(r) = &self.rel {
             launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32), F(rel::clip())]);
         }
         mark(12);
@@ -1415,6 +1515,16 @@ impl Backend for GpuTrainer {
             self.cu_full.up(&list[..2 * n]);
             ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
             self.catch_up(self.cu_full.ptr, n, t, self.stream);
+            if let Some(r) = self.rel.as_mut().filter(|r| r.how.lazy) {
+                let mut list = vec![0u32; r.all.n];
+                let n = lazy_list(&mut r.last, t, &mut list, |_| true);
+                r.all.up(&list[..2 * n]);
+                ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
+                if n > 0 {
+                    let r = self.rel.as_ref().unwrap();
+                    self.rel_catch_up(r, r.all.ptr, n, t, self.stream);
+                }
+            }
         }
         ck(unsafe { cuStreamSynchronize(self.stream) }, "sync");
         let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());

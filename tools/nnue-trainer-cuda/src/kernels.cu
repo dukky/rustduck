@@ -93,6 +93,31 @@ extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, con
     *(float4 *)(acc + ((size_t)j * 2 + side) * H + rel_col(q, H, S)) = a;
 }
 
+// The same sums, 128 columns of every pair before the next 128: neighbours in
+// time then read the same part of the popular rows, and more of it is in the
+// L2 cache. Block = 4 pairs, one a warp.
+extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S, int npairs) {
+    int k = blockIdx.x * 4 + threadIdx.x / 32, q = blockIdx.y * 128 + threadIdx.x % 32 * 4;
+    if (k >= npairs) return;
+    int j = k / 2, side = k % 2;
+    uint32_t o = off[j], n = off[j + 1] - o;
+    const uint32_t *l = list + 2 * (size_t)o + side * n;
+    float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        float4 w[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) w[u] = __ldg((const float4 *)(wr + (size_t)__ldg(l + i + u) * S + q));
+#pragma unroll
+        for (int u = 0; u < 4; u++) { a.x += w[u].x; a.y += w[u].y; a.z += w[u].z; a.w += w[u].w; }
+    }
+    for (; i < n; i++) {
+        float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
+        a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
+    }
+    *(float4 *)(acc + (size_t)k * H + rel_col(q, H, S)) = a;
+}
+
 // Row gradients. The host sorts the batch's (row, pair) incidences by row and
 // cuts each row's run into segments of up to RSEG pairs: one block of 128
 // columns per segment, then the segments of a row in order.
@@ -123,6 +148,34 @@ extern "C" __global__ void rel_backward_t(const float *dacc, const uint32_t *pai
     int k = blockIdx.x * 4 + threadIdx.x / 32;
     if (k >= nseg) return;
     rel_segment(dacc, pairs, segs[k], part, k, blockIdx.y * 32 + threadIdx.x % 32, H, S);
+}
+// The same in passes over the batch: a pass adds only the pairs below `limit`
+// (a segment's pairs are in ascending order) to what the earlier passes left
+// in `part`, and notes in `pos` where the next one goes on. So the additions
+// and their order stay, but a tile of dacc is small enough for the L2 cache.
+// The launch of the first pass has first = 1.
+extern "C" __global__ void rel_backward_p(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S, int nseg,
+                                          const uint32_t *from, uint32_t *to, uint32_t limit, int first) {
+    int k = blockIdx.x * 4 + threadIdx.x / 32;
+    if (k >= nseg) return;
+    int q = blockIdx.y * 32 + threadIdx.x % 32, c = rel_col(q, H, S);
+    RSeg sg = segs[k];
+    const uint32_t *p = pairs + sg.start;
+    uint32_t i = first ? 0 : from[k], b = i;
+    float *out = part + (size_t)k * S + q;
+    float g = 0.0f;
+    if (i < sg.n && p[i] < limit) {
+        if (!first) g = *out;
+        for (; i + 4 <= sg.n && __ldg(p + i + 3) < limit; i += 4) {
+            float v[4];
+#pragma unroll
+            for (int u = 0; u < 4; u++) v[u] = __ldg(dacc + (size_t)__ldg(p + i + u) * H + c);
+            g += v[0]; g += v[1]; g += v[2]; g += v[3];
+        }
+        for (; i < sg.n && __ldg(p + i) < limit; i++) g += __ldg(dacc + (size_t)__ldg(p + i) * H + c);
+    }
+    if (first || i != b) *out = g;
+    if (q == 0) to[k] = i;
 }
 // rows[r] = (row, its first segment), one entry past the end for the last count.
 extern "C" __global__ void rel_reduce(const float *part, const uint2 *rows, float *g, int S) {
@@ -1241,6 +1294,52 @@ extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, cons
     if (i >= n) return;
     float pp = p[i], mm = m[i], vv = v[i];
     adam1(c, c.decay, pp, mm, vv, g[i], clip);
+    p[i] = pp;
+    m[i] = mm;
+    v[i] = vv;
+}
+
+// --rel, the rows of the batch only (NNUE_CUDA_REL `a`): rel_reduce and
+// adam_flat in one, the gradient straight into the step. The other rows wait
+// for rel_catchup.
+extern "C" __global__ void rel_adam(AdamC c, float *p, float *m, float *v, const float *part, const uint2 *rows, int S, float clip) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    uint2 r = rows[blockIdx.y];
+    float s = 0.0f;
+    for (uint32_t k = r.y, e = rows[blockIdx.y + 1].y; k < e; k++) s += part[(size_t)k * S + q];
+    size_t i = (size_t)r.x * S + q;
+    float pp = p[i], mm = m[i], vv = v[i];
+    adam1(c, c.decay, pp, mm, vv, s, clip);
+    p[i] = pp;
+    m[i] = mm;
+    v[i] = vv;
+}
+// The steps that a relation row missed, up to step t (as adam_catchup below,
+// which has stored the constants in `hist`; without weight decay). list =
+// (row, step of its last update) pairs.
+extern "C" __global__ void rel_catchup(const AdamC *hist, int cap, int t, const uint32_t *list, float *p, float *m, float *v, int S, float clip,
+                                       float gz, float one) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    int r = list[2 * blockIdx.y], l = list[2 * blockIdx.y + 1];
+    size_t i = (size_t)r * S + q;
+    float pp = p[i], mm = m[i], vv = v[i];
+    if (__float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u) return;     // no gradient ever: such a step changes nothing
+    for (int s = l + 1; s <= t; s++) {
+        AdamC c = hist[s % cap];
+        uint32_t m0 = __float_as_uint(mm);
+        adam1(c, one, pp, mm, vv, gz, clip);
+        // see adam_catchup
+        if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) {
+            for (s++; s <= t; s++) {
+                float v1 = __fmul_rn(0.999f, vv);
+                if (__float_as_uint(v1) == __float_as_uint(vv)) break;
+                vv = v1;
+            }
+            break;
+        }
+    }
     p[i] = pp;
     m[i] = mm;
     v[i] = vv;
