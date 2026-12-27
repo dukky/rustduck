@@ -3,7 +3,7 @@
 set -euo pipefail
 export HOME=${HOME:-/root} DEBIAN_FRONTEND=noninteractive
 export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
-cd /root/kb64a
+cd ${KB64A_BOX:-/root/kb64a}
 RUST=1.99.1 CUDA=12-8        # the desktop's
 case $1 in
 build)      # [both]: with a 32-wide first layer; "both": also with 16, side by side until `choose`

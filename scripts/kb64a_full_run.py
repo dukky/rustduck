@@ -6,10 +6,11 @@ run --pin F --pin-sha256 H               run, or go on after a stop or a reboot 
 adopt --shape S                          on the desktop: take over what a rented machine sent home, before `prepare`
 status --machine M                       the last lines of the log
 
---shape both|h16|skip trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
+--shape both|h16|skip|rel256|rel512 trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
 Everything that differs between the desktop and a rented machine is in MACHINES. Each stage is the shipped
 net's stage (experts-s4, then net-expcont) with the same data, seeds, rates and batch order; only the
-king-bucket layout differs, so its logs are the control. Checkpoints are written four times per epoch. After
+king-bucket layout differs, so its logs are the control. rel256 and rel512 are `both` with relation inputs into 256 or
+512 columns (--rel full, kept within a byte); their rows stand beside each net as NET.rel (docs/rel-full-run.md). Checkpoints are written four times per epoch. After
 a reboot the trainer goes on with the saved weights, optimizer and rate, but with a new shuffle of the data.
 """
 import argparse
@@ -29,7 +30,7 @@ import sys
 import time
 
 HOME = Path.home()
-AGENTS, DATA, RENTED = HOME / "agent-runs", HOME / "rustduck-data", Path("/root/kb64a")
+AGENTS, DATA, RENTED = HOME / "agent-runs", HOME / "rustduck-data", Path(os.environ.get("KB64A_BOX", "/root/kb64a"))     # KB64A_BOX: a rehearsal without a rented machine
 # The only place with machine paths and settings.
 MACHINES = {
     "desktop": {
@@ -83,11 +84,18 @@ SHAPES = {
             "init": HEADS / "h16-m1/net.bin", "sha256": "be6313e80725976fcc8d73f60f07956b64b927ef6f326225c70abfd8c3cea706"},
     "both": {"head": "pairwise-skip", "h1": 16, "id": 3, "bytes": 151449888, "init": HEADS / "both-m1/net.bin"},      # see facts()
 }
+# `both` with relation inputs into that many columns; its warm start, the rows at zero. `speed`: positions per second of `both`'s, estimated for a 5090.
+REL_ROWS, REL_CLIP = 75040, 127
+for _w, _speed in ((256, 0.82), (512, 0.70)):
+    SHAPES[f"rel{_w}"] = SHAPES["both"] | {"rel": _w, "speed": _speed, "start": "0.019909", "sha256": "11a8fe29d2d3ded0d14f27120713394b7ae7b79de53a314b1f1d79cb7b337976"}
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
+# The same with relations, built from branch net-inputs-1226.
+REL_BIN = AGENTS / "rel-full/bin16"
+REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "CPU_SHA"), "gpu": (REL_BIN / "nnue-trainer-cuda", "GPU_SHA")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
-SOURCE_SHA256 = "4a417db1d9eb1ba3be15b77dd252a8536b74452b6fcc3383626187528aadc2d1"
+SOURCE_SHA256 = "cd5a7b55a01a806d45447c26556d4e7520a689f6104aad481775d1f7d829249d"
 ROOT = M["root"]
 RUN = ROOT                  # ROOT/<route> once the pin is read
 LAYOUT, LAYOUT_ID = "kb64-a", 14
@@ -96,7 +104,8 @@ N = 8541655304          # one epoch of the shipped recipe
 SUB = N // 4            # one trainer epoch here: a checkpoint about every 36 minutes
 NET_BYTES = 151851552
 FT_WEIGHTS = 64 * 768 * HIDDEN
-PARAMS, FACTORISER = NET_BYTES // 2, 768 * HIDDEN
+PARAMS, FACTORISER = NET_BYTES // 2, 768 * HIDDEN     # PARAMS with the relation rows
+REL_BYTES = 0           # size of NET.rel
 MIN_FREE = 22 * 1024 ** 3     # below it: a warning in the log
 START_FREE = 3 * 1024 ** 3    # above MIN_FREE, to start a stage: what one writes at most
 STOP_FREE = 6 * 1024 ** 3     # below it: the run stops
@@ -219,19 +228,45 @@ def ready(shape):
     return "sha256" in SHAPES[shape] or SHAPES[shape]["init"].with_name("done.json").exists()
 
 
+def rel_flags():
+    w = SHAPES[SHAPE].get("rel")
+    return ["--rel", "full", "--rel-width", str(w), "--rel-clip", str(REL_CLIP)] if w else []
+
+
+def rel_of(net):
+    return net.with_name(net.name + ".rel")
+
+
+def check_rows(net):
+    """The rows beside a net must be there (the trainer would start from zero without a word) and fit a byte. Their checksum, or None without --rel."""
+    if not REL_BYTES:
+        return None
+    p, w = rel_of(net), array.array("h")
+    need(p.exists() and p.stat().st_size == REL_BYTES, f"{p} is missing or has the wrong size")
+    w.frombytes(p.read_bytes())
+    need(max(w) <= REL_CLIP and min(w) >= -REL_CLIP, f"{p} has values beyond {REL_CLIP}")
+    return sha256(p)
+
+
+def drop_net(path):
+    path.unlink(missing_ok=True)
+    rel_of(path).unlink(missing_ok=True)
+
+
 def use(machine, shape="full"):
-    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS
+    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS, REL_BYTES
     M, SHAPE = MACHINES[machine], shape
     if shape != "full":
         s = SHAPES[shape]
-        NET_BYTES, PARAMS = s["bytes"], s["bytes"] // 2
+        NET_BYTES, REL_BYTES = s["bytes"], 2 * REL_ROWS * s.get("rel", 0)
+        PARAMS = (NET_BYTES + REL_BYTES) // 2
         CHECKSUMS["init-full"], START["full"] = facts(shape)
         for x, t in STAGES.items():
             t["ref"], t["stop"] = {k: D(v) for k, v in FULL_REF[x].items() if k in t["ref"]}, SHAPE_STOP[x]
         if machine == "desktop":
             M = M | {"root": AGENTS / f"kb64a-{shape}", "init-full": s["init"]}
             if s["h1"] == 16:
-                for k, (path, want) in NARROW.items():
+                for k, (path, want) in (REL_NARROW if REL_BYTES else NARROW).items():
                     M[k], CHECKSUMS[k] = path, want
     ROOT = RUN = M["root"]
 
@@ -313,7 +348,7 @@ def command(pin, stage, start, out, key="gpu", smoke_val=None):
     c += ["--epochs", str(s["epochs"]), "--epoch-size", str(SUB), "--stream-stride", "4", "--loader-threads", str(M["loader-threads"]),
           "--hidden", str(HIDDEN), "--buckets", "8", "--threads", str(M["threads"]), "--head", SHAPES[SHAPE]["head"], "--batch", str(BATCH),
           "--king-buckets", LAYOUT, "--lr", s["lr"], "--lr-end", "1e-6", "--wdl-skip", "4", "--lambda", "0.5",
-          "--seed", str(s["seed"]), *s["extra"], *start, "--out", str(out)]
+          "--seed", str(s["seed"]), *rel_flags(), *s["extra"], *start, "--out", str(out)]
     if smoke_val:
         c += ["--shuffle-buffer", "1048576", "--val", str(smoke_val), "--max-batches", "8", "--checkpoint", "/dev/null"]
     else:
@@ -351,7 +386,8 @@ def smoke(pin, stage, start, lock):
         need(("kernels cuda (" in text) == (key == "gpu"), f"smoke test {name} used the wrong backend")
         begin_loss = one(rf"^start val loss {NUM} \(quantized {NUM}\)", text, "start loss")
         rows[name] = [number(x, "smoke loss") for x in (*begin_loss, *one(EPOCH.pattern, text, "epoch")[1:])]
-        made += [out, *RUN.glob(f"smoke-{name}.e*.bin"), out.with_suffix(".progress")]
+        check_rows(out)
+        made += [out, *RUN.glob(f"smoke-{name}.e*.bin"), rel_of(out), *RUN.glob(f"smoke-{name}.e*.bin.rel"), out.with_suffix(".progress")]
     for a, b, tol in zip(rows["cpu"], rows["gpu"], (1, 1, 100, 30, 30)):
         need(abs(a - b) <= D(tol).scaleb(-6), f"CPU and GPU disagree: {a} and {b}")
     w = array.array("h")
@@ -425,7 +461,7 @@ def epoch_done(stage, k, row, past_stop):
     if stage == "qat":  # weights without the optimizer, for the finer output layer
         copy_synced(ckpt, RUN / f"qat.e{k}.wts", 40 + 4 * PARAMS)
     elif (k - 1) % 4:   # keep the nets of whole epochs only
-        (RUN / f"{stage}.e{k - 1}.bin").unlink(missing_ok=True)
+        drop_net(RUN / f"{stage}.e{k - 1}.bin")
     note = ""
     if k in s["ref"]:
         gap = D(row[2]) - s["ref"][k]
@@ -477,9 +513,10 @@ def run_stage(pin, stage, init, lock, args):
     receipt = RUN / f"{stage}.json"
     if receipt.exists():
         r = json.loads(receipt.read_text())
-        need(sha256(r["net"]) == r["sha256"], f"{r['net']} changed")
+        need(sha256(r["net"]) == r["sha256"] and check_rows(Path(r["net"])) == r.get("rel_sha256"), f"{r['net']} changed")
         return Path(r["net"])
-    need(free_bytes() >= MIN_FREE + START_FREE, f"{free_bytes() / 1024**3:.0f} GB free, {(MIN_FREE + START_FREE) >> 30} needed to start a stage")
+    least = MIN_FREE + (7 << 30 if REL_BYTES else START_FREE)       # with relations a checkpoint is 1.0 to 1.4 GB and is there three times
+    need(free_bytes() >= least, f"{free_bytes() / 1024**3:.0f} GB free, {least >> 30} needed to start a stage")
     safe, seen = RUN / f"{stage}.safe.ckpt", 0
     start = ["--init", str(init)]
     if safe.exists():
@@ -510,7 +547,8 @@ def run_stage(pin, stage, init, lock, args):
     best = min(rows, key=lambda k: D(rows[k][2])) if stage == "qat" else last
     net = RUN / f"{stage}.e{best}.bin"
     need(net.stat().st_size == NET_BYTES, f"{net} has the wrong size")
-    write_json(receipt, {"net": str(net), "sha256": sha256(net), "epoch": best, "val-g13": rows[best][2],
+    rows_sha = check_rows(net)
+    write_json(receipt, {"net": str(net), "sha256": sha256(net), **({"rel_sha256": rows_sha} if rows_sha else {}), "epoch": best, "val-g13": rows[best][2],
                          "attempts": attempt})
     log(f"{stage}: done, {net.name}, val-g13 {rows[best][2]}, {attempt} attempt(s)")
     for p in (RUN / f"{stage}.ckpt", safe):
@@ -522,7 +560,7 @@ def evaluate(pin, net):
     losses = {}
     for name in SHIPPED:
         c = M["prefix"] + [pin["inputs"]["cpu"]["path"], "eval", "--net", str(net), "--val", pin["inputs"][name]["path"],
-                          "--buckets", "8", "--king-buckets", LAYOUT, "--threads", "2", "--head", SHAPES[SHAPE]["head"]]
+                          "--buckets", "8", "--king-buckets", LAYOUT, "--threads", "2", "--head", SHAPES[SHAPE]["head"], *rel_flags()]
         r = subprocess.run(c, capture_output=True, text=True, env=environment())
         need(r.returncode == 0, f"eval failed: {r.stderr[-300:]}")
         losses[name] = one(rf"val positions \d+ loss {NUM} ", r.stdout, "loss")
@@ -565,7 +603,9 @@ def run(args):
                     log(f"ends after {stage}, as asked")
                     return 0
             losses = evaluate(pin, net)
-            write_json(RUN / "done.json", {"net": str(net), "sha256": sha256(net), "losses": losses, "shipped": SHIPPED,
+            rows = check_rows(net)
+            more = {"rel_sha256": rows, "rel_width": SHAPES[SHAPE]["rel"], "rel_clip": REL_CLIP} if rows else {}      # the rows: NET.rel, i16, no header
+            write_json(RUN / "done.json", {"net": str(net), "sha256": sha256(net), **more, "losses": losses, "shipped": SHIPPED,
                                            "weights": str(net.with_suffix(".wts"))})
             log("DONE " + ", ".join(f"{k} {v} (shipped {SHIPPED[k]})" for k, v in losses.items()))
         except RuleStop as e:
@@ -595,7 +635,7 @@ def adopt(shape):
         if receipt.exists():
             r = json.loads(receipt.read_text())
             net = RUN / Path(r["net"]).name
-            need(net.exists() and sha256(net) == r["sha256"], f"{net} is missing or not the one the rented machine wrote")
+            need(net.exists() and sha256(net) == r["sha256"] and check_rows(net) == r.get("rel_sha256"), f"{net} or its rows are missing or not the ones the rented machine wrote")
             if stage == "qat":
                 need(net.with_suffix(".wts").stat().st_size == 40 + 4 * PARAMS, f"{net.with_suffix('.wts')} has the wrong size")
             write_json(receipt, r | {"net": str(net)})
@@ -605,7 +645,7 @@ def adopt(shape):
         seen = checkpoint_seen(safe, stage) if safe.exists() else 0
         print(f"{stage}: {seen / 1e9:.2f} of {STAGES[stage]['epochs'] * SUB / 1e9:.2f} billion positions are home")
         if seen and stage == "qat":     # --keep-best chooses among all three epochs
-            have = [k for k in range(1, seen // SUB + 1) if (RUN / f"qat.e{k}.bin").exists() and (RUN / f"qat.e{k}.wts").exists()]
+            have = [k for k in range(1, seen // SUB + 1) if (RUN / f"qat.e{k}.bin").exists() and (not REL_BYTES or rel_of(RUN / f"qat.e{k}.bin").exists()) and (RUN / f"qat.e{k}.wts").exists()]
             need(len(have) == seen // SUB, f"only epochs {have} of the last stage are home; delete {safe} to repeat the stage")
         break
 

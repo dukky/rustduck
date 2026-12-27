@@ -46,7 +46,7 @@ PREFIX = "gpu-full-"        # not the trial's: its cleanup must never touch this
 FULL = T.Limits(PREFIX, 200, (140.0, 25.0), 0.03, 0.99, 800, 23000)
 SMALL = T.Limits(PREFIX + "rehearsal-", 40, (8.0, 10.0), 0.01, 0.98, 300, 11000)
 REHEARSAL_CAP, REHEARSAL_MINUTES = 0.50, 40
-SPLIT = {bid: T.Limits(PREFIX + "split-", 170, (140.0, 26.0), 0.03, 0.98, 400, 23000, bid) for bid in (True, False)}
+SPLIT = {bid: T.Limits(PREFIX + "split-", 170, (140.0, 34.0), 0.03, 0.98, 400, 23000, bid) for bid in (True, False)}
 SMALL_BID = T.Limits(SMALL.label, 40, (8.0, 10.0), 0.01, 0.98, 300, 11000, True)
 SPLIT_CAP, SPLIT_REHEARSAL, SPLIT_CREDIT = 5.60, 0.25, 0.06     # dollars: everything `split` ever rents, rehearsals included; one rehearsal; credit never touched
 # Positions per second in the first and in the later stages, epoch ends included: the run of 23 December; the 4090 in the trial's proportion.
@@ -54,6 +54,8 @@ RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
 EXTENDED_CAP = 4.80         # dollars: the most that `extend` accepts as a new cap
 REFUSALS = 24               # orders that Vast refuses, or looks for a named machine in between, before the tool gives up
 SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape; without the small net's warm start
+# The runs with relations have money of their own (ledger-rel.json). 0 = the owner has named no amount yet: dry runs only.
+REL_CAP = 0.0
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
@@ -100,7 +102,8 @@ def data_hours(o):
 
 def reach(o, gpu, minutes, done, stages, extra=0.0):
     """(positions trained in that many minutes, hours needed for all of `stages`), going on after `done` positions."""
-    first, later = RATES[gpu]
+    slower = launcher.SHAPES[launcher.SHAPE].get("speed", 1)
+    first, later = (slower * x for x in RATES[gpu])
     if gpu == "RTX 5090" and re.search(r"EPYC 7\w*2\b", str(o.get("cpu_name"))):
         first, later = 0.85 * first, 0.85 * later       # Zen 2 needs 3.5 ms to prepare a batch (trial); a 5090 wants one every 3.3
     fixed = extra + 0.25 + data_hours(o) + 0.15                 # set-up and build, data, the last copy and half a checkpoint's distance
@@ -117,6 +120,8 @@ def threads(o):
     """Threads that prepare batches and that unpack data, for the processor share of the offer. 4 and 8 fed a 5090 on fast 8-core processors;
     with 4 a 2 GHz server processor took 3.5 ms for a batch, more than the card. Neither number changes the net or the order of the data."""
     c = float(o.get("cpu_cores_effective") or 0)
+    if launcher.rel_flags() and c < 24:     # relations need three to four times the preparation: 17 ms of one fast thread a batch
+        return [6, 8]
     return [8, 16] if c >= 32 else [6, 12] if c >= 24 else [4, 8]
 
 
@@ -137,6 +142,8 @@ def split_plan(api, gpus, dollars, done, stages, lim, bid=None, extra=0.0):
                 continue
             if bid and lim.bid and bid < float(o["min_bid"]) + 0.005:
                 continue        # a named bid is never raised
+            if launcher.rel_flags() and float(o.get("cpu_cores_effective") or 0) < 16:
+                continue
             rows = []
             for x in ([o] if not lim.bid else [T.at_bid(o, bid, lim)] if bid else [T.at_bid(o, f * float(o["min_bid"]), lim) for f in (1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5, 1.6, 1.7, 1.85, 2.0)]):
                 minutes = money_minutes(x, dollars, lim)
@@ -391,6 +398,8 @@ class Machine(T.Machine):
 
     def wanted(self):
         """Another shape than the one that trains, named with `trial.py full shape NAME`; None if there is no wish."""
+        if is_rel((self.job or {}).get("shape")):       # it has other money
+            return None
         p = T.STATE / "split-shape"
         name = p.read_text().strip() if self.job and not self.small and p.exists() else None
         if name and not launcher.ready(name):       # go on training until it is there
@@ -494,6 +503,8 @@ class Machine(T.Machine):
                 net = self.home / done["net"].rsplit("/", 1)[-1]
                 if launcher.sha256(net) != done["sha256"]:
                     bad.append(net.name)
+                if "rel_sha256" in done and launcher.sha256(launcher.rel_of(net)) != done["rel_sha256"] or is_rel((self.job or {}).get("shape")) and "rel_sha256" not in done:
+                    bad.append(launcher.rel_of(net).name)
                 if part in (None, "qat") and not net.with_suffix(".wts").stat().st_size:
                     bad.append(net.with_suffix(".wts").name)
             except (OSError, ValueError, KeyError) as e:
@@ -505,7 +516,7 @@ class Machine(T.Machine):
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "ended").unlink(missing_ok=True)
         have, last, starts, lost, woken, killed = {}, T.now(), 0, 0, 0, not self.small
-        failed, quiet, every = 0, None, 60 if self.small else SPLIT_PULL if self.job else PULL_EVERY
+        failed, quiet, every = 0, None, 60 if self.small else SPLIT_PULL if self.job and not is_rel(self.job["shape"]) else PULL_EVERY       # with relations a checkpoint is half as big again
         begun, judged, hold, fails = T.now(), self.small or self.judged, 0, 0      # after a failed copy: wait 1, 2, 4 ... 30 minutes
         while self.left() > self.last():
             T.sleep(20 if self.small else 60)
@@ -681,8 +692,19 @@ def use(api, offer, gpu, minutes, lim, ledger, folder, payload, read_key, home, 
 
 # ---------------------------------------------------------------- commands
 
-def ledger_for(small, cap=None, split=False):
+def is_rel(shape):
+    return bool(launcher.SHAPES.get(shape, {}).get("rel"))
+
+
+def ledger_for(small, cap=None, split=False, shape=None, rent=False):
     """The cap has no default: whoever rents says how much. `attach` only books what is spent and needs none."""
+    if split and is_rel(shape):
+        if rent and not REL_CAP:
+            raise T.Stop("the owner has named no amount for a run with relations (REL_CAP): dry runs only")
+        most = REL_CAP or SPLIT_CAP
+        if cap is not None and cap > most:
+            raise T.Stop(f"the run with relations may cost ${most:.2f} at most, not ${cap:.2f}")
+        return T.Ledger(T.STATE / "ledger-rel.json", cap or 0.0, most)
     if split:
         if cap is not None and cap > SPLIT_CAP:
             raise T.Stop(f"the split run may cost ${SPLIT_CAP:.2f} at most, not ${cap:.2f}")
@@ -784,9 +806,11 @@ def m_home(top, home):
 
 def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     """The first machine and, when one is lost, the next, until the stages are done or the money is."""
+    if is_rel(a.shape) and a.arm:
+        raise T.Stop("--arm belongs to the shape both")
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
-    ledger = ledger_for(small, a.cap, True)
-    later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full"]
+    ledger = ledger_for(small, a.cap, True, a.shape, a.rent)
+    later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full" and not is_rel(n)]
     if later and (small or a.go_on):
         raise T.Stop("a rehearsal and --go-on need the shape now")
     pending = not later and not launcher.ready(a.shape)      # named, but its warm start is still being trained: it is sent after the download
@@ -919,7 +943,7 @@ def attach(a, make_shell=Shell, watchdog=T.start_watchdog):
     if not rows:
         raise T.Stop("no run to go on with")
     p, row = rows[-1]
-    api, ledger = connect_api(a.key_file), ledger_for(row["small"], split=bool(row.get("job")))
+    api, ledger = connect_api(a.key_file), ledger_for(row["small"], split=bool(row.get("job")), shape=(row.get("job") or {}).get("shape"))
     m = Machine(api, make_shell(p.parent), row.get("id"), row["deadline"], p.parent, {}, home=Path(row["home"]))
     m.small, m.hash, m.sent = row["small"], row.get("hash"), row.get("sent", 0)
     m.judged, m.job = True, row.get("job")
@@ -986,9 +1010,12 @@ def extend(a, make_shell=Shell, watchdog=T.start_watchdog, old_dogs=dogs, kill=o
     if len(rows) != 1:
         raise T.Stop(f"{len(rows)} training machines, one expected")
     p, row = rows[0]
-    api, ledger = connect_api(a.key_file), T.Ledger(T.STATE / "ledger-split.json", a.cap, EXTENDED_CAP)
-    if a.cap > EXTENDED_CAP:
-        raise T.Stop(f"${EXTENDED_CAP:.2f} at most, not ${a.cap:.2f}")
+    api, ledger = connect_api(a.key_file), None
+    rel = is_rel((row.get("job") or {}).get("shape"))
+    most = REL_CAP if rel else EXTENDED_CAP
+    if a.cap > most:
+        raise T.Stop(f"${most:.2f} at most, not ${a.cap:.2f}")
+    ledger = T.Ledger(T.STATE / ("ledger-rel.json" if rel else "ledger-split.json"), a.cap, most)
     now, traffic = T.now(), row["traffic"]
     if a.bid:       # from now on another price; what is past stays at the old one, so it goes into the fixed part
         disk = row["price"] - float((api.instance(row["id"]) or {}).get("dph_base") or 0)
@@ -1032,7 +1059,7 @@ def end(a, make_shell=Shell, old_dogs=dogs, kill=os.kill):
     if len(rows) != 1:
         raise T.Stop(f"{len(rows)} training machines, one expected")
     p, row = rows[0]
-    api, ledger = connect_api(a.key_file), ledger_for(False, split=True)
+    api, ledger = connect_api(a.key_file), ledger_for(False, split=True, shape=row["job"]["shape"])
     m = Machine(api, make_shell(p.parent), row["id"], T.now() + 1800, p.parent, {}, home=Path(row["home"]))
     m.job, m.sent = row["job"], row.get("sent", 0)
     launcher.use("desktop", m.job["shape"])
@@ -1087,7 +1114,7 @@ def main(argv):
     x.add_argument("--go", action="store_true", help="really move the deadline, then go on watching")
     x = s["split"]
     x.add_argument("--shape", choices=[n for n in launcher.SHAPES if n != "full"] + ["later"], required=True, help="later: named during the download with `trial.py full shape NAME`")
-    sub.add_parser("shape").add_argument("name", choices=[n for n in launcher.SHAPES if n != "full"])
+    sub.add_parser("shape").add_argument("name", choices=[n for n in launcher.SHAPES if n != "full" and not is_rel(n)])
     x.add_argument("--stages", choices=("main", "all"), default="all", help="end after the first stage, or go on as far as the money lasts (default)")
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
     x.add_argument("--arm", action="store_true", help="first the 1/10-scale net with both changes, seed 1 (about 25 minutes)")

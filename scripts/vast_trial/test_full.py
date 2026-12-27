@@ -440,6 +440,46 @@ class Case(test_trial.Case):
     def test_threads(self):
         self.assertEqual([full.threads({"cpu_cores_effective": c}) for c in (12, 16, 24, 64)], [[4, 8], [4, 8], [6, 12], [8, 16]])
 
+    def rel(self, w=512):
+        n = f"rel{w}"
+        (self.dir / f"{n}.bin").write_text(n)
+        keep = full.launcher.SHAPES[n]
+        full.launcher.SHAPES[n] = keep | {"init": self.dir / f"{n}.bin", "sha256": hashlib.sha256(n.encode()).hexdigest()}
+        self.addCleanup(lambda: full.launcher.SHAPES.update({n: keep}))
+        self.addCleanup(lambda: full.launcher.use("desktop", "full"))
+        return n
+
+    def test_relations_cannot_be_rented_before_the_owner_names_an_amount(self):
+        self.rel()
+        self.vast.offers = [BIG | {"cpu_cores_effective": 32, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        self.assertEqual(full.REL_CAP, 0)
+        rc, text = self.split_cli("--shape", "rel512", "--cap", "5")
+        self.assertEqual((rc, "Dry run" in text), (0, True), text)
+        rc, text = self.split_cli("--shape", "rel512", "--cap", "5", "--rent")
+        self.assertEqual((rc, self.vast.machines), (1, {}))
+        self.assertIn("named no amount", text)
+        self.vast.offers[0]["cpu_cores_effective"] = 12       # too few to prepare the batches
+        self.assertIn("No machine", self.split_cli("--shape", "rel512", "--cap", "5")[1])
+
+    def test_relations_are_forecast_slower_and_their_rows_must_be_home(self):
+        self.rel(), self.rel(256)
+        need = {}
+        for n in ("rel256", "rel512"):
+            full.launcher.use("desktop", n)
+            need[n] = full.reach(BIG, "RTX 5090", 0, 0, 3)[1]
+        full.launcher.use("desktop", "full")
+        self.assertTrue(full.reach(BIG, "RTX 5090", 0, 0, 3)[1] < need["rel256"] < need["rel512"], need)
+        m = full.Machine(None, None, 1, 0, self.dir, {}, home=self.dir)
+        m.job = self.job(shape="rel512", last="main")
+        for name in ("summary.log", "ended"):
+            (self.dir / name).write_text("0")
+        (self.dir / "main.e32.bin").write_bytes(b"n")
+        (self.dir / "main.e32.bin.rel").write_bytes(b"r")
+        done = {"net": "/x/main.e32.bin", "sha256": hashlib.sha256(b"n").hexdigest()}
+        for more, bad in (({}, ["main.e32.bin.rel"]), ({"rel_sha256": hashlib.sha256(b"r").hexdigest()}, []), ({"rel_sha256": "x"}, ["main.e32.bin.rel"])):
+            (self.dir / "main.json").write_text(json.dumps(done | more))
+            self.assertEqual(m.missing(0), bad)
+
     def split_cli(self, *a, shells=()):
         """The whole command with a pretend R2, payload and machines; returns (code, text)."""
         shells = list(shells)

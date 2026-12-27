@@ -27,6 +27,11 @@ seen = struct.unpack("<8s4Q", Path(o["--resume"]).read_bytes()[:40])[4] if "--re
 (here / "starts").open("a").write(f"{out.name} {seen}\n")
 print("start val loss 0.018700 (quantized 0.018700) mean|eval| 1.0cp", flush=True)
 fault = here / "fault"
+w = int(o.get("--rel-width", 0)); PAR = PARAMS + w      # one pretend row
+if w and "--init" in a and "smoke" not in o["--init"] and Path(o["--init"]).suffix == ".bin" and not Path(o["--init"] + ".rel").exists(): sys.exit("the rows are missing")
+def net(path, data):
+    path.write_bytes(data)
+    if w: Path(str(path) + ".rel").write_bytes(bytes([(here / "big").exists() and 200 or 100, 0]) * w)
 for k in range(seen // size + 1, 2 if smoke else epochs + 1):
     seen = -(-k * size // batch) * batch
     f = fault.read_text().split() if fault.exists() and not smoke else []
@@ -34,13 +39,13 @@ for k in range(seen // size + 1, 2 if smoke else epochs + 1):
     if f == ["die", str(k)]: fault.unlink(); sys.exit(9)
     if f in (["hang", str(k)], ["nan", str(k)]): time.sleep(60)
     val = "0.019100" if f == ["bad", str(k)] else f"{0.0179 + abs(k - 2) * 1e-6:.6f}" if qat else "0.018000"
-    out.with_suffix(f".e{k}.bin").write_bytes(bytes([4 * k % 128, 0]) * PARAMS)
-    n = PARAMS + fac * FAC
+    net(out.with_suffix(f".e{k}.bin"), bytes([4 * k % 128, 0]) * PARAMS)
+    n = PAR + fac * FAC
     if o.get("--checkpoint") != "/dev/null":
         out.with_suffix(".ckpt").write_bytes(struct.pack("<8s4Q", b"RFNNT2\0\0", 1536, 8 | 14 << 32 | fac << 40 | (3 if o["--head"] == "pairwise-skip" else 2) << 56, seen // batch, seen) + bytes([k]) * 12 * n)
     print(f"epoch {k} lr 1e-5 train 0.016000 val {val} (quantized {val}) mean|eval| 1.0cp 1 pos/s -> x", flush=True)
     time.sleep(0 if smoke else 0.15)
-out.write_bytes(bytes(2 * PARAMS)); print("wrote")
+net(out, bytes(2 * PARAMS)); print("wrote")
 '''
 
 
@@ -110,7 +115,8 @@ class Run(unittest.TestCase):
         q, t = self.q, self.t
         (t / name).write_text(name)
         q.SHAPES[name].update(init=t / name, sha256=q.sha256(t / name), bytes=128, start="0.018700")
-        q.NARROW = {k: (t / n, q.sha256(t / n)) for k, n in (("cpu", "nnue-trainer"), ("gpu", "nnue-trainer-cuda"))}
+        q.REL_ROWS = 1
+        q.NARROW = q.REL_NARROW = {k: (t / n, q.sha256(t / n)) for k, n in (("cpu", "nnue-trainer"), ("gpu", "nnue-trainer-cuda"))}
         q.AGENTS = t
         q.MACHINES["rented"]["init-full"] = t / name
         q.FULL_REF = {s: {k: "0.018000" for k in r} for s, r in q.FULL_REF.items()}
@@ -169,6 +175,47 @@ class Run(unittest.TestCase):
                 self.assertEqual((home / "qat.e2.wts").stat().st_size, 40 + 4 * 64)
                 done = json.loads((home / "done.json").read_text())
                 self.assertEqual(done["net"], str(home / "qat.e2.bin"))
+
+    def test_relations_go_home_with_every_net(self):
+        for name, w, fault, last, starts in (("rel512", 512, "die 6", None, ["main.bin 5008", "cont.bin 0", "qat.bin 0"]), ("rel256", 256, None, "main", ["cont.bin 0", "qat.bin 0"]),
+                                             ("rel256", 256, None, None, [])):
+            with self.subTest((name, last)):
+                rc, home = self.rented(name, fault, last=last)
+                self.assertEqual(rc, 1 if fault else 0)
+                (home / "rental-over.json").write_text('{"destroyed": true}')
+                if not fault:
+                    self.assertEqual((home / "main.e32.bin.rel").stat().st_size, 2 * w)
+                    (home / "main.e32.bin.rel").rename(home / "away")
+                    with self.assertRaisesRegex(self.q.Stop, "missing"):
+                        self.q.adopt(name)
+                    (home / "away").rename(home / "main.e32.bin.rel")
+                self.q.adopt(name)
+                (self.t / "starts").unlink()
+                self.assertEqual(self.desktop(name), 0, (home / "summary.log").read_text())
+                got = (self.t / "starts").read_text().splitlines() if (self.t / "starts").exists() else []
+                self.assertEqual([x for x in got if "smoke" not in x], starts)
+                self.assertEqual((home / "qat.e2.wts").stat().st_size, 40 + 4 * (64 + w))
+                done = json.loads((home / "done.json").read_text())
+                self.assertEqual((done["rel_sha256"], done["rel_width"]), (self.q.sha256(home / "qat.e2.bin.rel"), w))
+                self.assertFalse([p for p in home.glob("*.rel") if not p.with_suffix("").exists()])      # none without its net
+                self.assertFalse(list(home.glob("smoke-*.rel")))
+                home.rename(self.t / f"done-{name}-{last}")
+                (self.t / f"kb64a-{name}").rmdir() if not list((self.t / f"kb64a-{name}").iterdir()) else None
+
+    def test_rows_beyond_a_byte_stop_the_run(self):
+        (self.t / "big").touch()
+        rc, home = self.rented("rel256")
+        self.assertEqual(rc, 1)
+        self.assertIn("beyond 127", (home / "summary.log").read_text())
+
+    def test_the_command_of_the_relation_shapes(self):
+        q = self.q
+        for name, want in (("rel256", ["--rel", "full", "--rel-width", "256", "--rel-clip", "127"]), ("both", [])):
+            self.shape(name)
+            q.use("rented", name)
+            c = q.command({"inputs": {"gpu": {"path": "g"}, "val-g13": {"path": "v"}}, "sources": []}, "qat", [], "o")
+            self.assertEqual([x for i, x in enumerate(c) if x.startswith("--rel") or c[i - 1].startswith("--rel")], want)
+            self.assertEqual(c[c.index("--head") + 1], "pairwise-skip")
 
     def test_damaged_net_is_not_taken_over(self):
         _, home = self.rented("skip", last="main")

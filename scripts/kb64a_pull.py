@@ -18,7 +18,7 @@ import sys
 import time
 
 # Checkpoints first: a log may be ahead of its checkpoint, never behind.
-WANTED = [r"\w+\.safe\.ckpt", r"main\.e32\.bin|cont\.e16\.bin", r"qat\.e\d+\.(bin|wts)", r"\w+\.log\d*", r"\w+\.json", r"ended"]
+WANTED = [r"\w+\.safe\.ckpt", r"(main\.e32\.bin|cont\.e16\.bin)(\.rel)?", r"qat\.e\d+\.(bin|bin\.rel|wts)", r"\w+\.log\d*", r"\w+\.json", r"ended"]
 
 moved = 0       # bytes that arrived, whole files or not: traffic costs money
 
