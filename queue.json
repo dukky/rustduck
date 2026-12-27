@@ -1,15 +1,6 @@
 {
   "pending": [],
-  "current": {
-    "branch": "aspiration-mate-only-1226",
-    "mode": "ltc-nonreg",
-    "test_id": "q-aspiration-mate-only-1226-1227-1019",
-    "sha": "a4cdd6fbf9b92812504643ef5c24cdf0533a3519",
-    "base_sha": "b5284ed6d491d5633957bf9bf6966b01651ba75e",
-    "started": "2026-12-27T10:19:20Z",
-    "bench": 146525,
-    "evalhash": "1ccf2ef0d3778df2"
-  },
+  "current": null,
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
