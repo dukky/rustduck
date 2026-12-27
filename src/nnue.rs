@@ -568,10 +568,15 @@ pub(crate) const NET_BYTES: usize = net_bytes(KB);
 // `H` is a constant (the accumulator is `[i16; H]` throughout, so the
 // kernels unroll for it); a net of another width needs `H` changed with it,
 // which `netloop.py embed` does. A mismatch fails the build, not startup.
-const _: () = assert!(
-    crate::EMBEDDED_NET_FILE.len() == NET_BYTES || crate::EMBEDDED_NET_FILE.len() == packed_i8_bytes(KB),
-    "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs"
-);
+// The attack rows of a `--wide` net may follow either form.
+const _: () = {
+    let n = crate::EMBEDDED_NET_FILE.len();
+    let rows = if HEAD { crate::wide::BYTES } else { 0 };
+    assert!(
+        n == NET_BYTES || n == packed_i8_bytes(KB) || n == NET_BYTES + rows || n == packed_i8_bytes(KB) + rows,
+        "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs"
+    )
+};
 
 /// Compact net file: `PACK_MAGIC`, one byte `shift`, the output shifts (a
 /// little-endian u16, 2 bits per output bucket: `Network::out_scale`), one
@@ -585,6 +590,15 @@ const PACK_HEADER: usize = 8;
 /// Bytes in a compact 8-bit net file with `kb` king buckets.
 pub(crate) const fn packed_i8_bytes(kb: usize) -> usize {
     PACK_HEADER + net_bytes(kb) - kb * INPUTS * H
+}
+
+/// A net file of either form, and the attack rows (`crate::wide`) if they follow it.
+pub(crate) fn split_rows(bytes: &[u8], kb: usize) -> (&[u8], Option<&[u8]>) {
+    let net = bytes.len().wrapping_sub(crate::wide::BYTES);
+    if HEAD && (net == net_bytes(kb) || net == packed_i8_bytes(kb)) {
+        return (&bytes[..net], Some(&bytes[net..]));
+    }
+    (bytes, None)
 }
 
 /// `None` if `bytes` is not a compact 8-bit net; else the plain i16 file
@@ -1128,6 +1142,8 @@ pub(crate) struct Network {
     small_out: bool,
     /// `HEAD`: the deeper head (None otherwise).
     head: Option<Box<head::HeadNet>>,
+    /// The first layer's attack rows of a net trained with `--wide`, which follow it in its file.
+    wide: Option<crate::wide::Rows>,
     /// The feature weights as narrow rows: filled at load when every
     /// weight fits (`auto_kind`), else empty unless `FtStore` asks for it.
     ft8: I8Rows,
@@ -1170,6 +1186,11 @@ impl Network {
     }
 
     fn decode(bytes: &[u8], kb: usize, reorder: bool) -> Result<Self, String> {
+        if let (net, Some(rows)) = split_rows(bytes, kb) {
+            let mut net = Self::decode(net, kb, reorder)?;
+            net.wide = Some(crate::wide::Rows::from_bytes(rows)?);
+            return Ok(net);
+        }
         let n = kb * INPUTS * H;
         // A compact 8-bit file with shift 0 or 2 becomes narrow rows straight
         // from its bytes (no i16 copy of the feature weights is ever made);
@@ -1286,6 +1307,7 @@ impl Network {
             out_scale: [1.0; BUCKETS],
             small_out,
             head,
+            wide: None,
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
             auto: ROW_I16,
@@ -1352,6 +1374,7 @@ impl Network {
             out_scale: self.out_scale,
             small_out: self.small_out,
             head: self.head.clone(),
+            wide: self.wide.clone(),
             ft8: I8Rows::empty(),
             ft_kind: self.ft_kind,
             auto: self.auto,
@@ -1765,6 +1788,8 @@ struct Slot {
     /// ply (kept when the slot is reused): a guess whether the next one will
     /// be needed. Right for five in six of those it calls unneeded.
     wanted: Cell<bool>,
+    /// Both sides' attacks on this ply's board, if an evaluation worked them out (`all` = 0: not).
+    maps: Cell<crate::wide::Maps>,
     bb: PieceBBs,
 }
 
@@ -1775,6 +1800,7 @@ impl Slot {
         refresh: [false; 2],
         valid: Cell::new(0),
         wanted: Cell::new(true),
+        maps: Cell::new(crate::wide::NO_MAPS),
         bb: [[0; 6]; 2],
     };
 
@@ -1858,6 +1884,7 @@ impl<L: Layout> NnueState<L> {
         self.top = 0;
         let stack = self.stack.get_mut();
         stack[0].valid.set(BOTH);
+        stack[0].maps.set(crate::wide::NO_MAPS);
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
@@ -1891,6 +1918,7 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        slot.maps.get_mut()[0].all = 0;
         if L::REFRESH {
             let delta = &slot.delta;
             slot.ctx = below[self.top - 1].ctx;
@@ -2040,7 +2068,33 @@ impl<L: Layout> NnueState<L> {
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
+    pub(crate) fn evaluate_board(&self, board: &Board) -> i32 {
+        let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
+        let Some(rows) = &self.net.wide else { return self.evaluate(stm, pieces) };
+        // The rows load while the accumulator is updated.
+        let mut list = crate::wide::List::new();
+        crate::wide::list(&board.bb, stm == Color::Black, rows, &mut list, self.stack.borrow_mut()[self.top].maps.get_mut());
+        self.evaluate_with(stm, pieces, || rows.sum(&list))
+    }
+
+    /// `movegen::threat_maps` of the current position for colour `by`, if its evaluation left them.
+    #[inline(always)]
+    pub(crate) fn known_maps(&self, by: Color) -> Option<crate::movegen::ThreatMaps> {
+        let stack = self.stack.borrow();
+        // SAFETY: a plain read; nothing else holds a reference into the cell.
+        let maps = unsafe { &*stack[self.top].maps.as_ptr() };
+        (maps[0].all != 0).then_some(maps[by as usize])
+    }
+
+    /// `evaluate_board` for a net without attack rows.
+    #[inline]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
+        self.evaluate_with(stm, pieces, || [0; head::H1])
+    }
+
+    /// `off`: what is added to the head's first layer.
+    #[inline(always)]
+    fn evaluate_with(&self, stm: Color, pieces: u32, off: impl FnOnce() -> [i32; head::H1]) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2078,7 +2132,7 @@ impl<L: Layout> NnueState<L> {
                     } else {
                         apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     };
-                    let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
+                    let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc, &off());
                     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
                 });
             }
@@ -2088,7 +2142,7 @@ impl<L: Layout> NnueState<L> {
         drop(stack);
         self.materialise();
         let accs = self.accs.borrow();
-        evaluate_acc(net, &accs[self.top], stm, pieces)
+        evaluate_acc_with(net, &accs[self.top], stm, pieces, &off())
     }
 }
 
@@ -2384,8 +2438,14 @@ pub(crate) fn bucket(pieces: u32) -> usize {
     }
 }
 
-#[inline(never)]
+#[cfg(test)]
 pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces: u32) -> i32 {
+    evaluate_acc_with(net, acc, stm, pieces, &[0; head::H1])
+}
+
+/// `off`: what is added to the head's first layer.
+#[inline(never)]
+fn evaluate_acc_with(net: &Network, acc: &Accumulator, stm: Color, pieces: u32, off: &[i32; head::H1]) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
         Color::Black => (&acc.v[1], &acc.v[0]),
@@ -2393,7 +2453,7 @@ pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces:
     let b = bucket(pieces);
     if HEAD {
         let sum = if head::SKIP { 0 } else { output_sum(net, b, us, them) };
-        return finish_head(net, b, sum, acc, stm);
+        return finish_head(net, b, sum, acc, stm, off);
     }
     finish(net, b, output_sum(net, b, us, them))
 }
@@ -2401,12 +2461,12 @@ pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces:
 /// `HEAD`: `finish` plus the deeper head on the accumulators (the one hook
 /// into `src/nnue_head.rs`).
 #[inline(always)]
-fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color) -> i32 {
+fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color, off: &[i32; head::H1]) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
         Color::Black => (&acc.v[1], &acc.v[0]),
     };
-    let h = net.head.as_ref().expect("HEAD net without head").forward(b, us, them);
+    let h = net.head.as_ref().expect("HEAD net without head").forward_off(b, us, them, off);
     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
 }
 

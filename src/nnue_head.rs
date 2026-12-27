@@ -360,34 +360,41 @@ impl HeadNet {
     }
 
     /// The head's output for bucket `b`, in trainer units (1.0 = 400 cp).
-    #[inline]
+    #[cfg(test)]
     pub(crate) fn forward(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> f32 {
+        self.forward_off(b, us, them, &[0; H1])
+    }
+
+    /// `forward` with `off` added to z1 (`crate::wide`).
+    #[inline]
+    pub(crate) fn forward_off(&self, b: usize, us: &[i16; H], them: &[i16; H], off: &[i32; H1]) -> f32 {
         SCRATCH.with(|s| {
             // SAFETY: the only borrow of this thread's scratch; forward
             // does not re-enter.
             let s = unsafe { &mut *s.get() };
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
-            self.l1_rest(b, &s.x, &mut s.nnz, n)
+            self.l1_rest(b, &s.x, &mut s.nnz, n, off)
         })
     }
 
     /// `forward` on an input already in `s` (the fused update's output).
     #[inline]
     #[allow(dead_code)]
-    pub(crate) fn forward_scratch(&self, b: usize, s: &mut Scratch) -> f32 {
-        self.l1_rest(b, &s.x, &mut s.nnz, s.n)
+    pub(crate) fn forward_scratch(&self, b: usize, s: &mut Scratch, off: &[i32; H1]) -> f32 {
+        self.l1_rest(b, &s.x, &mut s.nnz, s.n, off)
     }
 
-    /// L1 on `x` (nonzero chunks `nnz[..n]`), then `rest`. On x86 one kernel
+    /// L1 on `x` (nonzero chunks `nnz[..n]`) plus `off`, then `rest`. On x86 one kernel
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
-    fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, off: &[i32; H1]) -> f32 {
         #[cfg(target_arch = "x86_64")]
-        return kernels::l1_rest(self, b, x, nnz, n);
+        return kernels::l1_rest(self, b, x, nnz, n, off);
         #[cfg(not(target_arch = "x86_64"))]
         {
-            let z1 = kernels::l1(self, b, x, &nnz[..n]);
+            let mut z1 = kernels::l1(self, b, x, &nnz[..n]);
+            z1.iter_mut().zip(off).for_each(|(z, o)| *z += o);
             self.rest_fast(b, &z1)
         }
     }
@@ -1191,28 +1198,37 @@ pub(crate) mod kernels {
         &nnz[..n.next_multiple_of(K)]
     }
 
-    /// `net.rest(b, &l1(net, b, x, &nnz[..n]))`, one kernel per L1 flavour.
+    /// `z + off`.
     #[inline(always)]
-    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    unsafe fn plus(z: [__m256i; NV], off: &[i32; H1]) -> [__m256i; NV] {
+        // SAFETY: `off` holds NV vectors; callers enable AVX2.
+        std::array::from_fn(|q| unsafe { _mm256_add_epi32(z[q], _mm256_loadu_si256((off.as_ptr() as *const __m256i).add(q))) })
+    }
+
+    /// `net.rest(b, &l1(net, b, x, &nnz[..n]) + off)`, one kernel per L1 flavour.
+    #[inline(always)]
+    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, off: &[i32; H1]) -> f32 {
         if !avx2() {
-            return net.rest(b, &scalar::l1(net, b, x, &nnz[..n]));
+            let mut z1 = scalar::l1(net, b, x, &nnz[..n]);
+            z1.iter_mut().zip(off).for_each(|(z, o)| *z += o);
+            return net.rest(b, &z1);
         }
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available;
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
+                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n), off);
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
-                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n)),
-                _ => l1_rest_v0(net, b, x, nnz, n),
+                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n), off),
+                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n), off),
+                _ => l1_rest_v0(net, b, x, nnz, n, off),
             }
         }
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, off: &[i32; H1]) -> f32 {
         // SAFETY: AVX2 is enabled.
         unsafe {
             let z1 = match net.merged.get(b) {
@@ -1220,28 +1236,28 @@ pub(crate) mod kernels {
                 Some(Some(m)) => l1_avx2_merged::<2>(&net.w1[BUCKETS + b].0, m, x, padded::<2>(nnz, n)),
                 _ => l1_avx2::<0, 2>(&net.w1[b].0, x, padded::<2>(nnz, n)),
             };
-            net.rest_avx2_v::<false>(b, z1)
+            net.rest_avx2_v::<false>(b, plus(z1, off))
         }
     }
 
     #[target_feature(enable = "avx2,avxvnni")]
-    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], off: &[i32; H1]) -> f32 {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, plus(l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz), off)) }
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
-    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], off: &[i32; H1]) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, plus(l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz), off)) }
     }
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
     /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
-    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], off: &[i32; H1]) -> f32 {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
-        unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<true>(b, plus(l1_avx512(&net.w1[b].0, x, nnz), off)) }
     }
 
     /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
@@ -3070,7 +3086,7 @@ mod fixture {
             let mut board = Board::new();
             board.set_fen(fen.trim());
             let st = NnueState::<Active>::new(net.clone(), &board);
-            let got = st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) as f64;
+            let got = st.evaluate_board(&board) as f64;
             let acc = Accumulator::refresh(&net, &board);
             let (mut x, mut idx) = ([0u8; HALF], [0u16; NNZ_BUF]);
             nnz_sum += scalar::activate(&acc.v[0], &mut x, 0, &mut idx, 0) + scalar::activate(&acc.v[1], &mut x, 0, &mut idx, 0);
@@ -3118,7 +3134,7 @@ mod fixture {
             let fen = line.rsplit_once('|').unwrap().0.trim();
             let mut board = Board::new();
             board.set_fen(fen);
-            let e = NnueState::<Active>::new(net.clone(), &board).evaluate(board.side_to_move, board.bb.occ_all().count_ones());
+            let e = NnueState::<Active>::new(net.clone(), &board).evaluate_board(&board);
             out += &format!("{fen} | {e}\n");
         }
         std::fs::write(crate::env_var("DUMP_OUT").unwrap(), out).unwrap();
@@ -3497,7 +3513,7 @@ mod permute {
         let t = std::time::Instant::now();
         for _ in 0..reps {
             for (j, s) in scs.iter().enumerate() {
-                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n);
+                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n, &[0; H1]);
             }
         }
         eprintln!("l1_rest: {:.1} ns {f}", t.elapsed().as_nanos() as f64 / n);

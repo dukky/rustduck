@@ -364,6 +364,32 @@ impl Onto {
     }
 }
 
+/// Attacks of the slider on `sq`; `kind`: 1 bishop, 2 rook, 3 queen. Its three slanted lines at once, as `Onto::sliders`.
+#[cfg(target_feature = "avx2")]
+#[inline(always)]
+pub(crate) fn slider_attacks(sq: usize, kind: usize, occ: u64) -> u64 {
+    use std::arch::x86_64::*;
+    #[repr(C, align(32))]
+    struct Lines([[u64; 4]; 4]);
+    // Both diagonals, the file; `back` never.
+    static LINES: Lines = Lines([[0; 4], [!0, !0, 0, 0], [0, 0, !0, 0], [!0, !0, !0, 0]]);
+    let l = &SQUARES[sq];
+    // SAFETY: AVX2 is enabled for the whole build; both loads are of 32 aligned bytes.
+    let slanted = unsafe {
+        let reverse = _mm256_set_epi8(8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
+        let line = _mm256_load_si256(l as *const Square as *const __m256i);
+        let back = _mm256_set1_epi64x(l.back as i64);
+        let blockers = _mm256_and_si256(_mm256_set1_epi64x(occ as i64), line);
+        let up = _mm256_sub_epi64(blockers, _mm256_set1_epi64x(1i64 << sq));
+        let down = _mm256_sub_epi64(_mm256_shuffle_epi8(blockers, reverse), back);
+        let used = _mm256_and_si256(line, _mm256_load_si256(LINES.0[kind & 3].as_ptr() as *const __m256i));
+        let seen = _mm256_and_si256(_mm256_xor_si256(up, _mm256_shuffle_epi8(down, reverse)), used);
+        let two = _mm_or_si128(_mm256_castsi256_si128(seen), _mm256_extracti128_si256::<1>(seen));
+        _mm_cvtsi128_si64(_mm_or_si128(two, _mm_unpackhi_epi64(two, two))) as u64
+    };
+    slanted | along_rank(sq, occ) & ((kind >> 1) as u64).wrapping_neg()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,6 +462,10 @@ mod tests {
                 bishop_attacks(sq, occ) & diag | rook_attacks(sq, occ) & ortho,
                 "both sq {sq} occ {occ:#x}"
             );
+            #[cfg(target_feature = "avx2")]
+            for (kind, want) in [(1, bishop_attacks(sq, occ)), (2, rook_attacks(sq, occ)), (3, bishop_attacks(sq, occ) | rook_attacks(sq, occ))] {
+                assert_eq!(slider_attacks(sq, kind, occ), want, "kind {kind} sq {sq} occ {occ:#x}");
+            }
             assert_eq!(
                 bishop_attacks(sq, occ),
                 slow_slider(sq, occ, &[(1, 1), (-1, 1), (1, -1), (-1, -1)]),
