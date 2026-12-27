@@ -1276,7 +1276,10 @@ pub(crate) mod kernels {
                         *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
                     }
                 }
-                p = p.add(F512);
+                // Its origin hidden, the loop cannot be unrolled: the compiler
+                // would put half of the lists through an extra step first, on a
+                // branch as hard to predict as the one `padded` is there to avoid.
+                p = own_pointer(p.add(F512));
             }
             // Pairwise: log2(F512) additions deep.
             let mut n = F512;
@@ -2119,21 +2122,33 @@ pub(crate) mod kernels {
                     _mm512_cvtepi8_epi16(_mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i))
                 };
             }
+            // Every row of a list: loops of a few rounds, 12 times each, which
+            // the compiler would unroll behind a branch on their length.
+            macro_rules! each {
+                ($rows:expr, $r:ident, $body:block) => {
+                    let (mut p, end) = ($rows.as_ptr(), $rows.as_ptr().add($rows.len()));
+                    while p != end {
+                        let $r = &*p;
+                        $body
+                        p = own_pointer(p.add(1));
+                    }
+                };
+            }
             for i in (0..HALF).step_by(64) {
                 let o = [2 * i, 2 * i + 64, 2 * i + 32, 2 * i + 96]; // `lane` order
                 let mut d = [lo; 4];
-                for r in adds {
+                each!(adds, r, {
                     d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));
                     d[1] = _mm512_add_epi16(d[1], wide!(r, o[1]));
                     d[2] = _mm512_add_epi16(d[2], wide!(r, o[2]));
                     d[3] = _mm512_add_epi16(d[3], wide!(r, o[3]));
-                }
-                for r in subs {
+                });
+                each!(subs, r, {
                     d[0] = _mm512_sub_epi16(d[0], wide!(r, o[0]));
                     d[1] = _mm512_sub_epi16(d[1], wide!(r, o[1]));
                     d[2] = _mm512_sub_epi16(d[2], wide!(r, o[2]));
                     d[3] = _mm512_sub_epi16(d[3], wide!(r, o[3]));
-                }
+                });
                 for k in 0..4 {
                     if T::SHL2 {
                         d[k] = _mm512_slli_epi16::<2>(d[k]);

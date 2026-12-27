@@ -32,8 +32,8 @@ anchors in [`scripts/anchors-elite.json`](scripts/anchors-elite.json); every lad
 [`tests/ladder-log.jsonl`](tests/ladder-log.jsonl). Only ladders on the current anchor set (since 21 November
 2026) are comparable with each other.
 
-Goals are stated against the CCRL Blitz single-CPU list, compared with this self-tested number: 3700 next,
-then the top 10 (3758 on the list of 12 December 2026).
+Goals are stated against the CCRL Blitz single-CPU list, compared with this self-tested number: 3700
+is reached, next is the top 10 (tenth place was 3759 on the list of 25 December 2026).
 
 ## Download and run
 
@@ -99,7 +99,8 @@ usual default) or `[always]`.
   `compat` only for CPUs without AVX2. SIMD kernels (AVX2, AVX-512, VNNI) are chosen at run time in every build, so
   there is no separate AVX-512 binary; `bench` prints the one in use (`NNUE SIMD`).
 - **Large pages:** on Linux the engine asks for transparent huge pages. On Windows, 1.1 and later use large
-  pages if your account has the "Lock pages in memory" right, and work without it.
+  pages if your account has been given the "Lock pages in memory" right; from an administrator account it must
+  also be started with "Run as administrator". Without them it works as usual.
 - **Tablebases:** Syzygy probing up to 5 pieces by default (`SyzygyProbeLimit` 5) once `SyzygyPath` is set;
   raise the limit for 6- and 7-piece tables (the prober was validated on 3-5-piece tables only).
 - **Check a download:** type `bench` in a console; the node count must match the release notes.

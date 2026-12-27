@@ -142,7 +142,7 @@ publishes itself.
 - [x] Trial build [52020667889](https://github.com/dukky/rustduck/actions/runs/52020667889) of `ddd1b1a1`: green, seven files, bench
       146525, both `avx2` files profile-guided; the arm64 Mac file run on an M3 (bench, perft, one tablebase ending).
 - [x] Owner: yes to tag (27 Dec).
-- [ ] Owner: yes to publish.
+- [x] Published 27 Dec 2026, 10:40 UTC, on the owner's word. The Windows `avx2` file played 200 games against 1.0 in Cute Chess on a Ryzen 9600X without a fault.
 
 ### Release day, build ddd1b1a1
 1. Tag the branch and push the tag (owner). This builds and drafts, 10 to 30 minutes; it does not publish.

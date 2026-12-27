@@ -16,6 +16,22 @@
       "url": "https://github.com/dukky/rustduck/releases/tag/v1.0",
       "summary": "First release: H1536 NNUE, Lazy SMP, Syzygy, binaries for Linux, Windows and macOS.",
       "ccrl": null
+    },
+    {
+      "version": "1.1",
+      "tag": "v1.1",
+      "date": "2026-12-27T10:40:14Z",
+      "sha": "072c5e6",
+      "engine_sha": "ddd1b1a",
+      "rating": 3716,
+      "ci": [
+        3710,
+        3722
+      ],
+      "bench": 146525,
+      "url": "https://github.com/dukky/rustduck/releases/tag/v1.1",
+      "summary": "Larger network with material, queen and king bands, +89 Elo against 1.0 at 60+0.6, 48-61% more positions per second, fixes.",
+      "ccrl": null
     }
   ]
 }
