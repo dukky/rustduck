@@ -400,6 +400,7 @@ struct Kernels {
     backward_threats: Handle,
     rel_forward: Handle,
     rel_backward: Handle,
+    rel_backward_t: Handle,
     rel_reduce: Handle,
 }
 
@@ -560,6 +561,7 @@ impl GpuTrainer {
             backward_threats: get("backward_threats"),
             rel_forward: get("rel_forward"),
             rel_backward: get("rel_backward"),
+            rel_backward_t: get("rel_backward_t"),
             rel_reduce: get("rel_reduce"),
         };
         let max_items = (2 * b).div_ceil(WI) + sh.kb;
@@ -845,15 +847,10 @@ impl RelState {
     }
 }
 
-/// Pairs per gradient segment (kernels.cu `rel_backward`).
-const RSEG: usize = 256;
-
-/// `--rel`: one batch's relations. `off` / `list`: per sample its rows, first
-/// the side to move's, then the opponent's. `pairs`: the (sample, side) pairs
-/// sorted by row; `segs` cuts them up, `rows` lists the rows that occur.
+/// `--rel`: one batch's relations and what the kernels read of them (`rel::Plan`).
 struct RelSlot {
     rels: Vec<rel::Rels>,
-    at: Vec<u32>,
+    hist: Vec<u32>,
     hoff: HBuf<u32>,
     hlist: HBuf<u32>,
     hpairs: HBuf<u32>,
@@ -883,10 +880,10 @@ impl RelSlot {
     fn new(b: usize) -> Self {
         // 64 relations a sample on average is twice what games have.
         let (inc, rows) = (2 * b * 64, rel::rows());
-        let segs = rows.min(inc) + inc / RSEG + 1;
+        let segs = rows.min(inc) + inc / rel::RSEG + 1;
         RelSlot {
             rels: vec![rel::Rels::NONE; b],
-            at: vec![0; rows + 1],
+            hist: Vec::new(),
             hoff: HBuf::new(b + 1),
             hlist: HBuf::new(inc),
             hpairs: HBuf::new(inc),
@@ -913,50 +910,8 @@ impl RelSlot {
                 rel::fill(&decode(&recs[i], 0.0, buckets, mirror[i], kl), unsafe { &mut *rels.at(i) });
             }
         });
-        let off = self.hoff.slice();
-        off[0] = 0;
-        for i in 0..n {
-            off[i + 1] = off[i] + self.rels[i].n as u32;
-        }
-        self.total = 2 * off[n] as usize;
-        assert!(self.total <= self.hlist.n, "--rel: {} relations in a batch", self.total);
-        // Count, then place in (sample, side) order.
-        self.at.fill(0);
-        let list = self.hlist.slice();
-        for (i, r) in self.rels[..n].iter().enumerate() {
-            let o = 2 * off[i] as usize;
-            for side in 0..2 {
-                for (k, &f) in r.f[side][..r.n].iter().enumerate() {
-                    list[o + side * r.n + k] = f;
-                    self.at[f as usize + 1] += 1;
-                }
-            }
-        }
-        let (segs, rows) = (self.hsegs.slice(), self.hrows.slice());
-        let (mut ns, mut nr) = (0, 0);
-        for f in 0..self.at.len() - 1 {
-            let (a, c) = (self.at[f], self.at[f + 1]);
-            self.at[f + 1] = a + c;
-            if c > 0 {
-                rows[nr] = [f as u32, ns as u32];
-                nr += 1;
-                for s in (0..c).step_by(RSEG) {
-                    segs[ns] = [a + s, (c - s).min(RSEG as u32)];
-                    ns += 1;
-                }
-            }
-        }
-        rows[nr] = [0, ns as u32];
-        (self.nseg, self.nrow) = (ns, nr);
-        let pairs = self.hpairs.slice();
-        for i in 0..n {
-            let (o, m) = (2 * off[i] as usize, (off[i + 1] - off[i]) as usize);
-            for (k, &f) in list[o..o + 2 * m].iter().enumerate() {
-                let a = &mut self.at[f as usize];
-                pairs[*a as usize] = (2 * i + (k >= m) as usize) as u32;
-                *a += 1;
-            }
-        }
+        let o = rel::Plan { off: self.hoff.slice(), list: self.hlist.slice(), pairs: self.hpairs.slice(), segs: self.hsegs.slice(), rows: self.hrows.slice() };
+        (self.total, self.nseg, self.nrow) = rel::plan(pool, &self.rels[..n], o, &mut self.hist);
     }
 
     fn up(&self, n: usize, cs: Handle) {
@@ -1351,7 +1306,12 @@ impl Backend for GpuTrainer {
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
             ck(unsafe { cuMemsetD8Async(r.g.ptr, 0, 4 * r.g.n, st) }, "memset");
             let tiles = (rw as u32).div_ceil(128);
-            launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);
+            // The same sums in two orders: 32 columns of every segment, then the next 32 (the default), or all of a segment.
+            if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
+                launch(k.rel_backward_t, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32)]);
+            } else {
+                launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);
+            }
             launch(k.rel_reduce, (tiles, x.nrow as u32), 128, st, &[P(r.part.ptr), P(x.rows.ptr), P(r.g.ptr), I(rw)]);
             if rel_check(opt.step) {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");

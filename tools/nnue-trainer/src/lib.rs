@@ -3703,6 +3703,13 @@ mod tests {
             let kl = KingLayout::by_name("kb64-a");
             assert_eq!(list(&decode(&s[0], 0.5, 8, false, kl)), list(&decode(&s[0], 0.5, 8, true, kl)));
         }
+        let (recs, mirror) = test_recs(301);
+        let rels: Vec<rel::Rels> = recs.iter().zip(&mirror).map(|(r, &m)| {
+            let mut x = rel::Rels::NONE;
+            rel::fill(&decode(r, 0.5, 8, m, NO_BUCKETS), &mut x);
+            x
+        }).collect();
+        rel::tests::plan_matches_a_sort(&rels);
         // Gradient against finite differences, and the batch trainer against the reference.
         for (h, buckets, kl, factorise) in [(64, 8, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb4"), true)] {
             let sh = Shape { h, buckets, kb: kl.kb(), hd: 2 };

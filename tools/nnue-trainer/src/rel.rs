@@ -17,7 +17,7 @@
 //! rows, train in float like the piece rows and are exported to `<net>.rel`
 //! as i16 at QA. `--rel-clip c` keeps them within +-c of these units.
 
-use super::{attacks::*, Sample, CLIP, QA};
+use super::{attacks::*, batch::{par_units, Pool}, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Relations kept per perspective (more only in positions nobody reaches).
@@ -238,9 +238,133 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     }
 }
 
+/// Pairs per gradient segment (the CUDA trainer's `rel_backward`).
+pub const RSEG: usize = 256;
+
+/// What the CUDA kernels read of a batch. `off` / `list`: per sample its rows,
+/// first the side to move's, then the opponent's. `pairs`: the (sample, side)
+/// pairs sorted by row, in sample order within a row; `segs` cuts them up
+/// (start, length), `rows` lists the rows that occur (row, first segment) and
+/// one entry past the end.
+pub struct Plan<'a> {
+    pub off: &'a mut [u32],
+    pub list: &'a mut [u32],
+    pub pairs: &'a mut [u32],
+    pub segs: &'a mut [[u32; 2]],
+    pub rows: &'a mut [[u32; 2]],
+}
+
+#[derive(Clone, Copy)]
+struct Out(*mut u32);
+// SAFETY: `plan`'s units write disjoint places.
+unsafe impl Send for Out {}
+unsafe impl Sync for Out {}
+impl Out {
+    fn at(self, i: usize) -> *mut u32 {
+        self.0.wrapping_add(i)
+    }
+}
+
+/// Fills `o` for a batch: a counting sort in `CH` runs of samples, whose number
+/// does not show in the result. `hist` is scratch. Returns (incidences, segments, rows).
+pub fn plan(pool: &Pool, rels: &[Rels], o: Plan, hist: &mut Vec<u32>) -> (usize, usize, usize) {
+    const CH: usize = 8;
+    let (n, nf) = (rels.len(), self::rows());
+    hist.resize(CH * nf, 0);
+    o.off[0] = 0;
+    for (i, r) in rels.iter().enumerate() {
+        o.off[i + 1] = o.off[i] + r.n as u32;
+    }
+    let total = 2 * o.off[n] as usize;
+    assert!(total <= o.list.len() && total <= o.pairs.len(), "--rel: {total} relations in a batch");
+    let run = |c: usize| c * n / CH..(c + 1) * n / CH;
+    let (off, h, list, pairs) = (&o.off[..], Out(hist.as_mut_ptr()), Out(o.list.as_mut_ptr()), Out(o.pairs.as_mut_ptr()));
+    par_units(pool, CH, &|c| {
+        // SAFETY: a unit has its own counts and its samples' part of `list`; every row is below `nf`.
+        let h = unsafe { std::slice::from_raw_parts_mut(h.at(c * nf), nf) };
+        h.fill(0);
+        for i in run(c) {
+            let r = &rels[i];
+            for side in 0..2 {
+                let to = unsafe { std::slice::from_raw_parts_mut(list.at(2 * off[i] as usize + side * r.n), r.n) };
+                to.copy_from_slice(&r.f[side][..r.n]);
+                for &f in to.iter() {
+                    h[f as usize] += 1;
+                }
+            }
+        }
+    });
+    let (mut ns, mut nr, mut at) = (0, 0, 0u32);
+    for f in 0..nf {
+        let a = at;
+        for c in 0..CH {
+            at += std::mem::replace(&mut hist[c * nf + f], at);
+        }
+        if at > a {
+            o.rows[nr] = [f as u32, ns as u32];
+            nr += 1;
+            for s in (a..at).step_by(RSEG) {
+                o.segs[ns] = [s, (at - s).min(RSEG as u32)];
+                ns += 1;
+            }
+        }
+    }
+    o.rows[nr] = [0, ns as u32];
+    let h = Out(hist.as_mut_ptr());
+    par_units(pool, CH, &|c| {
+        // SAFETY: as above; the counts gave every unit its own places in each row's run.
+        let h = unsafe { std::slice::from_raw_parts_mut(h.at(c * nf), nf) };
+        for i in run(c) {
+            for side in 0..2 {
+                for &f in &rels[i].f[side][..rels[i].n] {
+                    let a = &mut h[f as usize];
+                    unsafe { *pairs.at(*a as usize) = (2 * i + side) as u32 };
+                    *a += 1;
+                }
+            }
+        }
+    });
+    (total, ns, nr)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// `--rel` is process-wide: called by lib.rs `relations_child`.
+    pub fn plan_matches_a_sort(rels: &[Rels]) {
+        let (n, nf) = (rels.len(), rows());
+        let mut want: Vec<(u32, u32)> = Vec::new();
+        for (i, r) in rels.iter().enumerate() {
+            for side in 0..2 {
+                want.extend(r.f[side][..r.n].iter().map(|&f| (f, (2 * i + side) as u32)));
+            }
+        }
+        want.sort();
+        for threads in [1, 3] {
+            let (mut off, mut list, mut pairs) = (vec![0; n + 1], vec![0; want.len()], vec![0; want.len()]);
+            let (mut segs, mut rows, mut hist) = (vec![[0; 2]; want.len()], vec![[0; 2]; nf + 1], vec![7; 5]);
+            for _ in 0..2 {
+                let o = Plan { off: &mut off, list: &mut list, pairs: &mut pairs, segs: &mut segs, rows: &mut rows };
+                let (total, ns, nr) = Pool::with(threads, |p| plan(p, rels, o, &mut hist));
+                assert_eq!(total, want.len());
+                let mut got = Vec::new();
+                for k in 0..nr {
+                    let e = rows[k + 1][1];
+                    assert!(rows[k][1] < e && (k + 1 < nr || e as usize == ns));
+                    for s in &segs[rows[k][1] as usize..e as usize] {
+                        assert!(s[1] > 0 && s[1] as usize <= RSEG && s[0] as usize == got.len());
+                        got.extend(pairs[s[0] as usize..(s[0] + s[1]) as usize].iter().map(|&p| (rows[k][0], p)));
+                    }
+                }
+                assert_eq!(got, want);
+                for (i, r) in rels.iter().enumerate() {
+                    let l = &list[2 * off[i] as usize..2 * off[i + 1] as usize];
+                    assert!(l[..r.n] == r.f[0][..r.n] && l[r.n..] == r.f[1][..r.n]);
+                }
+            }
+        }
+    }
 
     #[test]
     fn rows_are_distinct_and_dense() {

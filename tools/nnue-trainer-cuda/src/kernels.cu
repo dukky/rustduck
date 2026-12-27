@@ -97,10 +97,7 @@ extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, con
 // cuts each row's run into segments of up to RSEG pairs: one block of 128
 // columns per segment, then the segments of a row in order.
 struct RSeg { uint32_t start, n; };
-extern "C" __global__ void rel_backward(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S) {
-    int q = blockIdx.x * 128 + threadIdx.x;
-    if (q >= S) return;
-    RSeg sg = segs[blockIdx.y];
+__device__ __forceinline__ void rel_segment(const float *dacc, const uint32_t *pairs, RSeg sg, float *part, int k, int q, int H, int S) {
     const uint32_t *p = pairs + sg.start;
     int c = rel_col(q, H, S);
     float g = 0.0f;
@@ -112,7 +109,20 @@ extern "C" __global__ void rel_backward(const float *dacc, const uint32_t *pairs
         g += v[0]; g += v[1]; g += v[2]; g += v[3];
     }
     for (; i < sg.n; i++) g += dacc[(size_t)p[i] * H + c];
-    part[(size_t)blockIdx.y * S + q] = g;
+    part[(size_t)k * S + q] = g;
+}
+extern "C" __global__ void rel_backward(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    rel_segment(dacc, pairs, segs[blockIdx.y], part, blockIdx.y, q, H, S);
+}
+// The same for one tile of 32 columns (a cache line) at a time: the batch's
+// dacc in these columns is 4 MB, so later segments find much of it in the L2
+// cache. Block = 4 segments, one a warp.
+extern "C" __global__ void rel_backward_t(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S, int nseg) {
+    int k = blockIdx.x * 4 + threadIdx.x / 32;
+    if (k >= nseg) return;
+    rel_segment(dacc, pairs, segs[k], part, k, blockIdx.y * 32 + threadIdx.x % 32, H, S);
 }
 // rows[r] = (row, its first segment), one entry past the end for the last count.
 extern "C" __global__ void rel_reduce(const float *part, const uint2 *rows, float *g, int S) {
