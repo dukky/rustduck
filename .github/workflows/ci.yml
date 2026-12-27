@@ -1,7 +1,8 @@
 name: CI
 
 # Correctness gate on every push: build, unit tests, perft, make/undo selftest,
-# and the bench signature (scripts/check_bench.py).
+# and the bench signature (scripts/check_bench.py), for each kind of build that
+# players or matches use, plus the tests of the CPU trainer and the scripts.
 
 on:
   push:
@@ -14,8 +15,25 @@ on:
       - 'docs/**'
 
 jobs:
+  # Which code each build covers:
+  # - x86-64: no compile-time AVX2; the net's kernels are picked at run time (AVX-512 on runners that have it).
+  # - x86-64-v3: the compile-time AVX2 code (picklist.rs, emit.rs, bitboard.rs, nnue.rs), as in matches and the
+  #   avx2 release. AVX-512 is off, so the AVX2 code is what runs whichever CPU the runner has.
+  # - arm: the NEON code.
   check:
-    runs-on: ubuntu-latest
+    name: check (${{ matrix.build }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: x86-64, runner: ubuntu-latest, flags: "", no_avx512: "0" }
+          - { build: x86-64-v3, runner: ubuntu-latest, flags: "-C target-cpu=x86-64-v3", no_avx512: "1" }
+          - { build: arm, runner: ubuntu-24.04-arm, flags: "", no_avx512: "0" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+      RUSTDUCK_NO_AVX512: ${{ matrix.no_avx512 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +43,7 @@ jobs:
       - name: Unit tests
         run: cargo test --release
       - name: Search rules changed (report only, never fails)
+        if: matrix.build == 'x86-64'
         run: |
           timeout 300 cargo test --release --bin rustduck -- --ignored rules::today > today.txt 2>&1 || true
           grep '^test result' today.txt || tail -20 today.txt
@@ -41,3 +60,29 @@ jobs:
           grep -q 'selftest ok' <<<"$out"
       - name: Bench signature
         run: python3 scripts/check_bench.py
+      - name: Bench signature without i8mm (Apple M1)
+        if: matrix.build == 'arm'
+        env:
+          RUSTDUCK_NO_I8MM: "1"
+        run: python3 scripts/check_bench.py
+
+  # The trainer's layout tests read the engine's tables (src/nnue.rs), so this runs on every push.
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trainer tests (CPU)
+        run: cargo test --release --manifest-path tools/nnue-trainer/Cargo.toml
+      - name: Build the trainer (test_netloop.py runs it)
+        run: cargo build --release --manifest-path tools/nnue-trainer/Cargo.toml
+      - name: Script tests
+        run: |
+          failed=0
+          for t in scripts/test_*.py; do
+            [ "$t" != scripts/test_change.py ] || continue   # a tool, not a test
+            echo "::group::$t"
+            python3 "$t" || { failed=1; echo "::error::$t failed"; }
+            echo "::endgroup::"
+          done
+          exit $failed
