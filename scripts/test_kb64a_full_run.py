@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Tests of kb64a_full_run.py with a stand-in trainer (seconds, no GPU)."""
+import argparse
+from decimal import Decimal as D
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+STUB = r'''#!PYTHON
+import os, re, struct, sys, time
+from pathlib import Path
+a = sys.argv[1:]
+o = {k: v for k, v in zip(a, a[1:]) if k.startswith("--")}
+here = Path(__file__).parent
+if a[0] == "remap":
+    Path(o["--out"]).write_text("init-remap"); print("wrote"); sys.exit()
+if a[0] == "eval":
+    print("H=1536 buckets=8 king-buckets=kb64-a val positions 10 loss 0.018000 mean|eval| 1.0cp"); sys.exit()
+out = Path(o["--out"]); qat = "--ft-step" in a; fac = "--factorise" in a; smoke = "--max-batches" in a
+print("kernels cuda (stub)" if "cuda" in sys.argv[0] else "kernels cpu")
+size, epochs, batch = int(o["--epoch-size"]), int(o["--epochs"]), int(o["--batch"])
+seen = struct.unpack("<8s4Q", Path(o["--resume"]).read_bytes()[:40])[4] if "--resume" in a else 0
+(here / "starts").open("a").write(f"{out.name} {seen}\n")
+print("start val loss 0.018700 (quantized 0.018700) mean|eval| 1.0cp", flush=True)
+fault = here / "fault"
+for k in range(seen // size + 1, 2 if smoke else epochs + 1):
+    seen = -(-k * size // batch) * batch
+    f = fault.read_text().split() if fault.exists() and not smoke else []
+    print(f"progress {k}% 1M/2M pos, 0.90M pos/s (last 60 s), {'0.00' if k == 1 else '0.90'}M pos/s overall, ETA 00:00 UTC (5 min), train {'NaN' if f == ['nan', str(k)] else '0.016000'}", flush=True)
+    if f == ["die", str(k)]: fault.unlink(); sys.exit(9)
+    if f in (["hang", str(k)], ["nan", str(k)]): time.sleep(60)
+    val = "0.019100" if f == ["bad", str(k)] else f"{0.0179 + abs(k - 2) * 1e-6:.6f}" if qat else "0.018000"
+    out.with_suffix(f".e{k}.bin").write_bytes(bytes([4 * k % 128, 0]) * PARAMS)
+    n = PARAMS + fac * FAC
+    if o.get("--checkpoint") != "/dev/null":
+        out.with_suffix(".ckpt").write_bytes(struct.pack("<8s4Q", b"RFNNT2\0\0", 1536, 8 | 14 << 32 | fac << 40 | (3 if o["--head"] == "pairwise-skip" else 2) << 56, seen // batch, seen) + bytes([k]) * 12 * n)
+    print(f"epoch {k} lr 1e-5 train 0.016000 val {val} (quantized {val}) mean|eval| 1.0cp 1 pos/s -> x", flush=True)
+    time.sleep(0 if smoke else 0.15)
+out.write_bytes(bytes(2 * PARAMS)); print("wrote")
+'''
+
+
+# Linux commands of the rented machine on a Mac.
+MAC = """stat -c %s / > /dev/null 2>&1 || { stat() { shift 2; command stat -f "%N %z %m" "$@"; }; sha256sum() { shasum -a 256 "$@"; }; }; """
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        spec = importlib.util.spec_from_file_location("launcher", Path(__file__).with_name("kb64a_full_run.py"))
+        self.q = q = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(q)
+        t = Path(self.tmp.name).resolve()
+        data = t / "data"
+        for d in (data / "t80", t / "src"):
+            d.mkdir(parents=True)
+        for name in ("desktop", "rented"):
+            q.MACHINES[name].update({
+                "root": t / name, "lock": t / "gpu.lock", "cpu": t / "nnue-trainer", "gpu": t / "nnue-trainer-cuda",
+                "remapper": t / "nnue-trainer", "manifest": t / "mix.txt", "init-full": t / "Hm1.bin",
+                "remap-from": t / "final.bin", "remap-sample": t / "sample.bin", "prefix": [], "libraries": "",
+                "held-out": [(data, "**/val*")], "val-g13": data / "val-g13.bin", "val-g19": data / "val-g19.bin",
+                "val-t80-mar": data / "t80/val-t80-mar.bin"})
+            (t / name).mkdir()
+        q.SUB, q.BATCH, q.PARAMS, q.FACTORISER, q.NET_BYTES, q.FT_WEIGHTS = 1000, 16, 64, 8, 128, 32
+        q.STALL, q.POLL, q.MIN_FREE = 2, 0.005, 0
+        q.gpu_state = lambda: (self.watts, 60)
+        q.free_bytes = lambda: 40 << 30     # not this machine's
+        self.watts = 150.0
+        for name in ("nnue-trainer", "nnue-trainer-cuda"):
+            p = t / name
+            p.write_text(STUB.replace("PYTHON", sys.executable).replace("PARAMS", "64").replace("FAC", "8"))
+            p.chmod(0o755)
+        m = q.MACHINES["desktop"]
+        for k in ("val-g13", "val-g19", "val-t80-mar"):
+            m[k].write_bytes(k.encode() * 200000)
+        for k in ("init-full", "remap-from", "remap-sample"):
+            m[k].write_text(k)
+        self.sources = [t / "src" / f"s{i}.rfp" for i in range(116)]
+        for p in self.sources:
+            p.write_text(p.name)
+        real = self.sources[0].with_name("real.rfp")    # one listed file is a link to another name, as pool8.bin is
+        self.sources[0].rename(real)
+        self.sources[0].symlink_to(real)
+        m["manifest"].write_text("".join(f"{p}\n" for p in self.sources))
+        q.CHECKSUMS = {k: q.sha256(m[k]) for k in ("cpu", "gpu", "val-g13", "val-g19", "val-t80-mar", "init-full", "remap-from", "remap-sample")}
+        q.CHECKSUMS["init-remap"] = hashlib.sha256(b"init-remap").hexdigest()
+        q.CHECKSUMS["sources"] = hashlib.sha256("".join(f"{p.resolve().name} {p.stat().st_size}\n" for p in self.sources).encode()).hexdigest()
+        q.START = {"remap": "0.018700", "full": "0.018700"}
+        for s in q.STAGES.values():
+            s["ref"] = {k: D("0.018400") for k in s["ref"]}
+        self.t = t
+
+    def go(self, route="remap", machine="desktop", **kw):
+        self.q.use(machine)
+        self.q.make_remap()
+        raw = json.dumps(self.q.make_pin(machine, route)).encode()
+        (self.t / "pin").write_bytes(raw)
+        args = argparse.Namespace(pin=self.t / "pin", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=False, threads=None, loader_threads=None)
+        vars(args).update(kw)
+        return self.q.run(args)
+
+    def shape(self, name):
+        """The stand-ins as this shape's inputs."""
+        q, t = self.q, self.t
+        (t / name).write_text(name)
+        q.SHAPES[name].update(init=t / name, sha256=q.sha256(t / name), bytes=128, start="0.018700")
+        q.NARROW = {k: (t / n, q.sha256(t / n)) for k, n in (("cpu", "nnue-trainer"), ("gpu", "nnue-trainer-cuda"))}
+        q.AGENTS = t
+        q.MACHINES["rented"]["init-full"] = t / name
+        q.FULL_REF = {s: {k: "0.018000" for k in r} for s, r in q.FULL_REF.items()}
+        q.SOURCE_SHA256 = q.source_sha256()
+        if name == "both":      # its numbers stand beside the net
+            q.RENTED = t
+            for k in ("sha256", "start"):
+                q.SHAPES[name].pop(k)
+            (t / "inits").mkdir(exist_ok=True)
+            (t / "inits/both.json").write_text(json.dumps({"sha256": q.sha256(t / name), "val_g13_quantized": "0.018700"}))
+            (t / "done.json").write_text((t / "inits/both.json").read_text())
+
+    def rented(self, name, fault=None, **kw):
+        """A rented run, and what came home of it."""
+        q = self.q
+        self.shape(name)
+        for p in (self.t / "rented").glob("full/*"):
+            p.unlink()
+        if fault:
+            (self.t / "fault").write_text(fault)
+        q.use("rented", name)
+        raw = json.dumps(q.make_pin("rented", "full")).encode()
+        (self.t / "pin").write_bytes(raw)
+        rc = q.run(argparse.Namespace(**{"pin": self.t / "pin", "pin_sha256": hashlib.sha256(raw).hexdigest(), "power_ok": False, "past_stop": False, "last": None, "wait": False, "threads": 8, "loader_threads": 12} | kw))
+        (self.t / "fault").unlink(missing_ok=True)
+        home = self.t / f"kb64a-{name}/full"
+        home.mkdir(parents=True)
+        sys.path.insert(0, str(Path(__file__).parent))
+        import kb64a_pull
+        kb64a_pull.pull(["bash", "-c", MAC + 'eval "$0"'], str(q.RUN), home, {})
+        return rc, home
+
+    def desktop(self, name):
+        q = self.q
+        q.use("desktop", name)
+        raw = json.dumps(q.make_pin("desktop", "full")).encode()
+        (self.t / "pin2").write_bytes(raw)
+        return q.run(argparse.Namespace(pin=self.t / "pin2", pin_sha256=hashlib.sha256(raw).hexdigest(), power_ok=False, past_stop=False, last=None, wait=True, threads=None, loader_threads=None))
+
+    def test_every_shape_goes_on_at_home(self):
+        for name, fault, last, starts in (
+                ("skip", "die 6", None, ["main.bin 5008", "cont.bin 0", "qat.bin 0"]), ("both", None, "main", ["cont.bin 0", "qat.bin 0"]),
+                ("h16", "die 1", None, ["main.bin 0", "cont.bin 0", "qat.bin 0"])):
+            with self.subTest(name):
+                rc, home = self.rented(name, fault, last=last)
+                self.assertEqual(rc, 1 if fault else 0)
+                with self.assertRaisesRegex(self.q.Stop, "not confirmed gone"):
+                    self.q.adopt(name)
+                (home / "rental-over.json").write_text('{"destroyed": true}')
+                self.q.adopt(name)
+                (self.t / "starts").unlink()
+                self.assertEqual(self.desktop(name), 0, (home / "summary.log").read_text())
+                got = (self.t / "starts").read_text().splitlines()
+                self.assertEqual([x for x in got if "smoke" not in x], starts)
+                self.assertEqual([x.split()[0] for x in got[:3]], ["smoke-cpu.bin", "smoke-gpu.bin", "smoke-qat.bin"])     # the new machine is tested first
+                self.assertEqual((home / "qat.e2.wts").stat().st_size, 40 + 4 * 64)
+                done = json.loads((home / "done.json").read_text())
+                self.assertEqual(done["net"], str(home / "qat.e2.bin"))
+
+    def test_damaged_net_is_not_taken_over(self):
+        _, home = self.rented("skip", last="main")
+        (home / "rental-over.json").write_text('{"destroyed": true}')
+        (home / "main.e32.bin").write_bytes(b"x" * 128)
+        with self.assertRaisesRegex(self.q.Stop, "not the one"):
+            self.q.adopt("skip")
+
+    def test_a_checkpoint_of_another_shape_is_refused(self):
+        _, home = self.rented("both", "die 6")
+        (home / "rental-over.json").write_text('{"destroyed": true}')
+        self.shape("h16")
+        (self.t / "kb64a-h16").mkdir()
+        home.rename(self.t / "kb64a-h16/full")
+        with self.assertRaisesRegex(self.q.Stop, "another net"):
+            self.q.adopt("h16")
+
+    def log(self):
+        return (self.q.RUN / "summary.log").read_text()
+
+    def test_whole_run_picks_the_best_qat_epoch(self):
+        for route, first in (("remap", "cont"), ("full", "main")):
+            with self.subTest(route):
+                self.assertEqual(self.go(route), 0, self.log())
+                r = self.q.RUN
+                self.assertTrue(json.loads((r / "done.json").read_text())["net"].endswith("qat.e2.bin"))
+                wts = (r / "qat.e2.wts").read_bytes()
+                self.assertEqual((len(wts), wts[40:]), (40 + 4 * 64, bytes([2]) * 256))
+                kept = sorted(int(p.suffixes[0][2:]) for p in r.glob(f"{first}.e*.bin"))
+                self.assertEqual(kept, list(range(4, self.q.STAGES[first]["epochs"] + 1, 4)))
+                self.assertFalse(list(r.glob("*.ckpt")) + list(r.glob("smoke-*.bin")) + list(r.glob("*.tmp")))
+                self.assertEqual(self.go(route), 0)   # nothing left to do
+                for p in r.iterdir():
+                    p.unlink()
+
+    def test_resumes_after_a_crash(self):
+        for fault in ("die 6", "die 1", "die 2 qat"):
+            with self.subTest(fault):
+                (self.t / "starts").unlink(missing_ok=True)
+                if fault.endswith("qat"):
+                    self.q.STAGES["cont"]["epochs"] = 1
+                    self.q.STAGES["cont"]["stop"] = {}
+                (self.t / "fault").write_text(fault.replace(" qat", ""))
+                self.assertEqual(self.go(), 1)
+                (self.t / "fault").unlink(missing_ok=True)
+                self.assertEqual(self.go(), 0, self.log())
+                starts = [x for x in (self.t / "starts").read_text().splitlines() if "smoke" not in x]
+                want = {"die 6": ["cont.bin 0", "cont.bin 5008", "qat.bin 0"], "die 1": ["cont.bin 0", "cont.bin 0", "qat.bin 0"],
+                        "die 2 qat": ["cont.bin 0", "qat.bin 0", "qat.bin 1008"]}[fault]
+                self.assertEqual(starts, want)
+                for p in self.q.RUN.iterdir():
+                    p.unlink()
+
+    def test_stops(self):
+        for fault, code, text in (("nan 3", 1, "training loss is NaN"), ("hang 3", 1, "no progress"),
+                                  ("bad 8", 3, "stop rule: cont 8")):
+            with self.subTest(fault):
+                (self.t / "fault").write_text(fault)
+                self.assertEqual(self.go(), code, self.log())
+                self.assertIn(text, self.log())
+                self.assertTrue((self.q.RUN / "cont.safe.ckpt").exists())
+                (self.t / "fault").unlink()
+                if code == 3:   # still stopped, until told to go on
+                    self.assertEqual(self.go(), 3)
+                self.assertEqual(self.go(past_stop=code == 3), 0, self.log())
+                for p in self.q.RUN.iterdir():
+                    p.unlink()
+
+    def test_first_limit_of_the_second_stage_by_route(self):
+        q = self.q
+        row = ("0.016", "0.018530", "0.018530")     # 0.000130 behind the pretend 0.018400
+        q.RUN = q.ROOT / "remap"
+        q.stop_rule("cont", 4, row, False)
+        q.RUN = q.ROOT / "full"
+        with self.assertRaisesRegex(q.RuleStop, r"limit \+0.000100"):
+            q.stop_rule("cont", 4, row, False)
+
+    def test_refuses(self):
+        self.watts = 275.0
+        self.assertEqual(self.go(), 1)
+        self.assertIn("150 W on Windows", self.log())
+        self.watts = 150.0
+        self.q.CHECKSUMS["cpu"] = "another"
+        with self.assertRaisesRegex(self.q.Stop, "not the reviewed file"):
+            self.go()
+        self.q.CHECKSUMS["cpu"] = self.q.sha256(self.t / "nnue-trainer")
+        with (self.t / "gpu.lock").open("a") as f:
+            self.q.fcntl.flock(f, self.q.fcntl.LOCK_EX)
+            self.assertEqual(self.go(), 75)
+        for name in ("val-g19.bin", "t80/val-t80-mar.bin"):
+            self.sources[5].unlink()
+            self.sources[5].hardlink_to(self.t / "data" / name)
+            with self.assertRaisesRegex(self.q.Stop, "held-out"):
+                self.q.make_pin("desktop", "remap")
+
+    def test_refuses_other_training_files(self):
+        self.q.use("desktop")
+        self.q.make_remap()
+        lines = [f"{p}\n" for p in self.sources]
+        for changed in (lines[1:], lines[1:] + lines[:1], lines + lines[:1]):
+            (self.t / "mix.txt").write_text("".join(changed))
+            with self.assertRaisesRegex(self.q.Stop, "not the 116|listed twice"):
+                self.q.make_pin("desktop", "remap")
+
+    def test_rented_machine(self):
+        """No power limit, other binaries, relative training paths; but only the reviewed trainer source."""
+        self.watts = 575.0
+        q = self.q
+        q.CHECKSUMS["cpu"] = q.CHECKSUMS["gpu"] = "built elsewhere"
+        (self.t / "mix.txt").write_text("".join(f"src/{p.name}\n" for p in self.sources))
+        q.SOURCE_SHA256 = "another"
+        with self.assertRaisesRegex(q.Stop, "not the reviewed trainer source"):
+            self.go(machine="rented")
+        q.SOURCE_SHA256 = q.source_sha256()
+        self.assertEqual(self.go(machine="rented"), 0, self.log())
+        self.assertEqual(q.RUN, self.t / "rented/remap")
+
+    def test_remap_needs_the_reviewed_inputs(self):
+        (self.t / "sample.bin").write_text("another")
+        self.q.use("desktop")
+        with self.assertRaisesRegex(self.q.Stop, "sample.bin is not the reviewed file"):
+            self.q.make_remap()
+
+    def test_trainer_source_is_the_reviewed_one(self):
+        self.assertEqual(self.q.source_sha256(), self.q.SOURCE_SHA256)
+
+
+if __name__ == "__main__":
+    unittest.main()
