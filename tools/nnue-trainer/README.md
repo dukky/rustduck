@@ -322,5 +322,6 @@ the scale out instead (loss at the loss-optimal factor).
 
 - `--threats`, `--pawns`, `--wide`: sparse features whose rows (H1 values) are added to the head's first layer; rows in `<net>.thr`.
 - `--rel full|kinds` with `--rel-width W`: relation inputs (which piece attacks or defends which) into `W` of the accumulator's columns; rows in `<net>.rel`, i16 at 255.
+  `--rel-clip C` (off by default) keeps the exported rows within `+-C` by clamping them after every AdamW step; 127 makes them fit an i8.
 
 Give the same flags to `train`, `eval` and `fen-eval`. A net without its rows file loads with zero rows. In the CUDA trainer `NNUE_CUDA_THR_CHECK=N` and `NNUE_CUDA_REL_CHECK=N` compare the kernels with the host every N batches.

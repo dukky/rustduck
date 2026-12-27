@@ -1417,9 +1417,9 @@ impl Backend for GpuTrainer {
             ck(unsafe { cuEventRecord(join, s2) }, "event record");
             ck(unsafe { cuStreamWaitEvent(st, join, 0) }, "wait event");
         }
-        launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32)]);
+        launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32), F(CLIP)]);
         if let Some(r) = &self.rel {
-            launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32)]);
+            launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32), F(rel::clip())]);
         }
         mark(12);
         ck(unsafe { cuMemcpyDtoHAsync_v2(sl.hloss.ptr as *mut c_void, sl.loss.ptr, n * 4, st) }, "loss download");

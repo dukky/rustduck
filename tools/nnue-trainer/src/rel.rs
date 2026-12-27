@@ -15,9 +15,9 @@
 //! first `width / 2` columns of each half of the accumulator, so whole
 //! products of the pairwise layer. They are stored after the head's extra
 //! rows, train in float like the piece rows and are exported to `<net>.rel`
-//! as i16 at QA.
+//! as i16 at QA. `--rel-clip c` keeps them within +-c of these units.
 
-use super::{attacks::*, Sample};
+use super::{attacks::*, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Relations kept per perspective (more only in positions nobody reaches).
@@ -25,6 +25,8 @@ pub const MAX: usize = 128;
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
 static MODE: AtomicU32 = AtomicU32::new(0);
 static WIDTH: AtomicU32 = AtomicU32::new(0);
+/// `--rel-clip c` in weight units (`c / QA`), as f32 bits; `CLIP` = off.
+static BOX: AtomicU32 = AtomicU32::new(CLIP.to_bits());
 
 pub fn mode() -> u32 {
     MODE.load(Relaxed)
@@ -32,6 +34,15 @@ pub fn mode() -> u32 {
 pub fn set(mode: u32, width: usize) {
     MODE.store(mode, Relaxed);
     WIDTH.store(width as u32, Relaxed);
+}
+/// The box of the relation rows, which every AdamW step clamps to.
+pub fn clip() -> f32 {
+    f32::from_bits(BOX.load(Relaxed))
+}
+/// `--rel-clip c`: exported rows within `+-c` (127 = they fit an i8).
+pub fn set_clip(c: u32) {
+    assert!(c > 0 && c as f32 <= CLIP * QA, "--rel-clip must be in 1..={}", (CLIP * QA) as u32);
+    BOX.store((c as f32 / QA).to_bits(), Relaxed);
 }
 /// Columns of a row in a net of `h`: `0..w/2` and `h/2..h/2 + w/2`.
 pub fn width(h: usize) -> usize {

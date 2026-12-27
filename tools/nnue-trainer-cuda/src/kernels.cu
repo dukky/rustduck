@@ -1225,12 +1225,12 @@ __device__ __forceinline__ void adam1(const AdamC &c, float decay, float &p, flo
     p = fminf(fmaxf(p * decay - c.lr * upd, -clip), clip);
 }
 
-// Rest of the net (flat), gradient `g`.
-extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, const float *g, int n) {
+// Rest of the net (flat), gradient `g`; clip = CLIP, or --rel-clip's box for the relation rows.
+extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, const float *g, int n, float clip) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float pp = p[i], mm = m[i], vv = v[i];
-    adam1(c, c.decay, pp, mm, vv, g[i], CLIP);
+    adam1(c, c.decay, pp, mm, vv, g[i], clip);
     p[i] = pp;
     m[i] = mm;
     v[i] = vv;

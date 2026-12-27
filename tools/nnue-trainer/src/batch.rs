@@ -420,6 +420,7 @@ impl BatchTrainer {
                 f0: 0,
                 f1: 0,
                 flat: rest,
+                nrel: self.sh.rel_len(),
                 n: self.sh.len(),
                 fl: self.fl,
                 kb: self.sh.kb,
@@ -763,11 +764,11 @@ impl BatchTrainer {
             let a = if u < ft_units {
                 let (f0, f1) = (u * AB, ((u + 1) * AB).min(units_rows));
                 let (p, m, v, g, wt, active) = (pp.get(), mp.get(), vp.get(), gft.get(), wt.get(), active.get());
-                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0, f1, flat: 0, n, fl, kb, active, gen, half }
+                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0, f1, flat: 0, nrel: 0, n, fl, kb, active, gen, half }
             } else {
                 let (p, m, v) = (pp.get().add(ftb), mp.get().add(ftb), vp.get().add(ftb));
                 let (g, wt, active) = (grest.get(), wt.get(), std::ptr::null());
-                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0: 0, f1: 0, flat: rest, n, fl, kb, active, gen: 0, half }
+                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0: 0, f1: 0, flat: rest, nrel: self.sh.rel_len(), n, fl, kb, active, gen: 0, half }
             };
             adam_dispatch(isa, &c, &a);
         });
@@ -1266,6 +1267,8 @@ struct AdamArgs {
     f0: usize,
     f1: usize,
     flat: usize,
+    /// The last `nrel` of them are relation rows, in their own box (`rel::clip`).
+    nrel: usize,
     /// Net params (the factoriser block `F` starts here), `F`'s length (0 =
     /// off; then `f0..f1` are features and every bucket's row is updated),
     /// king buckets, and the `--wd-active-only` row flags (null = off).
@@ -1428,7 +1431,9 @@ unsafe fn adam_impl<V: Simd>(c: &AdamC, a: &AdamArgs) {
 #[inline(always)]
 unsafe fn adam_rows<V: Simd>(c: &AdamC, a: &AdamArgs) {
     if a.flat > 0 {
-        return adam_run(c, c.decay, CLIP, a.p, a.m, a.v, a.g, a.flat);
+        let k = a.flat - a.nrel;
+        adam_run(c, c.decay, CLIP, a.p, a.m, a.v, a.g, k);
+        return adam_run(c, c.decay, rel::clip(), a.p.add(k), a.m.add(k), a.v.add(k), a.g.add(k), a.nrel);
     }
     // v2: rows that did not occur in the batch skip the decay (`* 1.0`).
     let row_decay = |r: usize| {

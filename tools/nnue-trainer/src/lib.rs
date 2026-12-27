@@ -2290,7 +2290,8 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
                         _ => 1.0 - lr * wd,
                     };
                     let x = pc[i] * decay - lr * upd;
-                    pc[i] = x.clamp(-CLIP, CLIP);
+                    let clip = if (cx.sh.rel_off()..n).contains(&gi) { rel::clip() } else { CLIP };
+                    pc[i] = x.clamp(-clip, clip);
                 }
             });
         }
@@ -3110,6 +3111,14 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-clip: NNUE_PAIR is not supported");
         println!("ft-clip {}: exported FT weights within +-{}", ft_clip(), (ft_clip() * QA).round());
     }
+    if rel::clip() < CLIP {
+        // The start too; every AdamW step keeps the box.
+        assert!(rel::mode() != 0 && sh.rel_len() > 0, "--rel-clip needs --rel");
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--rel-clip: NNUE_PAIR is not supported");
+        let c = rel::clip();
+        p[sh.rel_off()..sh.len()].iter_mut().for_each(|x| *x = x.clamp(-c, c));
+        println!("rel-clip: exported relation rows within +-{}", (c * QA).round());
+    }
     if ft_step() > 0.0 {
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-step: NNUE_PAIR is not supported");
         println!(
@@ -3590,12 +3599,15 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 fn threat_args(args: Vec<String>) -> Vec<String> {
     const FLAGS: [&str; 4] = ["--threats", "--pawns", "--pawn-control", "--wide"];
     let (on, mut rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
-    // `--rel kinds|full` and `--rel-width W` (`rel.rs`).
+    // `--rel kinds|full`, `--rel-width W` and `--rel-clip C` (`rel.rs`).
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
     let mode = val("--rel").map_or(0, |v| 1 + ["kinds", "full"].iter().position(|m| *m == v).expect("--rel kinds|full") as u32);
     let width = val("--rel-width").map_or(0, |v| v.parse().expect("--rel-width"));
     assert!(width % 32 == 0, "--rel-width must be a multiple of 32");
     rel::set(mode, width);
+    if let Some(c) = val("--rel-clip") {
+        rel::set_clip(c.parse().expect("--rel-clip"));
+    }
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
@@ -3646,7 +3658,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0", "2:32"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3660,11 +3672,15 @@ mod tests {
     #[ignore = "run by relations_gradients_and_files in a child process"]
     fn relations_child() {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
-        let (m, w) = m.split_once(':').unwrap();
-        rel::set(m.parse().unwrap(), w.parse().unwrap());
+        let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
+        rel::set(v[0], v[1] as usize);
+        let clipped = v[2] > 0;
+        if clipped {
+            rel::set_clip(v[2]);
+        }
         // Hand-checked: Ne5 attacks d7 (pawn); the pawn d6 attacks e5; Kd8 defends d7 (and nothing else).
         let r = encode("3k4/3p4/3p4/4N3/8/8/8/4K3 w - - 0 1 | 0 | 0.5").unwrap();
-        let full = m == "2";
+        let full = v[0] == 2;
         let list = |s: &Sample| {
             let mut x = rel::Rels::NONE;
             rel::fill(s, &mut x);
@@ -3748,6 +3764,36 @@ mod tests {
                     bt.adam(pool, &mut p2, &mut opt, 1e-3, 0.01, 1.0 / recs.len() as f32);
                 });
                 assert!(p2.iter().zip(&pref).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: Adam step");
+            }
+            if clipped {
+                // A start and steps that reach the box, by both step paths: the rows' export fits an i8 and equals
+                // the training state rounded; the rest of the net leaves +-127.
+                for fused in [false, true] {
+                    let mut p2 = AVec::from(p.clone());
+                    for x in &mut p2[ro..sh.len()] {
+                        *x = (rng.uniform(1.0) * 2.0 * rel::clip()).clamp(-rel::clip(), rel::clip());
+                    }
+                    let mut opt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+                    let mut bt = batch::BatchTrainer::new(sh, 64, false, fac.fl, factorise);
+                    batch::Pool::with(2, |pool| {
+                        for k in 0..6 {
+                            let (r, m) = (&recs[k * 50..k * 50 + 50], &mirror[k * 50..k * 50 + 50]);
+                            if fused {
+                                bt.step(pool, &mut p2, &mut opt, r, m, 0.5, kl, 0.1, 0.0);
+                            } else {
+                                bt.batch(pool, &p2, r, m, 0.5, kl);
+                                bt.adam(pool, &mut p2, &mut opt, 0.1, 0.0, 1.0 / 50.0);
+                            }
+                        }
+                        bt.export(&mut p2, &mut opt);
+                    });
+                    let q: Vec<i16> = quantize(&p2[..sh.len()], sh)[2 * ro..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+                    assert_eq!(q.len(), sh.rel_len());
+                    assert!(q.iter().all(|w| w.abs() <= 127), "fused={fused}");
+                    assert!(q.iter().filter(|w| w.abs() == 127).count() > 100, "the box should bind in this test");
+                    assert!(q.iter().zip(&p2[ro..]).all(|(w, x)| *w as f32 == (x * QA).round()));
+                    assert!(p2[..ro].iter().any(|x| x.abs() > 0.6), "only the relation rows have this box");
+                }
             }
         }
     }
