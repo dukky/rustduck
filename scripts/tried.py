@@ -7,8 +7,9 @@ Searches, case-insensitively, for any of the given words or regexes:
   - every OpenBench test (public API, 5 s timeout; --no-ob skips it) whose
     branch name or description matches; fixed-node tests are marked fixed N=nodes;
   - remote branch names (ideas built but never queued);
-  - plan.md, docs/*.md and docs/archive/*.md (closed lists, audits, notes),
-    one line of context per hit;
+  - plan.md, docs/closed-ideas.md, the full plan of 27 Dec 2026, then docs/*.md
+    and docs/archive/*.md (audits, notes), one line of context per hit; the
+    60-hit limit starts after the first two files, which are always shown in full;
   - docs/claims-audit-2026-12-22.md: a hit that has an entry there says so.
 Intervals are 95%. Queue results are logistic Elo from the log; OpenBench ones
 are recomputed from the pentanomial (game pairs). Fixed-node wins have often
@@ -36,6 +37,9 @@ AUDIT = "docs/claims-audit-2026-12-22.md"
 OB_URL = os.environ.get("OB_URL", "https://openbench.duk.im")
 OB_TIMEOUT = 5
 SKIP = ("dispatched", "requeued", None)
+SHORT_DOCS = ("plan.md", "docs/closed-ideas.md")          # every hit is shown
+PLAN_FULL = "docs/archive/plan-full-2026-12-27.md"        # plan.md before it was cut; searched next
+DOC_HITS = 60
 
 
 def sh(*args):
@@ -164,6 +168,32 @@ def audit_entries(pat, names, path=AUDIT):
     return out
 
 
+def doc_files():
+    """Files to search, most useful first, each once."""
+    files = [*SHORT_DOCS, PLAN_FULL, *sorted(glob.glob("docs/*.md")), *sorted(glob.glob("docs/archive/*.md"))]
+    return list(dict.fromkeys(files))
+
+
+def doc_hits(pat, files, width=200, limit=DOC_HITS):
+    """(lines to print, cut short?): one hit per matching line; SHORT_DOCS do not use up the limit."""
+    out, n = [], 0
+    for f in files:
+        try:
+            text = open(f, encoding="utf-8").read()
+        except OSError:
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            m = pat.search(line)
+            if not m:
+                continue
+            lo = max(0, m.start() - width // 2)
+            out.append(f"{f}:{i}: ...{line[lo:lo + width]}...")
+            n += f not in SHORT_DOCS
+            if n >= limit:
+                return out, True
+    return out, False
+
+
 def print_rows(rows):
     for r in rows:
         print(f"  {r['when']}  {r['name']:34s} {r['mode']:9s} {r['outcome']:9s} {r['elo']:>6s} {r['iv']:<18s} "
@@ -214,23 +244,12 @@ def main():
     if a.no_docs:
         return
     print("== plan.md and docs")
-    files = ["plan.md"] + sorted(glob.glob("docs/*.md")) + sorted(glob.glob("docs/archive/*.md"))
-    n = 0
-    for f in files:
-        try:
-            text = open(f, encoding="utf-8").read()
-        except OSError:
-            continue
-        for i, line in enumerate(text.splitlines(), 1):
-            for m in pat.finditer(line):
-                lo = max(0, m.start() - a.width // 2)
-                print(f"  {f}:{i}: ...{line[lo:lo + a.width]}...")
-                n += 1
-                break
-            if n >= 60:
-                print("  (more hits; narrow the terms)")
-                return
-    if n == 0:
+    hits, cut = doc_hits(pat, doc_files(), a.width)
+    for h in hits:
+        print(f"  {h}")
+    if cut:
+        print("  (more hits; narrow the terms)")
+    if not hits:
         print("  (none)")
 
 

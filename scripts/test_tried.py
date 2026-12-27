@@ -98,5 +98,26 @@ class Audit(unittest.TestCase):
         self.assertEqual(tried.audit_entries(PAT, set(), "/nonexistent"), [])
 
 
+class Docs(unittest.TestCase):
+    def test_short_docs_do_not_use_up_the_limit(self):
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                os.makedirs("docs/archive")
+                for f, n in (("plan.md", 5), ("docs/closed-ideas.md", 5), (tried.PLAN_FULL, 3), ("docs/a.md", 3)):
+                    with open(f, "w", encoding="utf-8") as h:
+                        h.write("an lmp idea, lmp again\n" * n)
+                files = tried.doc_files()
+                self.assertEqual(files, ["plan.md", "docs/closed-ideas.md", tried.PLAN_FULL, "docs/a.md"])
+                hits, cut = tried.doc_hits(re.compile("lmp"), files, limit=4)
+                self.assertTrue(cut)
+                self.assertEqual(len(hits), 5 + 5 + 4)
+                self.assertTrue(hits[-1].startswith("docs/a.md:1:"))
+                self.assertEqual(tried.doc_hits(re.compile("zzz"), files), ([], False))
+            finally:
+                os.chdir(here)
+
+
 if __name__ == "__main__":
     unittest.main()
