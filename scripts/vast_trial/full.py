@@ -54,8 +54,9 @@ RATES = {"RTX 5090": (4.79e6, 5.0e6), "RTX 4090": (2.9e6, 3.05e6)}
 EXTENDED_CAP = 4.80         # dollars: the most that `extend` accepts as a new cap
 REFUSALS = 24               # orders that Vast refuses, or looks for a named machine in between, before the tool gives up
 SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape; without the small net's warm start
-# The runs with relations have money of their own (ledger-rel.json). 0 = the owner has named no amount yet: dry runs only.
-REL_CAP = 0.0
+# The runs with relations have money of their own (ledger-rel.json): what is on the account, traffic included (owner, 27 Dec). They train as far as
+# that goes and end at home; there is no top-up, no rehearsal on a rented machine and no end after a stage.
+REL_CAP = 2.41
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
@@ -696,15 +697,12 @@ def is_rel(shape):
     return bool(launcher.SHAPES.get(shape, {}).get("rel"))
 
 
-def ledger_for(small, cap=None, split=False, shape=None, rent=False):
+def ledger_for(small, cap=None, split=False, shape=None):
     """The cap has no default: whoever rents says how much. `attach` only books what is spent and needs none."""
     if split and is_rel(shape):
-        if rent and not REL_CAP:
-            raise T.Stop("the owner has named no amount for a run with relations (REL_CAP): dry runs only")
-        most = REL_CAP or SPLIT_CAP
-        if cap is not None and cap > most:
-            raise T.Stop(f"the run with relations may cost ${most:.2f} at most, not ${cap:.2f}")
-        return T.Ledger(T.STATE / "ledger-rel.json", cap or 0.0, most)
+        if cap is not None and cap > REL_CAP:
+            raise T.Stop(f"the run with relations may cost ${REL_CAP:.2f} at most, not ${cap:.2f}")
+        return T.Ledger(T.STATE / "ledger-rel.json", cap or 0.0, REL_CAP)
     if split:
         if cap is not None and cap > SPLIT_CAP:
             raise T.Stop(f"the split run may cost ${SPLIT_CAP:.2f} at most, not ${cap:.2f}")
@@ -806,10 +804,10 @@ def m_home(top, home):
 
 def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     """The first machine and, when one is lost, the next, until the stages are done or the money is."""
-    if is_rel(a.shape) and a.arm:
-        raise T.Stop("--arm belongs to the shape both")
+    if is_rel(a.shape) and (a.arm or a.rehearse or a.stages != "all"):
+        raise T.Stop("a run with relations goes as far as the money, and the desktop goes on: no --arm, --rehearse or --stages")
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
-    ledger = ledger_for(small, a.cap, True, a.shape, a.rent)
+    ledger = ledger_for(small, a.cap, True, a.shape)
     later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full" and not is_rel(n)]
     if later and (small or a.go_on):
         raise T.Stop("a rehearsal and --go-on need the shape now")

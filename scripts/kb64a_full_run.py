@@ -86,6 +86,7 @@ SHAPES = {
 }
 # `both` with relation inputs into that many columns; its warm start, the rows at zero. `speed`: positions per second of `both`'s, estimated for a 5090.
 REL_ROWS, REL_CLIP = 75040, 127
+REL_KERNELS = os.environ.get("KB64A_REL_KERNELS", "")      # NNUE_CUDA_REL: the same bits every way
 for _w, _speed in ((256, 0.82), (512, 0.70)):
     SHAPES[f"rel{_w}"] = SHAPES["both"] | {"rel": _w, "speed": _speed, "start": "0.019909", "sha256": "11a8fe29d2d3ded0d14f27120713394b7ae7b79de53a314b1f1d79cb7b337976"}
 SHAPE = "full"
@@ -93,9 +94,9 @@ SHAPE = "full"
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
 # The same with relations, built from branch net-inputs-1226.
 REL_BIN = AGENTS / "rel-full/bin16"
-REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "CPU_SHA"), "gpu": (REL_BIN / "nnue-trainer-cuda", "GPU_SHA")}
+REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "57ce4f57236aec556d3b4e253023d19caedfb193427c4574d54a663435e55e9e"), "gpu": (REL_BIN / "nnue-trainer-cuda", "96bad541a1b8411d8f9b0dbf0c091dcb3e7c4b971567f9f369e385779bc9fe62")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
-SOURCE_SHA256 = "cd5a7b55a01a806d45447c26556d4e7520a689f6104aad481775d1f7d829249d"
+SOURCE_SHA256 = "3e90b98d3f9d218bf4b339019779619e96585b76e6f9ed031b9e5fddcc7b339f"
 ROOT = M["root"]
 RUN = ROOT                  # ROOT/<route> once the pin is read
 LAYOUT, LAYOUT_ID = "kb64-a", 14
@@ -256,6 +257,7 @@ def drop_net(path):
 def use(machine, shape="full"):
     global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS, REL_BYTES
     M, SHAPE = MACHINES[machine], shape
+    REL_BYTES = 0
     if shape != "full":
         s = SHAPES[shape]
         NET_BYTES, REL_BYTES = s["bytes"], 2 * REL_ROWS * s.get("rel", 0)
@@ -337,7 +339,8 @@ def environment():
     extra = [k for k in os.environ if k.startswith("NNUE_")]
     need(not extra, f"unset {extra}")
     lib = {"LD_LIBRARY_PATH": M["libraries"]} if M["libraries"] else {}
-    return {**os.environ, "NNUE_CUDA_HEAD_CH": "1024", **lib}
+    rel = {"NNUE_CUDA_REL": REL_KERNELS} if REL_BYTES else {}
+    return {**os.environ, "NNUE_CUDA_HEAD_CH": "1024", **rel, **lib}
 
 
 def command(pin, stage, start, out, key="gpu", smoke_val=None):
@@ -368,6 +371,10 @@ def number(text, what):
     return v
 
 
+def right_kernels(text, key):
+    return ("kernels cuda (" in text) == (key == "gpu")
+
+
 def smoke(pin, stage, start, lock):
     """Eight batches on the CPU and on the GPU must agree, and the QAT export must be on its grid."""
     val = RUN / "smoke-val.bin"
@@ -383,7 +390,7 @@ def smoke(pin, stage, start, lock):
                                stdin=subprocess.DEVNULL, env=environment(), pass_fds=(lock.fileno(),))
         text = (RUN / f"smoke-{name}.log").read_text()
         need(r.returncode == 0, f"smoke test {name} failed: {text[-300:]}")
-        need(("kernels cuda (" in text) == (key == "gpu"), f"smoke test {name} used the wrong backend")
+        need(right_kernels(text, key), f"smoke test {name} used the wrong backend")
         begin_loss = one(rf"^start val loss {NUM} \(quantized {NUM}\)", text, "start loss")
         rows[name] = [number(x, "smoke loss") for x in (*begin_loss, *one(EPOCH.pattern, text, "epoch")[1:])]
         check_rows(out)

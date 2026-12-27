@@ -449,17 +449,48 @@ class Case(test_trial.Case):
         self.addCleanup(lambda: full.launcher.use("desktop", "full"))
         return n
 
-    def test_relations_cannot_be_rented_before_the_owner_names_an_amount(self):
+    def test_relations_stay_within_what_is_on_the_account(self):
         self.rel()
         self.vast.offers = [BIG | {"cpu_cores_effective": 32, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
-        self.assertEqual(full.REL_CAP, 0)
-        rc, text = self.split_cli("--shape", "rel512", "--cap", "5")
+        self.assertEqual(full.REL_CAP, 2.41)
+        rc, text = self.split_cli("--shape", "rel512", "--cap", "2.41")
         self.assertEqual((rc, "Dry run" in text), (0, True), text)
-        rc, text = self.split_cli("--shape", "rel512", "--cap", "5", "--rent")
-        self.assertEqual((rc, self.vast.machines), (1, {}))
-        self.assertIn("named no amount", text)
+        self.assertIn("2.41 at most", self.split_cli("--shape", "rel512", "--cap", "2.42")[1])
+        for more in (["--rehearse"], ["--stages", "main"], ["--arm"]):
+            rc, text = self.split_cli("--shape", "rel512", "--cap", "2.41", *more)
+            self.assertEqual((rc, "goes as far as the money" in text), (1, True), text)
+        lim = full.SPLIT[True]
+        full.launcher.use("desktop", "rel512")
+        for n, o, _, h, minutes in full.split_plan(self.api, ["RTX 4090"], 2.35, 0, 3, lim):
+            self.assertLessEqual(T.worst(o, minutes, lim), 2.35)
+        full.launcher.use("desktop", "full")
         self.vast.offers[0]["cpu_cores_effective"] = 12       # too few to prepare the batches
-        self.assertIn("No machine", self.split_cli("--shape", "rel512", "--cap", "5")[1])
+        self.assertIn("No machine", self.split_cli("--shape", "rel512", "--cap", "2.41")[1])
+
+    def test_relations_end_with_the_money_and_the_checkpoint_at_home(self):
+        self.rel()
+        self.vast.offers = [BIG | {"cpu_cores_effective": 32, "min_bid": 0.2, "inet_down_cost": 0.002, "inet_up_cost": 0.002}]
+        seen, full.launcher.checkpoint_seen = full.launcher.checkpoint_seen, lambda p, s: 30_000_000_000
+        pulls = Shell.pull
+
+        def pull(s, folder, out, have):
+            s.pulls += 1
+            (out / "main.safe.ckpt").write_bytes(b"c")
+            return None
+        Shell.pull = pull
+        shell = Shell(self, minutes=1e6)
+        t = self.t
+        try:
+            rc, text = self.split_cli("--shape", "rel512", "--cap", "2.41", "--gpu", "RTX 4090", "--rent", "--machines", "1", shells=[shell])
+        finally:
+            full.launcher.checkpoint_seen, Shell.pull = seen, pulls
+        self.assertEqual((rc, self.vast.machines), (0, {}), text)
+        self.assertIn("30.0 of 108.9 billion", text)
+        self.assertLessEqual(sum(json.loads((T.STATE / "ledger-rel.json").read_text()).values()), 2.41)
+        self.assertFalse((T.STATE / "ledger-split.json").exists())
+        self.assertGreater(shell.pulls, 3)
+        self.assertGreater(self.t - t, 3600)
+        self.assertTrue(json.loads((self.dir / "kb64a-rel512/full/rental-over.json").read_text())["destroyed"])
 
     def test_relations_are_forecast_slower_and_their_rows_must_be_home(self):
         self.rel(), self.rel(256)
@@ -996,7 +1027,7 @@ class Case(test_trial.Case):
             full.early_manifest(store, hashes)
 
     def test_go_retries_a_crash_and_not_a_stop_rule(self):
-        text = (full.HERE / "full_remote.sh").read_text().replace("/root/kb64a", "$BOX").replace("sleep 60", ":")
+        text = (full.HERE / "full_remote.sh").read_text().replace("/root/kb64a", "$BOX")
         box = self.dir / "box"
         box.mkdir()
         (box / "r.sh").write_text(text)
@@ -1004,7 +1035,7 @@ class Case(test_trial.Case):
             (box / "l.py").write_text(f"import sys\nc='{codes}'.split()\n"
                                       "p='n'\ntry: n=int(open(p).read())\nexcept OSError: n=0\nopen(p,'w').write(str(n+1))\nsys.exit(int(c[n]))\n")
             (box / "n").unlink(missing_ok=True)
-            subprocess.run(["bash", str(box / "r.sh"), "go", "hash", "l.py"], env={"BOX": str(box), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(box)}, check=True)
+            subprocess.run(["bash", str(box / "r.sh"), "go", "hash", "l.py"], env={"BOX": str(box), "KB64A_BOX": str(box), "KB64A_RETRY": "0", "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(box)}, check=True)
             self.assertEqual((int((box / "run/full/ended").read_text()), int((box / "n").read_text())), (want, runs), codes)
 
 

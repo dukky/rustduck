@@ -41,7 +41,7 @@ go)         # <hash> <launcher> [--last S]: a crash (exit 1) is tried again twic
     for i in 1 2 3; do
         rc=0; python3 "$3" run --pin pin.json --pin-sha256 "$2" "${@:4}" || rc=$?
         [ $rc = 1 ] || break
-        [ $i = 3 ] || sleep 60
+        [ $i = 3 ] || sleep ${KB64A_RETRY:-60}
     done
     echo $rc > run/full/ended.tmp; mv run/full/ended.tmp run/full/ended
     ;;

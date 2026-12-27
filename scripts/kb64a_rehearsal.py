@@ -1,12 +1,25 @@
 #!/usr/bin/env python3
 """kb64a_full_run.py with three small training files and seven short epochs, for the rehearsal on a rented machine (vast_trial/full.py).
-The same commands; the checks of the real files, the smoke test, checkpoints, resume, the 8-bit stage and the export are the real ones."""
+The same commands; the checks of the real files, the smoke test, checkpoints, resume, the 8-bit stage and the export are the real ones.
+With KB64A_BOX (rel_rehearsal.sh) without a rented machine: both machines' folders lie in that box.
+"""
 import hashlib
 import os
 from pathlib import Path
 import sys
 
 import kb64a_full_run as q
+
+if "KB64A_BOX" in os.environ:       # no rented machine: this one plays both, with the same three files
+    q.AGENTS = q.RENTED / "home"
+    q.MACHINES["desktop"] |= {"manifest": q.MACHINES["rented"]["manifest"], "lock": q.RENTED / "gpu2.lock"}
+    for m in q.MACHINES.values():
+        m["prefix"] = ["nice", "-n", "19", "taskset", "-c", os.environ["KB64A_CPUS"]]
+        m["libraries"] = q.MACHINES["desktop"]["libraries"]
+        m["smi"] = q.MACHINES["desktop"]["smi"]
+    if os.environ.get("KB64A_STANDIN"):     # and the CPU trainer plays the card
+        q.REL_NARROW["gpu"] = q.REL_NARROW["cpu"]
+        q.right_kernels = lambda text, key: True
 
 listed = [q.MACHINES["rented"]["manifest"].parent / x for x in q.MACHINES["rented"]["manifest"].read_text().split()]
 assert len(listed) == 3
