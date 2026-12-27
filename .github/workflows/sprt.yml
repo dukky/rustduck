@@ -116,9 +116,11 @@ jobs:
             cargo build --release --manifest-path "wt-$name/Cargo.toml"
             bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "wt-$name/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
             cp "wt-$name/target/release/$bin" "engines/$name"
-            # Fails when the commit has its own Bench trailer and this build searches another tree.
+            # A candidate whose own Bench trailer this build does not reproduce stops the test. The base only
+            # gets a warning: a few old commits on main carry a stale trailer (049e9736).
+            mode=own; [ "$name" = cand ] || mode=warn
             echo "$name ($sha)"
-            python3 scripts/check_bench.py --engine "engines/$name" --rev "$sha" --lenient
+            python3 scripts/check_bench.py --engine "engines/$name" --rev "$sha" --mismatch "$mode"
           done
       - name: Fetch fastchess and openings
         if: steps.cache.outputs.cache-hit != 'true'

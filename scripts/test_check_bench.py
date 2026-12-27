@@ -35,23 +35,26 @@ class CheckBench(unittest.TestCase):
 
     def test_own_trailer_must_match(self):
         good, bad = self.commit("a\n\nBench: 100"), self.commit("b\n\nBench: 99")
-        for lenient in ([], ["--lenient"]):
-            self.assertEqual(self.check("--rev", good, *lenient)[0], 0)
-            code, text = self.check("--rev", bad, *lenient)
+        for mode in ("fail", "own"):
+            self.assertEqual(self.check("--rev", good, "--mismatch", mode)[0], 0)
+            code, text = self.check("--rev", bad, "--mismatch", mode)
             self.assertEqual(code, 1)
             self.assertIn("'Bench: 99' but the engine searched 100", text)
+        code, text = self.check("--rev", bad, "--mismatch", "warn")
+        self.assertEqual(code, 0)
+        self.assertIn("::warning::", text)
 
-    def test_lenient_only_warns_about_an_older_trailer(self):
+    def test_own_only_warns_about_an_older_trailer(self):
         self.commit("a\n\nBench: 99")
         self.commit("no trailer")
         self.assertEqual(self.check()[0], 1)
-        code, text = self.check("--lenient")
+        code, text = self.check("--mismatch", "own")
         self.assertEqual(code, 0)
         self.assertIn("::warning::", text)
 
     def test_no_trailer_at_all(self):
         self.commit("a")
-        self.assertEqual(self.check("--lenient")[0], 0)
+        self.assertEqual(self.check("--mismatch", "own")[0], 0)
 
 
 if __name__ == "__main__":

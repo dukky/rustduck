@@ -9,11 +9,11 @@ The bench total is a signature of search behavior. Rules:
 
 Usage:
   python3 scripts/check_bench.py [--engine ./target/release/rustduck]
-  python3 scripts/check_bench.py --engine engines/base --rev <sha> --lenient
+  python3 scripts/check_bench.py --engine engines/base --rev <sha> --mismatch warn
 
-`--rev` is the commit the engine was built from (default HEAD). `--lenient` (match
-builds, which must still take old and untagged commits) fails only on that commit's
-own trailer; a difference from an older one is a warning.
+`--rev` is the commit the engine was built from (default HEAD). `--mismatch` is what a
+difference does: `fail` (default), `own` (fails only on that commit's own trailer; an
+older one gives a warning) or `warn`.
 """
 import argparse
 import os
@@ -61,7 +61,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", default=engine_bin())
     ap.add_argument("--rev", default="HEAD")
-    ap.add_argument("--lenient", action="store_true")
+    ap.add_argument("--mismatch", choices=("fail", "own", "warn"), default="fail")
     args = ap.parse_args()
 
     nodes, nps = run_bench(args.engine)
@@ -73,11 +73,11 @@ def main():
     if nodes == want:
         print(f"matches Bench: {want} from {sha}")
         return
+    if args.mismatch == "warn" or (args.mismatch == "own" and not at_head):
+        print(f"::warning::{args.rev} searched {nodes} nodes; the last Bench trailer ({sha}) says {want}")
+        return
     if at_head:
         sys.exit(f"{args.rev} says 'Bench: {want}' but the engine searched {nodes} nodes")
-    if args.lenient:
-        print(f"::warning::{args.rev} has no Bench trailer; it searched {nodes} nodes, the last trailer ({sha}) says {want}")
-        return
     sys.exit(
         f"search behavior changed: {nodes} nodes, expected {want} (from {sha}).\n"
         f"If the change is intended, add 'Bench: {nodes}' to the commit message."
