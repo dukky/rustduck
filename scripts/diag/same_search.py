@@ -178,8 +178,8 @@ def main():
         tell('random sets of options', pool.map(mixed, range(300)))
     e = Engine(a.new, ('Threads value 4',)); n = 0
     for p in pos[:20]: n = max(n, int((re.findall(r' nodes (\d+)', '\n'.join(e.go(p, 'nodes 100000'))) or [0])[-1]))
-    t = time.time(); e.go(pos[0], 'movetime 300'); moved = time.time() - t
-    e.say(pos[1]); e.say('go infinite'); time.sleep(.5); t = time.time(); e.until('stop', 'bestmove'); stopped = time.time() - t; e.close()
+    t = time.time(); e.go('position startpos', 'movetime 300'); moved = time.time() - t
+    e.say('position startpos'); e.say('go infinite'); time.sleep(.5); t = time.time(); e.until('stop', 'bestmove'); stopped = time.time() - t; e.close()
     ok = n < 130000 and .2 < moved < .6 and stopped < .2; bad += not ok
     print(f"4 threads: {'fine' if ok else 'WRONG'}; most nodes for a limit of 100,000: {n}; 300 ms a move took {1000 * moved:.0f}, stopping {1000 * stopped:.0f} ms")
     print('ALIKE' if not bad else 'DIFFERENT'); sys.exit(bad != 0)
