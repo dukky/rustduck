@@ -8,12 +8,13 @@ repetitions and the fifty-move clock are part of them; the hash table stays full
   bench       depths 1 to 14
   searches    --searches searches with --nodes nodes each
   some root moves only: 300 searches with `searchmoves`
-  tables      with --tb: 600 endgames of 3 to 7 pieces, some with a running clock, tables of DIR in use
+  tables      with --tb: 600 endgames of 3 to 7 pieces, some with a running clock, and 400 close to the fifty-move draw,
+              tables of DIR in use: both engines must find files, answer known positions and search differently for them
   options     with --options N: every spin or check option the search has, N values each at 12 positions, then
               300 random sets of values. Build both with `--features tune` to have all of them.
   threads     NEW alone, 4 threads: node limit, stop, move time (times are not compared)
 Exit code 1 if anything differs."""
-import argparse, os, random, re, subprocess, sys, time
+import argparse, os, random, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +27,7 @@ class Engine:
         self.p = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.listed = self.until('uci', 'uciok')
         for o in ('Hash value 16', *options): self.say('setoption name ' + o)
-        self.until('isready', 'readyok')
+        self.told = self.until('isready', 'readyok')  # what it says about its options
     def say(self, line): self.p.stdin.write(line + '\n'); self.p.stdin.flush()
     def until(self, line, last):
         self.say(line); out = []
@@ -39,6 +40,22 @@ class Engine:
         self.say(position)
         return [re.sub(r' (time|nps) \d+', '', x) for x in self.until('go ' + limit, 'bestmove')]
     def close(self): self.say('quit'); self.p.wait(10)
+
+
+KNOWN = (('8/8/8/4k3/8/3QK3/8/8 w - - 0 1', 'wdl 2 '), ('8/8/8/4k3/8/3qK3/8/8 w - - 0 1', None), ('8/8/8/4k3/8/3NK3/8/8 w - - 0 1', 'wdl 0 '))  # queen, queen en prise, knight
+USED = 'position fen 8/5k2/8/3r4/3P1K2/8/1R6/8 b - - 0 1'  # taking the pawn or the rook leads into the tables
+
+
+def tables_work(path, folder):
+    """Raises unless this engine finds tables in the folder, answers known positions from them and searches differently because of them."""
+    e = Engine(path, (f'SyzygyPath value {folder}',)); found = re.search(r'syzygy: (\d+) tables found', '\n'.join(e.told))
+    if not found or int(found[1]) == 0: e.close(); raise RuntimeError(f'{path} finds no tables in {folder}')
+    for fen, want in KNOWN:
+        e.say(f'position fen {fen}'); got = ' '.join(x for x in e.until('tbprobe\nisready', 'readyok') if 'wdl' in x)
+        if want and want not in got + ' ': e.close(); raise RuntimeError(f'{path}: {fen} should be {want}, the tables say {got!r}')
+    on = e.go(USED, 'depth 9'); e.close(); e = Engine(path); off = e.go(USED, 'depth 9'); e.close()
+    if on == off: raise RuntimeError(f'{path} searches as if it had no tables')
+    return int(found[1])
 
 
 def games(path, count, plies, rng):
@@ -124,7 +141,17 @@ def main():
         some = [' '.join(rng.choice(squares) + rng.choice(squares) for _ in range(600)) for _ in range(20)]
         tell('some root moves only', pool.map(lambda x: compare('searchmoves', a.old, a.new, pos[:15], (), f'nodes {a.nodes} searchmoves {x}'), some))
     if a.tb:
+        with tempfile.TemporaryDirectory() as nothing:  # an empty folder must not pass for tables
+            for e in (a.old, a.new):
+                try: tables_work(e, nothing)
+                except RuntimeError: continue
+                print('the check for tables is broken: it accepts an empty folder'); sys.exit(1)
+        try: counts = [tables_work(e, a.tb) for e in (a.old, a.new)]
+        except RuntimeError as x: print('TABLES NOT IN USE:', x); sys.exit(1)
+        bad += counts[0] != counts[1]; print(f'tables in use in both: {counts[0]} and {counts[1]} files, an empty folder is refused')
         ends = endgames(600, rng)
+        near = [re.sub(r'- - \d+ 80$', f'- - {rng.randint(86, 100)} 120', x) for x in endgames(400, rng)]
+        tell('tables, clock at 86 to 100 of 100', pool.map(lambda c: compare('tables', a.old, a.new, c, (f'SyzygyPath value {a.tb}',), f'nodes {a.nodes}'), [near[i::a.jobs * 2] for i in range(a.jobs * 2)]))
         tell('tables', pool.map(lambda c: compare('tables', a.old, a.new, c, (f'SyzygyPath value {a.tb}',), f'nodes {a.nodes}'), [ends[i::a.jobs * 2] for i in range(a.jobs * 2)]))
     if a.options:
         e = Engine(a.new); listed = e.listed; e.close(); old = Engine(a.old); bad += old.listed != listed; old.close(); todo, all_ = [], []
