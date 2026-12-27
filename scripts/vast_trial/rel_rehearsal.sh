@@ -1,7 +1,7 @@
 #!/bin/bash
 # The run with relations from end to end without a rented machine (docs/rel-full-run.md): this machine plays the rented one and the desktop.
 # commit-check: no net comes of it: seven very short epochs, minutes; the only test of the hand-over before money is spent
-# usage: rel_rehearsal.sh rel256|rel512 BOX [cpu]   BOX: an empty place for about 12 GB. KB64A_REHEARSAL_SUB: positions an epoch. With `cpu` the CPU
+# usage: rel_rehearsal.sh rel256|rel512 BOX [cpu]   BOX: an empty place for about 12 GB. KB64A_REHEARSAL_SUB: positions an epoch, more than the smoke test's 131,072. With `cpu` the CPU
 # trainer plays the card. The trainer is killed after its first checkpoint; after the second epoch "the money ends" in the middle of the main stage.
 set -euo pipefail
 S=$1 BOX=$2; HERE=$(cd "$(dirname "$0")/../.." && pwd); B=${BINS:-$HOME/agent-runs/rel-full}
@@ -32,9 +32,10 @@ $do choose $S 16; h=$($do pin $P --shape $S | tail -1 | cut -d' ' -f1); [ ${#h} 
 setsid $do go $h $P --threads 2 --loader-threads 2 > run.out 2>&1 < /dev/null & go=$!
 trainer() { /usr/bin/pgrep -f "^(nice .*)?$BOX/nnue-trainer-cuda train .*--out $BOX/run/full/main.bin" || true; }
 until [ -e run/full/main.safe.ckpt ] || ! kill -0 $go 2>/dev/null; do sleep 0.5; done
-kill -9 $(trainer) || true; say "trainer killed after its first checkpoint"
+alive() { kill -0 $go 2>/dev/null || { tail -5 run.out; say "FAILED: the launcher ended"; exit 1; }; }
+alive; kill -9 $(trainer) || true; say "trainer killed after its first checkpoint"
 until grep -q 'main 2/' run/full/summary.log || ! kill -0 $go 2>/dev/null; do sleep 0.5; done
-kill -- -$go; sleep 1; kill -9 $(trainer) 2>/dev/null || true; say "the money has ended"
+alive; kill -- -$go; sleep 1; kill -9 $(trainer) 2>/dev/null || true; say "the money has ended"
 grep -q -- '--resume' run/full/summary.log || { tail -5 run.out; say "FAILED: no resume"; exit 1; }
 H=$BOX/home/kb64a-$S
 python3 - "$BOX/run/full" "$H/full" <<'P'
