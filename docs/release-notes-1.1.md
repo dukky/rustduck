@@ -38,7 +38,7 @@ Check a download:
 - **What was measured on which build.** The rating was measured on `ddd1b1a1`, the released engine. The match against
   1.0 was played by `4cb09edb`, before the last two fixes: the clock once the tablebases have decided the position, and the
   search window after a mate or tablebase score. The search-window fix was checked against the build without it, with
-  tablebases on: +1.6 Elo (-3.4 to +6.6) in 4,096 games at 10+0.1, so no loss of strength.
+  tablebases on: +1.6 Elo (-3.4 to +6.6) in 4,096 games at 10+0.1, no sign of a loss.
 
 **Evaluation**
 - A larger network, trained longer: each side now has five sets of input weights and uses the one that fits what the
