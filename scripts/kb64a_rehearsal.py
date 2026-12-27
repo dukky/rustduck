@@ -15,6 +15,7 @@ if "KB64A_BOX" in os.environ:       # no rented machine: this one plays both, wi
     q.MACHINES["desktop"] |= {"manifest": q.MACHINES["rented"]["manifest"], "lock": q.RENTED / "gpu2.lock"}
     for m in q.MACHINES.values():
         m["prefix"] = ["nice", "-n", "19", "taskset", "-c", os.environ["KB64A_CPUS"]]
+        m["threads"] = 4
         m["libraries"] = q.MACHINES["desktop"]["libraries"]
         m["smi"] = q.MACHINES["desktop"]["smi"]
     if os.environ.get("KB64A_STANDIN"):     # and the CPU trainer plays the card

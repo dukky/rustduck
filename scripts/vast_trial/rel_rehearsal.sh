@@ -29,7 +29,7 @@ json.dump({"sha256": sha, "val_g13_quantized": start}, open(f"inits/{s}.json", "
 P
 do="bash src/scripts/vast_trial/full_remote.sh"
 $do choose $S 16; h=$($do pin $P --shape $S | tail -1 | cut -d' ' -f1); [ ${#h} = 64 ]; say "pinned $h"
-setsid $do go $h $P --threads 2 --loader-threads 2 > run.out 2>&1 < /dev/null & go=$!
+setsid $do go $h $P --threads 4 --loader-threads 2 > run.out 2>&1 < /dev/null & go=$!
 trainer() { /usr/bin/pgrep -f "^(nice .*)?$BOX/nnue-trainer-cuda train .*--out $BOX/run/full/main.bin" || true; }
 until [ -e run/full/main.safe.ckpt ] || ! kill -0 $go 2>/dev/null; do sleep 0.5; done
 alive() { kill -0 $go 2>/dev/null || { tail -5 run.out; say "FAILED: the launcher ended"; exit 1; }; }
