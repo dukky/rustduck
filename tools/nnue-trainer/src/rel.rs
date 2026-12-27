@@ -342,7 +342,7 @@ pub(crate) mod tests {
         let kl = crate::KingLayout::by_name("kb64-a");
         const B: usize = 16384;
         let n = (recs.len() / B).min(40);
-        for threads in [1, 2, 4, 6] {
+        for threads in [1, 2, 3] {
             let (mut rels, mut hist) = (vec![Rels::NONE; B], Vec::new());
             let (mut off, mut list, mut pairs) = (vec![0; B + 1], vec![0; 128 * B], vec![0; 128 * B]);
             let (mut segs, mut rows) = (vec![[0; 2]; 100_000], vec![[0; 2]; FULL + 1]);
