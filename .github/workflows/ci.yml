@@ -72,6 +72,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: The tuning build (spsa.yml) compiles
+        run: cargo check --features tune
       - name: Trainer tests (CPU)
         run: cargo test --release --manifest-path tools/nnue-trainer/Cargo.toml
       - name: Build the trainer (test_netloop.py runs it)
