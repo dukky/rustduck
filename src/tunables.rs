@@ -25,7 +25,9 @@ macro_rules! tunables {
             pub(crate) fn set(_name: &str, _value: i32) -> bool {
                 false
             }
-            pub(crate) fn print_uci_options() {}
+            pub(crate) fn uci_options() -> String {
+                String::new()
+            }
         }
 
         #[cfg(feature = "tune")]
@@ -51,8 +53,8 @@ macro_rules! tunables {
                 )*
                 false
             }
-            pub(crate) fn print_uci_options() {
-                $(println!("option name {} type spin default {} min {} max {}", $uci, $default, $min, $max);)*
+            pub(crate) fn uci_options() -> String {
+                [$(format!("option name {} type spin default {} min {} max {}\n", $uci, $default, $min, $max)),*].concat()
             }
         }
 
