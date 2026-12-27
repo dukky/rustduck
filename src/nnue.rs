@@ -2150,13 +2150,13 @@ impl<L: Layout> NnueState<L> {
         self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
     }
 
-    /// `movegen::threat_maps` of the current position for colour `by`, if its evaluation left them.
+    /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
     #[inline(always)]
-    pub(crate) fn known_maps(&self, by: Color) -> Option<crate::movegen::ThreatMaps> {
+    pub(crate) fn known_maps(&self, board: &Board, by: Color) -> Option<crate::movegen::ThreatMaps> {
         if !crate::rel::ON || !self.stack.borrow()[self.top].related.get() {
             return None;
         }
-        Some(self.rel.borrow().maps(self.top, by as usize))
+        Some(self.rel.borrow().maps(&board.bb, self.top, by as usize))
     }
 
     /// `evaluate_board` for a net without relations.

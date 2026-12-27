@@ -645,7 +645,7 @@ pub(crate) fn pawn_attacks(board: &Board, by: Color) -> u64 {
 
 pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
     // An evaluation with relation inputs has worked them out.
-    if let Some(known) = board.nnue.as_ref().and_then(|n| n.known_maps(by)) {
+    if let Some(known) = board.nnue.as_ref().and_then(|n| n.known_maps(board, by)) {
         debug_assert!(known == fresh_threat_maps(board, by));
         return known;
     }
