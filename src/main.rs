@@ -1140,20 +1140,20 @@ struct SearchParams {
     // Ordering bonus for a quiet that moves a piece attacked by a lesser
     // piece to a square no lesser piece attacks (0 = off).
     threat_escape_bonus: i32,
-    lmp_limit_d1: usize,
+    lmp_limit_d1: i32,
     // LMR adjustments by node type: + at expected cut nodes (1/1024 ply), - at PV nodes (plies).
     lmr_cut_node_1024: i32,
     lmr_pv_node: i32,
-    lmp_limit_d2: usize,
+    lmp_limit_d2: i32,
     // Plies the TT move loses when not singular but its TT score is >= beta.
     se_negative_extension: i32,
-    lmp_limit_d3: usize,
+    lmp_limit_d3: i32,
     lmr_min_depth: i32,
     // Extra LMR plies for quiets at nodes whose static eval is not improving.
     lmr_not_improving: i32,
-    lmr_min_move_index: usize,
+    lmr_min_move_index: i32,
     lmr_extra_depth: i32,
-    lmr_extra_move_index: usize,
+    lmr_extra_move_index: i32,
     // Node-fraction time management, see NODE_TM_MIN_DEPTH in search.rs.
     node_tm_base: u64,
     node_tm_scale: u64,

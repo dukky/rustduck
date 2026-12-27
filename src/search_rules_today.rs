@@ -182,7 +182,7 @@ fn a_static_eval_never_refutes_a_mate() {
         let mut rig = Rig::new("k6n/8/8/8/8/8/1R6/2R4K b - - 0 1");
         // Passing (switched off below) and the move count may hide the mate.
         let p = &mut rig.engine.search_params;
-        [p.lmp_limit_d1, p.lmp_limit_d2, p.lmp_limit_d3] = [usize::MAX; 3];
+        [p.lmp_limit_d1, p.lmp_limit_d2, p.lmp_limit_d3] = [i32::MAX; 3];
         for depth in 5..=RFP_MAX_DEPTH {
             rig.set("k6n/8/8/8/8/8/1R6/2R4K b - - 0 1");
             let alpha = mated(2 + 6);
@@ -235,7 +235,7 @@ fn trees_without_move_count_prune() -> &'static [Tree] {
         big_stack(|| {
             grow(|rig| {
                 let p = &mut rig.engine.search_params;
-                [p.lmp_limit_d1, p.lmp_limit_d2, p.lmp_limit_d3] = [usize::MAX; 3];
+                [p.lmp_limit_d1, p.lmp_limit_d2, p.lmp_limit_d3] = [i32::MAX; 3];
             })
         })
     })
@@ -589,7 +589,7 @@ fn reductions(rig: &mut Rig, depth: i32, beta_above: i32, cut_node: bool) -> Vec
     let p = t.parts(0);
     let depth = t.move_depth(0, &p);
     let info = CheckInfo::new(&board);
-    let late = p.tried.iter().skip(rig.engine.search_params.lmr_min_move_index);
+    let late = p.tried.iter().skip(rig.engine.search_params.lmr_min_move_index as usize);
     late.filter(|m| !is_tactical_move(&board, m.mv))
         .map(|m| (m.mv, info.gives_check(&board, m.mv), depth - 1 - t.nodes[m.searches[0]].depth))
         .collect()

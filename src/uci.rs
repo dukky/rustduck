@@ -264,11 +264,11 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
 
     if let Ok(v) = value.trim().parse::<usize>() {
         match n.as_str() {
-            "lmplimitd1" => engine.search_params.lmp_limit_d1 = v.clamp(0, 24),
-            "lmplimitd2" => engine.search_params.lmp_limit_d2 = v.clamp(0, 32),
-            "lmplimitd3" => engine.search_params.lmp_limit_d3 = v.clamp(0, 40),
-            "lmrminmoveindex" => engine.search_params.lmr_min_move_index = v.clamp(1, 24),
-            "lmrextramoveindex" => engine.search_params.lmr_extra_move_index = v.clamp(1, 32),
+            "lmplimitd1" => engine.search_params.lmp_limit_d1 = v.clamp(0, 24) as i32,
+            "lmplimitd2" => engine.search_params.lmp_limit_d2 = v.clamp(0, 32) as i32,
+            "lmplimitd3" => engine.search_params.lmp_limit_d3 = v.clamp(0, 40) as i32,
+            "lmrminmoveindex" => engine.search_params.lmr_min_move_index = v.clamp(1, 24) as i32,
+            "lmrextramoveindex" => engine.search_params.lmr_extra_move_index = v.clamp(1, 32) as i32,
             "nodetmbase" => engine.search_params.node_tm_base = (v.max(0) as u64).clamp(110, 300),
             "nodetmscale" => engine.search_params.node_tm_scale = (v.max(0) as u64).clamp(50, 300),
             "tmbasepct" => engine.search_params.tm_base_pct = (v as u64).clamp(50, 200),

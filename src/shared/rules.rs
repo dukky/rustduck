@@ -35,8 +35,8 @@ pub(crate) fn by_fullness(margin: i32, full: i32) -> i32 { margin + margin * mar
 pub(crate) fn lift(v: i32, floor: bool) -> i32 { if floor { max(v, 0) } else { v } }
 /// Quiets looked at before the move-count prune, at depths 1 to 3. At least one: a node with every move pruned has no score.
 pub(crate) fn lmp_limit(p: &SearchParams, depth: i32) -> i32 {
-    if depth == 1 { max(p.lmp_limit_d1 as i32, 1) } else if depth == 2 { max(p.lmp_limit_d2 as i32, 1) }
-    else if depth == 3 { max(p.lmp_limit_d3 as i32, 1) } else { 2147483647 }
+    if depth == 1 { max(p.lmp_limit_d1, 1) } else if depth == 2 { max(p.lmp_limit_d2, 1) }
+    else if depth == 3 { max(p.lmp_limit_d3, 1) } else { 2147483647 }
 }
 pub(crate) fn tt_cuts(tt: u64, ply: i32, alpha: i32, beta: i32) -> bool {
     let v = from_tt(tt_score(tt), ply);
@@ -367,7 +367,7 @@ pub(crate) fn negamax(s: &mut Search, ply: Ply, mut depth: Depth, mut alpha: Sco
             if stage == BAD && depth <= see_capture_max_depth() && idx > 0 && best > 1000 - MATE && !(depth == 1 && s.rook_takes_minor(mv))
                 && !s.see_ge(mv, -see_capture_margin() * depth - s.capture_history(mv) / capture_history_see_div()) { continue; }
         }
-        let late = quiet && !check && depth >= s.params().lmr_min_depth && idx >= s.params().lmr_min_move_index as i32;
+        let late = quiet && !check && depth >= s.params().lmr_min_depth && idx >= s.params().lmr_min_move_index;
         let good = late && (exempt || (lmr_hist_continuous() == 0 && s.quiet_is_good(mv, prev, thr)));  // read before the move is made
         let gives = s.make(&mut pk, mv);
         let mut v: Score;
@@ -381,10 +381,10 @@ pub(crate) fn negamax(s: &mut Search, ply: Ply, mut depth: Depth, mut alpha: Sco
                 if !gives { near = -s.eval_child() > alpha - lmr_child_eval_margin(); }
                 let history = if lmr_hist_continuous() != 0 && !exempt { lmr_hist_offset_1024() + coupled * lmr_hist_mul_1024() / HIST_UNIT }
                     else if good { lmr_priority_1024() } else { 0 };
-                let extra = depth >= s.params().lmr_extra_depth && idx >= s.params().lmr_extra_move_index as i32;
+                let extra = depth >= s.params().lmr_extra_depth && idx >= s.params().lmr_extra_move_index;
                 let base = s.lmr(min(depth, 63), min(idx, 63)) + lmr_full_1024() * full / FULL_SPAN;
                 red = whole_plies(late_reduction(s.params(), base, depth, extra, gives, history, cut, beta - alpha0 > 1, tt_pv && beta - alpha0 <= 1, improving, near), depth);
-            } else if lmr_capture_1024() > 0 && !quiet && !check && depth >= s.params().lmr_min_depth && idx >= s.params().lmr_min_move_index as i32
+            } else if lmr_capture_1024() > 0 && !quiet && !check && depth >= s.params().lmr_min_depth && idx >= s.params().lmr_min_move_index
                 && (stage == BAD || (lmr_capture_bad_only() == 0 && stage == GOOD)) {
                 let mut r = s.lmr(min(depth, 63), min(idx, 63)) * lmr_capture_1024() / 1024;
                 if gives { r -= lmr_check_1024(); }
@@ -434,7 +434,7 @@ pub(crate) fn negamax(s: &mut Search, ply: Ply, mut depth: Depth, mut alpha: Sco
 }
 /// Good history lets a quiet through the move-count gate later, bad history closes it sooner.
 pub(crate) fn lmp_with_history(p: &SearchParams, depth: i32, coupled: i32) -> i32 {
-    max((if depth == 1 { p.lmp_limit_d1 as i32 } else if depth == 2 { p.lmp_limit_d2 as i32 } else { p.lmp_limit_d3 as i32 }) + coupled * lmp_hist_mul_16() / (16 * HIST_UNIT), 1)
+    max((if depth == 1 { p.lmp_limit_d1 } else if depth == 2 { p.lmp_limit_d2 } else { p.lmp_limit_d3 }) + coupled * lmp_hist_mul_16() / (16 * HIST_UNIT), 1)
 }
 
 // ---- The root ----

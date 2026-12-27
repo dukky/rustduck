@@ -7,6 +7,7 @@ Positions come from short games the OLD engine plays from scripts/openings.txt, 
 repetitions and the fifty-move clock are part of them; the hash table stays full from search to search.
   bench       depths 1 to 14
   searches    --searches searches with --nodes nodes each
+  some root moves only: 300 searches with `searchmoves`
   tables      with --tb: 600 endgames of 3 to 7 pieces, some with a running clock, tables of DIR in use
   options     with --options N: every spin or check option the search has, N values each at 12 positions, then
               300 random sets of values. Build both with `--features tune` to have all of them.
@@ -44,11 +45,10 @@ def games(path, count, plies, rng):
     e = Engine(path); out = []
     lines = [x.strip() for x in open(ROOT / 'scripts/openings.txt') if x.strip() and not x.startswith('#')]
     for _ in range(count):
-        o = rng.choice(lines); fen = ' '.join(o.split(';')[0].split()[:6]) if '/' in o else None
-        start = f'fen {fen}' if fen else 'startpos'; moves = [] if fen or not re.match(r'^[a-h][1-8]', o) else o.split()
+        start, _, moves = rng.choice(lines).partition(' moves '); moves = moves.split()
         e.say('ucinewgame')
         for _ in range(plies):
-            m = e.go(f'position {start} moves ' + ' '.join(moves), f'nodes {rng.choice((150, 300, 600))}')[-1].split()[1]
+            m = e.go(f'position {start}' + ' moves ' * bool(moves) + ' '.join(moves), f'nodes {rng.choice((150, 300, 600))}')[-1].split()[1]
             if m in ('0000', '(none)'): break
             moves.append(m); out.append(f'position {start} moves ' + ' '.join(moves))
     e.close()
@@ -120,6 +120,9 @@ def main():
     if a.searches:
         chosen = [rng.choice(pos) for _ in range(a.searches)]
         tell('searches', pool.map(lambda c: compare('searches', a.old, a.new, c, (), f'nodes {a.nodes}'), [chosen[i::a.jobs * 4] for i in range(a.jobs * 4)]))
+        squares = [f + r for f in 'abcdefgh' for r in '12345678']  # most of these moves are illegal and passed over
+        some = [' '.join(rng.choice(squares) + rng.choice(squares) for _ in range(600)) for _ in range(20)]
+        tell('some root moves only', pool.map(lambda x: compare('searchmoves', a.old, a.new, pos[:15], (), f'nodes {a.nodes} searchmoves {x}'), some))
     if a.tb:
         ends = endgames(600, rng)
         tell('tables', pool.map(lambda c: compare('tables', a.old, a.new, c, (f'SyzygyPath value {a.tb}',), f'nodes {a.nodes}'), [ends[i::a.jobs * 2] for i in range(a.jobs * 2)]))
@@ -143,7 +146,7 @@ def main():
             return compare('options', a.old, a.new, rng.sample(pos, 6), o, 'nodes 3000')
         tell('random sets of options', pool.map(mixed, range(300)))
     e = Engine(a.new, ('Threads value 4',)); n = 0
-    for p in pos[:20]: n = max(n, int(re.findall(r' nodes (\d+)', '\n'.join(e.go(p, 'nodes 100000')))[-1]))
+    for p in pos[:20]: n = max(n, int((re.findall(r' nodes (\d+)', '\n'.join(e.go(p, 'nodes 100000'))) or [0])[-1]))
     t = time.time(); e.go(pos[0], 'movetime 300'); moved = time.time() - t
     e.say(pos[1]); e.say('go infinite'); time.sleep(.5); t = time.time(); e.until('stop', 'bestmove'); stopped = time.time() - t; e.close()
     ok = n < 130000 and .2 < moved < .6 and stopped < .2; bad += not ok
