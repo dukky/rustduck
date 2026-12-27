@@ -141,10 +141,12 @@ publishes itself.
       [52045772580](https://github.com/dukky/rustduck/actions/runs/52045772580). One fit over all the games.
 - [x] Trial build [52020667889](https://github.com/dukky/rustduck/actions/runs/52020667889) of `ddd1b1a1`: green, seven files, bench
       146525, both `avx2` files profile-guided; the arm64 Mac file run on an M3 (bench, perft, one tablebase ending).
-- [ ] Owner: yes to tag, later yes to publish.
+- [x] Owner: yes to tag (27 Dec).
+- [ ] Owner: yes to publish.
 
 ### Release day, build ddd1b1a1
-1. Tag the branch and push the tag (owner). This builds and drafts, 10 to 30 minutes; it does not publish:
+1. Tag the branch and push the tag (owner). This builds and drafts, 10 to 30 minutes; it does not publish.
+   The tagged commit's message must not contain the marker that skips CI, or GitHub does not start the build:
    ```bash
    git fetch origin && git tag -a v1.1 -m "Rustduck 1.1" origin/release-1.1-prep-asp-1226 && git push origin v1.1
    ```
