@@ -610,7 +610,7 @@ pub(crate) fn piece_attacks(sq: u8, piece: Piece, occ: u64) -> u64 {
 /// Squares attacked by one side, accumulated by attacker value: `pawn` holds
 /// pawn attacks, `minor` adds knights and bishops, `rook` adds rooks, `all`
 /// adds queens and the king.
-#[derive(Copy, Clone, Default)]
+#[derive(Copy, Clone, Default, PartialEq, Debug)]
 pub(crate) struct ThreatMaps {
     pub(crate) pawn: u64,
     pub(crate) minor: u64,
