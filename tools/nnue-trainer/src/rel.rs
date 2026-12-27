@@ -331,6 +331,42 @@ pub fn plan(pool: &Pool, rels: &[Rels], o: Plan, hist: &mut Vec<u32>) -> (usize,
 pub(crate) mod tests {
     use super::*;
 
+    /// `REL_SPEED=<records> cargo test --release -- --ignored rel::tests::plan_speed --nocapture`: host milliseconds a
+    /// batch of 16,384 for `fill` and `plan`, by threads.
+    #[test]
+    #[ignore = "a measurement"]
+    fn plan_speed() {
+        let Some(path) = std::env::var_os("REL_SPEED") else { return };
+        set(2, 512);
+        let recs = crate::read_recs(std::path::Path::new(&path));
+        let kl = crate::KingLayout::by_name("kb64-a");
+        const B: usize = 16384;
+        let n = (recs.len() / B).min(40);
+        for threads in [1, 2, 4, 6] {
+            let (mut rels, mut hist) = (vec![Rels::NONE; B], Vec::new());
+            let (mut off, mut list, mut pairs) = (vec![0; B + 1], vec![0; 128 * B], vec![0; 128 * B]);
+            let (mut segs, mut rows) = (vec![[0; 2]; 100_000], vec![[0; 2]; FULL + 1]);
+            let mut ms = [0.0f64; 2];
+            Pool::with(threads, |pool| {
+                for b in recs.chunks_exact(B).take(n) {
+                    let t = std::time::Instant::now();
+                    let out = Out(rels.as_mut_ptr() as *mut u32);
+                    par_units(pool, B / 512, &|u| {
+                        for i in u * 512..(u + 1) * 512 {
+                            // SAFETY: every unit writes its own samples.
+                            fill(&crate::decode(&b[i], 0.0, 8, false, kl), unsafe { &mut *(out.at(0) as *mut Rels).add(i) });
+                        }
+                    });
+                    ms[0] += t.elapsed().as_secs_f64() * 1e3;
+                    let t = std::time::Instant::now();
+                    plan(pool, &rels, Plan { off: &mut off, list: &mut list, pairs: &mut pairs, segs: &mut segs, rows: &mut rows }, &mut hist);
+                    ms[1] += t.elapsed().as_secs_f64() * 1e3;
+                }
+            });
+            println!("threads {threads}: fill {:.2} plan {:.2} ms", ms[0] / n as f64, ms[1] / n as f64);
+        }
+    }
+
     /// `--rel` is process-wide: called by lib.rs `relations_child`.
     pub fn plan_matches_a_sort(rels: &[Rels]) {
         let (n, nf) = (rels.len(), rows());
