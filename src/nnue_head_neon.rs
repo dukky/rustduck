@@ -139,6 +139,21 @@ unsafe fn add_row<const ADD: bool, T: FtRow>(v: [int16x8_t; 2], r: *const i8) ->
     }
 }
 
+/// Lanes `o..o + 16` as the activation sees them: with the relations' part.
+#[inline(always)]
+unsafe fn plus(v: [int16x8_t; 2], rel: &Extra, o: usize) -> [int16x8_t; 2] {
+    // SAFETY: `Extra::at` leaves room for 16 lanes.
+    unsafe {
+        match Extra::at(o) {
+            Some(r) => {
+                let p = rel.0.as_ptr().add(r);
+                [vaddq_s16(v[0], vld1q_s16(p)), vaddq_s16(v[1], vld1q_s16(p.add(8)))]
+            }
+            None => v,
+        }
+    }
+}
+
 /// The activation of 16 pairs, `b` holding the lanes `HALF` after `a`'s:
 /// their L1 input bytes; with `DOT` also the output sum, `w` being the
 /// `Sums::weights` of `a`'s lanes.
@@ -245,9 +260,9 @@ macro_rules! flavours {
     };
 }
 flavours!(update_pw, update_pw_mm, update_body, [DOT: bool, NA: usize, NS: usize],
-    (out: &mut [i16; H], src: &[i16; H], adds: &[&T], subs: &[&T], w: &OutW, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
+    (out: &mut [i16; H], src: &[i16; H], adds: &[&T], subs: &[&T], w: &OutW, rel: &Extra, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
 flavours!(refresh_pw, refresh_pw_mm, refresh_body, [DOT: bool, ACT: bool],
-    (acc: &mut [i16; H], out: &mut [i16; H], adds: &[&T], subs: &[&T], w: &OutW, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
+    (acc: &mut [i16; H], out: &mut [i16; H], adds: &[&T], subs: &[&T], w: &OutW, rel: &Extra, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
 
 /// `scalar::update_pw_t` for 8-bit rows (not `I10`), `NA` added and `NS`
 /// subtracted.
@@ -259,6 +274,7 @@ unsafe fn update_body<const MM: bool, const DOT: bool, const NA: usize, const NS
     adds: &[&T],
     subs: &[&T],
     w: &OutW,
+    rel: &Extra,
     x: &mut [u8],
     base: usize,
     nnz: &mut [u16; NNZ_BUF],
@@ -291,7 +307,7 @@ unsafe fn update_body<const MM: bool, const DOT: bool, const NA: usize, const NS
                     }
                     vst1q_s16(o.add($at), v[0]);
                     vst1q_s16(o.add($at + 8), v[1]);
-                    v
+                    plus(v, rel, i + $at)
                 }};
             }
             macro_rules! pairs {
@@ -320,6 +336,7 @@ unsafe fn refresh_body<const MM: bool, const DOT: bool, const ACT: bool, T: FtRo
     adds: &[&T],
     subs: &[&T],
     w: &OutW,
+    rel: &Extra,
     x: &mut [u8],
     base: usize,
     nnz: &mut [u16; NNZ_BUF],
@@ -367,6 +384,7 @@ unsafe fn refresh_body<const MM: bool, const DOT: bool, const ACT: bool, T: FtRo
                 vst1q_s16(op.add(AT + 8), v[K][1]);
             });
             if ACT {
+                v = each!(AT, K => plus(v[K], rel, i + AT));
                 let (w, x) = (w.add(i), x.as_mut_ptr().add(i));
                 macro_rules! pairs {
                     ($g:expr) => {{

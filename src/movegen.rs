@@ -610,7 +610,7 @@ pub(crate) fn piece_attacks(sq: u8, piece: Piece, occ: u64) -> u64 {
 /// Squares attacked by one side, accumulated by attacker value: `pawn` holds
 /// pawn attacks, `minor` adds knights and bishops, `rook` adds rooks, `all`
 /// adds queens and the king.
-#[derive(Copy, Clone, Default)]
+#[derive(Copy, Clone, Default, PartialEq, Debug)]
 pub(crate) struct ThreatMaps {
     pub(crate) pawn: u64,
     pub(crate) minor: u64,
@@ -644,6 +644,15 @@ pub(crate) fn pawn_attacks(board: &Board, by: Color) -> u64 {
 }
 
 pub(crate) fn threat_maps(board: &Board, by: Color) -> ThreatMaps {
+    // An evaluation with relation inputs has worked them out.
+    if let Some(known) = board.nnue.as_ref().and_then(|n| n.known_maps(by)) {
+        debug_assert!(known == fresh_threat_maps(board, by));
+        return known;
+    }
+    fresh_threat_maps(board, by)
+}
+
+pub(crate) fn fresh_threat_maps(board: &Board, by: Color) -> ThreatMaps {
     use crate::bitboard::{bishop_attacks, rook_attacks, king_attacks, knight_attacks};
 
     let c = color_index(by);

@@ -1,22 +1,91 @@
 #!/usr/bin/env python3
 """Write a net file in the compact 8-bit form the engine also reads (src/nnue.rs,
-`unpack_i8`), or back to plain i16.
+`unpack_i8`), or back to plain i16; with the relation rows of a net trained with --rel.
 
 Compact form: b"RDN8", one byte shift, the output shifts (u16, 2 bits per output
 bucket; `nnue-trainer outfit` writes them, this script writes 0 and refuses to
 unpack others: the plain form cannot hold them), one zero byte, the feature weights as
 i8 (weight = byte << shift), then the rest of the plain file unchanged. Exact
 only when every feature weight fits: shift 0 for nets trained with --ft-clip,
-shift 2 for i8x4 nets (QAT, all weights multiples of 4). Refuses otherwise.
+shift 2 for i8x4 nets (QAT, all weights multiples of 4). Refuses otherwise. A net that is
+compact already is taken as it is.
+
+Relation rows: the trainer writes them as i16 to `<net>.rel`; the engine wants one byte each and a header with a
+checksum of the net (src/rel.rs), in net/rel.bin or directly behind the net. If the source has rows, in either form, so
+has the result: behind the net, or in the file given with --rel. --unpack writes `<dst>.rel` for the trainer.
 
   python3 scripts/net_pack.py net.bin packed.bin --hidden 1536 --kb 16
-  python3 scripts/net_pack.py packed.bin plain.bin --unpack
+  python3 scripts/net_pack.py net.bin net/nnue.bin --kb 64 --rel net/rel.bin
+  python3 scripts/net_pack.py packed.bin plain.bin --kb 16 --unpack
 """
 import argparse
 import array
+import os
+import struct
 import sys
+import zlib
 
 MAGIC = b"RDN8"
+REL_MAGIC = b"RDRL"
+REL_ROWS = 75040
+REL_WIDTHS = (256, 512)
+REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, zero, columns, rows, Adler-32 of the net and the rows
+
+
+def rows_to_engine(raw, net):
+    """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes)."""
+    cols, rest = divmod(len(raw), 2 * REL_ROWS)
+    if rest or cols not in REL_WIDTHS:
+        raise ValueError(f"{len(raw)} bytes are not {REL_ROWS} relation rows of {' or '.join(map(str, REL_WIDTHS))} i16")
+    v = array.array("h")
+    v.frombytes(raw)
+    if sys.byteorder != "little":
+        v.byteswap()
+    if min(v) < -127 or max(v) > 127:
+        raise ValueError(f"relation rows go from {min(v)} to {max(v)}, beyond 127: train with --rel-clip 127")
+    body = array.array("b", v).tobytes()
+    return REL_HEADER.pack(REL_MAGIC, 1, 0, cols, REL_ROWS, zlib.adler32(body, zlib.adler32(net))) + body
+
+
+def rows_to_trainer(rows, net):
+    """The reverse; checks that they belong to `net`."""
+    magic, version, zero, cols, n, check = REL_HEADER.unpack_from(rows)
+    body = rows[REL_HEADER.size:]
+    if (magic, version, zero, n) != (REL_MAGIC, 1, 0, REL_ROWS) or len(body) != n * cols:
+        raise ValueError("not a file of relation rows")
+    if zlib.adler32(body, zlib.adler32(net)) != check:
+        raise ValueError("these relation rows belong to another net")
+    v = array.array("h", array.array("b", body))
+    if sys.byteorder != "little":
+        v.byteswap()
+    return v.tobytes()
+
+
+def split_joined(data):
+    """(net, engine rows or None) of a net file."""
+    for cols in REL_WIDTHS:
+        at = len(data) - REL_HEADER.size - REL_ROWS * cols
+        if at > 0 and data[at:at + 4] == REL_MAGIC:
+            return data[:at], data[at:]
+    return data, None
+
+
+def read_net(path):
+    """(net, trainer rows or None) of a net file and what stands beside it."""
+    with open(path, "rb") as f:
+        net, rows = split_joined(f.read())
+    side = f"{path}.rel"
+    if rows is not None:
+        return net, rows_to_trainer(rows, net)
+    if os.path.exists(side):
+        with open(side, "rb") as f:
+            return net, f.read()
+    return net, None
+
+
+def rel_columns(rows):
+    """Columns of rows in the engine's form; 0 for none."""
+    return REL_HEADER.unpack_from(rows)[3] if rows else 0
 
 
 def main():
@@ -26,8 +95,30 @@ def main():
     ap.add_argument("--hidden", type=int, default=1536)
     ap.add_argument("--kb", type=int, help="king buckets x expert bands (e.g. 16, or 64 for kb16m-e4/s4)")
     ap.add_argument("--unpack", action="store_true")
+    ap.add_argument("--rel", help="write the relation rows here, not behind the net (empty file: there are none)")
     a = ap.parse_args()
-    data = open(a.src, "rb").read()
+    try:
+        data, rows = read_net(a.src)
+    except ValueError as e:
+        sys.exit(f"{a.src}: {e}")
+
+    def write(net):
+        rel = b""
+        if rows is not None and not a.unpack:
+            try:
+                rel = rows_to_engine(rows, net)
+            except ValueError as e:
+                sys.exit(f"{a.src}: {e}")
+        with open(a.dst, "wb") as f:
+            f.write(net if a.rel else net + rel)
+        if a.unpack and rows is not None:
+            with open(f"{a.dst}.rel", "wb") as f:
+                f.write(rows)
+        elif a.rel:
+            with open(a.rel, "wb") as f:
+                f.write(rel)
+        if rows is not None:
+            print(f"relation rows: {len(rows) // 2 // REL_ROWS} columns")
     if a.unpack:
         if data[:4] != MAGIC:
             sys.exit("not a compact 8-bit net")
@@ -43,10 +134,12 @@ def main():
         out = array.array("h", (v << shift for v in ft))
         if sys.byteorder != "little":
             out.byteswap()
-        with open(a.dst, "wb") as f:
-            f.write(out.tobytes())
-            f.write(data[8 + n :])
+        write(out.tobytes() + data[8 + n :])
         print(f"unpacked {len(data)} -> {2 * n + len(data) - 8 - n} bytes")
+        return
+    if data[:4] == MAGIC:
+        write(data)
+        print(f"compact already: {len(data)} bytes")
         return
     if a.kb is None:
         sys.exit("--kb is needed")
@@ -62,10 +155,7 @@ def main():
     else:
         sys.exit("feature weights do not fit i8 (shift 0) or i8x4 (shift 2): not packed")
     body = array.array("b", (w >> shift for w in ft))
-    with open(a.dst, "wb") as f:
-        f.write(MAGIC + bytes([shift, 0, 0, 0]))
-        f.write(body.tobytes())
-        f.write(data[2 * n :])
+    write(MAGIC + bytes([shift, 0, 0, 0]) + body.tobytes() + data[2 * n :])
     print(f"packed {len(data)} -> {8 + n + len(data) - 2 * n} bytes (shift {shift})")
 
 

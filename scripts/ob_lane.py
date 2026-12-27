@@ -26,7 +26,7 @@ import urllib.request
 
 URL = os.environ.get("OB_URL", "https://openbench.duk.im")
 REPO = "https://github.com/dukky/rustduck"
-ENGINE_PATHS = ("src", "net/nnue.bin", "Cargo.toml", "Cargo.lock", "build.rs")
+ENGINE_PATHS = ("src", "net/nnue.bin", "net/rel.bin", "Cargo.toml", "Cargo.lock", "build.rs")
 MAX_ACTIVE = 4          # unfinished tests allowed at once, tunes included
 # kind: (nElo bounds, alpha, beta)
 KINDS = {

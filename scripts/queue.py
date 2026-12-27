@@ -368,7 +368,7 @@ def engine_bin(root="."):
     return os.path.join(root, "target", "release", name)
 
 
-ENGINE_PATHS = ["src", "net/nnue.bin", "Cargo.toml", "Cargo.lock", "build.rs"]
+ENGINE_PATHS = ["src", "net/nnue.bin", "net/rel.bin", "Cargo.toml", "Cargo.lock", "build.rs"]
 
 
 def engine_moves(base_sha, main_sha, identical):

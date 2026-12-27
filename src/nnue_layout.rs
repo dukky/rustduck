@@ -66,13 +66,37 @@ const _: () = {
     }
 };
 
+/// `ORDER` as it is used. The columns relations add to (`crate::rel`) must be their half's first; a fit to a net
+/// that has them leaves them there (`netloop.py`), another one, built with some net by EVALFILE, is sorted here.
+pub(super) const SLOTS: [usize; 768] = {
+    let first = if crate::rel::EMBEDDED.is_empty() { 0 } else { crate::rel::COLS / 2 };
+    let mut to = [0; ORDER.len()];
+    let (mut i, mut a, mut b) = (0, 0, first);
+    while i < ORDER.len() {
+        if ORDER[i] < first {
+            to[a] = ORDER[i];
+            a += 1;
+        } else {
+            to[b] = ORDER[i];
+            b += 1;
+        }
+        i += 1;
+    }
+    to
+};
+
+/// The new place of pair `q` of the file.
+pub(super) fn slot(q: usize) -> usize {
+    SLOTS.iter().position(|&x| x == q).unwrap()
+}
+
 /// Reorder both halves of each row identically. Each new group of four
 /// pair products can be skipped when all four inputs are zero.
 pub(super) fn reorder<T: Copy + Default>(rows: &mut [T]) {
     let mut old = [T::default(); ORDER.len()];
     for half in rows.chunks_exact_mut(ORDER.len()) {
         old.copy_from_slice(half);
-        for (dst, &src) in half.iter_mut().zip(&ORDER) {
+        for (dst, &src) in half.iter_mut().zip(&SLOTS) {
             *dst = old[src];
         }
     }

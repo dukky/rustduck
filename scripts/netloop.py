@@ -32,6 +32,9 @@ import traceback
 from array import array
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import net_pack  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 GH_REPO = "dukky/rustduck"
 DEFAULT_DATA = Path("~/rustduck-data").expanduser()
@@ -408,8 +411,8 @@ def signature(engine):
 
 def refit_layout(wt, engine, name):
     """Refit src/nnue_layout.rs (which neuron pairs share a chunk of four; speed only) to the
-    net embedded in `wt` and rebuild. The new order is taken if it saves 2 nonzero chunks on
-    held-out games (about 0.2% of the time; less is within the difference between `datagen`
+    net embedded in `wt` and rebuild; the columns relations add to stay in their block. The new
+    order is taken if it saves 2 nonzero chunks on held-out games (about 0.2% of the time; less is within the difference between `datagen`
     and search positions). Returns a line for the commit message."""
     before = signature(engine)
     fens = [wt / "target/refit-train.txt", wt / "target/refit-test.txt"]
@@ -420,7 +423,7 @@ def refit_layout(wt, engine, name):
                RUSTDUCK_PERM_ORDER=str(order), RUSTDUCK_PERM_ITERS="3000000")
     r = subprocess.run(["cargo", "test", "--release", "--quiet", "head_permute", "--", "--ignored", "--nocapture"],
                        cwd=wt, env=env, capture_output=True, text=True)
-    m = re.search(r"permuted (\S+) \(.*current ORDER (\S+)", r.stderr)
+    m = re.search(r"permuted (\d+\.\d+).*current ORDER (\d+\.\d+)", r.stderr)
     if r.returncode or not m:
         die(f"layout refit failed (--no-refit skips it):\n{r.stderr[-2000:]}")
     new, cur = map(float, m.groups())
@@ -454,26 +457,33 @@ def cmd_embed(args):
         die(f"missing net {net}")
     check_layout(net, args.king_buckets, getattr(args, "id10_layout", None))
     layout_const, kb = KING_LAYOUTS[args.king_buckets]
+    try:
+        data, rows = net_pack.read_net(net)
+        rel = net_pack.rows_to_engine(rows, data) if rows else b""
+    except ValueError as e:
+        die(f"{net}: {e}")
+    size, rel_cols = len(data), net_pack.rel_columns(rel)
     want = net_bytes(args.hidden, args.buckets, kb, args.head)
-    if args.head and net.stat().st_size == net_bytes(args.hidden, args.buckets, kb, True, h1=32):
-        want = net.stat().st_size  # pairwise head, H1 32
-    if args.head and net.stat().st_size == net_bytes(args.hidden, args.buckets, kb, True) - args.buckets * 2 * 16 * args.hidden:
-        want = net.stat().st_size  # pairwise head, H1 16: half the first layer
-    with open(net, "rb") as f:
-        compact = f.read(4) == b"RDN8"
+    if args.head and size == net_bytes(args.hidden, args.buckets, kb, True, h1=32):
+        want = size  # pairwise head, H1 32
+    if args.head and size == net_bytes(args.hidden, args.buckets, kb, True) - args.buckets * 2 * 16 * args.hidden:
+        want = size  # pairwise head, H1 16: half the first layer
+    compact = data[:4] == b"RDN8"
     if compact:  # 8-byte header, feature weights as one byte each (scripts/net_pack.py, `nnue-trainer outfit`)
         want = [net_bytes(args.hidden, args.buckets, kb, args.head, h1) - kb * INPUTS * args.hidden + 8
                 for h1 in ((16, 32) if args.head else (16,))]
         if args.head:   # pairwise head, H1 16: half the first layer
             want.append(want[0] - args.buckets * 2 * 16 * args.hidden)
-        want = net.stat().st_size if net.stat().st_size in want else " or ".join(map(str, want))
-    if net.stat().st_size != want:
-        die(f"{net} is {net.stat().st_size} bytes; H={args.hidden} buckets={args.buckets} "
+        want = size if size in want else " or ".join(map(str, want))
+    if size != want:
+        die(f"{net} is {size} bytes; H={args.hidden} buckets={args.buckets} "
             f"king-buckets={args.king_buckets}{' head' if args.head else ''} needs {want}. Wrong shape?")
     if args.head and args.match_scale:
         die("--match-scale rescales the linear output only; not for --head nets")
     if compact and args.match_scale:
         die("--match-scale needs a plain net file, not a compact one")
+    if rel and (not args.head or args.match_scale):
+        die("relation rows go with --head nets, without --match-scale")
     branch = f"nnue-{args.name}"
     if subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", "--quiet", branch],
                       capture_output=True).returncode == 0:
@@ -539,7 +549,17 @@ def cmd_embed(args):
             if args.match_scale == "base":
                 ref.unlink()
         else:
-            shutil.copyfile(net, wt / "net/nnue.bin")
+            (wt / "net/nnue.bin").write_bytes(data)
+        # The relation rows (src/rel.rs); an empty file for a net without them.
+        rel_bin, base_cols = wt / "net/rel.bin", 0
+        if rel_bin.exists():
+            base_cols = net_pack.rel_columns(rel_bin.read_bytes())
+            rel_bin.write_bytes(rel)
+        elif rel:
+            die(f"{args.base} has no net/rel.bin: its engine knows no relation inputs")
+        shape_change = shape_change or base_cols != rel_cols
+        if getattr(args, "fixture", None):
+            shutil.copyfile(Path(args.fixture).expanduser(), wt / "net/head_fixture.txt")
 
         run(["cargo", "build", "--release", "--quiet"], cwd=wt)
         # The package name of the tree being built (rustduck; rustfish before the rename).
@@ -570,7 +590,8 @@ def cmd_embed(args):
         exp = summary_text(args.name, parse_log(log.read_text())) if log.exists() else \
             f"(no training log at {log})"
         shape = (f"H {base_h}->{args.hidden}, buckets {base_b or 1}->{args.buckets}, "
-                 f"king layout {base_layout}->{layout_const}") if shape_change \
+                 f"king layout {base_layout}->{layout_const}"
+                 + (f", relation columns {base_cols}->{rel_cols}" if base_cols or rel_cols else "")) if shape_change \
             else f"same shape (H={args.hidden}, buckets={args.buckets}, {layout_const})"
         msg = (f"NNUE: {args.name} net\n\n"
                f"Net {args.name} on {args.base}; {shape}.\n"
@@ -578,7 +599,8 @@ def cmd_embed(args):
                + scale_note + refit_note
                + f"\n{exp}\n\nBench: {nodes}\n\n"
                "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n")
-        run(["git", "add", "net/nnue.bin", "src/nnue.rs", *(["src/nnue_layout.rs"] if refit else [])], cwd=wt)
+        run(["git", "add", "net/nnue.bin", *(["net/rel.bin"] if rel_bin.exists() else []), *(["net/head_fixture.txt"] if args.fixture else []),
+             "src/nnue.rs", *(["src/nnue_layout.rs"] if refit else [])], cwd=wt)
         run(["git", "commit", "--quiet", "-F", "-"], cwd=wt, input=msg, text=True)
         if args.no_push:
             print(f"--no-push: branch {branch} committed, not pushed")
@@ -603,6 +625,8 @@ def cmd_embed(args):
             row.update(hidden=args.hidden, buckets=args.buckets)
         if args.king_buckets != "none":
             row["king_buckets"] = args.king_buckets
+        if rel_cols:
+            row["rel_columns"] = rel_cols
         if scale_achieved is not None:
             row["output_scale"] = round(scale_achieved, 4)
         record_and_push(row, "embed")
@@ -1001,7 +1025,18 @@ class Auto:
             part = path.with_suffix(".part")
             part.write_bytes(data)
             part.replace(path)
-        return {"path": str(path), "blob": blob, "hidden": h, "buckets": b, "layout": layout, "h1": h1}
+        # Relation rows: beside the net, as the trainer writes and reads them.
+        cols, side = 0, Path(f"{path}.rel")
+        if git("ls-tree", rev, "net/rel.bin").strip():
+            rel = git("cat-file", "blob", f"{rev}:net/rel.bin", binary=True)
+            cols = net_pack.rel_columns(rel)
+            if cols:
+                raw = net_pack.rows_to_trainer(rel, git("cat-file", "blob", blob, binary=True))
+                if not side.exists() or side.read_bytes() != raw:
+                    side.write_bytes(raw)
+        if not cols:
+            side.unlink(missing_ok=True)
+        return {"path": str(path), "blob": blob, "rel_columns": cols, "hidden": h, "buckets": b, "layout": layout, "h1": h1}
 
     def scale_ref(self, led, main):
         # Keep a working historic reference for continuity. Fresh ledgers
@@ -1017,6 +1052,8 @@ class Auto:
                "--data", f, "--n", self.a.scale_n, "--threads", 2]
         if ref.get("layout", "none") != "none":
             cmd += ["--king-buckets", ref["layout"]]
+        if ref.get("rel_columns"):
+            cmd += ["--rel", "full", "--rel-width", ref["rel_columns"]]
         out = self.sh(cmd)
         m = SCALE_RE.search(out)
         if not m:
@@ -1559,6 +1596,8 @@ def main():
     p.add_argument("--head", action="store_true",
                    help="the net has the deeper head (nnue-trainer --head); sets HEAD = true")
     p.add_argument("--notes", default="", help="extra line for the commit message")
+    p.add_argument("--fixture", help="the trainer's evals of this net (`fen-eval` output, 1,000 positions or more; head_check.py "
+                   "makes them): committed as net/head_fixture.txt, which cargo test checks the engine against")
     p.add_argument("--no-refit", action="store_true", help="keep the neuron order fitted to the old net (speed only)")
     p.add_argument("--no-push", action="store_true")
     p.add_argument("--keep-worktree", action="store_true", help="keep the temp worktree on failure")

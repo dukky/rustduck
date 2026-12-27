@@ -13,6 +13,7 @@
 //!   no header. Or the compact 8-bit form of the same file (`unpack_i8`,
 //!   `scripts/net_pack.py`): feature weights as i8 << shift behind an 8-byte
 //!   header; `net/nnue.bin` is committed that way when the weights fit.
+//!   Relation rows are in a file of their own or follow the net (`crate::rel`).
 //! - `eval = ((Σ screlu(us)·w[i] + Σ screlu(them)·w[H+i]) / QA · k + b) · SCALE / (QA·QB)`
 //!   (`k` = the output bucket's `out_scale`, 1 for plain files)
 //!   with `screlu(x) = clamp(x, 0, QA)²`, integer division truncating to zero.
@@ -568,10 +569,10 @@ pub(crate) const NET_BYTES: usize = net_bytes(KB);
 // `H` is a constant (the accumulator is `[i16; H]` throughout, so the
 // kernels unroll for it); a net of another width needs `H` changed with it,
 // which `netloop.py embed` does. A mismatch fails the build, not startup.
-const _: () = assert!(
-    crate::EMBEDDED_NET_FILE.len() == NET_BYTES || crate::EMBEDDED_NET_FILE.len() == packed_i8_bytes(KB),
-    "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs"
-);
+const _: () = {
+    let n = split_joined(crate::EMBEDDED_NET_FILE).0.len();
+    assert!(n == NET_BYTES || n == packed_i8_bytes(KB), "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs")
+};
 
 /// Compact net file: `PACK_MAGIC`, one byte `shift`, the output shifts (a
 /// little-endian u16, 2 bits per output bucket: `Network::out_scale`), one
@@ -585,6 +586,26 @@ const PACK_HEADER: usize = 8;
 /// Bytes in a compact 8-bit net file with `kb` king buckets.
 pub(crate) const fn packed_i8_bytes(kb: usize) -> usize {
     PACK_HEADER + net_bytes(kb) - kb * INPUTS * H
+}
+
+/// A net file of either form for `kb` king buckets, and the file of relation rows (`crate::rel`) if one follows it.
+pub(crate) const fn split_joined_kb(bytes: &[u8], kb: usize) -> (&[u8], Option<&[u8]>) {
+    let sizes = [net_bytes(kb), packed_i8_bytes(kb)];
+    let mut i = 0;
+    while i < 2 {
+        if bytes.len() > sizes[i] {
+            let (net, rows) = bytes.split_at(sizes[i]);
+            if crate::rel::is_rows(rows) {
+                return (net, Some(rows));
+            }
+        }
+        i += 1;
+    }
+    (bytes, None)
+}
+
+pub(crate) const fn split_joined(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
+    split_joined_kb(bytes, KB)
 }
 
 /// `None` if `bytes` is not a compact 8-bit net; else the plain i16 file
@@ -1128,6 +1149,8 @@ pub(crate) struct Network {
     small_out: bool,
     /// `HEAD`: the deeper head (None otherwise).
     head: Option<Box<head::HeadNet>>,
+    /// The relation rows of a net trained with `--rel`.
+    rel: Option<crate::rel::Rows>,
     /// The feature weights as narrow rows: filled at load when every
     /// weight fits (`auto_kind`), else empty unless `FtStore` asks for it.
     ft8: I8Rows,
@@ -1156,8 +1179,22 @@ impl Network {
     /// Only the built-in net uses the calibrated order. External files
     /// and trainer round trips retain their original order.
     pub(crate) fn embedded() -> Self {
-        Self::decode(crate::EMBEDDED_NET_FILE, KB, HEAD && H == 2 * layout::ORDER.len())
+        let reorder = HEAD && H == 2 * layout::ORDER.len();
+        Self::decode(split_joined(crate::EMBEDDED_NET_FILE).0, KB, reorder)
+            .and_then(|net| if crate::rel::EMBEDDED.is_empty() { Ok(net) } else { net.with_rows(crate::rel::EMBEDDED, split_joined(crate::EMBEDDED_NET_FILE).0, reorder) })
             .expect("embedded NNUE net")
+    }
+
+    /// The embedded net in the order of its file, as an external one is.
+    #[cfg(test)]
+    pub(crate) fn embedded_as_file() -> Self {
+        Self::from_bytes(&Self::embedded_joined()).unwrap()
+    }
+
+    /// The embedded net and its relation rows, if any, as one file.
+    #[cfg(test)]
+    pub(crate) fn embedded_joined() -> Vec<u8> {
+        [split_joined(crate::EMBEDDED_NET_FILE).0, crate::rel::EMBEDDED].concat()
     }
 
     /// A net for the active king layout.
@@ -1166,7 +1203,18 @@ impl Network {
     }
 
     pub(crate) fn from_bytes_kb(bytes: &[u8], kb: usize) -> Result<Self, String> {
-        Self::decode(bytes, kb, false)
+        let (net, rows) = split_joined_kb(bytes, kb);
+        let decoded = Self::decode(net, kb, false)?;
+        match rows {
+            Some(rows) => decoded.with_rows(rows, net, false),
+            None => Ok(decoded),
+        }
+    }
+
+    /// With the relation rows of `file`, this net's file.
+    fn with_rows(mut self, rows: &[u8], file: &[u8], reorder: bool) -> Result<Self, String> {
+        self.rel = Some(crate::rel::Rows::from_bytes(rows, file, |q| if reorder { layout::slot(q) } else { q })?);
+        Ok(self)
     }
 
     fn decode(bytes: &[u8], kb: usize, reorder: bool) -> Result<Self, String> {
@@ -1286,6 +1334,7 @@ impl Network {
             out_scale: [1.0; BUCKETS],
             small_out,
             head,
+            rel: None,
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
             auto: ROW_I16,
@@ -1293,7 +1342,7 @@ impl Network {
     }
 
     /// The feature weights as i16, whichever storage holds them (exact).
-    fn ft_i16(&self) -> std::borrow::Cow<'_, [i16]> {
+    pub(crate) fn ft_i16(&self) -> std::borrow::Cow<'_, [i16]> {
         if self.ft_kind == ROW_I16 {
             std::borrow::Cow::Borrowed(&self.ft_w)
         } else {
@@ -1352,6 +1401,7 @@ impl Network {
             out_scale: self.out_scale,
             small_out: self.small_out,
             head: self.head.clone(),
+            rel: self.rel.clone(),
             ft8: I8Rows::empty(),
             ft_kind: self.ft_kind,
             auto: self.auto,
@@ -1421,6 +1471,25 @@ impl Network {
         net
     }
 
+    /// The most (`sign` 1) or the negated least (-1) the feature of piece `code` (colour * 8 + kind) on `sq` adds to each
+    /// neuron, over all king buckets; and the bias of neuron `i`. In the file's order. `ft`: `ft_i16`.
+    #[cfg(test)]
+    pub(crate) fn most_of_piece(&self, ft: &[i16], code: usize, sq: usize, sign: i32) -> Vec<i32> {
+        let mut most = vec![i32::MIN; H];
+        for kb in 0..self.kb {
+            let row = &ft[(kb * INPUTS + code / 8 * 384 + code % 8 * 64 + sq) * H..][..H];
+            for (i, m) in most.iter_mut().enumerate() {
+                *m = (*m).max(sign * row[head::lane(i)] as i32);
+            }
+        }
+        most
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bias(&self, i: usize) -> i16 {
+        self.ft_b[head::lane(i)]
+    }
+
     /// Start of the feature rows and the bytes from one to the next.
     #[inline(always)]
     fn row_layout(&self) -> (*const u8, usize) {
@@ -1429,6 +1498,17 @@ impl Network {
         } else {
             (self.ft8.lines.as_ptr() as *const u8, self.ft8.stride)
         }
+    }
+
+    /// Both accumulators from scratch, with what the relations add.
+    #[cfg(test)]
+    pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
+        let mut acc = Accumulator::refresh(self, board);
+        if let Some(rows) = &self.rel {
+            let r = crate::rel::from_scratch(rows, board);
+            acc.v = [0, 1].map(|p| r[p].plus(&acc.v[p]));
+        }
+        acc
     }
 
     #[inline(always)]
@@ -1655,11 +1735,11 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
-        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, to, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
+        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, to, adds, subs, w, unsafe { &*a.rel[half] }, x, half * hx / 4, &mut a.nnz, a.n)?;
         a.n = n;
         sum
     } else {
-        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, to, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
+        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, to, adds, subs, w, &crate::rel::Extra::ZERO, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
         if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
     if keep {
@@ -1765,6 +1845,10 @@ struct Slot {
     /// ply (kept when the slot is reused): a guess whether the next one will
     /// be needed. Right for five in six of those it calls unneeded.
     wanted: Cell<bool>,
+    /// Whether the relation sums of this ply are known (`rel`), and with them both sides' attacks.
+    related: Cell<bool>,
+    /// The last ply below this one whose sums are known.
+    known: Option<usize>,
     bb: PieceBBs,
 }
 
@@ -1775,6 +1859,8 @@ impl Slot {
         refresh: [false; 2],
         valid: Cell::new(0),
         wanted: Cell::new(true),
+        related: Cell::new(false),
+        known: None,
         bb: [[0; 6]; 2],
     };
 
@@ -1810,6 +1896,7 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
     cache: RefCell<HugeBuf<CacheEntry>>,
+    rel: RefCell<crate::rel::State>,
     _layout: PhantomData<L>,
 }
 
@@ -1831,6 +1918,7 @@ impl<L: Layout> NnueState<L> {
         let mut v = Vec::with_capacity(256);
         v.push(Slot::EMPTY);
         let mut s = Self {
+            rel: RefCell::new(crate::rel::State::new(net.rel.is_some())),
             net,
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
@@ -1858,6 +1946,7 @@ impl<L: Layout> NnueState<L> {
         self.top = 0;
         let stack = self.stack.get_mut();
         stack[0].valid.set(BOTH);
+        stack[0].related.set(false);
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
@@ -1891,6 +1980,11 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        if crate::rel::ON {
+            slot.related.set(false);
+            let last = &below[self.top - 1];
+            slot.known = if last.related.get() { Some(self.top - 1) } else { last.known };
+        }
         if L::REFRESH {
             let delta = &slot.delta;
             slot.ctx = below[self.top - 1].ctx;
@@ -2040,7 +2134,40 @@ impl<L: Layout> NnueState<L> {
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]
+    pub(crate) fn evaluate_board(&self, board: &Board) -> i32 {
+        let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
+        let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
+        let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
+        let mut rel = self.rel.borrow_mut();
+        {
+            let stack = self.stack.borrow();
+            let m = &stack[self.top];
+            if !m.related.get() {
+                rel.update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
+                m.related.set(true);
+            }
+        }
+        self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
+    }
+
+    /// `movegen::threat_maps` of the current position for colour `by`, if its evaluation left them.
+    #[inline(always)]
+    pub(crate) fn known_maps(&self, by: Color) -> Option<crate::movegen::ThreatMaps> {
+        if !crate::rel::ON || !self.stack.borrow()[self.top].related.get() {
+            return None;
+        }
+        Some(self.rel.borrow().maps(self.top, by as usize))
+    }
+
+    /// `evaluate_board` for a net without relations.
+    #[cfg(test)]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
+        self.evaluate_with(stm, pieces, None)
+    }
+
+    /// `rel`: both perspectives' relation sums, by colour.
+    #[inline(always)]
+    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<&[crate::rel::Extra; 2]>) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2073,6 +2200,9 @@ impl<L: Layout> NnueState<L> {
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
                     sc.n = 0;
+                    if crate::rel::ON {
+                        sc.rel = rel.map_or([&crate::rel::Extra::ZERO; 2], |r| [&r[stm as usize], &r[1 - stm as usize]]);
+                    }
                     let sum = if head::SKIP {
                         apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     } else {
@@ -2088,7 +2218,10 @@ impl<L: Layout> NnueState<L> {
         drop(stack);
         self.materialise();
         let accs = self.accs.borrow();
-        evaluate_acc(net, &accs[self.top], stm, pieces)
+        match rel {
+            None => evaluate_acc(net, &accs[self.top], stm, pieces),
+            Some(r) => evaluate_acc(net, &Accumulator { v: [0, 1].map(|p| r[p].plus(&accs[self.top].v[p])) }, stm, pieces),
+        }
     }
 }
 
@@ -2274,12 +2407,14 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
                 }
             }
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
-            if EVAL {
-                sum += simd::screlu_dot(&dst.acc.v[pi], &w.w);
-            }
             if let Some(a) = act.as_deref_mut() {
+                // SAFETY: set by `evaluate_with` for this evaluation.
+                let v = unsafe { &*a.rel[half] }.plus(&dst.acc.v[pi]);
+                if EVAL {
+                    sum += simd::screlu_dot(&v, &w.w);
+                }
                 let hx = head::CHUNKS * 2;
-                a.n = head::kernels::activate(&dst.acc.v[pi], &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
+                a.n = head::kernels::activate(&v, &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
             }
             continue;
         }
@@ -2289,13 +2424,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
+                // SAFETY: set by `evaluate_with` for this evaluation.
+                let rel = unsafe { &*a.rel[half] };
                 let (x, nnz) = (&mut a.x.0[half * hx..(half + 1) * hx], &mut a.nnz);
                 #[cfg(target_arch = "x86_64")]
                 if !EVAL && !store {
-                    a.n = head::kernels::update_unstored::<R>(s, adds, subs, x, half * hx / 4, nnz, a.n);
+                    a.n = head::kernels::update_unstored::<R>(s, adds, subs, rel, x, half * hx / 4, nnz, a.n);
                     return 0;
                 }
-                let (sum, n) = head::kernels::update_pw_t::<EVAL, R>(o, s, adds, subs, w, x, half * hx / 4, nnz, a.n);
+                let (sum, n) = head::kernels::update_pw_t::<EVAL, R>(o, s, adds, subs, w, rel, x, half * hx / 4, nnz, a.n);
                 a.n = n;
                 return sum;
             }
@@ -4136,7 +4273,7 @@ mod tests {
             }
         }
         // The embedded net still loads.
-        assert!(Network::from_bytes(include_bytes!("../net/nnue.bin")).is_ok());
+        assert!(Network::from_bytes(&Network::embedded_joined()).is_ok());
     }
 
     /// The compact 8-bit file decodes to the same net as the plain file.

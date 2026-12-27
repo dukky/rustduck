@@ -42,6 +42,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import net_pack  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 KING_LAYOUTS = {"none": ("LAYOUT_NONE", 1), "m1": ("LAYOUT_M1", 1), "kb4": ("LAYOUT_KB4", 4),
                 "kb4m": ("LAYOUT_KB4M", 4), "kb8m": ("LAYOUT_KB8M", 8),
@@ -121,8 +124,9 @@ def main():
     want = head_net_bytes(args.hidden, args.buckets, kb, args.h1)
     if args.plain:
         want = 2 * (kb * 768 * args.hidden + args.hidden + args.buckets * (2 * args.hidden + 1))
-    if net.stat().st_size != want:
-        sys.exit(f"{net} is {net.stat().st_size} bytes; a H={args.hidden} {args.king_buckets} "
+    data, rows = net_pack.read_net(net)
+    if len(data) != want:
+        sys.exit(f"{net} is {len(data)} bytes; a H={args.hidden} {args.king_buckets} "
                  f"{args.buckets}-bucket {'plain' if args.plain else 'head'} net is {want}")
     wd = Path(args.workdir).expanduser().resolve()
     wd.mkdir(parents=True, exist_ok=True)
@@ -144,7 +148,10 @@ def main():
     hsrc = set_const(hsrc, "SKIP", "bool", "true" if args.skip_head else "false")
     hsrc = set_const(hsrc, "H1", "usize", args.h1)
     head_rs.write_text(hsrc)
-    shutil.copyfile(net, wd / "net/nnue.bin")
+    (wd / "net/nnue.bin").write_bytes(data)
+    rel = net_pack.rows_to_engine(rows, data) if rows else b""
+    (wd / "net/rel.bin").write_bytes(rel)
+    rel_flags = ["--rel", "full", "--rel-width", str(net_pack.rel_columns(rel))] if rel else []
     env = dict(os.environ, CARGO_TARGET_DIR=str(wd / "target"))
 
     if not args.no_check:
@@ -161,7 +168,7 @@ def main():
         (wd / "fens.txt").write_text("\n".join(fens) + "\n")
         out = subprocess.run([args.trainer, "fen-eval", "--net", str(net), "--buckets", str(args.buckets),
                               "--king-buckets", args.king_buckets, "--fens", str(wd / "fens.txt")]
-                             + (["--head", "pairwise-skip"] if args.skip_head else []),
+                             + (["--head", "pairwise-skip"] if args.skip_head else []) + rel_flags,
                              check=True, capture_output=True, text=True).stdout
         (wd / "fixture.txt").write_text(out)
         env_t = dict(env, RUSTDUCK_HEAD_FIXTURE=str(wd / "fixture.txt"))

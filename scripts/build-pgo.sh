@@ -160,7 +160,10 @@ if [ "${PGO_REQUIRE_ALL:-0}" = 1 ] && [ "$missing" != not-x86 ]; then
   # The kernels of the embedded net on each path (the plain AVX2 ones are inlined). Renamed one? Update the list.
   # A net without a linear output has no update_pw_v1 / _v2: those only add up that output.
   counts "$PROF_DIR/merged.profdata" > "$PROF_DIR/counts.txt"
-  for k in l1_rest_v1 l1_rest_v2 l1_rest_v3 update_pw512_vnni_c refresh_pw512 fused_avx512; do
+  kernels="l1_rest_v1 l1_rest_v2 l1_rest_v3 update_pw512_vnni_c refresh_pw512 fused_avx512"
+  # A net with relation rows (src/rel.rs).
+  if [ -s net/rel.bin ]; then kernels="$kernels 3rel6sum512 3rel6sum256 3rel4fast11attack_sets 3rel4fast11differences"; fi
+  for k in $kernels; do
     awk -v k="$k" '/^  [^ ].*:/ { f = $0 } /Block counts:/ && f ~ k && /[1-9]/ { ok = 1 } END { exit !ok }' "$PROF_DIR/counts.txt" ||
       { echo "build-pgo: refusing: the workload never ran the $k kernels" >&2; exit 1; }
   done

@@ -89,6 +89,8 @@ pub(crate) const HEAD: bool = true;"""
             out = self.data
         elif "show" in cmd:
             out = self.src if cmd[-1].endswith("/nnue.rs") else "pub(crate) const H1: usize = 32;"
+        elif "ls-tree" in cmd:
+            out = ""  # no net/rel.bin
         else:
             out = "abc"
         return subprocess.CompletedProcess(cmd, 0, stdout=out)
@@ -407,7 +409,7 @@ class RefitLayout(unittest.TestCase):
 class EmbedRecords(unittest.TestCase):
     """cmd_embed with git/cargo/engine mocked: the row is pushed after the branch."""
 
-    def embed(self, *extra, log=True, order=None, data=None):
+    def embed(self, *extra, log=True, order=None, data=None, rel_base=None, rows=None):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             if log:
@@ -415,6 +417,8 @@ class EmbedRecords(unittest.TestCase):
                                         .replace("H=512 buckets=8", "H=16 buckets=1"))
             net = d / "e9.bin"
             net.write_bytes(b"\0" * nl.net_bytes(16, 1) if data is None else data)
+            if rows is not None:
+                (d / "e9.bin.rel").write_bytes(rows)
             calls, pushed = [], []
             self.refits, self.printed = [], []
 
@@ -426,11 +430,14 @@ class EmbedRecords(unittest.TestCase):
                     self.addCleanup(shutil.rmtree, wt, True)
                     (wt / "src").mkdir(parents=True)
                     (wt / "net").mkdir()
+                    if rel_base is not None:
+                        (wt / "net/rel.bin").write_bytes(rel_base)
                     (wt / "src/nnue.rs").write_text("pub(crate) const H: usize = 16;\npub(crate) const HEAD: bool = true;\n")
                     if order:
                         (wt / "src/nnue_layout.rs").write_text(f"pub(super) const ORDER: [usize; {order}] = [];\n")
                 if "commit" in cmd:
                     self.message = kw["input"]
+                    self.files = {p.name: p.read_bytes() for p in (Path(kw["cwd"]) / "net").iterdir()}
                 return subprocess.CompletedProcess(cmd, 0)
 
             def fake_sub(cmd, **kw):
@@ -488,6 +495,29 @@ class EmbedRecords(unittest.TestCase):
             self.assertIn("net/nnue.bin", self.staged(calls))
             with self.assertRaisesRegex(SystemExit, "Wrong shape"):
                 self.embed("--head", "--no-record", order=8, data=data + b"\0")
+
+    def test_relation_rows_go_into_their_own_file(self):
+        pack, net = nl.net_pack, self.head_net()
+        rows = (b"\x7f\x00\x81\xff" * (pack.REL_ROWS * 128))  # 127, -127, ...: 256 columns
+        calls, _ = self.embed("--head", "--no-record", order=8, data=net, rows=rows, rel_base=b"")
+        self.assertIn("net/rel.bin", self.staged(calls))
+        self.assertIn("relation columns 0->256", self.message)
+        self.assertEqual(self.files["nnue.bin"], net)
+        rel = self.files["rel.bin"]
+        self.assertEqual((len(rel), rel[:4], rel[16:18]), (16 + pack.REL_ROWS * 256, b"RDRL", b"\x7f\x81"))
+        self.assertEqual(pack.rows_to_trainer(rel, net), rows)
+        with self.assertRaisesRegex(ValueError, "another net"):
+            pack.rows_to_trainer(rel, net + b"x")
+        # The joined file gives the same two, and a net without rows empties the file.
+        self.embed("--head", "--no-record", order=8, data=net + rel, rel_base=b"")
+        self.assertEqual((self.files["nnue.bin"], self.files["rel.bin"]), (net, rel))
+        self.embed("--head", "--no-record", order=8, data=net, rel_base=rel)
+        self.assertEqual(self.files["rel.bin"], b"")
+        self.assertIn("relation columns 256->0", self.message)
+        with self.assertRaisesRegex(SystemExit, "no net/rel.bin"):
+            self.embed("--head", "--no-record", order=8, data=net, rows=rows)
+        with self.assertRaisesRegex(SystemExit, "beyond 127"):
+            self.embed("--head", "--no-record", order=8, data=net, rows=b"\x80\x00" + rows[2:], rel_base=b"")
 
     def test_no_log_needs_record_flags(self):
         with mock.patch("sys.stderr"):
