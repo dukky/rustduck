@@ -116,7 +116,9 @@ jobs:
             cargo build --release --manifest-path "wt-$name/Cargo.toml"
             bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "wt-$name/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
             cp "wt-$name/target/release/$bin" "engines/$name"
-            printf 'bench\nquit\n' | "engines/$name" | grep 'Nodes searched'
+            # Fails when the commit has its own Bench trailer and this build searches another tree.
+            echo "$name ($sha)"
+            python3 scripts/check_bench.py --engine "engines/$name" --rev "$sha" --lenient
           done
       - name: Fetch fastchess and openings
         if: steps.cache.outputs.cache-hit != 'true'
