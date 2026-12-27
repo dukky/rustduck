@@ -366,6 +366,9 @@ impl HeadNet {
             // SAFETY: the only borrow of this thread's scratch; forward
             // does not re-enter.
             let s = unsafe { &mut *s.get() };
+            if crate::diag::on(crate::diag::NOACT) {
+                return 0.0;
+            }
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
             self.l1_rest(b, &s.x, &mut s.nnz, n)
@@ -383,6 +386,10 @@ impl HeadNet {
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
     fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+        crate::diag::cnt(40, n);
+        if crate::diag::on(crate::diag::HEAD) {
+            return 0.0;
+        }
         #[cfg(target_arch = "x86_64")]
         return kernels::l1_rest(self, b, x, nnz, n);
         #[cfg(not(target_arch = "x86_64"))]

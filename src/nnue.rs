@@ -1597,8 +1597,10 @@ fn diff_rows<'a, 'b, R: FtRow>(
     for (x, mut m) in [a, s].into_iter().enumerate() {
         while m != 0 {
             let sq = m.trailing_zeros() as usize;
+            let hot = crate::diag::on(crate::diag::HOTREF);
             let code: usize = (0..4).map(|bit| ((plane[x][bit] >> sq & 1) as usize) << bit).sum();
-            buf[x][n[x]].write(R::get(net, k.base + code * 64 + (sq ^ flip)));
+            let r = k.base + code * 64 + (sq ^ flip);
+            buf[x][n[x]].write(R::get(net, if hot { n[x] % 4 + 4 * x } else { r }));
             n[x] += 1;
             m &= m - 1;
         }
@@ -1646,6 +1648,13 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<(i64, bool)> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
+    let e_acc = if crate::diag::on(crate::diag::HOTENT) {
+        // SAFETY: measurement; one search thread.
+        unsafe { &mut *crate::diag::fixed(2) }
+    } else {
+        &mut e.acc
+    };
+    let act = if crate::diag::on(crate::diag::NOACT) { None } else { act };
     let keep = !spares_entries() || adds.len() + subs.len() > NEAR_ROWS;
     let to = match (keep, store) {
         (false, _) => head::Dest::Ply,
@@ -1655,11 +1664,11 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
-        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, to, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
+        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(e_acc, out, to, adds, subs, w, x, half * hx / 4, &mut a.nnz, a.n)?;
         a.n = n;
         sum
     } else {
-        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, to, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
+        head::kernels::refresh_pw_t::<false, false, R>(e_acc, out, to, adds, subs, w, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
         if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
     if keep {
@@ -1759,12 +1768,18 @@ struct Slot {
     delta: Delta,
     ctx: [KingCtx; 2],
     refresh: [bool; 2],
+    cause: [u8; 2],
     /// Which perspectives of this ply's accumulator are computed (bit `pi`).
     valid: Cell<u8>,
     /// Whether an update started from the last accumulator evaluated at this
     /// ply (kept when the slot is reused): a guess whether the next one will
     /// be needed. Right for five in six of those it calls unneeded.
     wanted: Cell<bool>,
+    /// diag: perspectives stored by an evaluation / by `materialise_at`, starts taken from this ply.
+    comp: Cell<u8>,
+    mat: Cell<u8>,
+    uses: Cell<u32>,
+    evald: Cell<bool>,
     bb: PieceBBs,
 }
 
@@ -1773,8 +1788,13 @@ impl Slot {
         delta: Delta::EMPTY,
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
+        cause: [0; 2],
         valid: Cell::new(0),
         wanted: Cell::new(true),
+        comp: Cell::new(0),
+        mat: Cell::new(0),
+        uses: Cell::new(0),
+        evald: Cell::new(true),
         bb: [[0; 6]; 2],
     };
 
@@ -1857,6 +1877,13 @@ impl<L: Layout> NnueState<L> {
     pub(crate) fn refresh(&mut self, board: &Board) {
         self.top = 0;
         let stack = self.stack.get_mut();
+        if crate::diag::on(crate::diag::RESET) {
+            for e in self.cache.get_mut().iter_mut().take(2 * L::KB * 2) {
+                e.acc = self.net.ft_b;
+                e.bb = [[0; 6]; 2];
+            }
+            stack.iter().for_each(|s| s.wanted.set(true));
+        }
         stack[0].valid.set(BOTH);
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
@@ -1891,6 +1918,21 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        if crate::diag::on(crate::diag::COUNT) {
+            use crate::diag::cnt;
+            cnt(1, 1);
+            let u = slot.uses.replace(0) as usize;
+            let c = slot.comp.replace(0).count_ones() as usize;
+            let m = slot.mat.replace(0);
+            if c != 0 {
+                cnt(2, c);
+                if u == 0 { cnt(3, c) }
+            }
+            if m != 0 {
+                cnt(4 + u.min(3), m.count_ones() as usize);
+            }
+            slot.evald.set(false);
+        }
         if L::REFRESH {
             let delta = &slot.delta;
             slot.ctx = below[self.top - 1].ctx;
@@ -1911,6 +1953,15 @@ impl<L: Layout> NnueState<L> {
                     let npm = (faced_npm::<L>(&board.bb.pieces, faced) as i32 + d[faced as usize]) as u32;
                     let k = routed_ctx::<L>(persp, ksq, npm);
                     if k != slot.ctx[pi] {
+                        if crate::diag::on(crate::diag::COUNT) {
+                            // 0 king to another bucket, 1 mirror, 2 band, 3 king and band.
+                            let same_npm = faced_npm::<L>(&board.bb.pieces, faced);
+                            let kk = routed_ctx::<L>(persp, ksq, same_npm);
+                            let kb = routed_ctx::<L>(persp, board.king_square(persp).unwrap_or(0), npm);
+                            let old = slot.ctx[pi];
+                            slot.cause[pi] = (if kk != old && kb != old { 3 } else if kb != old { 2 } else if k.flip != old.flip { 1 } else { 0 });
+                            crate::diag::cnt(8 + slot.cause[pi] as usize, 1);
+                        }
                         slot.ctx[pi] = k;
                         slot.refresh[pi] = true;
                         bb_after(board, delta, &mut slot.bb);
@@ -1971,6 +2022,9 @@ impl<L: Layout> NnueState<L> {
     /// (a refresh finds its rows later). A pure hint.
     #[inline]
     pub(crate) fn prefetch_pending(&self) {
+        if crate::diag::on(crate::diag::NOPF) {
+            return;
+        }
         let stack = self.stack.borrow();
         let slot = &stack[self.top];
         let (rows, stride) = self.net.row_layout();
@@ -1991,7 +2045,9 @@ impl<L: Layout> NnueState<L> {
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
             for i in 0..d.n {
-                prefetch_row(rows.wrapping_add(d.row(pi, i, k) * stride));
+                crate::diag::cnt(12, 1);
+                let r = if crate::diag::on(crate::diag::HOTROWS) { i + 4 * pi } else { d.row(pi, i, k) };
+                prefetch_row(rows.wrapping_add(r * stride));
             }
         }
     }
@@ -2027,6 +2083,23 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
+        if crate::diag::on(crate::diag::COUNT) {
+            use crate::diag::cnt;
+            cnt(13, 1);
+            for pi in 0..2 {
+                if need >> pi & 1 != 0 {
+                    cnt(14 + (target - first[pi]).min(4), 1);
+                }
+            }
+        }
+        if crate::diag::on(crate::diag::NOMAT) {
+            for k in first[0].min(first[1])..=target {
+                let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
+                stack[k - 1].wanted.set(true);
+                stack[k].valid.set(stack[k].valid.get() | pis);
+            }
+            return;
+        }
         let mut accs = self.accs.borrow_mut();
         for k in first[0].min(first[1])..=target {
             let pis = (first[0] <= k) as u8 | ((first[1] <= k) as u8) << 1;
@@ -2034,6 +2107,12 @@ impl<L: Layout> NnueState<L> {
             apply_delta::<L>(&self.net, &lo[k - 1], &mut Dst { m: &stack[k], acc: &mut hi[0], store: true }, &self.cache, pis);
             stack[k - 1].wanted.set(true);
             stack[k].valid.set(stack[k].valid.get() | pis);
+            if crate::diag::on(crate::diag::COUNT) {
+                stack[k - 1].uses.set(stack[k - 1].uses.get() + 1);
+                stack[k].mat.set(stack[k].mat.get() | pis);
+                // 19 ply was evaluated before (its accumulator was left out), 20 not
+                crate::diag::cnt(if stack[k].evald.get() { 19 } else { 20 }, pis.count_ones() as usize);
+            }
         }
     }
 
@@ -2064,6 +2143,12 @@ impl<L: Layout> NnueState<L> {
             stack[k].wanted.set(true);
             let store = m.wanted.replace(false) || !(HEAD && unstored_kind(net.ft_kind()));
             m.valid.set(if store { BOTH } else { 0 });
+            if crate::diag::on(crate::diag::COUNT) {
+                stack[k].uses.set(stack[k].uses.get() + 1);
+                m.comp.set(m.valid.get());
+                m.evald.set(true);
+                crate::diag::cnt(21, 1);
+            }
             let b = bucket(pieces);
             let mut accs = self.accs.borrow_mut();
             let (lo, hi) = accs.split_at_mut(self.top);
@@ -2086,6 +2171,7 @@ impl<L: Layout> NnueState<L> {
             return finish(net, b, sum);
         }
         drop(stack);
+        crate::diag::cnt(22, 1);
         self.materialise();
         let accs = self.accs.borrow();
         evaluate_acc(net, &accs[self.top], stm, pieces)
@@ -2249,7 +2335,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         // on Zen 5: Broadwell, with far fewer loads under way, lost 0.5%.
         let k = if L::REFRESH { m.ctx[1] } else { KingCtx::ZERO };
         for i in 0..d.n {
-            prefetch_row_tail(R::get(net, d.row(1, i, k)) as *const R as *const u8, std::mem::size_of::<R>());
+            let r = if crate::diag::on(crate::diag::HOTROWS) { i + 4 } else { d.row(1, i, k) };
+            prefetch_row_tail(R::get(net, r) as *const R as *const u8, std::mem::size_of::<R>());
         }
     }
     for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
@@ -2259,8 +2346,36 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
+        // Work of evaluations in counters 24.., of plies below them in 28..
+        let at = if act.is_some() { 24 } else { 28 };
         if L::REFRESH && dst.m.refresh[pi] {
+            if crate::diag::on(crate::diag::NOREF) {
+                continue;
+            }
             let mut c = cache.borrow_mut();
+            if crate::diag::on(crate::diag::COUNT) {
+                use crate::diag::cnt;
+                let e = &c[pi * 2 * L::KB + k.slot()];
+                let (mut a, mut s) = (0, 0);
+                for c in 0..2 {
+                    for t in 0..6 {
+                        a += (m.bb[c][t] & !e.bb[c][t]).count_ones() as usize;
+                        s += (e.bb[c][t] & !m.bb[c][t]).count_ones() as usize;
+                    }
+                }
+                cnt(at + 2, 1);
+                let mut parent = m.bb;
+                for i in 0..d.n {
+                    let x = (d.feats[0] >> (16 * i) & 0xffff) as usize;
+                    parent.as_flattened_mut()[x >> 6] ^= 1u64 << (x & 63);
+                }
+                crate::diag::refresh_policies(pi * 2 * L::KB + k.slot(), &m.bb, &parent, d.n);
+                cnt(at + 3, a + s);
+                cnt(32 + m.cause[pi] as usize, 1);
+                cnt(36 + m.cause[pi] as usize, a + s);
+                cnt(48 + (a + s).min(24), 1);
+                cnt(41, (a + s > NEAR_ROWS) as usize);
+            }
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
@@ -2283,10 +2398,26 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             }
             continue;
         }
-        let f = |lane: usize| R::get(net, d.row(pi, lane, k));
+        if crate::diag::on(crate::diag::NOUPD) {
+            continue;
+        }
+        crate::diag::cnt(at, 1);
+        crate::diag::cnt(at + 1, d.n);
+        let f = |lane: usize| R::get(net, if crate::diag::on(crate::diag::HOTROWS) { lane + 4 * pi } else { d.row(pi, lane, k) });
         let (a0, s0) = (f(0), f(1));
-        let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
+        let (mut s, mut o) = (&src.v[pi], &mut dst.acc.v[pi]);
+        if crate::diag::on(crate::diag::HOTACC) {
+            // SAFETY: measurement; one search thread, distinct arrays.
+            unsafe { (s, o) = (&*crate::diag::fixed(0), &mut *crate::diag::fixed(1)) };
+        } else if crate::diag::on(crate::diag::NOACT) && !dst.store {
+            // SAFETY: as above.
+            unsafe { o = &mut *crate::diag::fixed(1) };
+        }
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
+            if crate::diag::on(crate::diag::NOACT) {
+                ftp::update(o, s, adds, subs);
+                return 0;
+            }
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
                 let (x, nnz) = (&mut a.x.0[half * hx..(half + 1) * hx], &mut a.nnz);

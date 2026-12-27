@@ -2786,7 +2786,7 @@ fn negamax_body(
                     improving,
                     // The child evaluates itself from the same cache entry anyway.
                     near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                        && -crate::diag::site(|| engine.eval_cache.eval(board, child_key)) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet

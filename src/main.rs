@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod diag;
 mod emit;
 mod eval;
 mod evalcache;
@@ -1606,6 +1607,10 @@ fn uci_main() {
         }
         if cmd.starts_with("tune ") {
             tune::handle_tune(cmd);
+            continue;
+        }
+        if cmd.starts_with("diag ") {
+            diag::command(&cmd);
             continue;
         }
         if cmd.starts_with("evalhash") {

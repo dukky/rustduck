@@ -82,7 +82,10 @@ impl EvalCache {
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
         match self.entries.at(key).get(key) {
-            Some(eval) => eval,
+            Some(eval) => {
+                crate::diag::hit(key);
+                eval
+            }
             None => self.miss(board, key),
         }
     }
@@ -96,7 +99,7 @@ impl EvalCache {
         // whenever the evaluator changes). The search consumes side-to-move
         // evals, which is what the net gives.
         let eval = match &board.nnue {
-            Some(st) => nnue_for_side(board, st),
+            Some(st) => crate::diag::eval(key, || nnue_for_side(board, st)),
             None => eval_for_side_cached(board, &mut self.pawns),
         };
         if let Ok(e) = i16::try_from(eval) {
