@@ -43,7 +43,8 @@ local gauntlet commands below are for quick sanity checks only, not acceptance.
 - `src/nnue.rs` — NNUE inference (embedded net `net/nnue.bin`, shape constants, king layout)
 - `src/datagen.rs` — self-play training-data generation
 - `src/movegen.rs` — move generation, attack detection, UCI move parsing/helpers
-- `src/search.rs` — search, pruning, move ordering, SEE
+- `src/shared/rules.rs` — the search itself, shared with the graphics card's program (`docs/shared-rules.md`); `src/shared/runtime.rs` — what it stands on in this engine
+- `src/search.rs` — UCI `go`, time limits, histories, move picker, SEE, search tests
 - `src/tt.rs` — zobrist hashing + transposition table
 - `src/cycle.rs` — upcoming-repetition (cycle) detection, our own implementation
 - `src/uci.rs` — UCI/perft/selftest handlers
