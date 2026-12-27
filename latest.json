@@ -1,288 +1,64 @@
 {
-  "status": "H1",
-  "llr": 3.826,
+  "status": "continue",
+  "llr": -0.707,
   "llr_bounds": [
     -2.944,
     2.944
   ],
-  "elo0": -5.0,
+  "elo0": -3.0,
   "elo1": 0.0,
   "ptnml": [
-    31,
-    1767,
-    5424,
-    1668,
-    44
+    1,
+    30,
+    63,
+    14,
+    0
   ],
-  "pairs": 8934,
-  "games": 17868,
-  "elo": -1.42,
+  "pairs": 108,
+  "games": 216,
+  "elo": -29.02,
   "elo_ci95": [
-    -3.75,
-    0.91
+    -50.45,
+    -7.8
   ],
-  "test_id": "q-aspiration-widen-1226-1226-1401",
-  "candidate": "aspiration-widen-1226",
-  "base": "440038b",
-  "candidate_sha": "981e3a61c77696fee8624dc8f6b3708112827d21",
-  "base_sha": "440038b0c137d9439e59240ecf36d255cecca323",
-  "tc": "10+0.1",
-  "wave": 9,
-  "final": true,
+  "test_id": "q-aspiration-mate-only-1226-1227-1019",
+  "candidate": "aspiration-mate-only-1226",
+  "base": "b5284ed",
+  "candidate_sha": "a4cdd6fbf9b92812504643ef5c24cdf0533a3519",
+  "base_sha": "b5284ed6d491d5633957bf9bf6966b01651ba75e",
+  "tc": "60+0.6",
+  "wave": 1,
+  "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-26T16:48:26+00:00",
+  "updated_at": "2026-12-27T10:35:28+00:00",
   "history": [
     {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
+      "test_id": "q-aspiration-mate-only-1226-1227-1019",
       "wave": 1,
-      "games": 588,
-      "llr": 0.28,
+      "games": 216,
+      "llr": -0.707,
       "llr_bounds": [
         -2.944,
         2.944
       ],
-      "elo": -0.0,
+      "elo": -29.02,
       "elo_ci95": [
-        -13.11,
-        13.11
+        -50.45,
+        -7.8
       ],
       "ptnml": [
-        0,
-        64,
-        166,
-        64,
+        1,
+        30,
+        63,
+        14,
         0
       ],
       "status": "continue",
       "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
+      "tc": "60+0.6",
+      "elo0": -3.0,
       "elo1": 0.0,
-      "updated_at": "2026-12-26T14:11:23+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 2,
-      "games": 1740,
-      "llr": -2.817,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -10.39,
-      "elo_ci95": [
-        -17.73,
-        -3.05
-      ],
-      "ptnml": [
-        1,
-        199,
-        522,
-        147,
-        1
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T14:21:56+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 3,
-      "games": 4044,
-      "llr": -2.551,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -5.67,
-      "elo_ci95": [
-        -10.56,
-        -0.78
-      ],
-      "ptnml": [
-        4,
-        432,
-        1223,
-        352,
-        11
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T14:42:04+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 4,
-      "games": 6348,
-      "llr": -1.003,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -3.28,
-      "elo_ci95": [
-        -7.16,
-        0.59
-      ],
-      "ptnml": [
-        6,
-        649,
-        1934,
-        569,
-        16
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T15:01:23+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 5,
-      "games": 8652,
-      "llr": 2.139,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.24,
-      "elo_ci95": [
-        -4.6,
-        2.11
-      ],
-      "ptnml": [
-        13,
-        863,
-        2615,
-        812,
-        23
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T15:29:40+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 6,
-      "games": 10956,
-      "llr": 2.66,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.27,
-      "elo_ci95": [
-        -4.25,
-        1.71
-      ],
-      "ptnml": [
-        18,
-        1092,
-        3305,
-        1038,
-        25
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T15:49:17+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 7,
-      "games": 13260,
-      "llr": 2.468,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.55,
-      "elo_ci95": [
-        -4.27,
-        1.18
-      ],
-      "ptnml": [
-        26,
-        1325,
-        3995,
-        1250,
-        34
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T16:08:56+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 8,
-      "games": 15564,
-      "llr": 2.247,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.76,
-      "elo_ci95": [
-        -4.27,
-        0.75
-      ],
-      "ptnml": [
-        31,
-        1554,
-        4697,
-        1463,
-        37
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T16:28:25+00:00"
-    },
-    {
-      "test_id": "q-aspiration-widen-1226-1226-1401",
-      "wave": 9,
-      "games": 17868,
-      "llr": 3.826,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -1.42,
-      "elo_ci95": [
-        -3.75,
-        0.91
-      ],
-      "ptnml": [
-        31,
-        1767,
-        5424,
-        1668,
-        44
-      ],
-      "status": "H1",
-      "final": true,
-      "tc": "10+0.1",
-      "elo0": -5.0,
-      "elo1": 0.0,
-      "updated_at": "2026-12-26T16:48:26+00:00"
+      "updated_at": "2026-12-27T10:35:28+00:00"
     }
   ]
 }
