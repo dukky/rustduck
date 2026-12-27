@@ -72,3 +72,12 @@ On the desktop, in `~/agent-runs/net-inputs` (copies in `scripts/diag/net_inputs
     ~/agent-runs/gpu-search/turn.sh inputs now bash run.sh wide rel512          # the same without waiting for the tuner
 
 Afterwards `run.log` holds `ARM ... DONE`, `LOSSES ...` and `ENGINE ... OK`. Then, per arm: `ship.sh ARM` on the laptop, and on the OpenBench server `match.py ARM` (prints the match) and `match.py ARM --go` (uploads and submits).
+
+## Rows that fit a byte (27 Dec)
+
+`--rel-clip 127` clamps the relation rows after every AdamW step, so their export fits an i8. Arms `rel256c` and `rel512c`: `run2.sh`, which first runs `check2.sh` on the card.
+Checks passed 27 Dec 21:22 UTC: off gives the old trainers' files byte for byte (CPU and CUDA, with and without relations); the kernels equal the host's; with a box of 20 that
+binds, 24 batches at a high rate give rows within 1 of the CPU trainer's for 98% of values, with 340,264 against 340,354 at the limit; a start from `rel512` exports at most 127.
+
+Time a batch on the 1080 Ti at 512 columns, 26.9 ms against 17.5 without relations: row gradients +5.4, optimizer +3.0, forward +2.3, piece rows' backward -1.2. Row gradients in
+column tiles and lists built by all threads save 2% in all (same bits); the lists matter more on a faster card, where one thread would hold it up.
