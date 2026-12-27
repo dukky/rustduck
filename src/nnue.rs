@@ -2415,6 +2415,8 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
                 }
                 let hx = head::CHUNKS * 2;
                 a.n = head::kernels::activate(&v, &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
+            } else if EVAL {
+                sum += simd::screlu_dot(&dst.acc.v[pi], &w.w);
             }
             continue;
         }
