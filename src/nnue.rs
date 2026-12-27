@@ -1503,19 +1503,33 @@ type PieceBBs = [[u64; 6]; 2];
 #[repr(C, align(64))]
 struct CacheEntry {
     acc: [i16; H],
-    bb: PieceBBs,
+}
+
+/// The finny table. The boards of the entries lie together (24 KB, all in the
+/// near caches): `prefetch_pending` finds a refresh's rows from them at once.
+#[derive(Clone)]
+struct Finny {
+    acc: HugeBuf<CacheEntry>,
+    bb: Vec<PieceBBs>,
+}
+
+impl Finny {
+    #[inline(always)]
+    fn at(&mut self, i: usize) -> (&mut CacheEntry, &mut PieceBBs) {
+        (&mut self.acc[i], &mut self.bb[i])
+    }
 }
 
 /// Refresh perspective `persp` in king context `k` for the position `bb`
 /// through its cache entry; the result goes to `out` and the entry.
 /// Exact: wrapping i16 sums do not depend on the order of the rows.
-fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: KingCtx, bb: &PieceBBs, out: &mut [i16; H]) {
+fn refresh_cached<R: FtRow>(net: &Network, (e, old_bb): (&mut CacheEntry, &mut PieceBBs), persp: Color, k: KingCtx, bb: &PieceBBs, out: &mut [i16; H]) {
     let mut adds = [0usize; 32];
     let mut subs = [0usize; 32];
     let (mut na, mut ns) = (0, 0);
     for c in 0..2 {
         for t in 0..6 {
-            let (new, old) = (bb[c][t], e.bb[c][t]);
+            let (new, old) = (bb[c][t], old_bb[c][t]);
             let (mut a, mut s) = (new & !old, old & !new);
             while a != 0 && na < 32 {
                 adds[na] = feature_ck(persp, c, t, a.trailing_zeros() as u8, k);
@@ -1554,7 +1568,7 @@ fn refresh_cached<R: FtRow>(net: &Network, e: &mut CacheEntry, persp: Color, k: 
     if na == 0 && ns == 0 {
         *out = e.acc;
     }
-    e.bb = *bb;
+    *old_bb = *bb;
 }
 
 /// Room for the rows to add and to subtract in a refresh (`diff_rows`): not
@@ -1634,7 +1648,7 @@ fn spares_entries() -> bool {
 #[inline(never)]
 fn refresh_fused<const EVAL: bool, R: FtRow>(
     net: &Network,
-    e: &mut CacheEntry,
+    (e, old_bb): (&mut CacheEntry, &mut PieceBBs),
     persp: Color,
     k: KingCtx,
     bb: &PieceBBs,
@@ -1645,7 +1659,7 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     store: bool,
 ) -> Option<(i64, bool)> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
-    let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
+    let (adds, subs) = diff_rows::<R>(net, persp, k, bb, old_bb, &mut buf);
     let keep = !spares_entries() || adds.len() + subs.len() > NEAR_ROWS;
     let to = match (keep, store) {
         (false, _) => head::Dest::Ply,
@@ -1663,7 +1677,7 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
         if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
     if keep {
-        e.bb = *bb;
+        *old_bb = *bb;
     }
     Some((sum, to != head::Dest::Entry))
 }
@@ -1809,7 +1823,7 @@ pub(crate) struct NnueState<L: Layout = Active> {
     top: usize,
     /// Finny table, `[perspective][bucket * 2 + mirrored]`; empty unless
     /// `L::REFRESH`.
-    cache: RefCell<HugeBuf<CacheEntry>>,
+    cache: RefCell<Finny>,
     _layout: PhantomData<L>,
 }
 
@@ -1835,7 +1849,7 @@ impl<L: Layout> NnueState<L> {
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
             top: 0,
-            cache: RefCell::new(cache),
+            cache: RefCell::new(Finny { bb: vec![[[0; 6]; 2]; cache.len()], acc: cache }),
             _layout: PhantomData,
         };
         s.refresh(board);
@@ -1978,14 +1992,33 @@ impl<L: Layout> NnueState<L> {
         for pi in 0..2 {
             if L::REFRESH && slot.refresh[pi] {
                 cold_path();
-                // The refresh finds its rows from the board in its finny
-                // entry, usually long gone from the near caches: without
-                // this it waits for that first, then for the rows.
                 #[cfg(target_arch = "x86_64")]
-                if head::kernels::fewer_lines() {
-                    let e = self.cache.borrow().as_ptr().wrapping_add(pi * 2 * L::KB + slot.ctx[pi].slot()) as *const u8;
-                    prefetch_row(e.wrapping_add(std::mem::offset_of!(CacheEntry, bb)));
-                    prefetch_row(e);
+                {
+                    let (rl, el) = pf_ref();
+                    let k = slot.ctx[pi];
+                    let c = self.cache.borrow();
+                    let at = pi * 2 * L::KB + k.slot();
+                    if rl != 0 {
+                        let persp = if pi == 0 { Color::White } else { Color::Black };
+                        for side in 0..2 {
+                            for t in 0..6 {
+                                let mut x = slot.bb[side][t] ^ c.bb[at][side][t];
+                                while x != 0 {
+                                    let p = rows.wrapping_add(feature_ck(persp, side, t, x.trailing_zeros() as u8, k) * stride);
+                                    for l in 0..rl {
+                                        // SAFETY: a prefetch is a hint.
+                                        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.wrapping_add(64 * l) as *const i8) };
+                                    }
+                                    x &= x - 1;
+                                }
+                            }
+                        }
+                    }
+                    let e = c.acc.as_ptr().wrapping_add(at) as *const u8;
+                    for l in 0..el {
+                        // SAFETY: a prefetch is a hint.
+                        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(e.wrapping_add(64 * l) as *const i8) };
+                    }
                 }
                 continue;
             }
@@ -1994,6 +2027,85 @@ impl<L: Layout> NnueState<L> {
                 prefetch_row(rows.wrapping_add(d.row(pi, i, k) * stride));
             }
         }
+    }
+
+    /// Trial: where `mv`, not made yet, needs a refresh, request the rows and
+    /// the entry it would start from.
+    #[inline(always)]
+    pub(crate) fn prefetch_refresh(&self, board: &Board, mv: Move) {
+        let moving = board.squares[mv.from() as usize].expect("nnue: no piece on from square");
+        let king = moving.kind == PieceType::King;
+        if king || mv.promotion().is_some() || board.squares[mv.to() as usize].is_some_and(|p| p.kind != PieceType::Pawn) {
+            self.prefetch_refresh_of(board, mv, moving);
+        }
+    }
+
+    #[inline(never)]
+    fn prefetch_refresh_of(&self, board: &Board, mv: Move, moving: Piece) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let (rl, el, _) = pf_ahead();
+            let npm = npm_change::<L>(board, mv, moving.color);
+            let old = self.stack.borrow()[self.top].ctx;
+            let (rows, stride) = self.net.row_layout();
+            let d = move_delta(board, mv);
+            for (pi, persp) in [Color::White, Color::Black].into_iter().enumerate() {
+                let faced = persp.opposite();
+                let own_king = moving.kind == PieceType::King && moving.color == persp;
+                if npm[faced as usize] == 0 && !own_king {
+                    continue;
+                }
+                let ksq = if own_king { mv.to() } else { board.king_square(persp).unwrap_or(0) };
+                let k = routed_ctx::<L>(persp, ksq, (faced_npm::<L>(&board.bb.pieces, faced) as i32 + npm[faced as usize]) as u32);
+                if k == old[pi] {
+                    continue;
+                }
+                let mut bb = [[0; 6]; 2];
+                bb_after(board, &d, &mut bb);
+                let c = self.cache.borrow();
+                let at = pi * 2 * L::KB + k.slot();
+                // SAFETY (both): a prefetch is a hint.
+                let ask = |p: *const u8, n: usize| (0..n).for_each(|l| unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>(p.wrapping_add(64 * l) as *const i8) });
+                for side in 0..2 {
+                    for t in 0..6 {
+                        let mut x = bb[side][t] ^ c.bb[at][side][t];
+                        while x != 0 {
+                            ask(rows.wrapping_add(feature_ck(persp, side, t, x.trailing_zeros() as u8, k) * stride), rl);
+                            x &= x - 1;
+                        }
+                    }
+                }
+                ask(c.acc.as_ptr().wrapping_add(at) as *const u8, el);
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (board, mv, moving);
+    }
+
+    /// Trial: request `lines` lines of the rows `mv`, not made yet, will need.
+    #[inline(always)]
+    pub(crate) fn prefetch_move(&self, board: &Board, mv: Move, lines: usize) {
+        #[cfg(target_arch = "x86_64")]
+        if lines != 0 {
+            let d = move_delta(board, mv);
+            let ctx = self.stack.borrow()[self.top].ctx;
+            let (rows, stride) = self.net.row_layout();
+            let king = d.feats[0] >> 16 & 0xffff;
+            for pi in 0..2 {
+                if king >= 320 && king < 384 && pi == 0 || king >= 704 && pi == 1 {
+                    continue;
+                }
+                for i in 0..d.n {
+                    let p = rows.wrapping_add(d.row(pi, i, ctx[pi]) * stride);
+                    for l in 0..lines {
+                        // SAFETY: a prefetch is a hint.
+                        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>(p.wrapping_add(64 * l) as *const i8) };
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (board, mv, lines);
     }
 
     /// Called by `undo_move`.
@@ -2119,7 +2231,7 @@ fn unstored_kind(kind: u8) -> bool {
 /// `dst.acc = src + dst.delta`, both perspectives in one copy-and-update
 /// pass; a perspective marked for refresh is rebuilt from the finny table.
 #[inline(always)]
-fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<HugeBuf<CacheEntry>>, pis: u8) {
+fn apply_delta<L: Layout>(net: &Network, src: &Accumulator, dst: &mut Dst, cache: &RefCell<Finny>, pis: u8) {
     apply_delta_with::<L, false>(net, src, dst, cache, Color::White, 0, None, pis);
 }
 
@@ -2135,7 +2247,7 @@ fn apply_delta_with<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2157,7 +2269,7 @@ fn apply_delta_i16<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2172,7 +2284,7 @@ fn apply_delta_i10<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2187,7 +2299,7 @@ fn apply_delta_pair<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2202,7 +2314,7 @@ fn apply_delta_i8x4<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2217,7 +2329,7 @@ fn apply_delta_i8<L: Layout, const EVAL: bool>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     act: Option<&mut head::Scratch>,
@@ -2232,7 +2344,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
     net: &Network,
     src: &Accumulator,
     dst: &mut Dst,
-    cache: &RefCell<HugeBuf<CacheEntry>>,
+    cache: &RefCell<Finny>,
     stm: Color,
     b: usize,
     mut act: Option<&mut head::Scratch>,
@@ -2263,7 +2375,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             let mut c = cache.borrow_mut();
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
-                let e = &mut c[pi * 2 * L::KB + k.slot()];
+                let e = c.at(pi * 2 * L::KB + k.slot());
                 let store = dst.store || EVAL;
                 if let Some((x, stored)) = refresh_fused::<EVAL, R>(net, e, persp, k, &m.bb, &mut dst.acc.v[pi], w, half, act.as_deref_mut(), store) {
                     if !store && stored {
@@ -2273,7 +2385,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
                     continue;
                 }
             }
-            refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
+            refresh_cached::<R>(net, c.at(pi * 2 * L::KB + k.slot()), persp, k, &m.bb, &mut dst.acc.v[pi]);
             if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], &w.w);
             }
@@ -2317,6 +2429,41 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         };
     }
     sum
+}
+
+/// Trial: lines of each row of a refresh, and of its entry, to request early.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn pf_ref() -> (usize, usize) {
+    static V: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let s = crate::env_var("PFR").unwrap_or_else(|_| if head::kernels::fewer_lines() { "0,2" } else { "0,0" }.into());
+        let (a, b) = s.split_once(',').expect("rows,entry");
+        (a.parse().unwrap(), b.parse().unwrap())
+    })
+}
+
+/// Trial: lines of each row and of the entry to request for refreshes of
+/// moves not made yet; a third number of 3 and more: for captures too.
+#[inline(always)]
+pub(crate) fn pf_ahead() -> (usize, usize, usize) {
+    static V: std::sync::OnceLock<(usize, usize, usize)> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let s = crate::env_var("PFX").unwrap_or("0,0,0".into());
+        let v: Vec<usize> = s.split(',').map(|x| x.parse().unwrap()).collect();
+        (v[0], v[1], v[2])
+    })
+}
+
+/// Trial: lines of each row to request for the next quiet and the best capture.
+#[inline(always)]
+pub(crate) fn pf_next() -> (usize, usize) {
+    static V: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let s = crate::env_var("PFN").unwrap_or("0,0".into());
+        let (a, b) = s.split_once(',').expect("quiet,capture");
+        (a.parse().unwrap(), b.parse().unwrap())
+    })
 }
 
 /// Cache-line stride of `prefetch_row`, in bytes (Apple cores have

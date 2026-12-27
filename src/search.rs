@@ -1186,9 +1186,17 @@ fn prefetch_child(key: u64, board: &Board, mv: Move, engine: &EngineState) -> u6
 /// in `negamax_body`).
 #[inline(always)]
 fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &EngineState) {
+    if let (3.., Some(st)) = (crate::nnue::pf_ahead().2, board.nnue.as_deref()) {
+        for e in &picker.bufs.good_captures {
+            st.prefetch_refresh(board, e.mv());
+        }
+    }
     if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
         for e in &picker.bufs.good_captures {
             prefetch_child(key, board, e.mv(), engine);
+        }
+        if let (l @ 1.., Some(st), Some(e)) = (crate::nnue::pf_next().1, board.nnue.as_deref(), picker.bufs.good_captures.last()) {
+            st.prefetch_move(board, e.mv(), l);
         }
     }
 }
@@ -2723,9 +2731,18 @@ fn negamax_body(
         // Only on Apple's CPUs (-3% time) and those with the AVX-512 kernels,
         // which can have many more loads under way: on a Broadwell server it
         // cost 0.5-1%.
-        if cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
+        let ahead = crate::nnue::pf_ahead().0 != 0;
+        if ahead || cfg!(target_vendor = "apple") || crate::emit::vector_lists() {
             if let Some(next) = picker.peek(stage) {
+                if ahead {
+                    if let Some(st) = board.nnue.as_deref() {
+                        st.prefetch_refresh(board, next);
+                    }
+                }
                 prefetch_child(key, board, next, engine);
+                if let Some(st) = board.nnue.as_deref() {
+                    st.prefetch_move(board, next, crate::nnue::pf_next().0);
+                }
             }
         }
         let undo = board.make_move(mv);
