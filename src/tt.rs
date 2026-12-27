@@ -9,7 +9,9 @@ pub(crate) enum Bound {
     Upper,
 }
 
+/// An entry taken apart. The search itself reads the table's word (`probe_word`).
 #[derive(Copy, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct TTEntry {
     pub(crate) depth: i16,
     pub(crate) score: i32,
@@ -33,17 +35,29 @@ impl Default for TTEntry {
     }
 }
 
+/// See `TTEntry::mate_fits_clock`.
+#[inline(always)]
+pub(crate) fn mate_fits(score: i32, clock: u32) -> bool {
+    score.abs() < MATE_SCORE - 1000 || MATE_SCORE - score.abs() <= 100 - clock as i32
+}
+
 impl TTEntry {
     /// Stored mate distance is relative to this position, not the root.
     /// The position key omits the clock and a TT entry cannot prove a
     /// zeroing move on the line. Re-search if mate would run past 100.
     /// Mate exactly on the hundredth halfmove still takes precedence.
-    #[inline]
+    #[cfg(test)]
     pub(crate) fn mate_fits_clock(self, clock: u32) -> bool {
-        let score = self.score.abs();
-        score < MATE_SCORE - 1000 || MATE_SCORE - score <= 100 - clock as i32
+        mate_fits(self.score, clock)
     }
 
+    /// The entry as the table's word, which the search rules read.
+    #[cfg(test)]
+    pub(crate) fn word(self) -> u64 {
+        pack_data(self.depth as i32, self.score, self.static_eval(), self.bound, self.best, 0, self.pv)
+    }
+
+    #[cfg(test)]
     pub(crate) fn static_eval(self) -> Option<i32> {
         if self.static_eval == i16::MIN {
             None
@@ -230,6 +244,19 @@ impl TransTable {
     #[inline(always)]
     pub(crate) fn prefetch(&self, key: u64) {
         prefetch_line(self.bucket(key));
+    }
+
+    /// `probe`, but the entry as it stands in the table; 0 for none.
+    #[inline(always)]
+    pub(crate) fn probe_word(&self, key: u64) -> u64 {
+        for slot in self.bucket(key).slots.iter() {
+            let data = slot.data.load(Ordering::Relaxed);
+            let check = slot.key.load(Ordering::Relaxed);
+            if check ^ data == key && data_depth(data) >= 0 {
+                return data;
+            }
+        }
+        0
     }
 
     #[inline(always)]
