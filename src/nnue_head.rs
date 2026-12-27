@@ -1201,7 +1201,8 @@ pub(crate) mod kernels {
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
+                let list = padded::<F512>(nnz, n);
+                return if cold() { l1_rest_v3::<true>(net, b, x, list) } else { l1_rest_v3::<false>(net, b, x, list) };
             }
             match vnni() {
                 1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
@@ -1239,9 +1240,9 @@ pub(crate) mod kernels {
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
     /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
-    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v3<const C: bool>(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
-        unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<true>(b, l1_avx512::<C>(&net.w1[b].0, x, nnz)) }
     }
 
     /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
@@ -1255,7 +1256,7 @@ pub(crate) mod kernels {
     /// chunks in flight. The i32 sums are exact, so the result equals
     /// `l1_avx2`'s in any order of the additions.
     #[inline(always)]
-    unsafe fn l1_avx512(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
+    unsafe fn l1_avx512<const C: bool>(w: &W1, x: &Input, nnz: &[u16]) -> [__m256i; NV] {
         debug_assert!(nnz.len() % F512 == 0);
         // SAFETY: the list comes from `padded::<F512>`: its length is a
         // multiple of F512 and every index is <= CHUNKS, the padding chunk of
@@ -1276,7 +1277,7 @@ pub(crate) mod kernels {
                         *aq = _mm512_dpbusd_epi32(*aq, xv, _mm512_loadu_si512(wp.add(NZ * c + q)));
                     }
                 }
-                p = p.add(F512);
+                p = if C { own_pointer(p.add(F512)) } else { p.add(F512) };
             }
             // Pairwise: log2(F512) additions deep.
             let mut n = F512;
@@ -1303,7 +1304,7 @@ pub(crate) mod kernels {
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
     unsafe fn l1_v3(w: &W1, x: &Input, nnz: &[u16]) -> [i32; H1] {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
-        unsafe { store_z1(l1_avx512(w, x, nnz)) }
+        unsafe { store_z1(l1_avx512::<false>(w, x, nnz)) }
     }
 
     /// The activation step of the 256-bit kernels: the updated lanes `a0`, `a1`
@@ -1454,6 +1455,13 @@ pub(crate) mod kernels {
         // SAFETY: no instructions; `p` is unchanged.
         unsafe { std::arch::asm!("/* {0} */", inout(reg) p, options(pure, nomem, nostack, preserves_flags)) };
         p
+    }
+
+    /// Trial: which form of the short loops to run.
+    #[inline(always)]
+    fn cold() -> bool {
+        static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *V.get_or_init(|| crate::env_var("COLD").is_ok())
     }
 
     macro_rules! update_pw_flavour {
@@ -1901,7 +1909,11 @@ pub(crate) mod kernels {
         // out for the 256-bit one.)
         Some(unsafe {
             if T::PAIR == 0 && pw512() == 2 && nnz_compress() {
-                refresh_pw512::<DOT, ACT, T>(acc, out, to, adds, subs, w, x, base, nnz, n)
+                if cold() {
+                    refresh_pw512::<DOT, ACT, true, T>(acc, out, to, adds, subs, w, x, base, nnz, n)
+                } else {
+                    refresh_pw512::<DOT, ACT, false, T>(acc, out, to, adds, subs, w, x, base, nnz, n)
+                }
             } else {
                 refresh_pw256::<DOT, ACT, T>(acc, out, to, adds, subs, w, x, base, nnz, n)
             }
@@ -1935,7 +1947,7 @@ pub(crate) mod kernels {
                     if name == "avx2" {
                         refresh_pw256::<DOT, ACT, T>(&mut a, &mut o, to, adds, subs, w, &mut x, base, &mut nnz, n)
                     } else {
-                        refresh_pw512::<DOT, ACT, T>(&mut a, &mut o, to, adds, subs, w, &mut x, base, &mut nnz, n)
+                        refresh_pw512::<DOT, ACT, true, T>(&mut a, &mut o, to, adds, subs, w, &mut x, base, &mut nnz, n)
                     }
                 };
                 match to {
@@ -2086,7 +2098,7 @@ pub(crate) mod kernels {
     /// whose activation steps it repeats).
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni,avx512vbmi2,avx512vl")]
-    unsafe fn refresh_pw512<const DOT: bool, const ACT: bool, T: FtRow>(
+    unsafe fn refresh_pw512<const DOT: bool, const ACT: bool, const C: bool, T: FtRow>(
         acc: &mut [i16; H],
         out: &mut [i16; H],
         to: Dest,
@@ -2119,21 +2131,35 @@ pub(crate) mod kernels {
                     _mm512_cvtepi8_epi16(_mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i))
                 };
             }
+            macro_rules! each {
+                ($rows:expr, $r:ident, $body:block) => {
+                    if C {
+                        let (mut p, end) = ($rows.as_ptr(), $rows.as_ptr().add($rows.len()));
+                        while p != end {
+                            let $r = &*p;
+                            $body
+                            p = own_pointer(p.add(1));
+                        }
+                    } else {
+                        for $r in $rows $body
+                    }
+                };
+            }
             for i in (0..HALF).step_by(64) {
                 let o = [2 * i, 2 * i + 64, 2 * i + 32, 2 * i + 96]; // `lane` order
                 let mut d = [lo; 4];
-                for r in adds {
+                each!(adds, r, {
                     d[0] = _mm512_add_epi16(d[0], wide!(r, o[0]));
                     d[1] = _mm512_add_epi16(d[1], wide!(r, o[1]));
                     d[2] = _mm512_add_epi16(d[2], wide!(r, o[2]));
                     d[3] = _mm512_add_epi16(d[3], wide!(r, o[3]));
-                }
-                for r in subs {
+                });
+                each!(subs, r, {
                     d[0] = _mm512_sub_epi16(d[0], wide!(r, o[0]));
                     d[1] = _mm512_sub_epi16(d[1], wide!(r, o[1]));
                     d[2] = _mm512_sub_epi16(d[2], wide!(r, o[2]));
                     d[3] = _mm512_sub_epi16(d[3], wide!(r, o[3]));
-                }
+                });
                 for k in 0..4 {
                     if T::SHL2 {
                         d[k] = _mm512_slli_epi16::<2>(d[k]);
