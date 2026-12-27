@@ -114,7 +114,7 @@ options above. `setoption` still accepts them in every build; SPSA builds
 ### Checklist
 Texts: [`release-notes-1.1.md`](release-notes-1.1.md) (full notes), [`release-1.1-page.md`](release-1.1-page.md)
 (release page) and [`release-1.1-forum.md`](release-1.1-forum.md) (announcement). Everything is on
-`release-1.1-prep-asp-1226`: engine `ddd1b1a1` (the rated `6bd92fd1` plus the search-window fix), version 1.1.0, bench 146525. A tag only makes a draft; nothing
+`release-1.1-prep-asp-1226`: engine `ddd1b1a1` (rated; `6bd92fd1` plus the search-window fix), version 1.1.0, bench 146525. A tag only makes a draft; nothing
 publishes itself.
 
 - [x] Version, notes, credits and provenance (26 Dec).
@@ -132,8 +132,13 @@ publishes itself.
       546 draws, 120 losses; no crash, time loss or illegal move. It played the plain build.
 - [x] Fix for slow moves once the tables have decided the root (`6bd92fd1`), reviewed. The match above was played without it.
 - [x] Fix for hundreds of repeated searches after a mate or tablebase score (`9e1d5dbc`, `ddd1b1a1`), reviewed.
-- [ ] Check games of the released build against `6bd92fd1`: CHECK GAMES (the texts have a hidden comment with this mark).
-- [ ] Rating of the exact released build: LATER RATING (same).
+- [x] Check games of the released build against `6bd92fd1`, tablebases on for both, 10+0.1, bounds -5 and 0: passed, +1.6
+      [-3.4, +6.6], 4,096 games. Endings of 6 to 9 pieces: -0.1 [-0.5, +0.3], 5,200 games.
+- [x] Rating of the exact released engine `ddd1b1a1`: **3716.0 [3710.1, 3722.0]**, 3,000 games, no losses on time. Run
+      [52029845174](https://github.com/dukky/rustduck/actions/runs/52029845174) played 2,700; three of its 30 parts stopped on a failed
+      download before a game was played and were replayed: [52035599200](https://github.com/dukky/rustduck/actions/runs/52035599200),
+      [52044941090](https://github.com/dukky/rustduck/actions/runs/52044941090) and
+      [52045772580](https://github.com/dukky/rustduck/actions/runs/52045772580). One fit over all the games.
 - [x] Trial build [52020667889](https://github.com/dukky/rustduck/actions/runs/52020667889) of `ddd1b1a1`: green, seven files, bench
       146525, both `avx2` files profile-guided; the arm64 Mac file run on an M3 (bench, perft, one tablebase ending).
 - [ ] Owner: yes to tag, later yes to publish.

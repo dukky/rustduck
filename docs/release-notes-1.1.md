@@ -5,9 +5,9 @@
 
 | Release | Rustduck 1.1 |
 |---|---|
-| Strength | **3715** (95% interval 3709-3721), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games, measured just before the last search fix; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) in a smaller test (440 games, 11 opponents, 64 MB hash) |
+| Strength | **3716** (95% interval 3710-3722), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) in a smaller test (440 games, 11 opponents, 64 MB hash) |
 | Bench | `146525` nodes: every binary must print this for `bench` |
-| Code | tag `v1.1`; apart from the version number the engine is `ddd1b1a1`: `6bd92fd1`, the engine the ladder measured, plus the search fix described first under "Fixes" |
+| Code | tag `v1.1`; apart from the version number the engine is the rated build `ddd1b1a1` |
 
 ## Which file
 
@@ -31,15 +31,14 @@ Check a download:
 ## What is new since 1.0
 
 **Strength**
-- On our rating scale (self-tested, CCRL Blitz scale, not an official CCRL rating) 1.1 measures 3715; 1.0 measured 3690.
+- On our rating scale (self-tested, CCRL Blitz scale, not an official CCRL rating) 1.1 measures 3716; 1.0 measured 3690.
 - In a direct match at 60+0.6 (1 thread, 256 MB hash, 1,036 games, 26 December), 1.1 scored +86 Elo against 1.0 (95%
   interval +75 to +96): 370 wins, 546 draws, 120 losses, with no crash, time loss or illegal move. Matches between two
   versions of one engine exaggerate: against other engines expect much less, as the rating shows.
-- **What was measured on which build.** The rating was measured on `6bd92fd1`, without the last fix below (the search
-  window after a mate or tablebase score). The match against 1.0 was played by `4cb09edb`, before that fix and the
-  tablebase clock fix. The released build itself has not been rated.
-  <!-- CHECK GAMES: released build against 6bd92fd1, result here -->
-  <!-- LATER RATING: rating of the released build here -->
+- **What was measured on which build.** The rating was measured on `ddd1b1a1`, the released engine. The match against
+  1.0 was played by `4cb09edb`, before the last two fixes: the clock once the tablebases have decided the position, and the
+  search window after a mate or tablebase score. The search-window fix was checked against the build without it, with
+  tablebases on: +1.6 Elo (-3.4 to +6.6) in 4,096 games at 10+0.1, so no loss of strength.
 
 **Evaluation**
 - A larger network, trained longer: each side now has five sets of input weights and uses the one that fits what the
@@ -119,20 +118,28 @@ Check a download:
 - The Linux files need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9), as in 1.0. On older systems build from source.
 - With one piece more than your tablebases cover, a single move can still take very long: 173 seconds were seen once with 12
   minutes + 8 seconds on the clock.
+- Two small faults, both also in 1.0, were found too late to change the rated build. A tablebase win or loss kept in the hash
+  table can be used again when the fifty-move rule has made it a draw; we saw it in constructed positions, and in 5,196
+  test endings it changed no result. And if a GUI sends `isready` in the same moment as `go infinite`, `readyok` may come
+  only after `stop`; we know of no GUI that does this. Both are to be fixed in the next version.
 - Syzygy: up to 5 pieces by default. The prober was checked on 3-5-piece tables only, not on 6 and 7.
 
 ## How the strength was measured
 
-The rule was fixed on 21 December: release when the lower end of a build's 95% interval is 3700 or more. The rated build,
-`6bd92fd1`, played 3,000 games at 120+1 against 15 engines with published CCRL Blitz ratings from 3487 to 3773, one thread
+The rule was fixed on 21 December: release when the lower end of a build's 95% interval is 3700 or more. The released engine,
+`ddd1b1a1`, played 3,000 games at 120+1 against 15 engines with published CCRL Blitz ratings from 3487 to 3773, one thread
 each, 256 MB hash, 3-4-5-piece Syzygy tablebases where the engine supports them, and the clock scaled to each machine's
-speed: 3715.0 (3709.0 to 3721.0), no losses on time
-([run](https://github.com/dukky/rustduck/actions/runs/51975515470)). It was the fourth build rated under this rule; the
-three before it also met it ([3709](https://github.com/dukky/rustduck/actions/runs/51573042658),
-[3710](https://github.com/dukky/rustduck/actions/runs/51647085544) and
-[3715](https://github.com/dukky/rustduck/actions/runs/51900858690), 3,000 games each).
-The released build adds one search fix that was not in the rated one. The rated build was also a normal build, not the
-profile-guided one; for the same source, those two play the same moves for the same number of positions. CCRL testers use other hardware, books
+speed: 3716.0 (3710.1 to 3722.0), no losses on time
+([run](https://github.com/dukky/rustduck/actions/runs/52029845174)). Three of its 30 parts stopped before their first game because a
+download failed; their 300 games were played in runs of their own and are included
+([1](https://github.com/dukky/rustduck/actions/runs/52035599200),
+[2](https://github.com/dukky/rustduck/actions/runs/52044941090),
+[3](https://github.com/dukky/rustduck/actions/runs/52045772580)). It was the fifth build rated under this rule; the four
+before it also met it ([3709](https://github.com/dukky/rustduck/actions/runs/51573042658),
+[3710](https://github.com/dukky/rustduck/actions/runs/51647085544),
+[3715](https://github.com/dukky/rustduck/actions/runs/51900858690) and
+[3715](https://github.com/dukky/rustduck/actions/runs/51975515470), 3,000 games each).
+The rated build was a normal build, not the profile-guided one; for the same source, those two play the same moves for the same number of positions. CCRL testers use other hardware, books
 and opponents, so an official rating may differ, quite possibly downward.
 
 ## Credits and licences

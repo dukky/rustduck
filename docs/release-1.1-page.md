@@ -2,9 +2,9 @@
 
 | Release | Rustduck 1.1 |
 |---|---|
-| Strength | **3715** (95% interval 3709-3721), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games, measured just before the last search fix; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) |
+| Strength | **3716** (95% interval 3710-3722), self-tested on the CCRL Blitz scale, 1 thread, 3,000 games; **not an official CCRL rating**. 1.0 measured 3690 (3676-3704) |
 | Bench | `146525` nodes: every binary must print this for `bench` |
-| Code | tag `v1.1`; apart from the version number the engine is `ddd1b1a1`: the rated engine `6bd92fd1` plus one search fix |
+| Code | tag `v1.1`; apart from the version number the engine is the rated build `ddd1b1a1` |
 
 ## Which file
 
@@ -23,10 +23,7 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 
 - **Stronger:** +86 Elo (+75 to +96) against 1.0 in 1,036 games at 60+0.6. Matches between two versions of one engine
   exaggerate; against other engines expect much less, as the rating above shows. The match was
-  played before the last two fixes (tablebase clock and search window), the rating before the last one. The released build
-  itself has not been rated.
-  <!-- CHECK GAMES: released build against 6bd92fd1, result here -->
-  <!-- LATER RATING: rating of the released build here -->
+  played before the last two fixes (tablebase clock and search window); the rating includes both.
 - **Larger network**, trained longer. It uses different input weights depending on what the opponent has left, an idea
   from the public write-ups of [Triumviratus](https://github.com/Tors3/Triumviratus), in our own implementation.
 - **Search:** settings tuned twice for the new networks, a deeper look at a move that is clearly the best, a limit on how
@@ -45,6 +42,7 @@ The `avx2` file uses AVX-512 by itself if your CPU has it. In 1.0 these files we
 - Files are about 77 MB (40 MB in 1.0). Networks made for 1.0 do not load in 1.1.
 - Not supported: pondering, MultiPV, Chess960, `go mate`. Search output shows the best move only, not the full line.
 - Known limit: with one piece more than your tablebases cover, a single move can still take very long.
+- Two small known faults, also in 1.0, are described in the full notes.
 
 Full notes: [`docs/release-notes-1.1.md`](https://github.com/dukky/rustduck/blob/v1.1/docs/release-notes-1.1.md).
 
