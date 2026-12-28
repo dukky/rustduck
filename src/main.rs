@@ -15,6 +15,7 @@ mod psqt;
 mod search;
 mod syzygy;
 mod tt;
+mod freemoves;
 mod tune;
 mod tunables;
 mod uci;
@@ -1594,6 +1595,10 @@ fn uci_main() {
             search::ACTIVE_GO.store(0, std::sync::atomic::Ordering::SeqCst);
             println!("bestmove {}", best.unwrap_or_else(|| "0000".to_string()));
             flush_stdout();
+            continue;
+        }
+        if cmd.starts_with("plan ") || cmd.starts_with("fm") || cmd == "ttline" {
+            freemoves::handle(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd == "perfttest" {

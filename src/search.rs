@@ -1087,6 +1087,34 @@ impl MovePicker {
         lists[1].set_len(n[1]);
     }
 
+    /// Study: plan moves get the ordering bonus and join the priority quiets.
+    fn plan_first(&mut self, board: &Board) {
+        use crate::freemoves::{planned, ORDER};
+        let bonus = ORDER.load(Ordering::Relaxed);
+        let b = &mut **self.bufs;
+        let mut n = b.priority_quiets.len();
+        for i in 0..n {
+            let mv = b.priority_quiets.mv(i);
+            if planned(board, mv) {
+                let s = b.priority_quiets.score(i) + bonus;
+                b.priority_quiets.put(i, mv, s);
+            }
+        }
+        let mut kept = 0;
+        for i in 0..b.quiets.len() {
+            let (mv, s) = (b.quiets.mv(i), b.quiets.score(i));
+            if planned(board, mv) {
+                b.priority_quiets.put(n, mv, s + bonus);
+                n += 1;
+            } else {
+                b.quiets.put(kept, mv, s);
+                kept += 1;
+            }
+        }
+        b.priority_quiets.set_len(n);
+        b.quiets.set_len(kept);
+    }
+
     /// The next move comes from quiets that have not been scored yet.
     #[inline(always)]
     fn quiets_next(&self) -> bool {
@@ -1145,6 +1173,9 @@ impl MovePicker {
         }
         if !self.bufs.unscored_quiets.is_empty() {
             self.score_quiets(board, engine);
+            if crate::freemoves::ON.load(Ordering::Relaxed) {
+                self.plan_first(board);
+            }
         }
         self.bufs.priority_quiets.take_best()
             .map(|mv| (mv, Stage::PriorityQuiet))
@@ -2521,7 +2552,7 @@ fn negamax_body(
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
-                m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
+                m == killers[0] || m == killers[1] || m == counter_move || m == excluded || plan_exempt(board, mv) || ci.gives_check(board, mv)
             };
             if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
                 picker.bufs.unscored_quiets.clear();
@@ -2628,8 +2659,9 @@ fn negamax_body(
         };
         // Only killers and the counter-move are exempt from the move-count,
         // futility and SEE prunes; a merely positive history is not.
+        let plan_move = crate::freemoves::planned(board, mv);
         let prune_exempt = quiet
-            && (Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move);
+            && (Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move || plan_exempt(board, mv));
         // History coupling (search-coupling programme): one quiet-history
         // signal, main + continuation history (each within +-HISTORY_MAX), for
         // the LMP, futility, quiet SEE and LMR terms below. The prune terms are
@@ -2708,7 +2740,7 @@ fn negamax_body(
                         futile_node = false;
                         picker.retain_quiets(|mv| {
                             let m = Some(mv);
-                            m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
+                            m == killers[0] || m == killers[1] || m == counter_move || plan_exempt(board, mv) || ci.gives_check(board, mv)
                         });
                     }
                     continue;
@@ -2838,7 +2870,8 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let spare = if plan_move { crate::freemoves::SPARE.load(Ordering::Relaxed) } else { 0 };
+                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN - spare, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -3024,6 +3057,32 @@ pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
     let mut rep_stack = vec![key];
     let q = quiescence(board, -INF, INF, &mut search, engine, &mut rep_stack, key, 0, None, None);
     (q - eval_for_side(board)).abs()
+}
+
+/// Study: is this quiet a plan move that the prunes must leave alone?
+#[inline(always)]
+fn plan_exempt(board: &Board, mv: Move) -> bool {
+    crate::freemoves::planned(board, mv) && crate::freemoves::EXEMPT.load(Ordering::Relaxed)
+}
+
+/// Study: value of a position for its side to move, by quiescence or a small search.
+pub(crate) fn node_value(board: &mut Board, engine: &mut EngineState, d: i32, nodes: &mut u64) -> i32 {
+    let key = board_hash(board, &engine.zobrist);
+    let mut search = Search::new(None);
+    let mut rep_stack = vec![key];
+    let v = if d <= 0 {
+        quiescence(board, -INF, INF, &mut search, engine, &mut rep_stack, key, 1, None, None)
+    } else {
+        negamax(board, d, -INF, INF, 1, &mut search, engine, &mut rep_stack, key, None, true, None, false)
+    };
+    *nodes += search.nodes;
+    v
+}
+
+/// Study: main history of a move written as kind digit + uci, no threats.
+pub(crate) fn plain_history(engine: &EngineState, side: Color, m: &str) -> i32 {
+    let sq = |a: usize| crate::movegen::parse_square(&m[a..a + 2]).unwrap() as usize;
+    engine.history[color_index(side)][0][0][sq(1)][sq(3)] as i32
 }
 
 /// Only for a same-position handoff. Negamax has tested terminal draws
