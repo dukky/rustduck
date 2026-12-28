@@ -24,6 +24,8 @@ use crate::Piece;
 
 /// The trainer's `--rel-width`.
 pub(crate) const COLS: usize = 512;
+/// Whether rows may hold values beyond a byte. Not those of nets trained with `--rel-clip 127`.
+const LARGE: bool = false;
 const _: () = assert!(COLS % 128 == 0 && COLS <= H);
 
 const fn reach(kind: usize, s: usize) -> u64 {
@@ -216,6 +218,9 @@ impl Rows {
             *before = n;
             n += mask.count_ones() as u64;
         }
+        if n > 0 && !LARGE {
+            return Err(format!("{n} relation rows hold values beyond a byte"));
+        }
         // SAFETY: all-zero is valid for both.
         let (mut w, mut wide) = unsafe { (crate::nnue::head::hot_table::<Line>(rows * COLS / 64), crate::nnue::head::hot_table::<[i16; COLS]>(2 * n as usize)) };
         // SAFETY: as many bytes were allocated.
@@ -331,7 +336,7 @@ unsafe fn sum512(w: *const u8, x: *const u8, src: *const Extra, dst: *mut Extra,
             }
             each!(w, l.adds, r, { row!(r, _mm512_add_epi16) });
             each!(w, l.subs, r, { row!(r, _mm512_sub_epi16) });
-            each!(x, l.wide, r, {
+            each!(x, if LARGE { l.wide } else { &[] }, r, {
                 for q in 0..N {
                     let p = r.add(2 * o + 128 * q) as *const __m512i;
                     all[q] = _mm512_add_epi16(all[q], _mm512_load_si512(p));
@@ -372,7 +377,7 @@ unsafe fn sum256(w: *const u8, x: *const u8, src: *const Extra, dst: *mut Extra,
             }
             each!(w, l.adds, r, { row!(r, _mm256_add_epi16) });
             each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
-            each!(x, l.wide, r, {
+            each!(x, if LARGE { l.wide } else { &[] }, r, {
                 for q in 0..4 {
                     let p = (r.add(2 * o) as *const __m256i).add(q / 2 * 4 + q % 2);
                     all[q] = _mm256_add_epi16(all[q], _mm256_load_si256(p));
@@ -640,7 +645,7 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
-        if rows.no_large {
+        if !LARGE || rows.no_large {
             let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
             // SAFETY: per the caller.
             return unsafe { rows.sum(from, to, Found { subs, adds, wide: &[] }) };
@@ -655,7 +660,7 @@ impl Lists {
     fn listed(&mut self, rows: &Rows) {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
         let (w, x) = (rows.w.as_ptr() as *const u8, rows.wide.as_ptr() as *const u8);
-        if rows.no_large {
+        if !LARGE || rows.no_large {
             for p in 0..2 {
                 self.row[p][..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
             }
@@ -1310,7 +1315,7 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                             let mut l = Lists::new();
                             (l.row[0][0], l.n) = ((row * COLS) as u32, 1);
                             l.listed(rows);
-                            let small = if rows.no_large { &l.row[0][..1] } else { &l.small[0][..l.n_small[0]] };
+                            let small = if !LARGE || rows.no_large { &l.row[0][..1] } else { &l.small[0][..l.n_small[0]] };
                             let one = Found { subs: &[], adds: small, wide: &l.wide[0][..l.n_wide[0]] };
                             // SAFETY: two valid sums.
                             unsafe { sum_plain(rows.w.as_ptr() as *const u8, rows.wide.as_ptr() as *const u8, &src, out, one) };
@@ -1429,7 +1434,8 @@ mod tests {
     /// queens, pawns on the last ranks left out) and walks that jump between plies.
     #[test]
     fn updates_match_the_definition() {
-        for large in [0, 20] {
+        for large in if LARGE { &[0, 20][..] } else { &[0] } {
+            let large = *large;
             let rows = random_rows(large);
             assert_eq!(rows.no_large, large == 0);
             let mut state = State::new(true);
