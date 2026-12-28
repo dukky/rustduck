@@ -2920,7 +2920,7 @@ mod tests {
     fn merged_l1_never_overflows() {
         let mut extreme = random_words(11);
         for (i, v) in extreme.iter_mut().enumerate() {
-            *v = if (i / 2 + i / 1536) % 2 == 0 { 127 * 128 } else { -127 * 128 };
+            *v = if (i / 2 + i / H) % 2 == 0 { 127 * 128 } else { -127 * 128 };
         }
         let mut heads = vec![HeadNet::from_words(random_words(9)), HeadNet::from_words(extreme)];
         heads.extend(crate::nnue::Network::embedded().head.as_deref().cloned());
