@@ -79,7 +79,7 @@ FAULTS = [
     ("prune-futility-bound-not-raised", R, "                        best = max(best, hope);  // fail-soft: the pruned move is assumed to score up to this\n", ""),
     ("prune-futility-margin-sign", R, "{ se + futility_base() + by_fullness(", "{ se - 200 - by_fullness("),
     ("prune-see-capture-sign", R, "s.see_ge(mv, -see_capture_margin() * depth", "s.see_ge(mv, see_capture_margin() * depth"),
-    ("prune-see-capture-at-pv", R, "        if !check && beta - alpha <= 1 {\n            if quiet && !exempt {", "        if !check && (stage == BAD || beta - alpha <= 1) {\n            if quiet && !exempt {"),
+    ("prune-see-capture-at-pv", R, "        if !check && beta - alpha <= 1 {\n            if quiet && !exempt {", "        if !check && (stage == Stage::BadCapture || beta - alpha <= 1) {\n            if quiet && !exempt {"),
     ("prune-rfp-hides-mate", R, "if depth <= RFP_MAX_DEPTH && abs(beta) < MATE - 1000 {", "if depth <= RFP_MAX_DEPTH {"),
     ("prune-rfp-improving-sign", R, "if improving { margin -= margin / 4; }", "if improving { margin += margin / 4; }"),
     ("prune-rfp-in-singular-test", R, "        if ex.is_none() && !pv {\n", "        if !pv {\n"),
