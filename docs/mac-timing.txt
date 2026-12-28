@@ -1,0 +1,4 @@
+# SECONDS A B: read by .github/mac/timing.py on the branch shared-rules-1227. First the control (only a text differs), then main against the shared rules, earlier and now.
+540 c775d016 c775d016+text
+540 c775d016 f262ca15
+540 c775d016 577afdd0
