@@ -127,6 +127,7 @@ def main():
     ap.add_argument('old'); ap.add_argument('new'); ap.add_argument('--searches', type=int, default=2000); ap.add_argument('--nodes', type=int, default=5000)
     ap.add_argument('--tb'); ap.add_argument('--options', type=int, default=0); ap.add_argument('--jobs', type=int, default=3); ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args(); a.old, a.new = os.path.abspath(a.old), os.path.abspath(a.new); rng = random.Random(a.seed); bad = 0
+    if Path(a.old).read_bytes() == Path(a.new).read_bytes(): print('REFUSED: both are the same program, of course they search alike'); sys.exit(1)
     pool = ThreadPoolExecutor(a.jobs)
     def tell(name, results):
         nonlocal bad
