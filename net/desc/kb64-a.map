@@ -1,0 +1,50 @@
+# King map kb64-a: which block of piece rows a side looks its pieces up in, 64 blocks. By the pieces it faces (not its own;
+# pawns and kings are worth nothing) and by its own king's square, seen from its own side, files e to h folded onto d to a.
+# A band holds from its first value of faced material up to the next band's with the same answer about a faced queen.
+worth N 3 B 3 R 5 Q 9
+fold yes
+band queen no from 0    # files a to d, rank 1 first
+   0  1  2  2
+   0  3  4  5
+   6  7  8  9
+   6 10 11 12
+   6 10 13 13
+   6 14 14 14
+  15 15 15 15
+  15 15 15 15
+band queen no from 5    # files a to d, rank 1 first
+  16 17 18 18
+  16 19 20 21
+  22 23 24 25
+  22 26 26 27
+  22 28 28 27
+  29 29 29 29
+  30 30 30 30
+  30 30 30 30
+band queen no from 8    # files a to d, rank 1 first
+  31 32 33 34
+  35 36 37 38
+  39 40 41 42
+  43 43 44 44
+  45 45 45 45
+  45 45 45 45
+  45 45 45 45
+  45 45 45 45
+band queen yes from 0    # files a to d, rank 1 first
+  46 47 48 49
+  50 51 52 52
+  53 53 53 53
+  54 54 54 54
+  54 54 54 54
+  54 54 54 54
+  54 54 54 54
+  54 54 54 54
+band queen yes from 28    # files a to d, rank 1 first
+  55 56 57 58
+  59 60 61 62
+  63 63 63 63
+  63 63 63 63
+  63 63 63 63
+  63 63 63 63
+  63 63 63 63
+  63 63 63 63

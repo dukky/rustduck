@@ -150,7 +150,7 @@ const VICTIM: [u8; 16] = [0, 1, 2, 3, 4, 0, 0, 0, 5, 6, 7, 8, 9, 0, 0, 0];
 
 /// The file's row of an attacker and a victim, seen from one perspective.
 #[inline(always)]
-fn file_row(code: usize, a: usize, victim: usize, v: usize) -> usize {
+pub(crate) fn file_row(code: usize, a: usize, victim: usize, v: usize) -> usize {
     let f = &FROM[code & 15][a & 63];
     f.row as usize + (f.reach & !(!0u64 << (v & 63))).count_ones() as usize * 10 + VICTIM[victim & 15] as usize
 }

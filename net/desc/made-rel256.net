@@ -1,0 +1,14 @@
+# A test shape: the shipped net with 256 columns of made-up relation rows (scripts/netref_faults.py rows). Not a trained net.
+sha256     0ec8bf26c8ddec07cfcb4a0cb04e92facaf3b423cd51989170fcedc539d3893e f1b812584717621bb4e2f9df086731ec058101f3a23e0b212eca20b1b9c932c7
+form       bytes                      # of the piece rows: bytes (with an 8-byte header and a shift) or words
+columns    1536                       # one side's accumulator: 16 bits a column, sums wrap round
+pieces     map kb64-a.map order side kind square columns 0-1535
+relations  form bytes rows 75040 order side kind from to victim_side victim victims PNBRQ columns 0-127 768-895    # see rel512c.net
+clamp      0 255                      # an accumulator column, on its way into a product
+product    add 256 shift 9            # column i times column i + 768
+outputs    8                          # sets of layers, by all pieces on the board: (n - 2) * 8 / 32
+first      16 fixed 8192 weights 64 limit 127      # small layer, 8-bit weights, in integers; the rest in 32-bit floats
+second     32 fixed 8192
+straight   last                       # the first layer's last neuron goes to the result, not into the second layer
+linear     no                         # a linear output of the clamped, squared columns
+score      one 255 weights 64 scale 400 limit 20000 halved 2

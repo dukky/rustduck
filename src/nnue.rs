@@ -1174,6 +1174,9 @@ fn to_lanes<T: Copy + Default>(rows: &mut [T]) {
 
 #[path = "nnue_layout.rs"]
 mod layout;
+#[cfg(test)]
+#[path = "net_points.rs"]
+mod net_points;
 
 impl Network {
     /// Only the built-in net uses the calibrated order. External files
