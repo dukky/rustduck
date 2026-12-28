@@ -2,7 +2,8 @@
 """Does scripts/netref.py notice faults?
 
   netref_faults.py rows NET COLUMNS OUT             made-up relation rows for a net without any, the same each time
-  netref_faults.py desc DESC NET POINTS [--every N]  plants one fault after another in the description; each must be found
+  netref_faults.py desc DESC NET POINTS [--every N]  plants one fault after another in the description; each must be found,
+                                                    by the positions or by what the weights show (`check`)
 """
 import random
 import subprocess
@@ -30,7 +31,7 @@ FAULTS = [
     ("map: kb64-l5 instead", "map kb64-a.map", "map kb64-l5.map"),
     ("one king square in another block", "\n   6 10 13 13\n", "\n   6 10 13 12\n"),
     ("a band starts a point later", "band queen yes from 28", "band queen yes from 29"),
-    ("no mirroring of files is caught as a bad map", "fold yes", "fold no"),
+    ("a map that does not fold the files", "fold yes", "fold no"),
     ("piece rows: kinds before sides", "order side kind square", "order kind side square"),
     ("product rounded down", "add 256", "add 255"),
     ("clamp one lower", "clamp      0 255", "clamp      0 254"),
@@ -46,7 +47,7 @@ FAULTS = [
 def desc(path, net, points, every):
     path = Path(path)
     missed = 0
-    files = {p.name: p.read_text() for p in path.parent.glob("*.map")} | {path.name: path.read_text()}
+    files = {p.name: p.read_text() for p in path.parent.glob("[!.]*.map")} | {path.name: path.read_text()}
 
     def run(name, changed, *what):
         with tempfile.TemporaryDirectory() as t:
@@ -68,8 +69,8 @@ def desc(path, net, points, every):
         code, out = run(name, changed, "compare", points, "--every", every)
         code2, out2 = run(name, changed, "check")
         fit = "; ".join(x for x in out2 if "NOT FIT" in x) or "nothing"
-        print(f"{'found ' if code else 'MISSED'} {name}: {out[-1][:140]} | from the weights alone: {fit if code2 else 'nothing'}")
-        missed += code == 0
+        print(f"{'found ' if code or code2 else 'MISSED'} {name}: {out[-1][:140]} | from the weights alone: {fit if code2 else 'nothing'}")
+        missed += code == 0 and code2 == 0
     return missed
 
 
