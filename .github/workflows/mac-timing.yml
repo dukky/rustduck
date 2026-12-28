@@ -1,0 +1,25 @@
+name: Mac timing
+# Only on the branch shared-rules-1227, by a change of docs/mac-timing.txt: speed of builds against each other on Apple silicon. Not for main.
+on:
+  push:
+    branches: [shared-rules-1227]
+    paths: ['docs/mac-timing.txt']
+concurrency:
+  group: mac-timing
+jobs:
+  time:
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        runner: [1, 2]
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 .github/mac/timing.py | tee result.txt; test "${PIPESTATUS[0]}" = 0
+        shell: bash
+      - if: always()
+        run: cat result.txt >> "$GITHUB_STEP_SUMMARY"
