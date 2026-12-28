@@ -163,6 +163,8 @@ tunables! {
     // iteration scales the soft target by ScoreDropExtendPct / 100.
     score_drop_margin, "ScoreDropMargin", 40, 10, 150;
     score_drop_extend_pct, "ScoreDropExtendPct", 125, 100, 250;
+    // Research only: 1 = print the root node shares after every iteration.
+    tm_trace, "TmTrace", 0, 0, 1;
     // Correction history (search.rs CorrectionHistory): entry bound, bonus = residual * depth / div,
     // weights out of 1024 per table.
     corr_limit, "CorrLimit", 1105, 256, 4096;

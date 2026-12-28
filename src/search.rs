@@ -1558,6 +1558,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 print_info(d, best_score, nodes, elapsed, best_move);
                 reported_nodes = nodes;
             }
+            if crate::tunables::tm_trace() != 0 {
+                let mut shares: Vec<u64> = search.root_nodes.iter().copied().filter(|&n| n > 0).collect();
+                shares.sort_unstable_by(|a, b| b.cmp(a));
+                let own = best_move.map_or(0, |m| search.root_nodes[root_node_index(m)]);
+                let other = shares.iter().copied().find(|&n| n != own).unwrap_or(0);
+                println!("info string T {} {} {} {}", own, other, search.nodes, shares.len());
+            }
             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
                 break;
             }
