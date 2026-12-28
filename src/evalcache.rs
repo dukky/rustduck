@@ -37,6 +37,9 @@ impl Entry {
     }
 }
 
+/// Best-first experiment: evals get a fixed random error of up to this many cp per key.
+pub(crate) static NOISE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub(crate) struct EvalCache {
     /// 32 MB (4M entries), probed at random: on 2 MB pages where the OS
     /// allows it (see `hugemem`), so a probe (and its prefetch) does not also
@@ -99,6 +102,8 @@ impl EvalCache {
             Some(st) => nnue_for_side(board, st),
             None => eval_for_side_cached(board, &mut self.pawns),
         };
+        let amp = NOISE.load(std::sync::atomic::Ordering::Relaxed);
+        let eval = if amp > 0 { eval + ((key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) % (2 * amp + 1)) as i32 - amp as i32 } else { eval };
         if let Ok(e) = i16::try_from(eval) {
             *self.entries.at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
         }

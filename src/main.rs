@@ -1,4 +1,6 @@
+mod bestfirst;
 mod bitboard;
+mod conspiracy;
 mod book;
 mod cycle;
 mod datagen;
@@ -1362,6 +1364,17 @@ impl EngineState {
         self.searches_since_decay = 0;
     }
 
+    /// Histories as in a new game; hash table and eval cache stay (best-first experiment).
+    fn clear_histories(&mut self) {
+        self.history = [[[[[0; 64]; 64]; 2]; 2]; 2];
+        self.counter_moves = [[[None; 64]; 64]; 2];
+        self.continuation_history = [[[0; 64]; 6]; 768];
+        self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
+        self.capture_history = [[[[0; 6]; 64]; 6]; 2];
+        self.corr.clear();
+        self.searches_since_decay = 0;
+    }
+
     fn set_book_style(&mut self, style: BookStyle) {
         self.book_style = style;
         self.reload_opening_book();
@@ -1610,6 +1623,14 @@ fn uci_main() {
         }
         if cmd.starts_with("selftest") {
             handle_selftest(cmd, &mut board);
+            continue;
+        }
+        if cmd.starts_with("cn") {
+            conspiracy::handle(cmd, &mut board, &mut engine);
+            continue;
+        }
+        if cmd.starts_with("bf") {
+            bestfirst::handle(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("datagen ") {

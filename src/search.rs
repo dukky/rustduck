@@ -386,7 +386,7 @@ thread_local! {
 pub(crate) struct Search {
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
-    node_limit: u64,
+    pub(crate) node_limit: u64,
     deadline: Option<Instant>,
     pub(crate) stop: bool,
     stop_on_input_close: bool,
@@ -721,7 +721,7 @@ fn apply_capture_history_delta(engine: &mut EngineState, side: Color, board: &Bo
 /// Non-pawn material of both sides (minor 3, rook 5, queen 9; 62 at the start)
 /// against 40, held to 22 either way.
 const FULL_SPAN: i32 = 22;
-fn fullness(board: &Board) -> i32 {
+pub(crate) fn fullness(board: &Board) -> i32 {
     let count = |kind: usize| (board.bb.pieces[0][kind] | board.bb.pieces[1][kind]).count_ones() as i32;
     (3 * (count(1) + count(2)) + 5 * count(3) + 9 * count(4) - 40).clamp(-FULL_SPAN, FULL_SPAN)
 }
@@ -1636,6 +1636,57 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     best_move.map(move_to_uci)
 }
 
+/// Best-first experiment: a position (with a subset of its moves) searched one iteration at a time.
+#[derive(Clone)]
+pub(crate) struct Leaf {
+    pub(crate) moves: Vec<Move>,
+    pub(crate) restricted: bool,
+    pub(crate) depth: i32,
+    pub(crate) score: i32,
+    pub(crate) best: Option<Move>,
+}
+
+pub(crate) fn bf_search(node_limit: u64) -> Search {
+    let mut s = Search::new(None);
+    s.node_limit = node_limit;
+    s
+}
+
+impl Search {
+    /// The move's share of the nodes of the search so far.
+    pub(crate) fn root_share(&self, mv: Move) -> f64 {
+        self.root_nodes[root_node_index(mv)] as f64 / self.nodes.max(1) as f64
+    }
+}
+
+/// Quiescence value of a position from the board alone.
+pub(crate) fn qsearch_value(board: &mut Board, engine: &mut EngineState) -> i32 {
+    let key = board_hash(board, &engine.zobrist);
+    quiescence(board, -INF, INF, &mut Search::new(None), engine, &mut vec![key], key, 0, None, None)
+}
+
+/// One more iteration of `leaf`; false when the node limit cut it short.
+/// The unfinished iteration is thrown away, as in ordinary play.
+pub(crate) fn bf_deepen(board: &mut Board, key: u64, leaf: &mut Leaf, search: &mut Search, engine: &mut EngineState, rep: &mut Vec<u64>) -> bool {
+    search.restricted_root = leaf.restricted;
+    search.root_best = leaf.best;
+    let mut mv = std::mem::take(&mut leaf.moves);
+    let r = aspiration_search(board, leaf.depth + 1, leaf.score, key, search, engine, &mut mv, rep);
+    leaf.moves = mv;
+    if !r.2 {
+        return false;
+    }
+    leaf.depth += 1;
+    leaf.score = r.0;
+    if let Some(m) = r.1 {
+        leaf.best = Some(m);
+        if let Some(p) = leaf.moves.iter().position(|x| *x == m) {
+            leaf.moves.swap(0, p);
+        }
+    }
+    true
+}
+
 /// One iteration at depth `d` with an aspiration window around the previous
 /// iteration's score, widened and re-searched on a fail high or low.
 fn aspiration_search(
@@ -1663,6 +1714,7 @@ fn aspiration_search(
     let mut widen = crate::tunables::aspiration_window() * crate::tunables::aspiration_widen_mul();
     let mut fails = 0;
     loop {
+        crate::conspiracy::root_enter(hash);
         let result = search_root(board, d, alpha, beta, hash, search, engine, root_moves, rep_stack);
         if !result.2 || d < 4 {
             return result;
@@ -2049,6 +2101,22 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
 }
 
 fn negamax(
+    board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usize, search: &mut Search, engine: &mut EngineState,
+    rep_stack: &mut Vec<u64>, key: u64, prev_move: Option<Move>, allow_null: bool, known_in_check: Option<bool>, cut_node: bool,
+) -> i32 {
+    if !crate::conspiracy::on() {
+        return negamax_plain(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+    }
+    crate::conspiracy::enter(key);
+    let s = negamax_plain(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+    let se = search.static_evals[ply.min(MAX_PLY - 1)];
+    let tt = engine.tt.probe(key).map(|e| e.depth as i32);
+    let full = crate::conspiracy::fullness_of(board);
+    crate::conspiracy::leave(key, prev_move.is_none(), depth, alpha, beta, s, if se == NO_EVAL { None } else { Some(se) }, tt, full);
+    s
+}
+
+fn negamax_plain(
     board: &mut Board,
     depth: i32,
     alpha: i32,
