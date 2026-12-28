@@ -535,7 +535,7 @@ fn node_threat_maps(board: &Board, params: &SearchParams) -> ThreatMaps {
     if params.threat_history || params.threat_escape_bonus != 0 {
         let them = board.side_to_move.opposite();
         // An evaluation of this node with relation rows has worked them out.
-        let known = board.nnue.as_ref().and_then(|n| n.known_maps(them));
+        let known = board.nnue.as_ref().and_then(|n| n.known_maps(board, them));
         debug_assert!(known.is_none_or(|m| m == threat_maps(board, them)));
         known.unwrap_or_else(|| threat_maps(board, them))
     } else {
