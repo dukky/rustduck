@@ -99,9 +99,33 @@ impl EvalCache {
             Some(st) => nnue_for_side(board, st),
             None => eval_for_side_cached(board, &mut self.pawns),
         };
+        let eval = eval + brief(board);
         if let Ok(e) = i16::try_from(eval) {
             *self.entries.at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
         }
         eval
     }
+}
+
+// Measurement only (briefing-1228): 769 numbers from White's side (12 pieces x 64 squares, colour first, then a
+// constant), read by the UCI command `brief <numbers>`; `brief` alone clears it.
+thread_local! { static BRIEF: std::cell::RefCell<Option<Vec<f32>>> = const { std::cell::RefCell::new(None) }; }
+pub(crate) fn set_brief(cmd: &str) {
+    let v: Vec<f32> = cmd.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect();
+    assert!(v.is_empty() || v.len() == 769);
+    BRIEF.with(|b| *b.borrow_mut() = (!v.is_empty()).then_some(v));
+}
+fn brief(board: &Board) -> i32 {
+    BRIEF.with(|b| {
+        let b = b.borrow();
+        let Some(w) = b.as_ref() else { return 0 };
+        let mut s = w[768];
+        for (c, side) in board.bb.pieces.iter().enumerate() {
+            for (k, &bits) in side.iter().enumerate() {
+                let mut x = bits;
+                while x != 0 { s += w[c * 384 + k * 64 + x.trailing_zeros() as usize]; x &= x - 1; }
+            }
+        }
+        (if board.side_to_move == crate::Color::White { s } else { -s }).round() as i32
+    })
 }

@@ -2260,6 +2260,9 @@ fn negamax_body(
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
+    if let (true, None, Some(raw), Some(ce), Some(se)) = (BR_ON.with(|o| o.get()), excluded, raw_static_eval, corr_eval, static_eval) {
+        br_take(board, scale_static_eval(board, raw, &engine.search_params), ce, se, ply, depth, rep_stack, key, search.nodes);
+    }
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -3127,6 +3130,7 @@ fn quiescence(
         }
     }
 
+    let br_fresh = handoff.is_none();
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
@@ -3141,6 +3145,10 @@ fn quiescence(
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+    if let (true, None, Some(raw), Some(ci), Some(se)) = (BR_ON.with(|o| o.get()), (!br_fresh).then_some(()), raw_static_eval, corr_idx, static_eval) {
+        let r = scale_static_eval(board, raw, &engine.search_params);
+        br_take(board, r, engine.corr.apply(&ci, r), se, ply, 0, rep_stack, key, search.nodes);
+    }
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -5228,3 +5236,4 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 }
+include!("briefdump.rs");

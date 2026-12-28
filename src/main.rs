@@ -1616,6 +1616,9 @@ fn uci_main() {
             datagen::handle_datagen(cmd);
             continue;
         }
+        if cmd.starts_with("brsample ") || cmd.starts_with("brdump ") { search::br_cmd(cmd); continue; }
+        if cmd.starts_with("brlabel ") { search::br_label(cmd, &mut engine); continue; }
+        if cmd == "brief" || cmd.starts_with("brief ") { evalcache::set_brief(cmd); continue; }
         if cmd.starts_with("extract ") {
             tune::handle_extract(cmd);
             continue;
