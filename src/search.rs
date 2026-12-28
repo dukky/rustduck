@@ -2144,12 +2144,13 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
 }
 
 /// Plies to extend a singular TT move whose alternatives stayed `gap` cp below
-/// the singular beta: two at non-PV nodes when they are far below, else one.
+/// the singular beta: at non-PV nodes two when they are far below and three
+/// when they are further still, else one.
 fn singular_plies(gap: i32, pv_node: bool) -> i32 {
-    if !pv_node && gap > crate::tunables::se_double_margin() {
-        2
-    } else {
+    if pv_node {
         1
+    } else {
+        1 + i32::from(gap > crate::tunables::se_double_margin()) + i32::from(gap > crate::tunables::se_triple_margin())
     }
 }
 
@@ -2552,8 +2553,8 @@ fn negamax_body(
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
         // Singular path budget: at most one ply of singular extension per
-        // SePathPliesX4 / 4 plies from the root (a double extension takes two,
-        // so it may overshoot by one). Unbounded, a line of singular
+        // SePathPliesX4 / 4 plies from the root (a double extension takes two
+        // and a triple three, so it may overshoot by that less one). Unbounded, a line of singular
         // TT moves (most often the PV) is extended at every ply and its depth
         // stops running down; singular verification and its extensions are
         // ~40% of the depth-16 tree. Over budget the node skips the
@@ -4832,23 +4833,26 @@ mod tests {
     }
 
     #[test]
-    fn double_singular_extension_needs_a_wide_gap_outside_the_pv() {
-        let margin = crate::tunables::se_double_margin();
+    fn a_singular_move_is_extended_further_the_wider_its_gap() {
+        let (margin, triple) = (crate::tunables::se_double_margin(), crate::tunables::se_triple_margin());
+        assert!(triple > margin);
+        assert_eq!(singular_plies(triple + 1, false), 3);
+        assert_eq!(singular_plies(triple, false), 2);
         assert_eq!(singular_plies(margin + 1, false), 2);
         assert_eq!(singular_plies(margin, false), 1);
         assert_eq!(singular_plies(1, false), 1);
-        assert_eq!(singular_plies(margin + 1, true), 1);
-        // The top of the option's range switches it off, even for lost mates.
+        assert_eq!(singular_plies(triple + 1, true), 1);
+        // The top of the options' range switches them off, even for lost mates.
         assert!(2 * MATE_SCORE < 100_000);
     }
 
     /// Rxd5 wins the queen and nothing else comes near: far below the singular
     /// beta. The path count handed to the child shows how far it was extended.
     #[test]
-    fn clearly_singular_move_is_extended_twice_only_off_the_pv() {
+    fn clearly_singular_move_is_extended_three_plies_only_off_the_pv() {
         thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
             // (alpha, singular plies already on the path, expected at the child)
-            for (alpha, used, expected) in [(299, 0, 2), (290, 0, 1), (299, 1, 1)] {
+            for (alpha, used, expected) in [(299, 0, 3), (290, 0, 1), (299, 1, 1)] {
                 let mut board = Board::new();
                 board.set_fen("k7/8/8/3q4/8/8/8/K2R4 w - - 0 1");
                 let mv = parse_uci_move(&mut board, "d1d5").unwrap();

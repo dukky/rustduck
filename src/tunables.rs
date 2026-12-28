@@ -85,6 +85,9 @@ tunables! {
     // Double extensions are common in current engines (public forum posts); node type, margin and
     // budget here come from our own counts.
     se_double_margin, "SeDoubleMargin", 44, 0, 100000;
+    // A third ply at non-PV nodes above this gap; the maximum = off. A quarter of the singular moves
+    // at expected cut nodes pass 200, about half of those that get two plies (ladder-1225).
+    se_triple_margin, "SeTripleMargin", 200, 0, 100000;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
