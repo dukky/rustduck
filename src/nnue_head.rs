@@ -383,6 +383,9 @@ impl HeadNet {
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
     fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+        if TAP_ON.with(|t| t.get()) {
+            self.tap(b, x);
+        }
         #[cfg(target_arch = "x86_64")]
         return kernels::l1_rest(self, b, x, nnz, n);
         #[cfg(not(target_arch = "x86_64"))]
@@ -3512,5 +3515,52 @@ mod permute {
             }
             eprintln!("l1 + rest_avx2: {:.1} ns {f}", t.elapsed().as_nanos() as f64 / n);
         }
+    }
+}
+
+// Measurement only (learned-search-1228).
+pub(crate) const TAPS: usize = 1 + H1 + H2 + 128;
+thread_local! {
+    pub(crate) static TAP_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static TAP: std::cell::RefCell<[f32; TAPS]> = const { std::cell::RefCell::new([0.0; TAPS]) };
+}
+impl HeadNet {
+    #[cold]
+    #[inline(never)]
+    fn tap(&self, b: usize, x: &Input) {
+        let all: Vec<u16> = (0..CHUNKS as u16).collect();
+        let z1 = scalar::l1(self, b, x, &all);
+        TAP.with(|t| {
+            let mut t = t.borrow_mut();
+            t[0] = b as f32;
+            let mut z2 = self.b2[b];
+            for k in 0..H1 {
+                let z = z1[k] as f32 * (1.0 / Z1_DIV) + self.b1[b][k];
+                t[1 + k] = z;
+                if k < KA {
+                    let c = z.clamp(0.0, 1.0);
+                    for m in 0..H2 {
+                        z2[m] += self.w2[b][k][m] * c * c;
+                    }
+                }
+            }
+            t[1 + H1..1 + H1 + H2].copy_from_slice(&z2);
+            let mut p = [0i32; 128];
+            for (i, &v) in x.0.iter().enumerate() {
+                if v != 0 {
+                    let mut r = (i as u64 + 1).wrapping_mul(0x9E3779B97F4A7C15);
+                    for w in 0..2 {
+                        r ^= r >> 29;
+                        r = r.wrapping_mul(0xBF58476D1CE4E5B9) ^ (r >> 32);
+                        for j in 0..64 {
+                            p[w * 64 + j] += if r >> j & 1 == 1 { v as i32 } else { -(v as i32) };
+                        }
+                    }
+                }
+            }
+            for j in 0..128 {
+                t[1 + H1 + H2 + j] = p[j] as f32 / 256.0;
+            }
+        });
     }
 }

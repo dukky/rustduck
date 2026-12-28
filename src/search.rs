@@ -1555,6 +1555,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             let elapsed = start.elapsed().as_millis() as u64;
             let nodes = search.total_nodes();
             if !QUIET_SEARCH.with(|q| q.get()) {
+                if ls_by_age() {
+                    let raw = board.nnue.as_deref().unwrap().evaluate(board.side_to_move, board.bb.pieces.as_flattened().iter().map(|b| b.count_ones()).sum());
+                    ls_root_static(scale_static_eval(board, raw, &engine.search_params));
+                    ls_root(d, best_score, best_move);
+                }
                 print_info(d, best_score, nodes, elapsed, best_move);
                 reported_nodes = nodes;
             }
@@ -2269,6 +2274,16 @@ fn negamax_body(
         _ => false,
     };
 
+    if let (Some(se), None, Some(raw), Some(ce)) = (static_eval, excluded, raw_static_eval, corr_eval) {
+        let stat = ls_by_age();
+        let every = if stat { (search.nodes / LS_AGE[depth.clamp(0, 10) as usize]).max(1) } else { ls_at(&LS_EVERY_N, depth) };
+        if (!stat || search.nodes >= 5000) && beta.abs() < 2000 && ls_pick(every) {
+            let prev2 = if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL { se - search.static_evals[ply - 2] } else { 0 };
+            let known = if stat { format!("{} {} {}", ls_tt(tt_entry, ply), search.nodes, ls_known(board, engine, &corr_idx.unwrap(), scale_static_eval(board, raw, &engine.search_params), ply, prev_move, rep_stack)) } else { ls_tt(tt_entry, ply) };
+            ls_line(format!("N {every} {depth} {alpha} {beta} {se} {raw} {ce} {} {prev2} {} {} {} {ply} {} {}|{}", improving as u8, cut_node as u8, pv_node as u8, allow_null as u8,
+                board.halfmove_clock, known, crate::tune::board_to_fen(board)));
+        }
+    }
     let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -2560,6 +2575,22 @@ fn negamax_body(
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
             i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
+        if stage == Stage::Tt && excluded.is_none() && depth >= 3 {
+            if let (Some(entry), Some(se)) = (tt_entry, static_eval) {
+                let ts = score_from_tt(entry.score, ply);
+                let every = ls_at(&LS_EVERY_S, depth);
+                if !ls_by_age() && entry.best == Some(mv) && matches!(entry.bound, Bound::Lower | Bound::Exact) && ts.abs() < 2000 && entry.depth as i32 >= depth - 3 && ls_pick(every) {
+                    let tact = is_tactical_move(board, mv);
+                    let h = if tact { capture_history_score(engine, side, board, mv) } else { history_score(&engine.history, side, threats, mv) };
+                    let c = if tact { 0 } else { continuation_history_score(engine, board, prev_move, mv) };
+                    let n = picker.bufs.quiets.len() + picker.bufs.unscored_quiets.len();
+                    ls_line(format!("S {every} {depth} {alpha} {beta} {se} {} {} {} {} {ply} {} {} {h} {c} {} {} {n} {}|{}|{}", corr_eval.unwrap_or(0), improving as u8, cut_node as u8, pv_node as u8,
+                        ls_tt(tt_entry, ply), tact as u8, see_ge(board, mv, 0) as u8, see_ge(board, mv, 100) as u8,
+                        (Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move) as u8,
+                        crate::tune::board_to_fen(board), crate::movegen::move_to_uci(mv)));
+                }
+            }
+        }
         if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             cold_path();
             if let Some(entry) = tt_entry {
@@ -2861,6 +2892,7 @@ fn negamax_body(
                 0
             };
             let reduced = reduction > 0;
+            let ls_n0 = search.nodes;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
             score = -negamax(
@@ -2879,6 +2911,19 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            if reduced && quiet && score <= alpha && !search.stop && alpha.abs() < 2000 && excluded.is_none() {
+                let every = ls_at(&LS_EVERY_M, depth);
+                if let (true, Some(se)) = (!ls_by_age() && ls_pick(every), static_eval) {
+                    let ce = if gives_check { 0 } else { -engine.eval_cache.eval(board, child_key) };
+                    let spent = search.nodes - ls_n0;
+                    board.undo_move(mv, undo);
+                    let ph = pawn_history_score(engine, board, pawn_slot, mv);
+                    ls_line(format!("M {every} {depth} {alpha} {reduction} {se} {} {} {} {} {ply} {idx} {quiet_history} {quiet_continuation} {ph} {} {} {ce} {score} {spent} {} {} {}|{}|{}", corr_eval.unwrap_or(0),
+                        improving as u8, cut_node as u8, pv_node as u8, prune_exempt as u8, gives_check as u8, tt_move.is_some() as u8, tt_pv as u8, see_ge(board, mv, 0) as u8,
+                        crate::tune::board_to_fen(board), crate::movegen::move_to_uci(mv)));
+                    let _ = board.make_move(mv);
+                }
+            }
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2968,6 +3013,9 @@ fn negamax_body(
                 }
             }
             if excluded.is_none() {
+                if let (true, Some(raw)) = (ls_by_age(), raw_static_eval) {
+                    ls_finish(board, scale_static_eval(board, raw, &engine.search_params), best, best_move, Bound::Lower, depth, ply, prev_move, rep_stack, &picker.bufs.quiets_tried, &picker.bufs.captures_tried);
+                }
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
                 }
@@ -3001,6 +3049,9 @@ fn negamax_body(
     } else {
         Bound::Exact
     };
+    if let (true, Some(raw)) = (ls_by_age(), raw_static_eval) {
+        ls_finish(board, scale_static_eval(board, raw, &engine.search_params), best, best_move, bound, depth, ply, prev_move, rep_stack, &picker.bufs.quiets_tried, &picker.bufs.captures_tried);
+    }
     if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
         update_correction(engine, board, &ci, depth, best, best_move, ce, bound);
     }
@@ -5228,3 +5279,6 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 }
+
+include!("lsdump.rs");
+include!("lsstat.rs");

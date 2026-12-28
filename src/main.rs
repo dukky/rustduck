@@ -1342,6 +1342,7 @@ impl EngineState {
     }
 
     fn clear_for_new_game(&mut self) {
+        search::ls_reset();
         self.tt.clear();
         self.clear_thread_tables();
         for h in self.helpers.iter_mut() {
@@ -1614,6 +1615,14 @@ fn uci_main() {
         }
         if cmd.starts_with("datagen ") {
             datagen::handle_datagen(cmd);
+            continue;
+        }
+        if cmd.starts_with("lslabel ") {
+            search::handle_lslabel(cmd, &mut engine);
+            continue;
+        }
+        if cmd == "lsflush" {
+            search::ls_flush();
             continue;
         }
         if cmd.starts_with("extract ") {
