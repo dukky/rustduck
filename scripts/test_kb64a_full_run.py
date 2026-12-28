@@ -210,12 +210,18 @@ class Run(unittest.TestCase):
 
     def test_the_command_of_the_relation_shapes(self):
         q = self.q
-        for name, want in (("rel256", ["--rel", "full", "--rel-width", "256", "--rel-clip", "127"]), ("both", [])):
+        for name, want in (("rel256", ["--rel", "full", "--rel-width", "256", "--rel-clip", "127"]), ("h1024", ["--rel", "full", "--rel-width", "512", "--rel-clip", "127"]), ("both", [])):
             self.shape(name)
             q.use("rented", name)
             c = q.command({"inputs": {"gpu": {"path": "g"}, "val-g13": {"path": "v"}}, "sources": []}, "qat", [], "o")
             self.assertEqual([x for i, x in enumerate(c) if x.startswith("--rel") or c[i - 1].startswith("--rel")], want)
             self.assertEqual(c[c.index("--head") + 1], "pairwise-skip")
+            self.assertEqual(c[c.index("--hidden") + 1], "1024" if name == "h1024" else "1536")
+
+    def test_the_size_of_a_narrower_net(self):
+        q = self.q
+        size = lambda h: 2 * (64 * 768 * h + h + 8 * (2 * h + 1) + 8 * (16 * h + 16 + 32 * 16 + 32 + 32 + 1))
+        self.assertEqual([size(1536), size(1024)], [q.SHAPES["both"]["bytes"], q.SHAPES["h1024"]["bytes"]])
 
     def test_damaged_net_is_not_taken_over(self):
         _, home = self.rented("skip", last="main")
