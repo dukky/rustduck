@@ -33,6 +33,7 @@ for d in D:
         for o in OPP:
             a=x['an'][o]; h=len(a)//2
             w[o]=[np.mean([us(x,y) for y in a]),np.mean([us(x,y,0)-us(x,big,0) for y in a[::2]]),np.mean([us(x,y,1)-us(x,big,1) for y in a[1::2]])]
+        w['both100']=[(p+q)/2 for p,q in zip(w['n100'],w['o100'])]; w['best']=[us(x,big)]*3
         rows.append((g,x['A'],x['B'],feats(d,x),w))
 g=np.array([x[0] for x in rows]); A=np.array([x[1] for x in rows],float); Bv=np.array([x[2] for x in rows],float); F=np.array([x[3] for x in rows],float); N=len(G)
 first=np.r_[True,g[1:]!=g[:-1]]; ix=np.split(np.arange(len(g)),np.where(first)[0][1:])
@@ -87,4 +88,15 @@ for o in OPP:
 print('PLANTED: +2 points of loss where feature 0 is above its median: must be found')
 y=sim['n100']+.02*(F[:,0]>np.median(F[:,0])); p=forecast(y,F); out=np.zeros(N)
 for j,i in enumerate(ix): k=i[np.argmax(P(A[i])+p[i])]; out[j]=(rows[k][4]['n100'][0]+y[k]-sim['n100'][k])-(rows[i[0]][4]['n100'][0]+y[i[0]]-sim['n100'][i[0]])
-print('  ',ci(out)); print('BDONE')
+print('  ',ci(out)); print('\nPER MOVE OF A GAME (all sampled positions, choice or not), forecast; and the same choices if the opponent answers best')
+n0=len(D); W0=r0.integers(0,n0,(3000,n0))
+def ciall(x):
+    y=np.zeros(n0); y[:N]=x; b=y[W0].mean(1); return '%+.3f [%+.3f, %+.3f]'%(100*y.mean(),*(100*np.percentile(b,[2.5,97.5])))
+for o in ['n5','n25','n100','o25','o100','both100']:
+    y=np.array([(x[4][o][1]+x[4][o][2])/2 for x in rows]); ps=[forecast(y,F,seed=q) for q in range(3)]; p=sum(ps)/3
+    for m in(10,20):
+        a,_=play(p,o,m); b,_=play(p,'best',m); h=np.array([x[4][o][1] for x in rows]); hz=np.zeros(N)
+        for j,i in enumerate(ix):
+            c=i[A[i]>=A[i[0]]-m]; k=c[np.argmax(P(A[c])+h[c])]; hz[j]=(P(Bv[k])+rows[k][4][o][2])-(P(Bv[i[0]])+rows[i[0]][4][o][2])
+        print(f'  {o:7s} margin {m}: gain {ciall(a)}; against best answers {ciall(b)}; from its mistakes {ciall(a-b)}; honest ceiling {ciall(hz)}')
+print('BDONE')
