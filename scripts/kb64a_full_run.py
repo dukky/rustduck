@@ -6,7 +6,7 @@ run --pin F --pin-sha256 H               run, or go on after a stop or a reboot 
 adopt --shape S                          on the desktop: take over what a rented machine sent home, before `prepare`
 status --machine M                       the last lines of the log
 
---shape both|h16|skip|rel256|rel512 trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
+--shape both|h16|skip|rel256|rel512|h1024 trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
 Everything that differs between the desktop and a rented machine is in MACHINES. Each stage is the shipped
 net's stage (experts-s4, then net-expcont) with the same data, seeds, rates and batch order; only the
 king-bucket layout differs, so its logs are the control. rel256 and rel512 are `both` with relation inputs into 256 or
@@ -89,6 +89,9 @@ REL_ROWS, REL_CLIP = 75040, 127
 REL_KERNELS = os.environ.get("KB64A_REL_KERNELS", "f,a")      # NNUE_CUDA_REL: the same bits as without, 28 Dec; 5 to 9% faster on the 1080 Ti
 for _w, _speed in ((256, 0.82), (512, 0.70)):
     SHAPES[f"rel{_w}"] = SHAPES["both"] | {"rel": _w, "speed": _speed, "start": "0.019909", "sha256": "11a8fe29d2d3ded0d14f27120713394b7ae7b79de53a314b1f1d79cb7b337976"}
+# 1,024 columns in all, half of them with relations (28 Dec): +16.8 [+11.0, +22.6] at 10+0.1 against rel512 at 1/10 scale. Its warm start is `both`'s chain at this
+# width (rel-full/warm1024.sh); its checksum and start loss stand beside it in done.json. On the 1080 Ti 1.12 times rel512's speed.
+SHAPES["h1024"] = SHAPES["both"] | {"hidden": 1024, "bytes": 100969760, "rel": 512, "speed": 0.78, "init": AGENTS / "rel-full/warm1024/net/net.bin"}
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
@@ -100,7 +103,7 @@ SOURCE_SHA256 = "c3c91147d81c6b60e08bcc2b83dd4a9148e9e0deba3ec7ddf18f7761cc9de4c
 ROOT = M["root"]
 RUN = ROOT                  # ROOT/<route> once the pin is read
 LAYOUT, LAYOUT_ID = "kb64-a", 14
-HIDDEN, BATCH = 1536, 16384
+HIDDEN, BATCH = 1536, 16384      # HIDDEN, FT_WEIGHTS and FACTORISER: use() sets them for a shape of another width
 N = 8541655304          # one epoch of the shipped recipe
 SUB = N // 4            # one trainer epoch here: a checkpoint about every 36 minutes
 NET_BYTES = 151851552
@@ -255,9 +258,11 @@ def drop_net(path):
 
 
 def use(machine, shape="full"):
-    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS, REL_BYTES
+    global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS, REL_BYTES, HIDDEN, FT_WEIGHTS, FACTORISER
     M, SHAPE = MACHINES[machine], shape
     REL_BYTES = 0
+    if (width := SHAPES[shape].get("hidden", 1536)) != HIDDEN:
+        HIDDEN, FT_WEIGHTS, FACTORISER = width, 64 * 768 * width, 768 * width
     if shape != "full":
         s = SHAPES[shape]
         NET_BYTES, REL_BYTES = s["bytes"], 2 * REL_ROWS * s.get("rel", 0)
