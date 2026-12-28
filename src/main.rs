@@ -7,6 +7,7 @@ mod eval;
 mod evalcache;
 mod eval_params;
 mod hugebox;
+mod lab;
 mod hugemem;
 mod movegen;
 mod nnue;

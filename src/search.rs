@@ -415,6 +415,13 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    defer: i32,
+    team_mode: i32,
+    deferred: Vec<(Move, Stage)>,
+    asked: u64,
+    hits: u64,
+    team_idx: usize,
+    visits: Vec<crate::lab::Visit>,
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -428,15 +435,31 @@ pub(crate) struct SmpShared {
     node_limit: u64,
     /// The main thread's last completed depth; helpers start above it.
     main_depth: AtomicI32,
+    main_score: AtomicI32,
+    /// Depth, thread, score and move of finished iterations of the helpers.
+    results: std::sync::Mutex<Vec<(i32, usize, i32, Option<Move>)>>,
 }
 
 impl SmpShared {
     fn new(node_limit: u64) -> Self {
-        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0) }
+        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0), main_score: AtomicI32::new(-INF), results: Default::default() }
     }
 }
 
 impl Search {
+    fn team_setup(&mut self, idx: usize) {
+        self.team_idx = idx;
+        self.team_mode = crate::lab::get(&crate::lab::MODE);
+        let d = crate::lab::get(&crate::lab::DEFER);
+        self.defer = if d > 0 { d } else { i32::MAX };
+    }
+    fn team_finish(&mut self) {
+        crate::lab::ASKED.fetch_add(self.asked, Ordering::Relaxed);
+        crate::lab::HIT.fetch_add(self.hits, Ordering::Relaxed);
+        if crate::lab::LOG {
+            crate::lab::TREES.lock().unwrap().push(std::mem::take(&mut self.visits));
+        }
+    }
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
             nodes: 0,
@@ -455,6 +478,13 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            defer: i32::MAX,
+            team_mode: 0,
+            deferred: Vec::new(),
+            asked: 0,
+            hits: 0,
+            team_idx: 0,
+            visits: Vec::new(),
         }
     }
 
@@ -1513,6 +1543,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if threaded {
         // `go nodes` limits the total over all threads.
         search.smp = Some(Arc::new(SmpShared::new(search.node_limit)));
+        search.team_setup(0);
+        crate::lab::wipe();
         helpers = take_helpers(engine);
         helper_inputs = helpers
             .iter_mut()
@@ -1551,6 +1583,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             completed_depth = d;
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
+                smp.main_score.store(score, Ordering::Relaxed);
             }
             let elapsed = start.elapsed().as_millis() as u64;
             let nodes = search.total_nodes();
@@ -1607,6 +1640,19 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         engine.helpers = helpers;
     } else {
         run_main();
+    }
+    search.team_finish();
+    if let Some(smp) = search.smp.as_ref().filter(|_| crate::lab::get(&crate::lab::VOTE) != 0) {
+        // The deepest finished iteration; among equals the best score.
+        let best = smp.results.lock().unwrap().iter().copied().max_by_key(|r| (r.0, r.2));
+        if let Some((d, _, s, Some(m))) = best {
+            if d > completed_depth {
+                (best_move, best_score, completed_depth) = (Some(m), s, d);
+            }
+        }
+    }
+    if crate::lab::LOG {
+        crate::lab::report(search.total_nodes());
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
@@ -1744,11 +1790,13 @@ fn helper_search(
     let mut search = Search::new(None);
     search.restricted_root = restricted_root;
     search.smp = Some(smp.clone());
+    search.team_setup(idx);
+    let spread = if crate::lab::get(&crate::lab::SKIP) == 0 { (idx & 1) as i32 } else { 0 };
     let mut best_score = -INF;
     let mut last_depth = 0i32;
     loop {
         let main_depth = smp.main_depth.load(Ordering::Relaxed);
-        let d = (last_depth + 1).max(main_depth + 1 + (idx & 1) as i32);
+        let d = (last_depth + 1).max(main_depth + 1 + spread);
         if d > max_depth.max(1) || search.should_stop() {
             break;
         }
@@ -1759,12 +1807,14 @@ fn helper_search(
         }
         best_score = score;
         last_depth = d;
+        smp.results.lock().unwrap().push((d, idx, score, mv));
         if let Some(m) = mv {
             if let Some(pos) = root_moves.iter().position(|x| *x == m) {
                 root_moves.swap(0, pos);
             }
         }
     }
+    search.team_finish();
     search.flush_nodes();
 }
 
@@ -1890,6 +1940,38 @@ fn search_root(
     let mut best_score = -INF;
     if search.root_nodes.is_empty() {
         search.root_nodes = vec![0; 64 * 64];
+    }
+
+    if search.team_idx > 0 && depth >= 6 && root_moves.len() > 2 {
+        match crate::lab::get(&crate::lab::ROOT) {
+            1 => {
+                let n = root_moves.len() - 1;
+                root_moves[1..].rotate_left(search.team_idx % n);
+            }
+            2 if search.team_idx & 1 == 0 => {
+                // Refute the alternatives for the others first; only the table entries count.
+                let guess = search.smp.as_ref().map_or(-INF, |s| s.main_score.load(Ordering::Relaxed));
+                let n = root_moves.len() - 1;
+                for k in 0..n {
+                    if guess.abs() >= DECIDED_SCORE {
+                        break;
+                    }
+                    let i = 1 + (k + search.team_idx / 2 * n / (n / 2).max(1)) % n;
+                    let mv = root_moves[i];
+                    let red = if i >= ROOT_LMR_MIN_INDEX && depth >= ROOT_LMR_MIN_DEPTH { ROOT_LMR_REDUCTION } else { 0 };
+                    let undo = board.make_move(mv);
+                    let ck = child_hash(key, board, mv, undo, &engine.zobrist);
+                    rep_stack.push(ck);
+                    negamax(board, depth - 1 - red, -guess - 1, -guess, 1, search, engine, rep_stack, ck, Some(mv), true, None, true);
+                    rep_stack.pop();
+                    board.undo_move(mv, undo);
+                    if search.stop {
+                        return (best_score, best_move, false);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {
@@ -2103,6 +2185,17 @@ fn negamax(
         // draw here and could cut it off wrongly. The TT keeps the unclamped
         // bound (the draw is path-dependent, the subtree's bound is not).
         (alpha, floor) = (0, 0);
+    }
+    if crate::lab::LOG && depth > 0 && search.excluded[ply].is_none() {
+        let (start, n0) = (crate::lab::now(), search.nodes);
+        let r = negamax_body(
+            board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
+        );
+        if search.nodes > n0 {
+            let v = crate::lab::Visit { key, depth, alpha, beta, start, end: crate::lab::now(), nodes: search.nodes - n0 };
+            search.visits.push(v);
+        }
+        return r.max(floor);
     }
     // One call site, so the body is inlined and its 13 arguments stay put.
     negamax_body(
@@ -2500,6 +2593,8 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let may_defer = depth >= search.defer && excluded.is_none();
+    let (defer_base, mut defer_next) = (search.deferred.len(), search.deferred.len());
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2538,8 +2633,14 @@ fn negamax_body(
                 }
             }
         }
-        let Some((mv, stage)) = picker.next(board, engine) else {
-            break;
+        let (mv, stage, second) = match picker.next(board, engine) {
+            Some((m, s)) => (m, s, false),
+            None if may_defer && defer_next < search.deferred.len() => {
+                let (m, s) = search.deferred[defer_next];
+                defer_next += 1;
+                (m, s, true)
+            }
+            None => break,
         };
         if Some(mv) == excluded {
             cold_path();
@@ -2768,6 +2869,26 @@ fn negamax_body(
             continue;
         }
 
+        // Teamwork: is another thread on this very search?
+        let (mut sig, mut team_extra) = (0, 0);
+        if may_defer && !second {
+            let first = idx == 0 && search.deferred.len() == defer_base;
+            let first_ok = !pv_node && search.team_mode & (if cut_node { 8 } else { 4 }) != 0;
+            sig = crate::lab::sig(early, depth, search.team_mode);
+            search.asked += 1;
+            if (!first || first_ok) && crate::lab::busy(sig, search.nodes) {
+                search.hits += 1;
+                if search.team_mode & 3 == 1 {
+                    search.deferred.push((mv, stage));
+                    continue;
+                }
+                team_extra = 1;
+                sig = 0;
+            } else if !crate::lab::mark(sig) {
+                sig = 0;
+            }
+        }
+
         // Let the next quiet's entries arrive while this move is searched: the
         // request at the top of the loop comes too late to hide main memory.
         // Only on Apple's CPUs (-3% time) and those with the AVX-512 kernels,
@@ -2860,6 +2981,7 @@ fn negamax_body(
             } else {
                 0
             };
+            let reduction = if team_extra > 0 && depth - 1 - reduction > 1 { reduction + 1 } else { reduction };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -2919,6 +3041,9 @@ fn negamax_body(
         rep_stack.pop();
         board.undo_move(mv, undo);
 
+        if sig != 0 {
+            crate::lab::unmark(sig);
+        }
         if search.stop {
             cold_path();
             return 0;
@@ -2932,6 +3057,9 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if may_defer {
+                search.deferred.truncate(defer_base);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2991,6 +3119,9 @@ fn negamax_body(
         idx += 1;
     }
 
+    if may_defer {
+        search.deferred.truncate(defer_base);
+    }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
