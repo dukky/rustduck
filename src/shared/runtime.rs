@@ -241,17 +241,22 @@ impl<'r> Searcher<'_, 'r> {
         self.engine.corr.prefetch(&idx);
         Corr { idx, eval: 0 }
     }
+    /// The net's value corrected by what the node's correction entries have learnt and tightened by the table's entry.
     #[inline(always)]
-    pub(crate) fn corrected(&mut self, c: &mut Corr, v: Eval) -> i32 {
-        c.eval = self.engine.corr.apply(&c.idx, scale_static_eval(self.board, v, &self.engine.search_params));
-        c.eval
+    pub(crate) fn static_eval(&mut self, c: &mut Corr, raw: Eval, tt: Entry) -> Eval {
+        c.eval = self.engine.corr.apply(&c.idx, scale_static_eval(self.board, raw, &self.engine.search_params));
+        super::shared_rules::refined(tt, c.eval, Ply(self.ply as i32), self.clock())
     }
     #[inline(always)]
     pub(crate) fn correct(&mut self, c: &Corr, depth: Depth, best: i32, best_move: Option<Move>, bound: Bound) {
         update_correction(self.engine, self.board, &c.idx, depth, best, best_move, c.eval, bound);
     }
+    /// The net's value of the position: from the table's entry, the evaluation cache or the net.
     #[inline(always)]
-    pub(crate) fn eval(&mut self) -> Eval { self.engine.eval_cache.eval(self.board, self.key) }
+    pub(crate) fn eval(&mut self, tt: Entry) -> Eval {
+        if tt.is_some() && tt_eval(tt) != NONE { return tt_eval(tt); }
+        self.engine.eval_cache.eval(self.board, self.key)
+    }
     #[inline(always)]
     pub(crate) fn eval_child(&mut self) -> Eval { self.engine.eval_cache.eval(self.board, self.key) }
     #[inline(always)]
