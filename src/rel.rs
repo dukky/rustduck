@@ -22,7 +22,7 @@
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
 
-use crate::bitboard::{king_attacks, knight_attacks, pawn_attackers, BoardBB};
+use crate::bitboard::{king_attacks, BoardBB};
 #[cfg(not(target_feature = "avx2"))]
 use crate::bitboard::{bishop_attacks, rook_attacks};
 use crate::hugemem::HugeBuf;
@@ -180,7 +180,26 @@ impl Extra {
         }
     }
 
+    /// Adds this part to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+    #[inline(always)]
+    pub(crate) fn to(&self, acc: &mut [i16; H], out: bool) {
+        if !ON {
+            return;
+        }
+        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
+        let each = |v: &mut [i16], x: &[i16]| {
+            for (v, &x) in v[..n].iter_mut().zip(x) {
+                *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
+            }
+        };
+        each(acc, &self.0);
+        if n < COLS {
+            each(&mut acc[H / 2..], &self.0[n..]);
+        }
+    }
+
     /// The accumulator with this part.
+    #[allow(dead_code)]
     pub(crate) fn plus(&self, acc: &[i16; H]) -> [i16; H] {
         let mut v = *acc;
         let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
@@ -220,7 +239,7 @@ pub(crate) struct Rows {
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
 #[cfg(target_arch = "x86_64")]
 fn own_order() -> bool {
-    cfg!(target_feature = "avx2") || fast::enabled()
+    fast::enabled()
 }
 
 /// Where a relation's row is in `Rows`.
@@ -476,12 +495,13 @@ type Codes = [u8; 64];
 const _: () = assert!(std::mem::size_of::<Option<Piece>>() == 2 && std::mem::offset_of!(Piece, color) == 0 && std::mem::offset_of!(Piece, kind) == 1);
 
 #[inline(always)]
-fn codes(squares: &[Option<Piece>; 64], out: &mut Codes) {
+fn codes(b: &BoardBB, squares: &[Option<Piece>; 64], out: &mut Codes) {
     #[cfg(target_arch = "x86_64")]
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
-        return unsafe { fast::codes(squares, out) };
+        return unsafe { fast::codes(b, out) };
     }
+    let _ = b;
     #[cfg(target_feature = "avx2")]
     // SAFETY: AVX2 is enabled for the whole build; a square is two bytes, colour and kind (asserted above).
     unsafe {
@@ -503,8 +523,7 @@ fn codes(squares: &[Option<Piece>; 64], out: &mut Codes) {
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Seen {
-    /// Attack sets of the pieces by square. Empty squares hold anything; without AVX-512 (`fast`) so do pawns' and
-    /// kings', which need no memory.
+    /// Attack sets of the pieces by square. Empty squares hold anything.
     att: [u64; 64],
     codes: Codes,
     occ: u64,
@@ -630,7 +649,7 @@ impl State {
         let new = unsafe { &mut (*ply).seen[((*ply).last & 1) ^ 1] };
         new.occ = b.occ[0] | b.occ[1];
         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
-        codes(squares, &mut new.codes);
+        codes(b, squares, &mut new.codes);
         new.mirror = mirror;
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
@@ -642,13 +661,12 @@ impl State {
                 (from, old, at) = (below, below.last(), than);
             }
         }
-        let moved = attack_sets(b, old, at, new);
-        let new = &*new;
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
+        find(b, old, at, new, flip, l);
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
-            differences(rows, b, old, new, at, moved, flip, l);
+            l.listed(rows);
             for p in 0..2 {
                 if same[p] {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
@@ -659,7 +677,8 @@ impl State {
             if !same[p] {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
-                differences(rows, b, seen, new, changed(seen, new), !0, flip, l);
+                differences(seen, new, flip, l);
+                l.listed(rows);
                 unsafe {
                     l.apply(rows, p, sum, sum);
                     (*ply).sum[p] = *sum;
@@ -680,13 +699,14 @@ impl Lists {
         unsafe { rows.sum(from, to, Found { subs, adds }) }
     }
 
-    /// Once the rows are found: starts loading them.
+    /// Once the rows are found: starts loading those to add. Those to subtract were added not long ago: 98% of them are
+    /// among the last 512 rows used, against 70% of the others.
     #[inline(always)]
     fn listed(&mut self, rows: &Rows) {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
-            row[..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
+            row[self.gone..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
         }
     }
 }
@@ -694,20 +714,17 @@ impl Lists {
 const NOT_A: u64 = !0x0101_0101_0101_0101;
 const NOT_H: u64 = !0x8080_8080_8080_8080;
 
-/// Fills `new.att` (see there) from that of `old`, which differs on the squares `at`. A set can only have changed if it
-/// held one of these squares. Returns the knights and sliders of which that is true, or which stand on one.
+/// The relations of `old` that `new` lacks and the reverse, into `l`; `at`: where the two boards differ. A relation whose
+/// victim or attacker was replaced by another piece is in both. Fills `new.att` (see there) on the way: a set can only
+/// have changed if it held a square that did, so the others are copied, and their pieces have the same relations.
 #[inline(always)]
-fn attack_sets(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen) -> u64 {
+fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &mut Lists) {
     #[cfg(target_arch = "x86_64")]
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
-        return unsafe { fast::attack_sets(b, old, at, new) };
+        return unsafe { fast::find(b, old, at, new, flip, l) };
     }
-    attack_sets_plain(b, old, at, new)
-}
-
-fn attack_sets_plain(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen) -> u64 {
-    let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
+    let _ = b;
     #[cfg(target_feature = "avx2")]
     // SAFETY: AVX2 is enabled for the whole build; 16 vectors are the 64 sets.
     let untouched = unsafe {
@@ -728,41 +745,18 @@ fn attack_sets_plain(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen) -> u64 {
         new.att = old.att;
         (0..64).fold(0, |m, s| m | ((old.att[s] & at == 0) as u64) << s)
     };
-    let moved = (both(1) | both(2) | both(3) | both(4)) & (at | !untouched);
-    let mut x = moved & at & both(1);
-    while x != 0 {
-        let s = x.trailing_zeros() as usize;
-        x &= x - 1;
-        new.att[s] = knight_attacks(s);
-    }
-    let (diag, ortho) = (both(2) | both(4), both(3) | both(4));
-    x = moved & (diag | ortho);
-    while x != 0 {
-        let s = x.trailing_zeros() as usize;
-        x &= x - 1;
-        let k = (diag >> s & 1 | (ortho >> s & 1) << 1) as usize;
-        #[cfg(target_feature = "avx2")]
-        let a = crate::bitboard::slider_attacks(s, k, new.occ);
-        #[cfg(not(target_feature = "avx2"))]
-        let a = if k & 1 != 0 { bishop_attacks(s, new.occ) } else { 0 } | if k & 2 != 0 { rook_attacks(s, new.occ) } else { 0 };
-        new.att[s] = a;
-    }
-    moved
+    differences_plain::<true>(old, new, at, old.occ & !untouched | at, flip, l);
 }
 
-/// The relations of `old` that `new` lacks and the reverse, into `l`. A relation whose victim or attacker was replaced
-/// by another piece is in both. `at`: where the two boards differ; `moved`: the knights and sliders to look at.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn differences(rows: &Rows, b: &BoardBB, old: &Seen, new: &Seen, at: u64, moved: u64, flip: [usize; 2], l: &mut Lists) {
+/// `find` for two boards whose attack sets are both known.
+fn differences(old: &Seen, new: &mut Seen, flip: [usize; 2], l: &mut Lists) {
+    let at = changed(old, new);
     #[cfg(target_arch = "x86_64")]
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
-        unsafe { fast::differences(old, new, at, flip, l) };
-        return l.listed(rows);
+        return unsafe { fast::differences(old, new, at, flip, l) };
     }
-    differences_plain(b, old, new, at, moved, flip, l);
-    l.listed(rows);
+    differences_plain::<false>(old, new, at, old.occ | new.occ, flip, l);
 }
 
 /// The squares whose piece changed.
@@ -784,127 +778,39 @@ fn changed(old: &Seen, new: &Seen) -> u64 {
     m & (old.occ & new.occ) | (old.occ ^ new.occ)
 }
 
-fn differences_plain(b: &BoardBB, old: &Seen, new: &Seen, at: u64, moved: u64, flip: [usize; 2], l: &mut Lists) {
-    // What went and what came, by attacker. Branches on whether something did are hard to predict: appended always,
-    // counted if so.
+/// `look`: the squares of all pieces whose relations may differ. `SETS`: works out their attack sets first.
+#[inline(always)]
+fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists) {
+    // What went and what came, by attacker. Branches on whether something did, or on the kind of a piece, are hard to
+    // predict: appended always and counted if so, and one way for all kinds.
     let (mut gone, mut came) = (Changes::new(), Changes::new());
-    let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
-    // Knights and sliders of the new board: their sets are compared.
-    let mut x = moved & (both(1) | both(2) | both(3) | both(4));
+    let mut x = look;
     while x != 0 {
         let s = x.trailing_zeros() as usize;
         x &= x - 1;
-        let is = new.att[s] & new.victims;
-        let was = old.att[s] & old.victims & (at >> s & 1).wrapping_sub(1);
-        let stays = was & is & !at;
-        gone.add(s, was ^ stays);
-        came.add(s, is ^ stays);
-    }
-    let mut near = 0;
-    let mut y = at;
-    while y != 0 {
-        let v = y.trailing_zeros() as usize;
-        y &= y - 1;
-        near |= pawn_attackers(0, v) & b.pieces[0][0] | pawn_attackers(1, v) & b.pieces[1][0] | king_attacks(v) & both(5);
-        // What stood here is gone, with all its relations; what came here has new ones, those of knights and sliders
-        // listed above.
-        let on = |s: &Seen| s.victims & (s.occ >> v & 1).wrapping_neg();
-        let (was, is) = (old.codes[v] as usize & 15, new.codes[v] as usize & 15);
-        gone.add(v, (STEPS[was][v] | old.att[v] & FAR[was]) & on(old));
-        came.add(v, STEPS[is][v] & on(new));
-    }
-    // Pawns and kings that stand still and attack a changed square.
-    near &= !at;
-    while near != 0 {
-        let s = near.trailing_zeros() as usize;
-        near &= near - 1;
-        let set = at & STEPS[new.codes[s] as usize & 15][s];
-        gone.add(s, set & old.victims);
-        came.add(s, set & new.victims);
-    }
-    let mut pairs = [const { std::mem::MaybeUninit::uninit() }; 2 * LIST + 8];
-    let g = gone.pairs(&old.codes, &mut pairs, 0);
-    let n = came.pairs(&new.codes, &mut pairs, g);
-    assert!(n <= 2 * LIST);
-    (l.gone, l.n) = (g, n);
-    #[cfg(target_feature = "avx2")]
-    // SAFETY: the first `n` were written; both lists have room for `n` rounded up to 8.
-    unsafe {
-        numbers256(pairs.as_ptr() as *const u32, n, flip, l)
-    };
-    #[cfg(not(target_feature = "avx2"))]
-    for p in 0..2 {
-        for (to, pair) in l.row[p].iter_mut().zip(&pairs[..n]) {
-            // SAFETY: the first `n` were written.
-            let [a, attacker, v, victim] = unsafe { pair.assume_init() }.to_le_bytes().map(|x| x as usize);
-            *to = (file_row(attacker ^ 8 * p, a ^ flip[p], victim ^ 8 * p, v ^ flip[p]) * COLS) as u32;
+        let on = |board: u64| (board >> s & 1).wrapping_neg();
+        if SETS {
+            let code = new.codes[s] as usize & 15;
+            let slides = SLIDES[code] as usize;
+            #[cfg(target_feature = "avx2")]
+            let far = crate::bitboard::slider_attacks(s, slides, new.occ);
+            #[cfg(not(target_feature = "avx2"))]
+            let far = if slides & 1 != 0 { bishop_attacks(s, new.occ) } else { 0 } | if slides & 2 != 0 { rook_attacks(s, new.occ) } else { 0 };
+            new.att[s] = far | STEPS[code][s];
         }
+        let was = old.att[s] & old.victims & on(old.occ);
+        let is = new.att[s] & new.victims & on(new.occ);
+        let stays = was & is & !at & on(!at);
+        gone.add(was ^ stays, old.codes[s] as usize, s, flip);
+        came.add(is ^ stays, new.codes[s] as usize, s, flip);
     }
+    (l.gone, l.n) = (0, 0);
+    gone.rows(&old.codes, flip, l);
+    l.gone = l.n;
+    came.rows(&new.codes, flip, l);
 }
 
-/// `fast::row` for `n` relations (`Changes::pairs`) and both perspectives, eight at a time.
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-#[inline(always)]
-unsafe fn numbers256(pairs: *const u32, n: usize, flip: [usize; 2], l: &mut Lists) {
-    use std::arch::x86_64::*;
-    #[repr(C, align(16))]
-    struct T([u8; 16]);
-    /// Tables by code: `fast::FIRST` / 64, `fast::LOG`, `fast::BITS` with its bit 15 as bit 7, `VICTIM`.
-    static BY_CODE: [T; 4] = {
-        let mut t = [const { T([0; 16]) }; 4];
-        let mut i = 0;
-        while i < 16 {
-            t[0].0[i] = (fast::FIRST.0[i] / 64) as u8;
-            t[1].0[i] = fast::LOG.0[i] as u8;
-            t[2].0[i] = (fast::BITS.0[i] & 31 | fast::BITS.0[i] >> 15 << 7) as u8;
-            t[3].0[i] = VICTIM[i];
-            i += 1;
-        }
-        t
-    };
-    static STEP: [T; 2] = [T(fast::PART), T(fast::STEPS_BY_PARTS)];
-    // SAFETY: AVX2 is enabled for the whole build; loads and stores per the caller.
-    unsafe {
-        let table = |t: &T| _mm256_broadcastsi128_si256(_mm_load_si128(t.0.as_ptr() as *const __m128i));
-        let [first, log, bits, victims] = [0, 1, 2, 3].map(|i| table(&BY_CODE[i]));
-        let (part, steps) = (table(&STEP[0]), table(&STEP[1]));
-        let set = |x: u32| _mm256_set1_epi32(x as i32);
-        let (low, high, zero) = (set(0xffff), set(0xffff_0000), _mm256_setzero_si256());
-        for p in 0..2 {
-            let turn = set(flip[p] as u32 * 0x1_0001 | p as u32 * 0x0800_0800);
-            for i in (0..n).step_by(8) {
-                let x = _mm256_xor_si256(_mm256_loadu_si256(pairs.add(i) as *const __m256i), turn);
-                // By halves of each lane: attacker and victim, then files and ranks.
-                let files = _mm256_and_si256(x, set(0x0007_0007));
-                let ranks = _mm256_and_si256(_mm256_srli_epi32::<3>(x), set(0x0007_0007));
-                let v = _mm256_blend_epi16::<0b1010_1010>(_mm256_srli_epi32::<16>(files), ranks);
-                let a = _mm256_blend_epi16::<0b1010_1010>(files, _mm256_slli_epi32::<16>(ranks));
-                let d = _mm256_sub_epi16(v, a);
-                let (df, dr) = (_mm256_slli_epi32::<16>(d), _mm256_and_si256(d, high));
-                let u = _mm256_shuffle_epi8(part, _mm256_and_si256(d, set(0x0007_0007)));
-                let step = _mm256_shuffle_epi8(steps, _mm256_and_si256(_mm256_or_si256(u, _mm256_srli_epi32::<14>(u)), set(15)));
-                let place = _mm256_blendv_epi8(set(24), set(16), _mm256_cmpeq_epi32(df, dr));
-                let place = _mm256_blendv_epi8(place, set(8), _mm256_cmpeq_epi32(df, zero));
-                let place = _mm256_or_si256(place, _mm256_srli_epi32::<16>(ranks));
-                let place = _mm256_blendv_epi8(place, _mm256_and_si256(v, low), _mm256_cmpeq_epi32(dr, zero));
-                // The bytes above the lowest are to read as zero.
-                let attacker = _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi32::<8>(x), set(15)), set(0x8080_8000));
-                let victim = _mm256_or_si256(_mm256_srli_epi32::<24>(x), set(0x8080_8000));
-                let by = |t| _mm256_shuffle_epi8(t, attacker);
-                let bits = by(bits);
-                let place = _mm256_blendv_epi8(place, step, _mm256_srai_epi32::<31>(_mm256_slli_epi32::<24>(bits)));
-                let place = _mm256_and_si256(place, _mm256_and_si256(bits, set(31)));
-                let square = _mm256_sllv_epi32(_mm256_and_si256(x, set(63)), by(log));
-                let pair = _mm256_add_epi32(_mm256_add_epi32(_mm256_slli_epi32::<6>(by(first)), square), place);
-                let ten = _mm256_add_epi32(_mm256_slli_epi32::<3>(pair), _mm256_slli_epi32::<1>(pair));
-                let row = _mm256_add_epi32(ten, _mm256_shuffle_epi8(victims, victim));
-                _mm256_storeu_si256(l.row[p].as_mut_ptr().add(i) as *mut __m256i, _mm256_slli_epi32::<{ COLS.trailing_zeros() as i32 }>(row));
-            }
-        }
-    }
-}
-
-/// Attack sets of pawns and kings by code and square, none for the others.
+/// Attack sets of pawns, knights and kings by code and square, none for the others.
 static STEPS: [[u64; 64]; 16] = {
     let mut t = [[0; 64]; 16];
     let mut s = 0;
@@ -912,65 +818,81 @@ static STEPS: [[u64; 64]; 16] = {
         // `reach` has no pawns on the first and last rank.
         t[0][s] = reach(0, s);
         t[8][s] = reach(6, s);
+        (t[1][s], t[9][s]) = (reach(1, s), reach(1, s));
         (t[5][s], t[13][s]) = (reach(5, s), reach(5, s));
         s += 1;
     }
     t
 };
-/// All ones for knights and sliders, by code.
-const FAR: [u64; 16] = {
-    let mut t = [0; 16];
+/// By code: 1 for bishops, 2 rooks, 3 queens.
+const SLIDES: [u8; 16] = [0, 0, 1, 2, 3, 0, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0];
+
+/// What an attacker lost or gained.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Change {
+    victims: u64,
+    /// Its entry in `FROM` from each perspective.
+    from: [&'static From; 2],
+}
+
+struct Changes {
+    of: [std::mem::MaybeUninit<Change>; 65],
+    n: usize,
+}
+
+/// By code and perspective: what the victim adds to the byte a row starts at.
+const BY_VICTIM: [[u32; 2]; 16] = {
+    let mut t = [[0; 2]; 16];
     let mut i = 0;
     while i < 16 {
-        if matches!(i % 8, 1..=4) {
-            t[i] = !0;
-        }
+        t[i] = [VICTIM[i] as u32 * COLS as u32, VICTIM[i ^ 8] as u32 * COLS as u32];
         i += 1;
     }
     t
 };
 
-/// Attackers and the victims they lost or gained.
-struct Changes {
-    of: [std::mem::MaybeUninit<(u64, usize)>; 200],
-    n: usize,
-}
-
 impl Changes {
     #[inline(always)]
     fn new() -> Self {
-        Changes { of: [const { std::mem::MaybeUninit::uninit() }; 200], n: 0 }
+        Changes { of: [const { std::mem::MaybeUninit::uninit() }; 65], n: 0 }
     }
 
     #[inline(always)]
-    fn add(&mut self, s: usize, set: u64) {
-        self.of[self.n].write((set, s));
-        self.n += (set != 0) as usize;
+    fn add(&mut self, victims: u64, code: usize, s: usize, flip: [usize; 2]) {
+        let from = [0, 1].map(|p| &FROM[(code ^ 8 * p) & 15][(s ^ flip[p]) & 63]);
+        // SAFETY: `differences_plain` adds at most one entry for each of 64 squares.
+        unsafe { self.of.get_unchecked_mut(self.n) }.write(Change { victims, from });
+        self.n += (victims != 0) as usize;
     }
 
-    /// Writes the pairs, as square and code of the attacker and of the victim, a byte each, from entry `i` on; returns the
-    /// entry behind them.
+    /// Appends the rows (`file_row`) of all of them to the lists. A number at a time: vectors would have to wait for what
+    /// is written here piece by piece.
     #[inline(always)]
-    fn pairs(&mut self, codes: &Codes, to: &mut [std::mem::MaybeUninit<u32>; 2 * LIST + 8], mut i: usize) -> usize {
-        // SAFETY: the first `n` entries were written, and entry `n` is written here. A set in them is not empty, and has at
-        // most 8 squares; at most 64 attackers are listed.
+    fn rows(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists) {
+        // SAFETY: the first `n` entries were written, and entry `n` is written here, `n` being at most 64. A set in them is
+        // not empty, and has at most 8 squares, so there is room in the lists.
         unsafe {
-            self.of[self.n].write((0, 0));
-            debug_assert!(self.n <= 64);
-            let (mut e, mut left) = (0, self.of[0].assume_init().0);
+            self.of.get_unchecked_mut(self.n).write(Change { victims: 0, from: [&FROM[0][0]; 2] });
+            let mut i = l.n;
+            let mut e = self.of.as_ptr() as *const Change;
+            let mut left = (*e).victims;
             while left != 0 {
-                let (a, v) = (self.of.get_unchecked(e).assume_init().1 & 63, left.trailing_zeros() as usize);
-                let of = |s: usize| s as u32 | (*codes.get_unchecked(s) as u32) << 8;
-                to.get_unchecked_mut(i).write(of(a) | of(v) << 16);
+                let v = left.trailing_zeros() as usize;
+                let victim = &BY_VICTIM[codes[v] as usize & 15];
+                for p in 0..2 {
+                    let f = (*e).from[p];
+                    let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
+                    *l.row.get_unchecked_mut(p).get_unchecked_mut(i) = f.row * COLS as u32 + nth * 10 * COLS as u32 + victim[p];
+                }
                 i += 1;
                 left &= left - 1;
                 // On to the next attacker, without a branch.
-                e += (left == 0) as usize;
-                let next = self.of.get_unchecked(e).assume_init().0;
-                left |= next & ((left == 0) as u64).wrapping_neg();
+                e = e.add((left == 0) as usize);
+                left |= (*e).victims & ((left == 0) as u64).wrapping_neg();
             }
+            l.n = i;
         }
-        i
     }
 }
 
@@ -1029,127 +951,134 @@ mod fast {
         }
         A(t)
     };
-    /// Attack sets by square: white pawns, black pawns, kings.
-    static STEPS: A<[[u64; 64]; 3]> = {
-        let mut t = [[0; 64]; 3];
-        let mut s = 0;
-        while s < 64 {
-            t[0][s] = (1u64 << s << 7) & NOT_H | (1u64 << s << 8 << 1) & NOT_A;
-            t[1][s] = (1u64 << s >> 8 >> 1) & NOT_H | (1u64 << s >> 7) & NOT_A;
-            t[2][s] = reach(5, s);
-            s += 1;
-        }
-        A(t)
-    };
-
-    /// `super::codes` with one store: 64 bytes are read back at once.
-    #[target_feature(enable = "avx512f,avx512bw,avx512vbmi")]
+    /// `super::codes`, from the bitboards: loads of many squares would wait for the stores of a move just made.
+    #[target_feature(enable = "avx512f,avx512bw")]
     #[inline]
-    pub(super) unsafe fn codes(squares: &[Option<Piece>; 64], out: &mut Codes) {
-        // SAFETY: the features are enabled; a square is two bytes.
+    pub(super) unsafe fn codes(b: &BoardBB, out: &mut Codes) {
+        let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
+        let set = |x: i8| _mm512_set1_epi8(x);
+        let (n, r, q, k) = (both(1), both(3), both(4), both(5));
+        let v = _mm512_maskz_mov_epi8(n | r | k, set(1));
+        let v = unsafe { plus(v, both(2) | r, 2) };
+        let v = unsafe { plus(v, q | k, 4) };
+        let v = unsafe { plus(v, b.occ[1], 8) };
+        // SAFETY (all): the features are enabled; `out` is 64 bytes.
+        unsafe { _mm512_storeu_si512(out.as_mut_ptr() as *mut __m512i, v) };
+    }
+
+    /// `v`, plus `x` in the bytes `m`.
+    #[target_feature(enable = "avx512f,avx512bw")]
+    #[inline]
+    unsafe fn plus(v: __m512i, m: u64, x: i8) -> __m512i {
+        _mm512_mask_add_epi8(v, m, v, _mm512_set1_epi8(x))
+    }
+
+    /// `super::find`, eight pieces at a time.
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
+    pub(super) unsafe fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &mut Lists) {
+        // SAFETY: the features are enabled; the tables and the sets are 64-byte aligned, squares are below 64.
         unsafe {
-            let k = _mm512_set1_epi16(i16::from_le_bytes([8, 1]));
-            let half = |i: usize| _mm512_maddubs_epi16(_mm512_loadu_si512((squares.as_ptr() as *const __m512i).add(i)), k);
-            let even = _mm512_add_epi8(_mm512_load_si512(SQ.0.as_ptr() as *const __m512i), _mm512_load_si512(SQ.0.as_ptr() as *const __m512i));
-            _mm512_storeu_si512(out.as_mut_ptr() as *mut __m512i, _mm512_permutex2var_epi8(half(0), even, half(1)));
+            let load = |p: *const u8| _mm512_load_si512(p as *const __m512i);
+            let set = |x: u64| _mm512_set1_epi64(x as i64);
+            let mut touched = 0u64;
+            for r in 0..8 {
+                let v = _mm512_load_si512(old.att.as_ptr().add(8 * r) as *const __m512i);
+                _mm512_store_si512(new.att.as_mut_ptr().add(8 * r) as *mut __m512i, v);
+                // Turned, not shifted into place: the compiler would collect eight masks in a vector.
+                touched = (touched | _mm512_test_epi64_mask(v, set(at)) as u64).rotate_right(8);
+            }
+            // The squares to look at, and by those in order: which hold what.
+            let look = touched & old.occ | at;
+            let n = look.count_ones();
+            let of = |m: u64| _pext_u64(m, look);
+            let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
+            let (white, black, knights, kings) = (of(b.pieces[0][0]), of(b.pieces[1][0]), of(both(1)), of(both(5)));
+            let (diag, ortho) = (of(both(2) | both(4)), of(both(3) | both(4)));
+            let (before, after, still) = (of(old.occ), of(new.occ), of(!at));
+            let mut squares = _mm512_maskz_compress_epi8(look, load(SQ.0.as_ptr()));
+            let mut sets = std::mem::MaybeUninit::<Sets>::uninit();
+            let sets = &mut *sets.as_mut_ptr();
+            _mm512_store_si512(sets.squares.as_mut_ptr() as *mut __m512i, squares);
+            let ranks = load(RANKS.0.as_ptr());
+            // Mirrors every rank: bit i of each byte to bit 7 - i.
+            let mirror = |v| _mm512_gf2p8affine_epi64_epi8::<0>(v, set(0x8040_2010_0804_0201));
+            let turn = |v| _mm512_shuffle_epi8(v, ranks);
+            let line = |t: &[u64; 16], i| {
+                let p = t.as_ptr() as *const u8;
+                _mm512_permutex2var_epi64(load(p), i, load(p.add(64)))
+            };
+            let mut any = [0u64; 2];
+            let mut i = 0;
+            loop {
+                let of = |m: u64| (m >> i) as u8;
+                let sq = _mm512_cvtepu8_epi64(_mm512_castsi512_si128(squares));
+                let (f, r) = (_mm512_and_si512(sq, set(7)), _mm512_srli_epi64::<3>(sq));
+                let bit = _mm512_sllv_epi64(set(1), sq);
+                let free = _mm512_andnot_si512(bit, set(new.occ));
+                // As `bitboard::along`: taking the piece's bit from the blockers changes the squares up to the first
+                // one; with the squares of the line in reverse order the same finds those below.
+                macro_rules! along {
+                    ($line:expr, $rev:expr) => {{
+                        let line = $line;
+                        let x = _mm512_and_si512(free, line);
+                        let up = _mm512_sub_epi64(x, bit);
+                        let down = $rev(_mm512_sub_epi64($rev(x), $rev(bit)));
+                        // (up ^ down) & line
+                        _mm512_ternarylogic_epi64::<0b0010_1000>(up, down, line)
+                    }};
+                }
+                let a0 = along!(line(&DIAG.0[0], _mm512_sub_epi64(r, f)), turn);
+                let a1 = along!(line(&DIAG.0[1], _mm512_add_epi64(r, f)), turn);
+                let a2 = along!(_mm512_sllv_epi64(set(!NOT_A), f), turn);
+                let a3 = along!(_mm512_sllv_epi64(set(0xff), _mm512_andnot_si512(set(7), sq)), mirror);
+                // The squares other pieces reach from c3, moved; the two files none of them reaches hold what wrapped.
+                let jumps = set(0x0000_000A_1100_110A);
+                let jumps = _mm512_mask_mov_epi64(jumps, of(white), set(0x0A00_0000));
+                let jumps = _mm512_mask_mov_epi64(jumps, of(black), set(0x0A00));
+                let jumps = _mm512_mask_mov_epi64(jumps, of(kings), set(0x0E0A_0E00));
+                let from = set(18);
+                let near = _mm512_mask_blend_epi64(_mm512_test_epi64_mask(sq, set(4)), set(0x3F3F_3F3F_3F3F_3F3F), set(0xFCFC_FCFC_FCFC_FCFC));
+                let (up, down) = (_mm512_sllv_epi64(jumps, _mm512_sub_epi64(sq, from)), _mm512_srlv_epi64(jumps, _mm512_sub_epi64(from, sq)));
+                // (up | down) & near
+                let mut a = _mm512_maskz_ternarylogic_epi64::<0b1010_1000>(of(knights | white | black | kings), up, down, near);
+                a = _mm512_mask_ternarylogic_epi64::<0b1111_1110>(a, of(diag), a0, a1);
+                a = _mm512_mask_ternarylogic_epi64::<0b1111_1110>(a, of(ortho), a2, a3);
+                _mm512_mask_i64scatter_epi64::<8>(new.att.as_mut_ptr() as *mut _, of(after), sq, a);
+                let was = _mm512_mask_i64gather_epi64::<8>(_mm512_setzero_si512(), of(before), sq, old.att.as_ptr() as *const _);
+                let (was, is) = (_mm512_and_si512(was, set(old.victims)), _mm512_and_si512(a, set(new.victims)));
+                sets.put(i, was, is, of(still), at, &mut any);
+                i += 8;
+                if i >= n as usize {
+                    break;
+                }
+                crate::cold_path();
+                squares = _mm512_alignr_epi64::<1>(squares, squares);
+            }
+            list(sets, any, old, new, flip, l);
         }
     }
 
-    /// `attack_sets_plain`, eight pieces at a time, and the sets of pawns and kings.
-    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
-    pub(super) unsafe fn attack_sets(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen) -> u64 {
-        let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
-        let (knights, bishops, rooks, queens) = (both(1), both(2), both(3), both(4));
-        let mut touched = 0u64;
-        for r in 0..8 {
-            // SAFETY: the features are enabled; a whole eighth of the sets.
-            let m = unsafe { _mm512_test_epi64_mask(_mm512_load_si512(old.att.as_ptr().add(8 * r) as *const __m512i), _mm512_set1_epi64(at as i64)) };
-            touched = (touched | m as u64).rotate_right(8);
-        }
-        let all = (knights | bishops | rooks | queens) & (touched | at);
-        let n = all.count_ones();
-        // SAFETY: the features are enabled; the tables are 64-byte aligned.
-        unsafe {
-            let load = |p: *const u8| _mm512_load_si512(p as *const __m512i);
-            let steps = STEPS.0.as_ptr() as *const u8;
-            // In registers all the way: loads that straddle two fresh stores would wait for both to leave the store queue.
-            let mut sets = [_mm512_setzero_si512(); 2];
-            let slow = n > 16;
-            if slow {
-                crate::cold_path();
-                attack_sets_plain(b, old, at, new);
-            } else {
-                let occ = new.occ;
-                // Bit i: about the i-th of these pieces in square order.
-                let of = |m: u64| _pext_u64(m, all) as u32;
-                let (kn, kd, ko) = (of(knights), of(bishops | queens), of(rooks | queens));
-                let squares = _mm512_castsi512_si128(_mm512_maskz_compress_epi8(all, load(SQ.0.as_ptr())));
-                let ranks = load(RANKS.0.as_ptr());
-                let set = |x: u64| _mm512_set1_epi64(x as i64);
-                // Mirrors every rank: bit i of each byte to bit 7 - i.
-                let mirror = |v| _mm512_gf2p8affine_epi64_epi8::<0>(v, _mm512_set1_epi64(0x8040_2010_0804_0201u64 as i64));
-                let batch = |sq8: __m128i, i: u32| -> __m512i {
-                    let (kn, kd, ko) = ((kn >> i) as u8, (kd >> i) as u8, (ko >> i) as u8);
-                    let sq = _mm512_cvtepu8_epi64(sq8);
-                    let (f, r) = (_mm512_and_si512(sq, set(7)), _mm512_srli_epi64::<3>(sq));
-                    let bit = _mm512_sllv_epi64(set(1), sq);
-                    let free = _mm512_andnot_si512(bit, set(occ));
-                    // As `bitboard::along`: taking the piece's bit from the blockers changes the squares up to the first
-                    // one; with the squares of the line in reverse order the same finds those below.
-                    macro_rules! along {
-                        ($line:expr, $rev:expr) => {{
-                            let line = $line;
-                            let x = _mm512_and_si512(free, line);
-                            let up = _mm512_sub_epi64(x, bit);
-                            let down = $rev(_mm512_sub_epi64($rev(x), $rev(bit)));
-                            // (up ^ down) & line
-                            _mm512_ternarylogic_epi64::<0b0010_1000>(up, down, line)
-                        }};
-                    }
-                    let turn = |v| _mm512_shuffle_epi8(v, ranks);
-                    let line = |t: &[u64; 16], i| {
-                        let p = t.as_ptr() as *const u8;
-                        _mm512_permutex2var_epi64(load(p), i, load(p.add(64)))
-                    };
-                    let a0 = along!(line(&DIAG.0[0], _mm512_sub_epi64(r, f)), turn);
-                    let a1 = along!(line(&DIAG.0[1], _mm512_add_epi64(r, f)), turn);
-                    let a2 = along!(_mm512_sllv_epi64(set(!NOT_A), f), turn);
-                    let a3 = along!(_mm512_sllv_epi64(set(0xff), _mm512_andnot_si512(set(7), sq)), mirror);
-                    // The knight's squares from c3, moved; the two or three files it cannot reach hold what wrapped.
-                    let (from, jumps) = (set(18), set(0x0000_000A_1100_110A));
-                    let near = _mm512_mask_blend_epi64(_mm512_test_epi64_mask(sq, set(4)), set(0x3F3F_3F3F_3F3F_3F3F), set(0xFCFC_FCFC_FCFC_FCFC));
-                    let (up, down) = (_mm512_sllv_epi64(jumps, _mm512_sub_epi64(sq, from)), _mm512_srlv_epi64(jumps, _mm512_sub_epi64(from, sq)));
-                    // (up | down) & near
-                    let mut a = _mm512_maskz_ternarylogic_epi64::<0b1010_1000>(kn, up, down, near);
-                    a = _mm512_mask_ternarylogic_epi64::<0b1111_1110>(a, kd, a0, a1);
-                    _mm512_mask_ternarylogic_epi64::<0b1111_1110>(a, ko, a2, a3)
-                };
-                sets[0] = batch(squares, 0);
-                if n > 8 {
-                    sets[1] = batch(_mm_srli_si128::<8>(squares), 8);
-                }
-            }
-            // By square, a rank at a time.
-            let (wp, bp, kings) = (b.pieces[0][0], b.pieces[1][0], both(5));
-            let mut nth = _mm512_setr_epi64(0, 1, 2, 3, 4, 5, 6, 7);
-            for r in 0..8 {
-                let of = |m: u64| (m >> (8 * r)) as u8;
-                let to = new.att.as_mut_ptr().add(8 * r);
-                let was = _mm512_load_si512(old.att.as_ptr().add(8 * r) as *const __m512i);
-                let v = if slow {
-                    _mm512_loadu_si512(to as *const __m512i)
-                } else {
-                    let i = _mm512_maskz_expand_epi64(of(all), nth);
-                    nth = _mm512_add_epi64(nth, _mm512_set1_epi64(of(all).count_ones() as i64));
-                    _mm512_mask_mov_epi64(was, of(all), _mm512_permutex2var_epi64(sets[0], i, sets[1]))
-                };
-                let v = _mm512_mask_load_epi64(v, of(wp), steps.add(64 * r) as *const i64);
-                let v = _mm512_mask_load_epi64(v, of(bp), steps.add(512 + 64 * r) as *const i64);
-                let v = _mm512_mask_load_epi64(v, of(kings), steps.add(1024 + 64 * r) as *const i64);
-                _mm512_storeu_si512(to as *mut __m512i, v);
+    /// Attackers by number: their squares, and what each lost and gained.
+    #[repr(C, align(64))]
+    struct Sets {
+        of: [[u64; 64]; 2],
+        squares: [u8; 64],
+    }
+
+    impl Sets {
+        /// Attackers `i` to `i + 7`: the victims they had and have, and which of them `still` stand there.
+        #[target_feature(enable = "avx512f,avx512dq")]
+        #[inline]
+        unsafe fn put(&mut self, i: usize, was: __m512i, is: __m512i, still: u8, at: u64, any: &mut [u64; 2]) {
+            // was & is & !at.
+            let stays = _mm512_maskz_ternarylogic_epi64::<0b0100_0000>(still, was, is, _mm512_set1_epi64(at as i64));
+            for (k, v) in [was, is].into_iter().enumerate() {
+                let v = _mm512_andnot_si512(stays, v);
+                // SAFETY: `i` is at most 56.
+                unsafe { _mm512_store_si512(self.of[k].as_mut_ptr().add(i) as *mut __m512i, v) };
+                any[k] |= (_mm512_test_epi64_mask(v, v) as u64) << i;
             }
         }
-        all
     }
 
     /// Our own order of the rows: a row's number from sums and small tables. By code: the first pair of an attacker, the
@@ -1276,31 +1205,34 @@ mod fast {
         }
     }
 
-    /// `differences_plain` on the sets of all pieces, a rank at a time.
+    /// `super::differences`, a rank at a time.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512vbmi,avx512vbmi2,bmi1,bmi2,popcnt,lzcnt")]
     pub(super) unsafe fn differences(old: &Seen, new: &Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
         // SAFETY: the features are enabled; all loads are of whole arrays' eighths.
         unsafe {
-            let still = old.occ & !at;
-            let (vo, vn, moved) = (_mm512_set1_epi64(old.victims as i64), _mm512_set1_epi64(new.victims as i64), _mm512_set1_epi64(at as i64));
-            let mut sets = std::mem::MaybeUninit::<A<[[u64; 64]; 2]>>::uninit();
+            let mut sets = std::mem::MaybeUninit::<Sets>::uninit();
             let sets = &mut *sets.as_mut_ptr();
+            sets.squares = SQ.0;
             let mut any = [0u64; 2];
             for r in 0..8 {
-                let of = |m: u64| (m >> (8 * r)) as u8;
-                let get = |p: &Seen| _mm512_loadu_si512(p.att.as_ptr().add(8 * r) as *const __m512i);
-                let was = _mm512_maskz_and_epi64(of(old.occ), get(old), vo);
-                let is = _mm512_maskz_and_epi64(of(new.occ), get(new), vn);
-                // was & is & !moved, for pieces that stand still.
-                let stays = _mm512_maskz_ternarylogic_epi64::<0b0100_0000>(of(still), was, is, moved);
-                for (k, v) in [was, is].into_iter().enumerate() {
-                    let v = _mm512_andnot_si512(stays, v);
-                    _mm512_store_si512(sets.0[k].as_mut_ptr().add(8 * r) as *mut __m512i, v);
-                    // Turned, not shifted into place: the compiler would collect eight masks in a vector.
-                    any[k] = (any[k] | _mm512_test_epi64_mask(v, v) as u64).rotate_right(8);
-                }
+                let get = |p: &Seen| {
+                    let v = _mm512_load_si512(p.att.as_ptr().add(8 * r) as *const __m512i);
+                    _mm512_maskz_and_epi64((p.occ >> (8 * r)) as u8, v, _mm512_set1_epi64(p.victims as i64))
+                };
+                sets.put(8 * r, get(old), get(new), (!at >> (8 * r)) as u8, at, &mut any);
             }
-            // The pairs of squares, those of the old board first, put together in registers (see `attack_sets`).
+            list(sets, any, old, new, flip, l);
+        }
+    }
+
+    /// The rows of all pairs in `sets`, into `l`; `any`: which of the sets are not empty.
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512vbmi,avx512vbmi2,bmi1,bmi2,popcnt,lzcnt")]
+    #[inline]
+    unsafe fn list(sets: &Sets, any: [u64; 2], old: &Seen, new: &Seen, flip: [usize; 2], l: &mut Lists) {
+        // SAFETY: the features are enabled.
+        unsafe {
+            // The pairs of squares, those of the old board first, put together in registers: loads that straddle fresh
+            // stores would wait for all of them to leave the store queue.
             let squares = _mm512_load_si512(SQ.0.as_ptr() as *const __m512i);
             let zero = _mm512_setzero_si512();
             let (mut a, mut v) = (zero, zero);
@@ -1310,9 +1242,9 @@ mod fast {
             for k in 0..2 {
                 let mut x = any[k];
                 while x != 0 {
-                    let s = x.trailing_zeros() as usize;
+                    let s = x.trailing_zeros() as usize & 63;
                     x &= x - 1;
-                    let set = sets.0[k][s];
+                    let set = sets.of[k][s];
                     // At most eight: a piece attacks no more occupied squares.
                     let m = set.count_ones() as usize;
                     if n + m > 64 {
@@ -1322,7 +1254,7 @@ mod fast {
                     }
                     let places = _bzhi_u64(!0, m as u32) << n;
                     v = _mm512_mask_expand_epi8(v, places, _mm512_maskz_compress_epi8(set, squares));
-                    a = _mm512_mask_mov_epi8(a, places, _mm512_set1_epi8(s as i8));
+                    a = _mm512_mask_mov_epi8(a, places, _mm512_set1_epi8(sets.squares[s] as i8));
                     n += m;
                 }
                 if k == 0 {

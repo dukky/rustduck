@@ -2217,10 +2217,16 @@ impl<L: Layout> NnueState<L> {
         }
         drop(stack);
         self.materialise();
-        let accs = self.accs.borrow();
+        let accs = &mut *self.accs.borrow_mut();
         match rel {
             None => evaluate_acc(net, &accs[self.top], stm, pieces),
-            Some(r) => evaluate_acc(net, &Accumulator { v: [0, 1].map(|p| r[p].plus(&accs[self.top].v[p])) }, stm, pieces),
+            Some(r) => {
+                let acc = &mut accs[self.top];
+                [0, 1].map(|p| r[p].to(&mut acc.v[p], false));
+                let e = evaluate_acc(net, acc, stm, pieces);
+                [0, 1].map(|p| r[p].to(&mut acc.v[p], true));
+                e
+            }
         }
     }
 }
@@ -2409,12 +2415,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
             if let Some(a) = act.as_deref_mut() {
                 // SAFETY: set by `evaluate_with` for this evaluation.
-                let v = unsafe { &*a.rel[half] }.plus(&dst.acc.v[pi]);
-                if EVAL {
-                    sum += simd::screlu_dot(&v, &w.w);
-                }
+                let rel = unsafe { &*a.rel[half] };
                 let hx = head::CHUNKS * 2;
-                a.n = head::kernels::activate(&v, &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
+                let v = &mut dst.acc.v[pi];
+                rel.to(v, false);
+                if EVAL {
+                    sum += simd::screlu_dot(v, &w.w);
+                }
+                a.n = head::kernels::activate(v, &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
+                rel.to(v, true);
             } else if EVAL {
                 sum += simd::screlu_dot(&dst.acc.v[pi], &w.w);
             }
