@@ -401,7 +401,6 @@ struct Kernels {
     rel_forward: Handle,
     rel_backward: Handle,
     rel_backward_t: Handle,
-    rel_backward_p: Handle,
     rel_forward_t: Handle,
     rel_adam: Handle,
     rel_catchup: Handle,
@@ -566,7 +565,6 @@ impl GpuTrainer {
             rel_forward: get("rel_forward"),
             rel_backward: get("rel_backward"),
             rel_backward_t: get("rel_backward_t"),
-            rel_backward_p: get("rel_backward_p"),
             rel_forward_t: get("rel_forward_t"),
             rel_adam: get("rel_adam"),
             rel_catchup: get("rel_catchup"),
@@ -654,9 +652,9 @@ impl GpuTrainer {
             thr,
             rel: (nrel > 0).then(|| {
                 let how = RelHow::new(lazy, rel::width(h));
-                eprintln!("nnue-trainer-cuda: relation kernels: tiles {}, passes {}, lazy {}", how.tiles, how.passes, how.lazy);
+                eprintln!("nnue-trainer-cuda: relation kernels: tiles {}, lazy {}", how.tiles, how.lazy);
                 let n = if how.lazy { rel::rows() } else { 0 };
-                RelState { p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0), pos: [DBuf::new(0), DBuf::new(0)], how, last: vec![0; n], all: DBuf::new(2 * n) }
+                RelState { p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0), how, last: vec![0; n], all: DBuf::new(2 * n) }
             }),
         }
     }
@@ -824,8 +822,6 @@ struct RelState {
     v: DBuf<f32>,
     g: DBuf<f32>,
     part: DBuf<f32>,
-    /// Where each segment goes on in the next pass (`rel_backward_p`), read and written in turn.
-    pos: [DBuf<u32>; 2],
     how: RelHow,
     /// `how.lazy`: per row the step of its last update, and a list of all rows for the export.
     last: Vec<u64>,
@@ -833,24 +829,22 @@ struct RelState {
 }
 
 /// Which of the equivalent relation kernels run (`NNUE_CUDA_REL`, a comma list; the same bits every way):
-/// `f` = the forward in column tiles, `b2` / `b4` / `b8` = the row gradients in that many passes over the batch,
+/// `f` = the forward in column tiles,
 /// `a` = only the rows of the batch are stepped, the others when they are next needed.
 #[derive(Clone, Copy, Default)]
 struct RelHow {
     tiles: bool,
-    passes: usize,
     lazy: bool,
 }
 
 impl RelHow {
     fn new(lazy_ok: bool, w: usize) -> Self {
-        let mut h = RelHow { passes: 1, ..Default::default() };
+        let mut h = RelHow::default();
         for x in std::env::var("NNUE_CUDA_REL").unwrap_or_default().split(',').filter(|x| !x.is_empty()) {
             match x {
                 "f" => h.tiles = w % 128 == 0,
-                "b2" | "b4" | "b8" => h.passes = x[1..].parse().unwrap(),
                 "a" => h.lazy = lazy_ok,
-                _ => panic!("NNUE_CUDA_REL: f, b2, b4, b8 or a, not {x}"),
+                _ => panic!("NNUE_CUDA_REL: f or a, not {x}"),
             }
         }
         h
@@ -1316,7 +1310,6 @@ impl Backend for GpuTrainer {
             if r.part.n < want {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");
                 r.part = DBuf::new(want + want / 4);
-                r.pos = [0, 1].map(|_| DBuf::new((want + want / 4) / rel::width(h)));
             }
         }
         let prof = self.prof.as_ref();
@@ -1397,12 +1390,7 @@ impl Backend for GpuTrainer {
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
             let tiles = (rw as u32).div_ceil(128);
             // The same sums in two orders: 32 columns of every segment, then the next 32 (the default), or all of a segment.
-            if r.how.passes > 1 {
-                for i in 0..r.how.passes {
-                    let limit = 2 * n * (i + 1) / r.how.passes;
-                    launch(k.rel_backward_p, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32), P(r.pos[i % 2].ptr), P(r.pos[1 - i % 2].ptr), I(limit as i32), I((i == 0) as i32)]);
-                }
-            } else if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
+            if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
                 launch(k.rel_backward_t, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32)]);
             } else {
                 launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);

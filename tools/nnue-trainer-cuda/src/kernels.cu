@@ -149,34 +149,6 @@ extern "C" __global__ void rel_backward_t(const float *dacc, const uint32_t *pai
     if (k >= nseg) return;
     rel_segment(dacc, pairs, segs[k], part, k, blockIdx.y * 32 + threadIdx.x % 32, H, S);
 }
-// The same in passes over the batch: a pass adds only the pairs below `limit`
-// (a segment's pairs are in ascending order) to what the earlier passes left
-// in `part`, and notes in `pos` where the next one goes on. So the additions
-// and their order stay, but a tile of dacc is small enough for the L2 cache.
-// The launch of the first pass has first = 1.
-extern "C" __global__ void rel_backward_p(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S, int nseg,
-                                          const uint32_t *from, uint32_t *to, uint32_t limit, int first) {
-    int k = blockIdx.x * 4 + threadIdx.x / 32;
-    if (k >= nseg) return;
-    int q = blockIdx.y * 32 + threadIdx.x % 32, c = rel_col(q, H, S);
-    RSeg sg = segs[k];
-    const uint32_t *p = pairs + sg.start;
-    uint32_t i = first ? 0 : from[k], b = i;
-    float *out = part + (size_t)k * S + q;
-    float g = 0.0f;
-    if (i < sg.n && p[i] < limit) {
-        if (!first) g = *out;
-        for (; i + 4 <= sg.n && __ldg(p + i + 3) < limit; i += 4) {
-            float v[4];
-#pragma unroll
-            for (int u = 0; u < 4; u++) v[u] = __ldg(dacc + (size_t)__ldg(p + i + u) * H + c);
-            g += v[0]; g += v[1]; g += v[2]; g += v[3];
-        }
-        for (; i < sg.n && __ldg(p + i) < limit; i++) g += __ldg(dacc + (size_t)__ldg(p + i) * H + c);
-    }
-    if (first || i != b) *out = g;
-    if (q == 0) to[k] = i;
-}
 // rows[r] = (row, its first segment), one entry past the end for the last count.
 extern "C" __global__ void rel_reduce(const float *part, const uint2 *rows, float *g, int S) {
     int q = blockIdx.x * 128 + threadIdx.x;
@@ -1299,6 +1271,17 @@ extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, cons
     v[i] = vv;
 }
 
+// adam1 as nvcc compiles it in adam_flat: which product of a sum is fused is
+// written out, because in other kernels the compiler chose the other one.
+__device__ __forceinline__ void adam_rel(const AdamC &c, float decay, float &p, float &m, float &v, float g, float clip) {
+    const float b1 = 0.9f, b2 = 0.999f, eps = 1e-8f;
+    g *= c.inv_batch;
+    m = __fmaf_rn(m, b1, __fmul_rn(1.0f - b1, g));
+    v = __fmaf_rn(v, b2, __fmul_rn(g, __fmul_rn(1.0f - b2, g)));
+    float upd = (m / c.c1) / (sqrtf(v / c.c2) + eps);
+    p = fminf(fmaxf(p * decay - c.lr * upd, -clip), clip);
+}
+
 // --rel, the rows of the batch only (NNUE_CUDA_REL `a`): rel_reduce and
 // adam_flat in one, the gradient straight into the step. The other rows wait
 // for rel_catchup.
@@ -1310,7 +1293,7 @@ extern "C" __global__ void rel_adam(AdamC c, float *p, float *m, float *v, const
     for (uint32_t k = r.y, e = rows[blockIdx.y + 1].y; k < e; k++) s += part[(size_t)k * S + q];
     size_t i = (size_t)r.x * S + q;
     float pp = p[i], mm = m[i], vv = v[i];
-    adam1(c, c.decay, pp, mm, vv, s, clip);
+    adam_rel(c, c.decay, pp, mm, vv, s, clip);
     p[i] = pp;
     m[i] = mm;
     v[i] = vv;
@@ -1329,7 +1312,7 @@ extern "C" __global__ void rel_catchup(const AdamC *hist, int cap, int t, const 
     for (int s = l + 1; s <= t; s++) {
         AdamC c = hist[s % cap];
         uint32_t m0 = __float_as_uint(mm);
-        adam1(c, one, pp, mm, vv, gz, clip);
+        adam_rel(c, one, pp, mm, vv, gz, clip);
         // see adam_catchup
         if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) {
             for (s++; s <= t; s++) {

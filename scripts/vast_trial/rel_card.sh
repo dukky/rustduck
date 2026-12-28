@@ -16,7 +16,7 @@ for w in 256 512; do NNUE_CUDA_REL=f,b2,a NNUE_CUDA_REL_CHECK=2 t $G host$w $(re
 best= top=0
 for w in 512 256; do
   NNUE_CUDA_PROF=1 t $G ref$w $(rel $w) --max-batches 400 && { grep -oE "^prof.*wall.*" $K/ref$w.log; say "$w plain $(grep -oE '[0-9]+ pos/s ->' $K/ref$w.log)"; }
-  for v in $([ $w = 512 ] && echo f b2 b4 a f,b2,a f,b4,a || echo f,b2,a f,b4,a); do
+  for v in $([ $w = 512 ] && echo f a f,a || echo f,a); do
     o=v$w-${v//,/}; NNUE_CUDA_REL=$v NNUE_CUDA_PROF=1 t $G $o $(rel $w) --max-batches 400 || continue
     r=$(grep -oE '[0-9]+ pos/s ->' $K/$o.log | cut -d' ' -f1); s=DIFFERENT; cmp $K/ref$w.bin $K/$o.bin && cmp $K/ref$w.bin.rel $K/$o.bin.rel && s=SAME
     say "$w $v $s $r"; grep -oE "catchup.*wall.*" $K/$o.log; [ $s = SAME ] && [ $w = 512 ] && [ $r -gt $top ] && { top=$r; best=$v; }; drop $o
@@ -26,5 +26,5 @@ done
 NNUE_CUDA_LAZY_CAP=16 NNUE_CUDA_REL=a t $G cap $(rel 512) --max-batches 400; cmp $K/ref512.bin.rel $K/cap.bin.rel && say "SAME cap" || say "DIFFERENT cap"
 drop cap; drop ref512; drop ref256
 say "BEST ${best:-plain} after $((SECONDS - t0)) s"
-KB64A_REHEARSAL_SUB=8388608 KB64A_REL_KERNELS=$best timeout $((880 - SECONDS + t0)) bash src/scripts/vast_trial/rel_rehearsal.sh rel512 $A/box-card > reh-card.out 2>&1; c=$?
+env -u NNUE_CUDA_HEAD_CH KB64A_REHEARSAL_SUB=8388608 KB64A_REL_KERNELS=$best timeout $((880 - SECONDS + t0)) bash src/scripts/vast_trial/rel_rehearsal.sh rel512 $A/box-card > reh-card.out 2>&1; c=$?
 tail -40 reh-card.out | cut -c1-220; say "CARD_DONE rehearsal $c, $((SECONDS - t0)) s"
