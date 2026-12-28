@@ -51,3 +51,7 @@ and stand in the receipts with their checksums; a net without its rows stops the
 
 Offline: `scripts/test_kb64a_full_run.py`, `scripts/vast_trial/test_full.py`. `rel_rehearsal.sh SHAPE BOX [cpu]` plays the whole run on the desktop: warm start, pin, smoke test, a killed trainer,
 the money's end inside main, the copy home, take-over, the rest of main, cont, qat, final losses. `rel_card.sh`: the same with the card, after byte and speed tests of the relation kernels.
+
+28 December, on the GTX 1080 Ti (`rel_card.sh`, 9.4 minutes): relations off gives the control trainer's bytes; the rehearsal of `rel512` passed. `NNUE_CUDA_REL=f,a` (columns in tiles;
+only the batch's rows stepped, the others replayed when next needed) gives the plain kernels' bytes after 400 batches at both widths, also with every row replayed every 8 steps.
+Time a batch: 512 columns 26.0 to 23.8 ms, 256 columns 21.2 to 20.3 ms. Tried and dropped, same bytes but slower: row gradients in two or four passes over the batch (27.0 and 28.3 ms).

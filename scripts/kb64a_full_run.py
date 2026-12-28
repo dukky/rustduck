@@ -86,7 +86,7 @@ SHAPES = {
 }
 # `both` with relation inputs into that many columns; its warm start, the rows at zero. `speed`: positions per second of `both`'s, estimated for a 5090.
 REL_ROWS, REL_CLIP = 75040, 127
-REL_KERNELS = os.environ.get("KB64A_REL_KERNELS", "")      # NNUE_CUDA_REL: the same bits every way
+REL_KERNELS = os.environ.get("KB64A_REL_KERNELS", "f,a")      # NNUE_CUDA_REL: the same bits as without, 28 Dec; 5 to 9% faster on the 1080 Ti
 for _w, _speed in ((256, 0.82), (512, 0.70)):
     SHAPES[f"rel{_w}"] = SHAPES["both"] | {"rel": _w, "speed": _speed, "start": "0.019909", "sha256": "11a8fe29d2d3ded0d14f27120713394b7ae7b79de53a314b1f1d79cb7b337976"}
 SHAPE = "full"

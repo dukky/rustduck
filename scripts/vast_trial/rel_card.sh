@@ -12,7 +12,7 @@ rel() { echo "--head pairwise-skip --init $I --rel full --rel-width $1 --rel-cli
 drop() { rm -f $K/$1.bin $K/$1.bin.rel $K/$1.e1.bin $K/$1.e1.bin.rel; }
 for g in $HOME/agent-runs/q4-merge/bin/nnue-trainer-cuda bin32/nnue-trainer-cuda; do t $g off-$(basename $(dirname $g)) --head pairwise --init $D/block2/Hm1.bin --max-batches 60; done
 cmp $K/off-bin.bin $K/off-bin32.bin && say "SAME off" || say "DIFFERENT off"; drop off-bin; drop off-bin32
-for w in 256 512; do NNUE_CUDA_REL=f,b2,a NNUE_CUDA_REL_CHECK=2 t $G host$w $(rel $w) --max-batches 8; grep rel-check $K/host$w.log | tail -2; drop host$w; done
+for w in 256 512; do NNUE_CUDA_REL=f,a NNUE_CUDA_REL_CHECK=2 t $G host$w $(rel $w) --max-batches 8; grep rel-check $K/host$w.log | tail -2; drop host$w; done
 best= top=0
 for w in 512 256; do
   NNUE_CUDA_PROF=1 t $G ref$w $(rel $w) --max-batches 400 && { grep -oE "^prof.*wall.*" $K/ref$w.log; say "$w plain $(grep -oE '[0-9]+ pos/s ->' $K/ref$w.log)"; }
