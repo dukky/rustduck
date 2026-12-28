@@ -6,3 +6,5 @@ Info: plan feature adds held-out log-loss/AUC beyond order + history + 100k line
 Controls that must say no: plan of another position; wrong-side plan; leak control: line of the second-best root move.
 Planted: 150k / 200k / 400k nodes must be found.
 If (a) fails: closed.
+Amendment for the first look at 23:43 UTC (new timetable; written after seeing only 67 positions): all lines done so far, arms A and Amild both reported against n150; B0, B0mild, B2, B2mild against them. The dev / held-out split stays for a final verdict.
+Amendment 23:50 UTC, after the first look: added control = wrong plans at MILD strength (random legal, second-best line, other position), same positions. (a) mild counts only if it also beats their mean with an interval below 0.
