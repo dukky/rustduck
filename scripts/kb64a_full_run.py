@@ -94,9 +94,9 @@ SHAPE = "full"
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
 # The same with relations, built from branch net-inputs-1226.
 REL_BIN = AGENTS / "rel-full/bin16"
-REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "57ce4f57236aec556d3b4e253023d19caedfb193427c4574d54a663435e55e9e"), "gpu": (REL_BIN / "nnue-trainer-cuda", "96bad541a1b8411d8f9b0dbf0c091dcb3e7c4b971567f9f369e385779bc9fe62")}
+REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "57ce4f57236aec556d3b4e253023d19caedfb193427c4574d54a663435e55e9e"), "gpu": (REL_BIN / "nnue-trainer-cuda", "5df9f29ba1848c4966f94048d800f35fa3b2e4e4b9f721897790d5db0ae2e174")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
-SOURCE_SHA256 = "3e90b98d3f9d218bf4b339019779619e96585b76e6f9ed031b9e5fddcc7b339f"
+SOURCE_SHA256 = "c3c91147d81c6b60e08bcc2b83dd4a9148e9e0deba3ec7ddf18f7761cc9de4c4"
 ROOT = M["root"]
 RUN = ROOT                  # ROOT/<route> once the pin is read
 LAYOUT, LAYOUT_ID = "kb64-a", 14
