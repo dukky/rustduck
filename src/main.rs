@@ -1127,6 +1127,7 @@ type ContinuationHistoryTable = [[[i16; 64]; 6]; 768];
 type CaptureHistoryTable = [[[[i16; 6]; 64]; 6]; 2];
 
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct SearchParams {
     futility_margin_d1: i32,
     reverse_futility_margin_d1: i32,
@@ -1481,6 +1482,61 @@ fn main() {
     }
 }
 
+/// The option lines `uci` prints. The tuning options (`tune`) take their
+/// defaults from `SearchParams::default()`; `options_print_the_values_in_use`
+/// holds the ones written out here to what the engine starts with.
+fn uci_options(tune: bool) -> String {
+    let mut out = String::from(concat!(
+        "option name Hash type spin default 256 min 1 max 2048\n",
+        "option name Threads type spin default 1 min 1 max 32\n",
+        "option name Clear Hash type button\n",
+        "option name Move Overhead type spin default 10 min 0 max 5000\n",
+        "option name OwnBook type check default false\n",
+        "option name BookStyle type combo default normal var normal var grinder var chaos\n",
+        "option name BookFile type string default\n",
+        "option name EvalFile type string default\n",
+        "option name UseNNUE type check default true\n",
+        "option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10\n",
+        "option name SyzygyPath type string default <empty>\n",
+        "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n",
+    ));
+    // Search and time-management tuning: listed only in SPSA builds
+    // (`--features tune`) so GUI users do not change them; `setoption`
+    // still accepts them in every build (scripts, tests).
+    if tune {
+        let p = SearchParams::default();
+        let mut add = |name: &str, kind: &str, default: String, range: &str| {
+            out += &format!("option name {name} type {kind} default {default}{range}\n");
+        };
+        add("FutilityMarginD1", "spin", p.futility_margin_d1.to_string(), " min 0 max 500");
+        add("ReverseFutilityMarginD1", "spin", p.reverse_futility_margin_d1.to_string(), " min 0 max 500");
+        add("ReverseFutilityMarginD2", "spin", p.reverse_futility_margin_d2.to_string(), " min 0 max 700");
+        add("ReverseFutilityMarginD3", "spin", p.reverse_futility_margin_d3.to_string(), " min 0 max 900");
+        add("NmpBase1024", "spin", p.null_reduction_base_1024.to_string(), " min 1024 max 7168");
+        add("ThreatHistory", "check", p.threat_history.to_string(), "");
+        add("ThreatEscapeBonus", "spin", p.threat_escape_bonus.to_string(), " min 0 max 30000");
+        add("NmpDepthMul1024", "spin", p.null_reduction_depth_1024.to_string(), " min 64 max 640");
+        add("LmpLimitD1", "spin", p.lmp_limit_d1.to_string(), " min 0 max 24");
+        add("LmrCutNode1024", "spin", p.lmr_cut_node_1024.to_string(), " min 0 max 4096");
+        add("LmrPvNode", "spin", p.lmr_pv_node.to_string(), " min 0 max 4");
+        add("SeNegativeExtension", "spin", p.se_negative_extension.to_string(), " min 0 max 3");
+        add("LmpLimitD2", "spin", p.lmp_limit_d2.to_string(), " min 0 max 32");
+        add("LmpLimitD3", "spin", p.lmp_limit_d3.to_string(), " min 0 max 40");
+        add("LmrMinDepth", "spin", p.lmr_min_depth.to_string(), " min 1 max 12");
+        add("LmrNotImproving", "spin", p.lmr_not_improving.to_string(), " min 0 max 3");
+        add("LmrMinMoveIndex", "spin", p.lmr_min_move_index.to_string(), " min 1 max 24");
+        add("LmrExtraDepth", "spin", p.lmr_extra_depth.to_string(), " min 1 max 16");
+        add("LmrExtraMoveIndex", "spin", p.lmr_extra_move_index.to_string(), " min 1 max 32");
+        add("NodeTmBase", "spin", p.node_tm_base.to_string(), " min 110 max 300");
+        add("NodeTmScale", "spin", p.node_tm_scale.to_string(), " min 50 max 300");
+        add("TmBasePct", "spin", p.tm_base_pct.to_string(), " min 50 max 200");
+        add("TmOpponentClockPct", "spin", p.tm_opponent_clock_pct.to_string(), " min -50 max 50");
+        add("Rule50Div", "spin", p.rule50_div.to_string(), " min 101 max 2000");
+        out += &tunables::uci_options();
+    }
+    out
+}
+
 fn uci_main() {
     let input = spawn_input_reader();
     let mut board = Board::new();
@@ -1504,48 +1560,7 @@ fn uci_main() {
             };
             println!("id name Rustduck {version}");
             println!("id author dukky");
-            println!("option name Hash type spin default 256 min 1 max 2048");
-            println!("option name Threads type spin default 1 min 1 max 32");
-            println!("option name Clear Hash type button");
-            println!("option name Move Overhead type spin default 10 min 0 max 5000");
-            println!("option name OwnBook type check default false");
-            println!("option name BookStyle type combo default normal var normal var grinder var chaos");
-            println!("option name BookFile type string default");
-            println!("option name EvalFile type string default");
-            println!("option name UseNNUE type check default true");
-            println!("option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10");
-            println!("option name SyzygyPath type string default <empty>");
-            println!("option name SyzygyProbeLimit type spin default 5 min 0 max 7");
-            // Search and time-management tuning: listed only in SPSA builds
-            // (`--features tune`) so GUI users do not change them; `setoption`
-            // still accepts them in every build (scripts, tests).
-            if cfg!(feature = "tune") {
-                println!("option name FutilityMarginD1 type spin default 74 min 0 max 500");
-                println!("option name ReverseFutilityMarginD1 type spin default 43 min 0 max 500");
-                println!("option name ReverseFutilityMarginD2 type spin default 94 min 0 max 700");
-                println!("option name ReverseFutilityMarginD3 type spin default 235 min 0 max 900");
-                println!("option name NmpBase1024 type spin default 4704 min 1024 max 7168");
-                println!("option name ThreatHistory type check default true");
-                println!("option name ThreatEscapeBonus type spin default 8085 min 0 max 30000");
-                println!("option name NmpDepthMul1024 type spin default 259 min 64 max 640");
-                println!("option name LmpLimitD1 type spin default 6 min 0 max 24");
-                println!("option name LmrCutNode1024 type spin default 2240 min 0 max 4096");
-                println!("option name LmrPvNode type spin default 0 min 0 max 4");
-                println!("option name SeNegativeExtension type spin default 1 min 0 max 3");
-                println!("option name LmpLimitD2 type spin default 9 min 0 max 32");
-                println!("option name LmpLimitD3 type spin default 13 min 0 max 40");
-                println!("option name LmrMinDepth type spin default 3 min 1 max 12");
-                println!("option name LmrNotImproving type spin default 0 min 0 max 3");
-                println!("option name LmrMinMoveIndex type spin default 3 min 1 max 24");
-                println!("option name LmrExtraDepth type spin default 5 min 1 max 16");
-                println!("option name LmrExtraMoveIndex type spin default 7 min 1 max 32");
-                println!("option name NodeTmBase type spin default 160 min 110 max 300");
-                println!("option name NodeTmScale type spin default 75 min 50 max 300");
-                println!("option name TmBasePct type spin default 131 min 50 max 200");
-                println!("option name TmOpponentClockPct type spin default 29 min -50 max 50");
-                println!("option name Rule50Div type spin default 180 min 101 max 2000");
-                tunables::print_uci_options();
-            }
+            print!("{}", uci_options(cfg!(feature = "tune")));
             println!("uciok");
             flush_stdout();
             continue;

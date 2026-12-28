@@ -9,6 +9,11 @@ The bench total is a signature of search behavior. Rules:
 
 Usage:
   python3 scripts/check_bench.py [--engine ./target/release/rustduck]
+  python3 scripts/check_bench.py --engine engines/base --rev <sha> --mismatch warn
+
+`--rev` is the commit the engine was built from (default HEAD). `--mismatch` is what a
+difference does: `fail` (default), `own` (fails only on that commit's own trailer; an
+older one gives a warning) or `warn`.
 """
 import argparse
 import os
@@ -40,9 +45,9 @@ def run_bench(engine):
     return int(m.group(1)), int(nps.group(1)) if nps else 0
 
 
-def expected_bench():
-    """Return (bench, commit, is_head) for the newest commit carrying a Bench trailer."""
-    log = subprocess.run(["git", "log", "-z", "--format=%H%n%B"], capture_output=True,
+def expected_bench(rev="HEAD"):
+    """Return (bench, commit, is_rev) for the newest commit up to `rev` carrying a Bench trailer."""
+    log = subprocess.run(["git", "log", "-z", "--format=%H%n%B", rev, "--"], capture_output=True,
                          text=True, check=True).stdout
     for i, entry in enumerate(e for e in log.split("\0") if e.strip()):
         sha, _, body = entry.strip().partition("\n")
@@ -55,10 +60,12 @@ def expected_bench():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", default=engine_bin())
+    ap.add_argument("--rev", default="HEAD")
+    ap.add_argument("--mismatch", choices=("fail", "own", "warn"), default="fail")
     args = ap.parse_args()
 
     nodes, nps = run_bench(args.engine)
-    want, sha, at_head = expected_bench()
+    want, sha, at_head = expected_bench(args.rev)
     print(f"bench: {nodes} nodes ({nps} nps)")
     if want is None:
         print("no 'Bench:' trailer in history yet; nothing to compare")
@@ -66,8 +73,11 @@ def main():
     if nodes == want:
         print(f"matches Bench: {want} from {sha}")
         return
+    if args.mismatch == "warn" or (args.mismatch == "own" and not at_head):
+        print(f"::warning::{args.rev} searched {nodes} nodes; the last Bench trailer ({sha}) says {want}")
+        return
     if at_head:
-        sys.exit(f"HEAD says 'Bench: {want}' but the engine searched {nodes} nodes")
+        sys.exit(f"{args.rev} says 'Bench: {want}' but the engine searched {nodes} nodes")
     sys.exit(
         f"search behavior changed: {nodes} nodes, expected {want} (from {sha}).\n"
         f"If the change is intended, add 'Bench: {nodes}' to the commit message."

@@ -26,10 +26,13 @@ BENCH = 634443
 
 
 class EvalVerification(unittest.TestCase):
-    def test_requires_successful_single_complete_hash(self):
-        line = "Eval hash       : 0123456789abcdef\n"
-        for code, stdout, expected in [(0, line, "0123456789abcdef"), (1, line, None),
-                                       (0, "", None), (0, line[:-3], None), (0, line * 2, None)]:
+    def test_requires_both_hashes_complete_and_once(self):
+        hce = "Eval hash       : 0123456789abcdef\n"
+        net = "NNUE evals      : 5\nNNUE eval hash  : fedcba9876543210\n"
+        line = hce + net
+        for code, stdout, expected in [(0, line, "0123456789abcdef+fedcba9876543210"), (1, line, None),
+                                       (0, "", None), (0, line[:-3], None), (0, line * 2, None),
+                                       (0, hce, None), (0, net, None)]:
             with mock.patch.object(q.subprocess, "run", return_value=subprocess.CompletedProcess([], code, stdout)):
                 self.assertEqual(q.eval_hash("engine"), expected)
 

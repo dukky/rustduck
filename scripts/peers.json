@@ -1,8 +1,85 @@
 {
-  "_comment": "Peer engines for diagnostic head-to-head matches (.github/workflows/peer-match.yml), not rating anchors, though the schema matches scripts/anchors*.json, so the CCRL ladder can play them too (-f anchors_file=scripts/peers.json). clover-9.1: CCRL Blitz 3725 (per docs/peer-analysis-2026-11-19.md; no ccrl_err recorded, so the ladder assumes +-20), rustduck's net class (single layer, king buckets, 8 output buckets, FT 1280). Its net (src/quantised.nnue, 13.8 MB) is in the tag and embedded with incbin, so there is no net download. Built with build_flag=avx2 (-march=core-avx2, no AVX-512), matching rustduck's x86-64-v3 SPRT builds. Clover subtracts a fixed 100 ms move overhead from its clock and has no option for it.",
+  "_comment": "Peer engines for diagnostic head-to-head matches (.github/workflows/peer-match.yml), not rating anchors, though the schema matches scripts/anchors*.json, so the CCRL ladder can play them too (-f anchors_file=scripts/peers.json). clover-9.1: CCRL Blitz 3725 (per docs/peer-analysis-2026-11-19.md; no ccrl_err recorded, so the ladder assumes +-20), rustduck's net class (single layer, king buckets, 8 output buckets, FT 1280). Its net (src/quantised.nnue, 13.8 MB) is in the tag and embedded with incbin, so there is no net download. Built with build_flag=avx2 (-march=core-avx2, no AVX-512), matching rustduck's x86-64-v3 SPRT builds. Clover subtracts a fixed 100 ms move overhead from its clock and has no option for it. kind release: the project's own published Linux file, checked by SHA-256 (asset_env: variables to run it with, asset_lib: a system library shipped beside it); play these against our own published file (peer-match input rustduck_asset), because both are profile-guided.",
   "anchors": [
-    {"name": "clover-9.1", "ccrl": 3725, "repo": "lucametehau/CloverEngine", "ref": "v9.1", "kind": "make", "dir": "src", "make_args": "build_flag=avx2 EXE=anchor", "out": "src/anchor", "options": []},
-    {"name": "ironrook-1.2.4", "repo": "ahutlet/IronRook", "ref": "v1.2.4", "kind": "cargo", "pkg": "ironrook", "bin": "ironrook", "net_url": "https://github.com/ahutlet/IronRook/releases/download/v1.2.4/TF16-1024.nnue", "net_sha256": "42be5f58e6d733f2bb9caf18745da344af351bf45d20b5cd4e0d43224b40b380", "net_path": "net.nnue", "net_env": "IRONROOK_NET", "options": []},
-    {"name": "ironrook-1.3.0", "repo": "ahutlet/IronRook", "ref": "v1.3.0", "kind": "cargo", "pkg": "ironrook", "bin": "ironrook", "net_url": "https://github.com/ahutlet/IronRook/releases/download/v1.3.0/TR2-1024.nnue", "net_sha256": "e278918376575a7ad77fe803a8b834bf9f56c93b5ab48ce7dc3f0673c9b7037f", "net_path": "net.nnue", "net_env": "IRONROOK_NET", "options": []}
+    {
+      "name": "clover-9.1",
+      "ccrl": 3725,
+      "repo": "lucametehau/CloverEngine",
+      "ref": "v9.1",
+      "kind": "make",
+      "dir": "src",
+      "make_args": "build_flag=avx2 EXE=anchor",
+      "out": "src/anchor",
+      "options": []
+    },
+    {
+      "name": "ironrook-1.2.4",
+      "repo": "ahutlet/IronRook",
+      "ref": "v1.2.4",
+      "kind": "cargo",
+      "pkg": "ironrook",
+      "bin": "ironrook",
+      "net_url": "https://github.com/ahutlet/IronRook/releases/download/v1.2.4/TF16-1024.nnue",
+      "net_sha256": "42be5f58e6d733f2bb9caf18745da344af351bf45d20b5cd4e0d43224b40b380",
+      "net_path": "net.nnue",
+      "net_env": "IRONROOK_NET",
+      "options": []
+    },
+    {
+      "name": "ironrook-1.3.0",
+      "repo": "ahutlet/IronRook",
+      "ref": "v1.3.0",
+      "kind": "cargo",
+      "pkg": "ironrook",
+      "bin": "ironrook",
+      "net_url": "https://github.com/ahutlet/IronRook/releases/download/v1.3.0/TR2-1024.nnue",
+      "net_sha256": "e278918376575a7ad77fe803a8b834bf9f56c93b5ab48ce7dc3f0673c9b7037f",
+      "net_path": "net.nnue",
+      "net_env": "IRONROOK_NET",
+      "options": []
+    },
+    {
+      "name": "stockfish-19",
+      "repo": "official-stockfish/Stockfish",
+      "ref": "sf_19",
+      "kind": "make",
+      "dir": "src",
+      "make_args": "profile-build ARCH=x86-64-avx2 COMP=gcc",
+      "out": "src/stockfish",
+      "options": []
+    },
+    {
+      "name": "gaia-4.5.2",
+      "repo": "jromang/gaiachess",
+      "ref": "v4.5.2",
+      "kind": "release",
+      "asset_url": "https://github.com/jromang/gaiachess/releases/download/v4.5.2/gaiachess-linux-universal",
+      "asset_sha256": "ed32fddcb86436becb80b31a4f72dc40bfc3f8f7a799c645f7a18969e48f5046",
+      "asset_env": "GAIA_SIMD=avx2",
+      "asset_lib": "libasound.so.2",
+      "options": []
+    },
+    {
+      "name": "triumviratus-9.0",
+      "repo": "Tors3/Triumviratus",
+      "ref": "v9.0",
+      "kind": "release",
+      "asset_url": "https://github.com/Tors3/Triumviratus/releases/download/v9.0/Triumviratus_9.0_linux_avx2",
+      "asset_sha256": "5eabe7a54494c22eb14462513a41991279220283dea693851621f753cb435e4b",
+      "asset_env": "",
+      "asset_lib": "",
+      "options": []
+    },
+    {
+      "name": "incipit-0.7.0",
+      "repo": "adamtwiss/incipit",
+      "ref": "v0.7.0",
+      "kind": "release",
+      "asset_url": "https://github.com/adamtwiss/incipit/releases/download/v0.7.0/incipit-v0.7.0-linux-x86-64",
+      "asset_sha256": "b9276ef2116c8145e53a95e007435a153c0053ad1e1814652a64cd8518df4130",
+      "asset_env": "",
+      "asset_lib": "",
+      "options": []
+    }
   ]
 }

@@ -766,6 +766,52 @@ mod tests {
         assert!(engine.nnue_net.is_none());
     }
 
+    /// Every option with a value: sending back the printed default changes
+    /// nothing, and another value does.
+    #[test]
+    fn options_print_the_values_in_use() {
+        thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(option_defaults_body).unwrap().join().unwrap();
+    }
+
+    fn option_defaults_body() {
+        let settings = |e: &EngineState| {
+            let general = (e.hash_mb, e.threads, e.move_overhead, e.own_book, e.book_style, e.book_file.clone());
+            (general, e.use_nnue, e.ft_store, e.syzygy.is_none(), e.syzygy_probe_limit, e.search_params)
+        };
+        let mut engine = EngineState::new();
+        let start = settings(&engine);
+        let mut checked = 0;
+        for line in crate::uci_options(true).lines() {
+            let words: Vec<&str> = line.split(' ').collect();
+            let kind = words.iter().position(|w| *w == "type").unwrap();
+            let name = words[2..kind].join(" ");
+            let after = |key: &str| words.iter().position(|w| *w == key).and_then(|i| words.get(i + 1)).copied();
+            let default = after("default").unwrap_or("");
+            // SearchParams and the options above; `tunables!` prints its own values.
+            if crate::tunables::ALL.iter().any(|t| t.0 == name) || matches!(name.as_str(), "Clear Hash" | "EvalFile") {
+                continue;
+            }
+            handle_setoption(&format!("setoption name {name} value {default}"), &mut engine);
+            assert_eq!(settings(&engine), start, "{line}");
+            // SyzygyPath and BookFile: a path that does not exist.
+            let other = match (words[kind + 1], default) {
+                ("check", "true") => "false",
+                ("check", _) => "true",
+                ("spin", _) if after("min") != Some(default) => after("min").unwrap(),
+                ("spin", _) => "2",
+                ("combo", _) => words[words.len() - 1],
+                _ => "no/such/path",
+            };
+            handle_setoption(&format!("setoption name {name} value {other}"), &mut engine);
+            if name != "SyzygyPath" {
+                assert_ne!(settings(&engine), start, "{name} {other}");
+            }
+            handle_setoption(&format!("setoption name {name} value {default}"), &mut engine);
+            checked += 1;
+        }
+        assert_eq!(checked, 34);
+    }
+
     #[test]
     fn position_stops_at_an_illegal_move() {
         thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {

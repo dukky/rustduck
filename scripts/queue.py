@@ -596,14 +596,16 @@ def start(item, state=None, priority=None):
 
 
 def eval_hash(binary):
+    """The hand-written evaluation's hash and the net's, joined; None unless both are there exactly once."""
     try:
         res = subprocess.run([binary], input="evalhash\nquit\n", capture_output=True, text=True)
     except OSError:
         return None
     if res.returncode:
         return None
-    hashes = re.findall(r"^Eval hash[ \t]*:[ \t]*([0-9a-f]{16})[ \t]*$", res.stdout, re.MULTILINE)
-    return hashes[0] if len(hashes) == 1 else None
+    found = [re.findall(rf"^{name}[ \t]*:[ \t]*([0-9a-f]{{16}})[ \t]*$", res.stdout, re.MULTILINE)
+             for name in ("Eval hash", "NNUE eval hash")]
+    return "+".join(h[0] for h in found) if all(len(h) == 1 for h in found) else None
 
 
 def eval_mismatch():

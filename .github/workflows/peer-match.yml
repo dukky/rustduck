@@ -25,6 +25,9 @@ on:
       rustfish_ref:
         description: "rustduck ref to play (branch, tag or SHA)"
         default: "main"
+      rustduck_asset:
+        description: "Play this file of our latest release instead of building rustfish_ref (profile-guided, for opponents of kind release); empty = build"
+        default: ""
       limit:
         description: "fastchess limit: tc=10+0.1, nodes=200000 or depth=11"
         default: "tc=10+0.1"
@@ -90,7 +93,7 @@ jobs:
           p = peers.get(os.environ["OPPONENT"])
           if p is None:
               raise SystemExit(f"unknown opponent; have {sorted(peers)}")
-          for k in ("repo", "ref", "kind", "pkg", "bin", "dir", "make_args", "out", "net_url", "net_sha256", "net_path", "net_env"):
+          for k in ("repo", "ref", "kind", "pkg", "bin", "dir", "make_args", "out", "net_url", "net_sha256", "net_path", "net_env", "asset_url", "asset_sha256", "asset_env", "asset_lib"):
               print(f"{k}={p.get(k, '')}")
           print("options=" + " ".join(p["options"]))
           EOF
@@ -99,8 +102,16 @@ jobs:
           # x86-64-v3 as in sprt.yml: runs on every runner, AVX2, no AVX-512.
           RUSTFLAGS: -C target-cpu=x86-64-v3
           SHA: ${{ steps.plan.outputs.sha }}
+          ASSET: ${{ inputs.rustduck_asset }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p engines
+          if [ -n "$ASSET" ]; then
+            gh release download -R "$GITHUB_REPOSITORY" -p "$ASSET" -O engines/rustduck
+            chmod +x engines/rustduck
+            printf 'uci\nbench\nquit\n' | engines/rustduck | grep -E 'id name|Nodes searched'
+            exit 0
+          fi
           git worktree add --detach wt "$SHA"
           cargo build --release --manifest-path wt/Cargo.toml
           bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "wt/Cargo.toml" | head -1)   # rustduck; rustfish before the rename
@@ -121,6 +132,10 @@ jobs:
           NET_SHA256: ${{ steps.peer.outputs.net_sha256 }}
           NET_PATH: ${{ steps.peer.outputs.net_path }}
           NET_ENV: ${{ steps.peer.outputs.net_env }}   # variable that tells the build where its net is
+          ASSET_URL: ${{ steps.peer.outputs.asset_url }}
+          ASSET_SHA256: ${{ steps.peer.outputs.asset_sha256 }}
+          ASSET_ENV: ${{ steps.peer.outputs.asset_env }}
+          ASSET_LIB: ${{ steps.peer.outputs.asset_lib }}
         run: |
           # Same build kinds as ccrl-ladder.yml (go is not set up here).
           git clone --quiet --depth 1 --branch "$REF" "https://github.com/$REPO.git" peer-src
@@ -134,6 +149,16 @@ jobs:
             make)  make -C "peer-src/$DIR" -j"$(nproc)" $MAKE_ARGS && cp "peer-src/$OUT" "engines/$NAME" ;;
             cargo) env RUSTFLAGS="-C target-cpu=x86-64-v3" ${NET_ENV:+"$NET_ENV=$PWD/peer-src/$NET_PATH"} cargo build --release --manifest-path peer-src/Cargo.toml -p "$PKG" \
                      && cp "peer-src/target/release/$BIN" "engines/$NAME" ;;
+            release)
+              curl -sSfL -o engines/peer-file "$ASSET_URL"
+              echo "$ASSET_SHA256  engines/peer-file" | sha256sum -c -
+              if [ -n "$ASSET_LIB" ]; then
+                sudo apt-get update -qq && { sudo apt-get install -y -qq libasound2t64 || sudo apt-get install -y -qq libasound2; }
+                cp -L "$(ldconfig -p | awk -v l="$ASSET_LIB" '$1 == l {print $NF; exit}')" "engines/$ASSET_LIB"
+              fi
+              # A starter: artifacts lose the executable bit, and the library lies beside the file.
+              printf '#!/bin/sh\nd=$(dirname "$0")\n[ -x "$d/peer-file" ] || chmod +x "$d/peer-file"\nexec env %s LD_LIBRARY_PATH="$d" "$d/peer-file" "$@"\n' "$ASSET_ENV" > "engines/$NAME"
+              chmod +x "engines/$NAME" ;;
             *)     echo "unsupported kind $KIND"; exit 1 ;;
           esac
           out=$( (printf 'uci\nisready\nucinewgame\nisready\nposition startpos\ngo depth 4\n'; sleep 2; printf 'quit\n') | "engines/$NAME" 2>&1 ) \

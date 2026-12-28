@@ -437,8 +437,8 @@ gh run watch    # tuned values land in the merge job's summary + spsa-result art
   shard/merge scheme on a fake quadratic Elo function.
 
 **Applying results:** round the tuned values (`python3 scripts/spsa.py show
-spsa-result.json`), put them in `SearchParams::default()` *and* the matching
-`option name ... default` lines of the `uci` handler in `src/main.rs`, commit
+spsa-result.json`), put them in `SearchParams::default()` (the `uci` text takes
+its defaults from there), commit
 with the new `Bench:` trailer, and run a normal STC SPRT (`ci.py sprt`, `[0, 5]`)
 plus the LTC non-regression check. A tune is just a candidate: it is merged
 only if it passes the SPRT like any other change.
