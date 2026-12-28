@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "triple-ext-1228",
+    "mode": "ltc",
+    "test_id": "q-triple-ext-1228-1228-1938",
+    "sha": "f377f2137da21809119e8bb9dd34db51bf49046f",
+    "base_sha": "6294d9473b2ca81536924e81800508bbed7820c8",
+    "started": "2026-12-28T19:38:40Z",
+    "bench": 142616,
+    "evalhash": "1ccf2ef0d3778df2+b61495a0aaeb5771"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
