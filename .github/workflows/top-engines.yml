@@ -65,6 +65,7 @@ jobs:
           github-token: ${{ github.token }}
       - env:
           SHARD: ${{ matrix.shard }}
+          RUN_ID: ${{ github.run_id }}
           SHARDS: ${{ inputs.shards || '1' }}
           ARG: ${{ inputs.arg }}
           TASK: ${{ inputs.task || 'probe' }}
