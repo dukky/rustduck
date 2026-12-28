@@ -1454,6 +1454,11 @@ impl Network {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_relations(&self) -> bool {
+        self.rel.is_some()
+    }
+
     /// Both accumulators from scratch, with what the relations add.
     #[cfg(test)]
     pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
@@ -1803,7 +1808,6 @@ struct Slot {
     related: Cell<bool>,
     /// The last ply below this one whose sums are known.
     known: Option<usize>,
-    maps: Cell<crate::rel::Maps>,
     bb: PieceBBs,
 }
 
@@ -1816,7 +1820,6 @@ impl Slot {
         wanted: Cell::new(true),
         related: Cell::new(false),
         known: None,
-        maps: Cell::new(crate::rel::NO_MAPS),
         bb: [[0; 6]; 2],
     };
 
@@ -2097,21 +2100,20 @@ impl<L: Layout> NnueState<L> {
             let (m, top) = (&stack[self.top], self.top);
             if !m.related.get() {
                 let mirror = [0, 1].map(|p| m.ctx[p].flip != 0);
-                // SAFETY: nothing else refers to the cell's inside.
-                rel.update(rows, &board.bb, &board.squares, top, m.known, mirror, unsafe { &mut *m.maps.as_ptr() });
+                rel.update(rows, &board.bb, &board.squares, top, m.known, mirror);
                 m.related.set(true);
             }
         }
-        self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
+        self.evaluate_with(stm, pieces, Some((&mut *rel, rows)))
     }
 
-    /// `movegen::threat_maps` of the current position for colour `by`, if its evaluation left them.
+    /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
     #[inline(always)]
-    pub(crate) fn known_maps(&self, by: Color) -> Option<crate::movegen::ThreatMaps> {
-        let stack = self.stack.borrow();
-        let m = &stack[self.top];
-        // SAFETY: a plain read; nothing else holds a reference into the cell.
-        m.related.get().then(|| unsafe { (&(*m.maps.as_ptr()))[by as usize] })
+    pub(crate) fn known_maps(&self, board: &Board, by: Color) -> Option<crate::movegen::ThreatMaps> {
+        if !self.stack.borrow()[self.top].related.get() {
+            return None;
+        }
+        Some(self.rel.borrow().maps(&board.bb, self.top, by as usize))
     }
 
     /// `evaluate_board` for a net without relations.
@@ -2120,9 +2122,9 @@ impl<L: Layout> NnueState<L> {
         self.evaluate_with(stm, pieces, None)
     }
 
-    /// `rel`: both perspectives' relation sums, by colour.
+    /// `rel`: the relations, `update`d for this position.
     #[inline(always)]
-    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<&[crate::rel::Extra; 2]>) -> i32 {
+    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<(&mut crate::rel::State, &crate::rel::Rows)>) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2155,7 +2157,14 @@ impl<L: Layout> NnueState<L> {
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
                     sc.n = 0;
-                    sc.rel = rel.map_or([&crate::rel::Extra::ZERO; 2], |r| [&r[stm as usize], &r[1 - stm as usize]]);
+                    sc.rel = [&crate::rel::Extra::ZERO; 2];
+                    sc.late = None;
+                    if let Some((r, rows)) = rel {
+                        let s = r.sums(self.top) as *const crate::rel::Extra;
+                        // SAFETY: there are two.
+                        sc.rel = [stm as usize, 1 - stm as usize].map(|p| unsafe { s.add(p) });
+                        sc.late = Some((r as *mut _, rows as *const _));
+                    }
                     let sum = if head::SKIP {
                         apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     } else {
@@ -2173,7 +2182,12 @@ impl<L: Layout> NnueState<L> {
         let accs = self.accs.borrow();
         match rel {
             None => evaluate_acc(net, &accs[self.top], stm, pieces),
-            Some(r) => evaluate_acc(net, &Accumulator { v: [0, 1].map(|p| r[p].plus(&accs[self.top].v[p])) }, stm, pieces),
+            Some((r, rows)) => {
+                [0, 1].map(|p| r.settle(rows, p));
+                // SAFETY: the sums of a ply of the stack.
+                let r = unsafe { &*r.sums(self.top) };
+                evaluate_acc(net, &Accumulator { v: [0, 1].map(|p| r[p].plus(&accs[self.top].v[p])) }, stm, pieces)
+            }
         }
     }
 }
@@ -2345,6 +2359,12 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let w = if EVAL { out_half(net, b, persp == stm) } else { &head::OutW::ZERO };
         let k = if L::REFRESH { dst.m.ctx[pi] } else { KingCtx::ZERO };
         let half = if persp == stm { 0 } else { 1 };
+        if let Some(a) = act.as_deref_mut() {
+            if let Some((rel, rows)) = a.late {
+                // SAFETY: set by `evaluate_with` for this evaluation; nothing else refers to them.
+                unsafe { (*rel).settle(&*rows, pi) };
+            }
+        }
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
