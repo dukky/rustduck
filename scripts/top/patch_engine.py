@@ -7,6 +7,7 @@
   RD_EXT_END: start of the last line of an answer. The search itself is untouched."""
 import re, sys
 d = sys.argv[1] + "/src/"
+light = len(sys.argv) > 2  # any second word: only `evalfen`, for old versions that serve as evaluators
 
 
 def sub(f, a, b, n=1):
@@ -16,23 +17,26 @@ def sub(f, a, b, n=1):
     open(d + f, "w").write(s.replace(a, b, n))
 
 
-sub("datagen.rs", "\nfn board_to_fen(", "\npub(crate) fn board_to_fen(")
-sub("search.rs", "\nfn see_ge(board", "\npub(crate) fn see_ge(board")
-sub("evalcache.rs", "        let eval = match &board.nnue {", """        if let Some(e) = crate::ext::eval(board) {
+if not light:
+    sub("datagen.rs", "\nfn board_to_fen(", "\npub(crate) fn board_to_fen(")
+    sub("search.rs", "\nfn see_ge(board", "\npub(crate) fn see_ge(board")
+    sub("evalcache.rs", "        let eval = match &board.nnue {", """        if let Some(e) = crate::ext::eval(board) {
             *self.entries.at_mut(key) = Entry(Entry::tag(key) | e as i16 as u16 as u64);
             return e;
         }
         let eval = match &board.nnue {""")
 s = open(d + "main.rs").read()
-m = re.search(r"^mod evalcache;", s, re.M)
+m = re.search(r"^mod \w+;", s, re.M)
 s = s[:m.start()] + "mod ext;\n" + s[m.start():]
-s = s.replace('        if cmd.starts_with("evalhash") {', '''        if cmd.starts_with("evalfen") {
+anchor = '        if cmd.starts_with("bench") {' if '        if cmd.starts_with("bench") {' in s else '        if cmd == "bench" {'
+assert anchor in s
+s = s.replace(anchor, '''        if cmd.starts_with("evalfen") {
             ext::handle(cmd, &mut board, engine.active_net());
             continue;
         }
-        if cmd.starts_with("evalhash") {''', 1)
+''' + anchor, 1)
 open(d + "main.rs", "w").write(s)
-open(d + "ext.rs", "w").write(r'''//! Study only: see scripts/top/patch_engine.py.
+EXT = (r'''//! Study only: see scripts/top/patch_engine.py.
 use crate::Board;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -99,3 +103,16 @@ pub(crate) fn handle(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<cr
     crate::uci::flush_stdout();
 }
 ''')
+if light:
+    EXT = """use crate::Board;
+pub(crate) fn handle(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<crate::nnue::Network>>) {
+    if let Some(fen) = cmd.strip_prefix("evalfen ") {
+        board.set_fen(fen);
+        board.attach_nnue(net);
+        println!("eval {}", crate::eval::eval_for_side(board));
+        board.attach_nnue(None);
+        crate::uci::flush_stdout();
+    }
+}
+"""
+open(d + "ext.rs", "w").write(EXT)

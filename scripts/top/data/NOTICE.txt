@@ -1,0 +1,4 @@
+t80.tsv.gz: 3,740 games (positions, results, stored scores) sampled from Lc0 test80 training data, March 2024,
+(c) the Leela Chess Zero contributors, Open Database License 1.0, contents under the Database Contents License 1.0
+(see CREDITS.md on main). Held-out month: for scoring only, never for training.
+scan.jsonl.gz and the other files: positions of our own peer matches of 27 Dec 2026.

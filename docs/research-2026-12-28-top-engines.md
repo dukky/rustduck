@@ -56,3 +56,12 @@ positions and for those where our static evaluation is as near to the judges as 
 worth at the length of a 10+0.1 move. Clock gap = net + search + this.
 
 **Split.** Ranges, not single numbers: from the interval of each match and from the disagreement of the methods.
+
+**Changes to the rules, made after the probe of the commands and before any result (28 Dec):**
+- All four engines have a static command (`eval`; Stockfish, Gaia and Triumviratus also print the raw net value, which is what is used).
+  So section 3 is possible for all four, and no engine needs the line of section 4.
+- Section 4 as written needs `a-s1`, `wide` and `rel512` on a public runner. They are unpublished, so they stay off it. In their place: older published
+  nets of ours (5 Nov, 11 Dec, 13 Dec) as evaluators, for the line from evaluation error to Elo; and matches of (our search, their net)
+  against (our search, our net) at 100k nodes, which can be set beside +79.9 for `rel512` against `a-s1` at the same nodes.
+- Incipit's command takes 2.4 ms and Stockfish's 0.7 ms, so their matches are smaller: Incipit at least 300 games at 25k; no 100k match for these two.
+- Incipit stopped before the limit in most 25k-node searches of the probe (13,561 to 25,070). Its real nodes are counted in section 5.
