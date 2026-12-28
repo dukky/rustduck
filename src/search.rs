@@ -421,6 +421,7 @@ pub(crate) struct Search {
     asked: u64,
     hits: u64,
     team_idx: usize,
+    team_stop: i32,
     visits: Vec<crate::lab::Visit>,
 }
 
@@ -451,6 +452,8 @@ impl Search {
         self.team_idx = idx;
         self.team_mode = crate::lab::get(&crate::lab::MODE);
         let d = crate::lab::get(&crate::lab::DEFER);
+        let s = crate::lab::get(&crate::lab::STOP);
+        self.team_stop = if s > 0 { s } else { i32::MAX };
         self.defer = if d > 0 { d } else { i32::MAX };
     }
     fn team_finish(&mut self) {
@@ -484,6 +487,7 @@ impl Search {
             asked: 0,
             hits: 0,
             team_idx: 0,
+            team_stop: i32::MAX,
             visits: Vec::new(),
         }
     }
@@ -2192,7 +2196,7 @@ fn negamax(
             board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
         );
         if search.nodes > n0 {
-            let v = crate::lab::Visit { key, depth, alpha, beta, start, end: crate::lab::now(), nodes: search.nodes - n0 };
+            let v = crate::lab::Visit { key, depth, alpha, beta, start, end: crate::lab::now(), nodes: search.nodes - n0, score: r };
             search.visits.push(v);
         }
         return r.max(floor);
@@ -2593,6 +2597,7 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let may_stop = depth >= search.team_stop && excluded.is_none() && !pv_node;
     let may_defer = depth >= search.defer && excluded.is_none();
     let (defer_base, mut defer_next) = (search.deferred.len(), search.deferred.len());
 
@@ -2630,6 +2635,17 @@ fn negamax_body(
                 };
                 if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
                     best = best.max(node_futility);
+                }
+            }
+        }
+        if may_stop && idx > 0 {
+            if let Some(e) = engine.tt.probe(key).filter(|e| e.depth as i32 >= depth && e.fits_clock(board.halfmove_clock)) {
+                let s = score_from_tt(e.score, ply);
+                if e.bound == Bound::Exact || e.bound == Bound::Lower && s >= beta || e.bound == Bound::Upper && s <= alpha {
+                    if may_defer {
+                        search.deferred.truncate(defer_base);
+                    }
+                    return s;
                 }
             }
         }

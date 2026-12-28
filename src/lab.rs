@@ -18,6 +18,9 @@ pub(crate) static SKIP: AtomicI32 = AtomicI32::new(0);
 pub(crate) static ROOT: AtomicI32 = AtomicI32::new(0);
 /// 1 = play the move of the deepest finished iteration of any thread.
 pub(crate) static VOTE: AtomicI32 = AtomicI32::new(0);
+/// Smallest depth at which a node looks between its moves whether another
+/// thread has meanwhile finished it (0 = off).
+pub(crate) static STOP: AtomicI32 = AtomicI32::new(0);
 pub(crate) static ASKED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static HIT: AtomicU64 = AtomicU64::new(0);
 
@@ -25,7 +28,7 @@ pub(crate) fn get(a: &AtomicI32) -> i32 { a.load(Relaxed) }
 pub(crate) fn set(n: &str, v: i32) -> bool {
     let a = match n {
         "teamdefer" => &DEFER, "teammode" => &MODE, "teamrand" => &RAND, "teamskip" => &SKIP,
-        "teamroot" => &ROOT, "teamvote" => &VOTE, _ => return false,
+        "teamroot" => &ROOT, "teamvote" => &VOTE, "teamstop" => &STOP, _ => return false,
     };
     a.store(v, Relaxed);
     true
@@ -58,7 +61,7 @@ pub(crate) fn wipe() { BUSY.iter().for_each(|s| s.store(0, Relaxed)) }
 // ---- Tree log (only in a build with TEAMLOG set) ----
 pub(crate) const LOG: bool = option_env!("TEAMLOG").is_some();
 #[derive(Clone, Copy)]
-pub(crate) struct Visit { pub key: u64, pub depth: i32, pub alpha: i32, pub beta: i32, pub start: u64, pub end: u64, pub nodes: u64 }
+pub(crate) struct Visit { pub key: u64, pub depth: i32, pub alpha: i32, pub beta: i32, pub start: u64, pub end: u64, pub nodes: u64, pub score: i32 }
 pub(crate) static TREES: Mutex<Vec<Vec<Visit>>> = Mutex::new(Vec::new());
 static LAST: Mutex<Vec<(u64, i32)>> = Mutex::new(Vec::new());
 pub(crate) fn now() -> u64 {
@@ -89,11 +92,26 @@ pub(crate) fn report(total: u64) {
     };
     let mut rows = [[0u64; 6]; 24]; // depth: visits, nodes, nodes by class 1, 2, 3, visits class 1
     let mut covered = [0u64; 4];
+    let (mut stale, mut stale_by) = (0u64, [0u64; 3]);
     for (t, v) in trees.iter().enumerate() {
         let mut v = v.clone();
         v.sort_by_key(|x| (x.start, std::cmp::Reverse(x.end)));
-        let mut upto = 0;
+        let (mut upto, mut stale_upto) = (0, 0);
         for x in &v {
+            // Nodes spent here after another thread's finished result (at least
+            // as deep) would already have ended this search.
+            let done = by[&x.key].iter()
+                .filter(|(u, o)| *u != t && o.depth >= x.depth && o.end > x.start && o.end < x.end
+                    && x.beta - x.alpha == 1
+                    && ((o.score >= o.beta || o.score > o.alpha) && o.score >= x.beta
+                        || (o.score <= o.alpha || o.score < o.beta) && o.score <= x.alpha))
+                .map(|(_, o)| o.end).min();
+            if let Some(e) = done.filter(|_| x.start >= stale_upto) {
+                let n = (x.nodes as f64 * (x.end - e) as f64 / (x.end - x.start) as f64) as u64;
+                stale += n;
+                stale_by[if x.depth <= 3 { 0 } else if x.depth <= 7 { 1 } else { 2 }] += n;
+                stale_upto = x.end;
+            }
             let c = class(t, x);
             let r = &mut rows[x.depth.clamp(0, 23) as usize];
             r[0] += 1; r[1] += x.nodes;
@@ -121,6 +139,6 @@ pub(crate) fn report(total: u64) {
         (s.len(), s.iter().filter(|x| old.get(&x.0).is_some_and(|d| *d >= x.1)).count(), old.values().filter(|d| **d >= lo && **d <= hi).count())
     };
     let (a, b, c) = (both(1, 3), both(4, 7), both(8, 99));
-    println!("info string teamsum total {total} visits {visits} positions {} pairs {} threadpositions {seen} now {} before {} low {} {} {} mid {} {} {} high {} {} {}",
-        by.len(), pairs.len(), covered[1], covered[2], a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2);
+    println!("info string teamsum total {total} visits {visits} positions {} pairs {} threadpositions {seen} now {} before {} stale {} {} {} {} low {} {} {} mid {} {} {} high {} {} {}",
+        by.len(), pairs.len(), covered[1], covered[2], stale, stale_by[0], stale_by[1], stale_by[2], a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2);
 }
