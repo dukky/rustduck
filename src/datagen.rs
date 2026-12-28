@@ -474,7 +474,7 @@ fn play_game(
     game.adjudicated = true;
 }
 
-fn board_to_fen(board: &Board) -> String {
+pub(crate) fn board_to_fen(board: &Board) -> String {
     let mut s = String::new();
     for rank in (0..8).rev() {
         let mut empty = 0;

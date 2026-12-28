@@ -386,7 +386,7 @@ thread_local! {
 pub(crate) struct Search {
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
-    node_limit: u64,
+    pub(crate) node_limit: u64,
     deadline: Option<Instant>,
     pub(crate) stop: bool,
     stop_on_input_close: bool,
@@ -1634,6 +1634,44 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
+}
+
+/// Best-first experiment: a position (with a subset of its moves) searched one iteration at a time.
+#[derive(Clone)]
+pub(crate) struct Leaf {
+    pub(crate) moves: Vec<Move>,
+    pub(crate) restricted: bool,
+    pub(crate) depth: i32,
+    pub(crate) score: i32,
+    pub(crate) best: Option<Move>,
+}
+
+pub(crate) fn bf_search(node_limit: u64) -> Search {
+    let mut s = Search::new(None);
+    s.node_limit = node_limit;
+    s
+}
+
+/// One more iteration of `leaf`; false when the node limit cut it short.
+/// The unfinished iteration is thrown away, as in ordinary play.
+pub(crate) fn bf_deepen(board: &mut Board, key: u64, leaf: &mut Leaf, search: &mut Search, engine: &mut EngineState, rep: &mut Vec<u64>) -> bool {
+    search.restricted_root = leaf.restricted;
+    search.root_best = leaf.best;
+    let mut mv = std::mem::take(&mut leaf.moves);
+    let r = aspiration_search(board, leaf.depth + 1, leaf.score, key, search, engine, &mut mv, rep);
+    leaf.moves = mv;
+    if !r.2 {
+        return false;
+    }
+    leaf.depth += 1;
+    leaf.score = r.0;
+    if let Some(m) = r.1 {
+        leaf.best = Some(m);
+        if let Some(p) = leaf.moves.iter().position(|x| *x == m) {
+            leaf.moves.swap(0, p);
+        }
+    }
+    true
 }
 
 /// One iteration at depth `d` with an aspiration window around the previous
@@ -3272,7 +3310,7 @@ fn order_moves(
     });
 }
 
-fn is_capture_move(board: &Board, mv: Move) -> bool {
+pub(crate) fn is_capture_move(board: &Board, mv: Move) -> bool {
     mv.is_en_passant() || board.squares[mv.to() as usize].is_some()
 }
 
