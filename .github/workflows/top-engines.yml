@@ -1,0 +1,66 @@
+name: Top engines study
+# docs/research-2026-12-28-top-engines.md (branch learn-1228 only). Engines are built once ("engines"), later runs reuse
+# them with engines_run=<run id>. A task is scripts/top/task-<task>.sh, run on each shard with SHARD, SHARDS and ARG set.
+run-name: "Top engines ${{ inputs.task || 'probe' }} ${{ inputs.arg }}"
+on:
+  create:
+  workflow_dispatch:
+    inputs:
+      task: { default: "probe" }
+      arg: { default: "" }
+      shards: { default: "1" }
+      engines_run: { default: "" }
+      build: { description: "engine names to build", default: "stockfish-19 gaia-4.5.2 triumviratus-9.0 incipit-0.7.0 plentychess-8.0.0 obsidian-16.0 clover-9.1" }
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: top-engines
+jobs:
+  build:
+    if: github.ref == 'refs/heads/learn-1228'
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env: { SHARDS: "${{ inputs.shards || '1' }}" }
+        run: echo "shards=$(python3 -c "print(list(range(int('$SHARDS'))))")" >> "$GITHUB_OUTPUT"
+      - if: ${{ !inputs.engines_run }}
+        env: { BUILD: "${{ inputs.build || 'stockfish-19 gaia-4.5.2 triumviratus-9.0 incipit-0.7.0 plentychess-8.0.0 obsidian-16.0 clover-9.1' }}" }
+        run: |
+          for n in $BUILD; do bash scripts/top/get_engine.sh "$n" engines || echo "::error::$n failed"; done
+          ls -la engines
+      - if: ${{ !inputs.engines_run }}
+        uses: actions/upload-artifact@v4
+        with: { name: engines, path: engines, retention-days: 7 }
+  run:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: engines
+          path: engines
+          run-id: ${{ inputs.engines_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards || '1' }}
+          ARG: ${{ inputs.arg }}
+          TASK: ${{ inputs.task || 'probe' }}
+        run: |
+          chmod +x engines/*
+          mkdir -p out
+          bash "scripts/top/task-$TASK.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "out-${{ matrix.shard }}", path: out, retention-days: 14 }
