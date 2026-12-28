@@ -17,10 +17,10 @@ wrap() {
   esac
 }
 name() { case "$1" in rd11) echo rustduck ;; x-*) echo "rustduck-$1" ;; *) echo "$1" ;; esac; }
-curl -sSL -o fc.tar https://github.com/Disservin/fastchess/releases/download/v1.8.2-alpha/fastchess-linux-x86-64.tar
+curl -sSfL --retry 6 --retry-all-errors -o fc.tar https://github.com/Disservin/fastchess/releases/download/v1.8.2-alpha/fastchess-linux-x86-64.tar
 mkdir fc && tar -xf fc.tar -C fc
 install -m 755 "$(find fc -type f -name fastchess | head -1)" ./fastchess
-curl -sSfL -o book.zip https://github.com/official-stockfish/books/raw/master/UHO_Lichess_4852_v1.epd.zip
+curl -sSfL --retry 6 --retry-all-errors -o book.zip https://github.com/official-stockfish/books/raw/master/UHO_Lichess_4852_v1.epd.zip
 unzip -q book.zip
 k=0
 for spec in $ARG; do
