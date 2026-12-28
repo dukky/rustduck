@@ -1,4 +1,5 @@
-# SECONDS A B: read by .github/mac/timing.py on the branch shared-rules-1227. First the control (only a text differs), then main against the shared rules, earlier and now.
-540 c775d016 c775d016+text
-540 c775d016 f262ca15
-540 c775d016 577afdd0
+# SECONDS A B: read by .github/mac/timing.py on the branch shared-rules-1227.
+# 28 Dec 03:50, two M1 runners: control +0.04 and -0.12; main against f262ca15 +0.46 and +0.29; against 577afdd0 +0.58 and +0.30 (each about +-0.3).
+# Now one group of changes at a time, off the version of today: the undo record copied in parts and no safety checks; no marks on rare paths.
+1020 577afdd0 577afdd0+parts+noask
+1020 577afdd0 577afdd0+cold
