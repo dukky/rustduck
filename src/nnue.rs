@@ -1454,6 +1454,11 @@ impl Network {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_relations(&self) -> bool {
+        self.rel.is_some()
+    }
+
     /// Both accumulators from scratch, with what the relations add.
     #[cfg(test)]
     pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
@@ -1803,7 +1808,6 @@ struct Slot {
     related: Cell<bool>,
     /// The last ply below this one whose sums are known.
     known: Option<usize>,
-    maps: Cell<crate::rel::Maps>,
     bb: PieceBBs,
 }
 
@@ -1816,7 +1820,6 @@ impl Slot {
         wanted: Cell::new(true),
         related: Cell::new(false),
         known: None,
-        maps: Cell::new(crate::rel::NO_MAPS),
         bb: [[0; 6]; 2],
     };
 
@@ -2097,21 +2100,20 @@ impl<L: Layout> NnueState<L> {
             let (m, top) = (&stack[self.top], self.top);
             if !m.related.get() {
                 let mirror = [0, 1].map(|p| m.ctx[p].flip != 0);
-                // SAFETY: nothing else refers to the cell's inside.
-                rel.update(rows, &board.bb, &board.squares, top, m.known, mirror, unsafe { &mut *m.maps.as_ptr() });
+                rel.update(rows, &board.bb, &board.squares, top, m.known, mirror);
                 m.related.set(true);
             }
         }
         self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
     }
 
-    /// `movegen::threat_maps` of the current position for colour `by`, if its evaluation left them.
+    /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
     #[inline(always)]
-    pub(crate) fn known_maps(&self, by: Color) -> Option<crate::movegen::ThreatMaps> {
-        let stack = self.stack.borrow();
-        let m = &stack[self.top];
-        // SAFETY: a plain read; nothing else holds a reference into the cell.
-        m.related.get().then(|| unsafe { (&(*m.maps.as_ptr()))[by as usize] })
+    pub(crate) fn known_maps(&self, board: &Board, by: Color) -> Option<crate::movegen::ThreatMaps> {
+        if !self.stack.borrow()[self.top].related.get() {
+            return None;
+        }
+        Some(self.rel.borrow().maps(&board.bb, self.top, by as usize))
     }
 
     /// `evaluate_board` for a net without relations.
@@ -2170,10 +2172,16 @@ impl<L: Layout> NnueState<L> {
         }
         drop(stack);
         self.materialise();
-        let accs = self.accs.borrow();
+        let accs = &mut *self.accs.borrow_mut();
         match rel {
             None => evaluate_acc(net, &accs[self.top], stm, pieces),
-            Some(r) => evaluate_acc(net, &Accumulator { v: [0, 1].map(|p| r[p].plus(&accs[self.top].v[p])) }, stm, pieces),
+            Some(r) => {
+                let acc = &mut accs[self.top];
+                [0, 1].map(|p| r[p].to(&mut acc.v[p], false));
+                let e = evaluate_acc(net, acc, stm, pieces);
+                [0, 1].map(|p| r[p].to(&mut acc.v[p], true));
+                e
+            }
         }
     }
 }
@@ -2362,12 +2370,15 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
             if let Some(a) = act.as_deref_mut() {
                 // SAFETY: set by `evaluate_with` for this evaluation.
-                let v = unsafe { &*a.rel[half] }.plus(&dst.acc.v[pi]);
-                if EVAL {
-                    sum += simd::screlu_dot(&v, &w.w);
-                }
+                let rel = unsafe { &*a.rel[half] };
                 let hx = head::CHUNKS * 2;
-                a.n = head::kernels::activate(&v, &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
+                let v = &mut dst.acc.v[pi];
+                rel.to(v, false);
+                if EVAL {
+                    sum += simd::screlu_dot(v, &w.w);
+                }
+                a.n = head::kernels::activate(v, &mut a.x.0[half * hx..(half + 1) * hx], half * hx / 4, &mut a.nnz, a.n);
+                rel.to(v, true);
             }
             continue;
         }
