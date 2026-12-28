@@ -2,7 +2,7 @@
 """Fixed-node searches of many positions by one engine, spread over the runner's cores and the job's shards.
 search.py ENGINE_PATH NODES IN.jsonl.gz OUT.txt.gz [Name=Value ...]; IN lines: {"id", "fen", "mv": [uci...]}.
 OUT lines: id, score (side to move, centipawns; mates +-(30000-n)), best move, depth, nodes. A new game before every position."""
-import gzip, json, multiprocessing as mp, os, subprocess, sys, time
+import gzip, json, multiprocessing as mp, os, subprocess, sys, threading, time
 path, nodes, src, dst = sys.argv[1:5]
 opts = sys.argv[5:]
 S, N = int(os.environ.get("SHARD", 0)), int(os.environ.get("SHARDS", 1))
@@ -41,10 +41,13 @@ def work(q, r):
     p = start()
     for t in iter(q.get, None):
         for _ in range(3):
+            w = threading.Timer(120, p.kill); w.start()  # an engine that never answers must not stop the job
             try:
                 r.put(one(p, t)); break
             except (RuntimeError, BrokenPipeError):
                 p.kill(); p = start()
+            finally:
+                w.cancel()
         else:
             r.put(f"{t['id']}\tNone\t-\tNone\tNone")
     p.kill()

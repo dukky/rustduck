@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Section 1: where the points go. an_games.py SEL.jsonl.gz SCAN_DIR [--json OUT]"""
+"""Section 1: where the points go. an_games.py SEL.jsonl.gz SCAN_DIR OUT_DIR"""
 import collections, glob, gzip, json, math, os, random, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from chesslib import Board, phase_of
@@ -43,6 +43,7 @@ for j in J:
                 us = g["w"][i] == g["white"]
                 rows.append((max(-2000, min(2000, s if us else -s)), 1, g["res"]))
     K[j] = fit2(rows); print(f"{j}: scale {1 / K[j][0]:.0f} cp, side constant {K[j][1]:+.2f}")
+json.dump({j: 1 / K[j][0] for j in J}, open(sys.argv[3] + "/judge-scales.json", "w"))
 for g in games:
     n = len(g["mv"]); g["E"] = {}
     for j in J:
