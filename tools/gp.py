@@ -52,7 +52,7 @@ def parse(s):
 if __name__=='__main__':
     out,slot,b,mode,seed,secs,n=sys.argv[1:8]; r=random.Random(int(seed)); n=int(n); I=NODE if slot=='RuleNode' else MOVE
     T=load(0,2400); e=E(); B=base(b); t0=time.time(); o=open(out,'w')
-    seeds=[parse(l.split()[0]) for l in open(sys.argv[8])] if len(sys.argv)>8 else []
+    seeds=[parse(l.split()[0]) for l in open(sys.argv[8])] if len(sys.argv)==9 else []
     pop=[]; seen={}; sig={}; rung=[[],[],[]]; cost=0; q=list(seeds)
     key=lambda i:(-i['s'],i['f']+2e-6*size(i['t']))
     def pick():
@@ -70,7 +70,15 @@ if __name__=='__main__':
         s=rpn(t)
         if size(t)>25 or s in seen: continue
         if not isinstance(t,tuple): continue
-        seen[s]=1; L=[]; M=[]; s2='dup'
+        seen[s]=1
+        if mode=='shuffle':
+            if not pop: fake=[(int(l.split()[0]),float(l.split()[1])/100) for f in sys.argv[8].split(':') for l in open(f)]; lim=int(sys.argv[9])
+            h,f=r.choice(fake); g=ST.index(h); pop.append({'t':t,'s':g,'f':f})
+            if len(pop)>60: pop.sort(key=key); pop=pop[:45]+r.sample(pop[45:],min(14,len(pop)-45))
+            o.write(f'{h} {100*f:.4f} {s} 0 {len(seen)} 0\n')
+            if len(seen)>=lim: break
+            continue
+        L=[]; M=[]; s2='dup'
         for g,hi in enumerate(ST):
             a,m=ev(e,{**B,slot:s},T[len(L):hi],n); L+=a; M+=m; cost+=len(a); f=sum(L)/len(L)
             if g==0:
