@@ -81,11 +81,15 @@ fn tail(margin: f64, sc: f64) -> f64 {
     if margin >= 0.0 { 0.5 * (-margin / sc).exp() } else { 1.0 - 0.5 * (margin / sc).exp() }
 }
 
+fn hz(p: f64) -> f64 {
+    -(1.0 - p.min(1.0 - 1e-15)).ln()
+}
+
 /// Any of several leaves is enough. In hazards, so `lam` 1 = independent, 0 = all errors shared.
 fn any(ps: impl Iterator<Item = f64>, lam: f64) -> f64 {
     let (mut sum, mut max) = (0.0f64, 0.0f64);
     for p in ps {
-        let h = -(1.0 - p.min(0.999_999)).ln();
+        let h = -(1.0 - p.min(1.0 - 1e-15)).ln();
         sum += h;
         max = max.max(h);
     }
@@ -186,7 +190,7 @@ fn root_signals(best: u64) -> String {
     }
     for g in 0..3 {
         for (l, lam) in LAM.iter().enumerate() {
-            o += &format!(" {:.5e} {:.5e}", b.r.up[g * 4 + l], any(sib().map(|k| k.r.dn[g * 4 + l]), *lam));
+            o += &format!(" {:.4e} {:.4e}", hz(b.r.up[g * 4 + l]), hz(any(sib().map(|k| k.r.dn[g * 4 + l]), *lam)));
         }
     }
     o
@@ -218,7 +222,7 @@ fn errors(file: &str, part: usize, parts: usize, out: &str, b: &mut Board, e: &m
             b.make_move(m);
         }
         if moves_of(b).is_empty() { continue }
-        let se = if b.is_in_check(b.side_to_move) { 99_999 } else { crate::eval_for_side(b) };
+        let se = if b.is_in_check(b.side_to_move) { 99_999 } else { let k = board_hash(b, &e.zobrist); e.eval_cache.eval(b, k) };
         let q = crate::search::qsearch_value(b, e);
         e.clear_histories();
         let c = crate::bestfirst::curve(b, r.next(), 300_000, e);
@@ -271,10 +275,6 @@ fn forecast(t: &[&str], b: &mut Board, e: &mut EngineState) {
             o += &format!("I {} {} {} {} {sig}\n", s.nodes, l.score, move_to_uci(m), s.root_share(m));
         }
         let Some(m1) = at100 else { continue };
-        if plain {
-            write!(f, "{o}E\n").unwrap();
-            continue;
-        }
         if let Some(m) = l.best {
             if !asked.contains(&m) { asked.push(m); }
         }

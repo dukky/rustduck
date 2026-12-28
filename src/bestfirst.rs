@@ -349,7 +349,7 @@ fn cross(t: &Tree, arm: &Arm, full: f64, j: usize, x: f64, hi: bool, p: &mut [f6
         None if n.fixed || n.val.abs() > 20_000 => ((n.val as f64 > x) == hi) as i32 as f64,
         None if arm.rule == 'n' => 0.01,
         None => {
-            let s = arm.sigma * crate::conspiracy::scale(n.leaf.depth, full, n.val, n.delta);
+            let s = arm.sigma * crate::conspiracy::scale(if n.guess { 0 } else { n.leaf.depth }, full, n.val, n.delta);
             let m = if hi { x - n.val as f64 } else { n.val as f64 - x };
             if m >= 0.0 { 0.5 * (-m / s).exp() } else { 1.0 - 0.5 * (m / s).exp() }
         }
