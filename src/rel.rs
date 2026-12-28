@@ -118,7 +118,23 @@ impl Extra {
         }
     }
 
+    /// Adds this part to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+    #[inline(always)]
+    pub(crate) fn to(&self, acc: &mut [i16; H], out: bool) {
+        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
+        let each = |v: &mut [i16], x: &[i16]| {
+            for (v, &x) in v[..n].iter_mut().zip(x) {
+                *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
+            }
+        };
+        each(acc, &self.0);
+        if n < COLS {
+            each(&mut acc[H / 2..], &self.0[n..]);
+        }
+    }
+
     /// The accumulator with this part.
+    #[allow(dead_code)]
     pub(crate) fn plus(&self, acc: &[i16; H]) -> [i16; H] {
         let mut v = *acc;
         let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
@@ -158,7 +174,7 @@ pub(crate) struct Rows {
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
 #[cfg(target_arch = "x86_64")]
 fn own_order() -> bool {
-    cfg!(target_feature = "avx2") || fast::enabled()
+    fast::enabled()
 }
 
 /// Where a relation's row is in `Rows`.
@@ -483,16 +499,11 @@ pub(crate) struct State {
     /// `[perspective][king on files e-h]`: the last position the side was rebuilt for, and its sums.
     entries: Box<[[(Extra, Seen); 2]; 2]>,
     lists: Box<Lists>,
-    /// The perspectives (bits) whose sums are still to be worked out (`settle`), from whose to whose.
-    waits: u8,
-    way: (*const Ply, *mut Ply),
 }
-// SAFETY: `way` points into `plies`, and only while `waits` is not 0, within one evaluation.
-unsafe impl Send for State {}
 
 impl Clone for State {
     fn clone(&self) -> Self {
-        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new(), waits: 0, way: (std::ptr::null(), std::ptr::null_mut()) }
+        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new() }
     }
 }
 
@@ -504,8 +515,6 @@ impl State {
             plies: unsafe { HugeBuf::zeroed(0) },
             entries: Box::new([[(Extra::ZERO, Seen::EMPTY); 2]; 2]),
             lists: Lists::new(),
-            waits: 0,
-            way: (std::ptr::null(), std::ptr::null_mut()),
         };
         if used {
             s.grow(8);
@@ -522,21 +531,10 @@ impl State {
         self.plies = more;
     }
 
-    /// Both perspectives' sums of ply `top`: there after `update` and `settle`.
+    /// Both perspectives' sums of ply `top`, once `update` has worked them out.
     #[inline(always)]
-    pub(crate) fn sums(&self, top: usize) -> *const [Extra; 2] {
-        &raw const self.plies[top].sum
-    }
-
-    /// Adds up what `update` left for perspective `p`: as late as can be, because the rows are only then on their way.
-    #[inline(always)]
-    pub(crate) fn settle(&mut self, rows: &Rows, p: usize) {
-        if self.waits >> p & 1 != 0 {
-            self.waits &= !(1 << p);
-            let (from, to) = self.way;
-            // SAFETY: two plies of the stack (`update`), maybe the same.
-            unsafe { self.lists.apply(rows, p, &raw const (*from).sum[p], &raw mut (*to).sum[p]) };
-        }
+    pub(crate) fn sums(&self, top: usize) -> &[Extra; 2] {
+        &self.plies[top].sum
     }
 
     /// `movegen::threat_maps` for colour `by` of ply `top`, whose board is `b`, once `update` has worked it out.
@@ -559,7 +557,7 @@ impl State {
     }
 
     /// Works out ply `top`, whose board is `b`. `known`: the last ply below it whose sums are those of its board, if
-    /// any. The sums are there after `settle` for both perspectives, which must follow. `mirror`: whether each perspective's king is on files e-h.
+    /// any. `mirror`: whether each perspective's king is on files e-h.
     #[inline(never)]
     pub(crate) fn update(&mut self, rows: &Rows, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2]) {
         // One more than there are plies: `base` looks at the one above, too.
@@ -589,13 +587,6 @@ impl State {
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l);
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
-        if same == [true; 2] {
-            l.listed(rows);
-            (self.waits, self.way) = (3, (from, ply));
-            unsafe { (*ply).last ^= 1 };
-            return;
-        }
-        crate::cold_path();
         if same != [false; 2] {
             l.listed(rows);
             for p in 0..2 {
@@ -606,6 +597,7 @@ impl State {
         }
         for p in 0..2 {
             if !same[p] {
+                crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l);
                 l.listed(rows);
@@ -629,13 +621,14 @@ impl Lists {
         unsafe { rows.sum(from, to, Found { subs, adds }) }
     }
 
-    /// Once the rows are found: starts loading them.
+    /// Once the rows are found: starts loading those to add. Those to subtract were added not long ago: 98% of them are
+    /// among the last 512 rows used, against 70% of the others.
     #[inline(always)]
     fn listed(&mut self, rows: &Rows) {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
-            row[..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
+            row[self.gone..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
         }
     }
 }
@@ -730,89 +723,13 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         let was = old.att[s] & old.victims & on(old.occ);
         let is = new.att[s] & new.victims & on(new.occ);
         let stays = was & is & !at & on(!at);
-        gone.add(s, was ^ stays);
-        came.add(s, is ^ stays);
+        gone.add(was ^ stays, old.codes[s] as usize, s, flip);
+        came.add(is ^ stays, new.codes[s] as usize, s, flip);
     }
-    let mut pairs = [const { std::mem::MaybeUninit::uninit() }; 2 * LIST + 8];
-    let g = gone.pairs(&old.codes, &mut pairs, 0);
-    let n = came.pairs(&new.codes, &mut pairs, g);
-    assert!(n <= 2 * LIST);
-    (l.gone, l.n) = (g, n);
-    #[cfg(target_feature = "avx2")]
-    // SAFETY: the first `n` were written; both lists have room for `n` rounded up to 8.
-    unsafe {
-        numbers256(pairs.as_ptr() as *const u32, n, flip, l)
-    };
-    #[cfg(not(target_feature = "avx2"))]
-    for p in 0..2 {
-        for (to, pair) in l.row[p].iter_mut().zip(&pairs[..n]) {
-            // SAFETY: the first `n` were written.
-            let [a, attacker, v, victim] = unsafe { pair.assume_init() }.to_le_bytes().map(|x| x as usize);
-            *to = (file_row(attacker ^ 8 * p, a ^ flip[p], victim ^ 8 * p, v ^ flip[p]) * COLS) as u32;
-        }
-    }
-}
-
-/// `fast::row` for `n` relations (`Changes::pairs`) and both perspectives, eight at a time.
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-#[inline(always)]
-unsafe fn numbers256(pairs: *const u32, n: usize, flip: [usize; 2], l: &mut Lists) {
-    use std::arch::x86_64::*;
-    #[repr(C, align(16))]
-    struct T([u8; 16]);
-    /// Tables by code: `fast::FIRST` / 64, `fast::LOG`, `fast::BITS` with its bit 15 as bit 7, `VICTIM`.
-    static BY_CODE: [T; 4] = {
-        let mut t = [const { T([0; 16]) }; 4];
-        let mut i = 0;
-        while i < 16 {
-            t[0].0[i] = (fast::FIRST.0[i] / 64) as u8;
-            t[1].0[i] = fast::LOG.0[i] as u8;
-            t[2].0[i] = (fast::BITS.0[i] & 31 | fast::BITS.0[i] >> 15 << 7) as u8;
-            t[3].0[i] = VICTIM[i];
-            i += 1;
-        }
-        t
-    };
-    static STEP: [T; 2] = [T(fast::PART), T(fast::STEPS_BY_PARTS)];
-    // SAFETY: AVX2 is enabled for the whole build; loads and stores per the caller.
-    unsafe {
-        let table = |t: &T| _mm256_broadcastsi128_si256(_mm_load_si128(t.0.as_ptr() as *const __m128i));
-        let [first, log, bits, victims] = [0, 1, 2, 3].map(|i| table(&BY_CODE[i]));
-        let (part, steps) = (table(&STEP[0]), table(&STEP[1]));
-        let set = |x: u32| _mm256_set1_epi32(x as i32);
-        let (low, high, zero) = (set(0xffff), set(0xffff_0000), _mm256_setzero_si256());
-        for p in 0..2 {
-            let turn = set(flip[p] as u32 * 0x1_0001 | p as u32 * 0x0800_0800);
-            for i in (0..n).step_by(8) {
-                let x = _mm256_xor_si256(_mm256_loadu_si256(pairs.add(i) as *const __m256i), turn);
-                // By halves of each lane: attacker and victim, then files and ranks.
-                let files = _mm256_and_si256(x, set(0x0007_0007));
-                let ranks = _mm256_and_si256(_mm256_srli_epi32::<3>(x), set(0x0007_0007));
-                let v = _mm256_blend_epi16::<0b1010_1010>(_mm256_srli_epi32::<16>(files), ranks);
-                let a = _mm256_blend_epi16::<0b1010_1010>(files, _mm256_slli_epi32::<16>(ranks));
-                let d = _mm256_sub_epi16(v, a);
-                let (df, dr) = (_mm256_slli_epi32::<16>(d), _mm256_and_si256(d, high));
-                let u = _mm256_shuffle_epi8(part, _mm256_and_si256(d, set(0x0007_0007)));
-                let step = _mm256_shuffle_epi8(steps, _mm256_and_si256(_mm256_or_si256(u, _mm256_srli_epi32::<14>(u)), set(15)));
-                let place = _mm256_blendv_epi8(set(24), set(16), _mm256_cmpeq_epi32(df, dr));
-                let place = _mm256_blendv_epi8(place, set(8), _mm256_cmpeq_epi32(df, zero));
-                let place = _mm256_or_si256(place, _mm256_srli_epi32::<16>(ranks));
-                let place = _mm256_blendv_epi8(place, _mm256_and_si256(v, low), _mm256_cmpeq_epi32(dr, zero));
-                // The bytes above the lowest are to read as zero.
-                let attacker = _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi32::<8>(x), set(15)), set(0x8080_8000));
-                let victim = _mm256_or_si256(_mm256_srli_epi32::<24>(x), set(0x8080_8000));
-                let by = |t| _mm256_shuffle_epi8(t, attacker);
-                let bits = by(bits);
-                let place = _mm256_blendv_epi8(place, step, _mm256_srai_epi32::<31>(_mm256_slli_epi32::<24>(bits)));
-                let place = _mm256_and_si256(place, _mm256_and_si256(bits, set(31)));
-                let square = _mm256_sllv_epi32(_mm256_and_si256(x, set(63)), by(log));
-                let pair = _mm256_add_epi32(_mm256_add_epi32(_mm256_slli_epi32::<6>(by(first)), square), place);
-                let ten = _mm256_add_epi32(_mm256_slli_epi32::<3>(pair), _mm256_slli_epi32::<1>(pair));
-                let row = _mm256_add_epi32(ten, _mm256_shuffle_epi8(victims, victim));
-                _mm256_storeu_si256(l.row[p].as_mut_ptr().add(i) as *mut __m256i, _mm256_slli_epi32::<{ COLS.trailing_zeros() as i32 }>(row));
-            }
-        }
-    }
+    (l.gone, l.n) = (0, 0);
+    gone.rows(&old.codes, flip, l);
+    l.gone = l.n;
+    came.rows(&new.codes, flip, l);
 }
 
 /// Attack sets of pawns, knights and kings by code and square, none for the others.
@@ -832,47 +749,72 @@ static STEPS: [[u64; 64]; 16] = {
 /// By code: 1 for bishops, 2 rooks, 3 queens.
 const SLIDES: [u8; 16] = [0, 0, 1, 2, 3, 0, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0];
 
-/// Attackers and the victims they lost or gained.
+/// What an attacker lost or gained.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Change {
+    victims: u64,
+    /// Its entry in `FROM` from each perspective.
+    from: [&'static From; 2],
+}
+
 struct Changes {
-    of: [std::mem::MaybeUninit<(u64, usize)>; 200],
+    of: [std::mem::MaybeUninit<Change>; 65],
     n: usize,
 }
+
+/// By code and perspective: what the victim adds to the byte a row starts at.
+const BY_VICTIM: [[u32; 2]; 16] = {
+    let mut t = [[0; 2]; 16];
+    let mut i = 0;
+    while i < 16 {
+        t[i] = [VICTIM[i] as u32 * COLS as u32, VICTIM[i ^ 8] as u32 * COLS as u32];
+        i += 1;
+    }
+    t
+};
 
 impl Changes {
     #[inline(always)]
     fn new() -> Self {
-        Changes { of: [const { std::mem::MaybeUninit::uninit() }; 200], n: 0 }
+        Changes { of: [const { std::mem::MaybeUninit::uninit() }; 65], n: 0 }
     }
 
     #[inline(always)]
-    fn add(&mut self, s: usize, set: u64) {
-        self.of[self.n].write((set, s));
-        self.n += (set != 0) as usize;
+    fn add(&mut self, victims: u64, code: usize, s: usize, flip: [usize; 2]) {
+        let from = [0, 1].map(|p| &FROM[(code ^ 8 * p) & 15][(s ^ flip[p]) & 63]);
+        // SAFETY: `differences_plain` adds at most one entry for each of 64 squares.
+        unsafe { self.of.get_unchecked_mut(self.n) }.write(Change { victims, from });
+        self.n += (victims != 0) as usize;
     }
 
-    /// Writes the pairs, as square and code of the attacker and of the victim, a byte each, from entry `i` on; returns the
-    /// entry behind them.
+    /// Appends the rows (`file_row`) of all of them to the lists. A number at a time: vectors would have to wait for what
+    /// is written here piece by piece.
     #[inline(always)]
-    fn pairs(&mut self, codes: &Codes, to: &mut [std::mem::MaybeUninit<u32>; 2 * LIST + 8], mut i: usize) -> usize {
-        // SAFETY: the first `n` entries were written, and entry `n` is written here. A set in them is not empty, and has at
-        // most 8 squares; at most 64 attackers are listed.
+    fn rows(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists) {
+        // SAFETY: the first `n` entries were written, and entry `n` is written here, `n` being at most 64. A set in them is
+        // not empty, and has at most 8 squares, so there is room in the lists.
         unsafe {
-            self.of[self.n].write((0, 0));
-            debug_assert!(self.n <= 64);
-            let (mut e, mut left) = (0, self.of[0].assume_init().0);
+            self.of.get_unchecked_mut(self.n).write(Change { victims: 0, from: [&FROM[0][0]; 2] });
+            let mut i = l.n;
+            let mut e = self.of.as_ptr() as *const Change;
+            let mut left = (*e).victims;
             while left != 0 {
-                let (a, v) = (self.of.get_unchecked(e).assume_init().1 & 63, left.trailing_zeros() as usize);
-                let of = |s: usize| s as u32 | (*codes.get_unchecked(s) as u32) << 8;
-                to.get_unchecked_mut(i).write(of(a) | of(v) << 16);
+                let v = left.trailing_zeros() as usize;
+                let victim = &BY_VICTIM[codes[v] as usize & 15];
+                for p in 0..2 {
+                    let f = (*e).from[p];
+                    let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
+                    *l.row.get_unchecked_mut(p).get_unchecked_mut(i) = f.row * COLS as u32 + nth * 10 * COLS as u32 + victim[p];
+                }
                 i += 1;
                 left &= left - 1;
                 // On to the next attacker, without a branch.
-                e += (left == 0) as usize;
-                let next = self.of.get_unchecked(e).assume_init().0;
-                left |= next & ((left == 0) as u64).wrapping_neg();
+                e = e.add((left == 0) as usize);
+                left |= (*e).victims & ((left == 0) as u64).wrapping_neg();
             }
+            l.n = i;
         }
-        i
     }
 }
 
@@ -1367,11 +1309,10 @@ mod tests {
                 let below = (0..top).rev().find_map(|k| known[k]);
                 let mirror = [0, 1].map(|p| b.bb.pieces[p][5].trailing_zeros() & 7 >= 4);
                 state.update(&rows, &b.bb, &b.squares, top, below, mirror);
-                [0, 1].map(|p| state.settle(&rows, p));
                 known[top] = Some(top);
                 let want = from_scratch(&rows, &b);
                 for p in 0..2 {
-                    assert!(unsafe { &*state.sums(top) }[p].0 == want[p].0, "position {i}, side {p}");
+                    assert!(state.sums(top)[p].0 == want[p].0, "position {i}, side {p}");
                 }
                 for c in [crate::Color::White, crate::Color::Black] {
                     assert_eq!(state.maps(&b.bb, top, c as usize), crate::movegen::threat_maps(&b, c));

@@ -260,13 +260,11 @@ pub(crate) struct Scratch {
     pub(crate) n: usize,
     /// What the update adds to the accumulators' lanes before their activation, side to move first (`crate::rel`).
     pub(crate) rel: [*const Extra; 2],
-    /// Whose `settle` works them out for a perspective, just before its update.
-    pub(crate) late: Option<(*mut crate::rel::State, *const crate::rel::Rows)>,
 }
 
 impl Scratch {
     pub(crate) const fn new() -> Self {
-        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, rel: [&Extra::ZERO; 2], late: None }
+        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, rel: [&Extra::ZERO; 2] }
     }
 }
 
