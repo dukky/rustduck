@@ -10,7 +10,7 @@ KS = json.load(open(sys.argv[4] + "/scales-judged.json"))    # static scales aga
 pick = [json.loads(l) for l in gzip.open(sys.argv[1], "rt")]
 mv, nodes, dep = collections.defaultdict(dict), collections.defaultdict(list), collections.defaultdict(list)
 for f in glob.glob(sys.argv[2] + "/**/pick.*.txt.gz", recursive=True):
-    p = os.path.basename(f)[5:].rsplit(".", 4)[0]            # engine.nodes
+    p = os.path.basename(f)[5:].rsplit(".", 3)[0]            # engine.nodes
     for l in gzip.open(f, "rt"):
         i, s, m, d, n = l.rstrip("\n").split("\t"); mv[p][i] = m
         if n not in ("None", ""): nodes[p].append(int(n))
