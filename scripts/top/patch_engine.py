@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Study-only build of Rustduck: patch_engine.py SRCDIR. Never part of the engine.
 - `evalfens FILE`: per FEN `<net's evaluation, side to move, cp> <in check> <good capture or promotion there>`.
-- `evalfen FEN`: the first of these for one position.
+- `evalfen FEN`: the first of these for one position; `eval`: for the position set before.
 - environment RD_EXT_EVAL=<command>: every evaluation the search asks its net for comes instead from another program's
   own `eval` command (a black box behind a pipe), times RD_EXT_MUL. RD_EXT_KEY: start of the line that holds the number,
   RD_EXT_END: start of the last line of an answer. The search itself is untouched."""
@@ -30,7 +30,7 @@ m = re.search(r"^mod \w+;", s, re.M)
 s = s[:m.start()] + "mod ext;\n" + s[m.start():]
 anchor = '        if cmd.starts_with("bench") {' if '        if cmd.starts_with("bench") {' in s else '        if cmd == "bench" {'
 assert anchor in s
-s = s.replace(anchor, '''        if cmd.starts_with("evalfen") {
+s = s.replace(anchor, '''        if cmd.starts_with("evalfen") || cmd == "eval" {
             ext::handle(cmd, &mut board, engine.active_net());
             continue;
         }
@@ -82,7 +82,10 @@ pub(crate) fn eval(board: &Board) -> Option<i32> {
 }
 
 pub(crate) fn handle(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<crate::nnue::Network>>) {
-    if let Some(fen) = cmd.strip_prefix("evalfen ") {
+    if cmd == "eval" {
+        board.attach_nnue(net);
+        println!("eval {}", crate::eval::eval_for_side(board));
+    } else if let Some(fen) = cmd.strip_prefix("evalfen ") {
         board.set_fen(fen);
         board.attach_nnue(net);
         println!("eval {}", crate::eval::eval_for_side(board));
@@ -106,13 +109,16 @@ pub(crate) fn handle(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<cr
 if light:
     EXT = """use crate::Board;
 pub(crate) fn handle(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<crate::nnue::Network>>) {
-    if let Some(fen) = cmd.strip_prefix("evalfen ") {
+    if cmd == "eval" {
+        board.attach_nnue(net);
+        println!("eval {}", crate::eval::eval_for_side(board));
+    } else if let Some(fen) = cmd.strip_prefix("evalfen ") {
         board.set_fen(fen);
         board.attach_nnue(net);
         println!("eval {}", crate::eval::eval_for_side(board));
-        board.attach_nnue(None);
-        crate::uci::flush_stdout();
     }
+    board.attach_nnue(None);
+    crate::uci::flush_stdout();
 }
 """
 open(d + "ext.rs", "w").write(EXT)
