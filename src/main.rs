@@ -12,6 +12,7 @@ mod movegen;
 mod nnue;
 mod picklist;
 mod psqt;
+mod rulevm;
 mod search;
 mod syzygy;
 mod tt;
@@ -1491,6 +1492,10 @@ fn uci_options(tune: bool) -> String {
         "option name Threads type spin default 1 min 1 max 32\n",
         "option name Clear Hash type button\n",
         "option name Move Overhead type spin default 10 min 0 max 5000\n",
+        "option name RuleNode type string default <empty>\n",
+        "option name RuleLmr type string default <empty>\n",
+        "option name RuleExt type string default <empty>\n",
+        "option name RfpOff type string default <empty>\n",
         "option name OwnBook type check default false\n",
         "option name BookStyle type combo default normal var normal var grinder var chaos\n",
         "option name BookFile type string default\n",

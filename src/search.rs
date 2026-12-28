@@ -2153,6 +2153,29 @@ fn singular_plies(gap: i32, pv_node: bool) -> i32 {
     }
 }
 
+/// Rule inputs (rulevm): change of our static eval over our last move.
+fn rule_delta(search: &Search, ply: usize) -> i32 {
+    if ply >= 2 && search.static_evals[ply] != NO_EVAL && search.static_evals[ply - 2] != NO_EVAL {
+        search.static_evals[ply] - search.static_evals[ply - 2]
+    } else {
+        0
+    }
+}
+
+/// How many of our pieces (no pawns) an enemy pawn attacks.
+fn pawn_threats(board: &Board) -> i32 {
+    let us = color_index(board.side_to_move);
+    let p = &board.bb.pieces[us];
+    let mut men = p[1] | p[2] | p[3] | p[4];
+    let mut n = 0;
+    while men != 0 {
+        let sq = men.trailing_zeros() as usize;
+        men &= men - 1;
+        n += (crate::bitboard::pawn_attackers(1 - us, sq) & board.bb.pieces[1 - us][0] != 0) as i32;
+    }
+    n
+}
+
 fn negamax_body(
     board: &mut Board,
     mut depth: i32,
@@ -2285,6 +2308,7 @@ fn negamax_body(
         if excluded.is_none()
             && beta - alpha <= 1
             && depth <= RFP_MAX_DEPTH
+            && !crate::rulevm::RFP_OFF.load(std::sync::atomic::Ordering::Relaxed)
             && beta.abs() < MATE_SCORE - 1000
         {
             let mut margin = match depth {
@@ -2298,6 +2322,27 @@ fn negamax_body(
             margin = by_fullness(margin, full);
             if se - margin >= beta {
                 return se;
+            }
+        }
+        if excluded.is_none() && beta - alpha <= 1 && beta.abs() < MATE_SCORE - 1000 {
+            if let Some(rule) = crate::rulevm::get(&crate::rulevm::NODE) {
+                let x = [
+                    se - beta,
+                    depth,
+                    improving as i32,
+                    rule_delta(search, ply),
+                    corr_eval.unwrap_or(0) - raw_static_eval.map_or(0, |raw| scale_static_eval(board, raw, &engine.search_params)),
+                    cut_node as i32,
+                    tt_entry.is_some_and(|e| e.best.is_some()) as i32,
+                    tt_pv as i32,
+                    tt_entry.map_or(-20, |e| (e.depth as i32 - depth).max(-20)),
+                    board.bb.occ_all().count_ones() as i32,
+                    pawn_threats(board),
+                    ply as i32,
+                ];
+                if rule.run(&x) > 0 {
+                    return se;
+                }
             }
         }
     }
@@ -2785,6 +2830,36 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        let rules = (crate::rulevm::get(&crate::rulevm::LMR), crate::rulevm::get(&crate::rulevm::EXT));
+        let rule_x = (rules.0.is_some() || rules.1.is_some()).then(|| {
+            [
+                static_eval.map_or(0, |se| se - alpha_orig),
+                depth,
+                improving as i32,
+                rule_delta(search, ply),
+                idx as i32,
+                quiet_history / 64,
+                quiet_continuation / 64,
+                cut_node as i32,
+                pv_node as i32,
+                tt_pv as i32,
+                tt_move.is_some() as i32,
+                gives_check as i32,
+                prune_exempt as i32,
+                board.bb.occ_all().count_ones() as i32,
+                0,
+                quiet as i32,
+            ]
+        });
+        // The extension slot shares the path budget of singular extensions.
+        let rule_ext = match (rules.1, rule_x) {
+            (Some(rule), Some(x)) if se_budget_ok && extension <= 0 && ply + 1 < MAX_PLY && rule.run(&x) > 0 => {
+                search.se_ext[ply + 1] = search.se_ext[ply].saturating_add(1);
+                1
+            }
+            _ => 0,
+        };
+        let extension = extension + rule_ext;
 
         let mut score;
         if idx == 0 {
@@ -2860,8 +2935,15 @@ fn negamax_body(
             } else {
                 0
             };
+            let reduction = match (rules.0, rule_x) {
+                (Some(rule), Some(mut x)) if quiet && !in_check && depth >= 2 => {
+                    x[14] = 64 * reduction;
+                    (reduction + (rule.run(&x).clamp(-192, 192) + 32).div_euclid(64)).clamp(0, (depth - 2).max(0))
+                }
+                _ => reduction,
+            };
             let reduced = reduction > 0;
-            let reduced_depth = (depth - 1 - reduction).max(0);
+            let reduced_depth = (depth - 1 + rule_ext - reduction).max(0);
 
             score = -negamax(
                 board,
@@ -2882,7 +2964,7 @@ fn negamax_body(
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
-                    depth - 1,
+                    depth - 1 + rule_ext,
                     -alpha - 1,
                     -alpha,
                     ply + 1,
@@ -2900,7 +2982,7 @@ fn negamax_body(
             if score > alpha && score < beta && !search.stop {
                 score = -negamax(
                     board,
-                    depth - 1,
+                    depth - 1 + rule_ext,
                     -beta,
                     -alpha,
                     ply + 1,
