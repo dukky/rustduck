@@ -241,6 +241,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
     }
 
     if let Ok(v) = value.trim().parse::<i32>() {
+        if search::shared::set(n.as_str(), v) {
+            return;
+        }
         match n.as_str() {
             "slicenodes" => search::SLICE_NODES.store(if v > 0 { (v as u64).next_power_of_two() } else { 0 }, Ordering::Relaxed),
             "senegativeextension" => engine.search_params.se_negative_extension = v.clamp(0, 3),

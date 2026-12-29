@@ -6,6 +6,9 @@ use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[path = "search_shared.rs"]
+pub(crate) mod shared;
+
 // Singular extensions: minimum depth, and singular-beta margin per ply of depth.
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
 const MAX_SEARCH_DEPTH: i32 = 64;
@@ -420,6 +423,10 @@ pub(crate) struct Search {
     /// Laboratory (`SliceNodes`): the threads take turns, one runs at a time.
     turns: Option<Arc<Turns>>,
     turn_idx: usize,
+    /// One shared tree (`shared`): this thread's place, and the least depth
+    /// at which it opens a node to the others (i32::MAX without the mode).
+    seat: shared::Seat,
+    split_depth: i32,
 }
 
 /// Laboratory: lets the threads of a search run one at a time, in slices.
@@ -500,6 +507,8 @@ impl Search {
             check_mask: 2047,
             turns: None,
             turn_idx: 0,
+            seat: shared::Seat::NONE,
+            split_depth: i32::MAX,
         }
     }
 
@@ -533,6 +542,14 @@ impl Search {
         smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit
     }
 
+    /// Ends this search, and with one shared tree everybody's.
+    fn stop_all(&mut self) {
+        self.stop = true;
+        if let Some(team) = self.seat.team() {
+            team.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn should_stop(&mut self) -> bool {
         if self.stop {
             cold_path();
@@ -540,7 +557,7 @@ impl Search {
         }
         if self.nodes >= self.node_limit {
             cold_path();
-            self.stop = true;
+            self.stop_all();
             return true;
         }
         if self.nodes & self.check_mask == 0 {
@@ -551,16 +568,25 @@ impl Search {
                     return false;
                 }
             }
+            if self.seat.team().is_some() {
+                if self.seat.must_stop() {
+                    self.stop = true;
+                    return true;
+                }
+                if self.nodes & 2047 != 0 {
+                    return false;
+                }
+            }
             if stop_requested()
                 || (self.stop_on_input_close && INPUT_CLOSED.load(Ordering::Relaxed))
                 || (self.smp.is_some() && self.smp_should_stop())
             {
-                self.stop = true;
+                self.stop_all();
                 return true;
             }
             if let Some(dl) = self.deadline {
                 if Instant::now() >= dl {
-                    self.stop = true;
+                    self.stop_all();
                     return true;
                 }
             }
@@ -1576,6 +1602,16 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         search.check_mask = slice - 1;
         search.turns = turns.clone();
     }
+    let team_box = (threaded && shared::ON.load(Ordering::Relaxed))
+        .then(|| Box::new(shared::Team::new(engine.threads, search.deadline, infinite)));
+    // SAFETY: the box is dropped after the scope that holds all users.
+    let team: Option<&'static shared::Team> = team_box.as_deref().map(|t| unsafe { &*(t as *const _) });
+    let _team_box = team_box;
+    if let Some(team) = team {
+        search.seat(team, 0);
+    }
+    let common_tables = shared::COMMON.load(Ordering::Relaxed) != 0;
+    let main_engine = MainEngine(engine as *mut EngineState);
     let smp = search.smp.clone();
     let restricted_root = search.restricted_root;
 
@@ -1630,7 +1666,14 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 if d >= NODE_TM_MIN_DEPTH && search.nodes > 0 {
                     if let Some(m) = best_move {
                         let params = &engine.search_params;
-                        let frac = search.root_nodes[root_node_index(m)] * 100 / search.nodes;
+                        let frac = match team {
+                            None => search.root_nodes[root_node_index(m)] * 100 / search.nodes,
+                            // The tree is one, whoever searched its parts.
+                            Some(t) => {
+                                let n = search.root_nodes[root_node_index(m)] + t.root_nodes[root_node_index(m)].load(Ordering::Relaxed);
+                                (n * 100 / nodes.max(1)).min(100)
+                            }
+                        };
                         let pct = params.node_tm_base.saturating_sub(frac) * params.node_tm_scale / 100;
                         target = target * pct / 100;
                     }
@@ -1652,6 +1695,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                     .name(format!("helper{}", i + 1))
                     .stack_size(8 * 1024 * 1024)
                     .spawn_scoped(scope, move || {
+                        if let Some(team) = team {
+                            h.tick_history_decay();
+                            // SAFETY: laboratory only. All threads read and write one
+                            // engine state: plain racy integers in its tables.
+                            let e = if common_tables { unsafe { main_engine.get() } } else { &mut **h };
+                            shared::helper(team, i + 1, &mut b, e, smp, restricted_root);
+                            h.net_state = b.nnue.take();
+                            return;
+                        }
                         helper_search(&mut b, h, rs, rm, depth, hash, smp, i + 1, restricted_root, turns);
                         h.net_state = b.nnue.take();
                     })
@@ -1661,11 +1713,17 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             // The scope then joins the helpers; each sees this within 2048
             // of its own nodes.
             smp.stop.store(true, Ordering::Relaxed);
+            if let Some(team) = team {
+                team.stop.store(true, Ordering::Relaxed);
+            }
             if let Some(turns) = &turns {
                 turns.pass(0, false);
             }
         });
         engine.helpers = helpers;
+        if let Some(team) = team.filter(|_| shared::STATS.load(Ordering::Relaxed)) {
+            team.report();
+        }
     } else {
         run_main();
     }
@@ -1695,6 +1753,17 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
+}
+
+#[derive(Clone, Copy)]
+struct MainEngine(*mut EngineState);
+// SAFETY: see its use.
+unsafe impl Send for MainEngine {}
+impl MainEngine {
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn get(&self) -> &mut EngineState {
+        unsafe { &mut *self.0 }
+    }
 }
 
 /// One iteration at depth `d` with an aspiration window around the previous
@@ -1967,6 +2036,24 @@ fn search_root(
         if search.should_stop() {
             return (best_score, best_move, false);
         }
+        let root_depth = shared::ROOT_DEPTH.load(Ordering::Relaxed);
+        if idx == 1 && search.seat.team().is_some() && root_depth > 0 && depth >= root_depth {
+            let node = shared::Node {
+                depth, beta, ply: 0, key, prev_move: None, cut_node: false, pv_node: beta - alpha > 1, tt_pv: true, in_check: false, improving: false,
+                full: 0, static_eval: None, node_futility: 0, killers: [None; 2], counter_move: None, pawn_slot: None, excluded: None,
+            };
+            let mut common = (best_score, best_move, idx, false, None);
+            let order = root_moves.clone();
+            match shared::split(node, board, search, engine, rep_stack, &mut alpha, &mut common, None, &order) {
+                shared::Outcome::Alone => {}
+                shared::Outcome::Stopped => return (best_score, best_move, false),
+                _ => {
+                    (best_score, best_move) = (common.0, common.1);
+                    break;
+                }
+            }
+        }
+        search.seat.root_move = root_node_index(mv);
 
         let nodes_before = search.nodes;
         let undo = board.make_move(mv);
@@ -2588,6 +2675,28 @@ fn negamax_body(
     futile_node &= node_futility <= alpha;
 
     loop {
+        if depth >= search.split_depth && idx > 0 {
+            let node = shared::Node {
+                depth, beta, ply, key, prev_move, cut_node, pv_node, tt_pv, in_check, improving, full, static_eval, node_futility, killers,
+                counter_move, pawn_slot, excluded,
+            };
+            let mut common = (best, best_move, idx, futile_node, None);
+            match shared::split(node, board, search, engine, rep_stack, &mut alpha, &mut common, Some(&mut picker), &[]) {
+                shared::Outcome::Alone => {}
+                shared::Outcome::Stopped => return 0,
+                shared::Outcome::Cut => {
+                    let (mv, quiet) = common.4.unwrap();
+                    return cut_off(
+                        board, engine, search, &picker, mv, quiet, depth, alpha, common.0, common.1, ply, key, prev_move, pawn_slot, excluded, corr_eval, corr_idx,
+                        raw_static_eval, tt_pv,
+                    );
+                }
+                shared::Outcome::Done => {
+                    (best, best_move) = (common.0, common.1);
+                    break;
+                }
+            }
+        }
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -3003,56 +3112,10 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
-            let bonus = history_bonus(depth);
-            // Update sizes in % of the bonus (all 100 by default, which is exact).
-            let malus = bonus * crate::tunables::history_malus_pct() / 100;
-            let cont_bonus = bonus * crate::tunables::cont_history_pct() / 100;
-            let cont_malus = malus * crate::tunables::cont_history_pct() / 100;
-            let cap_bonus = bonus * crate::tunables::capture_history_bonus_pct() / 100;
-            let cap_malus = bonus * crate::tunables::capture_history_malus_pct() / 100;
-            if !quiet && is_capture_move(board, mv) {
-                apply_capture_history_delta(engine, side, board, mv, cap_bonus);
-            }
-            for tried in picker.bufs.captures_tried.iter().copied() {
-                if tried != mv {
-                    apply_capture_history_delta(engine, side, board, tried, -cap_malus);
-                }
-            }
-            if quiet {
-                if let Some(prev) = prev_move {
-                    engine.counter_moves[color_index(side)][prev.from() as usize][prev.to() as usize] =
-                        Some(mv);
-                }
-                if search.killers[ply][0] != Some(mv) {
-                    search.killers[ply][1] = search.killers[ply][0];
-                    search.killers[ply][0] = Some(mv);
-                }
-                apply_history_delta(engine, side, threats, mv, bonus);
-                apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);
-                apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
-                for tried in picker.bufs.quiets_tried.iter().copied() {
-                    if tried != mv {
-                        apply_history_delta(engine, side, threats, tried, -malus);
-                        apply_continuation_history_delta(engine, board, prev_move, tried, -cont_malus);
-                        apply_pawn_history_delta(engine, board, pawn_slot, tried, -malus);
-                    }
-                }
-            }
-            if excluded.is_none() {
-                if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
-                    update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
-                }
-                engine.tt.store(
-                    key,
-                    depth,
-                    score_to_tt(alpha, ply),
-                    raw_static_eval,
-                    Bound::Lower,
-                    best_move,
-                    tt_pv,
-                );
-            }
-            return alpha;
+            return cut_off(
+                board, engine, search, &picker, mv, quiet, depth, alpha, best, best_move, ply, key, prev_move, pawn_slot, excluded, corr_eval, corr_idx,
+                raw_static_eval, tt_pv,
+            );
         }
         if quiet {
             picker.bufs.quiets_tried.push(mv);
@@ -3085,6 +3148,84 @@ fn negamax_body(
         .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
 
     best
+}
+
+/// A node failed high with `mv`: teach the move ordering, store the bound.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn cut_off(
+    board: &Board,
+    engine: &mut EngineState,
+    search: &mut Search,
+    picker: &MovePicker,
+    mv: Move,
+    quiet: bool,
+    depth: i32,
+    alpha: i32,
+    best: i32,
+    best_move: Option<Move>,
+    ply: usize,
+    key: u64,
+    prev_move: Option<Move>,
+    pawn_slot: Option<usize>,
+    excluded: Option<Move>,
+    corr_eval: Option<i32>,
+    corr_idx: Option<CorrIdx>,
+    raw_static_eval: Option<i32>,
+    tt_pv: bool,
+) -> i32 {
+    let side = board.side_to_move;
+    let threats = picker.threats;
+    let bonus = history_bonus(depth);
+    // Update sizes in % of the bonus (all 100 by default, which is exact).
+    let malus = bonus * crate::tunables::history_malus_pct() / 100;
+    let cont_bonus = bonus * crate::tunables::cont_history_pct() / 100;
+    let cont_malus = malus * crate::tunables::cont_history_pct() / 100;
+    let cap_bonus = bonus * crate::tunables::capture_history_bonus_pct() / 100;
+    let cap_malus = bonus * crate::tunables::capture_history_malus_pct() / 100;
+    if !quiet && is_capture_move(board, mv) {
+        apply_capture_history_delta(engine, side, board, mv, cap_bonus);
+    }
+    for tried in picker.bufs.captures_tried.iter().copied() {
+        if tried != mv {
+            apply_capture_history_delta(engine, side, board, tried, -cap_malus);
+        }
+    }
+    if quiet {
+        if let Some(prev) = prev_move {
+            engine.counter_moves[color_index(side)][prev.from() as usize][prev.to() as usize] =
+                Some(mv);
+        }
+        if search.killers[ply][0] != Some(mv) {
+            search.killers[ply][1] = search.killers[ply][0];
+            search.killers[ply][0] = Some(mv);
+        }
+        apply_history_delta(engine, side, threats, mv, bonus);
+        apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);
+        apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
+        for tried in picker.bufs.quiets_tried.iter().copied() {
+            if tried != mv {
+                apply_history_delta(engine, side, threats, tried, -malus);
+                apply_continuation_history_delta(engine, board, prev_move, tried, -cont_malus);
+                apply_pawn_history_delta(engine, board, pawn_slot, tried, -malus);
+            }
+        }
+    }
+    if excluded.is_none() {
+        if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
+            update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
+        }
+        engine.tt.store(
+            key,
+            depth,
+            score_to_tt(alpha, ply),
+            raw_static_eval,
+            Bound::Lower,
+            best_move,
+            tt_pv,
+        );
+    }
+    alpha
 }
 
 /// |quiescence - static eval| for the side to move; 0 means the position is quiet.

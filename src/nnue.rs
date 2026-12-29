@@ -2092,6 +2092,29 @@ impl<L: Layout> NnueState<L> {
         }
     }
 
+    /// Go to any other position, as if it were one move away: `pop` returns.
+    /// Its accumulators come from the finny table when they are needed.
+    pub(crate) fn push_jump(&mut self, board: &Board) {
+        const { assert!(L::REFRESH) };
+        let stack = self.stack.get_mut();
+        self.top += 1;
+        if self.top == stack.len() {
+            stack.push(Slot::EMPTY);
+            let accs = self.accs.get_mut();
+            if self.top == accs.len() {
+                // SAFETY: all-zero is a valid `Accumulator`.
+                let mut more = unsafe { HugeBuf::zeroed(2 * accs.len()) };
+                more[..accs.len()].copy_from_slice(accs);
+                *accs = more;
+            }
+        }
+        let slot = &mut stack[self.top];
+        *slot = Slot::EMPTY;
+        slot.ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
+        slot.refresh = [true; 2];
+        slot.bb = board.bb.pieces;
+    }
+
     /// Called by `undo_move`.
     #[inline]
     pub(crate) fn pop(&mut self) {
