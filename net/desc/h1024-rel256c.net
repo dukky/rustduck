@@ -1,0 +1,17 @@
+# The 1/10-scale net h1024-rel256c: 1,024 columns, relations in 256 of them, a 32-wide first layer and a linear output.
+# How to read this file: scripts/netref.py. Its file is the older form: the relation rows, as words, behind the net.
+sha256     c1783536545feec5aa3d137a8365feaaf7db08d0b565c01ab07bb0cca213fae6
+form       words                      # of the piece rows: bytes (with an 8-byte header and a shift) or words
+columns    1024                       # one side's accumulator: 16 bits a column, sums wrap round
+pieces     map kb64-a.map order side kind square columns 0-1023
+# One for each pair of pieces, the second no king, where the first attacks or defends the second. A row exists where the
+# first could go on an empty board. Sides: 0 the accumulator's own. Squares: seen from its side, files turned with its king.
+relations  form words rows 75040 order side kind from to victim_side victim victims PNBRQ columns 0-127 512-639
+clamp      0 255                      # an accumulator column, on its way into a product
+product    add 256 shift 9            # column i times column i + 512
+outputs    8                          # sets of layers, by all pieces on the board: (n - 2) * 8 / 32
+first      32 fixed 8192 weights 64 limit 127      # small layer, 8-bit weights, in integers; the rest in 32-bit floats
+second     32 fixed 8192
+straight   none                       # or last: the first layer's last neuron goes to the result, not into the second layer
+linear     yes                        # a linear output of the clamped, squared columns
+score      one 255 weights 64 scale 400 limit 20000 halved 2

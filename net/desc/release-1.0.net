@@ -1,0 +1,14 @@
+# The net of release 1.0 (engine e9f66702): another king map, a 32-wide first layer and a linear output. How to read this file: scripts/netref.py.
+sha256     71b7c23740c00fdd537b5642113ba96ca550b40a5874b14a5d52e4638a3762f4
+form       bytes                      # of the piece rows: bytes (with an 8-byte header and a shift) or words
+columns    1536                       # one side's accumulator: 16 bits a column, sums wrap round
+pieces     map kb16m-s4.map order side kind square columns 0-1535
+relations  none
+clamp      0 255                      # an accumulator column, on its way into a product
+product    add 256 shift 9            # column i times column i + 768
+outputs    8                          # sets of layers, by all pieces on the board: (n - 2) * 8 / 32
+first      32 fixed 8192 weights 64 limit 127      # small layer, 8-bit weights, in integers; the rest in 32-bit floats
+second     32 fixed 8192
+straight   none                       # or last: the first layer's last neuron goes to the result, not into the second layer
+linear     yes                        # a linear output of the clamped, squared columns
+score      one 255 weights 64 scale 400 limit 20000 halved 2
