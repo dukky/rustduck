@@ -83,7 +83,8 @@ struct Sp {
     mul: f64,
     tau: f64,   // stop when the expected regret (win-chance points) is below this
     scale: f64,
-    mix: f64,   // size 'd': share of the true size (in logs), the rest from the forecast
+    sure: bool, // third letter 'u': choose the surer of near-equal moves
+    mix: f64,   // size 'n': rank correlation wanted; size 'd': share of the true size (in logs), the rest from the forecast
 }
 
 struct Noise { sh: Vec<f32>, eps: Vec<f32>, bin: Vec<u8> }
@@ -147,7 +148,7 @@ fn learn(b: &mut Board, t: &Tree, i: usize, arm: &Sp, facts: &mut Vec<Fact>, e: 
         let mut u: Vec<String> = x.leaf.moves.iter().map(|m| move_to_uci(*m)).collect();
         u.sort();
         let name = x.path.iter().map(|m| move_to_uci(*m)).collect::<Vec<_>>().join(" ") + "|" + &if x.leaf.restricted { u.join(" ") } else { String::new() };
-        let need = "psxd".contains(arm.size) || cx.dump.is_some();
+        let need = "psxdn".contains(arm.size) || cx.dump.is_some();
         if need {
             let v = match cx.deep.get(&name) { Some(v) => *v, None => {
                 j.clear_histories();
@@ -182,6 +183,13 @@ fn sizes(t: &Tree, facts: &[Fact], arm: &Sp, fore: &Fore) -> Vec<(f32, f32)> {
             'c' => fore.one,
             'f' => guess().exp(),
             'd' => (arm.mix * (err.abs() + 0.5).ln() + (1.0 - arm.mix) * guess()).exp(),
+            'n' => {
+                // A calibrated forecast from the log of the true size plus lasting noise of this leaf (moments from run tc).
+                let (mu, var, k) = (3.62, 1.555, arm.mix * arm.mix);
+                let mut r = Rng(i as u64 * 104_729 + 3);
+                let g = normals(&mut r)[0] as f64 * (var * (1.0 / k - 1.0)).sqrt();
+                (mu + k * ((err.abs() + 0.5).ln() + g - mu) + (1.0 - k) * var / 2.0).exp() * 1.25
+            }
             'x' => { o[i].1 = c + err as f32; 0.0 }
             _ => err.abs(),
         };
@@ -215,7 +223,7 @@ fn draw(t: &Tree, i: usize, sg: f32, sz: &[(f32, f32)], nz: &[Rc<Noise>], out: &
     out[i] = v;
 }
 
-struct View { regret: f64, leaf: Option<usize>, mv: Option<Move> }
+struct View { regret: f64, leaf: Option<usize>, mv: Option<Move>, open: bool }
 
 fn look(t: &Tree, facts: &[Fact], nz: &[Rc<Noise>], arm: &Sp, fore: &Fore, out: &mut Vec<Vec<f32>>, r: &mut Rng) -> View {
     let sz = sizes(t, facts, arm, fore);
@@ -264,13 +272,46 @@ fn look(t: &Tree, facts: &[Fact], nz: &[Rc<Noise>], arm: &Sp, fore: &Fore, out: 
     };
     // The other moves look best but none of them has been searched yet: search them now.
     let all = (0..v.len()).fold(0, |a, i| if mean[i] > mean[a] { i } else { a });
-    let leaf = if !ok(all) { Some(opts[all].0) } else { leaf };
-    View { regret, leaf, mv: if v.is_empty() { None } else { mv(m0) } }
+    let open = !opts[all].1 && t.n[opts[all].0].leaf.moves.len() > 1;
+    let leaf = if open { Some(opts[all].0) } else { leaf };
+    let mut m0 = m0;
+    if arm.sure {
+        // Near-equal moves (within one point): play the surer one.
+        let sd = |k: usize| v[k].iter().map(|y| (*y as f64 - mean[k]).powi(2)).sum::<f64>();
+        m0 = (0..v.len()).filter(|&k| ok(k) && mean[k] >= mean[m0] - 0.01).min_by(|&a, &c| sd(a).total_cmp(&sd(c))).unwrap_or(m0);
+    }
+    View { regret, leaf, mv: if v.is_empty() { None } else { mv(m0) }, open }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn play(b: &mut Board, salt: u64, budget: u64, arm: &Sp, r: &mut Rng, e: &mut EngineState, j: &mut EngineState, cx: &mut Ctx) -> (Option<Move>, u64, usize, f64) {
     let limit = (budget as f64 * arm.scale) as u64;
+    if arm.size == 't' {
+        // Today's clock rule with nodes for time: soft target `start` x budget, hard limit three times that.
+        let soft = limit as f64 * arm.start;
+        let key = board_hash(b, &e.zobrist) ^ salt;
+        e.clear_histories();
+        e.tt.new_search();
+        let mut s: Search = bf_search((soft * 3.0) as u64);
+        let root = Node { path: vec![], leaf: new_leaf(moves_of(b)), kids: None, val: 0, spent: 0, cost: 30.0, delta: 0.0, fixed: false, guess: false };
+        let mut t = Tree { n: vec![root] };
+        let mut stable = 0;
+        loop {
+            let (m, v) = (t.n[0].leaf.best, t.n[0].leaf.score);
+            if t.n[0].leaf.depth >= 64 || !step(b, key, &mut t, 0, &mut s, e) { break }
+            let x = &t.n[0].leaf;
+            stable = if x.best != m { 0 } else { stable + 1 };
+            let mut target = soft * [1.5, 1.2, 1.0, 0.85, 0.7][stable.min(4)];
+            if x.depth >= 4 && x.score < v - crate::tunables::score_drop_margin() { target *= crate::tunables::score_drop_extend_pct() as f64 / 100.0; }
+            if x.depth >= 8 {
+                let p = &e.search_params;
+                let frac = s.root_nodes[crate::search::root_node_index(x.best.unwrap())] * 100 / s.nodes;
+                target *= (p.node_tm_base.saturating_sub(frac) * p.node_tm_scale / 100) as f64 / 100.0;
+            }
+            if s.nodes as f64 >= target { break }
+        }
+        return (t.n[0].leaf.best, s.nodes, 1, 0.0);
+    }
     if arm.size == 'o' {
         let a = super::Arm { rule: 'o', start: 1.0, split: 1.0, sigma: 1.0, gap: 0, safe: false, scale: arm.scale };
         let x = super::play(b, salt, budget, &a, r, e);
@@ -287,7 +328,7 @@ fn play(b: &mut Board, salt: u64, budget: u64, arm: &Sp, r: &mut Rng, e: &mut En
     let mut nz = vec![noise(None, arm, r)];
     let mut facts = vec![Fact::default()];
     let mut out = Vec::new();
-    let mut last = View { regret: 1.0, leaf: None, mv: None };
+    let mut last = View { regret: 1.0, leaf: None, mv: None, open: false };
     while s.nodes < start { if t.n[0].leaf.depth >= 64 || !step(b, rootkey, &mut t, 0, &mut s, e) { break } }
     if t.n[0].leaf.best.is_none() || t.n[0].leaf.moves.len() < 2 { return (t.n[0].leaf.best.or(Some(t.n[0].leaf.moves[0])), s.nodes, 1, 0.0); }
     learn(b, &t, 0, arm, &mut facts, e, j, cx);
@@ -326,7 +367,7 @@ fn play(b: &mut Board, salt: u64, budget: u64, arm: &Sp, r: &mut Rng, e: &mut En
         turns += 1;
         let i = if t.n.len() == 1 { 0 } else {
             last = look(&t, &facts, &nz, arm, cx.fore, &mut out, r);
-            if last.regret * 100.0 < arm.tau { break }
+            if last.regret * 100.0 < arm.tau && !last.open { break }
             match last.leaf {
                 Some(l) => l,
                 None if arm.tau >= 0.0 => break,
@@ -334,7 +375,7 @@ fn play(b: &mut Board, salt: u64, budget: u64, arm: &Sp, r: &mut Rng, e: &mut En
             }
         };
         let x = &t.n[i];
-        if x.leaf.best.is_some() && !x.guess && (x.spent >= split || i == 0) && x.path.len() < 40 {
+        if x.leaf.best.is_some() && !x.guess && (x.spent >= split || i == 0 || last.open) && x.path.len() < 40 {
             let m = x.leaf.best.unwrap();
             let (d, v, cost, delta) = (x.leaf.depth, x.leaf.score, x.cost, x.delta);
             let restpath = x.path.clone();
@@ -403,7 +444,7 @@ fn live(t: &[&str], b: &mut Board, e: &mut EngineState, j: &mut EngineState) {
         let p: Vec<&str> = a.split(',').collect();
         let g = |i: usize| p[i].parse::<f64>().unwrap();
         let mut c = p[0].chars();
-        Sp { size: c.next().unwrap(), pick: c.next().unwrap(), rho: g(1), lam: g(2), start: g(3), split: g(4), mul: g(5), tau: g(6), scale: g(7), mix: if p.len() > 8 { g(8) } else { 1.0 } }
+        Sp { size: c.next().unwrap(), pick: c.next().unwrap(), sure: c.next() == Some('u'), rho: g(1), lam: g(2), start: g(3), split: g(4), mul: g(5), tau: g(6), scale: g(7), mix: if p.len() > 8 { g(8) } else { 1.0 } }
     }).collect();
     let text = std::fs::read_to_string(t[1]).unwrap();
     let mut f = std::fs::File::create(t[4]).unwrap();

@@ -100,7 +100,7 @@ pub(crate) fn handle(cmd: &str, board: &mut Board, e: &mut EngineState) {
 fn roots(book: &str, n: usize, out: &str, b: &mut Board, e: &mut EngineState) {
     let text = std::fs::read_to_string(book).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let mut r = Rng(1228);
+    let mut r = Rng(if n == 2101 { 1229 } else { 1228 });
     let mut f = std::fs::File::create(out).unwrap();
     let mut done = 0;
     while done < n {

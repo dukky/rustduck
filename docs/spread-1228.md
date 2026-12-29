@@ -15,3 +15,10 @@ Arm code: size, pick, shared part 0.4, decay 0.85, start, split, multiplier, sto
 - Same stopping rule in the ordinary search: PO with true sizes, FO with F's forecast. N = pm .1 .005 without stopping (where to search, alone).
 - Graded: D75, D50, D25 = that share of the true size (in logs), the rest from the forecast.
 The bars above apply to P and F. "A third of the gain" is measured in log2(nodes needed). Extra reading, not a bar: P must also beat PO, or the gain is stopping, not the tree.
+
+## Second test, fixed 29 Dec 02:55 UTC before it ran (2,000 new roots, other seed, book lines of the first set removed)
+Why: in the first test (`te`, stands as it is) the planted effect X was weak (0.65 [0.42, 1.25]): the tree could stop while "one of the other moves" looked best, without knowing which. Now it goes on until the move is known. Forecast arm retuned with that fix (run `tf`, roots 3000-3399, eight settings).
+- Same bars. P, X, S (shuffled), C (one size), I (no shared part) = .03 .005 1 .02. F = fm .1 .05 .4 .02; CF = one size with F's settings; Fu = F, playing the surer of moves within one point.
+- PO, FO: ordinary search stopping by the same rule. T.25, T.5, T1: today's clock rule (stability, score drop, node share) with nodes for time.
+- Graded oracle, correlation of the forecast's log size with the true one r: with F's settings 0.4, 0.55, 0.7, 0.85; with P's 0.7, 0.85, 0.95. The better setting at each r counts.
+- Reading that decides what is worth building: nodes needed against today's clock rule, not only against fixed nodes. An arm must be clear of 1 there.

@@ -406,7 +406,7 @@ pub(crate) struct Search {
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
-    root_nodes: Vec<u64>,
+    pub(crate) root_nodes: Vec<u64>,
     /// rep_stack index of the position after the most recent null move on
     /// the current path (0 when there is none); repetition lookahead must
     /// not reach behind it.
@@ -1806,7 +1806,7 @@ fn helper_search(
     search.flush_nodes();
 }
 
-fn root_node_index(mv: Move) -> usize {
+pub(crate) fn root_node_index(mv: Move) -> usize {
     mv.from() as usize * 64 + mv.to() as usize
 }
 
