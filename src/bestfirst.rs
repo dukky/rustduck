@@ -144,7 +144,7 @@ fn curves(file: &str, part: usize, parts: usize, out: &str, b: &mut Board, e: &m
         load(line, b, e);
         let mut r = Rng(i as u64 + 77);
         e.clear_histories();
-        let ord = curve(b, r.next(), 1_000_000, e);
+        let ord = curve(b, r.next(), 200_000, e);
         let mut o = format!("R {i}\n");
         for c in &ord {
             o += &format!("O {} {} {}\n", c.0, c.1, c.2.map(move_to_uci).unwrap_or_default());
@@ -160,7 +160,7 @@ fn curves(file: &str, part: usize, parts: usize, out: &str, b: &mut Board, e: &m
 /// best by a 300-node search of each. Each is searched twice (A, B with noise) and grown in turn.
 fn grow(b: &mut Board, parent: usize, ply: usize, own: &[(u64, i32, Option<Move>)], r: &mut Rng, e: &mut EngineState, o: &mut String, id: &mut usize, judge: bool) {
     let k = [6, 4, 3, 3][ply];
-    let max = [128_000, 32_000, 16_000, 8_000][ply];
+    let max = [32_000, 16_000, 8_000, 4_000][ply];
     let mut pick: Vec<Move> = Vec::new();
     for c in own.iter().rev() {
         if let Some(m) = c.2 {
@@ -183,7 +183,10 @@ fn grow(b: &mut Board, parent: usize, ply: usize, own: &[(u64, i32, Option<Move>
         let u = b.make_move(m);
         *id += 1;
         let me = *id;
+        // Cold histories each time: with warm ones search B profited from what A had learned here.
+        e.clear_histories();
         let a = curve(b, r.next(), max, e);
+        e.clear_histories();
         crate::evalcache::NOISE.store(3, std::sync::atomic::Ordering::Relaxed);
         let bb = curve(b, r.next(), max, e);
         crate::evalcache::NOISE.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -194,7 +197,8 @@ fn grow(b: &mut Board, parent: usize, ply: usize, own: &[(u64, i32, Option<Move>
             }
         }
         if judge {
-            let j = curve(b, r.next(), 2_000_000, e);
+            e.clear_histories();
+            let j = curve(b, r.next(), 1_000_000, e);
             *o += &format!(" J {}", -j.last().unwrap().1);
         }
         *o += "\n";
