@@ -2133,6 +2133,18 @@ impl<L: Layout> NnueState<L> {
         }
     }
 
+    /// `head::slope` at the current position (evaluate it first).
+    pub(crate) fn slope(&self, stm: Color, pieces: u32) -> (f32, [Vec<f32>; 2]) {
+        self.materialise();
+        let accs = self.accs.borrow();
+        let rel = self.rel.borrow();
+        let r = rel.sums(self.top);
+        let v = [r[0].plus(&accs[self.top].v[0]), r[1].plus(&accs[self.top].v[1])];
+        let (us, them) = (stm as usize, 1 - stm as usize);
+        let (y, j) = head::slope(self.net.head.as_ref().unwrap(), bucket(pieces), [&v[us], &v[them]]);
+        (y + self.net.out_b[bucket(pieces)] as f32 * SCALE as f32 / (QA * QB) as f32, j)
+    }
+
     /// Score from the side to move's point of view, in centipawns, for a
     /// position with `pieces` pieces on the board (selects the output bucket).
     #[inline]

@@ -240,7 +240,7 @@ impl CorrectionHistory {
 /// games that were drawn rises from 15% (clock 0-9) to 59% (20-39) and 89%
 /// (40-59). Search results (mates, TB scores) are never scaled.
 #[inline]
-fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
+pub(crate) fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
     let clock = (board.halfmove_clock as i32).min(100);
     raw * (p.rule50_div - clock) / p.rule50_div
 }

@@ -3563,3 +3563,32 @@ mod permute {
         }
     }
 }
+
+/// The head's value in centipawns, and its slope in every accumulator lane of both sides (`acc[0]`: side to move), per unit of the lane.
+pub(crate) fn slope(net: &HeadNet, b: usize, acc: [&[i16; H]; 2]) -> (f32, [Vec<f32>; 2]) {
+    let mut x = Input::new([0; N_IN]);
+    let mut nnz = [0u16; NNZ_BUF];
+    let n = scalar::activate(acc[0], &mut x.0[..HALF], 0, &mut nnz, 0);
+    let n = scalar::activate(acc[1], &mut x.0[HALF..], HALF / 4, &mut nnz, n);
+    let z = scalar::l1(net, b, &x, &nnz[..n]);
+    let g: Vec<f32> = (0..H1).map(|k| {
+        let (mut p, mut m) = (z, z);
+        p[k] += 200;
+        m[k] -= 200;
+        (net.rest(b, &p) - net.rest(b, &m)) / 400. * super::SCALE as f32
+    }).collect();
+    let w = &net.w1[b].0;
+    let out = [0, 1].map(|side| {
+        let a = acc[side];
+        let mut j = vec![0f32; H];
+        for i in 0..HALF {
+            let p = side * HALF + slot(i);
+            let dx: f32 = (0..H1).map(|k| g[k] * w[p / 4 * H1 * 4 + k * 4 + p % 4] as f32).sum();
+            let (u, v) = (a[lane(i)] as i32, a[lane(i + HALF)] as i32);
+            if (1..255).contains(&u) { j[lane(i)] = dx * v.clamp(0, 255) as f32 / 512.; }
+            if (1..255).contains(&v) { j[lane(i + HALF)] = dx * u.clamp(0, 255) as f32 / 512.; }
+        }
+        j
+    });
+    (net.rest(b, &z) * super::SCALE as f32, out)
+}

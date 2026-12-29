@@ -526,6 +526,7 @@ struct Fam {
 }
 
 struct Pos {
+    line: usize,
     game: u32, // its opening group: folds and intervals never split one
     fin: bool, // set aside
     alpha: f32,
@@ -547,11 +548,14 @@ fn read(path: &str, a: &[String]) -> Vec<Pos> {
     let fin = opt(a, "set", "dev") == "final";
     let mut out = vec![];
     let mut dev = std::collections::HashSet::new();
-    for l in std::fs::read_to_string(path).unwrap().lines().take(max) {
+    for (line, l) in std::fs::read_to_string(path).unwrap().lines().take(max).enumerate() {
         let w: Vec<&str> = l.split(';').collect();
         let g = groups[&w[0].parse().unwrap()];
         let place: String = w[5].split(' ').take(4).collect();
         if !g.1 { if fin { dev.insert(place); } } else if !fin { continue; }
+        // Only positions whose quiescence value is the static one for both nets: the value then belongs to this position,
+        // and not to the end of a line of captures with other relations.
+        if opt(a, "quiet", "0") == "1" && (w[10] != w[11] || w[12] != w[13]) { continue; }
         let raw = parse(w[5]);
         let mut mv = None;
         if w[4] != "-" {
@@ -569,6 +573,7 @@ fn read(path: &str, a: &[String]) -> Vec<Pos> {
         let b = best.as_bytes();
         let sq = (b[2] - b'a') as usize + 8 * (b[3] - b'1') as usize;
         out.push(Pos {
+            line,
             game: g.0,
             fin: g.1,
             alpha: f(3),
@@ -659,6 +664,34 @@ fn calibration(pos: &[Pos], val: &[f32]) -> Fam {
 struct Block<'a> {
     f: &'a Fam,
     lam: f32,
+    gate: Option<&'a Gate>,
+}
+
+/// What a row's weights are multiplied with at a position: 1 for the side to move and -1 for the other side, then the
+/// net's slope in `k - 1` directions of its accumulator. So a relation may count for more in one position than another.
+struct Gate {
+    k: usize,
+    c: Vec<f32>, // 2 * k a position
+}
+impl Gate {
+    fn read(path: &str, k: usize, pos: &[Pos], shuffle: bool) -> Self {
+        let raw = std::fs::read(path).unwrap();
+        let file: usize = path.rsplit('.').next().unwrap().parse().expect("name the file *.K");
+        let at = |i: usize| f32::from_le_bytes(raw[4 * i..4 * i + 4].try_into().unwrap());
+        let mut c = vec![];
+        for j in 0..pos.len() {
+            let l = pos[if shuffle { (j + pos.len() / 2 + 7) % pos.len() } else { j }].line;
+            for side in 0..2 {
+                c.push(if side == 0 { 1. } else { -1. });
+                c.extend((0..k).map(|d| at((2 * l + side) * file + d)));
+            }
+        }
+        let k = k + 1;
+        let e: f64 = c.chunks(k).map(|r| r[1..].iter().map(|x| (x * x) as f64).sum::<f64>()).sum::<f64>() / (c.len() / k) as f64;
+        let f = (1. / e.sqrt()) as f32;
+        c.chunks_mut(k).for_each(|r| r[1..].iter_mut().for_each(|x| *x *= f));
+        Gate { k, c }
+    }
 }
 
 /// Ridge by conjugate gradients on the rows of `train`. Per feature two weights: the part that changes sign
@@ -667,7 +700,7 @@ fn fit(bl: &[Block], y: &[f32], train: &[bool], iters: usize) -> Vec<f32> {
     let n = y.len();
     let mut base = vec![0usize];
     for b in bl {
-        base.push(base.last().unwrap() + 2 * b.f.n);
+        base.push(base.last().unwrap() + b.gate.map_or(2, |g| g.k) * b.f.n);
     }
     let dim = *base.last().unwrap();
     let t = threads();
@@ -684,6 +717,17 @@ fn fit(bl: &[Block], y: &[f32], train: &[bool], iters: usize) -> Vec<f32> {
                         let mut a = 0.;
                         for (k, b) in bl.iter().enumerate() {
                             let w = &w[base[k]..base[k + 1]];
+                            if let Some(g) = b.gate {
+                                let mut sum = [0f32; 260];
+                                for s in 0..2 {
+                                    sum[..g.k].fill(0.);
+                                    for &id in &b.f.ids[b.f.off[2 * r + s] as usize..b.f.off[2 * r + s + 1] as usize] {
+                                        sum[..g.k].iter_mut().zip(&w[id as usize * g.k..][..g.k]).for_each(|(a, b)| *a += b);
+                                    }
+                                    a += sum[..g.k].iter().zip(&g.c[(2 * r + s) * g.k..][..g.k]).map(|(a, b)| a * b).sum::<f32>();
+                                }
+                                continue;
+                            }
                             for &id in &b.f.ids[b.f.off[2 * r] as usize..b.f.off[2 * r + 1] as usize] {
                                 a += w[2 * id as usize] + w[2 * id as usize + 1];
                             }
@@ -712,6 +756,15 @@ fn fit(bl: &[Block], y: &[f32], train: &[bool], iters: usize) -> Vec<f32> {
                         let e = e[r];
                         for (k, b) in bl.iter().enumerate() {
                             let g = &mut g[base[k]..base[k + 1]];
+                            if let Some(t) = b.gate {
+                                for s in 0..2 {
+                                    let c = &t.c[(2 * r + s) * t.k..][..t.k];
+                                    for &id in &b.f.ids[b.f.off[2 * r + s] as usize..b.f.off[2 * r + s + 1] as usize] {
+                                        g[id as usize * t.k..][..t.k].iter_mut().zip(c).for_each(|(a, b)| *a += e * b);
+                                    }
+                                }
+                                continue;
+                            }
                             for &id in &b.f.ids[b.f.off[2 * r] as usize..b.f.off[2 * r + 1] as usize] {
                                 g[2 * id as usize] += e;
                                 g[2 * id as usize + 1] += e;
@@ -733,6 +786,18 @@ fn fit(bl: &[Block], y: &[f32], train: &[bool], iters: usize) -> Vec<f32> {
     let mut lam = vec![0f32; dim];
     let mut diag = vec![0f32; dim];
     for (k, b) in bl.iter().enumerate() {
+        if let Some(t) = b.gate {
+            lam[base[k]..base[k + 1]].fill(b.lam);
+            for r in (0..n).filter(|&r| train[r]) {
+                for s in 0..2 {
+                    let c = &t.c[(2 * r + s) * t.k..][..t.k];
+                    for &id in &b.f.ids[b.f.off[2 * r + s] as usize..b.f.off[2 * r + s + 1] as usize] {
+                        diag[base[k] + id as usize * t.k..][..t.k].iter_mut().zip(c).for_each(|(a, b)| *a += b * b);
+                    }
+                }
+            }
+            continue;
+        }
         for i in 0..b.f.n {
             lam[base[k] + 2 * i] = b.lam;
             lam[base[k] + 2 * i + 1] = 4. * b.lam;
@@ -833,10 +898,10 @@ fn opt<'a>(a: &'a [String], name: &str, d: &'a str) -> &'a str {
     a.iter().find_map(|x| x.strip_prefix(name)?.strip_prefix('=')).unwrap_or(d)
 }
 
-fn blocks<'a>(cal: &'a Fam, base: &'a [(Fam, f32)], extra: Option<(&'a Fam, f32)>) -> Vec<Block<'a>> {
-    let mut b = vec![Block { f: cal, lam: 10. }];
-    b.extend(base.iter().map(|(f, l)| Block { f, lam: *l }));
-    b.extend(extra.map(|(f, lam)| Block { f, lam }));
+fn blocks<'a>(cal: &'a Fam, base: &'a [(Fam, f32)], gate: Option<&'a Gate>, extra: Option<(&'a Fam, f32)>) -> Vec<Block<'a>> {
+    let mut b = vec![Block { f: cal, lam: 10., gate: None }];
+    b.extend(base.iter().map(|(f, l)| Block { f, lam: *l, gate }));
+    b.extend(extra.map(|(f, lam)| Block { f, lam, gate }));
     b
 }
 
@@ -865,6 +930,12 @@ fn cmd_fit(a: &[String]) {
     let dv: Vec<usize> = (0..pos.len()).filter(|&i| !pos[i].fin).collect();
     let s = scale(&dv.iter().map(|&i| val[i]).collect::<Vec<_>>(), &dv.iter().map(|&i| truth[i]).collect::<Vec<_>>());
     let mut y: Vec<f32> = val.iter().zip(&truth).map(|(v, t)| t - sig(*v, s)).collect();
+    // What the new net changed against the old one: no judge, no noise. Shows which relations can describe it at all.
+    if opt(a, "target", "truth") == "diff" {
+        let so = scale(&dv.iter().map(|&i| pos[i].val[1 - net][after]).collect::<Vec<_>>(), &dv.iter().map(|&i| truth[i]).collect::<Vec<_>>());
+        for i in 0..pos.len() { y[i] = sig(pos[i].val[1 - net][after], so) - sig(val[i], s); }
+        println!("# target: the other net's value minus this one's");
+    }
     let mse = |f: &dyn Fn(usize) -> f32| (0..pos.len()).map(|i| (f(i) as f64).powi(2)).sum::<f64>() / pos.len() as f64;
     println!("# {} positions, net {net} (0 new, 1 old), {}; scale {s:.0}; mse {:.6}; judges' half difference squared {:.6}", pos.len(),
         ["static", "after quiescence"][after], mse(&|i| y[i]), mse(&|i| (pos[i].truth[0] - pos[i].truth[1]) / 2.));
@@ -885,7 +956,9 @@ fn cmd_fit(a: &[String]) {
     let shift: Vec<f32> = (0..pos.len()).map(|i| y[i] - truth[i]).collect(); // -value, + planted
     let yt: Vec<f32> = (0..pos.len()).map(|i| truth_t[i] + shift[i]).collect();
     let cal = calibration(&pos, &val);
-    let zero = cross(&[Block { f: &cal, lam: 10. }], &y, &pos, folds, only, iters);
+    let gate = (!opt(a, "gate", "").is_empty()).then(|| Gate::read(opt(a, "gate", ""), opt(a, "k", "16").parse().unwrap(), &pos, opt(a, "wronggate", "0") == "1"));
+    if let Some(g) = &gate { println!("# gated by the net's slope in {} directions{}", g.k - 1, if opt(a, "wronggate", "0") == "1" { " OF ANOTHER POSITION" } else { "" }); }
+    let zero = cross(&[Block { f: &cal, lam: 10., gate: None }], &y, &pos, folds, only, iters);
     // Fold 0 picks each lambda, so it never counts.
     let seen = |i: usize| if fin { pos[i].fin } else { (1..only).contains(&fold_of(pos[i].game, folds)) };
     let k = (0..pos.len()).filter(|&i| seen(i)).count();
@@ -895,7 +968,7 @@ fn cmd_fit(a: &[String]) {
     let near = |i: usize| bound(i) && (pos[i].val[net][after] - pos[i].alpha).abs() < 60.;
     let cost = |i: usize, c: f32| { let (b, t) = (sig(pos[i].alpha, s), yt[i] + sig(val[i], s)); if (sig(val[i], s) + c > b) != (t > b) { (t - b).abs() as f64 } else { 0. } };
     let bf: Vec<(Fam, f32)> = base.iter().map(|&(f, l)| (build(&pos, f, 3), l.expect("base needs name:lambda"))).collect();
-    let b0 = if bf.is_empty() { zero.clone() } else { cross(&blocks(&cal, &bf, None), &y, &pos, folds, only, iters) };
+    let b0 = if bf.is_empty() { zero.clone() } else { cross(&blocks(&cal, &bf, gate.as_ref(), None), &y, &pos, folds, only, iters) };
     if !bf.is_empty() {
         let g = gain(&yt, &zero, &b0, &pos, seen);
         println!("base {}: {:.2} ±{:.2}% of the calibrated variance", opt(a, "base", ""), g.0, g.1);
@@ -911,12 +984,12 @@ fn cmd_fit(a: &[String]) {
         let lam = l.unwrap_or_else(|| {
             // One fold picks lambda.
             let score = |l: f32| {
-                let p = cross(&blocks(&cal, &bf, Some((&x, l))), &y, &pos, folds, 1, iters);
+                let p = cross(&blocks(&cal, &bf, gate.as_ref(), Some((&x, l))), &y, &pos, folds, 1, iters);
                 gain(&y, &b0, &p, &pos, |i| fold_of(pos[i].game, folds) == 0).0
             };
             grid.iter().map(|&l| (l, score(l))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
         });
-        let p = cross(&blocks(&cal, &bf, Some((&x, lam))), &y, &pos, folds, only, iters);
+        let p = cross(&blocks(&cal, &bf, gate.as_ref(), Some((&x, lam))), &y, &pos, folds, only, iters);
         let g = gain(&yt, &b0, &p, &pos, seen);
         let nb = gain(&yt, &b0, &p, &pos, |i| seen(i) && near(i));
         let co = saved(&pos, |i| seen(i) && bound(i), |i| (cost(i, b0[i]), cost(i, p[i])));
