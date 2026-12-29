@@ -241,6 +241,10 @@ pub(crate) fn value(board: &mut Board, e: &mut EngineState, key: u64, raw: i32, 
             ent.answer = small_search(board, &mut a.engine, NODES.load(Relaxed) as u64);
             ent.searched = true;
             a.n.searches += 1;
+            let n = DUMP.load(Relaxed) as u64;
+            if n != 0 && (mix(key) >> 8) % n == 0 {
+                println!("A {} {}", ent.answer.map_or("nan".into(), |v| v.to_string()), crate::tune::board_to_fen(board));
+            }
         }
         if let Some(v) = ent.answer {
             let mut d = BLEND.load(Relaxed) as f64 / 100.0 * (score(v) - score(se));
