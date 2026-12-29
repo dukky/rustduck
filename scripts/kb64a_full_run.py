@@ -104,7 +104,7 @@ REL_BIN = AGENTS / "rel-full/bin16"
 REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "57ce4f57236aec556d3b4e253023d19caedfb193427c4574d54a663435e55e9e"), "gpu": (REL_BIN / "nnue-trainer-cuda", "5df9f29ba1848c4966f94048d800f35fa3b2e4e4b9f721897790d5db0ae2e174")}
 # The same again with blended labels, built from branch threat-teacher-1229.
 TEACH_BIN = AGENTS / "teach-full/bin16"
-TEACH_NARROW = {"cpu": (TEACH_BIN / "nnue-trainer", "@CPU@"), "gpu": (TEACH_BIN / "nnue-trainer-cuda", "@GPU@")}
+TEACH_NARROW = {"cpu": (TEACH_BIN / "nnue-trainer", "48eff05e99e0d2413b2f5e2e9874e26afe610a9b6b5680f3bd52f9cb419e4be7"), "gpu": (TEACH_BIN / "nnue-trainer-cuda", "ebdbafe5895e613cf65f250b8516e91409f3f90d5f78ea79c0fb4cb495045bb6")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
 SOURCE_SHA256 = "c3c91147d81c6b60e08bcc2b83dd4a9148e9e0deba3ec7ddf18f7761cc9de4c4"
 ROOT = M["root"]
