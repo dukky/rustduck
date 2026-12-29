@@ -3,7 +3,7 @@
 Our studies judge a change without games: both engines choose a move at the same positions, a deeper search values the moves, and the
 mean difference in expected score (hundredths of a point a move) is turned into Elo with "0.01 = 5 Elo". It was never checked.
 
-## List and rules, written before any measurement (29 Dec, 13:05 UTC)
+## List and rules, written before any measurement (29 Dec, 12:53 UTC)
 
 **Selection.** All OpenBench matches at a fixed 100,000 nodes a move on one thread, one engine against another of ours, whose 95% interval is
 at most ±13.5 or at most 30% of the effect. Left out: the same net recipe repeated (191 to 194, all about 0; 77, 78, 161, 169 second seeds), the net on
