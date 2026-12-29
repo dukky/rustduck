@@ -52,12 +52,18 @@ pub(crate) static CAP: AtomicI32 = AtomicI32::new(6);
 /// Least depth at which a move is put off while its position is being searched
 /// elsewhere in the tree (a transposition; 0 = never).
 pub(crate) static DEFER: AtomicI32 = AtomicI32::new(0);
+/// Test: use the split code with one thread, too; its tree must be the plain one.
+pub(crate) static SOLO: AtomicBool = AtomicBool::new(false);
 pub(crate) static STATS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set(name: &str, v: i32) -> bool {
     let a = match name {
         "sharedtree" => {
             ON.store(v != 0, Relaxed);
+            return true;
+        }
+        "treesolo" => {
+            SOLO.store(v != 0, Relaxed);
             return true;
         }
         "treestats" => {

@@ -1602,7 +1602,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         search.check_mask = slice - 1;
         search.turns = turns.clone();
     }
-    let team_box = (threaded && shared::ON.load(Ordering::Relaxed))
+    let team_box = (threaded && shared::ON.load(Ordering::Relaxed) || shared::SOLO.load(Ordering::Relaxed))
         .then(|| Box::new(shared::Team::new(engine.threads, search.deadline, infinite)));
     // SAFETY: the box is dropped after the scope that holds all users.
     let team: Option<&'static shared::Team> = team_box.as_deref().map(|t| unsafe { &*(t as *const _) });
@@ -1721,11 +1721,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
         });
         engine.helpers = helpers;
-        if let Some(team) = team.filter(|_| shared::STATS.load(Ordering::Relaxed)) {
-            team.report();
-        }
     } else {
         run_main();
+    }
+    if let Some(team) = team.filter(|_| shared::STATS.load(Ordering::Relaxed)) {
+        team.report();
     }
     // Exact: every helper has added its last nodes before the join returned.
     engine.last_search_nodes = search.total_nodes();
