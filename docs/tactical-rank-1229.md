@@ -44,6 +44,28 @@ The 3,766 positions of `rule-search-1228` with a deep value for every legal move
 
 ## Results
 
+### A. Tactical positions: closed by the rule
+10,000 counted nodes a move against main, 95% by opening:
+
+| arm | games | Elo |
+|---|---|---|
+| `a` all tactical nodes, depth 1 to 5 | 488 | +106 [+87, +127] |
+| `b` all quiet nodes | 460 | +66 [+46, +86] |
+| `a2` tactical nodes thinned to the number of quiet ones | 400 | +37 [+13, +60] |
+| `c` corrections of other tactical nodes (control) | 72 | -361 [-505, -275] |
+| `f` 20% of the way, tactical nodes, quiescence too | 560 | +87 [+70, +104] |
+| `g` the same, quiet nodes | 500 | +105 [+85, +125] |
+| `a2` minus `b`, same openings | 360 | **-31 [-64, +1]**, needed +30 |
+| `a` minus `b` | 460 | +42 [+14, +70], but `a` has 1.9 times the nodes |
+| `f` minus `g` | 500 | -15 [-43, +12] |
+
+- `a2` and `b` have equal counts but not equal cover: `b` corrects every quiet node, `a2` a random half of the tactical ones, so neighbours are valued in two ways. Half the nodes gave a third of `a`'s gain, so this costs `a2` something. The full arms `f` and `g`
+  do not have that fault, and show no advantage for tactical nodes either.
+- `f` clears its own bar of +15, but that bar only counted after a pass.
+- Limits of `f` and `g`: a fifth of the way to a 500-node search always points the right way, which no training does; it sees tactics no static value can see; 10,000 nodes make gains look larger than long games. They are upper values, not forecasts, and must not be added.
+- Stopped before the 1,000 games planned (`f`, `g` and all others) at the coordinator's word, after the results were seen. The planted arm (15,000 nodes) was not played; the large gains of `a` and the loss of `c` show that the match sees effects.
+- Until 10:00 UTC the engine copied the net's whole state at each aided node: seven times slower, same counts on four positions; those games were discarded.
+
 ### B. Ranking moves: closed, the bar is missed by far
 39 of our nets, 33 matches at 100k nodes (OpenBench), 3,766 positions with a deep value for every move. Scatter = standard deviation of a pair around the line, game noise removed.
 
