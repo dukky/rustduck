@@ -1,6 +1,6 @@
 {
-  "status": "H0",
-  "llr": -3.562,
+  "status": "continue",
+  "llr": 1.371,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,281 +8,57 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    3,
-    790,
-    1777,
-    771,
-    7
+    0,
+    16,
+    57,
+    39,
+    0
   ],
-  "pairs": 3348,
-  "games": 6696,
-  "elo": -0.57,
+  "pairs": 112,
+  "games": 224,
+  "elo": 35.8,
   "elo_ci95": [
-    -4.64,
-    3.5
+    14.12,
+    57.76
   ],
-  "test_id": "q-triple-ext-1228-1228-1938",
-  "candidate": "triple-ext-1228",
-  "base": "6294d94",
-  "candidate_sha": "f377f2137da21809119e8bb9dd34db51bf49046f",
-  "base_sha": "6294d9473b2ca81536924e81800508bbed7820c8",
+  "test_id": "q-threat-net-h1024-1229-1229-0552",
+  "candidate": "threat-net-h1024-1229",
+  "base": "d9b94b1",
+  "candidate_sha": "ab585ec1bca33f1460a88070e30598e2729dd947",
+  "base_sha": "d9b94b104eeafa02ac779e67843a01d29dfec308",
   "tc": "60+0.6",
-  "wave": 9,
-  "final": true,
-  "shard_logs": 18,
-  "updated_at": "2026-12-29T01:33:47+00:00",
+  "wave": 1,
+  "final": false,
+  "shard_logs": 16,
+  "updated_at": "2026-12-29T06:10:12+00:00",
   "history": [
     {
-      "test_id": "q-triple-ext-1228-1228-1938",
+      "test_id": "q-threat-net-h1024-1229-1229-0552",
       "wave": 1,
-      "games": 216,
-      "llr": 0.36,
+      "games": 224,
+      "llr": 1.371,
       "llr_bounds": [
         -2.944,
         2.944
       ],
-      "elo": 14.48,
+      "elo": 35.8,
       "elo_ci95": [
-        -10.8,
-        39.92
+        14.12,
+        57.76
       ],
       "ptnml": [
         0,
-        26,
-        49,
-        31,
-        2
+        16,
+        57,
+        39,
+        0
       ],
       "status": "continue",
       "final": false,
       "tc": "60+0.6",
       "elo0": 0.0,
       "elo1": 5.0,
-      "updated_at": "2026-12-28T19:55:09+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 2,
-      "games": 648,
-      "llr": 0.701,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 9.12,
-      "elo_ci95": [
-        -4.35,
-        22.61
-      ],
-      "ptnml": [
-        0,
-        72,
-        165,
-        85,
-        2
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-28T20:19:06+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 3,
-      "games": 1512,
-      "llr": 0.724,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 5.29,
-      "elo_ci95": [
-        -3.31,
-        13.89
-      ],
-      "ptnml": [
-        0,
-        169,
-        397,
-        188,
-        2
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-28T21:05:27+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 4,
-      "games": 2376,
-      "llr": 0.056,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 2.63,
-      "elo_ci95": [
-        -4.11,
-        9.38
-      ],
-      "ptnml": [
-        1,
-        263,
-        643,
-        279,
-        2
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-28T21:50:45+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 5,
-      "games": 3240,
-      "llr": 0.22,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 2.9,
-      "elo_ci95": [
-        -2.98,
-        8.77
-      ],
-      "ptnml": [
-        1,
-        370,
-        854,
-        391,
-        4
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-28T22:35:38+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 6,
-      "games": 4104,
-      "llr": -1.039,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 1.02,
-      "elo_ci95": [
-        -4.22,
-        6.25
-      ],
-      "ptnml": [
-        1,
-        484,
-        1074,
-        488,
-        5
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-28T23:20:23+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 7,
-      "games": 4968,
-      "llr": -1.661,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 0.56,
-      "elo_ci95": [
-        -4.18,
-        5.3
-      ],
-      "ptnml": [
-        2,
-        581,
-        1314,
-        581,
-        6
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-29T00:04:21+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 8,
-      "games": 5832,
-      "llr": -2.103,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 0.42,
-      "elo_ci95": [
-        -3.94,
-        4.78
-      ],
-      "ptnml": [
-        2,
-        682,
-        1545,
-        681,
-        6
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-29T00:49:17+00:00"
-    },
-    {
-      "test_id": "q-triple-ext-1228-1228-1938",
-      "wave": 9,
-      "games": 6696,
-      "llr": -3.562,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": -0.57,
-      "elo_ci95": [
-        -4.64,
-        3.5
-      ],
-      "ptnml": [
-        3,
-        790,
-        1777,
-        771,
-        7
-      ],
-      "status": "H0",
-      "final": true,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-29T01:33:47+00:00"
+      "updated_at": "2026-12-29T06:10:12+00:00"
     }
   ]
 }
