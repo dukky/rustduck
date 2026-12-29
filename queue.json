@@ -1,5 +1,10 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "uci-analysis-multipv-mate",
+      "mode": "ltc-nonreg"
+    }
+  ],
   "current": {
     "branch": "spsa-1229-cand",
     "mode": "ltc",
@@ -13,7 +18,7 @@
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 643,
+  "next_seed": 644,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
