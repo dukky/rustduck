@@ -1,0 +1,25 @@
+main
+Node1 RuleNode=0,220,d,*,-,80,-,e,-
+Node2 RuleNode=cut,e,45,d,*,-,0,if
+Node3 RuleNode=ttm,0,e,50,d,*,-,if
+Node4 RuleNode=th,0,e,45,d,*,-,if
+Node5 RuleNode=e,delta,2,/,+,75,d,*,-
+Node6 RuleNode=e,2,pc,*,d,*,-
+Node7 RuleNode=e,90,d,*,-
+Node8 RuleNode=e,40,d,*,-,corr,abs,2,*,-
+Lmr1 RuleLmr=hist,cont,+,-8,/
+Lmr2 RuleLmr=-200,e,>,48,*
+Lmr3 RuleLmr=cut,e,0,>,*,32,*
+Lmr4 RuleLmr=delta,-4,/
+Lmr5 RuleLmr=ttm,0,-32,if
+Lmr6 RuleLmr=pc,10,>,0,-40,if
+Lmr7 RuleLmr=m,20,>,40,*
+Lmr8 RuleLmr=ttpv,imp,*,-32,*
+Ext1 RuleExt=chk,d,4,>,*
+Ext2 RuleExt=chk,hist,0,>,*
+Ext3 RuleExt=chk,kil,*
+Ext4 RuleExt=pc,8,>,0,chk,if
+Ext5 RuleExt=pv,chk,*
+Ext6 RuleExt=pv,1,m,>,*,e,100,>,*
+Ext7 RuleExt=cut,0,ttm,hist,200,>,*,if
+Ext8 RuleExt=kil,d,6,>,*

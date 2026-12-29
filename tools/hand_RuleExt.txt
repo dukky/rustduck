@@ -1,0 +1,8 @@
+chk,d,4,>,*
+chk,hist,0,>,*
+chk,kil,*
+pc,8,>,0,chk,if
+pv,chk,*
+pv,1,m,>,*,e,100,>,*
+cut,0,ttm,hist,200,>,*,if
+kil,d,6,>,*
