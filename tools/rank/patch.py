@@ -21,6 +21,7 @@ pub(crate) fn childq(path: &str, board: &mut Board, engine: &mut EngineState) {
         let mut p = l.split('|');
         let (id, pos, mvs) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
         crate::uci::handle_position(&format!("position {pos}"), board, engine);
+        board.attach_nnue(engine.active_net());
         let _ = write!(out, "Q {id}");
         for m in mvs.split_whitespace() {
             let m = m.split(':').next().unwrap();
@@ -43,6 +44,7 @@ pub(crate) fn evalf(path: &str, board: &mut Board, engine: &mut EngineState) {
     let mut out = std::io::BufWriter::new(std::io::stdout());
     for l in text.lines() {
         crate::uci::handle_position(&format!("position fen {l}"), board, engine);
+        board.attach_nnue(engine.active_net());
         let key = crate::tt::board_hash(board, &engine.zobrist);
         let _ = writeln!(out, "V {}", engine.eval_cache.eval(board, key));
     }

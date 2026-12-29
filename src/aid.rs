@@ -39,7 +39,7 @@ option name AidQuiet type spin default 0 min 0 max 1000
 option name AidSwap type spin default 0 min 0 max 1
 option name AidBlend type spin default 100 min 0 max 100
 option name AidQs type spin default 0 min 0 max 1
-option name AidStat type spin default 0 min 0 max 1";
+option name AidStat type spin default 0 min 0 max 2";
 
 pub(crate) struct Aid {
     engine: HugeBox<EngineState>,
@@ -66,8 +66,7 @@ fn make(e: &EngineState) -> Box<Aid> {
     Box::new(Aid { engine: h, memo: HashMap::new(), ring: Vec::new(), seen: 0, n: [[0; 4]; 2], qn: [0; 2] })
 }
 
-fn small_search(board: &Board, e: &mut EngineState) -> Option<i32> {
-    let mut b = board.clone();
+fn small_search(b: &mut Board, e: &mut EngineState) -> Option<i32> {
     let mut moves = Vec::new();
     b.generate_legal_moves(false, &mut moves);
     if moves.is_empty() {
@@ -75,14 +74,14 @@ fn small_search(board: &Board, e: &mut EngineState) -> Option<i32> {
     }
     e.tt.clear();
     ON.store(0, Relaxed); // the small search itself is unaided
-    let v = crate::search::plain_nodes(&mut b, e, &mut moves, NODES.load(Relaxed) as u64);
+    let v = crate::search::plain_nodes(b, e, &mut moves, NODES.load(Relaxed) as u64);
     ON.store(1, Relaxed);
     v
 }
 
 /// The static value to use at this node (`se` = today's). Not called in check.
 #[inline(never)]
-pub(crate) fn value(board: &Board, e: &mut EngineState, key: u64, se: i32, depth: i32) -> i32 {
+pub(crate) fn value(board: &mut Board, e: &mut EngineState, key: u64, se: i32, depth: i32) -> i32 {
     let qs = depth <= 0;
     if (qs && QS.load(Relaxed) == 0) || depth > 5 {
         return se;
@@ -126,6 +125,51 @@ pub(crate) fn value(board: &Board, e: &mut EngineState, key: u64, se: i32, depth
     out
 }
 
+/// (tactical, best move of a small search is a capture or promotion, that search's score).
+fn kind(board: &mut Board, a: &mut Aid) -> (bool, bool, i32) {
+    let tac = crate::search::has_sound_noisy(board);
+    let mut m = Vec::new();
+    board.generate_legal_moves(false, &mut m);
+    if m.is_empty() {
+        return (tac, false, 0);
+    }
+    a.engine.tt.clear();
+    ON.store(0, Relaxed);
+    let v = crate::search::plain_nodes(board, &mut a.engine, &mut m, NODES.load(Relaxed) as u64);
+    ON.store(1, Relaxed);
+    let b = m[0]; // the last finished iteration's best move
+    (tac, b.is_en_passant() || b.promotion().is_some() || board.squares[b.to() as usize].is_some(), v.unwrap_or(0))
+}
+
+/// Census (AidStat 2): one static value in 256, by position hash: "C depth pieces static static-beta tactical noisy-best search-score".
+#[inline(never)]
+pub(crate) fn census(board: &mut Board, e: &mut EngineState, key: u64, se: i32, depth: i32, beta: i32) {
+    if STAT.load(Relaxed) != 2 || mix(key) % 256 != 0 {
+        return;
+    }
+    let mut a = e.aid.take().unwrap_or_else(|| make(e));
+    let (t, n, v) = kind(board, &mut a);
+    println!("C {depth} {} {se} {} {} {} {v}", board.bb.occ_all().count_ones(), se - beta, t as u8, n as u8);
+    e.aid = Some(a);
+}
+
+/// `censusf FILE`: the same for positions given as FEN, one a line: "F pieces static tactical noisy-best search-score".
+pub(crate) fn censusf(path: &str, board: &mut Board, engine: &mut EngineState) {
+    let mut a = make(engine);
+    for l in std::fs::read_to_string(path).unwrap().lines() {
+        crate::uci::handle_position(&format!("position fen {l}"), board, engine);
+        board.attach_nnue(engine.active_net());
+        if board.is_in_check(board.side_to_move) {
+            println!("F check");
+            continue;
+        }
+        let key = board_hash(board, &engine.zobrist);
+        let se = engine.eval_cache.eval(board, key);
+        let (t, n, v) = kind(board, &mut a);
+        println!("F {} {se} {} {} {v}", board.bb.occ_all().count_ones(), t as u8, n as u8);
+    }
+}
+
 pub(crate) fn report(e: &EngineState) {
     if STAT.load(Relaxed) == 1 {
         if let Some(a) = &e.aid {
@@ -144,6 +188,7 @@ pub(crate) fn childq(path: &str, board: &mut Board, engine: &mut EngineState) {
         let mut p = l.split('|');
         let (id, pos, mvs) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
         crate::uci::handle_position(&format!("position {pos}"), board, engine);
+        board.attach_nnue(engine.active_net());
         let _ = write!(out, "{id}");
         for m in mvs.split_whitespace() {
             let m = m.split(':').next().unwrap();

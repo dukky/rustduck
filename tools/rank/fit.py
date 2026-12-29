@@ -30,11 +30,27 @@ groups = {'all': pairs, 'without relation inputs': [p for p in pairs if not any(
 for g, ps in groups.items():
     if len(ps) < 4: continue
     print(f'\n{g}: {len(ps)} pairs, {len({x for p in ps for x in p[:2]})} nets')
-    for key in ('order', 'val', 'soft', 'child', 'regret', 'shuffled'):
+    for key in ('order', 'val', 'soft', 'child', 'regret', 'first2', 'first5', 'cutoff', 'quiet', 'shuffled'):
         ll, tau, k, se = fit(ps, key)
         x = np.array([M[a][key] - M[b][key] for a, b, *_ in ps]); y = np.array([p[2] for p in ps])
         sgn = np.mean((x * y < 0)[np.abs(y) > 5]) if (np.abs(y) > 5).any() else float('nan')
         u = np.median(np.abs(x)) or 1
         print(f'  {key:9s} pair scatter {tau * 2 ** .5:5.1f} Elo  loglik {ll:7.1f}  slope {k * u:+6.1f} ± {1.96 * se * u:.1f} per median difference  right sign (|Elo|>5) {100 * sgn:.0f}%')
+def family(p):
+    a = p[0]
+    if any(t in a for t in REL): return 'relations'
+    if any(t in a for t in DATA): return 'data and target'
+    if any(t in a for t in ('l5', 'q4', '-a-s', 'kb64a')): return 'king layout'
+    return 'size, heads, length'
+print('\nEach family predicted with the slope of the others: rms error, game noise removed (Elo)')
+fam = sorted({family(p) for p in pairs})
+for key in ('order', 'val', 'child', 'soft'):
+    o = []
+    for f in fam:
+        tr = [p for p in pairs if family(p) != f]; te = [p for p in pairs if family(p) == f]
+        if len(tr) < 4: continue
+        k = fit(tr, key)[2]; r = np.array([p[2] - k * (M[p[0]][key] - M[p[1]][key]) for p in te]); s = np.array([p[3] for p in te])
+        o.append(f'{f} ({len(te)}): {max(0, (r ** 2 - s ** 2).mean()) ** .5:.1f}, mean {r.mean():+.1f}')
+    print(f'  {key:6s}', '; '.join(o))
 if '-v' in sys.argv:
     for a, b, e, s, i in pairs: print(i, a, b, f'{e:+.1f} ± {1.96 * s:.1f}', *(f'{k} {M[a][k] - M[b][k]:+.3f}' for k in ('order', 'soft', 'child', 'val')))

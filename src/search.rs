@@ -2263,6 +2263,7 @@ fn negamax_body(
     let mut static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     if crate::aid::ON.load(Ordering::Relaxed) == 1 {
         if let Some(se) = static_eval {
+            crate::aid::census(board, engine, key, se, depth, beta);
             static_eval = Some(crate::aid::value(board, engine, key, se, depth));
         }
     }
@@ -3043,11 +3044,10 @@ pub(crate) fn plain_nodes(board: &mut Board, engine: &mut EngineState, moves: &m
 }
 
 /// A legal capture or promotion that does not lose material (ceiling test, `aid`).
-pub(crate) fn has_sound_noisy(board: &Board) -> bool {
-    let mut b = board.clone();
+pub(crate) fn has_sound_noisy(b: &mut Board) -> bool {
     let mut m = Vec::new();
     b.generate_legal_moves(true, &mut m);
-    m.iter().any(|&mv| see_ge(&b, mv, 0))
+    m.iter().any(|&mv| see_ge(b, mv, 0))
 }
 
 pub(crate) fn qvalue(board: &mut Board, engine: &mut EngineState, key: u64) -> i32 {
@@ -3182,7 +3182,10 @@ fn quiescence(
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
     let static_eval = match static_eval {
-        Some(se) if crate::aid::ON.load(Ordering::Relaxed) == 1 => Some(crate::aid::value(board, engine, key, se, 0)),
+        Some(se) if crate::aid::ON.load(Ordering::Relaxed) == 1 => {
+            crate::aid::census(board, engine, key, se, 0, beta);
+            Some(crate::aid::value(board, engine, key, se, 0))
+        }
         s => s,
     };
 

@@ -1616,6 +1616,10 @@ fn uci_main() {
             handle_divide(cmd, &mut board);
             continue;
         }
+        if let Some(f) = cmd.strip_prefix("censusf ") {
+            aid::censusf(f.trim(), &mut board, &mut engine);
+            continue;
+        }
         if let Some(f) = cmd.strip_prefix("childq ") {
             aid::childq(f.trim(), &mut board, &mut engine);
             continue;
