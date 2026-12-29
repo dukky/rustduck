@@ -92,12 +92,19 @@ for _w, _speed in ((256, 0.82), (512, 0.70)):
 # 1,024 columns in all, half of them with relations (28 Dec): +16.8 [+11.0, +22.6] at 10+0.1 against rel512 at 1/10 scale. Its warm start is `both`'s chain at this
 # width (rel-full/warm1024.sh); its checksum and start loss stand beside it in done.json. On the 1080 Ti 1.12 times rel512's speed.
 SHAPES["h1024"] = SHAPES["both"] | {"hidden": 1024, "bytes": 100969760, "rel": 512, "speed": 0.78, "init": AGENTS / "rel-full/warm1024/net/net.bin"}
+# h1024 with the score half of every label blended with the shipped net of 26 December (owner, 29 Dec: full-size run with the blended labels).
+# The blend of the 1/10 arm net-alone: +7.0 [+1.1, +13.0] and +0.6 [-5.3, +6.5] on two seeds. Desktop only; the scores stay on E and are only read.
+TEACHER_SCORES = "/mnt/e/rd-net-scores/shipped"
+SHAPES["h1024bl"] = SHAPES["h1024"] | {"teacher": ["--teacher-scores", TEACHER_SCORES, "--teacher-mix", "0.15,0.55,/t80/", "--teacher-mix", "0.4,0.6"]}
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
 # The same with relations, built from branch net-inputs-1226.
 REL_BIN = AGENTS / "rel-full/bin16"
 REL_NARROW = {"cpu": (REL_BIN / "nnue-trainer", "57ce4f57236aec556d3b4e253023d19caedfb193427c4574d54a663435e55e9e"), "gpu": (REL_BIN / "nnue-trainer-cuda", "5df9f29ba1848c4966f94048d800f35fa3b2e4e4b9f721897790d5db0ae2e174")}
+# The same again with blended labels, built from branch threat-teacher-1229.
+TEACH_BIN = AGENTS / "teach-full/bin16"
+TEACH_NARROW = {"cpu": (TEACH_BIN / "nnue-trainer", "@CPU@"), "gpu": (TEACH_BIN / "nnue-trainer-cuda", "@GPU@")}
 SOURCE = Path(__file__).resolve().parents[1] / "tools"      # the trainers' source, for a machine that builds them
 SOURCE_SHA256 = "c3c91147d81c6b60e08bcc2b83dd4a9148e9e0deba3ec7ddf18f7761cc9de4c4"
 ROOT = M["root"]
@@ -273,7 +280,7 @@ def use(machine, shape="full"):
         if machine == "desktop":
             M = M | {"root": AGENTS / f"kb64a-{shape}", "init-full": s["init"]}
             if s["h1"] == 16:
-                for k, (path, want) in (REL_NARROW if REL_BYTES else NARROW).items():
+                for k, (path, want) in (TEACH_NARROW if "teacher" in s else REL_NARROW if REL_BYTES else NARROW).items():
                     M[k], CHECKSUMS[k] = path, want
     ROOT = RUN = M["root"]
 
@@ -334,6 +341,10 @@ def make_pin(machine, route):
         names.update(f"{real.name} {st.st_size}\n".encode())
         sources.append([str(p), st.st_size, st.st_mtime_ns])
     need(names.hexdigest() == CHECKSUMS["sources"], f"{len(sources)} training files, not the 116 of the shipped net in their order")
+    if "teacher" in SHAPES[SHAPE]:
+        need(M is not MACHINES["rented"], "blended labels are for the desktop only")
+        sums = Path(TEACHER_SCORES) / "SHA256SUMS"     # every score file's checksum
+        inputs["teacher"] = {"path": str(sums), "sha256": sha256(sums)}
     more = {} if SHAPE == "full" else {"shape": SHAPE}
     return {"machine": machine, "route": route, **more, "launcher": sha256(Path(__file__).resolve()), "inputs": inputs, "sources": sources}
 
@@ -356,7 +367,7 @@ def command(pin, stage, start, out, key="gpu", smoke_val=None):
     c += ["--epochs", str(s["epochs"]), "--epoch-size", str(SUB), "--stream-stride", "4", "--loader-threads", str(M["loader-threads"]),
           "--hidden", str(HIDDEN), "--buckets", "8", "--threads", str(M["threads"]), "--head", SHAPES[SHAPE]["head"], "--batch", str(BATCH),
           "--king-buckets", LAYOUT, "--lr", s["lr"], "--lr-end", "1e-6", "--wdl-skip", "4", "--lambda", "0.5",
-          "--seed", str(s["seed"]), *rel_flags(), *s["extra"], *start, "--out", str(out)]
+          "--seed", str(s["seed"]), *rel_flags(), *SHAPES[SHAPE].get("teacher", []), *s["extra"], *start, "--out", str(out)]
     if smoke_val:
         c += ["--shuffle-buffer", "1048576", "--val", str(smoke_val), "--max-batches", "8", "--checkpoint", "/dev/null"]
     else:
