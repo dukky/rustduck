@@ -22,7 +22,7 @@ Planning only. No training, no games, no new searches. For the owner's decision 
 | **1** | **Killing test in games, no training:** a free better answer at the picked fifth, or at a random fifth | about 60 core-hours, 1.5 to 2 h of our servers | picked is not 25 Elo better than random |
 | 2 | Ten-minute training trial | 1 to 2 h of servers, minutes of card | damage on unseen places does not fall |
 | 3 | Two small nets: picked and random | 15 h of servers for labels, 5 to 6 h of our card, 2 h of games | picked does not beat the plain net |
-| 4 | Second seed, then a second round | about the same again | second round gains nothing |
+| 4 | Second seed, then a second round | 13 to 16 h of servers, 10.6 h of card | second round gains nothing |
 | 5 | Full net | $3 to $5 rented, or 16 h at home from a saved stage | – |
 
 **Odds** (judgement): useful gain in long games, +5 or more: **25%**. +40 or more: **3%**. Step 1 passes: about 50%.
@@ -100,7 +100,7 @@ Our own search shares our net's blind spots, so some mistakes will not be found.
 - **Check:** 5,000 places judged by the two outside engines at 300,000 nodes. The 5,000-node label must be clearly nearer to them than the net's value, at least 30% less squared error at the picked places. If not: 20,000 nodes and a quarter of the positions.
 - **No game result.** These places never occurred in a game. They are trained on the score alone, the rest stays half score, half result. The trainer needs this as a setting per file. Both arms have it, so it cannot favour one.
 - **Captures stay in.** Checks stay out (the search never asks there), mate scores too.
-- **Share: 8% of what the net reads.** The trial of 22 December used 22%, read 12 times, in a 256-wide net, and quiet positions got 5.9% worse. In proportion, 8% costs about 2%, less in a wider net. A guess, so it is a stopping rule in step 3.
+- **Share: 8% of what the net reads.** The trial of 22 December used 22%, read 12 times, in a 256-wide net, and quiet positions got 5.9% worse. In proportion, 8% would cost 2%. In our real shape it should be far less: a small net with 30% fewer Lc0 positions was only 0.76% worse on them and played level (`captures-net-1229`). That 0.76% is the limit in step 3.
 - **Repetition, not weights.** Each picked position is read about 5 times, near the 4 passes found almost free elsewhere ([paper](https://arxiv.org/abs/2305.16264)). Weighting single positions by their own error is the second trap.
 - **Quiet play:** 92% is today's mix, untouched. Forecast chances have a floor, so no kind is missing. Old picked data is kept in later rounds.
 
@@ -179,9 +179,9 @@ Continue one existing small net at a low rate for 150M positions with P's mix, a
 
 A difference of 5 is at the edge of what 4,000 games see. We accept missing a small gain.
 
-**The second round (step 4).** New places from the search *with net P*, forecast refitted, 109M new labels.
+**The second round (step 4).** New places from the search *with net P*, forecast refitted. 109M new labels in all, half of them for the control.
 - **P2:** 8% share, half old picks, half new. **P1+:** the same count, but the new half again from the *old* net's search. Without it, a gain could be merely more data.
-- P2 against P1+, 4,000 games. **+5 with the lower end above 0:** the loop is real, use it with every net. Level: one round is enough, the loop is dropped. That verdict costs 15 h of servers and 5.3 h of card.
+- P2 against P1+, 4,000 games. **+5 with the lower end above 0:** the loop is real, use it with every net. Level: one round is enough, the loop is dropped. That verdict costs about 8 h of servers for labels, 40 min of games and 5.3 h of card.
 - Then one match on the clock at 10+0.1, P2 (or P) against Base: must not be below zero. The shape is the same, so speed should be too.
 
 ## 5. The full net (step 5)
@@ -195,7 +195,7 @@ A difference of 5 is at the edge of what 4,000 games see. We accept missing a sm
 | our GTX 1080 Ti, last stages only (40.7 billion) | about 16 h | power |
 
 - **8% of everything would need about 1.5 billion labels,** 115 h of all servers. Too much. So picked positions go only into the **last stages**: 3.3 billion reads, 400M labels read 8 times. That is 30 h of all servers, or about 6.5 h on a rented 5090, about $3.
-- With the 218M of step 3 and the second round's reused, about 100M to 200M remain to be made. That halves it.
+- The picked 109M of step 3 and the 55M to 109M of the second round can be reused. Then about 200M remain, half the cost.
 - If the threat net's main stage was saved, only the last stages need training, at home, without rent. **To check first.** Such a net must be compared with one continued the same way without picks.
 - **Must be ready:** steps 3 and 4 passed; score-only setting per file in the card's trainer; the trainer's busy main thread repaired; a held-out set of places with outside judgements that is never trained on; new files as copies, nothing overwritten.
 - **Gate:** 8,000 games at 10+0.1, then 60+0.6 on GitHub, then the ladder. The tune follows the net.
@@ -270,9 +270,9 @@ No engine code, formulas or constants were used. While looking up our own histor
 |---|---|---|---|
 | steps 0 to 2 | 4 to 5 h | under 1 h | 0 |
 | step 3, second seed | 21 h | 10.6 h | 0 |
-| step 4 | 17 h | 5.3 h | 0 |
+| step 4 | 9 to 10 h | 5.3 h | 0 |
 | step 5 | 15 to 30 h of labels, plus the usual gates | 0, or 16 h | $2.60 to $4.50; about $3 more to rent the labels |
-| **all** | **about 60 to 75 h** | **17 to 33 h** | **$0 to $8** |
+| **all** | **about 50 to 65 h** | **17 to 33 h** | **$0 to $8** |
 
 By machine time about four to five days in a row, more if OpenBench keeps part of the servers. The code is extra: a collector, a forecast in the engine, a score-only setting. All small beside what exists (`src/aid.rs` on `tactical-rank-1229`, `src/poslabel.rs` on `pos-pilot-1222`). A stop at step 1 costs under half a day of machines.
 
