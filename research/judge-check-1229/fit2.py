@@ -38,3 +38,11 @@ for a,c in(('main','prev'),('n-rel512c','n-as1')):
     for k,V in(('new-net judge',VA),('old-net judge',VP),('Stockfish',VS)): mm,bb=boot(diffc(V,a,c)); o.append(k+' %+.3f [%+.3f, %+.3f]'%(mm[0],*np.percentile(bb,[2.5,97.5])))
     mm,bb=boot(diffc(VA,a,c)-diffc(VP,a,c)); print(a,c,*o,'| new minus old judge %+.3f [%+.3f, %+.3f]'%(mm[0],*np.percentile(bb,[2.5,97.5])),flush=True)
 print('CLOSING: a study gain g with standard error s, true Elo = b g + t')
+print('CHANCE of one pair, all positions: mean SE %.4f, x b = %.0f Elo (1.96x: %.0f)'%(sm.mean(),fc(base)*sm.mean(),1.96*fc(base)*sm.mean()))
+for k,w in (('all',np.ones(n)),('first quarter',(quarter==0)*1.),('level',K['level .3-.7']*1.),('both judges',None)):
+    mm,CC,_=cov((DA+DS)/2) if w is None else cov(DA,w); f=fit(mm,CC,al); N_=n if w is None else w.sum(); s1=(CC.diagonal().mean()*N_)**.5
+    print('  %-14s spread a position %.2f, b %.1f; positions for ±10 Elo (95%%): %d'%(k,s1,f[0],(1.96*s1*f[0]*100/10)**2))
+print('distinct judged moves a pair: share differing %.3f'%np.mean([[M[p[2]][i][0]!=M[p[3]][i][0] for i in N] for p in PAIRS]))
+print('Theory: own moves a game %.0f'%(gl.mean()/2))
+th=np.isin([p[0] for p in PAIRS],['175','185','186','214','205'])
+for k,D in(('A',DA),('S',DS)): show('without attack-input nets, '+k,fit(*cov(D)[:2],~th)); show('only attack-input nets, '+k,fit(*cov(D)[:2],th))

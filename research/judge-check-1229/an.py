@@ -19,7 +19,8 @@ for a in('fdd','018','d14','6e2'): M[a]=M['c93']   # the same moves and scores i
 J={k:load(k) for k in('A','S3','P')}; J['S']=J['S3']
 N=sorted(set.intersection(*[set(v) for v in M.values()]))
 def judged(k,i): return len({M[a][i][0] for a in ARMS})<2 or all((i,M[a][i][0]) in J[k] for a in ARMS)
-N=[i for i in N if judged('A',i) and judged('S',i)]
+BLK={int(f.rsplit('.',1)[1]) for f in glob.glob(d+'/jud/A.*')}&{int(f.rsplit('.',1)[1]) for f in glob.glob(d+'/jud/S3.*')}   # only blocks that both judges finished
+N=[i for i in N if i//250*250 in BLK]; assert all(judged('A',i) and judged('S',i) for i in N)
 g=np.array([int(POS[i][0]) for i in N]); u,gi=np.unique(g,return_inverse=True); n=len(N); ply=np.array([int(POS[i][1]) for i in N]); quarter=np.array([i%4 for i in N]); gl=np.array([int(POS[i][2]) for i in N])
 B=1000; W=rng.multinomial(len(u),np.ones(len(u))/len(u),B).astype(float)   # weights of lines
 cnt=np.bincount(gi,minlength=len(u)).astype(float)

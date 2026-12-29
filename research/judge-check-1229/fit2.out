@@ -1,0 +1,91 @@
+SIGN: pairs with |Elo|>5, right sign 20 of 24; gain clear of zero: 7 right, 0 wrong
+  5 15 7 of 11
+  15 45 7 of 7
+  45 99 6 of 6
+correlation of gain and Elo 0.83, expected from chance alone 0.78
+FAMILIES
+all                                b 7.7 [6.3, 10.0]  t 0 [0, 10]  L 21.50
+within 60                          b 8.3 [5.6, 12.5]  t 0 [0, 14]  L 12.06
+pruning alone                      b 7.7 [4.2, 25.0]  t 14 [0, 60]  L 2.57
+  without it                       b 8.3 [6.3, 11.1]  t 0 [0, 12]  L 17.75
+   forecast from the rest: mean error +20.5 Elo, rms 31.1, expected by chance 29.8
+reductions alone                   b 7.7 [3.8, 50.0]  t 0 [0, 60]  L 3.41
+  without it                       b 7.7 [5.9, 10.0]  t 0 [0, 16]  L 16.75
+   forecast from the rest: mean error -0.0 Elo, rms 21.4, expected by chance 27.2
+extensions alone                   b 33.3 [4.5, inf]  t 0 [0, 60]  L 0.17
+  without it                       b 7.7 [6.3, 10.0]  t 0 [0, 12]  L 20.33
+   forecast from the rest: mean error -8.0 Elo, rms 19.9, expected by chance 25.4
+values alone                       b 8.3 [3.0, 50.0]  t 30 [0, 60]  L 1.07
+  without it                       b 7.1 [5.9, 10.0]  t 0 [0, 10]  L 21.89
+   forecast from the rest: mean error +13.4 Elo, rms 34.8, expected by chance 26.8
+smallnets alone                    b 9.1 [2.2, inf]  t 0 [0, 60]  L 2.49
+  without it                       b 7.7 [6.3, 11.1]  t 0 [0, 16]  L 16.36
+   forecast from the rest: mean error -0.6 Elo, rms 27.4, expected by chance 29.8
+bignets alone                      b 5.3 [4.0, 8.3]  t 0 [0, 22]  L 8.89
+  without it                       b 10.0 [6.7, 16.7]  t 0 [0, 20]  L 9.51
+   forecast from the rest: mean error -33.5 Elo, rms 50.6, expected by chance 40.2
+search changes                     b 10.0 [7.1, 20.0]  t 0 [0, 28]  L 6.78
+nets                               b 7.1 [5.3, 10.0]  t 0 [0, 14]  L 13.32
+RESIDUALS beyond 2 sigma
+   137 2d5-ttcred 2d5 Elo +1.9 forecast -58.3 z 2.3
+   214 main prev Elo +56.2 forecast +110.2 z -1.8
+   171 n-own60 n-as1 Elo -0.8 forecast +46.4 z -1.6
+   175 n-wide n-as1 Elo +23.8 forecast +64.7 z -1.4
+   205 n-h1024 n-rel512c Elo -7.6 forecast -46.6 z 1.3
+   132 c93-probcut c93 Elo -8.2 forecast -40.2 z 1.3
+KIND OF POSITION, factor b with all pairs (gain a position of that kind), and share of the gain there
+quarter 0 (25%)                    b 7.1 [5.0, 11.1]  t 0 [0, 12]  L 14.76
+quarter 1 (25%)                    b 6.3 [4.5, 11.1]  t 0 [0, 26]  L 9.17
+quarter 2 (25%)                    b 10.0 [5.9, 25.0]  t 0 [0, 44]  L 5.04
+quarter 3 (25%)                    b 25.0 [12.5, 100.0]  t 0 [0, 60]  L 2.44
+plies<=24 (26%)                    b 7.1 [5.0, 11.1]  t 0 [0, 16]  L 12.91
+level .3-.7 (72%)                  b 8.3 [6.3, 11.1]  t 0 [0, 10]  L 20.15
+edge .1-.3/.7-.9 (21%)             b 9.1 [5.3, 33.3]  t 0 [0, 44]  L 5.07
+decided (7%)                       b 20.0 [9.1, 100.0]  t 60 [0, 60]  L -0.12
+JUDGES
+A                                  b 7.7 [6.3, 10.0]  t 0 [0, 10]  L 21.50
+S                                  b 7.1 [5.9, 9.1]  t 2 [0, 14]  L 20.30
+mean                               b 7.7 [6.3, 10.0]  t 0 [0, 12]  L 22.15
+WEIGHTINGS: chosen on X (likelihood), tested on Y
+equal X                            b 8.3 [5.9, 12.5]  t 0 [0, 16]  L 10.64
+equal Y                            b 6.3 [4.8, 9.1]  t 8 [0, 24]  L 10.44
+4p(1-p) X                          b 10.0 [6.7, 16.7]  t 0 [0, 18]  L 9.98
+4p(1-p) Y                          b 7.7 [5.9, 11.1]  t 0 [0, 20]  L 11.09
+errors >2 only X                   b 8.3 [5.9, 14.3]  t 0 [0, 16]  L 10.24
+errors >2 only Y                   b 7.1 [5.0, 11.1]  t 8 [0, 28]  L 9.28
+capped 10 X                        b 10.0 [7.1, 16.7]  t 0 [0, 18]  L 10.48
+capped 10 Y                        b 6.7 [5.3, 9.1]  t 4 [0, 18]  L 12.85
+capped 5 (after the pilot) X       b 14.3 [11.1, 25.0]  t 0 [0, 24]  L 8.84
+capped 5 (after the pilot) Y       b 9.1 [7.1, 11.1]  t 0 [0, 14]  L 14.10
+both judges X                      b 7.7 [5.6, 11.1]  t 0 [0, 16]  L 11.91
+both judges Y                      b 6.7 [5.0, 10.0]  t 8 [0, 26]  L 10.17
+S wdl X                            b inf [inf, inf]  t 28 [22, 40]  L -2.74
+S wdl Y                            b inf [inf, inf]  t 30 [24, 42]  L -3.34
+middle x0 X                        b 10.0 [5.0, 50.0]  t 4 [0, 60]  L 3.12
+middle x0 Y                        b 5.3 [3.6, 10.0]  t 14 [0, 40]  L 7.09
+middle x0.5 X                      b 8.3 [5.9, 16.7]  t 0 [0, 22]  L 8.29
+middle x0.5 Y                      b 5.9 [4.3, 9.1]  t 8 [0, 26]  L 9.73
+middle x2 X                        b 7.7 [5.9, 11.1]  t 0 [0, 16]  L 11.47
+middle x2 Y                        b 6.7 [4.8, 10.0]  t 10 [0, 26]  L 9.96
+NODES
+c93-50k A -0.218 [-0.290, -0.152]
+c93-50k S -0.211 [-0.281, -0.143]
+c93-150k A +0.069 [+0.029, +0.108]
+c93-150k S +0.056 [+0.018, +0.095]
+c93-200k A +0.138 [+0.087, +0.194]
+c93-200k S +0.129 [+0.084, +0.178]
+JUDGE TASTE
+main prev new-net judge +0.143 [+0.072, +0.226] old-net judge +0.092 [+0.019, +0.168] Stockfish +0.105 [+0.020, +0.184] | new minus old judge +0.051 [+0.002, +0.100]
+n-rel512c n-as1 new-net judge +0.151 [+0.064, +0.236] old-net judge +0.124 [+0.041, +0.203] Stockfish +0.160 [+0.074, +0.247] | new minus old judge +0.027 [-0.026, +0.075]
+CLOSING: a study gain g with standard error s, true Elo = b g + t
+CHANCE of one pair, all positions: mean SE 0.0369, x b = 28 Elo (1.96x: 56)
+  all            spread a position 2.41, b 7.7; positions for ±10 Elo (95%): 132343
+  first quarter  spread a position 2.12, b 7.1; positions for ±10 Elo (95%): 87681
+  level          spread a position 2.28, b 8.3; positions for ±10 Elo (95%): 138961
+  both judges    spread a position 2.28, b 7.7; positions for ±10 Elo (95%): 118160
+distinct judged moves a pair: share differing 0.261
+Theory: own moves a game 61
+without attack-input nets, A       b 9.1 [6.7, 14.3]  t 0 [0, 14]  L 13.03
+only attack-input nets, A          b 5.3 [3.4, 9.1]  t 6 [0, 38]  L 6.26
+without attack-input nets, S       b 7.7 [5.9, 11.1]  t 4 [0, 20]  L 11.92
+only attack-input nets, S          b 5.3 [3.7, 9.1]  t 0 [0, 22]  L 7.23
