@@ -30,3 +30,20 @@ Known from the pilot: after quiescence the new net leaves only about 3% less err
   what new rows would do in this net. Attack pairs on 1.1 rose to 2.0%, but a shuffled family to 0.5%, because any row shifts the net's constants.
 - **Rule for the second check, written before it ran:** base = the constant and the piece-square rows through the same slopes. Passed if (1) an attack family (`atk`, `atkdef`, `attdef`, `chain`) is among the first three on 1.1 and `atk` itself in the upper quarter,
   (2) shuffled is within its interval of zero or below, (3) `atk` explains clearly less on the new net than on 1.1 (intervals apart).
+- **Second check: failed** (114,852 development positions counted for 1.1, 114,868 for the new net; output tables on the server, `o/C2-old.txt`, `o/C2-new.txt`). Beyond the base, in % of the error left:
+
+| Family | 1.1 | New net |
+|---|---|---|
+| two-move attacks | 0.82 ± 0.15 | 0.74 ± 0.15 |
+| material and square colours | 0.55 ± 0.14 | 0.63 ± 0.09 |
+| attackers and defenders of a piece | 0.50 ± 0.12 | 0.61 ± 0.12 |
+| castling, en passant, clock | 0.45 ± 0.06 | 0.54 ± 0.06 |
+| attacker-victim pairs (`atk`) | 0.23 ± 0.06 (7th of 26) | 0.28 ± 0.11 |
+| pawns and kings, pairs | 0.07 ± 0.04 | 0.07 ± 0.04 |
+| shuffled | -0.02 ± 0.03 | -0.05 ± 0.03 |
+
+  (1) An attack family is third, but `atk` is just outside the upper quarter; (2) shuffled holds; (3) `atk` explains no less on the net that has it. The new net leaves 4.7% less error than 1.1
+  (width differs too), of which the screen credits `atk` with 0.23. **The order above is therefore no guide to new inputs.** The set-aside games were never read.
+- 29 Dec, afternoon: parked by the owner. Unfinished: judging (about 306,000 of 611,000), effect of sample size, ceiling of any added pawn-and-king term (`ceiling.py`, not yet run to a result),
+  table hit rates in long searches, rows changed a move. Three games only: a pawns-and-kings table hit 88.6% with 4,096 entries, 90.1% with 8,192, 91.2% with 16,384.
+- Not done: tree search over products (`boost.rs` compiles, never run on real data), our engine at 1M nodes and Lc0 scores as further views, planted effect with the repaired method.
