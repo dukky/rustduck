@@ -2,12 +2,8 @@
   "pending": [
     {
       "branch": "time-tilt-1229",
-      "mode": "ltc"
-    },
-    {
-      "branch": "ladder",
-      "mode": "stc",
-      "retried": true
+      "mode": "ltc",
+      "passed_over": 1
     }
   ],
   "current": null,
