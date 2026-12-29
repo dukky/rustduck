@@ -7,3 +7,11 @@ Budget 100k nodes. Ordinary search also at 12.5k..400k for the curve loss(nodes)
 - Controls that must say no: (v) sizes shuffled between leaves; (ii) one size. Planted effects that must show: true size AND sign ('x'); ordinary at 2x nodes.
 - Step 1 bar for "size can be forecast": held-out Spearman >= 0.3 beyond one size for each depth, or log-likelihood gain >= 0.03 a position over depth alone.
 True size = |leaf value - separate cold 100k-node search of that leaf|; not charged to the arm. Two arms with the same rule differ only in the sizes.
+
+## Test fixed 29 Dec 00:20 UTC, before it ran (roots 0-1999, never used for settings or for the forecast)
+Void: settings runs `tune` and `tb` (the arms shared a hash salt; later arms found the entries of earlier ones). Clean settings runs: `tc`, `td` (roots 3000-3399); forecast fitted on `tc`'s leaves.
+Arm code: size, pick, shared part 0.4, decay 0.85, start, split, multiplier, stop below, budget share.
+- (iv) P = pm .03 .005 1 .02. (iii) F = fm .1 .02 .4 .02, the best of eight forecast settings. (ii) one size: C with P's settings, C2 with F's. (v) S = P's settings, sizes shuffled. (vi) I = P with no shared part. X = P with size and sign.
+- Same stopping rule in the ordinary search: PO with true sizes, FO with F's forecast. N = pm .1 .005 without stopping (where to search, alone).
+- Graded: D75, D50, D25 = that share of the true size (in logs), the rest from the forecast.
+The bars above apply to P and F. "A third of the gain" is measured in log2(nodes needed). Extra reading, not a bar: P must also beat PO, or the gain is stopping, not the tree.

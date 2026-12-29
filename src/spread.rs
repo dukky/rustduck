@@ -83,6 +83,7 @@ struct Sp {
     mul: f64,
     tau: f64,   // stop when the expected regret (win-chance points) is below this
     scale: f64,
+    mix: f64,   // size 'd': share of the true size (in logs), the rest from the forecast
 }
 
 struct Noise { sh: Vec<f32>, eps: Vec<f32>, bin: Vec<u8> }
@@ -146,7 +147,7 @@ fn learn(b: &mut Board, t: &Tree, i: usize, arm: &Sp, facts: &mut Vec<Fact>, e: 
         let mut u: Vec<String> = x.leaf.moves.iter().map(|m| move_to_uci(*m)).collect();
         u.sort();
         let name = x.path.iter().map(|m| move_to_uci(*m)).collect::<Vec<_>>().join(" ") + "|" + &if x.leaf.restricted { u.join(" ") } else { String::new() };
-        let need = "psx".contains(arm.size) || cx.dump.is_some();
+        let need = "psxd".contains(arm.size) || cx.dump.is_some();
         if need {
             let v = match cx.deep.get(&name) { Some(v) => *v, None => {
                 j.clear_histories();
@@ -176,9 +177,11 @@ fn sizes(t: &Tree, facts: &[Fact], arm: &Sp, fore: &Fore) -> Vec<(f32, f32)> {
         if x.fixed { continue; }
         lv.push(i);
         let err = facts[i].deep.map_or(0.0, |d| (d.clamp(-3000, 3000) - x.val.clamp(-3000, 3000)) as f64);
+        let guess = || fore.w.iter().zip(feats(x, &facts[i])).map(|(a, c)| a * c).sum::<f64>().clamp(0.0, 6.5);
         let s = match arm.size {
             'c' => fore.one,
-            'f' => fore.w.iter().zip(feats(x, &facts[i])).map(|(a, c)| a * c).sum::<f64>().clamp(0.0, 6.5).exp(),
+            'f' => guess().exp(),
+            'd' => (arm.mix * (err.abs() + 0.5).ln() + (1.0 - arm.mix) * guess()).exp(),
             'x' => { o[i].1 = c + err as f32; 0.0 }
             _ => err.abs(),
         };
@@ -288,13 +291,47 @@ fn play(b: &mut Board, salt: u64, budget: u64, arm: &Sp, r: &mut Rng, e: &mut En
     while s.nodes < start { if t.n[0].leaf.depth >= 64 || !step(b, rootkey, &mut t, 0, &mut s, e) { break } }
     if t.n[0].leaf.best.is_none() || t.n[0].leaf.moves.len() < 2 { return (t.n[0].leaf.best.or(Some(t.n[0].leaf.moves[0])), s.nodes, 1, 0.0); }
     learn(b, &t, 0, arm, &mut facts, e, j, cx);
+    if arm.pick == 'o' {
+        // The ordinary search with the same knowledge and the same stopping rule.
+        let mut regret = 1.0;
+        while s.nodes < limit && t.n[0].leaf.depth < 64 {
+            let (x, m) = (&t.n[0], t.n[0].leaf.best.unwrap());
+            let mut l = new_leaf(x.leaf.moves.clone());
+            l.moves.retain(|y| *y != m);
+            l.restricted = true;
+            l.depth = x.leaf.depth;
+            let v = x.leaf.score;
+            let (key, mut rep) = walk(b, rootkey, &[m], e);
+            let mut k = new_leaf(moves_of(b));
+            let fixed = terminal(b, &k.moves, &rep, key);
+            unwalk(b, &[m], &mut rep);
+            k.depth = l.depth;
+            let nd = |path, leaf, val, fixed, guess| Node { path, leaf, kids: None, val, spent: x.spent, cost: x.cost, delta: x.delta, fixed, guess };
+            let mut top = nd(vec![], new_leaf(vec![]), v, false, false);
+            top.kids = Some((1, 2));
+            top.leaf.best = Some(m);
+            let q = Tree { n: vec![top, nd(vec![m], k, fixed.unwrap_or(up(v)), fixed.is_some(), false), nd(vec![], l, v - GAP, false, true)] };
+            let mut fa = vec![Fact::default(); 3];
+            learn(b, &q, 1, arm, &mut fa, e, j, cx);
+            learn(b, &q, 2, arm, &mut fa, e, j, cx);
+            while nz.len() < 3 { let n = noise(Some(&nz[0]), arm, r); nz.push(n); }
+            regret = look(&q, &fa, &nz, arm, cx.fore, &mut out, r).regret;
+            if regret * 100.0 < arm.tau { break }
+            if !step(b, rootkey, &mut t, 0, &mut s, e) { break }
+        }
+        return (t.n[0].leaf.best, s.nodes, 1, regret);
+    }
     let mut turns = 0;
     while s.nodes < limit && t.n.len() < 3000 && turns < 5000 {
         turns += 1;
         let i = if t.n.len() == 1 { 0 } else {
             last = look(&t, &facts, &nz, arm, cx.fore, &mut out, r);
             if last.regret * 100.0 < arm.tau { break }
-            match last.leaf { Some(l) => l, None => break }
+            match last.leaf {
+                Some(l) => l,
+                None if arm.tau >= 0.0 => break,
+                None => { let l = t.principal(); if t.n[l].fixed || t.n[l].leaf.depth >= 64 { break } l }
+            }
         };
         let x = &t.n[i];
         if x.leaf.best.is_some() && !x.guess && (x.spent >= split || i == 0) && x.path.len() < 40 {
@@ -366,7 +403,7 @@ fn live(t: &[&str], b: &mut Board, e: &mut EngineState, j: &mut EngineState) {
         let p: Vec<&str> = a.split(',').collect();
         let g = |i: usize| p[i].parse::<f64>().unwrap();
         let mut c = p[0].chars();
-        Sp { size: c.next().unwrap(), pick: c.next().unwrap(), rho: g(1), lam: g(2), start: g(3), split: g(4), mul: g(5), tau: g(6), scale: g(7) }
+        Sp { size: c.next().unwrap(), pick: c.next().unwrap(), rho: g(1), lam: g(2), start: g(3), split: g(4), mul: g(5), tau: g(6), scale: g(7), mix: if p.len() > 8 { g(8) } else { 1.0 } }
     }).collect();
     let text = std::fs::read_to_string(t[1]).unwrap();
     let mut f = std::fs::File::create(t[4]).unwrap();
@@ -375,9 +412,9 @@ fn live(t: &[&str], b: &mut Board, e: &mut EngineState, j: &mut EngineState) {
         let fall = moves_of(b)[0];
         let mut cx = Ctx { fore: &fore, deep: HashMap::new(), dn: t[10].parse().unwrap(), dump: df.as_mut(), root: i };
         let got: Vec<(Move, u64, usize, f64)> = arms.iter().enumerate().map(|(k, a)| {
-            // Ordinary budgets have their own salts; the spread arms share one (same random numbers).
-            let mut r = Rng(i as u64 * 1000 + if a.size == 'o' { k as u64 + 100 } else { 1 });
-            let salt = r.next();
+            // Every arm needs its own salt: with a shared one a later arm finds the hash entries of an earlier one.
+            let salt = Rng(i as u64 * 1000 + k as u64 + 100).next();
+            let mut r = Rng(i as u64 * 1000 + 1);
             let (m, n, z, g) = play(b, salt, budget, a, &mut r, e, j, &mut cx);
             (m.unwrap_or(fall), n, z, g)
         }).collect();
