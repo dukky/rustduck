@@ -121,7 +121,15 @@ pub(crate) fn handle(cmd: &str) {
     let a: Vec<&str> = cmd.split_whitespace().collect();
     let opt = |name: &str, d: u64| a.iter().find_map(|x| x.strip_prefix(name)?.strip_prefix('=')?.parse().ok()).unwrap_or(d);
     match a[1] {
-        "play" => play(a[2], a[3].parse().unwrap(), a[4].parse().unwrap(), a[5], opt("nodes", 2000), opt("deep", 60000), opt("every", 8), opt("bits", 13) as u32),
+        "play" => play(a[2], a[3].parse().unwrap(), a[4].parse().unwrap(), a[5], opt("nodes", 2000), opt("deep", 60000), opt("every", 8), opt("bits", 13) as u32, opt("roots", 0) != 0),
+        // The book position of every game, for grouping games by opening.
+        "lines" => {
+            let text = std::fs::read_to_string(a[2]).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for g in 0..a[3].parse::<u64>().unwrap() {
+                println!("{g};{}", lines[(mix(g + 77) % lines.len() as u64) as usize]);
+            }
+        }
         "values" => values(a[2], a[3]),
         "hits" => {
             let mut e = engine();
@@ -141,7 +149,7 @@ pub(crate) fn handle(cmd: &str) {
     }
 }
 
-fn play(book: &str, first: usize, count: usize, out: &str, nodes: u64, deep: u64, every: u64, bits: u32) {
+fn play(book: &str, first: usize, count: usize, out: &str, nodes: u64, deep: u64, every: u64, bits: u32, roots: bool) {
     let text = std::fs::read_to_string(book).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     let mut out = BufWriter::new(std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap());
@@ -187,6 +195,9 @@ fn play(book: &str, first: usize, count: usize, out: &str, nodes: u64, deep: u64
             });
             let Some(mv) = mv.and_then(|m| parse_uci_move(&mut b, &m)) else { break };
             let score = white * LAST_SEARCH_SCORE.with(|s| s.get());
+            if sample && roots {
+                text.push_str(&format!("P;{g};{ply};{};{}\n", white * score, datagen::board_to_fen(&b)));
+            }
             won = if score.abs() >= 1000 { won + 1 } else { 0 };
             drawn = if ply >= 80 && score.abs() <= 5 { drawn + 1 } else { 0 };
             if won >= 6 || score.abs() > MATE_SCORE - 1000 {

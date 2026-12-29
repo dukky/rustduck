@@ -77,7 +77,7 @@ fn say(s: &Split, yes: bool) -> String {
 pub fn run(a: &[String]) {
     let max: usize = opt(a, "max", "120000").parse().unwrap();
     let every = opt(a, "every", "1").parse::<usize>().unwrap();
-    let pos: Vec<Pos> = read(&a[0], usize::MAX);
+    let pos: Vec<Pos> = read(&a[0], a);
     let res: Vec<f32> = std::fs::read_to_string(opt(a, "resid", "dump.txt")).unwrap().lines().map(|l| l.parse().unwrap()).collect();
     assert_eq!(pos.len(), res.len());
     let pick: Vec<usize> = (0..pos.len()).step_by(every).take(max).collect();

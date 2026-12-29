@@ -1,15 +1,51 @@
-"""merge.py: joins sampler output, judges and net values into screen.rs's input; fits each judge's scale to game results.
-merge.py ids PLAY.. > sample.txt (id;fen, games shuffled) ; merge.py all sample.txt PLAY.. -- plenty* -- obsidian* -- new old > data"""
+"""merge.py: joins sampler output, judges and net values into screen.rs's input.
+merge.py ids PLAY.. > sample.txt (id;fen, games shuffled)
+merge.py roots PLAY.. > roots.txt (id;fen of searched game positions)
+merge.py scale GAMES roots.txt PLAY.. -- plenty* -- obsidian* : each judge's scale (cp to expected points), fitted to the
+  results of the development games on the game positions themselves. No other rows and no set-aside game are used.
+merge.py all sample.txt PLAY.. -- plenty* -- obsidian* -- new old -- S1 S2 > data
+The sampler's field 5 is the node's alpha bound (side to move's view), NOT the root score. The pilot of 29 Dec took positions
+near alpha for its scale; `scale` with a sample file instead of roots.txt repeats that for comparison."""
 import sys, math, random, glob
 def rows(files):
     res, r = {}, []
     for f in files:
         for l in open(f):
             w = l.rstrip("\n").split(";")
+            if w[0] == "P": continue
             if w[0] == "R": res[w[1]] = int(w[2])
             else: r.append(w)
     return r, res
+def judge(files): return {w[0]: w for f in files for w in (l.rstrip("\n").split(";") for l in open(f)) if len(w) == 4}
+def split(a):
+    parts = [[]]
+    for x in a: parts.append([]) if x == "--" else parts[-1].append(x)
+    return parts
 mode, a = sys.argv[1], sys.argv[2:]
+if mode == "roots":
+    i = 0
+    for f in a:
+        for l in open(f):
+            w = l.rstrip("\n").split(";")
+            if w[0] == "P": print(f"{i};{w[4]};{w[1]}"); i += 1
+    sys.exit()
+if mode == "scale":
+    parts = split(a)
+    fin = {w[0]: w[2].strip() == "1" for w in (l.split(";") for l in open(parts[0][0]))}
+    r, res = rows(parts[0][2:])
+    roots = [l.rstrip("\n").split(";") for l in open(parts[0][1])]
+    for j in map(judge, parts[1:]):
+        for lo, hi in ((0, 1500),):
+            d = []
+            for w in roots:
+                x = j.get(w[0]); s = r[int(w[0])] if len(w) == 2 else None
+                g = w[2] if s is None else s[0]
+                if not x or fin[g] or g not in res or abs(int(x[1])) >= hi or s and abs(int(x[1]) - int(s[5])) >= 40: continue
+                d.append((int(x[1]), 0.5 + 0.5 * res[g] * (1 if w[1].split()[1] == "w" else -1)))
+            e = {s: sum((1 / (1 + math.exp(-c / s)) - t) ** 2 for c, t in d) / len(d) for s in range(50, 500, 5)}
+            s = min(e, key=e.get); ok = [k for k in e if e[k] < e[s] * 1.002]
+            print(f"scale {s} (within 0.2% of the best error: {min(ok)}-{max(ok)}) on {len(d)} positions, mse {e[s]:.4f}")
+    sys.exit()
 if mode == "ids":
     r, res = rows(a)
     g = {}
@@ -20,23 +56,12 @@ if mode == "ids":
         if x in res:
             for i, w in g[x]: print(f"{i};{w[9]}")
 else:
-    parts = [[]]
-    for x in a: parts.append([]) if x == "--" else parts[-1].append(x)
+    parts = split(a)
     r, res = rows(parts[0][1:])
     ids = [l.split(";")[0] for l in open(parts[0][0])]
-    def judge(files): return {w[0]: w for f in files for w in (l.rstrip("\n").split(";") for l in open(f)) if len(w) == 4}
     J = [judge(parts[1]), judge(parts[2])]
     V = [dict(zip(ids, (l.strip().split(";") for l in open(f)))) for f in parts[3]]
-    S = []
-    for j in J:
-        # Positions whose score is near the root's stand for the game: its result fits the scale.
-        d = []
-        for i, w in enumerate(r):
-            x = j.get(str(i))
-            if x and abs(int(x[1])) < 1500 and abs(int(x[1]) - int(w[5])) < 40:
-                d.append((int(x[1]), 0.5 + 0.5 * res[w[0]] * (1 if w[9].split()[1] == "w" else -1)))
-        best = min((sum((1 / (1 + math.exp(-c / s)) - t) ** 2 for c, t in d) / len(d), s) for s in range(50, 400, 5))
-        S.append(best[1]); print(f"scale {best[1]} on {len(d)} positions, mse {best[0]:.4f}", file=sys.stderr)
+    S = [float(x) for x in parts[4]]
     n = 0
     for i in ids:
         w = r[int(i)]; x = [j.get(i) for j in J]

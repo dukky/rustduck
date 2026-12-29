@@ -526,7 +526,9 @@ struct Fam {
 }
 
 struct Pos {
-    game: u32,
+    game: u32, // its opening group: folds and intervals never split one
+    fin: bool, // set aside
+    alpha: f32,
     quiet: u8, // 0 q-search node, 1 depth 1-3, 2 deeper
     capture: bool,
     truth: [f32; 2],
@@ -535,10 +537,21 @@ struct Pos {
     meta: Meta,
 }
 
-fn read(path: &str, max: usize) -> Vec<Pos> {
+/// `set`: "dev" (default; the set-aside games are dropped unread) or "final".
+fn read(path: &str, a: &[String]) -> Vec<Pos> {
+    let max: usize = opt(a, "max", "100000000").parse().unwrap();
+    let groups: HashMap<u32, (u32, bool)> = std::fs::read_to_string(opt(a, "games", "d/games.txt")).unwrap().lines().map(|l| {
+        let w: Vec<&str> = l.split(';').collect();
+        (w[0].parse().unwrap(), (w[1].parse().unwrap(), w[2] == "1"))
+    }).collect();
+    let fin = opt(a, "set", "dev") == "final";
     let mut out = vec![];
+    let mut dev = std::collections::HashSet::new();
     for l in std::fs::read_to_string(path).unwrap().lines().take(max) {
         let w: Vec<&str> = l.split(';').collect();
+        let g = groups[&w[0].parse().unwrap()];
+        let place: String = w[5].split(' ').take(4).collect();
+        if !g.1 { if fin { dev.insert(place); } } else if !fin { continue; }
         let raw = parse(w[5]);
         let mut mv = None;
         if w[4] != "-" {
@@ -556,7 +569,9 @@ fn read(path: &str, max: usize) -> Vec<Pos> {
         let b = best.as_bytes();
         let sq = (b[2] - b'a') as usize + 8 * (b[3] - b'1') as usize;
         out.push(Pos {
-            game: w[0].parse().unwrap(),
+            game: g.0,
+            fin: g.1,
+            alpha: f(3),
             quiet: if w[1] == "q" { 0 } else if w[2].parse::<i32>().unwrap() <= 3 { 1 } else { 2 },
             capture: raw.b[sq] != EMPTY || best.len() > 4,
             truth: [f(6), f(7)],
@@ -564,6 +579,12 @@ fn read(path: &str, max: usize) -> Vec<Pos> {
             meta: Meta { clock: raw.clock, castle: raw.castle, ep: raw.ep, mv },
             raw,
         });
+    }
+    // A set-aside position that also occurs in a development game is not unseen.
+    if fin {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut keep = text.lines().take(max).map(|l| !dev.contains(&l.split(';').nth(5).unwrap().split(' ').take(4).collect::<String>()));
+        out.retain(|p: &Pos| keep.next().unwrap() || !p.fin);
     }
     out
 }
@@ -622,7 +643,7 @@ fn build(pos: &[Pos], fam: usize, min: u32) -> Fam {
 
 /// One-hot of the net's own value by phase: any recalibration of the net is free.
 fn calibration(pos: &[Pos], val: &[f32]) -> Fam {
-    let mut s: Vec<f32> = val.to_vec();
+    let mut s: Vec<f32> = val.iter().zip(pos).filter(|(_, p)| !p.fin).map(|(v, _)| *v).collect();
     s.sort_by(|a, b| a.total_cmp(b));
     let edges: Vec<f32> = (1..50).map(|i| s[i * s.len() / 50]).collect();
     let mut f = Fam { off: vec![0], ids: vec![], n: 450 };
@@ -779,7 +800,9 @@ fn scale(val: &[f32], truth: &[f32]) -> f32 {
 fn cross(bl: &[Block], y: &[f32], pos: &[Pos], folds: usize, only: usize, iters: usize) -> Vec<f32> {
     let mut out = vec![0f32; y.len()];
     for k in 0..only {
-        let train: Vec<bool> = pos.iter().map(|p| fold_of(p.game, folds) != k).collect();
+        let last = pos.iter().any(|p| p.fin);
+        if last && k > 0 { break; }
+        let train: Vec<bool> = pos.iter().map(|p| if last { !p.fin } else { fold_of(p.game, folds) != k }).collect();
         let p = fit(bl, y, &train, iters);
         for i in (0..y.len()).filter(|&i| !train[i]) {
             out[i] = p[i];
@@ -788,12 +811,12 @@ fn cross(bl: &[Block], y: &[f32], pos: &[Pos], folds: usize, only: usize, iters:
     out
 }
 
-/// Share of `base`'s squared error that `new` removes, with a 95% half width by game.
-fn gain(y: &[f32], base: &[f32], new: &[f32], pos: &[Pos], keep: impl Fn(usize) -> bool) -> (f64, f64) {
+/// Share of `base`'s loss that `new` removes, with a 95% half width by group.
+fn saved(pos: &[Pos], keep: impl Fn(usize) -> bool, loss: impl Fn(usize) -> (f64, f64)) -> (f64, f64) {
     let mut g: HashMap<u32, (f64, f64)> = HashMap::new();
-    for i in (0..y.len()).filter(|&i| keep(i)) {
+    for i in (0..pos.len()).filter(|&i| keep(i)) {
         let e = g.entry(pos[i].game).or_default();
-        let (a, b) = ((y[i] - base[i]).powi(2) as f64, (y[i] - new[i]).powi(2) as f64);
+        let (a, b) = loss(i);
         e.0 += a;
         e.1 += a - b;
     }
@@ -801,6 +824,9 @@ fn gain(y: &[f32], base: &[f32], new: &[f32], pos: &[Pos], keep: impl Fn(usize) 
     let r = d / a;
     let v: f64 = g.values().map(|x| (x.1 - r * x.0).powi(2)).sum();
     (100. * r, 196. * v.sqrt() / a)
+}
+fn gain(y: &[f32], base: &[f32], new: &[f32], pos: &[Pos], keep: impl Fn(usize) -> bool) -> (f64, f64) {
+    saved(pos, keep, |i| ((y[i] - base[i]).powi(2) as f64, (y[i] - new[i]).powi(2) as f64))
 }
 
 fn opt<'a>(a: &'a [String], name: &str, d: &'a str) -> &'a str {
@@ -815,13 +841,14 @@ fn blocks<'a>(cal: &'a Fam, base: &'a [(Fam, f32)], extra: Option<(&'a Fam, f32)
 }
 
 fn cmd_fit(a: &[String]) {
-    let pos = read(&a[0], opt(a, "max", "100000000").parse().unwrap());
+    let pos = read(&a[0], a);
+    let fin = pos.iter().any(|p| p.fin);
     let folds: usize = opt(a, "folds", "5").parse().unwrap();
     let only: usize = opt(a, "only", "5").parse().unwrap();
     let iters: usize = opt(a, "iters", "40").parse().unwrap();
     let net: usize = opt(a, "net", "0").parse().unwrap();
     let after: usize = opt(a, "q", "1").parse().unwrap();
-    let grid: Vec<f32> = opt(a, "grid", "30,100,300,1000,3000").split(',').map(|x| x.parse().unwrap()).collect();
+    let grid: Vec<f32> = opt(a, "grid", "100,300,1000,3000,10000,40000").split(',').map(|x| x.parse().unwrap()).collect();
     let id = |n: &str| NAMES.iter().position(|x| *x == n).unwrap_or_else(|| panic!("no family {n}"));
     let list = |n: &str, d: &str| -> Vec<(usize, Option<f32>)> {
         opt(a, n, d).split(',').filter(|s| !s.is_empty()).map(|s| { let mut p = s.split(':'); (id(p.next().unwrap()), p.next().map(|l| l.parse().unwrap())) }).collect()
@@ -829,9 +856,14 @@ fn cmd_fit(a: &[String]) {
     let all = NAMES[1..].join(",");
     let base = list("base", "");
     let fams = list("fams", &all);
-    let truth: Vec<f32> = pos.iter().map(|p| (p.truth[0] + p.truth[1]) / 2.).collect();
+    // Which judge is learnt from and which is measured against: 0, 1 or mean.
+    let by = |n: &str| { let j = opt(a, n, "mean").to_string(); move |p: &Pos| match j.as_str() { "0" => p.truth[0], "1" => p.truth[1], _ => (p.truth[0] + p.truth[1]) / 2. } };
+    let (learn, test) = (by("learn"), by("test"));
+    let truth: Vec<f32> = pos.iter().map(learn).collect();
+    let truth_t: Vec<f32> = pos.iter().map(test).collect();
     let val: Vec<f32> = pos.iter().map(|p| p.val[net][after]).collect();
-    let s = scale(&val, &truth);
+    let dv: Vec<usize> = (0..pos.len()).filter(|&i| !pos[i].fin).collect();
+    let s = scale(&dv.iter().map(|&i| val[i]).collect::<Vec<_>>(), &dv.iter().map(|&i| truth[i]).collect::<Vec<_>>());
     let mut y: Vec<f32> = val.iter().zip(&truth).map(|(v, t)| t - sig(*v, s)).collect();
     let mse = |f: &dyn Fn(usize) -> f32| (0..pos.len()).map(|i| (f(i) as f64).powi(2)).sum::<f64>() / pos.len() as f64;
     println!("# {} positions, net {net} (0 new, 1 old), {}; scale {s:.0}; mse {:.6}; judges' half difference squared {:.6}", pos.len(),
@@ -850,23 +882,32 @@ fn cmd_fit(a: &[String]) {
         y.iter_mut().zip(&x).for_each(|(y, x)| *y += k * x);
         println!("# planted {plant}% of the variance, {k:.4} a relation");
     }
+    let shift: Vec<f32> = (0..pos.len()).map(|i| y[i] - truth[i]).collect(); // -value, + planted
+    let yt: Vec<f32> = (0..pos.len()).map(|i| truth_t[i] + shift[i]).collect();
     let cal = calibration(&pos, &val);
     let zero = cross(&[Block { f: &cal, lam: 10. }], &y, &pos, folds, only, iters);
-    let seen = |i: usize| fold_of(pos[i].game, folds) < only;
-    println!("# after calibration mse {:.6}", mse(&|i| y[i] - zero[i]));
+    // Fold 0 picks each lambda, so it never counts.
+    let seen = |i: usize| if fin { pos[i].fin } else { (1..only).contains(&fold_of(pos[i].game, folds)) };
+    let k = (0..pos.len()).filter(|&i| seen(i)).count();
+    println!("# measured on {k} positions; after calibration mse {:.6}", (0..pos.len()).filter(|&i| seen(i)).map(|i| ((yt[i] - zero[i]) as f64).powi(2)).sum::<f64>() / k as f64);
+    // The node's bound in expected points, the value being `value + correction`: what a wrong side of it costs.
+    let bound = |i: usize| pos[i].alpha.abs() < 2000.;
+    let near = |i: usize| bound(i) && (pos[i].val[net][after] - pos[i].alpha).abs() < 60.;
+    let cost = |i: usize, c: f32| { let (b, t) = (sig(pos[i].alpha, s), yt[i] + sig(val[i], s)); if (sig(val[i], s) + c > b) != (t > b) { (t - b).abs() as f64 } else { 0. } };
     let bf: Vec<(Fam, f32)> = base.iter().map(|&(f, l)| (build(&pos, f, 3), l.expect("base needs name:lambda"))).collect();
     let b0 = if bf.is_empty() { zero.clone() } else { cross(&blocks(&cal, &bf, None), &y, &pos, folds, only, iters) };
     if !bf.is_empty() {
-        let g = gain(&y, &zero, &b0, &pos, seen);
+        let g = gain(&yt, &zero, &b0, &pos, seen);
         println!("base {}: {:.2} ±{:.2}% of the calibrated variance", opt(a, "base", ""), g.0, g.1);
     }
     if opt(a, "dump", "") == "base" {
         let t: String = y.iter().zip(&b0).map(|(y, b)| format!("{}\n", y - b)).collect();
         std::fs::write(opt(a, "to", "dump.txt"), t).unwrap();
     }
-    println!("family    lambda  features  ids/pos | removes % (of what the base leaves) | q-node  d1-3  d4+ | best is capture / not");
+    println!("family    lambda  features  ids/pos | removes % (of what the base leaves) | q-node  d1-3  d4+ | best is capture / not | value within 60 of the bound | cost of wrong sides");
     for (f, l) in fams {
         let x = build(&pos, f, 3);
+        assert!(!fin || l.is_some(), "the set-aside games take frozen lambdas");
         let lam = l.unwrap_or_else(|| {
             // One fold picks lambda.
             let score = |l: f32| {
@@ -876,9 +917,11 @@ fn cmd_fit(a: &[String]) {
             grid.iter().map(|&l| (l, score(l))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
         });
         let p = cross(&blocks(&cal, &bf, Some((&x, lam))), &y, &pos, folds, only, iters);
-        let g = gain(&y, &b0, &p, &pos, seen);
-        let by: Vec<f64> = (0..5).map(|k| gain(&y, &b0, &p, &pos, |i| seen(i) && match k { 0..=2 => pos[i].quiet == k, 3 => pos[i].capture, _ => !pos[i].capture }).0).collect();
-        println!("{:9} {lam:6} {:9} {:8.0} | {:6.2} ±{:.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2}", NAMES[f], x.n, x.ids.len() as f64 / pos.len() as f64, g.0, g.1, by[0], by[1], by[2], by[3], by[4]);
+        let g = gain(&yt, &b0, &p, &pos, seen);
+        let nb = gain(&yt, &b0, &p, &pos, |i| seen(i) && near(i));
+        let co = saved(&pos, |i| seen(i) && bound(i), |i| (cost(i, b0[i]), cost(i, p[i])));
+        let by: Vec<f64> = (0..5).map(|k| gain(&yt, &b0, &p, &pos, |i| seen(i) && match k { 0..=2 => pos[i].quiet == k, 3 => pos[i].capture, _ => !pos[i].capture }).0).collect();
+        println!("{:9} {lam:6} {:9} {:8.0} | {:6.2} ±{:.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} | {:5.2} ±{:.2} | {:5.2} ±{:.2}", NAMES[f], x.n, x.ids.len() as f64 / pos.len() as f64, g.0, g.1, by[0], by[1], by[2], by[3], by[4], nb.0, nb.1, co.0, co.1);
     }
 }
 
