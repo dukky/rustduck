@@ -22,12 +22,15 @@ use super::*;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::*};
 
+/// Slots for the positions being searched (a power of two).
+const BUSY: usize = 1 << 12;
+
 /// Join points one thread can have open at a time.
 const LEVELS: usize = 40;
 
 pub(crate) static ON: AtomicBool = AtomicBool::new(false);
 /// Least depth of a node that is opened.
-pub(crate) static SPLIT_DEPTH: AtomicI32 = AtomicI32::new(5);
+pub(crate) static SPLIT_DEPTH: AtomicI32 = AtomicI32::new(2);
 /// 1 = all threads learn into the main thread's tables; 0 = each into its own.
 pub(crate) static COMMON: AtomicI32 = AtomicI32::new(0);
 /// Preference among open points, in 1/8 ply of depth: for nodes expected to
@@ -45,7 +48,10 @@ pub(crate) static DOUBT: AtomicI32 = AtomicI32::new(0);
 pub(crate) static EAGER: AtomicI32 = AtomicI32::new(0);
 /// Most threads in a point: 1 + depth * this / 8 (0 = no limit). Small nodes
 /// have small jobs, and their lock gets busy.
-pub(crate) static CAP: AtomicI32 = AtomicI32::new(0);
+pub(crate) static CAP: AtomicI32 = AtomicI32::new(6);
+/// Least depth at which a move is put off while its position is being searched
+/// elsewhere in the tree (a transposition; 0 = never).
+pub(crate) static DEFER: AtomicI32 = AtomicI32::new(0);
 pub(crate) static STATS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set(name: &str, v: i32) -> bool {
@@ -66,6 +72,7 @@ pub(crate) fn set(name: &str, v: i32) -> bool {
         "treedoubt" => &DOUBT,
         "treeeager" => &EAGER,
         "treecap" => &CAP,
+        "treedefer" => &DEFER,
         "treerootdepth" => &ROOT_DEPTH,
         _ => return false,
     };
@@ -107,6 +114,8 @@ pub(super) struct Common {
     check_info: Option<CheckInfo>,
     /// Root only: the moves, in order.
     root_moves: Vec<Move>,
+    /// Moves put off (`DEFER`).
+    late: Vec<Pick>,
 }
 
 /// Copied by a thread that joins.
@@ -193,6 +202,8 @@ pub(super) struct Team {
     eager: i32,
     /// Threads looking for work.
     hungry: Hungry,
+    defer: i32,
+    busy: Vec<AtomicU64>,
     cap: i32,
     crowd: i32,
     doubt: i32,
@@ -221,7 +232,7 @@ impl Team {
             more: AtomicBool::new(false),
             node: UnsafeCell::new(blank),
             common: UnsafeCell::new(Common {
-                best: 0, best_move: None, idx: 0, futile_node: false, cut_by: None, picker: std::ptr::null_mut(), check_info: None, root_moves: Vec::new(),
+                best: 0, best_move: None, idx: 0, futile_node: false, cut_by: None, picker: std::ptr::null_mut(), check_info: None, root_moves: Vec::new(), late: Vec::new(),
             }),
             path: UnsafeCell::new(Path {
                 board: None, rep: Vec::new(), null_idx: 0, se_ext: 0, static_evals: [NO_EVAL; 2], killers: [[None; 2]; 3], root_move: 0,
@@ -239,6 +250,8 @@ impl Team {
             all_bonus: ALL_BONUS.load(Relaxed),
             eager: EAGER.load(Relaxed),
             hungry: Hungry(AtomicI32::new(0)),
+            defer: DEFER.load(Relaxed),
+            busy: (0..if DEFER.load(Relaxed) > 0 { BUSY } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             cap: CAP.load(Relaxed),
             crowd: CROWD.load(Relaxed),
             doubt: DOUBT.load(Relaxed),
@@ -285,6 +298,20 @@ impl Seat {
     pub(super) fn team(&self) -> Option<&'static Team> {
         // SAFETY: the team outlives the search it is set for (`seat`).
         unsafe { self.team.as_ref() }
+    }
+
+    /// Announces that the position is being searched; the slot to clear later.
+    #[inline]
+    pub(super) fn mark(&self, key: u64, depth: i32) -> Option<&'static AtomicU64> {
+        let team = self.team()?;
+        if team.defer == 0 || depth < team.defer - 1 {
+            return None;
+        }
+        let slot = &team.busy[(key >> 40) as usize & (BUSY - 1)];
+        (slot.load(Relaxed) == 0).then(|| {
+            slot.store(key, Relaxed);
+            slot
+        })
     }
 
     /// Whether a node of this depth is worth opening now.
@@ -390,6 +417,7 @@ pub(super) fn split(
         c.cut_by = None;
         c.check_info = None;
         c.picker = picker.map_or(std::ptr::null_mut(), |k| k as *mut _);
+        c.late.clear();
         c.root_moves.clear();
         c.root_moves.extend_from_slice(root_moves);
         let net = board.nnue.take();
@@ -591,7 +619,7 @@ fn work(
             } else {
                 // SAFETY: the owner's frame is alive, see `Team`.
                 let picker = unsafe { &mut *c.picker };
-                pick_move(node, c, picker, alpha, board, engine)
+                pick_move(node, c, picker, alpha, board, engine, team)
             };
             if pick.is_none() {
                 p.more.store(false, Relaxed);
@@ -662,7 +690,7 @@ fn work(
 
 /// The next move that the pruning rules of `negamax_body` leave, at the
 /// common move count. The same rules in the same order.
-fn pick_move(n: &Node, c: &mut Common, picker: &mut MovePicker, alpha: i32, board: &Board, engine: &EngineState) -> Option<Pick> {
+fn pick_move(n: &Node, c: &mut Common, picker: &mut MovePicker, alpha: i32, board: &Board, engine: &EngineState, team: &Team) -> Option<Pick> {
     let params = &engine.search_params;
     let (depth, beta, killers, counter_move) = (n.depth, n.beta, n.killers, n.counter_move);
     let side = board.side_to_move;
@@ -687,7 +715,12 @@ fn pick_move(n: &Node, c: &mut Common, picker: &mut MovePicker, alpha: i32, boar
                 }
             }
         }
-        let (mv, stage) = picker.next(board, engine)?;
+        let Some((mv, stage)) = picker.next(board, engine) else {
+            let mut k = c.late.pop()?;
+            k.idx = c.idx;
+            c.idx += 1;
+            return Some(k);
+        };
         if Some(mv) == n.excluded {
             continue;
         }
@@ -759,11 +792,19 @@ fn pick_move(n: &Node, c: &mut Common, picker: &mut MovePicker, alpha: i32, boar
         {
             continue;
         }
-        c.idx += 1;
-        return Some(Pick {
-            mv, stage, quiet, idx: c.idx - 1, prune_exempt, quiet_history, quiet_continuation, coupled_history,
+        let k = Pick {
+            mv, stage, quiet, idx: c.idx, prune_exempt, quiet_history, quiet_continuation, coupled_history,
             is_capture: is_capture_move(board, mv),
-        });
+        };
+        if team.defer > 0 && depth >= team.defer {
+            let child = approx_child_hash(n.key, board, mv, &engine.zobrist);
+            if team.busy[(child >> 40) as usize & (BUSY - 1)].load(Relaxed) == child {
+                c.late.push(k);
+                continue;
+            }
+        }
+        c.idx += 1;
+        return Some(k);
     }
 }
 

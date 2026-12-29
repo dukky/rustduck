@@ -2262,12 +2262,17 @@ fn negamax(
         // bound (the draw is path-dependent, the subtree's bound is not).
         (alpha, floor) = (0, 0);
     }
+    let busy = if depth >= search.split_depth { search.seat.mark(key, depth) } else { None };
     // One call site, so the body is inlined and its 13 arguments stay put.
-    negamax_body(
+    let score = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
     )
-    .max(floor)
+    .max(floor);
+    if let Some(slot) = busy {
+        slot.store(0, Ordering::Relaxed);
+    }
+    score
 }
 
 /// negamax after the draw and repetition checks.
