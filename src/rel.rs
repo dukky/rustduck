@@ -23,7 +23,7 @@ use crate::nnue::H;
 use crate::Piece;
 
 /// The trainer's `--rel-width`.
-pub(crate) const COLS: usize = 512;
+pub(crate) const COLS: usize = 256;
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H);
 
 const fn reach(kind: usize, s: usize) -> u64 {
