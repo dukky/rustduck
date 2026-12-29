@@ -1,0 +1,1 @@
+{"add": "uci-analysis-multipv-mate:ltc-nonreg", "front": false, "preempt": false, "reviewed": {"uci-analysis-multipv-mate": "62e807a0 Claude coordinator: read the diff, 199 tests pass, perft and selftest ok, bench 109426 unchanged, mate and MultiPV tried; MultiPV>1 skips TB root filtering (analysis only)"}}
