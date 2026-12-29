@@ -1,11 +1,5 @@
 {
-  "pending": [
-    {
-      "branch": "time-tilt-1229",
-      "mode": "ltc",
-      "front": true
-    }
-  ],
+  "pending": [],
   "current": {
     "branch": "main",
     "mode": "ladder",
@@ -18,7 +12,7 @@
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 641,
+  "next_seed": 642,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
