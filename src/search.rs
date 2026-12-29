@@ -415,6 +415,48 @@ pub(crate) struct Search {
     /// searching alone), and how many of `nodes` were already added to it.
     smp: Option<Arc<SmpShared>>,
     flushed_nodes: u64,
+    /// The stop conditions are looked at when `nodes & check_mask == 0`.
+    check_mask: u64,
+    /// Laboratory (`SliceNodes`): the threads take turns, one runs at a time.
+    turns: Option<Arc<Turns>>,
+    turn_idx: usize,
+}
+
+/// Laboratory: lets the threads of a search run one at a time, in slices.
+pub(crate) static SLICE_NODES: AtomicU64 = AtomicU64::new(0);
+pub(crate) struct Turns {
+    /// Whose turn it is, and which threads still search.
+    state: std::sync::Mutex<(usize, Vec<bool>)>,
+    wake: Vec<std::sync::Condvar>,
+}
+
+impl Turns {
+    fn new(n: usize) -> Self {
+        Self { state: std::sync::Mutex::new((0, vec![true; n])), wake: (0..n).map(|_| Default::default()).collect() }
+    }
+    fn wait(&self, me: usize) {
+        let mut s = self.state.lock().unwrap();
+        while s.0 != me {
+            s = self.wake[me].wait(s).unwrap();
+        }
+    }
+    /// Ends this thread's turn; `stay` = it wants another one, and waits for it.
+    fn pass(&self, me: usize, stay: bool) {
+        let mut s = self.state.lock().unwrap();
+        s.1[me] = stay;
+        let n = s.1.len();
+        if let Some(next) = (1..=n).map(|k| (me + k) % n).find(|&k| s.1[k]) {
+            if next == me {
+                return;
+            }
+            s.0 = next;
+            self.wake[next].notify_one();
+        }
+        drop(s);
+        if stay {
+            self.wait(me);
+        }
+    }
 }
 
 /// What the threads of one multi-threaded `go` share besides the TT.
@@ -455,6 +497,9 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+            check_mask: 2047,
+            turns: None,
+            turn_idx: 0,
         }
     }
 
@@ -498,8 +543,14 @@ impl Search {
             self.stop = true;
             return true;
         }
-        if self.nodes & 2047 == 0 {
+        if self.nodes & self.check_mask == 0 {
             cold_path();
+            if let Some(turns) = &self.turns {
+                turns.pass(self.turn_idx, true);
+                if self.nodes & 2047 != 0 {
+                    return false;
+                }
+            }
             if stop_requested()
                 || (self.stop_on_input_close && INPUT_CLOSED.load(Ordering::Relaxed))
                 || (self.smp.is_some() && self.smp_should_stop())
@@ -1519,6 +1570,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             .map(|h| (board.clone_with_net_state(h.net_state.take()), rep_stack.clone(), root_moves.clone()))
             .collect();
     }
+    let slice = SLICE_NODES.load(Ordering::Relaxed);
+    let turns = (threaded && slice > 0).then(|| Arc::new(Turns::new(engine.threads)));
+    if turns.is_some() {
+        search.check_mask = slice - 1;
+        search.turns = turns.clone();
+    }
     let smp = search.smp.clone();
     let restricted_root = search.restricted_root;
 
@@ -1590,11 +1647,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         thread::scope(|scope| {
             for (i, (h, (mut b, rs, rm))) in helpers.iter_mut().zip(helper_inputs).enumerate() {
                 let smp = smp.clone();
+                let turns = turns.clone();
                 thread::Builder::new()
                     .name(format!("helper{}", i + 1))
                     .stack_size(8 * 1024 * 1024)
                     .spawn_scoped(scope, move || {
-                        helper_search(&mut b, h, rs, rm, depth, hash, smp, i + 1, restricted_root);
+                        helper_search(&mut b, h, rs, rm, depth, hash, smp, i + 1, restricted_root, turns);
                         h.net_state = b.nnue.take();
                     })
                     .expect("spawn a search thread");
@@ -1603,6 +1661,9 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             // The scope then joins the helpers; each sees this within 2048
             // of its own nodes.
             smp.stop.store(true, Ordering::Relaxed);
+            if let Some(turns) = &turns {
+                turns.pass(0, false);
+            }
         });
         engine.helpers = helpers;
     } else {
@@ -1739,11 +1800,18 @@ fn helper_search(
     smp: Arc<SmpShared>,
     idx: usize,
     restricted_root: bool,
+    turns: Option<Arc<Turns>>,
 ) {
     engine.tick_history_decay();
     let mut search = Search::new(None);
     search.restricted_root = restricted_root;
     search.smp = Some(smp.clone());
+    if let Some(turns) = &turns {
+        search.check_mask = SLICE_NODES.load(Ordering::Relaxed) - 1;
+        search.turns = Some(turns.clone());
+        search.turn_idx = idx;
+        turns.wait(idx);
+    }
     let mut best_score = -INF;
     let mut last_depth = 0i32;
     loop {
@@ -1766,6 +1834,9 @@ fn helper_search(
         }
     }
     search.flush_nodes();
+    if let Some(turns) = &turns {
+        turns.pass(idx, false);
+    }
 }
 
 fn root_node_index(mv: Move) -> usize {

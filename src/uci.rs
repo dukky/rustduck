@@ -242,6 +242,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
 
     if let Ok(v) = value.trim().parse::<i32>() {
         match n.as_str() {
+            "slicenodes" => search::SLICE_NODES.store(if v > 0 { (v as u64).next_power_of_two() } else { 0 }, Ordering::Relaxed),
             "senegativeextension" => engine.search_params.se_negative_extension = v.clamp(0, 3),
             "futilitymargind1" => engine.search_params.futility_margin_d1 = v.clamp(0, 500),
             "lmrcutnode1024" => engine.search_params.lmr_cut_node_1024 = v.clamp(0, 4096),
