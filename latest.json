@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": -1.661,
+  "llr": -2.103,
   "llr_bounds": [
     -2.944,
     2.944
@@ -9,17 +9,17 @@
   "elo1": 5.0,
   "ptnml": [
     2,
-    581,
-    1314,
-    581,
+    682,
+    1545,
+    681,
     6
   ],
-  "pairs": 2484,
-  "games": 4968,
-  "elo": 0.56,
+  "pairs": 2916,
+  "games": 5832,
+  "elo": 0.42,
   "elo_ci95": [
-    -4.18,
-    5.3
+    -3.94,
+    4.78
   ],
   "test_id": "q-triple-ext-1228-1228-1938",
   "candidate": "triple-ext-1228",
@@ -27,10 +27,10 @@
   "candidate_sha": "f377f2137da21809119e8bb9dd34db51bf49046f",
   "base_sha": "6294d9473b2ca81536924e81800508bbed7820c8",
   "tc": "60+0.6",
-  "wave": 7,
+  "wave": 8,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-29T00:04:21+00:00",
+  "updated_at": "2026-12-29T00:49:17+00:00",
   "history": [
     {
       "test_id": "q-triple-ext-1228-1228-1938",
@@ -227,6 +227,34 @@
       "elo0": 0.0,
       "elo1": 5.0,
       "updated_at": "2026-12-29T00:04:21+00:00"
+    },
+    {
+      "test_id": "q-triple-ext-1228-1228-1938",
+      "wave": 8,
+      "games": 5832,
+      "llr": -2.103,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": 0.42,
+      "elo_ci95": [
+        -3.94,
+        4.78
+      ],
+      "ptnml": [
+        2,
+        682,
+        1545,
+        681,
+        6
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": 0.0,
+      "elo1": 5.0,
+      "updated_at": "2026-12-29T00:49:17+00:00"
     }
   ]
 }
