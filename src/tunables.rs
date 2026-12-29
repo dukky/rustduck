@@ -86,14 +86,14 @@ tunables! {
     // budget here come from our own counts.
     se_double_margin, "SeDoubleMargin", 44, 0, 100000;
     // ProbCut margin over beta.
-    probcut_margin, "ProbcutMargin", 223, 80, 400;
+    probcut_margin, "ProbcutMargin", 219, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.
     see_quiet_margin, "SeeQuietMargin", 16, 5, 60;
     see_capture_margin, "SeeCaptureMargin", 96, 30, 250;
     // Reverse futility: growth per ply past depth 3.
-    rfp_deep_step, "RfpDeepStep", 91, 40, 200;
+    rfp_deep_step, "RfpDeepStep", 86, 40, 200;
     // Root aspiration half-window (widened by 2x this per fail).
-    aspiration_window, "AspirationWindow", 20, 10, 100;
+    aspiration_window, "AspirationWindow", 19, 10, 100;
     // History bonus = min(mul * depth, max).
     history_bonus_mul, "HistoryBonusMul", 154, 64, 400;
     history_bonus_max, "HistoryBonusMax", 1132, 512, 4096;
@@ -101,12 +101,12 @@ tunables! {
     // gives the same mean reduction (2.21 plies) as the table that was rounded to whole plies
     // with base 500, measured on the same 3.4M late quiets.
     lmr_table_div, "LmrTableDiv", 1920, 1200, 3500;
-    lmr_table_base, "LmrTableBase", -250, -1500, 1000;
+    lmr_table_base, "LmrTableBase", -240, -1500, 1000;
     // LMR adjustments, 1/1024 ply each.
-    lmr_extra_1024, "LmrExtra1024", 1112, 0, 2048;
+    lmr_extra_1024, "LmrExtra1024", 1016, 0, 2048;
     lmr_check_1024, "LmrCheck1024", 963, 0, 2048;
-    lmr_priority_1024, "LmrPriority1024", 1016, 0, 2048;
-    lmr_child_eval_1024, "LmrChildEval1024", 1168, 0, 2048;
+    lmr_priority_1024, "LmrPriority1024", 888, 0, 2048;
+    lmr_child_eval_1024, "LmrChildEval1024", 1280, 0, 2048;
     lmr_child_eval_margin, "LmrChildEvalMargin", 13, 0, 100;
     // By how full the board is (`fullness` in search.rs), 0 = off: extra LMR in 1/1024 ply, and
     // the reverse futility and futility margins in percent, both as added on a full board and
@@ -129,7 +129,7 @@ tunables! {
     lmr_all_node_slope_1024, "LmrAllNodeSlope1024", 0, 0, 512;
     lmr_all_node_min_depth, "LmrAllNodeMinDepth", 6, 2, 16;
     // LMR reduction removed at non-PV nodes whose position was on the PV (TT bit); 0 = off.
-    tt_pv_lmr_1024, "TtPvLmr1024", 1104, 0, 2048;
+    tt_pv_lmr_1024, "TtPvLmr1024", 1128, 0, 2048;
     // Pawn-structure history (quiet moves by piece and destination, per pawn
     // structure slot): weight in quiet ordering and in the coupled history the
     // pruning and LMR terms read, in % of the table value. Both 0 = off (the

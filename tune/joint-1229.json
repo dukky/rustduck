@@ -1,0 +1,109 @@
+{
+ "openbench_test": "217",
+ "games": 24002,
+ "engine": "0f801ff84c792ab50449a14a4cca38c739270cef",
+ "params": {
+  "AspirationWindow": {
+   "before": 20,
+   "tuned": 18.5622,
+   "z": -1.5,
+   "used": 19
+  },
+  "LmrTableDiv": {
+   "before": 1920,
+   "tuned": 1921.2024,
+   "z": 0.03,
+   "used": 1920
+  },
+  "LmrTableBase": {
+   "before": -250,
+   "tuned": -238.9919,
+   "z": 0.57,
+   "used": -240
+  },
+  "LmrCutNode1024": {
+   "before": 2240,
+   "tuned": 2311.0278,
+   "z": 0.85,
+   "used": 2304
+  },
+  "LmrPriority1024": {
+   "before": 1016,
+   "tuned": 891.381,
+   "z": -2.08,
+   "used": 888
+  },
+  "NmpBase1024": {
+   "before": 4704,
+   "tuned": 5141.6585,
+   "z": 2.61,
+   "used": 5136
+  },
+  "ReverseFutilityMarginD2": {
+   "before": 94,
+   "tuned": 88.2393,
+   "z": -1.09,
+   "used": 88
+  },
+  "ReverseFutilityMarginD3": {
+   "before": 235,
+   "tuned": 214.7902,
+   "z": -1.88,
+   "used": 215
+  },
+  "RfpDeepStep": {
+   "before": 91,
+   "tuned": 85.5322,
+   "z": -1.27,
+   "used": 86
+  },
+  "FutilityMarginD1": {
+   "before": 74,
+   "tuned": 72.026,
+   "z": -0.55,
+   "used": 72
+  },
+  "SeeQuietMargin": {
+   "before": 16,
+   "tuned": 15.6729,
+   "z": -0.34,
+   "used": 16
+  },
+  "ProbcutMargin": {
+   "before": 223,
+   "tuned": 219.4716,
+   "z": -0.37,
+   "used": 219
+  },
+  "SeMarginPerDepth16": {
+   "before": 29,
+   "tuned": 28.7241,
+   "z": -0.16,
+   "used": 29
+  },
+  "SeDoubleMargin": {
+   "before": 44,
+   "tuned": 43.9479,
+   "z": -0.02,
+   "used": 44
+  },
+  "TtPvLmr1024": {
+   "before": 1104,
+   "tuned": 1126.6342,
+   "z": 0.38,
+   "used": 1128
+  },
+  "LmrChildEval1024": {
+   "before": 1168,
+   "tuned": 1281.4362,
+   "z": 2.15,
+   "used": 1280
+  },
+  "LmrExtra1024": {
+   "before": 1112,
+   "tuned": 1015.8886,
+   "z": -1.75,
+   "used": 1016
+  }
+ }
+}
