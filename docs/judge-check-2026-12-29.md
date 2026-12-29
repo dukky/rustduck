@@ -78,3 +78,5 @@ Arms and options: `research/judge-check-1229/arms.txt`. Halves X and Y: by turns
 - **Main run: all 10,000 positions,** main at 1M nodes as in the studies, Stockfish at 300,000, the old net at 1M on the arms main, prev, n-rel512c, n-as1, c93. One pair's standard error will be about 0.026.
 - The bases fdd, 018, d14 and 6e2 play exactly like c93 (same moves and scores at all 500 positions), so they are not run again.
 - More nodes, against 100,000: 50,000 -0.086, 150,000 +0.180, 200,000 +0.297. Disturbed twins +0.048 and -0.005, both within ±0.2. The pilot's 500 positions stay in the main set; no rule was changed after it.
+- **The fit, corrected on the pilot and before the main run** (15:00 UTC). As first written it treats the noisy gain as the known side and pulls the factor towards zero. Now: gain = a × (true Elo + own scatter t) + chance,
+  true Elo shrunk by the match's error, b = 0.01/a. On made-up data with 1/20 of the pilot's variance it returns b = 3 and 5 and scatters of 0 to 20 as put in (`simfit.py`; 25 trials each). Bars unchanged. Weightings are compared by the likelihood of the Elos given the gains.
