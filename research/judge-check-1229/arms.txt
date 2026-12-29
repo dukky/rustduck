@@ -1,0 +1,58 @@
+# name binary nodes options ($X=environment)
+c93 c93de731 100000
+c93-null c93de731 100000 PartNullMove=0
+c93-rfp c93de731 100000 PartRevFutility=0
+c93-probcut c93de731 100000 PartProbCut=0
+c93-lmr c93de731 100000 PartLmr=0
+c93-iir c93de731 100000 PartIir=0
+c93-lmrcut c93de731 100000 PartLmrCutNode=0
+c93-lmrhist c93de731 100000 PartLmrHistory=0
+c93-sing c93de731 100000 PartSingular=0
+c93-corr c93de731 100000 PartCorrection=0
+c93-hist c93de731 100000 PartHistory=0
+fdd fdd8db1a 100000
+fdd-m70 fdd8db1a 100000 PruneMarginPct=70
+fdd-m70r85 fdd8db1a 100000 PruneMarginPct=70 ReducePct=85
+2d5 2d5bf405 100000
+2d5-slow 2d5bf405 100000 LmrSlowRefute1024=512
+2d5-quick 2d5bf405 100000 LmrQuickRefute1024=512
+2d5-ttcred 2d5bf405 100000 TtCutCreditPct=50
+467-own 467061eb 100000 LmrOwnSide1024=576
+467-other 467061eb 100000 LmrOwnSide1024=-576
+018 0183f813 100000
+018-nochk 0183f813 100000 CheckExtMaxDepth=0
+a82 a8239ad9 100000
+d14 d1417d1b 100000
+e56 e5678c94 100000
+83d 83d5197e 100000
+476 47651759 100000
+n-as1 54b8bd2b 100000 EvalFile=nets/E83380EB
+n-mix 54b8bd2b 100000 EvalFile=nets/5A6D9082
+n-lc0 54b8bd2b 100000 EvalFile=nets/4F704707
+n-own25 54b8bd2b 100000 EvalFile=nets/89E112CD
+n-own60 54b8bd2b 100000 EvalFile=nets/FD2D6895
+n-newer 54b8bd2b 100000 EvalFile=nets/5099BC7D
+n-alone 54b8bd2b 100000 EvalFile=nets/3D7CCC1B
+n-ctl c1a2e8a4 100000 EvalFile=nets/8C39BA5D
+n-q4 a7d2be11 100000 EvalFile=nets/DF498296
+n-wide 0cd24728 100000 EvalFile=nets/BCF4E71C
+n-rel256c 0cd24728 100000 EvalFile=nets/B894306A
+n-rel512c 0cd24728 100000 EvalFile=nets/EF76AE29
+n-h1024 ccac5881 100000 EvalFile=nets/B30DE8C0
+2a4 2a42fce1 100000
+2a4-ctl 2a42fce1 100000 EvalFile=nets/8C39BA5D
+2a4-exp 2a42fce1 100000 EvalFile=nets/2441F8E1
+2a4-cont 2a42fce1 100000 EvalFile=nets/B779B477
+v10 113532e5 100000 EvalFile=nets/6C19A060
+h1536 113532e5 100000 EvalFile=nets/C4BD903F
+g18 df9c69fa 100000 EvalFile=nets/731F4B51
+kb64 828cb9da 100000 EvalFile=nets/38571A7D
+6e2 6e29c95a 100000
+main 74346e25 100000
+prev 6294d947 100000
+# controls
+c93-n1 c93noise 100000 $RUSTDUCK_ENOISE=1
+c93-n2 c93noise 100000 $RUSTDUCK_ENOISE=2
+c93-50k c93de731 50000
+c93-150k c93de731 150000
+c93-200k c93de731 200000

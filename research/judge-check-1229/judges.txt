@@ -1,0 +1,2 @@
+A 74346e25 1000000 Hash=64
+S sf19 1000000 Hash=64 UCI_ShowWDL=true
