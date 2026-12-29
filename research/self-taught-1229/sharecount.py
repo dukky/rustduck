@@ -10,6 +10,6 @@ for i, l in enumerate(open(fens)):
     while True:
         o = p.stdout.readline()
         if not o: raise SystemExit('engine died')
-        if o.startswith('D '): print(i, o, end='')
+        if o[:2] in ('D ', 'A '): print(i, o, end='')
         if o.startswith('bestmove'): print('B', i, o.split()[1]); break
 p.stdin.write('quit\n'); p.stdin.flush(); p.wait()
