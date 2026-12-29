@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod discover;
 mod emit;
 mod eval;
 mod evalcache;
@@ -854,6 +855,7 @@ impl Board {
     }
 
     fn make_move(&mut self, mv: Move) -> Undo {
+        discover::before_move(self, mv);
         if let Some(mut st) = self.nnue.take() {
             st.push_move(self, mv);
             self.nnue = Some(st);
@@ -1616,6 +1618,10 @@ fn uci_main() {
         }
         if cmd.starts_with("datagen ") {
             datagen::handle_datagen(cmd);
+            continue;
+        }
+        if cmd.starts_with("discover ") {
+            discover::handle(cmd);
             continue;
         }
         if cmd.starts_with("extract ") {

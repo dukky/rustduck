@@ -2256,6 +2256,9 @@ fn negamax_body(
             .and_then(|entry| entry.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    if let (Some(raw), None, true) = (raw_static_eval, excluded, tt_entry.is_none_or(|e| e.static_eval().is_none())) {
+        crate::discover::asked(board, key, 'n', depth, raw, alpha, pv_node, prev_move);
+    }
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -3016,6 +3019,13 @@ fn negamax_body(
     best
 }
 
+/// Quiescence with an open window (input study).
+pub(crate) fn quiescence_value(board: &mut Board, engine: &mut EngineState) -> i32 {
+    let key = board_hash(board, &engine.zobrist);
+    let mut search = Search::new(None);
+    quiescence(board, -INF, INF, &mut search, engine, &mut vec![key], key, 0, None, None)
+}
+
 /// |quiescence - static eval| for the side to move; 0 means the position is quiet.
 /// Used by the tuner's position extractor.
 pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
@@ -3136,6 +3146,9 @@ fn quiescence(
             .and_then(|entry| entry.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    if let (Some(raw), true) = (raw_static_eval, tt_entry.is_none_or(|e| e.static_eval().is_none())) {
+        crate::discover::asked(board, key, 'q', 0, raw, alpha, beta - alpha > 1, prev_move);
+    }
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .zip(corr_idx)
