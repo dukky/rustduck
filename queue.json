@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "spsa-1229-cand",
+    "mode": "ltc",
+    "test_id": "q-spsa-1229-cand-1229-2030",
+    "sha": "780cd4efb3d5216214370e0f743c3cfe9a30c42e",
+    "base_sha": "f7b1a69af0213c7ff195d7d2b88cec934f384c84",
+    "started": "2026-12-29T20:30:35Z",
+    "bench": 109978,
+    "evalhash": "1ccf2ef0d3778df2+458a1c7420516e9d"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
