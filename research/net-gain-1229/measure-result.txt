@@ -1,0 +1,68 @@
+31446 nodes, 26066 positions; scale old, new [190, 173]
+nodes: squared error x1e4 (old, new) | cost of the wrong side of beta, hundredths of a point (old, new); raw values
+all                                           31446    706.92  614.41  less  13.1 +- 1.1%   |     4.21    3.57  less  15.3 +- 2.9%
+tree of old                                   15833    706.82  609.34  less  13.8 +- 1.5%   |     4.30    3.76  less  12.6 +- 3.8%
+tree of new                                   15613    707.03  619.55  less  12.4 +- 1.4%   |     4.12    3.37  less  18.2 +- 3.8%
+quiescence                                    15787    708.03  614.83  less  13.2 +- 1.5%   |     4.68    4.01  less  14.2 +- 3.4%
+full-width, null window                       15638    706.16  614.12  less  13.0 +- 1.3%   |     3.74    3.11  less  16.8 +- 4.3%
+  depth 1-2                                   14261    700.54  608.78  less  13.1 +- 1.4%   |     3.65    3.01  less  17.4 +- 4.6%
+  depth 3-7                                    1352    768.46  674.15  less  12.3 +- 4.5%   |     4.63    4.21  less   9.1 +-10.4%
+old value 0-5 hundredths from beta            10155    560.91  498.02  less  11.2 +- 1.5%   |     5.29    4.02  less  23.9 +- 5.4%
+old value 5-10 hundredths from beta            5348    729.32  640.30  less  12.2 +- 2.0%   |     4.96    4.16  less  16.1 +- 6.5%
+old value 10-20 hundredths from beta           6386    820.19  717.90  less  12.5 +- 2.1%   |     4.04    3.78  less   6.4 +- 5.4%
+old value 20-40 hundredths from beta           5765    802.16  699.79  less  12.8 +- 2.6%   |     3.22    3.04  less   5.8 +- 4.1%
+old value 40-101 hundredths from beta          3792    730.82  585.51  less  19.9 +- 4.7%   |     2.05    1.95  less   5.2 +- 3.8%
+truth 0-5 hundredths from beta                 5943    107.61   85.00  less  21.0 +- 8.7%   |     0.83    0.68  less  17.6 +- 4.5%
+truth 5-10 hundredths from beta                3437    156.80  125.73  less  19.8 +- 7.5%   |     2.09    1.64  less  21.4 +- 5.1%
+truth 10-20 hundredths from beta               4904    297.58  247.71  less  16.8 +- 4.6%   |     3.49    2.83  less  18.7 +- 4.5%
+truth 20-40 hundredths from beta               8094    552.71  442.65  less  19.9 +- 2.8%   |     4.84    3.71  less  23.3 +- 4.4%
+truth 40-101 hundredths from beta              9068   1667.24 1498.22  less  10.1 +- 1.2%   |     7.06    6.45  less   8.6 +- 5.3%
+with correction and hash bound (as the uses see it):
+all                                           31446    669.15  579.78  less  13.4 +- 1.1%   |     3.62    3.05  less  15.9 +- 3.1%
+quiescence                                    15787    690.49  598.31  less  13.4 +- 1.5%   |     4.30    3.72  less  13.7 +- 3.5%
+full-width, null window                       15638    647.94  561.17  less  13.4 +- 1.3%   |     2.94    2.37  less  19.4 +- 4.9%
+with correction only:
+all                                           31446    682.74  591.70  less  13.3 +- 1.1%   |     3.75    3.16  less  15.9 +- 3.1%
+quiescence                                    15787    690.58  598.36  less  13.4 +- 1.5%   |     4.30    3.72  less  13.6 +- 3.5%
+decisions at the present margins: fires % (old, new); wrong % of those; cost per 100 nodes seen (old, new), by the value the use sees
+stand pat at or over beta             15787  fires  55.8  57.5  wrong  12.5  10.6  cost   44.4   35.9  less +8.4 +-3.8
+stand pat under beta though won       15787  fires  44.2  42.5  wrong  38.9  34.5  cost  386.1  335.6  less +50.4 +-14.5
+reverse futility (depth 1-7)          15613  fires  51.2  56.1  wrong   4.5   3.3  cost   11.7    9.1  less +2.5 +-1.7
+null move entry (depth 3+)             1377  fires  68.8  70.4  wrong   5.4   4.7  cost   25.8   22.9  less +2.9 +-11.2
+futility: 75 + 50 a depth under (1-6)  15592  fires  10.1  10.1  wrong  23.1  18.7  cost   59.4   51.6  less +7.8 +-6.9
+kinds of node:
+no piece hangs                                19304    346.49  311.50  less  10.1 +- 1.6%   |     2.31    1.97  less  14.6 +- 4.6%
+ours hangs, we move                            4023    468.63  414.23  less  11.6 +- 3.9%   |     3.59    3.10  less  13.6 +- 7.8%
+theirs hangs, we move                          5254   1708.08 1435.31  less  16.0 +- 1.9%   |     8.30    6.54  less  21.2 +- 5.4%
+both                                           2865   1634.08 1431.06  less  12.4 +- 3.0%   |    10.36    9.48  less   8.5 +- 5.5%
+a pin                                          5058    941.05  819.44  less  12.9 +- 2.9%   |     5.51    4.78  less  13.2 +- 6.9%
+king ring attacked by 0-1                     24022    659.99  573.35  less  13.1 +- 1.3%   |     3.94    3.36  less  14.6 +- 3.3%
+king ring by 2                                 6600    840.62  735.07  less  12.6 +- 2.3%   |     5.04    4.15  less  17.6 +- 5.7%
+king ring by 3+                                 824   1004.31  844.86  less  15.9 +- 6.3%   |     5.58    4.82  less  13.6 +-15.6%
+pieces 40+                                    12024    807.51  685.39  less  15.1 +- 1.7%   |     4.93    3.95  less  19.9 +- 4.3%
+pieces 20-39                                   9180    802.32  696.25  less  13.2 +- 2.0%   |     4.52    3.86  less  14.6 +- 5.4%
+pieces under 20                               10242    503.33  457.73  less   9.1 +- 2.3%   |     3.09    2.85  less   7.6 +- 6.0%
+net           M0  M1  M2  M3
+old        10.573 70.692 42.095 46.782
+new        8.680 61.441 35.661 40.143
+rel256     8.936 65.272 39.138 44.042
+wide       9.926 67.623 41.195 45.248
+a-s1       10.163 74.943 46.726 50.828
+kb64a      9.568 70.685 42.149 47.236
+h1536      10.384 71.543 43.430 47.964
+expcont    9.887 71.616 43.558 48.392
+h1024      11.042 73.815 45.924 51.043
+experts    9.958 71.221 43.123 47.986
+rel512     8.643 64.357 37.941 42.718
+ctl-s1     10.337 75.266 47.064 51.030
+pair: Elo; less error in % (95%)
+new      v old       +56.2   +17.90 +-3.53   +13.09 +-1.08   +15.29 +-2.59   +14.19 +-3.19
+experts  v ctl-s1    +33.4    +3.67 +-2.62    +5.37 +-0.70    +8.37 +-2.09    +5.97 +-2.49
+h1024    v h1536     -43.8    -6.34 +-3.26    -3.18 +-0.77    -5.74 +-2.51    -6.42 +-3.17
+rel512   v a-s1      +79.9   +14.96 +-2.29   +14.13 +-0.93   +18.80 +-2.16   +15.96 +-2.59
+wide     v a-s1      +23.8    +2.33 +-2.13    +9.77 +-0.73   +11.84 +-2.01   +10.98 +-2.34
+kb64a    v expcont    +6.1    +3.22 +-2.42    +1.30 +-0.64    +3.23 +-2.23    +2.39 +-2.53
+M0: Elo a percent 4.4, scatter 15.8 Elo, left out one at a time 24.1; residuals -46 +18 -17 +23 +14 -8
+M1: Elo a percent 4.8, scatter 16.3 Elo, left out one at a time 19.2; residuals -10 +8 -29 +20 -28 -0
+M2: Elo a percent 3.8, scatter 13.2 Elo, left out one at a time 15.4; residuals -3 +2 -23 +15 -25 -6
+M3: Elo a percent 4.3, scatter 13.2 Elo, left out one at a time 16.3; residuals -7 +8 -17 +19 -29 -4
