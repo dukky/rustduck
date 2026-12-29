@@ -39,3 +39,29 @@ Two seeds of the control (`a-s1`, `a-s2`) differ by 0.11, 0.11 and 0.04%. The ar
 3. `val-g13` or `val-g19` more than 0.3% worse (our own part is unchanged).
 
 **Games** (coordinator): 4,000 at 100,000 nodes a move against `a-s1`, engine `54b8bd2b`. Pass: lower end of the interval above zero. +5 or more: a second seed. Expected chance of a pass: 1 in 4 at most.
+
+## Result (17:11 UTC): two of the three rules say no games
+Data as built: 2,026,733,079 distinct captures, 10.5% of the positions read, each read with chance 0.40 to 0.41, none twice. Trained in 130 minutes at 150 W. Scripts: `tools/captures/`.
+Net `captures-s1`, sha256 `45d7947379970716cb6f8dad72251d477b8256d6ba1fe30fb02884fb1dd240e8`, bench 115569 with engine `54b8bd2b`; engine and trainer agree on 2,000 positions (largest difference 0.52 cp).
+
+| loss | `a-s1` | `a-s2` | `own-60` | `captures-s1` | against `a-s1` | rule | |
+|---|---|---|---|---|---|---|---|
+| held-out captures | 0.063272 | 0.063369 | 0.063367 | **0.037361** | **−41%** | at least −2% | met |
+| held-out quiet | 0.025351 | 0.025345 | 0.025519 | 0.025499 | +0.58% | at most +0.76% | met |
+| `val-t80-mar` | 0.023696 | 0.023706 | 0.023877 | 0.023989 | **+1.24%** | at most +0.76% | **broken** |
+| `val-g13` | 0.018630 | 0.018650 | 0.018453 | 0.018872 | **+1.30%** | at most +0.3% | **broken** |
+| `val-g19` | 0.019256 | 0.019278 | 0.019241 | 0.019539 | **+1.47%** | at most +0.3% | **broken** |
+
+The net learned captures very well and paid for it at quiet positions, about three times what the 18% fewer quiet Lc0 positions were expected to cost, and also on our own data, whose share did not change.
+
+**Looked at afterwards (not planned, decides nothing by itself).** 40,000 positions of each quiet set, split by whether the mover has a sound capture; distance is that of the static value to a 500-node search by the shipped engine, median, in points of win chance.
+
+| set | change of loss, no sound capture | sound capture available | distance, no sound capture, `a-s1` / new | distance, sound capture available, `a-s1` / new |
+|---|---|---|---|---|
+| `val-g19` | +1.48% ± 0.57 | +0.81% ± 1.42 | 7.69 / 7.61 | 8.46 / 8.15 |
+| `val-t80-mar` | +1.40% ± 0.46 | +1.18% ± 1.07 | 2.87 / 2.90 | 4.08 / 3.94 |
+| held-out quiet | +0.79% ± 0.49 | −0.39% ± 1.18 | 2.92 / 2.99 | 4.54 / 4.33 |
+
+- A guess was that the loss only rose where a capture is available, because the filtered data teach that such captures are never the move played. **That is wrong:** it rose where there is none. The cost at quiet positions is real.
+- Where a capture is available the static value came 3 to 5% nearer to the search; elsewhere it stayed about the same. So the 41% is mostly knowing that something is about to be taken, which quiescence finds by itself.
+- Not known: what the trade is worth in games. The limits were set for a gain of a few per cent on captures, not 41%. Playing it anyway would be a departure from the rule and should be written down as one.
