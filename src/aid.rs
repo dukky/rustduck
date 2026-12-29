@@ -40,7 +40,7 @@ pub(crate) fn set(name: &str, v: i32) -> bool {
 
 pub(crate) const OPTIONS: &str = "option name AidOn type spin default 0 min 0 max 1
 option name AidPick type spin default 0 min 0 max 2
-option name AidThreshold type spin default 0 min -100000000 max 100000000
+option name AidThreshold type spin default 1292400 min -100000000 max 100000000
 option name AidRandom type spin default 2000 min 0 max 10000
 option name AidSwap type spin default 0 min 0 max 1
 option name AidNodes type spin default 500 min 1 max 1000000
@@ -117,8 +117,9 @@ pub(crate) fn features(b: &Board) -> [i32; 6] {
 }
 
 /// Frozen forecast of the damage left after quiescence: research/self-taught-1229/picker.md.
-const DEFAULT_THRESHOLD: i32 = 0;
-const WEIGHTS: [f64; 14] = [0.0; 14];
+const DEFAULT_THRESHOLD: i32 = 1_292_400;
+#[rustfmt::skip]
+const WEIGHTS: [f64; 14] = [1.2663572, -0.076142786, 0.12880021, 0.096535013, 0.10896965, 0.20385111, -0.0059719272, 0.73484548, -0.18304041, -0.33991902, -1.7229934, 1.3882466, 0.057687879, -6.0799309];
 
 /// Expected damage in hundredths of a point, from the position and the net's own value of it.
 pub(crate) fn forecast(b: &Board, raw: i32) -> f64 {
