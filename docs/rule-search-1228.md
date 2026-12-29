@@ -30,7 +30,7 @@ Against main at 25,000 nodes a move, 600 games each (logistic Elo, 95% by openin
 - Fitness against games, rank correlation: 24 rules over the whole range at 5,000 nodes, unseen positions 0.93 [0.82, 0.97], better half 0.71 [0.34, 0.94].
   Nine of the best formulas at 25,000 nodes: 0.77 [0.03, 0.95] on unseen positions, 0.18 [-0.48, 0.78] on the positions they were selected on.
 - Random formulas that fire like `e > 60 d` (overlap 0.9 on synthetic nodes, `tools/dens.py`): 2 in 200,000. Overlap 0.8: 1 in 2,000.
-- All present rules on: 24 hand-written rules, none clearly better in the fitness (3,766 positions), four clearly worse; the best (`RuleExt=chk,hist,0,>,*`)
+- All present rules on: 24 hand-written rules, none clearly better in the fitness (3,766 positions), three clearly worse; the best (`RuleExt=chk,hist,0,>,*`)
   -5.2 [-21.7, +11.3] in 600 games. Evolution of the reduction slot, 319 formulas: best +4.1 [-11.2, +19.3]. No random arm here.
 - The reduction slot adds after rounding to whole plies, so corrections under half a ply do nothing: two of the eight hand-written ones had no effect at all.
 - Not run: the hidden improvement of 5 to 10 Elo, because the 84 Elo rule was not found.
