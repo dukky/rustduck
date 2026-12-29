@@ -1631,6 +1631,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    crate::aid::report(engine);
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -2259,7 +2260,13 @@ fn negamax_body(
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
-    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
+    let mut static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
+    if crate::aid::ON.load(Ordering::Relaxed) == 1 {
+        if let Some((se, raw)) = static_eval.zip(raw_static_eval) {
+            crate::aid::dump(if pv_node { 'P' } else { 'N' }, board, key, raw, se, depth, beta);
+            static_eval = Some(crate::aid::value(board, engine, key, raw, se));
+        }
+    }
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -3016,6 +3023,42 @@ fn negamax_body(
     best
 }
 
+/// Score of the deepest finished iteration within `nodes` nodes (ceiling test, `aid`).
+pub(crate) fn plain_nodes(board: &mut Board, engine: &mut EngineState, moves: &mut Vec<Move>, nodes: u64) -> Option<i32> {
+    let key = board_hash(board, &engine.zobrist);
+    let mut search = Search::new(None);
+    search.node_limit = nodes;
+    let mut rep_stack = vec![key];
+    let mut last = None;
+    for d in 1..60 {
+        let (score, mv, completed) = search_root(board, d, -INF, INF, key, &mut search, engine, moves, &mut rep_stack);
+        if !completed {
+            break;
+        }
+        last = Some(score);
+        if let Some(i) = mv.and_then(|m| moves.iter().position(|x| *x == m)) {
+            moves.swap(0, i);
+        }
+    }
+    last
+}
+
+thread_local! {
+    /// `qvalue`: the static value to use at the root of the next quiescence search.
+    static ROOT_STATIC: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Quiescence against `beta` with the root's static value given (`aid`).
+pub(crate) fn qvalue(board: &mut Board, engine: &mut EngineState, key: u64, beta: i32, se: i32) -> i32 {
+    let mut search = Search::new(None);
+    let mut rep_stack = vec![key];
+    ROOT_STATIC.with(|r| r.set(Some(se)));
+    let on = crate::aid::ON.swap(1, Ordering::Relaxed);
+    let q = quiescence(board, beta - 1, beta, &mut search, engine, &mut rep_stack, key, 0, None, None);
+    crate::aid::ON.store(on, Ordering::Relaxed);
+    q
+}
+
 /// |quiescence - static eval| for the side to move; 0 means the position is quiet.
 /// Used by the tuner's position extractor.
 pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
@@ -3141,6 +3184,17 @@ fn quiescence(
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+    let static_eval = match static_eval {
+        Some(se) if crate::aid::ON.load(Ordering::Relaxed) == 1 => {
+            let raw = raw_static_eval.unwrap_or(se);
+            crate::aid::dump('Q', board, key, raw, se, 0, beta);
+            match ROOT_STATIC.with(|r| r.take()) {
+                Some(given) => Some(given),
+                None => Some(crate::aid::value(board, engine, key, raw, se)),
+            }
+        }
+        s => s,
+    };
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
