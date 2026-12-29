@@ -72,6 +72,7 @@
 //! `target = lambda * wdl + (1 - lambda) * sigmoid(score_cp / SCALE)`.
 
 pub mod batch;
+pub mod binpack;
 pub mod packed;
 mod outfit;
 mod simd;
@@ -3298,6 +3299,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "pack" => packed::cmd_pack(rest),
         "unpack" => packed::cmd_unpack(rest),
         "shuffle-check" => stream::cmd_shuffle_check(rest),
+        "binpack" => binpack::cmd_binpack(rest),
         "stream" => stream::cmd_stream(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
