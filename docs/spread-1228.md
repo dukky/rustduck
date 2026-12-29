@@ -22,3 +22,22 @@ Why: in the first test (`te`, stands as it is) the planted effect X was weak (0.
 - PO, FO: ordinary search stopping by the same rule. T.25, T.5, T1: today's clock rule (stability, score drop, node share) with nodes for time.
 - Graded oracle, correlation of the forecast's log size with the true one r: with F's settings 0.4, 0.55, 0.7, 0.85; with P's 0.7, 0.85, 0.95. The better setting at each r counts.
 - Reading that decides what is worth building: nodes needed against today's clock rule, not only against fixed nodes. An arm must be clear of 1 there.
+
+## Result, 29 Dec 05:10 UTC: closed
+Nodes needed for the same loss, share [95%], 2,000 roots each; second column against today's clock rule (nodes for time).
+| Arm (second test) | vs fixed nodes | vs clock rule |
+|---|---|---|
+| P true sizes | 0.11 [0.08, 0.15] | 0.24 [0.19, 0.30] |
+| F forecast | 0.88 [0.70, 1.09] | 1.51 [1.19, 1.99] |
+| C one size | 2.36 [1.63, 3.37] | 4.11 [2.74, 6.70] |
+| S shuffled | 1.30 [0.87, 1.84] | 2.29 [1.42, 4.11] |
+| I errors independent | 0.20 [0.14, 0.27] | 0.37 [0.28, 0.48] |
+| X size and sign | 0.03 [0.02, 0.04] | 0.06 [0.05, 0.08] |
+| PO / FO ordinary, spread stopping, true / forecast | 0.63 [0.52, 0.74] / 0.85 [0.68, 1.08] | 1.21 [1.01, 1.41] / 1.48 [1.21, 1.92] |
+| oracle r 0.4 / 0.55 / 0.7 / 0.85 (F's settings) | 0.80 / 0.67 / 0.56 / 0.34 | 1.44 / 1.23 / 1.03 / 0.66 |
+| oracle r 0.7 / 0.85 / 0.95 (P's settings) | 0.67 / 0.33 / 0.18 | 1.17 / 0.63 / 0.37 |
+
+First test (before the fix of unresolved "other moves"): P 0.28 [0.17, 0.45], F 1.04 [0.78, 1.38], C 2.35, S 1.26, I 0.35, X 0.65 [0.42, 1.25], PO 0.55, FO 0.89.
+F keeps 0.06 [-0.04, 0.16] of P's gain (bar 1/3). Playing the surer of near-equal moves: loss +0.021 [+0.001, +0.045].
+Forecast against true size: correlation of logs 0.37. Computed after the test: a net that knew every leaf's spread exactly would reach about 0.54 if errors are Gaussian given the spread, 0.29 if Laplace, 0.67 if uniform (`sp_lim.py`); the size of one realised error is mostly chance.
+Limits: 100k nodes only; leaves judged at 100k, moves at 1M; one combination rule, tuned on 400 roots.
