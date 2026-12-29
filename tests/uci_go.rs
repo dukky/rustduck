@@ -67,6 +67,18 @@ fn searchmoves_filters_before_book_and_keeps_following_limits() {
 }
 
 #[test]
+fn default_clock_search_reports_a_continuation() {
+    let mut engine = Engine::start();
+    engine.send("setoption name Hash value 256\nsetoption name OwnBook value false\nposition startpos");
+    engine.send("go wtime 60000 btime 60000 winc 600 binc 600");
+    let info = engine.read_until("info depth 3 ");
+    let pv = info.split_once(" pv ").expect("missing principal variation").1;
+    assert!(pv.split_whitespace().count() > 1, "{info}");
+    engine.send("stop");
+    engine.read_until("bestmove ");
+}
+
+#[test]
 fn multipv_reports_ranked_continuations_and_respects_the_root_filter() {
     let mut engine = Engine::start();
     engine.send("setoption name Hash value 1\nuci");
