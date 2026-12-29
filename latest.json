@@ -1,6 +1,6 @@
 {
-  "status": "H1",
-  "llr": 5.986,
+  "status": "continue",
+  "llr": 0.027,
   "llr_bounds": [
     -2.944,
     2.944
@@ -8,113 +8,57 @@
   "elo0": 0.0,
   "elo1": 5.0,
   "ptnml": [
-    0,
-    126,
-    405,
-    224,
-    5
+    1,
+    21,
+    62,
+    23,
+    1
   ],
-  "pairs": 760,
-  "games": 1520,
-  "elo": 24.73,
+  "pairs": 108,
+  "games": 216,
+  "elo": 3.22,
   "elo_ci95": [
-    16.26,
-    33.22
+    -19.53,
+    25.99
   ],
-  "test_id": "q-threat-net-h1024-1229-1229-0552",
-  "candidate": "threat-net-h1024-1229",
-  "base": "d9b94b1",
-  "candidate_sha": "ab585ec1bca33f1460a88070e30598e2729dd947",
-  "base_sha": "d9b94b104eeafa02ac779e67843a01d29dfec308",
+  "test_id": "q-time-tilt-1229-1229-0733",
+  "candidate": "time-tilt-1229",
+  "base": "396f0e9",
+  "candidate_sha": "ffe2297d86671db029d082fb12770703eabc8cec",
+  "base_sha": "396f0e93827d893aab7a550c5b4764681431c23e",
   "tc": "60+0.6",
-  "wave": 3,
-  "final": true,
+  "wave": 1,
+  "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-29T07:16:35+00:00",
+  "updated_at": "2026-12-29T07:50:37+00:00",
   "history": [
     {
-      "test_id": "q-threat-net-h1024-1229-1229-0552",
+      "test_id": "q-time-tilt-1229-1229-0733",
       "wave": 1,
-      "games": 224,
-      "llr": 1.371,
+      "games": 216,
+      "llr": 0.027,
       "llr_bounds": [
         -2.944,
         2.944
       ],
-      "elo": 35.8,
+      "elo": 3.22,
       "elo_ci95": [
-        14.12,
-        57.76
+        -19.53,
+        25.99
       ],
       "ptnml": [
-        0,
-        16,
-        57,
-        39,
-        0
+        1,
+        21,
+        62,
+        23,
+        1
       ],
       "status": "continue",
       "final": false,
       "tc": "60+0.6",
       "elo0": 0.0,
       "elo1": 5.0,
-      "updated_at": "2026-12-29T06:10:12+00:00"
-    },
-    {
-      "test_id": "q-threat-net-h1024-1229-1229-0552",
-      "wave": 2,
-      "games": 656,
-      "llr": 2.941,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 27.6,
-      "elo_ci95": [
-        14.76,
-        40.51
-      ],
-      "ptnml": [
-        0,
-        52,
-        174,
-        100,
-        2
-      ],
-      "status": "continue",
-      "final": false,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-29T06:33:55+00:00"
-    },
-    {
-      "test_id": "q-threat-net-h1024-1229-1229-0552",
-      "wave": 3,
-      "games": 1520,
-      "llr": 5.986,
-      "llr_bounds": [
-        -2.944,
-        2.944
-      ],
-      "elo": 24.73,
-      "elo_ci95": [
-        16.26,
-        33.22
-      ],
-      "ptnml": [
-        0,
-        126,
-        405,
-        224,
-        5
-      ],
-      "status": "H1",
-      "final": true,
-      "tc": "60+0.6",
-      "elo0": 0.0,
-      "elo1": 5.0,
-      "updated_at": "2026-12-29T07:16:35+00:00"
+      "updated_at": "2026-12-29T07:50:37+00:00"
     }
   ]
 }
