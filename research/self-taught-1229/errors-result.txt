@@ -1,0 +1,44 @@
+15613 nodes; quiescence 0.489  correlation of the two judges 0.992  of the errors against them 0.978
+share of nodes on the wrong side, by cost in hundredths (mean judge | both judges at least)
+  >=  0.01:  17.4%  |  15.3%   share of the total cost  100%
+  >=     2:  13.7%  |  12.1%   share of the total cost   99%
+  >=     5:  10.2%  |   9.3%   share of the total cost   95%
+  >=    10:   7.7%  |   7.0%   share of the total cost   88%
+  >=    20:   5.1%  |   4.7%   share of the total cost   75%
+by use: seen, acts %, acts wrongly at cost >= 5 (% of all nodes, both judges at least 5 in brackets)
+  stand pat cuts      28.7%   1.1% ( 0.8%)
+  stand pat misses    20.3%   5.1% ( 4.8%)
+  reverse futility    28.5%   0.3% ( 0.3%)
+  null move entry      3.3%   0.1% ( 0.1%)
+  futility             4.7%   0.7% ( 0.6%)
+  any of them                 7.2% ( 6.6%)
+select with one judge, measure with the other: cost >= 5
+  judge 0: 10.6% of nodes; own cost 26.2, by the other 24.5; other agrees on the side 96%; error kept 95%; net too high in 21%; mean signed error x100, chosen +29.8, all +11.1
+  judge 1: 10.3% of nodes; own cost 25.7, by the other 25.8; other agrees on the side 96%; error kept 100%; net too high in 21%; mean signed error x100, chosen +30.9, all +11.7
+share of the total cost (other judge) held by the top x% of nodes
+  top  1%: found by another judge  25%; foretold without any search   6%; nearest to the bound   1%; two nets disagree most   2%
+  top  5%: found by another judge  73%; foretold without any search  25%; nearest to the bound   7%; two nets disagree most   8%
+  top 10%: found by another judge  91%; foretold without any search  43%; nearest to the bound  13%; two nets disagree most  16%
+  top 20%: found by another judge  97%; foretold without any search  71%; nearest to the bound  27%; two nets disagree most  31%
+  top 30%: found by another judge  98%; foretold without any search  89%; nearest to the bound  39%; two nets disagree most  45%
+unrepaired errors, cost >= 5: 2.0% of nodes, 15% of the whole cost; other judge agrees 94%; net too high in 68%; mean signed error x100 +7.1
+  top  5%: found by another judge  93%; foretold without any search  51%
+  top 10%: found by another judge  94%; foretold without any search  66%
+  top 20%: found by another judge  95%; foretold without any search  82%
+  top 30%: found by another judge  96%; foretold without any search  91%
+value moved a fifth of the way to judge 0, scored by judge 1: fall of squared error % | of wrong-side cost % | of unrepaired cost %  (95% by opening)
+  all nodes                      100.0% of nodes    36.0 [35.8, 36.1] |  52.3 [48.9, 55.4] |  52.6 [46.1, 59.7]
+  a random fifth                  19.8% of nodes     6.9 [6.4, 7.5] |   9.7 [7.9, 11.5] |  12.1 [7.8, 17.2]
+  foretold fifth (whole cost)     20.0% of nodes    10.4 [9.6, 11.1] |  41.8 [38.4, 44.9] |  22.3 [16.1, 29.1]
+  foretold fifth (unrepaired)     20.0% of nodes     8.2 [7.6, 8.7] |   8.4 [6.9, 10.1] |  47.8 [41.5, 54.2]
+  realised errors (judge 0)       10.6% of nodes    13.4 [12.5, 14.2] |  51.5 [48.1, 54.5] |  50.1 [43.4, 57.5]
+  realised unrepaired errors       2.2% of nodes     2.3 [1.9, 2.7] |   3.7 [2.8, 4.9] |  50.4 [43.6, 57.9]
+foretold from the position alone: share of whole cost | of unrepaired cost
+  top  5%:  24% |  19%
+  top 10%:  44% |  32%
+  top 20%:  60% |  49%
+  top 30%:  66% |  64%
+  top 50%:  82% |  85%
+  position-only fifth (whole)        fall of whole cost 31.7%, of unrepaired cost 30.6%
+  position-only fifth (unrepaired)   fall of whole cost 22.5%, of unrepaired cost 27.3%
+an enemy piece hangs: 25% of nodes, 41% of errors, 28% of unrepaired ones
