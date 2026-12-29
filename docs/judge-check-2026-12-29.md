@@ -70,3 +70,11 @@ Arms and options: `research/judge-check-1229/arms.txt`. Halves X and Y: by turns
 - **Controls.** The same engine with −1/0/+1 centipawn on every net value (two seeds) must give zero; 50, 100, 150 and 200 thousand nodes must give a rising curve.
 - **Power, before the pilot.** 1.5 times the nodes gave 0.119 ± 0.036 (standard error) on 1,749 positions: about 1.5 hundredths of spread a position. At 6,000 positions a pair's standard error
   would be 0.02, or 10 Elo at the old factor: one pair resolves about 20 Elo, 38 pairs fix the factor to about 10% and scatter beyond chance down to about 5. A pilot of 500 positions sets number and judge budget.
+
+## Pilot, 500 positions (29 Dec, 14:20 UTC), and what it decided
+
+- Spread of a pair's gain: 2.6 hundredths a position, not 1.5, because whole games hold more large errors than the studies' early positions. 0.35% of positions carry half of it.
+- Nearly all of that is chance in the searches at 100,000 nodes: a judge with 300,000 nodes gives the same spread as one with 1M (gains correlate 0.87 for main, 0.91 for Stockfish), so nodes go into positions.
+- **Main run: all 10,000 positions,** main at 1M nodes as in the studies, Stockfish at 300,000, the old net at 1M on the arms main, prev, n-rel512c, n-as1, c93. One pair's standard error will be about 0.026.
+- The bases fdd, 018, d14 and 6e2 play exactly like c93 (same moves and scores at all 500 positions), so they are not run again.
+- More nodes, against 100,000: 50,000 -0.086, 150,000 +0.180, 200,000 +0.297. Disturbed twins +0.048 and -0.005, both within ±0.2. The pilot's 500 positions stay in the main set; no rule was changed after it.
