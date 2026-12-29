@@ -251,8 +251,7 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
 /// the evaluation is a pure function of the position (kept by `eval_cache`,
 /// one table for each net), so reading it or not cannot change a search.
 #[inline(always)]
-fn both_values(engine: &mut EngineState, board: &Board, key: u64, idx: &CorrIdx) -> ([i32; 2], [i32; 2]) {
-    let active = twonets::active();
+fn both_values(engine: &mut EngineState, board: &Board, key: u64, idx: &CorrIdx, active: [bool; 2]) -> ([i32; 2], [i32; 2]) {
     let (mut raw, mut ce) = ([0; 2], [0; 2]);
     for n in 0..2 {
         if active[n] {
@@ -1899,7 +1898,7 @@ fn search_root(
     search.static_evals[0] = if board.is_in_check(board.side_to_move) {
         NO_EVAL
     } else {
-        let corr = both_values(engine, board, key, &CorrIdx::new(board, None)).1[twonets::net(twonets::RED)];
+        let corr = both_values(engine, board, key, &CorrIdx::new(board, None), twonets::active()).1[twonets::net(twonets::RED)];
         tt_refine_eval(root_entry, corr, 0, board.halfmove_clock)
     };
     order_moves(
@@ -2277,7 +2276,7 @@ fn negamax_body(
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
-    let values = corr_idx.map(|ci| both_values(engine, board, key, &ci));
+    let values = corr_idx.map(|ci| both_values(engine, board, key, &ci, twonets::active()));
     let raw_static_eval = values.map(|(raw, _)| raw[twonets::net(twonets::QS)]);
     let corr_eval = values.map(|(_, ce)| ce);
     let refined = corr_eval.map(|ce| ce.map(|v| tt_refine_eval(tt_entry, v, ply, board.halfmove_clock)));
@@ -3156,7 +3155,10 @@ fn quiescence(
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
-    let values = corr_idx.map(|ci| both_values(engine, board, key, &ci));
+    // Quiescence teaches the correction history nothing, so only its own net runs.
+    let qs = twonets::net(twonets::QS);
+    let wanted = if twonets::dumping() { [true, true] } else { [qs == 0, qs == 1] };
+    let values = corr_idx.map(|ci| both_values(engine, board, key, &ci, wanted));
     let raw_static_eval = values.map(|(raw, _)| raw[twonets::net(twonets::QS)]);
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let refined = values.map(|(_, ce)| ce.map(|v| tt_refine_eval(tt_entry, v, ply, board.halfmove_clock)));
