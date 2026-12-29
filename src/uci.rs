@@ -138,7 +138,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         }
         return;
     }
-    if twonets::set_option(&n, value) {
+    if twonets::set_option(&n, &value) {
         engine.clear_for_new_game();
         return;
     }
