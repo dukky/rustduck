@@ -11,7 +11,7 @@ for r in $(seq 1 40); do
       [ -f games/drop$i-$t.ok ] || { bash match.sh drop$i $d 50 $t && touch games/drop$i-$t.ok; }
     fi
   done
-  [ $r -le 2 ] && { bash match.sh stranger 111111 50 $s option.Stranger=1; OLDCMD=./old-bin bash match.sh allnew 111111 50 $t; }
-  [ $r -le 4 ] && ARMCMD=./seed-bin bash match.sh seed - 50 $s
+  [ $r -le 2 ] && { bash match.sh stranger 111111 50 $s option.Stranger=1; bash match.sh allnew 111111 50 $t; }
+  [ $r -le 4 ] && { ARMCMD=./seed-bin bash match.sh seed 000000 50 $s; ARMCMD=./jitter-bin bash match.sh jitter 000000 50 $s; }
   echo ROUND $r $(date); [ -f STOP ] && break
 done; echo GAMESDONE

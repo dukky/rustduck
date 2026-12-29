@@ -5,7 +5,7 @@ P = [l.rstrip('\n').split(';') for l in open(sys.argv[1])]; out, nodes = sys.arg
 def run(a):
     name, uses, *r = a.split(':'); opts = [o for o in (r[0].split(',') if r else []) if o]; seed = r[1] if len(r) > 1 else None
     if os.path.exists(f'{out}/{name}.done'): return
-    p = subprocess.Popen(['./two-bin'], stdin=-1, stdout=-1, text=True, env={**os.environ, **({'RUSTDUCK_ZSEED': seed} if seed else {})})
+    p = subprocess.Popen([os.environ.get('BIN', './two-bin')], stdin=-1, stdout=-1, text=True, env={**os.environ, **({'RUSTDUCK_ZSEED': seed, 'RUSTDUCK_JITTER': seed} if seed else {})})
     w = lambda s: (p.stdin.write(s), p.stdin.flush())
     w(f'setoption name Hash value 16\nsetoption name Uses value {uses}\n' + ''.join('setoption name %s value %s\n' % tuple(o.split('=')) for o in opts))
     with open(f'{out}/{name}.txt', 'w') as f:

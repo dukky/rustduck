@@ -119,6 +119,11 @@ impl EvalCache {
             let other = std::mem::replace(slot, (key, eval - old)).1;
             eval = old + other;
         }
+        // Control: a change of nothing. -1, 0 or +1 by position; how many moves does that change, and at what cost?
+        static JITTER: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| crate::env_var("JITTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        if *JITTER != 0 {
+            eval += ((key ^ *JITTER).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as i32 % 3 - 1;
+        }
         if let Ok(e) = i16::try_from(eval) {
             *self.entries[net].at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
         }
