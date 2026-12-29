@@ -1,0 +1,214 @@
+diff --git a/src/datagen.rs b/src/datagen.rs
+index e0e647e8..cf6611d4 100644
+--- a/src/datagen.rs
++++ b/src/datagen.rs
+@@ -518,3 +518,133 @@ fn board_to_fen(board: &Board) -> String {
+     s.push_str(&format!(" {} {}", board.halfmove_clock, board.fullmove_number));
+     s
+ }
++
++/// Study only: `probe <fens> <out> <threads> <nodes,...>`: static, quiescence and fresh searches of each FEN, White's view, engine units.
++pub(crate) fn handle_probe(cmd: &str) {
++    let a: Vec<String> = cmd.split_whitespace().map(|s| s.to_string()).collect();
++    let lines: Vec<String> = std::fs::read_to_string(&a[1]).unwrap().lines().map(|l| l.to_string()).collect();
++    let nodes: Vec<u64> = a[4].split(',').map(|x| x.parse().unwrap()).collect();
++    let next = AtomicU64::new(0);
++    let out = Mutex::new(BufWriter::new(File::create(&a[2]).unwrap()));
++    let spent = Mutex::new(vec![(0u64, 0f64); nodes.len() + 2]);
++    std::thread::scope(|sc| {
++        for _ in 0..a[3].parse::<usize>().unwrap() {
++            std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(sc, || {
++                QUIET_SEARCH.with(|q| q.set(true));
++                let mut board = Board::new();
++                let mut engine = crate::hugebox::HugeBox::new(EngineState::new());
++                engine.set_hash(DATAGEN_HASH_MB);
++                engine.own_book = false;
++                engine.threads = 1;
++                let mut mine = vec![(0u64, 0f64); nodes.len() + 2];
++                loop {
++                    let i = next.fetch_add(1, Ordering::Relaxed) as usize;
++                    let Some(l) = lines.get(i) else { break };
++                    let mut f = l.split('\t');
++                    let (id, fen) = (f.next().unwrap(), f.next().unwrap());
++                    let mut s = format!("{id}");
++                    for (k, n) in [u64::MAX, 0].iter().chain(&nodes).enumerate() {
++                        board.set_fen(fen);
++                        engine.clear_for_new_game();
++                        push_history(&board, &mut engine);
++                        let sign = if board.side_to_move == Color::White { 1 } else { -1 };
++                        let t = Instant::now();
++                        let v = match *n {
++                            u64::MAX => crate::eval::evaluate(&board) * sign,
++                            0 => crate::search::probe_quiescence(&mut board, &mut engine),
++                            n => {
++                                handle_go(&format!("go nodes {n}"), &mut board, &mut engine);
++                                mine[k].0 += engine.last_search_nodes;
++                                LAST_SEARCH_SCORE.with(|s| s.get())
++                            }
++                        };
++                        mine[k].1 += t.elapsed().as_secs_f64();
++                        s += &format!(" {}", v * sign);
++                    }
++                    writeln!(out.lock().unwrap(), "{s}").unwrap();
++                }
++                let mut sp = spent.lock().unwrap();
++                for (x, m) in sp.iter_mut().zip(&mine) {
++                    x.0 += m.0;
++                    x.1 += m.1;
++                }
++            }).unwrap();
++        }
++    });
++    println!("probe: {} positions, (nodes, thread seconds) static, qs, {:?}: {:?}", lines.len(), nodes, spent.lock().unwrap());
++}
++
++/// Writes a trainer record's pieces and side to move into `board`; nothing else of it is touched.
++fn put_record(board: &mut Board, r: &[u8]) {
++    const KINDS: [PieceType; 6] = [PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen, PieceType::King];
++    let mut occ = u64::from_le_bytes(r[..8].try_into().unwrap());
++    let mut n = 0;
++    board.squares = [None; 64];
++    board.bb.pieces = [[0; 6]; 2];
++    while occ != 0 {
++        let (p, sq) = (r[8 + n / 2] >> (4 * (n & 1)) & 15, occ.trailing_zeros() as usize);
++        let color = if p >> 3 == 0 { Color::White } else { Color::Black };
++        board.bb.pieces[color as usize][(p & 7) as usize] |= 1 << sq;
++        board.squares[sq] = Some(Piece { color, kind: KINDS[(p & 7) as usize] });
++        occ &= occ - 1;
++        n += 1;
++    }
++    board.bb.occ = [0, 1].map(|c| board.bb.pieces[c].iter().fold(0, |a, b| a | b));
++    board.side_to_move = if r[27] == 1 { Color::Black } else { Color::White };
++}
++
++/// Study only: `scorerecs <threads>`: a scoring server on stdin/stdout for the trainer. Asks: u32 n, then n 32-byte trainer
++/// records. Answers: n i16, the net's score from White's view in net units (the scale of the training labels). Ends at end of input.
++pub(crate) fn handle_scorerecs(cmd: &str, engine: &EngineState) {
++    use std::io::{Read, Write};
++    let threads: usize = cmd.split_whitespace().nth(1).map_or(1, |t| t.parse().unwrap());
++    let score = |(st, board): &mut (crate::nnue::NnueState, Board), r: &[u8]| -> i16 {
++        put_record(board, r);
++        let v = st.evaluate_loose(board);
++        (if r[27] == 1 { -v } else { v }).clamp(-32767, 32767) as i16
++    };
++    let mut states: Vec<_> = (0..threads).map(|_| (crate::nnue::NnueState::new(engine.active_net().expect("needs a net"), &Board::new()), Board::new())).collect();
++    let (mut inp, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());
++    let mut head = [0u8; 4];
++    let mut buf = Vec::new();
++    while inp.read_exact(&mut head).is_ok() {
++        buf.resize(u32::from_le_bytes(head) as usize * 32, 0);
++        inp.read_exact(&mut buf).unwrap();
++        let mut ans = vec![0u8; buf.len() / 16];
++        let part = (buf.len() / 32).div_ceil(threads).max(1);
++        std::thread::scope(|s| {
++            for ((st, r), a) in states.iter_mut().zip(buf.chunks(part * 32)).zip(ans.chunks_mut(part * 2)) {
++                s.spawn(move || r.chunks_exact(32).zip(a.chunks_exact_mut(2)).for_each(|(r, a)| a.copy_from_slice(&score(st, r).to_le_bytes())));
++            }
++        });
++        out.write_all(&ans).unwrap();
++        out.flush().unwrap();
++    }
++    std::process::exit(0);
++}
++
++/// Study only: `scorecheck <records>`: `scorerecs`' way against the engine's normal evaluation with a new state for every
++/// position, whose board comes from a FEN: nothing is carried from one position to the next there.
++pub(crate) fn handle_scorecheck(cmd: &str, engine: &EngineState) {
++    let recs = std::fs::read(cmd.split_whitespace().nth(1).unwrap()).unwrap();
++    let net = engine.active_net().expect("needs a net");
++    let (mut st, mut board, mut fresh) = (crate::nnue::NnueState::<crate::nnue::Active>::new(net.clone(), &Board::new()), Board::new(), Board::new());
++    let (mut n, mut bad, mut sum) = (0u64, 0u64, 0i64);
++    for r in recs.chunks_exact(32) {
++        put_record(&mut board, r);
++        let mut fen = board_to_fen(&board);
++        let side = if r[27] == 1 { "b" } else { "w" };
++        fen = format!("{} {side} - - 0 1", fen.split(' ').next().unwrap());
++        fresh.set_fen(&fen);
++        let (a, b) = (st.evaluate_loose(&board), crate::nnue::NnueState::<crate::nnue::Active>::new(net.clone(), &fresh).evaluate_board(&fresh));
++        n += 1;
++        sum += b.abs() as i64;
++        if a != b {
++            bad += 1;
++            if bad < 5 {
++                println!("{fen}: {a}, normal evaluation {b}");
++            }
++        }
++    }
++    println!("scorecheck: {n} records, {bad} differ, mean size {:.1}", sum as f64 / n as f64);
++}
+diff --git a/src/main.rs b/src/main.rs
+index b8dc65e3..13f91fc4 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1618,6 +1618,18 @@ fn uci_main() {
+             datagen::handle_datagen(cmd);
+             continue;
+         }
++        if cmd.starts_with("scorecheck ") {
++            datagen::handle_scorecheck(cmd, &engine);
++            continue;
++        }
++        if cmd.starts_with("scorerecs") {
++            datagen::handle_scorerecs(cmd, &engine);
++            continue;
++        }
++        if cmd.starts_with("probe ") {
++            datagen::handle_probe(cmd);
++            continue;
++        }
+         if cmd.starts_with("extract ") {
+             tune::handle_extract(cmd);
+             continue;
+diff --git a/src/nnue.rs b/src/nnue.rs
+index a15b952d..b70e301f 100644
+--- a/src/nnue.rs
++++ b/src/nnue.rs
+@@ -1955,6 +1955,29 @@ impl<L: Layout> NnueState<L> {
+         }
+     }
+ 
++    /// Study only (`scorerecs`): the score of `board` for the side to move, whose pieces and side were just written into it. The
++    /// accumulator comes from the finny table, the relation sums from the last position scored here (or, for a king on the
++    /// other half of the board, from the last one with it there), so neighbours of one game cost a few rows.
++    pub(crate) fn evaluate_loose(&mut self, board: &Board) -> i32 {
++        assert!(L::ROUTED && L::REFRESH, "only routed king layouts");
++        let stack = self.stack.get_mut();
++        stack.resize(2, Slot::EMPTY);
++        // The kings from the bitboards: the board's own note of their squares is not kept up here.
++        let bb = &board.bb.pieces;
++        let ctx = [Color::White, Color::Black].map(|p| {
++            let ksq = bb[p as usize][PieceType::King as usize].trailing_zeros().min(63) as u8;
++            routed_ctx::<L>(p, ksq, faced_npm::<L>(bb, p.opposite()))
++        });
++        stack[1] = Slot { ctx, refresh: [true; 2], bb: board.bb.pieces, ..Slot::EMPTY };
++        let accs = self.accs.get_mut();
++        if accs.len() < 2 {
++            // SAFETY: all-zero is a valid `Accumulator`.
++            *accs = unsafe { head::hot_table::<Accumulator>(2) };
++        }
++        self.top = 1;
++        self.evaluate_board(board)
++    }
++
+     /// The (materialised) accumulator of the current position.
+     #[cfg(test)]
+     pub(crate) fn current(&self) -> Accumulator {
+diff --git a/src/search.rs b/src/search.rs
+index ddf5abf5..b24d2016 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -3059,6 +3059,14 @@ fn no_king_or_pawn_move(board: &mut Board, moves: &mut Vec<Move>) -> bool {
+     moves.is_empty()
+ }
+ 
++/// Study only (`probe`): quiescence search of a position, full window, for the side to move.
++pub(crate) fn probe_quiescence(board: &mut Board, engine: &mut EngineState) -> i32 {
++    let key = board_hash(board, &engine.zobrist);
++    let mut rep_stack = vec![key];
++    let mut search = Search::new(None);
++    quiescence(board, -INF, INF, &mut search, engine, &mut rep_stack, key, 0, None, None)
++}
++
+ fn quiescence(
+     board: &mut Board,
+     mut alpha: i32,
