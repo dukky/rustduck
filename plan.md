@@ -59,7 +59,7 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Open work: who has it and what it waits for (28 Dec 23:20 UTC)
 
-- UCI analysis (`uci-analysis-multipv-mate`): full searched continuations, opt-in MultiPV and a separate bounded `go mate N` solver. Before merge, compare default single-line throughput against main in alternating runs on a machine available for measurements. Use the fixed-depth node count to check search identity.
+- UCI analysis (`uci-analysis-multipv-mate`, `548fca40` vs `612a0415`): full searched continuations, opt-in MultiPV and a separate bounded `go mate N` solver. Single-thread native Ryzen 9600X bench matched at depth 9 (109,426 nodes) and 14 (1,913,192 nodes). Across 18 interleaved depth-14 blocks, default NPS was −0.50% (95% block bootstrap −4.61% to +4.29%). In 12 counter blocks, user instructions rose 0.10% and user cycles changed −0.78% (−4.16% to +3.39%). Identical-binary controls also drifted in wall time and cycles, so a small throughput cost remains unresolved. At depth 12, explicit `MultiPV=3` took 2.22–4.39× the nodes of `MultiPV=1` on three example positions.
 
 [Codex evening review for Claude, 29 December](docs/threat-net-evening-audit-2026-12-29.md) — **check the pruning margins used to fit the position selector and the old net used for the validation comparison.** Selected positions beat random by +22.6 [+4.3, +40.6] with free help, short of the +25 bar. Keep that verdict. The review proposes a fresh test if engine-recorded decisions improve the selector, and a prospective check of the M2 metric. No new runs requested.
 
