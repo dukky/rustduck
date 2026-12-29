@@ -1,21 +1,19 @@
 {
   "pending": [
     {
-      "branch": "main",
-      "mode": "ladder",
+      "branch": "time-tilt-1229",
+      "mode": "ltc",
       "front": true
     }
   ],
   "current": {
-    "branch": "time-tilt-1229",
-    "mode": "ltc",
-    "passed_over": 1,
-    "test_id": "q-time-tilt-1229-1229-0733",
-    "sha": "ffe2297d86671db029d082fb12770703eabc8cec",
-    "base_sha": "396f0e93827d893aab7a550c5b4764681431c23e",
-    "started": "2026-12-29T07:33:25Z",
-    "bench": 109426,
-    "evalhash": "1ccf2ef0d3778df2+458a1c7420516e9d"
+    "branch": "main",
+    "mode": "ladder",
+    "front": true,
+    "test_id": "q-ladder-1229-1320",
+    "sha": "97dd16a0f7976d60f4dcff41cf1e63d70296339c",
+    "base_sha": "97dd16a0f7976d60f4dcff41cf1e63d70296339c",
+    "started": "2026-12-29T13:20:26Z"
   },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
@@ -257,5 +255,11 @@
     "b3c5eae74c690ab06b8961f89792edf554ca07fd",
     "97dd16a0f7976d60f4dcff41cf1e63d70296339c",
     "66aff91d7f03e3424b8b2b8bdd6d297f59e9ec5e"
+  ],
+  "cancel_sweep": [
+    {
+      "prefix": "SPRT q-time-tilt-1229-1229-0733 ",
+      "until": "2026-12-30T01:20:19Z"
+    }
   ]
 }
