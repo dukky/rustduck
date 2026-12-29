@@ -81,7 +81,7 @@ Arms and options: `research/judge-check-1229/arms.txt`. Halves X and Y: by turns
 - **The fit, corrected on the pilot and before the main run** (14:21 UTC). As first written it treats the noisy gain as the known side and pulls the factor towards zero. Now: gain = a × (true Elo + own scatter t) + chance,
   true Elo shrunk by the match's error, b = 0.01/a. On made-up data with 1/20 of the pilot's variance it returns b = 3 and 5 and scatters of 0 to 20 as put in (`simfit.py`; 25 trials each). Bars unchanged. Weightings are compared by the likelihood of the Elos given the gains.
 
-# Results (29 December, 19:55 UTC)
+# Results (29 December, 19:50 UTC)
 
 **The measure points the right way but is far too coarse, and its factor was too small.** 0.01 hundredths of a point a move is worth **7.7 Elo [6.3, 10.0]** in fixed-node games, not 5.
 At 4,250 positions one comparison is only good to about ±56 Elo. The bar for closing ideas (scatter beyond chance at most 5 Elo) is not shown to be met: best estimate 0, but up to 10 fits.
@@ -177,7 +177,7 @@ The conversion for the thread rows is the 100,000-node one; at 5.0 the figures s
 
 ## Limits
 - Tables are empty at every move; in games they are warm.
-- Many Elo figures of search parts are themselves ±12. Pairs share arms (11 with one base, 9 with one net); the covariance is in the fit.
+- Many Elo figures of search parts are themselves ±12. Pairs share arms (15 with one base, 10 with one net); the covariance is in the fit.
 - The bars' second half, "no family differs by more than a third", cannot be decided with this many positions.
 - To finish the planned set, run `main.sh` in `~/judge1229` on the server again; it skips finished blocks. About 5 hours for ±37 instead of ±56 Elo a pair. I would not: the reading would not change.
 
