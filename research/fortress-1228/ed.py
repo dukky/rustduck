@@ -1,0 +1,8 @@
+s=open("play.py").read()
+s=s.replace("strong,nodes=10000):\n    \"\"\"","strong,nodes=10000,res=600):\n    \"\"\"").replace("(wv>=600)-(wv<=-600)","(wv>=res)-(wv<=-res)")
+s=s.replace("strong,nodes=10000):\n    o=[","strong,nodes=10000,res=600):\n    o=[").replace("strong,nodes) for i","strong,nodes,res) for i")
+s=s.replace("3BK3","3RK3").replace("locked+B","locked+R").replace("nm!=\x27Penrose\x27)","nm!=\x27Penrose\x27,10000,99999)")
+s=s.replace("    J=[(","    A=[g for g in G if g[\x27r\x27]==1 and g[\x27term\x27]==\x27adjudication\x27 and g[\x27pl\x27][-1][4]>5];R.shuffle(A)\n    J=[(",1).replace("R.shuffle(J);J+=","J+=[(\x27a\x27,g) for g in A[:120]];R.shuffle(J);J+=")
+s=s.replace("(strong if k==","(adj if k==\x27a\x27 else strong if k==")
+s=s.replace("def weak(e,g):","def adj(e,g):\n    us=chess.Board(g[\x27pl\x27][0][0]).turn==bool(g[\x27pl\x27][0][3]);return dict(id=g[\x27id\x27],opp=g[\x27opp\x27],kind=\x27adj\x27,end=g[\x27end\x27],a=many(e,g[\x27end\x27],2,g[\x27id\x27]+\x27E\x27,us,us,10000,99999))\ndef weak(e,g):")
+open("play.py","w").write(s)
