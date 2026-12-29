@@ -245,6 +245,29 @@ fn scale_static_eval(board: &Board, raw: i32, p: &SearchParams) -> i32 {
     raw * (p.rule50_div - clock) / p.rule50_div
 }
 
+/// Values of a position not in check by the old and the new net (0 for a net
+/// nothing reads): as the net gives them, and with their correction. The hash
+/// table's value field is not read: it could only say what one net said, and
+/// the evaluation is a pure function of the position (kept by `eval_cache`,
+/// one table for each net), so reading it or not cannot change a search.
+#[inline(always)]
+fn both_values(engine: &mut EngineState, board: &Board, key: u64, idx: &CorrIdx) -> ([i32; 2], [i32; 2]) {
+    let active = twonets::active();
+    let (mut raw, mut ce) = ([0; 2], [0; 2]);
+    for n in 0..2 {
+        if active[n] {
+            raw[n] = engine.eval_cache.eval(board, key, n);
+            let scaled = scale_static_eval(board, raw[n], &engine.search_params);
+            ce[n] = match twonets::corr_mode() {
+                0 => engine.corr[n].apply(idx, scaled),
+                1 => scaled.clamp(-CORR_EVAL_BOUND, CORR_EVAL_BOUND),
+                _ => engine.corr[1 - n].apply(idx, scaled),
+            };
+        }
+    }
+    (raw, ce)
+}
+
 /// Folds a finished negamax node into the correction history, when its
 /// result says something about the static eval's error (see above).
 #[allow(clippy::too_many_arguments)]
@@ -255,7 +278,7 @@ fn update_correction(
     depth: i32,
     best: i32,
     best_move: Option<Move>,
-    corr_eval: i32,
+    corr_evals: [i32; 2],
     bound: Bound,
 ) {
     // Tablebase and mate scores say who wins, not how far the eval is off.
@@ -265,12 +288,19 @@ fn update_correction(
     if best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)) {
         return;
     }
-    match bound {
-        Bound::Lower if best <= corr_eval => return,
-        Bound::Upper if best >= corr_eval => return,
-        _ => {}
+    // Each table by its own net's corrected value: whether the result says
+    // anything about it, and by how much, is a question of that net.
+    let active = twonets::active();
+    for n in 0..2 {
+        let corr_eval = corr_evals[n];
+        match bound {
+            _ if !active[n] => continue,
+            Bound::Lower if best <= corr_eval => continue,
+            Bound::Upper if best >= corr_eval => continue,
+            _ => {}
+        }
+        engine.corr[n].update(idx, depth, best - corr_eval);
     }
-    engine.corr.update(idx, depth, best - corr_eval);
 }
 
 // Stop requests from the stdin reader (uci.rs). Each `go` the reader forwards
@@ -1394,8 +1424,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             return Some(book);
         }
     }
-    // Refresh the NNUE accumulators for this search or detach them for HCE.
-    board.attach_nnue(engine.active_net());
+    // Refresh the accumulators of the nets this search reads.
+    board.attach_both(engine.nnue_net.clone().expect("a net"), engine.old_net.clone());
 
     // Timed and infinite searches deepen until stopped; a bare `go` keeps the old fixed depth.
     let timed = movetime.is_some() || wtime.is_some() || btime.is_some() || node_limit.is_some();
@@ -1869,10 +1899,7 @@ fn search_root(
     search.static_evals[0] = if board.is_in_check(board.side_to_move) {
         NO_EVAL
     } else {
-        let raw = root_entry
-            .and_then(|e| e.static_eval())
-            .unwrap_or_else(|| engine.eval_cache.eval(board, key));
-        let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
+        let corr = both_values(engine, board, key, &CorrIdx::new(board, None)).1[twonets::net(twonets::RED)];
         tt_refine_eval(root_entry, corr, 0, board.halfmove_clock)
     };
     order_moves(
@@ -2080,7 +2107,7 @@ fn negamax(
 
     if ply >= MAX_PLY - 1 {
         cold_path();
-        return eval_for_side(board);
+        return engine.eval_cache.eval(board, key, twonets::net(twonets::QS));
     }
 
     if board.halfmove_clock >= 100 {
@@ -2250,16 +2277,18 @@ fn negamax_body(
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
-    let raw_static_eval = corr_idx.map(|ci| {
-        engine.corr.prefetch(&ci);
-        tt_entry
-            .and_then(|entry| entry.static_eval())
-            .unwrap_or_else(|| engine.eval_cache.eval(board, key))
-    });
-    let corr_eval = raw_static_eval
-        .zip(corr_idx)
-        .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
-    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
+    let values = corr_idx.map(|ci| both_values(engine, board, key, &ci));
+    let raw_static_eval = values.map(|(raw, _)| raw[twonets::net(twonets::QS)]);
+    let corr_eval = values.map(|(_, ce)| ce);
+    let refined = corr_eval.map(|ce| ce.map(|v| tt_refine_eval(tt_entry, v, ply, board.halfmove_clock)));
+    if twonets::dumping() {
+        if let (Some((raw, ce)), Some(se), None) = (values, refined, excluded) {
+            twonets::dump(if pv_node { 'P' } else { 'N' }, key, depth, ply, alpha, beta, raw, ce, se, board);
+        }
+    }
+    // The value as each use sees it.
+    let value_for = |u: usize| refined.map(|se| se[twonets::net(u)]);
+    let static_eval = value_for(twonets::RED);
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -2270,7 +2299,7 @@ fn negamax_body(
     };
 
     let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
-    if let Some(se) = static_eval {
+    if let Some(se) = value_for(twonets::RFP) {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
                 crate::tunables::razor_margin_d1()
@@ -2315,7 +2344,7 @@ fn negamax_body(
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
-        if has_non_pawn && static_eval.is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
+        if has_non_pawn && value_for(twonets::NULL).is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
             let old_fullmove = board.fullmove_number;
@@ -2390,7 +2419,7 @@ fn negamax_body(
                 e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
             })
             .unwrap_or(false);
-        if let (false, Some(se)) = (tt_says_no, static_eval) {
+        if let (false, Some(se)) = (tt_says_no, value_for(twonets::PROB)) {
             cold_path();
             let see_threshold = probcut_beta - se;
             board.generate_legal_moves(true, &mut search.move_buf);
@@ -2511,7 +2540,7 @@ fn negamax_body(
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
         && crate::tunables::lmp_hist_mul_16() == 0;
-    let node_futility = static_eval.map_or(i32::MAX, |se| {
+    let node_futility = value_for(twonets::FUT).map_or(i32::MAX, |se| {
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
@@ -2697,7 +2726,7 @@ fn negamax_body(
             } else {
                 0
             };
-            let futility_value = static_eval.map_or(i32::MAX, |se| {
+            let futility_value = value_for(twonets::FUT).map_or(i32::MAX, |se| {
                 se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full) + history_margin
             });
             if futility_value <= alpha {
@@ -2780,9 +2809,6 @@ fn negamax_body(
         }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
-            st.prefetch_pending();
-        }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
@@ -2836,7 +2862,7 @@ fn negamax_body(
                     improving,
                     // The child evaluates itself from the same cache entry anyway.
                     near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                        && -engine.eval_cache.eval(board, child_key, twonets::net(twonets::RED)) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
@@ -3130,17 +3156,16 @@ fn quiescence(
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
-    let raw_static_eval = corr_idx.map(|ci| {
-        engine.corr.prefetch(&ci);
-        tt_entry
-            .and_then(|entry| entry.static_eval())
-            .unwrap_or_else(|| engine.eval_cache.eval(board, key))
-    });
+    let values = corr_idx.map(|ci| both_values(engine, board, key, &ci));
+    let raw_static_eval = values.map(|(raw, _)| raw[twonets::net(twonets::QS)]);
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
-    let static_eval = raw_static_eval
-        .zip(corr_idx)
-        .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
-        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+    let refined = values.map(|(_, ce)| ce.map(|v| tt_refine_eval(tt_entry, v, ply, board.halfmove_clock)));
+    if twonets::dumping() {
+        if let (Some((raw, ce)), Some(se)) = (values, refined) {
+            twonets::dump('Q', key, 0, ply, alpha, beta, raw, ce, se, board);
+        }
+    }
+    let static_eval = refined.map(|se| se[twonets::net(twonets::QS)]);
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3202,9 +3227,6 @@ fn quiescence(
 
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
-            st.prefetch_pending();
-        }
         rep_stack.push(child_key);
         let score = -quiescence(board, -beta, -alpha, search, engine, rep_stack, child_key, ply + 1, None, Some(mv));
         rep_stack.pop();
@@ -4820,7 +4842,7 @@ mod tests {
                 for _ in 0..5 {
                     update_correction(&mut engine, &board, &idx, 8, best, None, 0, bound);
                 }
-                engine.corr.apply(&idx, 0)
+                engine.corr[1].apply(&idx, 0)
             };
             for wdl in [2, -2] {
                 for ply in [1, MAX_PLY - 1] {

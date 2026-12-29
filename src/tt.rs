@@ -344,7 +344,11 @@ pub(crate) struct Zobrist {
 
 impl Zobrist {
     pub(crate) fn new() -> Self {
+        // Control: the same engine under another hash seed.
         let mut seed = 0x9e3779b97f4a7c15u64;
+        if let Ok(s) = crate::env_var("ZSEED") {
+            seed ^= splitmix64(&mut s.parse::<u64>().expect("RUSTDUCK_ZSEED"));
+        }
         let mut piece = [[0u64; 64]; 12];
         for p in 0..12 {
             for sq in 0..64 {

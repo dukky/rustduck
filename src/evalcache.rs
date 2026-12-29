@@ -43,19 +43,29 @@ pub(crate) struct EvalCache {
     /// miss the TLB. At 8 MB, 8.4% of NNUE evals in 12M-node searches
     /// recomputed a position evicted earlier in the same search; at 32 MB
     /// 3.6% (docs/research-2026-12-12-eval-less.md).
-    entries: crate::hugemem::HashTable<Entry>,
+    entries: [crate::hugemem::HashTable<Entry>; 2],
+    /// (new - old, position) of the positions seen last, for the control `Stranger`.
+    strangers: Vec<(u64, i32)>,
     /// Pawn-structure memo consulted on eval-cache misses (exact; see eval.rs).
     pawns: PawnTable,
+}
+
+/// The old net's eval for the side to move, in engine units.
+#[inline(always)]
+fn old_for_side(board: &Board) -> i32 {
+    let st = board.onnue.as_deref().expect("the old net is attached");
+    st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) / crate::eval::NNUE_EVAL_DIV
 }
 
 impl EvalCache {
     pub(crate) fn new() -> Self {
         // SAFETY: the all-zero `Entry` is `Entry::EMPTY`.
-        Self { entries: unsafe { crate::hugemem::HashTable::zeroed(EVAL_CACHE_SIZE) }, pawns: PawnTable::new() }
+        Self { entries: [0; 2].map(|_| unsafe { crate::hugemem::HashTable::zeroed(EVAL_CACHE_SIZE) }), strangers: vec![(0, 0); 1024], pawns: PawnTable::new() }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.entries.all_mut().fill(Entry::EMPTY);
+        self.entries.iter_mut().for_each(|e| e.all_mut().fill(Entry::EMPTY));
+        self.strangers.fill((0, 0));
         self.pawns.clear();
     }
 
@@ -63,7 +73,7 @@ impl EvalCache {
     /// is made, so the child's probe does not stall). A pure hint.
     #[inline(always)]
     pub(crate) fn prefetch(&self, key: u64) {
-        let ptr = self.entries.at(key) as *const Entry;
+        let ptr = self.entries[1].at(key) as *const Entry;
         #[cfg(target_arch = "aarch64")]
         // SAFETY: PRFM is a hint; it never faults or writes memory.
         unsafe {
@@ -80,27 +90,37 @@ impl EvalCache {
 
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
-    pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
-        match self.entries.at(key).get(key) {
+    pub(crate) fn eval(&mut self, board: &Board, key: u64, net: usize) -> i32 {
+        match self.entries[net].at(key).get(key) {
             Some(eval) => eval,
-            None => self.miss(board, key),
+            None => self.miss(board, key, net),
         }
     }
 
     /// Evaluate and store. Out of line, so a hit runs without the
     /// evaluator's stack frame and register saves.
     #[inline(never)]
-    fn miss(&mut self, board: &Board, key: u64) -> i32 {
+    fn miss(&mut self, board: &Board, key: u64, net: usize) -> i32 {
         // NNUE evals are a pure function of piece placement and side to move
         // too, so they are memoised the same way (the cache is cleared
         // whenever the evaluator changes). The search consumes side-to-move
         // evals, which is what the net gives.
-        let eval = match &board.nnue {
-            Some(st) => nnue_for_side(board, st),
-            None => eval_for_side_cached(board, &mut self.pawns),
+        let mut eval = if net == 0 {
+            old_for_side(board)
+        } else {
+            match &board.nnue {
+                Some(st) => nnue_for_side(board, st),
+                None => eval_for_side_cached(board, &mut self.pawns),
+            }
         };
+        if net == 1 && crate::twonets::STRANGER.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            let old = self.eval(board, key, 0);
+            let slot = &mut self.strangers[(key >> 40) as usize & 1023];
+            let other = std::mem::replace(slot, (key, eval - old)).1;
+            eval = old + other;
+        }
         if let Ok(e) = i16::try_from(eval) {
-            *self.entries.at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
+            *self.entries[net].at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
         }
         eval
     }

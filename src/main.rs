@@ -10,6 +10,10 @@ mod hugebox;
 mod hugemem;
 mod movegen;
 mod nnue;
+#[path = "old/nnue.rs"]
+#[allow(dead_code)]
+mod onnue;
+mod twonets;
 mod picklist;
 mod psqt;
 mod rel;
@@ -401,6 +405,8 @@ struct Board {
     /// NNUE accumulator stack; `None` (the default) costs one branch per
     /// make/undo and leaves the HCE path untouched.
     nnue: Option<Box<nnue::NnueState>>,
+    /// The net before, with accumulators of its own.
+    onnue: Option<Box<onnue::NnueState>>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -461,6 +467,7 @@ impl Board {
             hce_live: true,
             bb: bitboard::BoardBB::default(),
             nnue: None,
+            onnue: None,
         };
         b.set_startpos();
         b
@@ -622,6 +629,10 @@ impl Board {
             st.refresh(self);
             self.nnue = Some(st);
         }
+        if let Some(mut st) = self.onnue.take() {
+            st.refresh(self);
+            self.onnue = Some(st);
+        }
     }
 
     /// Attach (refreshing from scratch) or detach the NNUE accumulators.
@@ -637,6 +648,21 @@ impl Board {
                 st
             }
             _ => Box::new(nnue::NnueState::new(n, self)),
+        });
+    }
+
+    /// Attach the nets some use reads, and only those.
+    fn attach_both(&mut self, new: std::sync::Arc<nnue::Network>, old: std::sync::Arc<onnue::Network>) {
+        let [use_old, use_new] = twonets::active();
+        self.attach_nnue(use_new.then_some(new));
+        self.hce_live = false;
+        let had = self.onnue.take();
+        self.onnue = use_old.then(|| match had {
+            Some(mut st) if st.uses(&old) => {
+                st.refresh(self);
+                st
+            }
+            _ => Box::new(onnue::NnueState::new(old, self)),
         });
     }
 
@@ -858,6 +884,10 @@ impl Board {
             st.push_move(self, mv);
             self.nnue = Some(st);
         }
+        if let Some(mut st) = self.onnue.take() {
+            st.push_move(self, mv);
+            self.onnue = Some(st);
+        }
         let moving_piece = self.squares[mv.from() as usize].unwrap();
         let mut captured = self.squares[mv.to() as usize];
         let mut captured_sq = if captured.is_some() { mv.to() } else { NO_SQUARE };
@@ -968,6 +998,9 @@ impl Board {
 
     fn undo_move(&mut self, mv: Move, undo: Undo) {
         if let Some(st) = self.nnue.as_mut() {
+            st.pop();
+        }
+        if let Some(st) = self.onnue.as_mut() {
             st.pop();
         }
         self.side_to_move = self.side_to_move.opposite();
@@ -1209,7 +1242,9 @@ struct EngineState {
     capture_history: CaptureHistoryTable,
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
     pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
-    corr: hugebox::HugeBox<search::CorrectionHistory>,
+    /// One per net: each learns the error of its own net only.
+    corr: [hugebox::HugeBox<search::CorrectionHistory>; 2],
+    old_net: std::sync::Arc<onnue::Network>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
     searches_since_decay: u8,
@@ -1250,6 +1285,8 @@ struct EngineState {
 /// The file as committed: plain i16 or the compact 8-bit form
 /// (`nnue::unpack_i8`); `EMBEDDED_NET` is always the plain i16 bytes (without relation rows, `crate::rel`).
 pub(crate) const EMBEDDED_NET_FILE: &[u8] = include_bytes!("../net/nnue.bin");
+
+pub(crate) const OLD_NET_FILE: &[u8] = include_bytes!("../net/old.bin");
 
 /// The embedded net as plain little-endian i16 bytes (unpacked once if the
 /// file is in the compact 8-bit form). The engine itself decodes
@@ -1294,7 +1331,8 @@ impl EngineState {
             capture_history: [[[[0; 6]; 64]; 6]; 2],
             // SAFETY: all-zero is a valid table of integers.
             pawn_history: unsafe { hugebox::HugeBox::zeroed() },
-            corr: search::CorrectionHistory::new_boxed(),
+            corr: [search::CorrectionHistory::new_boxed(), search::CorrectionHistory::new_boxed()],
+            old_net: std::sync::Arc::new(onnue::Network::embedded()),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
             searches_since_decay: 0,
@@ -1360,7 +1398,7 @@ impl EngineState {
         self.continuation_history = [[[0; 64]; 6]; 768];
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
-        self.corr.clear();
+        self.corr.iter_mut().for_each(|c| c.clear());
         self.searches_since_decay = 0;
     }
 
@@ -1426,6 +1464,7 @@ impl EngineState {
             capture_history: self.capture_history,
             pawn_history: self.pawn_history.clone(),
             corr: self.corr.clone(),
+            old_net: self.old_net.clone(),
             search_params: self.search_params,
             lmr_table: self.lmr_table,
             searches_since_decay: 0,
@@ -1498,6 +1537,11 @@ fn uci_options(tune: bool) -> String {
         "option name BookFile type string default\n",
         "option name EvalFile type string default\n",
         "option name UseNNUE type check default true\n",
+        "option name Uses type string default 111111\n",
+        "option name CorrMode type spin default 0 min 0 max 2\n",
+        "option name Stranger type spin default 0 min 0 max 1\n",
+        "option name BothNets type spin default 0 min 0 max 1\n",
+        "option name Dump type spin default 0 min 0 max 1000000000\n",
         "option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10\n",
         "option name SyzygyPath type string default <empty>\n",
         "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n",
