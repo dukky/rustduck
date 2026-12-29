@@ -1123,3 +1123,4 @@
 {"branch": "time-tilt-1229", "logged_at": "2026-12-29T13:20:23Z", "mode": "ltc", "outcome": "preempted", "reason": "a front item with --preempt was added", "test_id": "q-time-tilt-1229-1229-0733"}
 {"branch": "main", "logged_at": "2026-12-29T13:20:26Z", "mode": "ladder", "outcome": "dispatched", "priority": {"rule": "scheduled"}, "sha": "97dd16a0f7976d60f4dcff41cf1e63d70296339c", "test_id": "q-ladder-1229-1320"}
 {"branch": "time-tilt-1229", "logged_at": "2026-12-29T13:21:08Z", "mode": "ltc", "outcome": "removed", "reason": "queue.py remove"}
+{"branch": "main", "ci": [3719.7, 3743.5], "elo": null, "elo_ci95": null, "games": 600, "llr": null, "logged_at": "2026-12-29T14:43:07Z", "mode": "ladder", "outcome": "ladder-logged", "rating": 3731.6, "sha": "97dd16a0f7976d60f4dcff41cf1e63d70296339c", "test_id": "q-ladder-1229-1320", "verdict": "ladder"}
