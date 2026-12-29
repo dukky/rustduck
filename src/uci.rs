@@ -262,6 +262,7 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
             "lmrmindepth" => engine.search_params.lmr_min_depth = v.clamp(1, 12),
             "lmrextradepth" => engine.search_params.lmr_extra_depth = v.clamp(1, 16),
             "tmopponentclockpct" => engine.search_params.tm_opponent_clock_pct = v.clamp(-50, 50),
+            "tmlatetilt" => engine.search_params.tm_late_tilt = (v.max(0) as u64).min(200),
             "rule50div" => engine.search_params.rule50_div = v.clamp(101, 2000),
             _ => {
                 // SPSA builds (`--features tune`): the table depends on two of them.

@@ -1163,6 +1163,8 @@ struct SearchParams {
     tm_base_pct: u64,
     // Soft-budget response to the effective clock gap, in percent.
     tm_opponent_clock_pct: i32,
+    /// Percent of the late tilt of the time schedule, see `late_tilt` in search.rs (0 = off).
+    tm_late_tilt: u64,
     // Static eval * (rule50_div - halfmove clock) / rule50_div (search.rs scale_static_eval).
     rule50_div: i32,
 }
@@ -1193,6 +1195,7 @@ impl Default for SearchParams {
             node_tm_scale: 75,
             tm_base_pct: 131,
             tm_opponent_clock_pct: 29,
+            tm_late_tilt: 0,
             rule50_div: 180,
         }
     }
@@ -1531,6 +1534,7 @@ fn uci_options(tune: bool) -> String {
         add("NodeTmScale", "spin", p.node_tm_scale.to_string(), " min 50 max 300");
         add("TmBasePct", "spin", p.tm_base_pct.to_string(), " min 50 max 200");
         add("TmOpponentClockPct", "spin", p.tm_opponent_clock_pct.to_string(), " min -50 max 50");
+        add("TmLateTilt", "spin", p.tm_late_tilt.to_string(), " min 0 max 200");
         add("Rule50Div", "spin", p.rule50_div.to_string(), " min 101 max 2000");
         out += &tunables::uci_options();
     }

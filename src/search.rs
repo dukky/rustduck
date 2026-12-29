@@ -1422,6 +1422,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             opponent_time.map(|ms| (ms, opponent_inc)),
             engine.search_params.tm_opponent_clock_pct,
         );
+        // A sudden-death schedule only: with movestogo the period is known.
+        let soft = if movestogo.is_none() {
+            late_tilt(soft, board.fullmove_number, engine.search_params.tm_late_tilt).min(hard)
+        } else {
+            soft
+        };
         (Some(soft), Some(Instant::now() + Duration::from_millis(hard)))
     } else {
         (None, None)
@@ -1804,6 +1810,14 @@ fn allows_threefold(board: &mut Board, engine: &EngineState, key: u64, mv: Move)
         });
     board.undo_move(mv, undo);
     found
+}
+
+/// The soft target moved from the opening to the middlegame: at `tilt` 100 it
+/// is 60% of the schedule up to move 8, growing by 1.6 points a move to 156%.
+fn late_tilt(soft: u64, fullmove: u32, tilt: u64) -> u64 {
+    let turn = i64::from(fullmove.saturating_sub(8).min(60));
+    let pct = 1000 + (16 * turn - 400) * tilt as i64 / 100;
+    (soft as i64 * pct.max(100) / 1000).max(1) as u64
 }
 
 /// Soft target and hard limit in ms for a clock search. The soft target is
