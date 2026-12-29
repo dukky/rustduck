@@ -2675,7 +2675,7 @@ fn negamax_body(
     futile_node &= node_futility <= alpha;
 
     loop {
-        if depth >= search.split_depth && idx > 0 {
+        if depth >= search.split_depth && idx > 0 && search.seat.wants(depth) {
             let node = shared::Node {
                 depth, beta, ply, key, prev_move, cut_node, pv_node, tt_pv, in_check, improving, full, static_eval, node_futility, killers,
                 counter_move, pawn_slot, excluded,

@@ -15,7 +15,7 @@ class E2(Eng):
     def ask(s,p,l): s.last=(p,l); s.w('position '+p); s.w('go '+l)
 def eng(t): return E2('./'+b,[('Hash',16),('Threads',t),('Move Overhead',0)]+O)
 # known results: mate in n (side to move), mated, forced draws
-K=[('fen 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1','mate',1),('fen 7k/8/5K2/6Q1/8/8/8/8 w - - 0 1','mate',2),
+K=[('fen 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1','mate',1),('fen 7k/8/5K2/6Q1/8/8/8/8 w - - 0 1','mate',1),
 ('fen r1bq2r1/b4pk1/p1pp1p2/1p2pP2/1P2P1PB/3P4/1PPQ2P1/R3K2R w - - 0 1','mate',2),('fen 8/8/8/8/8/4k3/4p3/4K3 b - - 0 1',None,None),
 ('fen 8/8/8/4k3/8/8/4K3/7N w - - 0 1','cp',0),('fen 7k/5Q2/8/8/8/8/8/K7 b - - 0 1','draw',0),('fen 8/8/8/8/8/2k5/2p5/2K5 w - - 0 1','draw',0),
 ('fen r5rk/5p1p/5R2/4B3/8/8/7P/7K w - - 0 1','mate',3),('fen 2q3k1/5ppp/8/8/8/8/5PPP/1R4K1 w - - 99 80','cp',0)]

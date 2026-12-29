@@ -38,6 +38,14 @@ pub(crate) static CROWD: AtomicI32 = AtomicI32::new(4);
 pub(crate) static CUT_MOVES: AtomicI32 = AtomicI32::new(1);
 /// Least depth at which the root is opened (0 = never).
 pub(crate) static ROOT_DEPTH: AtomicI32 = AtomicI32::new(5);
+/// Preference against points below an expected cut node whose moves are being
+/// searched side by side, per such node (1/8 ply): one of them may end it all.
+pub(crate) static DOUBT: AtomicI32 = AtomicI32::new(0);
+/// Nodes below this depth are opened only while some thread looks for work.
+pub(crate) static EAGER: AtomicI32 = AtomicI32::new(0);
+/// Most threads in a point: 1 + depth * this / 8 (0 = no limit). Small nodes
+/// have small jobs, and their lock gets busy.
+pub(crate) static CAP: AtomicI32 = AtomicI32::new(0);
 pub(crate) static STATS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set(name: &str, v: i32) -> bool {
@@ -55,6 +63,9 @@ pub(crate) fn set(name: &str, v: i32) -> bool {
         "treeallbonus" => &ALL_BONUS,
         "treecrowd" => &CROWD,
         "treecutmoves" => &CUT_MOVES,
+        "treedoubt" => &DOUBT,
+        "treeeager" => &EAGER,
+        "treecap" => &CAP,
         "treerootdepth" => &ROOT_DEPTH,
         _ => return false,
     };
@@ -153,6 +164,9 @@ impl Drop for Held<'_> {
 #[repr(align(128))]
 struct Adverts([AtomicI32; LEVELS]);
 
+#[repr(align(128))]
+struct Hungry(AtomicI32);
+
 #[derive(Default)]
 #[repr(align(128))]
 pub(super) struct Counts {
@@ -176,7 +190,12 @@ pub(super) struct Team {
     stop_on_input_close: bool,
     split_depth: i32,
     all_bonus: i32,
+    eager: i32,
+    /// Threads looking for work.
+    hungry: Hungry,
+    cap: i32,
     crowd: i32,
+    doubt: i32,
     cut_moves: usize,
 }
 
@@ -218,7 +237,11 @@ impl Team {
             stop_on_input_close,
             split_depth: SPLIT_DEPTH.load(Relaxed),
             all_bonus: ALL_BONUS.load(Relaxed),
+            eager: EAGER.load(Relaxed),
+            hungry: Hungry(AtomicI32::new(0)),
+            cap: CAP.load(Relaxed),
             crowd: CROWD.load(Relaxed),
+            doubt: DOUBT.load(Relaxed),
             cut_moves: CUT_MOVES.load(Relaxed).max(1) as usize,
         }
     }
@@ -262,6 +285,12 @@ impl Seat {
     pub(super) fn team(&self) -> Option<&'static Team> {
         // SAFETY: the team outlives the search it is set for (`seat`).
         unsafe { self.team.as_ref() }
+    }
+
+    /// Whether a node of this depth is worth opening now.
+    #[inline]
+    pub(super) fn wants(&self, depth: i32) -> bool {
+        self.team().is_some_and(|t| depth >= t.eager || t.hungry.0.load(Relaxed) > 0)
     }
 
     /// The search ended, or a node above the current one was cut off.
@@ -392,6 +421,7 @@ pub(super) fn split(
         let start = Instant::now();
         let mut helped = 0;
         let mut spins = 0u32;
+        team.hungry.0.fetch_add(1, Relaxed);
         while p.inside.load(Acquire) > 1 {
             if !search.stop && !cut_above(p) {
                 let t = Instant::now();
@@ -408,6 +438,7 @@ pub(super) fn split(
             }
             std::hint::spin_loop();
         }
+        team.hungry.0.fetch_sub(1, Relaxed);
         team.counts[me].wait_ns.fetch_add((start.elapsed().as_nanos() as u64).saturating_sub(helped), Relaxed);
     }
     search.seat.open -= 1;
@@ -428,11 +459,21 @@ pub(super) fn split(
 fn advertise(team: &Team, owner: usize, level: usize, p: &Point, inside: i32) {
     // SAFETY: under the lock.
     let (n, idx) = unsafe { (&*p.node.get(), (*p.common.get()).idx) };
-    let want = if !p.more.load(Relaxed) || n.cut_node && idx < team.cut_moves {
+    let mut doubts = 0;
+    if team.doubt != 0 {
+        let mut q = p.parent.load(Relaxed) as *const Point;
+        // SAFETY: the point is open, and so are those above it.
+        while let Some(r) = unsafe { q.as_ref() } {
+            // SAFETY: fixed while the point is open.
+            doubts += (unsafe { (*r.node.get()).cut_node } && r.inside.load(Relaxed) > 1) as i32;
+            q = r.parent.load(Relaxed);
+        }
+    }
+    let want = if !p.more.load(Relaxed) || n.cut_node && idx < team.cut_moves || team.cap > 0 && inside > n.depth * team.cap / 8 {
         0
     } else {
         let all = if n.cut_node { 0 } else { team.all_bonus };
-        (64 + n.depth * 8 + all - team.crowd * inside).max(1)
+        (64 + n.depth * 8 + all - team.crowd * inside - team.doubt * doubts).max(1)
     };
     team.adverts[owner].0[level].store(want, Relaxed);
 }
@@ -469,13 +510,14 @@ fn join_any(
         let p = &team.points[w][l];
         {
             let _held = p.lock.take();
-            if !p.more.load(Relaxed) || cut_above(p) || under.is_some_and(|u| !is_below(p, u)) {
+            if team.adverts[w].0[l].load(Relaxed) == 0 || !p.more.load(Relaxed) || cut_above(p) || under.is_some_and(|u| !is_below(p, u)) {
                 continue;
             }
             let inside = p.inside.fetch_add(1, Relaxed) + 1;
             advertise(team, w, l, p, inside as i32);
         }
         team.counts[me].joined.fetch_add(1, Relaxed);
+        team.hungry.0.fetch_sub(1, Relaxed);
         // SAFETY: we are inside, so the point stays open and these fixed.
         let (node, path) = unsafe { (&*p.node.get(), &*p.path.get()) };
         let mut board = path.board.clone().unwrap();
@@ -511,6 +553,7 @@ fn join_any(
         let inside = p.inside.load(Relaxed) - 1;
         advertise(team, w, l, p, inside as i32);
         p.inside.store(inside, Release);
+        team.hungry.0.fetch_add(1, Relaxed);
         return true;
     }
     false
@@ -530,9 +573,10 @@ fn work(
 ) {
     // SAFETY: the caller is inside.
     let node = unsafe { &*p.node.get() };
+    let mut held = p.lock.take();
     loop {
         let pick = {
-            let _held = p.lock.take();
+            let _held = held;
             // SAFETY: under the lock.
             let c = unsafe { &mut *p.common.get() };
             let alpha = p.alpha.load(Relaxed);
@@ -584,7 +628,7 @@ fn work(
             search.stop = false;
             return;
         }
-        let _held = p.lock.take();
+        held = p.lock.take();
         // SAFETY: under the lock.
         let c = unsafe { &mut *p.common.get() };
         if p.cut.load(Relaxed) {
@@ -831,6 +875,7 @@ pub(super) fn helper(team: &'static Team, me: usize, board: &mut Board, engine: 
     search.seat(team, me);
     let mut since = Instant::now();
     let mut spins = 0u32;
+    team.hungry.0.fetch_add(1, Relaxed);
     while !team.stop.load(Relaxed) {
         let t = Instant::now();
         if join_any(team, me, None, true, &mut search, engine, &mut board.nnue) {
