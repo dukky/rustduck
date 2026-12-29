@@ -10,9 +10,9 @@ use std::sync::Mutex;
 pub type Id = u64;
 const EMPTY: u8 = 12;
 const NOKIND: usize = 7;
-pub const NAMES: [&str; 30] = [
+pub const NAMES: [&str; 31] = [
     "cal", "pst", "atk", "pawnpair", "pk", "xray", "empty", "kzone", "mobility", "attdef", "offset", "pairsq", "matcol", "last", "state", "fork",
-    "converge", "chain", "overload", "passer", "twostep", "atkdef", "atkphase", "sqctl", "push", "blocked", "oppking", "files", "shuffled", "kingpawn",
+    "converge", "chain", "overload", "passer", "twostep", "atkdef", "atkphase", "sqctl", "push", "blocked", "oppking", "files", "shuffled", "kingpawn", "one",
 ];
 
 pub struct V {
@@ -484,6 +484,8 @@ fn emit(fam: usize, v: &V, m: &Meta, flip: usize, white: bool, o: &mut Vec<Id>) 
                 }
             }
         }
+        // The same row for every position: with a gate, a shift of the net's own constants.
+        "one" => e(0, &[0]),
         "blocked" => {
             for s in Bits(v.pawn[0] | v.pawn[1]) {
                 let m = if c(s) == 0 { s + 8 } else { s - 8 };
