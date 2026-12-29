@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "threat-net-h1024-1229",
+    "mode": "ltc",
+    "test_id": "q-threat-net-h1024-1229-1229-0552",
+    "sha": "ab585ec1bca33f1460a88070e30598e2729dd947",
+    "base_sha": "d9b94b104eeafa02ac779e67843a01d29dfec308",
+    "started": "2026-12-29T05:52:22Z",
+    "bench": 109426,
+    "evalhash": "1ccf2ef0d3778df2+458a1c7420516e9d"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 3,
   "merges_since_ladder": 3,
