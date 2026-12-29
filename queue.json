@@ -1,12 +1,16 @@
 {
-  "pending": [
-    {
-      "branch": "time-tilt-1229",
-      "mode": "ltc",
-      "passed_over": 1
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "time-tilt-1229",
+    "mode": "ltc",
+    "passed_over": 1,
+    "test_id": "q-time-tilt-1229-1229-0733",
+    "sha": "ffe2297d86671db029d082fb12770703eabc8cec",
+    "base_sha": "396f0e93827d893aab7a550c5b4764681431c23e",
+    "started": "2026-12-29T07:33:25Z",
+    "bench": 109426,
+    "evalhash": "1ccf2ef0d3778df2+458a1c7420516e9d"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
