@@ -6,6 +6,8 @@ use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod mate;
+
 // Singular extensions: minimum depth, and singular-beta margin per ply of depth.
 // Iteration cap for timed searches; leaves MAX_PLY headroom for extensions and qsearch.
 const MAX_SEARCH_DEPTH: i32 = 64;
@@ -395,6 +397,8 @@ pub(crate) struct Search {
     /// Best move of the last root search that did not fail low, for ordering a
     /// restricted root: that one leaves no table entry to take it from.
     root_best: Option<Move>,
+    /// Only the reporting thread needs to retain continuations.
+    pv: Option<Box<[Vec<Move>]>>,
     pub(crate) killers: [[Option<Move>; 2]; MAX_PLY],
     /// Plies of singular extension on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
@@ -446,6 +450,7 @@ impl Search {
             stop_on_input_close: false,
             restricted_root: false,
             root_best: None,
+            pv: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
@@ -455,6 +460,24 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+        }
+    }
+
+    fn clear_pv(&mut self, ply: usize) {
+        if let Some(pv) = &mut self.pv {
+            if let Some(line) = pv.get_mut(ply) {
+                line.clear();
+            }
+        }
+    }
+
+    fn update_pv(&mut self, ply: usize, mv: Move) {
+        if let Some(pv) = &mut self.pv {
+            let (parents, children) = pv.split_at_mut(ply + 1);
+            let line = &mut parents[ply];
+            line.clear();
+            line.push(mv);
+            line.extend_from_slice(&children[0]);
         }
     }
 
@@ -1331,6 +1354,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     let mut binc: u64 = 0;
     let mut movestogo: Option<u64> = None;
     let mut node_limit: Option<u64> = None;
+    let mut mate_limit = None;
     let mut infinite = false;
     let mut search_moves = None::<Vec<&str>>;
 
@@ -1369,6 +1393,16 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 node_limit = tokens[i + 1].parse().ok();
                 i += 2;
             }
+            "mate" => {
+                let Some(moves) = tokens.get(i + 1).and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| (1..=MAX_PLY / 2).contains(&n))
+                else {
+                    println!("info string go mate requires a move count from 1 to {}", MAX_PLY / 2);
+                    return None;
+                };
+                mate_limit = Some(moves);
+                i += 2;
+            }
             "infinite" => {
                 infinite = true;
                 i += 1;
@@ -1389,14 +1423,14 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         }
     }
 
-    if engine.own_book && !infinite && search_moves.is_none() {
+    if engine.own_book && !infinite && search_moves.is_none() && mate_limit.is_none() && engine.multipv == 1 {
         if let Some(book) = try_book_move(board, engine) {
             return Some(book);
         }
     }
-    // Refresh the NNUE accumulators for this search or detach them for HCE.
-    board.attach_nnue(engine.active_net());
-
+    if mate_limit.is_none() {
+        board.attach_nnue(engine.active_net());
+    }
     // Timed and infinite searches deepen until stopped; a bare `go` keeps the old fixed depth.
     let timed = movetime.is_some() || wtime.is_some() || btime.is_some() || node_limit.is_some();
     let depth_given = depth.is_some();
@@ -1427,7 +1461,9 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         (None, None)
     };
 
-    engine.prepare_for_search();
+    if mate_limit.is_none() {
+        engine.prepare_for_search();
+    }
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
@@ -1442,6 +1478,13 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
         root_moves.retain(|&mv| allowed.contains(&move_to_uci(mv).as_str()));
         search.restricted_root = root_moves.len() != full_count;
     }
+    if let Some(moves) = mate_limit {
+        let best = mate::run(board, engine, &mut search, &root_moves, moves, depth_given.then_some(depth), start);
+        if infinite {
+            wait_for_infinite_stop();
+        }
+        return best.map(move_to_uci);
+    }
     if root_moves.is_empty() {
         if infinite {
             wait_for_infinite_stop();
@@ -1451,9 +1494,16 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     // Clock management proper: fixed depth, node, movetime and infinite
     // searches (bench, datagen) are left alone by the two rules below.
     let on_clock = soft_ms.is_some() && !depth_given && node_limit.is_none();
+    let lines = engine.multipv.min(root_moves.len());
+    let report = !QUIET_SEARCH.with(|q| q.get());
+    if report {
+        search.pv = Some((0..MAX_PLY).map(|_| Vec::new()).collect());
+    }
     let mut soft_ms = soft_ms;
     let mut root_tables = None;
-    if let Some(tb) = engine.syzygy.as_ref().filter(|_| syzygy::piece_count(board) <= engine.syzygy_probe_limit) {
+    if let Some(tb) = engine.syzygy.as_ref()
+        .filter(|_| lines == 1 && syzygy::piece_count(board) <= engine.syzygy_probe_limit)
+    {
         let h = board_hash(board, &engine.zobrist);
         let repeated = engine.position_history.iter().filter(|&&x| x == h).count() >= 2;
         root_tables = syzygy::filter_root_moves(tb, board, &mut root_moves, repeated).filter(|_| on_clock);
@@ -1523,13 +1573,18 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     let restricted_root = search.restricted_root;
 
     let mut run_main = || {
+        let mut variations = Vec::new();
         for d in 1..=depth.max(1) {
             if search.should_stop() {
                 break;
             }
 
-            let (score, mv, completed) =
-                aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
+            let (score, mv, completed) = if lines == 1 {
+                aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack)
+            } else {
+                search_variations(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack,
+                    lines, &mut variations)
+            };
             if !completed {
                 break;
             }
@@ -1554,8 +1609,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
             let elapsed = start.elapsed().as_millis() as u64;
             let nodes = search.total_nodes();
-            if !QUIET_SEARCH.with(|q| q.get()) {
-                print_info(d, best_score, nodes, elapsed, best_move);
+            if report {
+                if lines == 1 {
+                    let pv = search.pv.as_ref().map_or(&[][..], |pv| pv[0].as_slice());
+                    print_info(d, best_score, nodes, elapsed, best_move, pv, (engine.multipv > 1).then_some(1));
+                } else {
+                    for (rank, variation) in variations.iter().enumerate() {
+                        print_info(d, variation.score, nodes, elapsed, Some(variation.best), &variation.pv, Some(rank + 1));
+                    }
+                }
                 reported_nodes = nodes;
             }
             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
@@ -1634,6 +1696,67 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
+}
+
+struct Variation {
+    best: Move,
+    score: i32,
+    pv: Vec<Move>,
+}
+
+/// Find each next candidate by removing the moves already ranked at this
+/// depth. The restricted passes must not write scores to the full root's TT
+/// entry. Only a complete set replaces the previous iteration's result.
+fn search_variations(
+    board: &mut Board,
+    depth: i32,
+    prev_score: i32,
+    hash: u64,
+    search: &mut Search,
+    engine: &mut EngineState,
+    root_moves: &mut Vec<Move>,
+    rep_stack: &mut Vec<u64>,
+    count: usize,
+    variations: &mut Vec<Variation>,
+) -> (i32, Option<Move>, bool) {
+    variations.clear();
+    let (score, best, completed) =
+        aspiration_search(board, depth, prev_score, hash, search, engine, root_moves, rep_stack);
+    let Some(best) = best.filter(|_| completed) else {
+        return (score, best, false);
+    };
+    variations.push(Variation {
+        best,
+        score,
+        pv: search.pv.as_ref().map_or_else(Vec::new, |pv| pv[0].clone()),
+    });
+
+    let mut remaining = root_moves.clone();
+    remaining.retain(|&mv| mv != best);
+    let restricted = search.restricted_root;
+    let root_best = search.root_best;
+    search.restricted_root = true;
+    search.root_best = None;
+    for _ in 1..count {
+        let (score, best, completed) =
+            search_root(board, depth, -INF, INF, hash, search, engine, &mut remaining, rep_stack);
+        let Some(best) = best.filter(|_| completed) else {
+            break;
+        };
+        variations.push(Variation {
+            best,
+            score,
+            pv: search.pv.as_ref().map_or_else(Vec::new, |pv| pv[0].clone()),
+        });
+        remaining.retain(|&mv| mv != best);
+        search.root_best = None;
+    }
+    search.restricted_root = restricted;
+    search.root_best = root_best;
+
+    variations.sort_by_key(|line| std::cmp::Reverse(line.score));
+    let first = &variations[0];
+    (first.score, Some(first.best), variations.len() == count)
 }
 
 /// One iteration at depth `d` with an aspiration window around the previous
@@ -1991,6 +2114,7 @@ fn search_root(
         if score > best_score {
             best_score = score;
             best_move = Some(mv);
+            search.update_pv(0, mv);
         }
         if score > alpha {
             alpha = score;
@@ -2020,31 +2144,24 @@ fn search_root(
     (best_score, best_move, true)
 }
 
-pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best: Option<Move>) {
-    if score.abs() >= MATE_SCORE - 1000 {
+fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best: Option<Move>, pv: &[Move], rank: Option<usize>) {
+    let score = if score.abs() >= MATE_SCORE - 1000 {
         let mate = if score > 0 {
             (MATE_SCORE - score + 1) / 2
         } else {
             -(MATE_SCORE + score + 1) / 2
         };
-        println!(
-            "info depth {} score mate {} nodes {} time {} pv {}",
-            depth,
-            mate,
-            nodes,
-            time_ms,
-            best.map(move_to_uci).unwrap_or_else(|| "0000".to_string())
-        );
+        format!("mate {mate}")
     } else {
-        println!(
-            "info depth {} score cp {} nodes {} time {} pv {}",
-            depth,
-            score,
-            nodes,
-            time_ms,
-            best.map(move_to_uci).unwrap_or_else(|| "0000".to_string())
-        );
-    }
+        format!("cp {score}")
+    };
+    let rank = rank.map_or_else(String::new, |rank| format!(" multipv {rank}"));
+    let line = if pv.first().copied().is_some_and(|mv| Some(mv) == best) {
+        pv.iter().copied().map(move_to_uci).collect::<Vec<_>>().join(" ")
+    } else {
+        best.map(move_to_uci).unwrap_or_else(|| "0000".to_string())
+    };
+    println!("info depth {depth}{rank} score {score} nodes {nodes} time {time_ms} pv {line}");
     flush_stdout();
 }
 
@@ -2071,6 +2188,9 @@ fn negamax(
         return rules::negamax(
             board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
         );
+    }
+    if beta - alpha > 1 {
+        search.clear_pv(ply);
     }
     search.nodes += 1;
     if search.should_stop() {
@@ -2934,6 +3054,9 @@ fn negamax_body(
             best_move = Some(mv);
         }
         if score > alpha {
+            if score < beta && ply + 1 < MAX_PLY {
+                search.update_pv(ply, mv);
+            }
             alpha = score;
         }
         if alpha >= beta {
@@ -3080,6 +3203,10 @@ fn quiescence(
     #[cfg(test)]
     if rules::recording() {
         return rules::quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
+    }
+    let pv_node = beta - alpha > 1;
+    if pv_node && handoff.is_none() {
+        search.clear_pv(ply);
     }
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
@@ -3236,6 +3363,9 @@ fn quiescence(
         }
         best = best.max(score);
         if score > alpha {
+            if ply + 1 < MAX_PLY {
+                search.update_pv(ply, mv);
+            }
             alpha = score;
             best_move = Some(mv);
         }

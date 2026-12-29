@@ -1200,6 +1200,7 @@ impl Default for SearchParams {
 }
 
 struct EngineState {
+    multipv: usize,
     zobrist: Zobrist,
     tt: TransTable,
     eval_cache: evalcache::EvalCache,
@@ -1314,6 +1315,7 @@ impl EngineState {
             ft_store: nnue::FT_AUTO,
             syzygy: None,
             syzygy_probe_limit: 5,
+            multipv: 1,
             helpers: Vec::new(),
             net_state: None,
         }
@@ -1443,6 +1445,7 @@ impl EngineState {
             ft_store: self.ft_store,
             syzygy: self.syzygy.clone(),
             syzygy_probe_limit: self.syzygy_probe_limit,
+            multipv: self.multipv,
             helpers: Vec::new(),
             net_state: None,
         }
@@ -1491,6 +1494,7 @@ fn uci_options(tune: bool) -> String {
     let mut out = String::from(concat!(
         "option name Hash type spin default 256 min 1 max 2048\n",
         "option name Threads type spin default 1 min 1 max 32\n",
+        "option name MultiPV type spin default 1 min 1 max 256\n",
         "option name Clear Hash type button\n",
         "option name Move Overhead type spin default 10 min 0 max 5000\n",
         "option name OwnBook type check default false\n",

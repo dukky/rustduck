@@ -111,6 +111,12 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
     }
 
     let n = name.to_ascii_lowercase();
+    if n == "multipv" {
+        if let Ok(lines) = value.parse::<i32>() {
+            engine.multipv = lines.clamp(1, 256) as usize;
+        }
+        return;
+    }
     if n == "clear hash" {
         engine.tt.clear();
         return;
@@ -651,6 +657,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
         .and_then(|d| d.parse().ok())
         .unwrap_or(BENCH_DEPTH);
     let (saved_book, saved_threads, saved_hash) = (engine.own_book, engine.threads, engine.hash_mb);
+    let saved_multipv = std::mem::replace(&mut engine.multipv, 1);
     engine.own_book = false;
     engine.threads = 1;
     engine.set_hash(BENCH_HASH_MB);
@@ -666,6 +673,7 @@ pub(crate) fn handle_bench(cmd: &str, board: &mut Board, engine: &mut EngineStat
     let ms = (start.elapsed().as_millis() as u64).max(1);
 
     engine.own_book = saved_book;
+    engine.multipv = saved_multipv;
     engine.threads = saved_threads;
     engine.set_hash(saved_hash);
     engine.clear_for_new_game();
@@ -776,7 +784,7 @@ mod tests {
     fn option_defaults_body() {
         let settings = |e: &EngineState| {
             let general = (e.hash_mb, e.threads, e.move_overhead, e.own_book, e.book_style, e.book_file.clone());
-            (general, e.use_nnue, e.ft_store, e.syzygy.is_none(), e.syzygy_probe_limit, e.search_params)
+            (general, e.use_nnue, e.ft_store, e.syzygy.is_none(), e.syzygy_probe_limit, e.multipv, e.search_params)
         };
         let mut engine = EngineState::new();
         let start = settings(&engine);
@@ -809,7 +817,7 @@ mod tests {
             handle_setoption(&format!("setoption name {name} value {default}"), &mut engine);
             checked += 1;
         }
-        assert_eq!(checked, 34);
+        assert_eq!(checked, 35);
     }
 
     #[test]

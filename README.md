@@ -72,6 +72,7 @@ may ask you to confirm ("More info", "Run anyway").
 |---|---|---|
 | `Hash` | 256 | transposition table in MB (1-2048) |
 | `Threads` | 1 | search threads (Lazy SMP); rating lists usually test with 1 |
+| `MultiPV` | 1 | number of ranked continuations to report (1–256, capped by the number of eligible moves); higher values spend more search time on alternatives |
 | `Clear Hash` | | empties the transposition table |
 | `SyzygyPath` | empty | Syzygy tablebase folder(s), separated by `;` on Windows and `:` elsewhere |
 | `SyzygyProbeLimit` | 5 | largest piece count probed |
@@ -83,6 +84,14 @@ may ask you to confirm ("More info", "Run anyway").
 for testing; leave them at their defaults. Search tuning parameters are not listed in release builds.
 Pondering is not supported. To check a download, type `bench` in a console: the node count must match the
 release notes.
+
+Ordinary analysis reports the searched continuation for the best move. With
+`MultiPV` above 1, each completed depth reports the ranked continuations together.
+`go mate N` searches for a forced mate in at most N moves for the side to move.
+It uses a separate, single-threaded search and reports a mate score and line
+when it finds one. It reports when there is no forced mate within the bound
+or a search limit interrupts the proof. Deeper mate searches can take a long
+time. Use `stop`, or add a budget such as `go mate 5 nodes 1000000`.
 
 On Linux, the engine asks for transparent huge pages for its big tables, which is worth several percent
 of speed. It only gets them if `/sys/kernel/mm/transparent_hugepage/enabled` shows `[madvise]` (the
