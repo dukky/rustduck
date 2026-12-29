@@ -1,0 +1,18 @@
+15613 places; own raw value equals the stored one: 1.0  no 500-node answer: 1
+features differing from python-chess: 0
+stand pat below beta though won, cost >= 5: 5.1% of places, after quiescence 1.5%; damage repaired 80%; new wrong cuts by quiescence 4% of it
+damage left / whole damage 29%: acts 54%, quiescence still too low 38%, wrongly too high 8%; places with >= 5 left 3.9%
+share held by the picked fifth, forecast made on half the openings and tested on the other, 20 splits (mean): damage left [95%] | whole | act only
+  position, own raw value, old net                 48% [44, 53] |  49% |  55%
+  position, own raw value                          44% [40, 49] |  48% |  53%
+  position, searched value (not position alone)    46% [41, 51] |  48% |  55%
+  a random fifth                                   20% [17, 23] |  20% |  20%
+frozen weights 1.26636 -0.0761428 0.1288 0.096535 0.10897 0.203851 -0.00597193 0.734845 -0.18304 -0.339919 -1.72299 1.38825 0.0576879 -6.07993  threshold 1.2924
+labels against the judges, squared error x1000, first 5,000 places
+  all      5000: net 61.9, value used 57.4, 500 nodes 8.5, 5,000 4.5, 20,000 3.1; 5,000 against the net -93% [92, 94]
+  picked    976: net 128.9, value used 118.3, 500 nodes 14.1, 5,000 6.3, 20,000 4.8; 5,000 against the net -95% [94, 96]
+  others   4024: net 45.7, value used 42.7, 500 nodes 7.1, 5,000 4.0, 20,000 2.7; 5,000 against the net -91% [90, 92]
+value moved a fifth of the way to our own 500-node answer, judged by the outside engines: fall of whole damage | of the damage at places that act
+  all places      42.4% |  34.9%
+  picked fifth    19.7% |  22.1%
+  random fifth     7.6% |   5.6%

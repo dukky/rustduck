@@ -1,0 +1,12 @@
+
+skipped: 1
+3999 fresh places from 1644 searches; picked at the frozen threshold 18.1%
+of the damage left they hold 37% [29, 46] ; of the whole 40% [34, 46]
+exactly the top fifth: 40% [31, 48] ; whole 43% [36, 49]
+p1216 984 0.212229 0.216019 1097.12
+r2000 984 0.241783 0.240145 1224.32
+NEXTDONE
+all: 900; loss (hundredths) main 1.73, picked 1.68, random 1.60; random - picked -0.08 [-0.36, +0.19]; move changed: picked 24%, random 21%; repaired (loss under half): picked 9%, random 9%
+main wrong by 5+: 101; loss (hundredths) main 12.15, picked 8.70, random 9.58; random - picked +0.88 [-1.01, +2.82]; move changed: picked 46%, random 39%; repaired (loss under half): picked 29%, random 25%
+main wrong by 2+: 170; loss (hundredths) main 8.58, picked 6.08, random 6.71; random - picked +0.63 [-0.58, +1.81]; move changed: picked 48%, random 41%; repaired (loss under half): picked 32%, random 27%
+main right (<2): 730; loss (hundredths) main 0.14, picked 0.66, random 0.42; random - picked -0.24 [-0.47, -0.03]; move changed: picked 19%, random 17%; repaired (loss under half): picked 4%, random 5%
