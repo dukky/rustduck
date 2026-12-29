@@ -1,5 +1,15 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "branch": "time-tilt-1229",
+      "mode": "ltc"
+    },
+    {
+      "branch": "ladder",
+      "mode": "stc",
+      "retried": true
+    }
+  ],
   "current": null,
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
