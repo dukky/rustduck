@@ -115,6 +115,11 @@ tunables! {
     margin_full_pct, "MarginFullPct", -8, -80, 80;
     // Rounding of the summed fractional reduction (512 = to nearest).
     lmr_round_1024, "LmrRound1024", 512, 0, 1023;
+    // Experiments with that rounding, 0 = off. LmrCoarseRound1024: round to steps of two plies
+    // instead of one, after adding this offset (1024 = to nearest), to see what rounding costs.
+    // LmrCarry = 1: the fraction lost in rounding goes to the child and into its next reduction.
+    lmr_coarse_round_1024, "LmrCoarseRound1024", 0, 0, 2047;
+    lmr_carry, "LmrCarry", 0, 0, 1;
     // Razoring margins (depth 1 / 2), split from the move-futility margin they used to share:
     // razoring errs 1.6-2.2% of the time, move futility < 0.2% (search agent, 4 Dec).
     razor_margin_d1, "RazorMarginD1", 117, 0, 500;

@@ -399,6 +399,9 @@ pub(crate) struct Search {
     /// Plies of singular extension on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
     pub(crate) se_ext: [u8; MAX_PLY],
+    /// Fraction of a ply (1/1024) that rounded reductions on the path to each
+    /// ply still owe (LmrCarry, off by default); written for ply + 1 by its parent.
+    lmr_carry: [i16; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
@@ -450,6 +453,7 @@ impl Search {
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
+            lmr_carry: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
             null_idx: 0,
@@ -780,9 +784,29 @@ impl LateQuiet {
 /// (`max(0)`: LmrMinDepth = 1 allows depth-1 nodes).
 #[inline(always)]
 fn whole_plies(r: i32, depth: i32) -> i32 {
-    (r + crate::tunables::lmr_round_1024())
-        .div_euclid(crate::tunables::LMR_ONE)
-        .clamp(0, (depth - 2).max(0))
+    let coarse = crate::tunables::lmr_coarse_round_1024();
+    let plies = if coarse > 0 { even_plies(r, coarse) } else { nearest_ply(r) };
+    plies.clamp(0, (depth - 2).max(0))
+}
+
+#[inline(always)]
+fn nearest_ply(r: i32) -> i32 {
+    (r + crate::tunables::lmr_round_1024()).div_euclid(crate::tunables::LMR_ONE)
+}
+
+/// Experiment (LmrCoarseRound1024): rounding to 0, 2, 4, ... plies, to see what rounding costs.
+#[inline(always)]
+fn even_plies(r: i32, offset: i32) -> i32 {
+    2 * (r + offset).div_euclid(2 * crate::tunables::LMR_ONE)
+}
+
+/// What rounding `r` to `plies` left out, in 1/1024 ply (negative: `plies` is
+/// too many). Only rounding counts: a wish below zero or beyond the depth cap
+/// leaves nothing.
+#[inline(always)]
+fn left_over(r: i32, plies: i32, depth: i32) -> i32 {
+    use crate::tunables::LMR_ONE;
+    r.clamp(0, (depth - 2).max(0) * LMR_ONE) - plies * LMR_ONE
 }
 
 fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) -> Option<Move> {
@@ -2172,6 +2196,9 @@ fn negamax_body(
     // path's singular count; the move loop sets it per move.
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
+        if crate::tunables::lmr_carry() != 0 {
+            search.lmr_carry[ply + 1] = search.lmr_carry[ply];
+        }
     }
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
@@ -2791,6 +2818,13 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        // A move that is not reduced hands on the fraction this node was given.
+        let carry_on = crate::tunables::lmr_carry() != 0 && ply + 1 < MAX_PLY;
+        let carried = if carry_on { search.lmr_carry[ply] } else { 0 };
+        if carry_on {
+            search.lmr_carry[ply + 1] = carried;
+        }
+
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2809,7 +2843,8 @@ fn negamax_body(
                 !pv_node && !cut_node,
             );
         } else {
-            let reduction = if quiet
+            // The reduction wanted, in 1/1024 ply; None for moves that are never reduced.
+            let wanted = if quiet
                 && !in_check
                 && depth >= engine.search_params.lmr_min_depth
                 && idx >= engine.search_params.lmr_min_move_index
@@ -2843,7 +2878,7 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                Some(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params))
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2861,9 +2896,20 @@ fn negamax_body(
                 if cut_node {
                     r += engine.search_params.lmr_cut_node_1024;
                 }
-                whole_plies(r, depth)
+                Some(r)
             } else {
-                0
+                None
+            };
+            let reduction = match wanted {
+                Some(r) => {
+                    let r = r + i32::from(carried);
+                    let plies = whole_plies(r, depth);
+                    if carry_on {
+                        search.lmr_carry[ply + 1] = left_over(r, plies, depth) as i16;
+                    }
+                    plies
+                }
+                None => 0,
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
@@ -2883,6 +2929,10 @@ fn negamax_body(
                 Some(gives_check),
                 reduced || !cut_node,
             );
+            // The searches below are not reduced.
+            if carry_on {
+                search.lmr_carry[ply + 1] = carried;
+            }
 
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
@@ -3948,6 +3998,27 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn even_plies_and_left_overs() {
+        let round = |r| even_plies(r, 1024);
+        assert_eq!([-1025, -1024, 0, 1023, 1024, 2048, 3071, 3072].map(round), [-2, 0, 0, 0, 2, 2, 2, 4]);
+        // Rounded by whole plies, the sum along a line stays within half a ply of the wish.
+        let (mut wished, mut taken, mut carried) = (0, 0, 0);
+        for _ in 0..30 {
+            let r = 1400 + carried;
+            let plies = nearest_ply(r).clamp(0, 18);
+            carried = left_over(r, plies, 20);
+            wished += 1400;
+            taken += plies * 1024;
+            assert_eq!(wished - taken, carried);
+            assert!(carried.abs() <= 512, "{carried}");
+        }
+        // Clamped wishes leave nothing: below zero, and beyond the depth cap.
+        assert_eq!(left_over(-300, 0, 20), 0);
+        assert_eq!(left_over(5000, 1, 3), 0);
+        assert_eq!(left_over(300, 0, 20), 300);
+    }
 
     #[test]
     fn clock_limits_honour_movestogo() {
