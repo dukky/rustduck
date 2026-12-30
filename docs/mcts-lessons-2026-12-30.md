@@ -3,7 +3,7 @@
 Branch `mcts-lessons-1230`, never to be merged (research code in `src/second/`, off by default, bench 109426 as main). The Monte Carlo engine is ours
 (`dukky/engine-learning`, branch `mcts-1230`); question numbers are those of its `experiments/t80-bootstrap/MATCHES.md`.
 
-## Rules, written before any of the three tests was run (30 December, 21:40 UTC)
+## Rules, written before any of the three tests was run (30 December, 21:18 UTC)
 
 Already answered by earlier tests and not repeated: the policy net for ordering, for sparing late quiets, at the root (22, 23 and 26 December); the Monte Carlo engine as a second opinion on
 300 positions (26 December); spread and uncertainty (28 December); better order for checks (23 December). Three leads had no test:
@@ -30,7 +30,7 @@ and the tree at the time of 5,000. Truth: S's value of main's 100,000-node move,
 - **Goes on to a net** only if the tree value or the blend has at least 5% less squared error than main at equal time (blend against 10,000 nodes) with S as truth, interval clear of zero, and is no worse with A as truth. (Same mark as the labels that look ahead, 26 December.) Known limit: a smaller label error has not always
   meant a better net.
 
-**D. Do checks deserve more search?** (added 21:55 UTC, before any game of any test.) The Monte Carlo engine's +38 for checks comes from searching them more than their share, not from a fact its net lacks (its `NETS-DESIGN.md`, 30 December).
+**D. Do checks deserve more search?** (added 21:22 UTC, before any game of any test.) The Monte Carlo engine's +38 for checks comes from searching them more than their share, not from a fact its net lacks (its `NETS-DESIGN.md`, 30 December).
 Rustduck already reduces quiet checks by almost a ply less (merged 9 November, +12.9), exempts them from futility, and extends the reply by a ply (worth nothing: -1.4 [-14.7, +12.0]). Better *order* for them lost 30, quiet checks in quiescence -0.9.
 Not tried in games: checks that the **move count** drops (depth 1 to 3, no exemption), and a reduction two plies smaller. An exemption from the exchange test had 192 games. Arms, 25,000 nodes, 2,000 games each, same binary:
 `keep` quiet checks dropped neither by move count nor by exchange; `less` `LmrCheck1024` 963 -> 2048; `both`. **A lead** if an arm has its lower end above 0 and its centre at +8 or more: then 100,000 nodes on OpenBench. Three arms, so a lower end just above 0 is weak evidence. Else: a value for the next tune at most.
