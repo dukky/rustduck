@@ -1,0 +1,37 @@
+# How much more is in the net's value at stand pat and reverse futility? (30 December 2026)
+
+Research branch, never merged. Follows `net-gain-2026-12-29.md` (its branch): all of the newest net's +58 comes through these two places.
+
+# Rules, written before any result
+## 1. Ceiling
+`src/aid.rs`: at stand pat (quiescence) and at reverse futility nodes with razoring (null window, depth up to 7) the value the rule reads, and returns, is replaced by the score of a separate search of 200 nodes with its own hash table, histories and
+correction. Its nodes are not counted. Everything else (null move, futility, `improving`, ProbCut, correction learning, the raw value in the hash table) keeps today's value. 10,000 counted nodes a move against the same binary with it off, UHO openings, all arms on the same openings, rounds of 100 games an arm.
+
+| arm | what |
+|---|---|
+| `full` | both places |
+| `q`, `r` | stand pat alone; reverse futility and razoring alone |
+| `net` | both, moved only 7% of the way: that takes 13.5% off the squared distance to the better value, as much as the newest net took off its error; the known size of a real net |
+| `near`, `far` | both, only values within 50 centipawns of the cutting threshold; only those further away |
+| `quiet`, `tact` | both, only where the mover has no sound capture; only where it has |
+| `false`, `missed` | both, only where today's value cuts and the better does not; only the reverse |
+| `swap` | the difference of an unrelated node (control), 100 games |
+
+- **The instrument works** if `full` is at least +60 with its lower end above zero and `swap` loses.
+- **A half holds the gain** if its arm is at least two thirds of `full` and at least 30 above its other half (by shared openings, lower end above zero). Otherwise the gain is spread, and a rule aimed at one half is not proposed on this ground.
+- A 200-node search sees tactics and buys depth: the ceilings are upper values; only `net` is to scale.
+- At least 400 games an arm; more only where a half is within its error of the bar.
+
+## 2 and 4. What foretells the error; better corrections
+A log of these nodes from searches of 100,000 nodes by the new net (the positions of the study), with everything the engine knows there: hash entry, the five correction entries, sixteen shadow tables that learn the same way but are never used
+(larger tables; keys: move two plies back, last two moves, threatened pieces, material, pawns with kings, the exact position; learning from captures too; learning from quiescence), the values and residuals of the ancestors at the last iteration, the residual of the last sibling, threats, king, pieces, clock.
+Truth: a fresh search of 5,000 nodes; checked against the outside engines' values of the study. Split by opening: fitted on half, read on the other half, both ways.
+- **A correction is worth building** if it takes at least 2.0% off the squared error (in expected score) that is left after today's correction and hash bound, at both places together, lower end above 1%. The exchange rate: 13.4% was worth 56 Elo, so 2% about 8 at 100,000 nodes, before its cost.
+- **A margin is worth building** only if at an equal number of cuts it lowers the cost of wrong cuts by at least 10% (earlier: `one risk number` got 3.8% more cuts at equal errors, needed 8%; margins by uncertainty 0 to +3 Elo).
+- Control: the same with the added columns shuffled between nodes must give 0.
+
+## 3. A measure for the next net
+A candidate must beat the validation loss on the study's 30 pairs plus `captures-s1`, whole families left out, by at least 3 Elo of scatter, and give `captures-s1` the right sign without having seen it. If not: none is proposed.
+
+## Games for what is built
+At most two changes, off by default. 25,000 nodes a move, 6,000 games: supported if at least +5 with the lower end above zero. Then 100,000 nodes, 2,000 games, as a check of the sign only. Nothing here accepts a change; that stays with the usual tests.
