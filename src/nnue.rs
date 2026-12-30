@@ -39,7 +39,7 @@ use crate::hugemem::HugeBuf;
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
-pub(crate) const H: usize = 1024;
+pub(crate) const H: usize = 768;
 pub(crate) const QA: i32 = 255;
 pub(crate) const QB: i32 = 64;
 pub(crate) const SCALE: i32 = 400;
@@ -2513,7 +2513,7 @@ const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 128 } else { 6
 const PREFETCH_BYTES: usize = PF_LINES * PREFETCH_STRIDE;
 /// Two on x86, where rows are read as one stream (`head::lane`): eight gained
 /// nothing on Zen 5 and cost 0.7% on Broadwell.
-const PF_LINES: usize = if cfg!(target_arch = "aarch64") { 8 } else { 2 };
+const PF_LINES: usize = if !cfg!(target_arch = "aarch64") { 2 } else if H < 1024 { H / 128 } else { 8 };
 const _: () = assert!(PREFETCH_BYTES <= H);
 
 /// Whether the pieces' rows are requested when a position is evaluated, not when its move is made: a third of the

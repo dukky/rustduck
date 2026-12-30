@@ -199,13 +199,15 @@ static BIT_LIST: [u64; 256] = {
     t
 };
 
+/// Vectors of `chunk_bytes`, 64 chunks a row of four; the last ones stay zero if the width asks for fewer.
+const MASKS: usize = (HALF / 64).next_multiple_of(4);
+
 /// The nonzero-chunk list (from entry `n` on) of 16 chunks per vector of `m`
 /// (`chunk_bytes`), numbered from `base`: 64 chunks at a time, whose eight
 /// parts all know at once where they go, from the running sum of the bit
 /// counts that one multiplication gives.
 #[inline(always)]
-unsafe fn list(m: &[uint8x16_t; HALF / 64], nnz: &mut [u16; NNZ_BUF], mut n: usize, base: usize) -> usize {
-    const { assert!(HALF / 64 % 4 == 0) };
+unsafe fn list(m: &[uint8x16_t; MASKS], nnz: &mut [u16; NNZ_BUF], mut n: usize, base: usize) -> usize {
     debug_assert!(n + HALF / 4 <= CHUNKS);
     // SAFETY: at most HALF / 4 entries are added to n <= CHUNKS - HALF / 4, and
     // the last store ends at most 8 entries past them: NNZ_BUF = CHUNKS + 8.
@@ -288,8 +290,8 @@ unsafe fn update_body<const MM: bool, const DOT: bool, const NA: usize, const NS
     // SAFETY: every lane offset is <= H - 16, every byte offset <= HALF - 16.
     unsafe {
         let mut s = Sums::<MM>::new();
-        let mut m = [vdupq_n_u8(0); HALF / 64];
-        for (j, m) in m.iter_mut().enumerate() {
+        let mut m = [vdupq_n_u8(0); MASKS];
+        for (j, m) in m.iter_mut().take(HALF / 64).enumerate() {
             // Pointers to this step's lanes, so that all offsets below are
             // constants (`ldp` / `stp` with one base register per array).
             let i = 64 * j;
@@ -348,8 +350,8 @@ unsafe fn refresh_body<const MM: bool, const DOT: bool, const ACT: bool, T: FtRo
     // SAFETY: every lane offset is <= H - 16, every byte offset <= HALF - 16.
     unsafe {
         let mut s = Sums::<MM>::new();
-        let mut m = [vdupq_n_u8(0); HALF / 64];
-        for (j, m) in m.iter_mut().enumerate() {
+        let mut m = [vdupq_n_u8(0); MASKS];
+        for (j, m) in m.iter_mut().take(HALF / 64).enumerate() {
             // 128 lanes per walk over the rows: 16 sums fit the registers.
             // Pointers to this step's lanes, so that all offsets are constants.
             let i = 64 * j;
