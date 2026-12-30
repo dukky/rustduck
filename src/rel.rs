@@ -313,6 +313,11 @@ impl Rows {
                 }
             }
         }
+        #[cfg(target_arch = "x86_64")]
+        if own_order() {
+            // Study: the eight places of `relsplit 1`, which no relation uses in this order, hold zeros too.
+            (0..8 * COLS).for_each(|p| bytes[p] = if p % 2 == 0 { 0x80 } else { 0 });
+        }
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
