@@ -125,3 +125,23 @@ for k in 'AS':
             t=R.choices(ls,k=len(ls)); bs.append(sum(x[0] for x in t)/sum(x[1] for x in t)-1)
         bs.sort(); m=sum(x[0] for x in ls)/sum(x[1] for x in ls)-1
         print(f'  {a:34s} rmse {math.sqrt(sum(E[a].values())/len(idx)):.4f}  squared error against {ref}: {m:+.1%} [{bs[25]:+.1%}, {bs[975]:+.1%}]')
+# E
+st={int(l.split()[0]):list(map(float,l.split()[1:])) for l in open(D+'new/static.txt')}
+at=lambda v:math.atanh(max(-.9975,min(.9975,v)))*297
+def mx(i,w,k): return at((1-w)*math.tanh(st[i][0]/297)+w*st[i][k])
+C={'threat net':lambda i:at(math.tanh(st[i][0]/297)),'net before':lambda i:at(st[i][2]),'both, 0.35':lambda i:mx(i,.35,2),'both, 0.50':lambda i:mx(i,.5,2),'correction 0.10':lambda i:mx(i,.1,1),'correction 0.35':lambda i:mx(i,.35,1),'correction alone':lambda i:at(st[i][1])}
+jdx=[i for i in cl['_label'] if all((i,base[i][0]) in J[k] for k in 'AS')]; print('E. positions',len(jdx))
+for k in 'SA':
+    T={i:pr(J[k][(i,base[i][0])],300 if k=='A' else KS) for i in jdx}; E={}
+    H=[[i for i in jdx if half[line[i]]==q] for q in(0,1)]
+    for a,f in C.items():
+        x={i:f(i) for i in jdx}; E[a]={}
+        for q in(0,1):
+            s=min([40*1.03**z for z in range(130)],key=lambda s:sum((pr(x[i],s)-T[i])**2 for i in H[1-q]))
+            for i in H[q]: E[a][i]=(pr(x[i],s)-T[i])**2
+    print(' truth',k)
+    for a in C:
+        ls=[(sum(E[a][i] for i in byl[l] if i in E[a]),sum(E['threat net'][i] for i in byl[l] if i in E[a])) for l in L]; bs=[]
+        for _ in range(1000):
+            t=R.choices(ls,k=len(ls)); bs.append(sum(x[0] for x in t)/sum(x[1] for x in t)-1)
+        bs.sort(); print(f'  {a:18s} squared error against the threat net {sum(x[0] for x in ls)/sum(x[1] for x in ls)-1:+.1%} [{bs[25]:+.1%}, {bs[975]:+.1%}]')

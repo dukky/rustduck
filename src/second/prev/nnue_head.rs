@@ -1553,7 +1553,7 @@ pub(crate) mod kernels {
     pub(crate) fn pw512() -> u8 {
         static HAVE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
         *HAVE.get_or_init(|| {
-            if !crate::onnue::avx512::enabled() {
+            if !crate::second::prev::avx512::enabled() {
                 return 0;
             }
             let on = match crate::env_var("PW512").ok().as_deref() {
@@ -2525,7 +2525,7 @@ pub(crate) mod kernels {
                 if is_x86_feature_detected!("avx512vnni") && is_x86_feature_detected!("avx512vl") {
                     v.push(l1_v2(w, x, nnz));
                 }
-                if crate::onnue::avx512::supported() && is_x86_feature_detected!("avx512vnni") {
+                if crate::second::prev::avx512::supported() && is_x86_feature_detected!("avx512vnni") {
                     v.push(l1_v3(w, x, nnz));
                 }
             }
@@ -2734,14 +2734,14 @@ mod tests {
             let mut n3 = [0u16; NNZ_BUF];
             let k = scalar::activate(&o1, &mut x3, 5, &mut n3, 2);
             assert_eq!((k, x3), (r1.1, x1));
-            assert_eq!(r1.0, crate::onnue::scalar::screlu_dot(&o1, &w));
+            assert_eq!(r1.0, crate::second::prev::scalar::screlu_dot(&o1, &w));
         }
     }
 
     /// The one-pass refresh kernels against scalar sums, for 0 to 32 rows a
     /// side, full-range weights (so the i16 lanes wrap) and all-zero chunks.
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    fn check_refresh<T: crate::onnue::FtRow>(as_row: fn(&[i8; H]) -> Box<T>) {
+    fn check_refresh<T: crate::second::prev::FtRow>(as_row: fn(&[i8; H]) -> Box<T>) {
         let mut r = rng(41);
         let rows: Vec<Box<T>> = (0..64)
             .map(|k| {
@@ -2780,7 +2780,7 @@ mod tests {
             let (mut x, mut nz) = ([0u8; HALF], [0u16; NNZ_BUF]);
             let (base, n0) = if t % 2 == 0 { (0, 0) } else { (HALF / 4, HALF / 4) };
             let n = scalar::activate(&want, &mut x, base, &mut nz, n0);
-            let dot = crate::onnue::scalar::screlu_dot(&want, &w);
+            let dot = crate::second::prev::scalar::screlu_dot(&want, &w);
             let same = |full: bool, sum: i64, all: Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)>| {
                 for (name, a, o, gx, gs, gn) in all {
                     assert!(*a == want && *o == want, "{name} accumulator, case {t}");
@@ -2822,7 +2822,7 @@ mod tests {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn fused_refresh_matches_scalar() {
-        use crate::onnue::{pair_pos, I8x4, I8x4Pair};
+        use crate::second::prev::{pair_pos, I8x4, I8x4Pair};
         fn paired<const W: usize>(r: &[i8; H]) -> Box<I8x4Pair<W>> {
             let mut p = Box::new(I8x4Pair::<W>([0; H]));
             for (i, &b) in r.iter().enumerate() {
@@ -2876,7 +2876,7 @@ mod tests {
             *v = if (i / 2 + i / 1536) % 2 == 0 { 127 * 128 } else { -127 * 128 };
         }
         let mut heads = vec![HeadNet::from_words(random_words(9)), HeadNet::from_words(extreme)];
-        heads.extend(crate::onnue::Network::embedded().head.as_deref().cloned());
+        heads.extend(crate::second::prev::Network::embedded().head.as_deref().cloned());
         for (h, head) in heads.iter().enumerate() {
             for b in 0..BUCKETS {
                 let splits = splits(head, b);

@@ -1123,7 +1123,7 @@ pub(crate) mod kernels {
     pub(crate) fn pw512() -> u8 {
         static HAVE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
         *HAVE.get_or_init(|| {
-            if !super::avx512::enabled() {
+            if !crate::second::own::avx512::enabled() {
                 return 0;
             }
             let on = match crate::env_var("PW512").ok().as_deref() {
@@ -1916,7 +1916,7 @@ pub(crate) mod kernels {
                 if is_x86_feature_detected!("avx512vnni") && is_x86_feature_detected!("avx512vl") {
                     v.push(l1_v2(w, x, nnz));
                 }
-                if super::avx512::supported() && is_x86_feature_detected!("avx512vnni") {
+                if crate::second::own::avx512::supported() && is_x86_feature_detected!("avx512vnni") {
                     v.push(l1_v3(w, x, nnz));
                 }
             }
