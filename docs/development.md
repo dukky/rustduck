@@ -57,8 +57,11 @@ colors. Bounds are logistic Elo; alpha = beta = 0.05.
 
 ## Code review (owner, 22 Dec 2026)
 
-Every code change gets an independent review before it is queued, trained with, or merged: engine, trainers, scripts,
-CI and tools. Docs and plan edits are exempt.
+Every code change gets an independent review before it is queued, trained with, or merged, and before it runs on the servers, on
+OpenBench or on a rented machine: engine, trainers, scripts, CI and tools. Docs and plan edits are exempt.
+`queue.py add` refuses a branch that changes code unless its tip is named: `--reviewed "SHA who: verdict"`. For the other places nothing checks it. Limits: the tip is checked when the
+branch is added, not when its turn comes, so do not push to a waiting branch; `netloop.py embed --queue` and `auto` cannot name a
+review and stop at this step: add the branch by hand.
 
 - **Who:** a fresh agent that did not write the change. It gets the diff, the claim and the repo, not the author's reasoning.
 - **What it checks:** does the code do what the claim says; bugs, edge cases, signs and bounds; `unsafe` and SIMD paths against

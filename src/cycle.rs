@@ -40,6 +40,9 @@ const EMPTY: u16 = 0;
 /// The reversible-move table: `deltas[s]` is a key difference, `moves[s]` the
 /// move that produces it packed as `piece_index << 12 | sq_lo << 6 | sq_hi`.
 pub(crate) struct CycleTable {
+    /// Two bits for each difference in one word of 4 KB (`mark`): 24 of 25 other differences miss one of them, and need
+    /// no look at the 80 KB below, most of which would have to come from beyond the near caches.
+    filter: [u64; FILTER],
     deltas: Box<[u64]>,
     moves: Box<[u16]>,
     mul_a: u64,
@@ -49,6 +52,14 @@ pub(crate) struct CycleTable {
 #[inline]
 fn slot(delta: u64, mul: u64) -> usize {
     (delta.wrapping_mul(mul) >> (64 - SLOT_BITS)) as usize
+}
+
+const FILTER: usize = 512;
+
+/// The word of `CycleTable::filter` and the bits in it that stand for `delta` (as random as the keys it comes from).
+#[inline(always)]
+fn mark(delta: u64) -> (usize, u64) {
+    (delta as usize % FILTER, 1 << (delta >> 9 & 63) | 1 << (delta >> 15 & 63))
 }
 
 #[inline]
@@ -129,7 +140,12 @@ impl CycleTable {
                 return None;
             }
         }
-        Some(Self { deltas, moves, mul_a, mul_b })
+        let mut filter = [0; FILTER];
+        for &(delta, _) in items {
+            let (word, bits) = mark(delta);
+            filter[word] |= bits;
+        }
+        Some(Self { filter, deltas, moves, mul_a, mul_b })
     }
 
     fn build(zobrist: &Zobrist) -> Self {
@@ -169,6 +185,16 @@ impl CycleTable {
 
     #[inline]
     fn lookup(&self, delta: u64) -> Option<u16> {
+        let (word, bits) = mark(delta);
+        if self.filter[word] & bits != bits {
+            return None;
+        }
+        self.look_up(delta)
+    }
+
+    /// `lookup` without the filter.
+    #[inline]
+    fn look_up(&self, delta: u64) -> Option<u16> {
         let a = slot(delta, self.mul_a);
         if self.deltas[a] == delta && self.moves[a] != EMPTY {
             return Some(self.moves[a]);

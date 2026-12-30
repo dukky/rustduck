@@ -378,7 +378,25 @@ class Priority(unittest.TestCase):
         q.retry(state, {"branch": "b", "mode": "stc", "front": True}, {}, back=True)
         self.assertNotIn("front", state["pending"][-1])
 
-    def test_add_args(self):
+    def test_add_needs_a_review_of_the_tip(self):
+        """Code needs --reviewed with the branch's present tip; docs and the ladder do not."""
+        files = {"code": "src/rel.rs\ndocs/a.md", "words": "docs/a.md\nplan.md\ntune/x.txt"}
+
+        def out(*cmd, **_):
+            if cmd[1] == "rev-parse":
+                return {"origin/code": "abcdef1234", "origin/words": "1234567890"}[cmd[2]]
+            return files["code" if cmd[-1].endswith("abcdef1234") else "words"]
+        with mock.patch.object(q, "sh"), mock.patch.object(q, "out", side_effect=out):
+            self.assertNotIn("reviewed", q.parse_add_args(["words:stc"]))
+            self.assertNotIn("reviewed", q.parse_add_args(["main:ladder"]))
+            good = q.parse_add_args(["code:stc", "--reviewed", "abcdef12 r1: no must-fix"])
+            self.assertEqual(good["reviewed"], {"code": "abcdef12 r1: no must-fix"})
+            for bad in ([], ["--reviewed", "0000000 r1: ok"], ["--reviewed", "abcdef12"], ["--reviewed", "abc r1: ok"]):
+                with self.assertRaises(SystemExit):
+                    q.parse_add_args(["code:speedup"] + bad)
+
+    @mock.patch.object(q, "check_reviewed", return_value={})
+    def test_add_args(self, _):
         self.assertEqual(q.parse_add_args(["nnue-g3:net-gate", "--expect", "25"]),
                          {"add": "nnue-g3:net-gate", "front": False, "preempt": False, "expect": 25.0})
         self.assertEqual(q.parse_add_args(["a:stc", "--preempt"]),

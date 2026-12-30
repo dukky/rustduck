@@ -644,7 +644,7 @@ def cmd_embed(args):
         record_and_push(row, "embed")
 
     mode = "stc" if shape_change else "net-gate"
-    qcmd = f"python3 scripts/queue.py add {branch}:{mode} --front"
+    qcmd = f"python3 scripts/queue.py add {branch}:{mode} --front --reviewed 'SHA who: verdict'"
     if args.queue:
         if args.no_push:
             die("--queue needs the branch pushed")

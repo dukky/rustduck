@@ -215,6 +215,7 @@ def main():
         return
     print("== plan.md and docs")
     files = ["plan.md"] + sorted(glob.glob("docs/*.md")) + sorted(glob.glob("docs/archive/*.md"))
+    files = [f for f in files if "peer-analysis" not in f]     # builders must not read those
     n = 0
     for f in files:
         try:

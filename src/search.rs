@@ -2548,9 +2548,13 @@ fn negamax_body(
             cold_path();
             continue;
         }
-        // Start the child's TT/eval-cache loads before the pruning checks
-        // and make_move; the exact-key prefetch below covers the rest.
-        let early = prefetch_child(key, board, mv, engine);
+        // Where many loads can be under way, start the child's TT/eval-cache loads
+        // before the pruning checks and make_move; elsewhere only once the move
+        // is certain to be searched: a fifth of all moves picked are pruned, and
+        // the request alone can wait for the page's address, for 200 cycles on
+        // a virtual machine.
+        let soon = cfg!(target_vendor = "apple") || crate::emit::vector_lists();
+        let early = if soon { prefetch_child(key, board, mv, engine) } else { 0 };
         // Singular extension: if every alternative to the TT move fails low
         // against a margin below the TT score, the TT move is singular.
         let mut extension = 0;
@@ -2781,9 +2785,10 @@ fn negamax_body(
                 prefetch_child(key, board, next, engine);
             }
         }
+        let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
+        if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
             st.prefetch_pending();
         }
         rep_stack.push(child_key);
@@ -3215,7 +3220,7 @@ fn quiescence(
 
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
-        if let Some(st) = board.nnue.as_deref() {
+        if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
             st.prefetch_pending();
         }
         rep_stack.push(child_key);

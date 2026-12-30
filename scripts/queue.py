@@ -1254,12 +1254,39 @@ def show_rates():
         print(f"next: {item['branch']}:{item['mode']}  {json.dumps(pri)}")
 
 
+def is_code(path):
+    """Needs a review: everything but docs, tune inputs and records."""
+    return not (path.endswith(".md") or path.startswith(("docs/", "tune/")) or path == "net/experiments.jsonl")
+
+
+def check_reviewed(items, reviewed):
+    """Every branch that changes code must be named in `reviewed` ("SHA who: verdict") at its present tip
+    (docs/development.md, "Code review"). Returns {branch: "SHA who: verdict"}."""
+    given, notes = [r.split(None, 1) for r in reviewed], {}
+    if any(len(g) != 2 or len(g[0]) < 7 for g in given):
+        raise SystemExit('--reviewed takes "SHA who: verdict", at least 7 digits of the sha')
+    for item in items:
+        branch, mode = item["branch"], item["mode"]
+        if branch == "main" or mode in ("ladder", "ltc-check"):
+            continue
+        sh("git", "fetch", "-q", "origin", "main", branch)
+        tip = out("git", "rev-parse", f"origin/{branch}")
+        if not any(is_code(f) for f in out("git", "diff", "--name-only", "--no-renames", f"origin/main...{tip}").splitlines()):
+            continue
+        note = next((" ".join(g) for g in given if tip.startswith(g[0])), None)
+        if not note:
+            raise SystemExit(f"{branch} changes code and its tip {tip[:8]} has no review: "
+                             f'add --reviewed "{tip[:8]} who: verdict" (docs/development.md, "Code review")')
+        notes[branch] = note
+    return notes
+
+
 def parse_add_args(args):
-    """['spec', '--front', '--expect', '12'] -> request dict; SystemExit on bad args."""
-    spec, flags, expect, rest = args[0], set(), None, list(args[1:])
+    """['spec', '--front', '--expect', '12', '--reviewed', 'SHA who: verdict'] -> request dict; SystemExit on bad args."""
+    spec, flags, expect, reviewed, rest = args[0], set(), None, [], list(args[1:])
     if spec.startswith("-"):
         raise SystemExit(f"{spec!r} is not a branch (usage: queue.py add <branch>[:mode][,...] "
-                         "[--front] [--preempt] [--expect ELO])")
+                         '[--front] [--preempt] [--expect ELO] [--reviewed "SHA who: verdict"])')
     while rest:
         a = rest.pop(0)
         if a in ("--front", "--preempt"):
@@ -1269,9 +1296,11 @@ def parse_add_args(args):
                 expect = float(rest.pop(0))
             except ValueError:
                 raise SystemExit("--expect takes an Elo number")
+        elif a == "--reviewed" and rest:
+            reviewed.append(rest.pop(0))
         else:
             raise SystemExit(f"unknown argument {a!r}")
-    parse_adds(spec, expect)  # validate before pushing
+    items = parse_adds(spec, expect)  # validate before pushing
     # A net under test needs its training row first (the dashboard and
     # check_net_records.py read net/experiments.jsonl on main).
     rows = [json.loads(l) for l in (Path(__file__).resolve().parent.parent / "net/experiments.jsonl")
@@ -1285,6 +1314,9 @@ def parse_add_args(args):
     req = {"add": spec, "front": bool(flags), "preempt": "--preempt" in flags}
     if expect is not None:
         req["expect"] = expect
+    notes = check_reviewed(items, reviewed)
+    if notes:
+        req["reviewed"] = notes
     return req
 
 
@@ -1302,7 +1334,7 @@ if __name__ == "__main__":
         show_rates()
     else:
         sys.exit("usage: queue.py advance            (CI; RESULT env = final SPRT result JSON)\n"
-                 "       queue.py add <branch:mode,...> [--front] [--preempt] [--expect <elo>]\n"
+                 "       queue.py add <branch:mode,...> [--front] [--preempt] [--expect <elo>] [--reviewed \"SHA who: verdict\"]\n"
                  "       queue.py remove <branch[:mode]>  (drop waiting items)\n"
                  "       queue.py unpause\n"
                  "       queue.py rates              (read-only: base rates and pick order)")
