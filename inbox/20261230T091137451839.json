@@ -1,1 +1,0 @@
-{"add": "threat-speed-1230:speedup", "front": false, "preempt": false, "reviewed": {"threat-speed-1230": "1fe38334 Claude coordinator: read the diff, removed a stray x86 prefetch change, 196 tests, perft, selftest, bench 109426, M3 time a node -2.6 [-3.0,-2.1]"}}
