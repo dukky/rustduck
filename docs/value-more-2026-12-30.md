@@ -33,5 +33,9 @@ Truth: a fresh search of 5,000 nodes; checked against the outside engines' value
 ## 3. A measure for the next net
 A candidate must beat the validation loss on the study's 30 pairs plus `captures-s1`, whole families left out, by at least 3 Elo of scatter, and give `captures-s1` the right sign without having seen it. If not: none is proposed.
 
+**The candidate, fixed at 22:25 UTC before any net was measured with it.** Seen first: against the outside engines the static value has a squared error of 613 at the study's tree nodes, the quiescence value 165, a 200-node search 85: nearly three quarters of the
+static error there is captures that quiescence settles by itself. So M1 to M3 mostly graded what the search does not need. New: **A**, the cost of the wrong side of beta (as in M2) of the answer quiescence really gives, the static value where it is at or over beta, else the quiescence
+value with empty tables; same frozen nodes, one scale a net from its quiescence values. Described only: the squared error of the quiescence value (E), its cost (C). `captures-s1` is predicted from a line that never saw it.
+
 ## Games for what is built
 At most two changes, off by default. 25,000 nodes a move, 6,000 games: supported if at least +5 with the lower end above zero. Then 100,000 nodes, 2,000 games, as a check of the sign only. Nothing here accepts a change; that stays with the usual tests.
