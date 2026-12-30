@@ -1,11 +1,15 @@
 {
-  "pending": [
-    {
-      "branch": "uci-analysis-multipv-mate",
-      "mode": "ltc-nonreg"
-    }
-  ],
-  "current": null,
+  "pending": [],
+  "current": {
+    "branch": "uci-analysis-multipv-mate",
+    "mode": "ltc-nonreg",
+    "test_id": "q-uci-analysis-multipv-mate-1230-1002",
+    "sha": "565c11486d52f65883cdad4f0100c9f86b5720fa",
+    "base_sha": "0b74dea486e59afd8884a4b44320b3a5d7c8de03",
+    "started": "2026-12-30T10:02:07Z",
+    "bench": 109426,
+    "evalhash": "1ccf2ef0d3778df2+458a1c7420516e9d"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
