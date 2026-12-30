@@ -3799,8 +3799,9 @@ fn move_order_score(
     }
 
     if is_capture_move(board, mv) {
+        // Losing captures after the quiets, as in the move picker.
         let see_score = see(board, mv);
-        return 1_000_000 + see_score * 12;
+        return if see_score >= 0 { 1_000_000 } else { -1_000_000 } + see_score * 12;
     }
 
     if Some(mv) == killers[0] {
