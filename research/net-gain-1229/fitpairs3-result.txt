@@ -1,0 +1,76 @@
+validation loss, checked: new 18.584 18.5840 | old 19.0830 (was kb64a 18.9999 ) | outscale 19.1315 expcont 19.1669 experts 19.1971
+35 pairs of 38 ; no file here for [('78', 'q4-s2', 'ctl-s2'), ('192', 'finish-s2', 'hard-s2'), ('194', 'finish-s4', 'hard-s4')]
+test dev base Elo; fall in %: M0 M1 M2 M3 L1 L2 val
+61   l5-s1          ctl-s1      -1.8  +0.16  +1.28  +3.73  +2.58  +1.81  +6.31  -0.03 layout
+62   q4-s1          ctl-s1      +6.1  +0.32  +0.08  +0.70  -0.45  +0.08  +0.19  +0.04 layout
+74   W6             W4          -0.6  -0.35  +0.33  +0.17  -0.38  +0.09  +0.23  -0.13 data and target
+75   a-s1           ctl-s1      +7.7  +1.69  +0.43  +0.72  +0.40  +0.13  +0.58  +0.18 layout
+77   a-s2           ctl-s2     +12.0  +1.58  +0.21  +0.57  +1.25  +0.12  +0.37  +0.25 layout
+88   outscale       v10        +21.0  +5.72  +0.28  +0.54  +0.38  +1.38  +1.95  -0.65 size, head, length
+91   h1024          h1536      -43.8  -6.14  -3.13  -5.58  -6.22  -3.58  -7.51  -3.39 size, head, length
+92   experts        ctl-s1     +33.4  +3.73  +5.52  +8.75  +6.15  +6.63 +11.10  +1.52 size, head, length
+93   expcont        experts     +4.0  +0.72  -0.55  -1.00  -0.84  -0.83  -2.84  +0.16 size, head, length
+120  kb64a          outscale    +6.1  +2.60  +0.74  +2.00  +1.10  +0.66  +1.90  +0.69 layout
+140  skip-s1        ctl-s1      +9.3  -0.81  +1.63  +1.83  -0.35  +1.50  +2.42  +0.23 size, head, length
+141  h16-s1         ctl-s1      +2.4  -2.05  +0.51  +2.48  +1.36  +1.07  +2.91  +0.02 size, head, length
+142  h16-s2         ctl-s2      +3.0  -0.03  +0.85  +2.34  +2.62  +1.26  +2.51  +0.08 size, head, length
+159  mix-s1         a-s1        +6.4  +0.29  +1.17  +2.12  +1.26  +1.58  +3.38  +0.24 data and target
+161  mix-s2         a-s2        +2.4  -0.65  +0.54  -0.28  -0.44  +0.29  +0.36  -0.18 data and target
+167  arm10          arm5        -3.2  +0.30  -0.47  +1.37  +1.66  -0.33  -1.41  +0.94 data and target
+168  lc0-2023       a-s1        -1.6  -0.09  +0.13  +1.05  +0.36  +0.62  +1.22  +0.22 data and target
+169  lc0-2023       a-s2        -1.3  +0.61  +0.40  -0.50  -0.42  +0.54  -0.34  +0.21 data and target
+170  own-25         a-s1        -4.3  +0.04  -1.04  -0.22  -0.98  -2.13  -2.27  -0.57 data and target
+171  own-60         a-s1        -0.8  -2.14  +1.62  +3.73  +2.42  +2.79  +6.32  +0.28 data and target
+172  no-old         a-s1        +3.3  -0.20  -0.67  -1.45  -1.46  -0.99  -1.83  -0.10 data and target
+173  newer          a-s1        -3.5  -0.53  +0.18  +0.23  -0.90  +0.40  +1.77  +0.24 data and target
+175  wide           a-s1       +23.8  +2.36 +10.28 +12.60 +11.63  +3.25  +1.55  +1.30 relations
+179  rel512         a-s1       +79.9 +16.21 +15.23 +20.83 +17.38 +13.34 +14.32  +3.48 relations
+182  rel256         a-s1       +71.7 +12.87 +13.82 +17.72 +14.33 +11.22 +10.09  +2.86 relations
+185  rel256c        a-s1       +66.3 +12.69 +13.83 +16.98 +14.02 +11.25 +10.97  +2.92 relations
+186  rel512c        a-s1       +75.8 +15.68 +15.22 +21.89 +18.30 +13.48 +14.36  +3.42 relations
+191  finish-s1      hard-s1     +0.1  -0.96  -0.64  -0.63  -0.69  -0.51  -0.03  -0.41 data and target
+193  finish-s3      hard-s3     +1.1  -0.90  -0.69  -0.77  -0.17  -0.03  -1.69  -0.61 data and target
+199  leela-labels   a-s1        +0.3  -0.18  -0.22  -0.23  +0.39  -0.36  -0.89  +0.08 data and target
+203  net-alone      a-s1        +7.0  +0.45  -0.57  -1.58  -1.64  -0.91  -2.97  +0.13 data and target
+205  h1024-rel512c  rel512c     -7.6  -6.03  -1.14  -3.06  -2.37  -4.02  -6.39  -0.67 size, head, length
+214  new            old        +56.2 +19.72 +14.03 +16.37 +15.11 +10.03 +12.07  +2.65 relations
+218  net-alone-s2   a-s2        +0.6  +0.63  +0.05  -0.19  -0.47  -0.21  -1.18  +0.07 data and target
+219  captures-s1    a-s1       -64.3  -3.47 +21.09 +22.29 +21.55  +5.03  +4.86  -1.34 data and target
+
+all pairs, the capture net with them: 35 pairs
+measure   Elo a %  scatter  without relations | right sign over 5 | families left out: rms (mean miss)
+M0           4.5    12.2    11.2            |  94% | data and target 13 (-2); layout 3 (+0); relations 20 (-7); size, head, length 12 (+5); all 13.1
+M1           2.6    25.0    14.3            |  89% | data and target 41 (-10); layout 6 (+5); relations 92 (+89); size, head, length 16 (+1); all 47.9
+M2           2.3    23.3    15.4            |  89% | data and target 37 (-9); layout 7 (+2); relations 87 (+84); size, head, length 14 (+1); all 44.2
+M3           2.5    24.3    15.1            |  78% | data and target 39 (-9); layout 7 (+4); relations 87 (+85); size, head, length 15 (+2); all 45.5
+L1           5.2    17.2    16.4            |  89% | data and target 24 (-6); layout 8 (+3); relations 53 (+51); size, head, length 11 (+1); all 28.0
+L2           4.1    19.2    15.8            |  89% | data and target 25 (-5); layout 14 (-2); relations 51 (+49); size, head, length 13 (+0); all 28.0
+val         20.5    11.3    11.2            |  94% | data and target 12 (-2); layout 5 (+1); relations 22 (+21); size, head, length 17 (+10); all 14.8
+shuffled     0.1    30.8    16.5            |  39% | data and target 16 (-5); layout 7 (+6); relations 65 (+62); size, head, length 21 (+2); all 30.9
+M0 less val: scatter [-6.7, +4.7], families left out [-11.7, +17.8] (by baseline)
+M1 less val: scatter [-4.9, +22.0], families left out [-8.4, +55.6] (by baseline)
+M2 less val: scatter [-4.5, +19.8], families left out [-8.8, +56.2] (by baseline)
+M3 less val: scatter [-4.5, +21.2], families left out [-8.6, +55.0] (by baseline)
+L1 less val: scatter [-5.5, +11.8], families left out [-9.0, +57.0] (by baseline)
+L2 less val: scatter [-4.4, +13.9], families left out [-7.9, +39.4] (by baseline)
+
+without the capture net: 34 pairs
+measure   Elo a %  scatter  without relations | right sign over 5 | families left out: rms (mean miss)
+M0           4.4     9.2     6.9            |  94% | data and target 3 (+1); layout 3 (+0); relations 16 (+8); size, head, length 12 (+5); all 9.3
+M1           4.7     8.4     7.1            |  94% | data and target 3 (+0); layout 7 (+3); relations 29 (-28); size, head, length 13 (+0); all 14.1
+M2           3.6     8.3     8.0            |  94% | data and target 6 (-0); layout 8 (+0); relations 10 (+2); size, head, length 11 (-0); all 8.5
+M3           4.2     8.5     7.6            |  82% | data and target 5 (+1); layout 7 (+2); relations 12 (-3); size, head, length 11 (+2); all 8.6
+L1           5.7     7.5     7.8            |  94% | data and target 6 (+0); layout 8 (+3); relations 15 (+15); size, head, length 11 (+0); all 9.8
+L2           4.5    12.9     8.6            |  94% | data and target 11 (+0); layout 15 (-3); relations 41 (+39); size, head, length 14 (+0); all 20.7
+val         19.8     9.6     7.3            |  94% | data and target 8 (-0); layout 5 (+2); relations 32 (+30); size, head, length 16 (+10); all 16.5
+shuffled     0.0    29.3    11.7            |  47% | data and target 2 (+1); layout 7 (+6); relations 65 (+62); size, head, length 21 (+3); all 29.3
+M0 less val: scatter [-7.9, +4.2], families left out [-23.4, +7.2] (by baseline)
+M1 less val: scatter [-5.0, +2.8], families left out [-20.7, +22.6] (by baseline)
+M2 less val: scatter [-4.7, +2.5], families left out [-15.1, +5.0] (by baseline)
+M3 less val: scatter [-4.5, +2.7], families left out [-15.4, +3.5] (by baseline)
+L1 less val: scatter [-5.9, +2.8], families left out [-16.8, +5.2] (by baseline)
+L2 less val: scatter [-4.4, +8.3], families left out [-10.6, +13.2] (by baseline)
+
+Tests 218 and 219 foretold by each measure with the line of the pairs before them (Elo):
+218 net-alone-s2 played 0.61 +-5.94 | M0 +0.6% -> +3; M1 +0.1% -> +0; M2 -0.2% -> -1; M3 -0.5% -> -2; L1 -0.2% -> -1; L2 -1.2% -> -5; val +0.1% -> +1;
+219 captures-s1 played -64.31 +-12.60 | M0 -3.5% -> -15; M1 +21.1% -> +99; M2 +22.3% -> +79; M3 +21.5% -> +90; L1 +5.0% -> +29; L2 +4.9% -> +22; val -1.3% -> -26;

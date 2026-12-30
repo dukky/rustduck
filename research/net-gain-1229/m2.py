@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""M2, frozen 30 December 2026. Cost of a net's values that lie on the wrong side of the node's bound.
+"""M2, frozen 30 December 2026 (first at a428acfe). Cost of a net's values that lie on the wrong side of the node's bound.
+
+  NOT TO BE USED TO CHOOSE NETS. The first net measured with the frozen rule that was not in the fit, captures-s1 (test 219), was forecast at +80 and played -64. A net can learn
+  what captures are worth, which quiescence finds out by itself, and win M2 with it. Kept so that its forecasts can go on being checked beside the others (forecast.py).
 
   m2.py fens OUT.fen                 the distinct positions, one a line, for `evalf` (rankpatch.py) of a build with the net
   m2.py measure VALUES [VALUES2]     M2 (x1000) of a net from its static values (engine units, side to move) in that order; with two files also what is forecast for the first against the second

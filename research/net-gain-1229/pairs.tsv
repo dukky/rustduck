@@ -35,3 +35,5 @@ test	nodes	dev	base	dev file	base file	elo	pm	family
 203	100000	net-alone	a-s1	3D7CCC1B	E83380EB	7.04	5.99	data and target
 205	100000	h1024-rel512c	rel512c	B30DE8C0	EF76AE29	-7.64	5.86	size, head, length
 214	100000	new	old	blobs 9f411a026b + ed01a6bc3e in 74346e25	blob 4d3bbe5a1e in 6294d947	56.16	6.13	relations
+218	100000	net-alone-s2	a-s2	970B9FC7	C4C4D101	0.61	5.94	data and target
+219	100000	captures-s1	a-s1	45D79473	E83380EB	-64.31	12.60	data and target
