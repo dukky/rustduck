@@ -978,8 +978,11 @@ impl MovePicker {
             if captures_only && see_score < 0 {
                 continue;
             }
+            // `capture_history_div` is for SEE at 16 a centipawn, as losing captures
+            // have it; winning ones have it at 1024.
+            let unit = if see_score >= 0 { 1024 / 16 } else { 1 };
             let score = capture_stage_score_from_see(board, mv, see_score)
-                + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
+                + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) * unit / crate::tunables::capture_history_div() };
             let e = Scored::new(mv, score);
             push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
         }
@@ -5130,7 +5133,8 @@ mod tests {
             if is_tactical_move(board, mv) {
                 let value = see(board, mv);
                 let history = if captures_only { 0 } else { capture_history_score(engine, side, board, mv) };
-                let score = capture_stage_score_from_see(board, mv, value) + history / crate::tunables::capture_history_div();
+                let unit = if value >= 0 { 1024 / 16 } else { 1 };
+                let score = capture_stage_score_from_see(board, mv, value) + history * unit / crate::tunables::capture_history_div();
                 if value >= 0 {
                     good.push((mv, score));
                 } else if !captures_only {
