@@ -1053,7 +1053,7 @@ impl MovePicker {
             let is_k0 = Some(mv) == killers[0];
             let is_k1 = Some(mv) == killers[1];
             let is_counter = Some(mv) == counter_move;
-            // A pawn less for all but promotions: it matters in `score.max(h)`.
+            // A pawn less for all but promotions.
             let mut score = h + ch - piece_value(PieceType::Pawn);
             if pawn_history {
                 score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
@@ -1080,7 +1080,7 @@ impl MovePicker {
             let priority = refutation | (h > 0) | (ch > 0);
             // The list is an index, not a branch.
             let list = !priority as usize;
-            lists[list].put(n[list], mv, if priority { score } else { score.max(h) } + esc);
+            lists[list].put(n[list], mv, score + esc);
             n[list] += 1;
         }
         lists[0].set_len(n[0]);
@@ -5147,7 +5147,7 @@ mod tests {
             if refutation.is_some() || h > 0 || ch > 0 {
                 first.push((mv, score + esc));
             } else {
-                second.push((mv, score.max(h) + esc));
+                second.push((mv, score + esc));
             }
         }
         let mut picks: Vec<Move> = moves.iter().copied().filter(|&mv| Some(mv) == tt).collect();

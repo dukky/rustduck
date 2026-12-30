@@ -411,9 +411,8 @@ pub(crate) mod avx2 {
                     }
                     let part = |v: __m256i| if half == 0 { _mm256_castsi256_si128(v) } else { _mm256_extracti128_si256::<1>(v) };
                     let wide = |v: __m256i| _mm256_cvtepi16_epi32(part(v));
-                    let (h, priority) = (wide(h), wide(priority));
-                    let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
-                    let s = _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority);
+                    let priority = wide(priority);
+                    let s = _mm256_add_epi32(_mm256_add_epi32(wide(h), wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
                     let s = _mm256_add_epi32(s, _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape)));
                     let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
                     let live = if count - half * 8 >= 8 { 0xff } else { (1usize << (count - half * 8)) - 1 };
@@ -515,12 +514,12 @@ pub(crate) mod avx512 {
             let esc = _mm512_maskz_set1_epi32(safe & has(q.threatened, from_high, from), q.escape);
 
             let priority = refutation | _mm512_cmpgt_epi32_mask(h, zero) | _mm512_cmpgt_epi32_mask(ch, zero);
-            for (list, n, take, s) in [
-                (&mut *first, &mut n_first, live & priority, score),
-                (&mut *second, &mut n_second, live & !priority, _mm512_max_epi32(score, h)),
+            for (list, n, take) in [
+                (&mut *first, &mut n_first, live & priority),
+                (&mut *second, &mut n_second, live & !priority),
             ] {
                 // Scores and positions as `QuietList::put` packs them.
-                let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
+                let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(score, esc)));
                 let k = _mm512_or_si512(k, _mm512_sub_epi32(_mm512_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes));
                 let v = _mm512_maskz_compress_epi32(take, m);
                 // SAFETY: fewer than `quiets.len()` entries precede this store
