@@ -1,4 +1,4 @@
-# arms.py time|run|judge : moves and scores of the arms at pos.txt (4,250 positions), 4 processes; blocks as in judge-check-1229
+# arms.py run|judge : moves and scores of the arms at pos.txt (4,250 positions), 4 processes; blocks as in judge-check-1229
 import sys,os,time,json
 from multiprocessing import Pool
 from eng import Eng
@@ -24,6 +24,15 @@ def job(j):
     for i in range(s,min(e,len(P))):
         m,sc,n,t=g.go(P[i],cmd); r.append(f'{i} {m} {sc} {n} {t:.5f}\n')
     g.w('quit'); open(f+'t','w').writelines(r); os.rename(f+'t',f)
+def pair(j):
+    # at each position main first (k nodes), then the Monte Carlo engine for the time main took: the same load for both
+    k,s,e=j; f=f'out/m{k}.{s}'
+    if os.path.exists(f): return
+    a,b=eng('r'),eng('m'); r=[]; q=[]
+    for i in range(s,min(e,len(P))):
+        x=a.go(P[i],f'nodes {k}'); y=b.go(P[i],f'movetime {max(1,round(1000*x[3]))}')
+        r.append(f'{i} {x[0]} {x[1]} {x[2]} {x[3]:.5f}\n'); q.append(f'{i} {y[0]} {y[1]} {y[2]} {y[3]:.5f}\n')
+    a.w('quit'); b.w('quit'); open(f'out/r{k}.{s}','w').writelines(r); open(f+'t','w').writelines(q); os.rename(f+'t',f)
 def jud(j):
     n,b,nodes,o,todo,s=j; f=f'jud/{n}.{s}'
     if os.path.exists(f): return
@@ -33,19 +42,9 @@ def jud(j):
     g.w('quit'); open(f+'t','w').writelines(r); os.rename(f+'t',f)
 if __name__=='__main__':
     os.makedirs('out',exist_ok=True); os.makedirs('jud',exist_ok=True)
-    if sys.argv[1]=='time':
-        # mean time a move of main, four at a time, every 17th position
-        with Pool(4) as p: p.map(job,[(f'r{k}t{q}',f'nodes {k}',s,s+63) for k in (5000,10000,100000) for q,s in enumerate(range(0,4250,1060))],1)
-        T={}
-        for k in (5000,10000,100000):
-            v=[float(l.split()[4]) for q,s in enumerate(range(0,4250,1060)) for l in open(f'out/r{k}t{q}.{s}')]; T[k]=sum(v)/len(v)*1000
-        json.dump(T,open('time.json','w')); print(T)
     if sys.argv[1]=='run':
-        T={int(k):v for k,v in json.load(open('time.json')).items()}
-        A=[('r5000','nodes 5000'),('r10000','nodes 10000')]+[(f'm{k}',f'movetime {round(T[k])}') for k in (5000,10000,100000)]
-        print(A)
-        with Pool(4) as p: p.map(job,[(a,c,s,s+BL) for s in range(0,4250,BL) for a,c in A],1)
-        for a,_ in A:
+        with Pool(4) as p: p.map(pair,[(k,s,s+BL) for s in range(0,4250,BL) for k in (5000,10000,100000)],1)
+        for a in [x+k for k in ('5000','10000','100000') for x in 'rm']:
             v=[l.split() for s in range(0,4250,BL) for l in open(f'out/{a}.{s}')]; print(a,'positions',sum(int(x[3]) for x in v)/len(v),'ms',1000*sum(float(x[4]) for x in v)/len(v))
     if sys.argv[1]=='judge':
         have={n:set() for n in 'AS'}

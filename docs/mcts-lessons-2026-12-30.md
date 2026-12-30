@@ -46,3 +46,5 @@ The bar stays that of the rules: a lead ("average several nets as teacher") if t
 
 **E. Is the average of our two nets a better teacher?** (written 22:02 UTC, before it was computed.) On the positions of test C (quiet, not in check): squared error of the static value against S and A, for the threat net alone, the net before alone, their mix at 0.35 and 0.5, and the correction net at 0.10 and 0.35.
 Bar taken over from the teacher study of 29 December: a teacher is worth a test net only if it is at least 8% closer to deep searches than the threat net (interval clear of zero, S as truth). Each value scaled by a constant fitted on the other half of the lines.
+
+**22:22 UTC, B and C started again before any result was looked at:** another agent's games had begun on the server in the middle of the timed searches, so "equal time" was not equal. Now each position is played in a pair: main searches its nodes, then the Monte Carlo engine gets the time main has just taken, under the same load.
