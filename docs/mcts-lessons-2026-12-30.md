@@ -43,3 +43,6 @@ Two arms are played all the same, as a check and not as a second chance: `P35` (
 
 **22:00 UTC:** first 500 games of the control `P35`: +30.0 (155 won, 233 drawn, 112 lost; pairs 3, 52, 105, 79, 11). The mixing works, and the control gains where the correction loses. Its planned 2,000 games are finished on the server (1,500 on other openings) and pooled.
 The bar stays that of the rules: a lead ("average several nets as teacher") if the lower end of all 2,000 is +20 or more.
+
+**E. Is the average of our two nets a better teacher?** (written 22:02 UTC, before it was computed.) On the positions of test C (quiet, not in check): squared error of the static value against S and A, for the threat net alone, the net before alone, their mix at 0.35 and 0.5, and the correction net at 0.10 and 0.35.
+Bar taken over from the teacher study of 29 December: a teacher is worth a test net only if it is at least 8% closer to deep searches than the threat net (interval clear of zero, S as truth). Each value scaled by a constant fitted on the other half of the lines.
