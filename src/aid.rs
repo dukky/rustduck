@@ -44,7 +44,7 @@ pub(crate) fn set(name: &str, v: i32) -> bool {
 }
 
 /// Near: only values within so many centipawns of the threshold (Far: only those further away). Kind: 1 quiet nodes only, 2 tactical only.
-/// Side: 1 only where today's value cuts and the better one does not, 2 the reverse. Swap: the difference of another node (control).
+/// Side: 1 only where today's value cuts and the better one does not, 2 the reverse, 3 both cut, 4 neither. Swap: the difference of another node (control).
 pub(crate) const OPTIONS: &str = "option name AidOn type spin default 0 min 0 max 1
 option name AidNodes type spin default 200 min 1 max 1000000
 option name AidBlend type spin default 100 min 0 max 100
@@ -53,7 +53,7 @@ option name AidRfp type spin default 1 min 0 max 1
 option name AidNear type spin default 0 min 0 max 10000
 option name AidFar type spin default 0 min 0 max 10000
 option name AidKind type spin default 0 min 0 max 2
-option name AidSide type spin default 0 min 0 max 2
+option name AidSide type spin default 0 min 0 max 4
 option name AidSwap type spin default 0 min 0 max 1
 option name AidStat type spin default 0 min 0 max 1
 option name AidDump type spin default 0 min 0 max 100000000";
@@ -143,6 +143,8 @@ fn answer(a: &mut Aid, board: &mut Board, key: u64, se: i32, thr: i32, w: usize)
     match SIDE.load(Relaxed) {
         1 if !(se >= thr && out < thr) => return se,
         2 if !(se < thr && out >= thr) => return se,
+        3 if !(se >= thr && out >= thr) => return se, // cut either way: only the score handed back
+        4 if !(se < thr && out < thr) => return se,
         _ => {}
     }
     a.n[w][1] += 1;

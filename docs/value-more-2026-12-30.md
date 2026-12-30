@@ -25,6 +25,9 @@ correction. Its nodes are not counted. Everything else (null move, futility, `im
 **Changed 22:20 UTC, before any result** (10 games of the first arm were finished and thrown away unread but for the pace): a game took over two minutes a core on the shared server. Now 5,000 counted nodes a move and helper searches of 100 nodes (squared error against the outside engines 98; 200 nodes 85, 5,000 nodes 31,
 quiescence 165, static 613). At least 300 games an arm. `net` at 7% takes 16% off the static error, a little more than the newest net did (13%).
 
+**Added 23:10 UTC, after `full` (+135 +-43) and `net` (+38 +-47), 100 games each, and after the log had been read, before any other arm:** two arms so that the four split `full` completely: `score`, both values cut and only the score handed back is better; `under`, neither cuts.
+Reason: the log shows that a score handed back by a cut lies 144 (stand pat) and 186 centipawns (reverse futility) under the truth, because the mover's capture is not in it. If `score` alone is at least +40 with its lower end above zero, a cheap correction of the handed-back score is built.
+
 ## 2 and 4. What foretells the error; better corrections
 A log of these nodes from searches of 100,000 nodes by the new net (the positions of the study), with everything the engine knows there: hash entry, the five correction entries, sixteen shadow tables that learn the same way but are never used
 (larger tables; keys: move two plies back, last two moves, threatened pieces, material, pawns with kings, the exact position; learning from captures too; learning from quiescence), the values and residuals of the ancestors at the last iteration, the residual of the last sibling, threats, king, pieces, clock.
