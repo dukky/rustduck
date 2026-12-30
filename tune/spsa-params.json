@@ -69,11 +69,11 @@
       "c_end": 0.5,
       "r_end": 0.002
     },
-    "LmrPvNode": {
-      "value": 1,
+    "LmrPvNode1024": {
+      "value": 0,
       "min": 0,
-      "max": 3,
-      "c_end": 0.5,
+      "max": 3072,
+      "c_end": 200,
       "r_end": 0.002
     },
     "SeNegativeExtension": {
