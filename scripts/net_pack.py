@@ -32,8 +32,9 @@ REL_WIDTHS = (256, 512)
 REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, zero, columns, rows, Adler-32 of the net and the rows
 
 
-def rows_to_engine(raw, net):
-    """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes)."""
+def rows_to_engine(raw, net, lean=False):
+    """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes); `lean`: of a net
+    trained with --rel-lean."""
     cols, rest = divmod(len(raw), 2 * REL_ROWS)
     if rest or cols not in REL_WIDTHS:
         raise ValueError(f"{len(raw)} bytes are not {REL_ROWS} relation rows of {' or '.join(map(str, REL_WIDTHS))} i16")
@@ -44,14 +45,14 @@ def rows_to_engine(raw, net):
     if min(v) < -127 or max(v) > 127:
         raise ValueError(f"relation rows go from {min(v)} to {max(v)}, beyond 127: train with --rel-clip 127")
     body = array.array("b", v).tobytes()
-    return REL_HEADER.pack(REL_MAGIC, 1, 0, cols, REL_ROWS, zlib.adler32(body, zlib.adler32(net))) + body
+    return REL_HEADER.pack(REL_MAGIC, 1, int(lean), cols, REL_ROWS, zlib.adler32(body, zlib.adler32(net))) + body
 
 
 def rows_to_trainer(rows, net):
     """The reverse; checks that they belong to `net`."""
     magic, version, zero, cols, n, check = REL_HEADER.unpack_from(rows)
     body = rows[REL_HEADER.size:]
-    if (magic, version, zero, n) != (REL_MAGIC, 1, 0, REL_ROWS) or len(body) != n * cols:
+    if (magic, version, n) != (REL_MAGIC, 1, REL_ROWS) or zero > 1 or len(body) != n * cols:
         raise ValueError("not a file of relation rows")
     if zlib.adler32(body, zlib.adler32(net)) != check:
         raise ValueError("these relation rows belong to another net")
@@ -96,17 +97,22 @@ def main():
     ap.add_argument("--kb", type=int, help="king buckets x expert bands (e.g. 16, or 64 for kb16m-e4/s4)")
     ap.add_argument("--unpack", action="store_true")
     ap.add_argument("--rel", help="write the relation rows here, not behind the net (empty file: there are none)")
+    ap.add_argument("--lean", action="store_true", help="the net was trained with --rel-lean (not needed for the engine's own form)")
     a = ap.parse_args()
     try:
         data, rows = read_net(a.src)
     except ValueError as e:
         sys.exit(f"{a.src}: {e}")
 
+    with open(a.src, "rb") as f:
+        packed_rows = split_joined(f.read())[1]
+    lean = a.lean or bool(packed_rows and packed_rows[5])
+
     def write(net):
         rel = b""
         if rows is not None and not a.unpack:
             try:
-                rel = rows_to_engine(rows, net)
+                rel = rows_to_engine(rows, net, lean)
             except ValueError as e:
                 sys.exit(f"{a.src}: {e}")
         with open(a.dst, "wb") as f:

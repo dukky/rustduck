@@ -14,9 +14,11 @@
 //! The rows have a file of their own, `net/rel.bin` (empty for a net without relations; `scripts/net_pack.py` writes
 //! it), all integers little-endian:
 //!
-//! - `RDRL`, a version byte (1), a zero byte, the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
+//! - `RDRL`, a version byte (1), a zero byte (1: `--rel-lean`), the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
 //!   Adler-32 of its `nnue.bin` followed by the row bytes as u32: so no other net's rows are taken;
 //! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order.
+//!
+//! With `--rel-lean` (byte 5 of the file is 1; `LEAN`) fewer relations count: `Kinds::lean`.
 //!
 //! The joined form, `nnue.bin` directly followed by `rel.bin`, is what `EvalFile` and the Makefile's `EVALFILE=` take.
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
@@ -48,6 +50,8 @@ pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
 /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
 pub(crate) const LANES: usize = if ON { COLS } else { 0 };
+/// Whether the net was trained with `--rel-lean`: the build's nets all are, or none.
+pub(crate) const LEAN: bool = !EMBEDDED.is_empty() && EMBEDDED[5] == 1;
 const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
@@ -255,7 +259,7 @@ impl Rows {
     /// From a file of rows, which must belong to `net`. `slot(q)`: the place of the file's pair `q` in the engine's order.
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         let int = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        if !is_rows(b) || b[4] != 1 || b[5] != 0 {
+        if !is_rows(b) || b[4] != 1 || b[5] > 1 {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
@@ -265,6 +269,10 @@ impl Rows {
         if !ON || cols != COLS {
             let has = if ON { format!("rows of {COLS}") } else { "no relation inputs".into() };
             return Err(format!("relation rows of {cols} columns, but this engine was built with {has}: build it with this net (make EVALFILE=...)"));
+        }
+        if (b[5] == 1) != LEAN {
+            let kind = |lean| if lean { "fewer relations (--rel-lean)" } else { "all relations" };
+            return Err(format!("relation rows for {}, but this engine was built for {}: build it with this net (make EVALFILE=...)", kind(!LEAN), kind(LEAN)));
         }
         if adler32([net, &b[HEADER..]]) != int(12) {
             return Err("relation rows: the checksum is not that of this net and these rows".into());
@@ -292,7 +300,11 @@ impl Rows {
             for (a, f) in reaches.iter().enumerate() {
                 for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
                     for victim in [0, 1, 2, 3, 4, 8, 9, 10, 11, 12] {
-                        let (r, file) = (row(code, a, victim, v), file_row(code, a, victim, v));
+                        let (r, mut file) = (row(code, a, victim, v), file_row(code, a, victim, v));
+                        if LEAN && a > v && attacks_back(code, a, victim, v) {
+                            // The trainer's row for both, on both places: whichever attacker is asked for.
+                            file = file_row(victim, v, code, a);
+                        }
                         let to: &mut [u8; COLS] = (&mut bytes[r * COLS..][..COLS]).try_into().unwrap();
                         let src: &[u8; COLS] = b[file * COLS..][..COLS].try_into().unwrap();
                         for (p, (to, &j)) in to.iter_mut().zip(&from).enumerate() {
@@ -555,10 +567,121 @@ struct Seen {
     victims: u64,
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
+    /// With `LEAN` only.
+    kinds: Kinds,
 }
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2] };
+    const EMPTY: Seen =
+        Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], kinds: Kinds { white: 0, knights: 0, diag: 0, ortho: 0, pawns: [0; 2] } };
+}
+
+/// The pieces by what they can attack back: knights, those that move along diagonals and along lines, pawns by colour.
+#[derive(Clone, Copy)]
+struct Kinds {
+    white: u64,
+    knights: u64,
+    diag: u64,
+    ortho: u64,
+    pawns: [u64; 2],
+}
+
+impl Kinds {
+    #[inline(always)]
+    fn new(b: &BoardBB) -> Self {
+        let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
+        Kinds { white: b.occ[0], knights: both(1), diag: both(2) | both(4), ortho: both(3) | both(4), pawns: [b.pieces[0][0], b.pieces[1][0]] }
+    }
+
+    /// Those of `victims`, which the piece `code` on `s` attacks, that count with `--rel-lean`. Own rooks and queens
+    /// guarded by anything but the king do not, nor own men guarded by a knight. Two pieces that attack one another, both
+    /// ways among those that count, are one relation, from the lower square; which square that is depends on the side one
+    /// looks from, but both rows are the same (`from_bytes`). They always attack one another while one of them attacks the
+    /// other, so if one relation comes or goes, so does the other.
+    #[inline(always)]
+    fn lean(&self, code: u8, s: usize, victims: u64) -> u64 {
+        let (code, s) = (code as usize & 15, s & 63);
+        let own = if code & 8 == 0 { self.white } else { !self.white };
+        let (diagonal, r) = (&DIAGONAL[s], &RULES[code]);
+        let counts = !(own & (r.guards | self.ortho & r.heavy));
+        let back = self.knights & r.knights
+            | self.diag & diagonal & r.diag
+            | self.ortho & !diagonal & r.ortho
+            | self.pawns[0] & PAWNS_ON[0][s] & r.pawns[0]
+            | self.pawns[1] & PAWNS_ON[1][s] & r.pawns[1];
+        victims & counts & !(back & !(own & r.one_way) & !(!0 << s))
+    }
+}
+
+/// By an attacker's code, all ones for what holds.
+struct Rule {
+    /// Its own men it guards do not count; its own rooks and queens do not.
+    guards: u64,
+    heavy: u64,
+    /// These attack it back: knights, bishops and queens on its diagonals, rooks and queens on its lines, pawns.
+    knights: u64,
+    diag: u64,
+    ortho: u64,
+    pawns: [u64; 2],
+    /// Its own men that guard it do not count, so its guarding them is the only one of the two.
+    one_way: u64,
+}
+static RULES: [Rule; 16] = {
+    const fn all(on: bool) -> u64 {
+        (on as u64).wrapping_neg()
+    }
+    let mut t = [const { Rule { guards: 0, heavy: 0, knights: 0, diag: 0, ortho: 0, pawns: [0; 2], one_way: 0 } }; 16];
+    let mut c = 0;
+    while c < 16 {
+        let (black, k) = (c >= 8, c % 8);
+        t[c] = Rule {
+            guards: all(k == 1),
+            heavy: all(k != 5),
+            knights: all(k == 1),
+            diag: all(k == 0 || k == 2 || k == 4),
+            ortho: all(k == 3 || k == 4),
+            pawns: [all(k == 2 || k == 4 || k == 0 && black), all(k == 2 || k == 4 || k == 0 && !black)],
+            one_way: all(k == 3 || k == 4),
+        };
+        c += 1;
+    }
+    t
+};
+/// Where a white and a black pawn attack a square from.
+static PAWNS_ON: [[u64; 64]; 2] = {
+    let mut t = [[0; 64]; 2];
+    let mut s = 0;
+    while s < 64 {
+        let one = 1u64 << s;
+        t[0][s] = (one >> 9) & NOT_H | (one >> 7) & NOT_A;
+        t[1][s] = (one << 7) & NOT_H | (one << 9) & NOT_A;
+        s += 1;
+    }
+    t
+};
+static DIAGONAL: [u64; 64] = {
+    let mut t = [0; 64];
+    let mut s = 0;
+    while s < 64 {
+        t[s] = reach(2, s);
+        s += 1;
+    }
+    t
+};
+
+/// `Kinds::lean` for one relation: whether it counts, but for being one of a pair.
+fn counts(code: usize, victim: usize) -> bool {
+    (code ^ victim) & 8 != 0 || code & 7 != 1 && (code & 7 == 5 || victim & 7 < 3)
+}
+
+/// Whether this build's nets have an attacker and its victim, both as code and square seen from one side, in their list.
+pub(crate) fn listed(x: (usize, usize), y: (usize, usize)) -> bool {
+    !LEAN || counts(x.0, y.0) && !(x.1 > y.1 && attacks_back(x.0, x.1, y.0, y.1))
+}
+
+/// Whether of two pieces, the first of which attacks the second, both relations would count (`Kinds::lean`).
+fn attacks_back(code: usize, a: usize, victim: usize, v: usize) -> bool {
+    code & 7 != 5 && FROM[victim][v].reach >> a & 1 == 1 && counts(code, victim) && counts(victim, code)
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -675,6 +798,9 @@ impl State {
         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
         codes(b, squares, &mut new.codes);
         new.mirror = mirror;
+        if LEAN {
+            new.kinds = Kinds::new(b);
+        }
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
         let mut at = changed(old, new);
@@ -873,9 +999,13 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         let was = old.att[s] & old.victims & on(old.occ);
         let is = new.att[s] & new.victims & on(new.occ);
         let stays = was & is & !at & on(!at);
-        gone.add(was ^ stays, old.codes[s], s);
-        lost += (was ^ stays).count_ones() as usize;
-        came.add(is ^ stays, new.codes[s], s);
+        let (mut less, mut more) = (was ^ stays, is ^ stays);
+        if LEAN {
+            (less, more) = (old.kinds.lean(old.codes[s], s, less), new.kinds.lean(new.codes[s], s, more));
+        }
+        gone.add(less, old.codes[s], s);
+        lost += less.count_ones() as usize;
+        came.add(more, new.codes[s], s);
     }
     // What came first: its rows load while the numbers of the others are worked out.
     l.n = came.rows::<true>(&new.codes, flip, l, lost, rows);
@@ -1336,7 +1466,11 @@ mod fast {
                 while x != 0 {
                     let s = x.trailing_zeros() as usize & 63;
                     x &= x - 1;
-                    let set = sets.of[k][s];
+                    let mut set = sets.of[k][s];
+                    if LEAN {
+                        let (seen, a) = (if k == 0 { old } else { new }, sets.squares[s] as usize & 63);
+                        set = seen.kinds.lean(seen.codes[a], a, set);
+                    }
                     // At most eight: a piece attacks no more occupied squares.
                     let m = set.count_ones() as usize;
                     if n + m > 64 {
@@ -1389,7 +1523,11 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                     if let Some((cv, kv)) = at(v) {
                         if kv != 5 {
                             let own = |c: usize, k: usize| (c != p) as usize * 8 + k;
-                            let row = row(own(c, k), a ^ flip, own(cv, kv), v ^ flip);
+                            let (x, y) = ((own(c, k), a ^ flip), (own(cv, kv), v ^ flip));
+                            if !listed(x, y) {
+                                break;
+                            }
+                            let row = row(x.0, x.1, y.0, y.1);
                             let src = *out;
                             let one = Found { subs: &[], adds: &[(row * COLS) as u32] };
                             // SAFETY: two valid sums.
@@ -1419,7 +1557,7 @@ mod tests {
     /// A file of rows for the net `net`, from a value for each row and column.
     fn file(net: &[u8], value: impl Fn(usize, usize) -> i8) -> Vec<u8> {
         let mut b = MAGIC.to_vec();
-        b.extend([1, 0]);
+        b.extend([1, LEAN as u8]);
         b.extend((COLS as u16).to_le_bytes());
         b.extend((ROWS as u32).to_le_bytes());
         b.extend([0; 4]);
@@ -1484,7 +1622,7 @@ mod tests {
                     let one = Found { subs: &[], adds: &[(row(code, a, victim, v) * COLS) as u32] };
                     // SAFETY: two valid sums, a row of the net.
                     unsafe { sum_plain(rows.w.as_ptr() as *const u8, &Extra::ZERO, &mut got, one) };
-                    let r = file_row(code, a, victim, v);
+                    let r = if LEAN && a > v && attacks_back(code, a, victim, v) { file_row(victim, v, code, a) } else { file_row(code, a, victim, v) };
                     for c in 0..COLS {
                         let to = Extra::at(lane(c / (COLS / 2) * (H / 2) + c % (COLS / 2))).unwrap();
                         assert_eq!(got.0[to], value(r, c, 127) as i16);
@@ -1508,6 +1646,8 @@ mod tests {
         assert!(error(&|b| b[99] ^= 1).contains("checksum"));
         assert!(error(&|b| b[0] = 0).contains("header"));
         assert!(error(&|b| b[4] = 2).contains("header"));
+        assert!(error(&|b| b[5] = 2).contains("header"));
+        assert!(error(&|b| b[5] ^= 1).contains("this engine was built for"));
         assert!(error(&|b| b.truncate(5)).contains("header"));
         assert!(error(&|b| b.push(0)).contains("bytes"));
         assert!(error(&|b| b.truncate(b.len() - 1)).contains("bytes"));

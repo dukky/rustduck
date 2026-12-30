@@ -34,7 +34,9 @@ fn rows(net: &Network, b: &Board, persp: Color) -> String {
         for v in (0..64).filter(|v| set >> v & 1 == 1) {
             let Some(y) = on(v).filter(|y| y.kind != PieceType::King) else { continue };
             let code = |x: crate::Piece| (x.color as usize ^ p) * 8 + x.kind as usize;
-            rel.push(crate::rel::file_row(code(x), a ^ flip, code(y), v ^ flip));
+            if crate::rel::listed((code(x), a ^ flip), (code(y), v ^ flip)) {
+                rel.push(crate::rel::file_row(code(x), a ^ flip, code(y), v ^ flip));
+            }
         }
     }
     piece.sort_unstable();
