@@ -52,6 +52,113 @@ __device__ __forceinline__ float sq01(float z) {
 }
 __device__ __forceinline__ float dsq01(float z) { return (z > 0.f && z < 1.f) ? 2.0f * z : 0.0f; }
 
+// --threats (nnue_trainer::MAX_THREATS, THREAT_FEATURES): per sample up to
+// MT threat features in thr[j * MT ..], thrn[j] of them; W_t (TF x H1,
+// feature-major, after the heads in `rest`) adds q_w1(W_t[f][q]) to the
+// head's z1[q] for every active f, after b1 + W1 x (features in list order).
+// wthr = null: off.
+#define MT 144
+#define TF 14616
+__device__ __forceinline__ float add_threats(float z, const float *wthr, const uint16_t *thr, const uint8_t *thrn, int j, int q) {
+    if (!wthr) return z;
+    const uint16_t *t = thr + (size_t)j * MT;
+    for (int i = 0, n = thrn[j]; i < n; i++) z += q_w1(wthr[(size_t)t[i] * H1 + q]);
+    return z;
+}
+
+// --rel (nnue_trainer::rel): relation rows, S floats each, on the columns
+// 0..S/2 and H/2..H/2 + S/2 of the accumulators.
+__device__ __forceinline__ int rel_col(int q, int H, int S) { return q < S / 2 ? q : H / 2 + q - S / 2; }
+
+// Before forward: acc[pair][rel_col(q)] = the sum of the pair's relation rows
+// (pair = 2 j + side; its rows list[2 off[j] + side n ..], n = off[j + 1] - off[j],
+// in list order). forward2 then starts from it. Block = pair, S / 4 threads.
+extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S) {
+    int j = blockIdx.x, side = blockIdx.y, q = threadIdx.x * 4;
+    uint32_t o = off[j], n = off[j + 1] - o;
+    const uint32_t *l = list + 2 * (size_t)o + side * n;
+    float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        float4 w[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) w[u] = __ldg((const float4 *)(wr + (size_t)__ldg(l + i + u) * S + q));
+#pragma unroll
+        for (int u = 0; u < 4; u++) { a.x += w[u].x; a.y += w[u].y; a.z += w[u].z; a.w += w[u].w; }
+    }
+    for (; i < n; i++) {
+        float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
+        a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
+    }
+    *(float4 *)(acc + ((size_t)j * 2 + side) * H + rel_col(q, H, S)) = a;
+}
+
+// The same sums, 128 columns of every pair before the next 128: neighbours in
+// time then read the same part of the popular rows, and more of it is in the
+// L2 cache. Block = 4 pairs, one a warp.
+extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S, int npairs) {
+    int k = blockIdx.x * 4 + threadIdx.x / 32, q = blockIdx.y * 128 + threadIdx.x % 32 * 4;
+    if (k >= npairs) return;
+    int j = k / 2, side = k % 2;
+    uint32_t o = off[j], n = off[j + 1] - o;
+    const uint32_t *l = list + 2 * (size_t)o + side * n;
+    float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        float4 w[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) w[u] = __ldg((const float4 *)(wr + (size_t)__ldg(l + i + u) * S + q));
+#pragma unroll
+        for (int u = 0; u < 4; u++) { a.x += w[u].x; a.y += w[u].y; a.z += w[u].z; a.w += w[u].w; }
+    }
+    for (; i < n; i++) {
+        float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
+        a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
+    }
+    *(float4 *)(acc + (size_t)k * H + rel_col(q, H, S)) = a;
+}
+
+// Row gradients. The host sorts the batch's (row, pair) incidences by row and
+// cuts each row's run into segments of up to RSEG pairs: one block of 128
+// columns per segment, then the segments of a row in order.
+struct RSeg { uint32_t start, n; };
+__device__ __forceinline__ void rel_segment(const float *dacc, const uint32_t *pairs, RSeg sg, float *part, int k, int q, int H, int S) {
+    const uint32_t *p = pairs + sg.start;
+    int c = rel_col(q, H, S);
+    float g = 0.0f;
+    uint32_t i = 0;
+    for (; i + 4 <= sg.n; i += 4) {
+        float v[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) v[u] = __ldg(dacc + (size_t)__ldg(p + i + u) * H + c);
+        g += v[0]; g += v[1]; g += v[2]; g += v[3];
+    }
+    for (; i < sg.n; i++) g += dacc[(size_t)p[i] * H + c];
+    part[(size_t)k * S + q] = g;
+}
+extern "C" __global__ void rel_backward(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    rel_segment(dacc, pairs, segs[blockIdx.y], part, blockIdx.y, q, H, S);
+}
+// The same for one tile of 32 columns (a cache line) at a time: the batch's
+// dacc in these columns is 4 MB, so later segments find much of it in the L2
+// cache. Block = 4 segments, one a warp.
+extern "C" __global__ void rel_backward_t(const float *dacc, const uint32_t *pairs, const RSeg *segs, float *part, int H, int S, int nseg) {
+    int k = blockIdx.x * 4 + threadIdx.x / 32;
+    if (k >= nseg) return;
+    rel_segment(dacc, pairs, segs[k], part, k, blockIdx.y * 32 + threadIdx.x % 32, H, S);
+}
+// rows[r] = (row, its first segment), one entry past the end for the last count.
+extern "C" __global__ void rel_reduce(const float *part, const uint2 *rows, float *g, int S) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    uint2 r = rows[blockIdx.y];
+    float s = 0.0f;
+    for (uint32_t k = r.y, e = rows[blockIdx.y + 1].y; k < e; k++) s += part[(size_t)k * S + q];
+    g[(size_t)r.x * S + q] = s;
+}
+
 struct GSample {
     uint16_t f[2][32];
     uint8_t n, bucket;
@@ -205,7 +312,7 @@ extern "C" __global__ void forward_half(const GSample *ss, const uint32_t *order
 template <typename W>
 __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
                                               float *acc, float *gout, float *loss, int H, int buckets, int hd,
-                                              float *dacc, uint8_t *hin8) {
+                                              float *dacc, uint8_t *hin8, int S) {
     int sample = order[blockIdx.x];
     const GSample &s = ss[sample];
     int q = H / 4, t = threadIdx.x, c = t * 4;
@@ -218,6 +325,12 @@ __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t 
     const uint16_t *f0 = (const uint16_t *)fs, *f1 = f0 + 32;
     int n = ns;
     float4 a = *(const float4 *)(ftb + c), b = a;
+    if (S && c % (H / 2) < S / 2) {
+        // --rel: rel_forward left the relation sums here.
+        float4 x = *(const float4 *)(acc + (size_t)sample * 2 * H + c), y = *(const float4 *)(acc + (size_t)sample * 2 * H + H + c);
+        a.x += x.x; a.y += x.y; a.z += x.z; a.w += x.w;
+        b.x += y.x; b.y += y.y; b.z += y.z; b.w += y.w;
+    }
     int i = 0;
 #ifndef F2U
 #define F2U 4
@@ -317,15 +430,15 @@ __device__ __forceinline__ void forward2_impl(const GSample *ss, const uint32_t 
 
 extern "C" __global__ void __launch_bounds__(512) forward2(const GSample *ss, const uint32_t *order, const float *wt,
                                                            const float *rest, float *acc, float *gout, float *loss,
-                                                           int H, int buckets, int hd, float *dacc, uint8_t *hin8) {
-    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
+                                                           int H, int buckets, int hd, float *dacc, uint8_t *hin8, int S) {
+    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8, S);
 }
 
 extern "C" __global__ void __launch_bounds__(512) forward2_half(const GSample *ss, const uint32_t *order,
                                                                 const __half *wt, const float *rest, float *acc,
                                                                 float *gout, float *loss, int H, int buckets, int hd,
-                                                                float *dacc, uint8_t *hin8) {
-    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8);
+                                                                float *dacc, uint8_t *hin8, int S) {
+    forward2_impl(ss, order, wt, rest, acc, gout, loss, H, buckets, hd, dacc, hin8, S);
 }
 
 // ---------------------------------------------------------------- head forward (--head)
@@ -345,7 +458,8 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
                                                               const int8_t *qw, const float *wf, float *gout,
                                                               float *loss, float *hs,
                                                               float *hin, float *dacc, int H, int buckets, int hd,
-                                                              float l1) {
+                                                              float l1, const float *wthr, const uint16_t *thr,
+                                                              const uint8_t *thrn) {
     int j = blockIdx.x, t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -431,7 +545,7 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
             for (int l = lane; l < nin; l += 32) z += in_s[l] * r[l];
         }
         for (int o = 16; o; o >>= 1) z += __shfl_down_sync(0xffffffff, z, o);
-        if (lane == 0) z1s[q] = b1[q] + z;
+        if (lane == 0) z1s[q] = add_threats(b1[q] + z, wthr, thr, thrn, j, q);
     }
     __syncthreads();
     if (t < 32) {
@@ -566,7 +680,9 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                                                                 float *__restrict__ hs, const uint8_t *__restrict__ hin8,
                                                                 float *__restrict__ dacc, int H,
                                                                 int buckets, int hd, float l1, const uint32_t *hord,
-                                                                const uint32_t *grp, float *pr, int chunks) {
+                                                                const uint32_t *grp, float *pr, int chunks,
+                                                                const float *wthr, const uint16_t *thr,
+                                                                const uint8_t *thrn) {
     int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
@@ -672,7 +788,7 @@ extern "C" __global__ void __launch_bounds__(HT, HGB) head_forward_g(const GSamp
                 for (int s = 0; s < HG; s++) {
                     float zz = z[i][s];
                     for (int o = 16; o; o >>= 1) zz += __shfl_down_sync(0xffffffff, zz, o);
-                    if (lane == 0 && s < cnt) z1s[s][q] = b1[q] + zz;
+                    if (lane == 0 && s < cnt) z1s[s][q] = add_threats(b1[q] + zz, wthr, thr, thrn, js[s], q);
                 }
             }
         }
@@ -1120,6 +1236,19 @@ extern "C" __global__ void reduce_head(const float *ph, float *grest, int H, int
     grest[H + buckets * 2 * H + buckets + i] = sm;
 }
 
+// --threats: W_t gradient (straight through q_w1): element (f, q) = sum of
+// dz1[q] over the samples with feature f active, in sample order
+// (tlist[toff[f] .. toff[f + 1]], built by the host). Written into the rest
+// gradient at W_t's offset (gt); adam_flat then treats it as any head param.
+extern "C" __global__ void backward_threats(const float *hs, const uint32_t *toff, const uint32_t *tlist, float *gt) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= TF * H1) return;
+    int f = i / H1, q = i % H1;
+    float s = 0.0f;
+    for (uint32_t u = toff[f], e = toff[f + 1]; u < e; u++) s += hs[(size_t)tlist[u] * HS + H1 + H2 + q];
+    gt[i] = s;
+}
+
 // ---------------------------------------------------------------- AdamW
 
 __device__ __forceinline__ void adam1(const AdamC &c, float decay, float &p, float &m, float &v, float g, float clip) {
@@ -1131,12 +1260,69 @@ __device__ __forceinline__ void adam1(const AdamC &c, float decay, float &p, flo
     p = fminf(fmaxf(p * decay - c.lr * upd, -clip), clip);
 }
 
-// Rest of the net (flat), gradient `g`.
-extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, const float *g, int n) {
+// Rest of the net (flat), gradient `g`; clip = CLIP, or --rel-clip's box for the relation rows.
+extern "C" __global__ void adam_flat(AdamC c, float *p, float *m, float *v, const float *g, int n, float clip) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float pp = p[i], mm = m[i], vv = v[i];
-    adam1(c, c.decay, pp, mm, vv, g[i], CLIP);
+    adam1(c, c.decay, pp, mm, vv, g[i], clip);
+    p[i] = pp;
+    m[i] = mm;
+    v[i] = vv;
+}
+
+// adam1 as nvcc compiles it in adam_flat: which product of a sum is fused is
+// written out, because in other kernels the compiler chose the other one.
+__device__ __forceinline__ void adam_rel(const AdamC &c, float decay, float &p, float &m, float &v, float g, float clip) {
+    const float b1 = 0.9f, b2 = 0.999f, eps = 1e-8f;
+    g *= c.inv_batch;
+    m = __fmaf_rn(m, b1, __fmul_rn(1.0f - b1, g));
+    v = __fmaf_rn(v, b2, __fmul_rn(g, __fmul_rn(1.0f - b2, g)));
+    float upd = (m / c.c1) / (sqrtf(v / c.c2) + eps);
+    p = fminf(fmaxf(p * decay - c.lr * upd, -clip), clip);
+}
+
+// --rel, the rows of the batch only (NNUE_CUDA_REL `a`): rel_reduce and
+// adam_flat in one, the gradient straight into the step. The other rows wait
+// for rel_catchup.
+extern "C" __global__ void rel_adam(AdamC c, float *p, float *m, float *v, const float *part, const uint2 *rows, int S, float clip) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    uint2 r = rows[blockIdx.y];
+    float s = 0.0f;
+    for (uint32_t k = r.y, e = rows[blockIdx.y + 1].y; k < e; k++) s += part[(size_t)k * S + q];
+    size_t i = (size_t)r.x * S + q;
+    float pp = p[i], mm = m[i], vv = v[i];
+    adam_rel(c, c.decay, pp, mm, vv, s, clip);
+    p[i] = pp;
+    m[i] = mm;
+    v[i] = vv;
+}
+// The steps that a relation row missed, up to step t (as adam_catchup below,
+// which has stored the constants in `hist`; without weight decay). list =
+// (row, step of its last update) pairs.
+extern "C" __global__ void rel_catchup(const AdamC *hist, int cap, int t, const uint32_t *list, float *p, float *m, float *v, int S, float clip,
+                                       float gz, float one) {
+    int q = blockIdx.x * 128 + threadIdx.x;
+    if (q >= S) return;
+    int r = list[2 * blockIdx.y], l = list[2 * blockIdx.y + 1];
+    size_t i = (size_t)r * S + q;
+    float pp = p[i], mm = m[i], vv = v[i];
+    if (__float_as_uint(mm) == 0u && __float_as_uint(vv) == 0u) return;     // no gradient ever: such a step changes nothing
+    for (int s = l + 1; s <= t; s++) {
+        AdamC c = hist[s % cap];
+        uint32_t m0 = __float_as_uint(mm);
+        adam_rel(c, one, pp, mm, vv, gz, clip);
+        // see adam_catchup
+        if (__float_as_uint(mm) == m0 && fabsf(mm) < 1e-40f && fabsf(pp) >= 0x1p-60f) {
+            for (s++; s <= t; s++) {
+                float v1 = __fmul_rn(0.999f, vv);
+                if (__float_as_uint(v1) == __float_as_uint(vv)) break;
+                vv = v1;
+            }
+            break;
+        }
+    }
     p[i] = pp;
     m[i] = mm;
     v[i] = vv;

@@ -9,7 +9,7 @@
 
 use nnue_trainer::batch::{par_units, BatchTrainer, Pool};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use nnue_trainer::{decode, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS};
+use nnue_trainer::{decode, rel, threats_on, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS, MAX_THREATS, THREAT_FEATURES};
 use std::ffi::{c_void, CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -30,6 +30,7 @@ extern "C" {
     fn cuModuleGetFunction(f: *mut Handle, module: Handle, name: *const i8) -> CuResult;
     fn cuMemAlloc_v2(p: *mut CuPtr, bytes: usize) -> CuResult;
     fn cuMemsetD8_v2(p: CuPtr, v: u8, n: usize) -> CuResult;
+    fn cuMemsetD8Async(p: CuPtr, v: u8, n: usize, stream: Handle) -> CuResult;
     fn cuMemcpyHtoD_v2(dst: CuPtr, src: *const c_void, bytes: usize) -> CuResult;
     fn cuMemcpyDtoH_v2(dst: *mut c_void, src: CuPtr, bytes: usize) -> CuResult;
     #[allow(clippy::too_many_arguments)]
@@ -213,6 +214,18 @@ struct Slot {
     hact: HBuf<u8>,
     /// Lazy AdamW: (row, last update) pairs for adam_catchup.
     hcu: HBuf<u32>,
+    /// --threats: per sample its threat features (MAX_THREATS slots) and
+    /// count; per feature its samples (CSR: offsets, sample list).
+    hthr: HBuf<u16>,
+    hthrn: HBuf<u8>,
+    htoff: HBuf<u32>,
+    htl: HBuf<u32>,
+    thr: DBuf<u16>,
+    thrn: DBuf<u8>,
+    toff: DBuf<u32>,
+    tl: DBuf<u32>,
+    /// --rel: `RelSlot`.
+    rel: Option<RelSlot>,
     hloss: HBuf<f32>,
     ss: DBuf<GSample>,
     order: DBuf<u32>,
@@ -236,7 +249,8 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(b: usize, max_items: usize, max_ranges: usize, kb: usize, buckets: usize, rows: usize, hch: usize) -> Self {
+    fn new(b: usize, max_items: usize, max_ranges: usize, kb: usize, buckets: usize, rows: usize, hch: usize, thr: bool, rel: bool) -> Self {
+        let tb = if thr { b } else { 0 };
         let chunks = b.div_ceil(CH);
         let (mut done, mut copied) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_EVENT_DISABLE_TIMING (2): cheaper events.
@@ -256,6 +270,15 @@ impl Slot {
             hgrp: HBuf::new(b / HG + buckets + 1),
             hact: HBuf::new(rows),
             hcu: HBuf::new(2 * rows),
+            hthr: HBuf::new(tb * MAX_THREATS),
+            hthrn: HBuf::new(tb),
+            htoff: HBuf::new(if thr { THREAT_FEATURES + 1 } else { 0 }),
+            htl: HBuf::new(tb * MAX_THREATS),
+            thr: DBuf::new(tb * MAX_THREATS),
+            thrn: DBuf::new(tb),
+            toff: DBuf::new(if thr { THREAT_FEATURES + 1 } else { 0 }),
+            tl: DBuf::new(tb * MAX_THREATS),
+            rel: rel.then(|| RelSlot::new(b)),
             hloss: HBuf::new(b),
             ss: DBuf::new(b),
             order: DBuf::new(b),
@@ -374,6 +397,14 @@ struct Kernels {
     backward_head_w1: Handle,
     backward_head_small: Handle,
     reduce_head: Handle,
+    backward_threats: Handle,
+    rel_forward: Handle,
+    rel_backward: Handle,
+    rel_backward_t: Handle,
+    rel_forward_t: Handle,
+    rel_adam: Handle,
+    rel_catchup: Handle,
+    rel_reduce: Handle,
 }
 
 struct GpuTrainer {
@@ -458,6 +489,11 @@ struct GpuTrainer {
     prev_c: AdamC,
     last_full: u64,
     cu_full: DBuf<u32>,
+    /// --threats: W_t's offset in `rest` (after the heads; nnue_trainer
+    /// layout: THREAT_FEATURES x H1, feature-major), None = off.
+    thr: Option<usize>,
+    /// --rel: the relation rows and their training state, apart from `rest`.
+    rel: Option<RelState>,
 }
 
 /// Lazy AdamW: steps of constants kept (kernels.cu `hist`); every row is
@@ -477,7 +513,16 @@ impl GpuTrainer {
             eprintln!("nnue-trainer-cuda: --head is UNTESTED ON CUDA; validate against the CPU trainer first (README)");
         }
         let (h, rows, b) = (sh.h, sh.kb * INPUTS, cfg.batch);
-        let nrest = sh.len() - sh.ft_b();
+        let nrest = sh.rel_off() - sh.ft_b();
+        let nrel = sh.rel_len();
+        let thr = threats_on().then(|| {
+            assert!(sh.hd >= 2, "nnue-trainer-cuda: --threats needs a pairwise head (--head pairwise)");
+            let off = sh.threat_off() - sh.ft_b();
+            assert_eq!(off, sh.head_off() - sh.ft_b() + sh.buckets * sh.head_len(), "nnue-trainer-cuda: --threats: W_t is expected right after the heads");
+            assert_eq!(off + sh.threat_len(), nrest, "nnue-trainer-cuda: --threats: W_t is expected at the end of the net params");
+            assert_eq!(sh.threat_len(), THREAT_FEATURES * H1);
+            off
+        });
         ck(unsafe { cuInit(0) }, "init");
         let mut dev = 0;
         ck(unsafe { cuDeviceGet(&mut dev, 0) }, "device");
@@ -516,6 +561,14 @@ impl GpuTrainer {
             backward_head_w1: get("backward_head_w1"),
             backward_head_small: get("backward_head_small"),
             reduce_head: get("reduce_head"),
+            backward_threats: get("backward_threats"),
+            rel_forward: get("rel_forward"),
+            rel_backward: get("rel_backward"),
+            rel_backward_t: get("rel_backward_t"),
+            rel_forward_t: get("rel_forward_t"),
+            rel_adam: get("rel_adam"),
+            rel_catchup: get("rel_catchup"),
+            rel_reduce: get("rel_reduce"),
         };
         let max_items = (2 * b).div_ceil(WI) + sh.kb;
         let max_ranges = (2 * b).div_ceil(R) + max_items;
@@ -581,7 +634,7 @@ impl GpuTrainer {
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
-            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch)],
+            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, thr.is_some(), nrel > 0), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, thr.is_some(), nrel > 0)],
             csr: DBuf::new(max_ranges * CSRW),
             slot: 0,
             pending: None,
@@ -596,6 +649,13 @@ impl GpuTrainer {
             cu_full: DBuf::new(if lazy { 2 * rows } else { 0 }),
             hist: DBuf::new(if lazy { std::env::var("NNUE_CUDA_LAZY_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(LAZY_CAP).max(16) } else { 0 }),
             last_full: 0,
+            thr,
+            rel: (nrel > 0).then(|| {
+                let how = RelHow::new(lazy, rel::width(h));
+                eprintln!("nnue-trainer-cuda: relation kernels: tiles {}, lazy {}", how.tiles, how.lazy);
+                let n = if how.lazy { rel::rows() } else { 0 };
+                RelState { p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0), how, last: vec![0; n], all: DBuf::new(2 * n) }
+            }),
         }
     }
 
@@ -619,11 +679,17 @@ impl GpuTrainer {
 
     /// Uploads the training state from the host vectors.
     fn import(&mut self, p: &[f32], opt: &Adam) {
-        let (ftb, n) = (self.sh.ft_b(), self.sh.len());
+        let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());
+        if let Some(r) = &mut self.rel {
+            r.last.fill(opt.step);
+            for (dst, src) in [(&r.p, &p[ro..n]), (&r.m, &opt.m[ro..n]), (&r.v, &opt.v[ro..n])] {
+                dst.up(src);
+            }
+        }
         for (dst, src) in [(&self.pw, &p[..ftb]), (&self.mw, &opt.m[..ftb]), (&self.vw, &opt.v[..ftb])] {
             dst.up(src);
         }
-        for (dst, src) in [(&self.pr, &p[ftb..n]), (&self.mr, &opt.m[ftb..n]), (&self.vr, &opt.v[ftb..n])] {
+        for (dst, src) in [(&self.pr, &p[ftb..ro]), (&self.mr, &opt.m[ftb..ro]), (&self.vr, &opt.v[ftb..ro])] {
             dst.up(src);
         }
         if self.fl > 0 {
@@ -650,9 +716,77 @@ impl GpuTrainer {
         self.live = true;
     }
 
+    /// NNUE_CUDA_THR_CHECK: after batch `si` (`n` samples; `rest` = the
+    /// rest params it read), recomputes on the host (1) every sample's z1
+    /// from its head inputs, W1, b1 and W_t (other summation order: close,
+    /// not equal) and (2) the W_t gradient from dz1 and the threat lists
+    /// (same order: equal), and prints the differences.
+    fn check_threats(&mut self, si: usize, n: usize, rest: &[f32]) {
+        let (sh, off) = (self.sh, self.thr.unwrap());
+        let nin = sh.head_in();
+        assert!(self.grouped, "NNUE_CUDA_THR_CHECK needs the grouped head (H % 512 == 0)");
+        let mut hsv = vec![0.0f32; n * HS];
+        self.hsc.down_at(0, &mut hsv);
+        let mut hin8 = vec![0u8; n * nin];
+        self.hin8.down_at(0, &mut hin8);
+        let mut gt = vec![0.0f32; THREAT_FEATURES * H1];
+        self.gr.down_at(off, &mut gt);
+        let sl = &mut self.slots[si];
+        let hs: Vec<GSample> = sl.hs.slice()[..n].to_vec();
+        let tf = sl.hthr.slice()[..n * MAX_THREATS].to_vec();
+        let tn = sl.hthrn.slice()[..n].to_vec();
+        let q = |w: f32| (w * 64.0).round().clamp(-127.0, 127.0) / 64.0;
+        let head0 = sh.head_off() - sh.ft_b();
+        let wt = &rest[off..off + THREAT_FEATURES * H1];
+        let (mut dz_max, mut dz_nothr_max, mut nthr, mut gdiff, mut gmax) = (0.0f64, 0.0f64, 0usize, 0.0f64, 0.0f64);
+        for (j, s) in hs.iter().enumerate() {
+            let w1 = head0 + s.bucket as usize * sh.head_len();
+            let b1 = w1 + H1 * nin;
+            nthr += tn[j] as usize;
+            for k in 0..H1 {
+                let mut z = rest[b1 + k] as f64;
+                for l in 0..nin {
+                    z += (hin8[j * nin + l] as f32 / nnue_trainer::PW_QX) as f64 * q(rest[w1 + k * nin + l]) as f64;
+                }
+                let z0 = z;
+                for &f in &tf[j * MAX_THREATS..j * MAX_THREATS + tn[j] as usize] {
+                    z += q(wt[f as usize * H1 + k]) as f64;
+                }
+                let g = hsv[j * HS + k] as f64;
+                dz_max = dz_max.max((g - z).abs());
+                dz_nothr_max = dz_nothr_max.max((g - z0).abs());
+            }
+        }
+        let mut want = vec![0.0f32; THREAT_FEATURES * H1];
+        // Per element in sample order, as backward_threats.
+        for j in 0..n {
+            for &f in &tf[j * MAX_THREATS..j * MAX_THREATS + tn[j] as usize] {
+                for k in 0..H1 {
+                    want[f as usize * H1 + k] += hsv[j * HS + H1 + nnue_trainer::H2 + k];
+                }
+            }
+        }
+        for (a, b) in gt.iter().zip(&want) {
+            gdiff = gdiff.max((a - b).abs() as f64);
+            gmax = gmax.max(b.abs() as f64);
+        }
+        let wmax = wt.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+        eprintln!(
+            "thr-check: {n} samples, {:.2} threats/sample, max|W_t| {wmax:.5}; z1 max diff {dz_max:.2e} (ignoring W_t: {dz_nothr_max:.2e}); W_t grad max diff {gdiff:.2e} (max |grad| {gmax:.3e})",
+            nthr as f64 / n as f64
+        );
+    }
+
     /// Lazy AdamW: replays the skipped steps (up to step `t`, whose constants
     /// are `prev_c`) of the `n` (row, last update) pairs at `list`, so those
     /// rows read as in a dense run.
+    /// After `catch_up` for the same `t`, which stores the constants.
+    fn rel_catch_up(&self, r: &RelState, list: CuPtr, n: usize, t: u64, st: Handle) {
+        use Arg::*;
+        let w = rel::width(self.sh.h);
+        launch(self.k.rel_catchup, (w.div_ceil(128) as u32, n as u32), 128, st, &[P(self.hist.ptr), I(self.hist.n as i32), I(t as i32), P(list), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), I(w as i32), F(rel::clip()), F(0.0), F(1.0)]);
+    }
+
     fn catch_up(&self, list: CuPtr, n: usize, t: u64, st: Handle) {
         let h = self.sh.h;
         let bs = if h % 256 == 0 { 256 } else { 64 };
@@ -680,6 +814,171 @@ fn lazy_list(last: &mut [u64], t: u64, out: &mut [u32], want: impl Fn(usize) -> 
     n
 }
 
+/// `--rel`: the rows (S floats each) with their AdamW state and gradient, and
+/// the segments' partial gradients.
+struct RelState {
+    p: DBuf<f32>,
+    m: DBuf<f32>,
+    v: DBuf<f32>,
+    g: DBuf<f32>,
+    part: DBuf<f32>,
+    how: RelHow,
+    /// `how.lazy`: per row the step of its last update, and a list of all rows for the export.
+    last: Vec<u64>,
+    all: DBuf<u32>,
+}
+
+/// Which of the equivalent relation kernels run (`NNUE_CUDA_REL`, a comma list; the same bits every way):
+/// `f` = the forward in column tiles,
+/// `a` = only the rows of the batch are stepped, the others when they are next needed.
+#[derive(Clone, Copy, Default)]
+struct RelHow {
+    tiles: bool,
+    lazy: bool,
+}
+
+impl RelHow {
+    fn new(lazy_ok: bool, w: usize) -> Self {
+        let mut h = RelHow::default();
+        for x in std::env::var("NNUE_CUDA_REL").unwrap_or_default().split(',').filter(|x| !x.is_empty()) {
+            match x {
+                "f" => h.tiles = w % 128 == 0,
+                "a" => h.lazy = lazy_ok,
+                _ => panic!("NNUE_CUDA_REL: f or a, not {x}"),
+            }
+        }
+        h
+    }
+}
+
+/// `NNUE_CUDA_REL_CHECK=N`: steps 1, N + 1, ... compare the relation kernels with the host.
+fn rel_check(step: u64) -> bool {
+    std::env::var("NNUE_CUDA_REL_CHECK").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| n > 0 && step % n == 1 % n)
+}
+
+impl RelState {
+    /// The relation sums `rel_forward` left in `acc`, against `rel::add` (same rows and order).
+    fn check_forward(&self, x: &RelSlot, acc: &DBuf<f32>, n: usize, h: usize) {
+        let (mut p, mut a) = (vec![0.0f32; self.p.n], vec![0.0f32; n * 2 * h]);
+        self.p.down_at(0, &mut p);
+        acc.down_at(0, &mut a);
+        let (half, w) = (h / 2, rel::width(h) / 2);
+        let (mut worst, mut top) = (0.0f32, 0.0f32);
+        for (j, r) in x.rels[..n].iter().enumerate() {
+            let mut want = vec![0.0f32; 2 * h];
+            rel::add(&p, h, r, &mut want);
+            for i in (0..2 * h).filter(|i| i % half < w) {
+                worst = worst.max((want[i] - a[j * 2 * h + i]).abs());
+                top = top.max(want[i].abs());
+            }
+        }
+        eprintln!("rel-check forward: {n} samples, {} relations, max diff {worst:.2e} of {top:.2e}", x.total / 2);
+    }
+
+    /// The row gradients against `rel::back` on the same dacc.
+    fn check_backward(&self, x: &RelSlot, dacc: &DBuf<f32>, n: usize, h: usize) {
+        let (mut g, mut d) = (vec![0.0f32; self.g.n], vec![0.0f32; n * 2 * h]);
+        self.g.down_at(0, &mut g);
+        dacc.down_at(0, &mut d);
+        let mut want = vec![0.0f32; g.len()];
+        for (j, r) in x.rels[..n].iter().enumerate() {
+            for c0 in [0, h / 2] {
+                // SAFETY: `want` is the whole row block, dacc has 2H values a sample.
+                unsafe { rel::back(want.as_mut_ptr(), h, r, d[j * 2 * h..].as_ptr(), c0, h / 2) };
+            }
+        }
+        let worst = want.iter().zip(&g).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        let off = want.iter().zip(&g).filter(|(a, b)| (*a == &0.0) != (*b == &0.0)).count();
+        eprintln!("rel-check backward: {} rows, {} segments, max diff {worst:.2e} of {:.2e}, zero on one side only {off}", x.nrow, x.nseg, want.iter().fold(0.0f32, |m, a| m.max(a.abs())));
+    }
+}
+
+/// `--rel`: one batch's relations and what the kernels read of them (`rel::Plan`).
+struct RelSlot {
+    rels: Vec<rel::Rels>,
+    hist: Vec<u32>,
+    hoff: HBuf<u32>,
+    hlist: HBuf<u32>,
+    hpairs: HBuf<u32>,
+    hsegs: HBuf<[u32; 2]>,
+    hrows: HBuf<[u32; 2]>,
+    off: DBuf<u32>,
+    list: DBuf<u32>,
+    pairs: DBuf<u32>,
+    segs: DBuf<[u32; 2]>,
+    rows: DBuf<[u32; 2]>,
+    /// (row, last update) of the rows to bring up to date before this batch.
+    hcu: HBuf<u32>,
+    cu: DBuf<u32>,
+    ncu: usize,
+    total: usize,
+    nseg: usize,
+    nrow: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SyncAny<T>(*mut T);
+unsafe impl<T> Send for SyncAny<T> {}
+unsafe impl<T> Sync for SyncAny<T> {}
+impl<T> SyncAny<T> {
+    fn at(&self, i: usize) -> *mut T {
+        self.0.wrapping_add(i)
+    }
+}
+
+impl RelSlot {
+    fn new(b: usize) -> Self {
+        // 64 relations a sample on average is twice what games have.
+        let (inc, rows) = (2 * b * 64, rel::rows());
+        let segs = rows.min(inc) + inc / rel::RSEG + 1;
+        RelSlot {
+            rels: vec![rel::Rels::NONE; b],
+            hist: Vec::new(),
+            hoff: HBuf::new(b + 1),
+            hlist: HBuf::new(inc),
+            hpairs: HBuf::new(inc),
+            hsegs: HBuf::new(segs),
+            hrows: HBuf::new(rows + 1),
+            off: DBuf::new(b + 1),
+            list: DBuf::new(inc),
+            pairs: DBuf::new(inc),
+            segs: DBuf::new(segs),
+            rows: DBuf::new(rows + 1),
+            hcu: HBuf::new(2 * rows),
+            cu: DBuf::new(2 * rows),
+            ncu: 0,
+            total: 0,
+            nseg: 0,
+            nrow: 0,
+        }
+    }
+
+    fn prepare(&mut self, pool: &Pool, recs: &[Rec], mirror: &[bool], buckets: usize, kl: &KingLayout) {
+        let n = recs.len();
+        const DB: usize = 512;
+        let rels = SyncAny(self.rels.as_mut_ptr());
+        par_units(pool, n.div_ceil(DB), &|u| {
+            for i in u * DB..((u + 1) * DB).min(n) {
+                // SAFETY: every unit writes its own samples.
+                rel::fill(&decode(&recs[i], 0.0, buckets, mirror[i], kl), unsafe { &mut *rels.at(i) });
+            }
+        });
+        let o = rel::Plan { off: self.hoff.slice(), list: self.hlist.slice(), pairs: self.hpairs.slice(), segs: self.hsegs.slice(), rows: self.hrows.slice() };
+        (self.total, self.nseg, self.nrow) = rel::plan(pool, &self.rels[..n], o, &mut self.hist);
+    }
+
+    fn up(&self, n: usize, cs: Handle) {
+        self.off.up_async(&self.hoff, n + 1, cs);
+        self.list.up_async(&self.hlist, self.total, cs);
+        self.pairs.up_async(&self.hpairs, self.total, cs);
+        self.segs.up_async(&self.hsegs, self.nseg, cs);
+        self.rows.up_async(&self.hrows, self.nrow + 1, cs);
+        if self.ncu > 0 {
+            self.cu.up_async(&self.hcu, 2 * self.ncu, cs);
+        }
+    }
+}
+
 impl Backend for GpuTrainer {
     fn describe(&self) -> String {
         format!("kernels cuda ({}), deterministic, work items of {WI} pairs{}", self.device, if self.half { ", fp16 forward weights (--half)" } else { "" })
@@ -700,8 +999,10 @@ impl Backend for GpuTrainer {
         // for the batch after it).
         let sl = &mut self.slots[si];
         assert!(n <= sl.hs.n, "batch larger than --batch");
+        let thr_on = self.thr.is_some();
         {
             let hs = SyncPtr(sl.hs.ptr);
+            let (tp, tn) = (SyncPtr16(sl.hthr.ptr), SyncPtr8(sl.hthrn.ptr));
             let act = &self.act;
             const DB: usize = 512;
             par_units(pool, n.div_ceil(DB), &|u| {
@@ -719,8 +1020,42 @@ impl Backend for GpuTrainer {
                     }
                     // SAFETY: every unit writes its own samples.
                     unsafe { *hs.get().add(i) = GSample { f: s.f, n: s.n as u8, bucket: s.bucket as u8, pad: 0, target: s.target } };
+                    if thr_on {
+                        // SAFETY: as above.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(s.t.as_ptr(), tp.get().add(i * MAX_THREATS), MAX_THREATS);
+                            *tn.get().add(i) = s.nt as u8;
+                        }
+                    }
                 }
             });
+        }
+        if let Some(r) = sl.rel.as_mut() {
+            r.prepare(pool, recs, mirror, sh.buckets, kl);
+        }
+        // --threats: per feature its samples, in sample order (counting sort).
+        let mut ntl = 0;
+        if thr_on {
+            let (tf, tn) = (&sl.hthr.slice()[..n * MAX_THREATS], &sl.hthrn.slice()[..n]);
+            let toff = sl.htoff.slice();
+            toff.fill(0);
+            for j in 0..n {
+                for &f in &tf[j * MAX_THREATS..j * MAX_THREATS + tn[j] as usize] {
+                    toff[f as usize + 1] += 1;
+                }
+            }
+            for f in 0..THREAT_FEATURES {
+                toff[f + 1] += toff[f];
+            }
+            ntl = toff[THREAT_FEATURES] as usize;
+            let mut at = toff[..THREAT_FEATURES].to_vec();
+            let tl = sl.htl.slice();
+            for j in 0..n {
+                for &f in &tf[j * MAX_THREATS..j * MAX_THREATS + tn[j] as usize] {
+                    tl[at[f as usize] as usize] = j as u32;
+                    at[f as usize] += 1;
+                }
+            }
         }
         let hs = &sl.hs.slice()[..n];
         let chunks = n.div_ceil(CH);
@@ -853,6 +1188,25 @@ impl Backend for GpuTrainer {
             if full {
                 self.last_full = t;
             }
+            if let (Some(r), Some(x)) = (self.rel.as_mut().filter(|r| r.how.lazy), sl.rel.as_mut()) {
+                assert!(wd == 0.0, "NNUE_CUDA_REL=a needs --wd 0");
+                x.ncu = 0;
+                let cu = x.hcu.slice();
+                let mut one = |row: usize, l: &mut u64| {
+                    if *l < t {
+                        (cu[2 * x.ncu], cu[2 * x.ncu + 1]) = (row as u32, *l as u32);
+                        x.ncu += 1;
+                        *l = t;
+                    }
+                };
+                if full {
+                    r.last.iter_mut().enumerate().for_each(|(row, l)| one(row, l));
+                }
+                for &[row, _] in &x.hrows.slice()[..x.nrow] {
+                    one(row as usize, &mut r.last[row as usize]);
+                    r.last[row as usize] = t + 1;
+                }
+            }
             // adam_ft updates this batch's rows at step t + 1.
             for (l, &a) in self.last.iter_mut().zip(act.iter()) {
                 if a != 0 {
@@ -884,6 +1238,17 @@ impl Backend for GpuTrainer {
         if ncu > 0 {
             sl.cu.up_async(&sl.hcu, 2 * ncu, cs);
         }
+        if thr_on {
+            sl.thr.up_async(&sl.hthr, n * MAX_THREATS, cs);
+            sl.thrn.up_async(&sl.hthrn, n, cs);
+            sl.toff.up_async(&sl.htoff, THREAT_FEATURES + 1, cs);
+            if ntl > 0 {
+                sl.tl.up_async(&sl.htl, ntl, cs);
+            }
+        }
+        if let Some(r) = sl.rel.as_ref() {
+            r.up(n, cs);
+        }
         ck(unsafe { cuEventRecord(sl.copied, cs) }, "event record");
         ck(unsafe { cuStreamWaitEvent(st, sl.copied, 0) }, "wait event");
 
@@ -905,11 +1270,16 @@ impl Backend for GpuTrainer {
         if self.lazy {
             // Also stores step t's constants (prev_c) in hist.
             self.catch_up(cu, ncu, opt.step - 1, st);
+            if let (Some(r), Some(x)) = (&self.rel, &self.slots[si].rel) {
+                if x.ncu > 0 {
+                    self.rel_catch_up(r, x.cu.ptr, x.ncu, opt.step - 1, st);
+                }
+            }
             self.prev_c = c;
         }
         let sl = &self.slots[si];
         let (hi, bi, nn) = (h as i32, sh.buckets as i32, n as i32);
-        let nrest = sh.len() - sh.ft_b();
+        let nrest = sh.rel_off() - sh.ft_b();
         use Arg::*;
         let k = &self.k;
         // forward2 (both sides per thread, H/4-thread blocks) unless NNUE_CUDA_NO_F2.
@@ -922,8 +1292,25 @@ impl Backend for GpuTrainer {
             (false, false) => (k.forward, self.wt.ptr),
         };
         let fthreads = if f2 { h / 4 } else { h / 2 };
+        // NNUE_CUDA_THR_CHECK=N (--threats): host checks of batches 1, N + 1, 2N + 1, ...
+        let every: u64 = std::env::var("NNUE_CUDA_THR_CHECK").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let thr_check = self.thr.is_some() && every > 0 && opt.step % every == 1 % every;
+        let rest_before = thr_check.then(|| {
+            ck(unsafe { cuStreamSynchronize(st) }, "sync");
+            let mut r = vec![0.0f32; nrest];
+            self.pr.down_at(0, &mut r);
+            r
+        });
         if let Some(p) = self.prof.as_mut() {
             p.host_ms += t_host.elapsed().as_secs_f64() * 1e3;
+        }
+        if let (Some(r), Some(x)) = (self.rel.as_mut(), sl.rel.as_ref()) {
+            // Room for this batch's segments (grows in the first batches).
+            let want = x.nseg * rel::width(h);
+            if r.part.n < want {
+                ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                r.part = DBuf::new(want + want / 4);
+            }
         }
         let prof = self.prof.as_ref();
         let mark = |i: usize| {
@@ -932,6 +1319,11 @@ impl Backend for GpuTrainer {
             }
         };
         let hd = sh.hd as i32;
+        // --threats: W_t in `rest` (null = off) and the per-sample lists.
+        let (wthr, thr_p, thrn_p) = match self.thr {
+            Some(off) => (self.pr.ptr + 4 * off as u64, sl.thr.ptr, sl.thrn.ptr),
+            None => (0, 0, 0),
+        };
         mark(0);
         if sh.hd > 0 {
             let nq = sh.buckets * H1 * sh.head_in();
@@ -940,7 +1332,24 @@ impl Backend for GpuTrainer {
         mark(1);
         // Grouped pairwise head: forward also writes the head input bytes.
         let fh8 = if grouped { self.hin8.ptr } else { 0 };
-        launch(fwd, (n as u32, 1), fthreads as u32, st, &[P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)]);
+        let mut fargs = vec![P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)];
+        let rw = rel::width(h) as i32;
+        if f2 {
+            fargs.push(I(if self.rel.is_some() { rw } else { 0 }));
+        }
+        if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
+            assert!(f2 && rw % 32 == 0, "--rel needs forward2");
+            if r.how.tiles {
+                launch(k.rel_forward_t, ((2 * n as u32).div_ceil(4), rw as u32 / 128), 128, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), I(2 * n as i32)]);
+            } else {
+                launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw)]);
+            }
+            if rel_check(opt.step) {
+                ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                r.check_forward(x, &self.acc, n, h);
+            }
+        }
+        launch(fwd, (n as u32, 1), fthreads as u32, st, &fargs);
         mark(2);
         if grouped {
             // Head forward + backward + dacc, a block per group of HG samples
@@ -952,7 +1361,7 @@ impl Backend for GpuTrainer {
                 HT,
                 shmem,
                 st,
-                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr), P(if self.runs { self.prest.ptr } else { 0 }), I(chunks as i32)],
+                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin8.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(sl.hord.ptr), P(sl.grp.ptr), P(if self.runs { self.prest.ptr } else { 0 }), I(chunks as i32), P(wthr), P(thr_p), P(thrn_p)],
             );
         } else if sh.hd > 0 {
             // Head forward + head backward + dacc, a block per sample; dynamic
@@ -964,7 +1373,7 @@ impl Backend for GpuTrainer {
                 HT,
                 shmem,
                 st,
-                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.wf.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1())],
+                &[P(sl.ss.ptr), P(self.acc.ptr), P(self.pr.ptr), P(self.qw.ptr), P(self.wf.ptr), P(self.gout.ptr), P(sl.loss.ptr), P(self.hsc.ptr), P(self.hin.ptr), P(self.dacc.ptr), I(hi), I(bi), I(hd), F(nnue_trainer::ft_l1()), P(wthr), P(thr_p), P(thrn_p)],
             );
         }
         mark(3);
@@ -978,6 +1387,23 @@ impl Backend for GpuTrainer {
             }
             None => st,
         };
+        if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
+            let tiles = (rw as u32).div_ceil(128);
+            // The same sums in two orders: 32 columns of every segment, then the next 32 (the default), or all of a segment.
+            if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
+                launch(k.rel_backward_t, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32)]);
+            } else {
+                launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);
+            }
+            if !r.how.lazy || rel_check(opt.step) {
+                ck(unsafe { cuMemsetD8Async(r.g.ptr, 0, 4 * r.g.n, st) }, "memset");
+                launch(k.rel_reduce, (tiles, x.nrow as u32), 128, st, &[P(r.part.ptr), P(x.rows.ptr), P(r.g.ptr), I(rw)]);
+            }
+            if rel_check(opt.step) {
+                ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                r.check_backward(x, &self.dacc, n, h);
+            }
+        }
         launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
         mark(4);
         launch(
@@ -1003,6 +1429,10 @@ impl Backend for GpuTrainer {
             mark(9);
             let nh = sh.buckets * sh.head_len();
             launch(k.reduce_head, (nh.div_ceil(256) as u32, 1), 256, s2, &[P(self.phead.ptr), P(self.gr.ptr), I(hi), I(bi), I(hchunks as i32), I(hd)]);
+            if let Some(off) = self.thr {
+                let nt = THREAT_FEATURES * H1;
+                launch(k.backward_threats, (nt.div_ceil(256) as u32, 1), 256, s2, &[P(self.hsc.ptr), P(sl.toff.ptr), P(sl.tl.ptr), P(self.gr.ptr + 4 * off as u64)]);
+            }
         }
         if sh.hd == 0 {
             mark(8);
@@ -1033,11 +1463,20 @@ impl Backend for GpuTrainer {
             ck(unsafe { cuEventRecord(join, s2) }, "event record");
             ck(unsafe { cuStreamWaitEvent(st, join, 0) }, "wait event");
         }
-        launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32)]);
+        launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32), F(CLIP)]);
+        if let (Some(r), Some(x), true) = (&self.rel, &sl.rel, self.rel.as_ref().is_some_and(|r| r.how.lazy)) {
+            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip())]);
+        } else if let Some(r) = &self.rel {
+            launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32), F(rel::clip())]);
+        }
         mark(12);
         ck(unsafe { cuMemcpyDtoHAsync_v2(sl.hloss.ptr as *mut c_void, sl.loss.ptr, n * 4, st) }, "loss download");
         mark(13);
         ck(unsafe { cuEventRecord(sl.done, st) }, "event record");
+        if let Some(rest) = rest_before {
+            ck(unsafe { cuStreamSynchronize(st) }, "sync");
+            self.check_threats(si, n, &rest);
+        }
         // Return the previous batch's loss (it runs ahead of this one).
         let prev = self.pending.replace((si, n));
         prev.map_or(0.0, |(ps, pn)| self.loss_of(ps, pn))
@@ -1064,20 +1503,54 @@ impl Backend for GpuTrainer {
             self.cu_full.up(&list[..2 * n]);
             ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
             self.catch_up(self.cu_full.ptr, n, t, self.stream);
+            if let Some(r) = self.rel.as_mut().filter(|r| r.how.lazy) {
+                let mut list = vec![0u32; r.all.n];
+                let n = lazy_list(&mut r.last, t, &mut list, |_| true);
+                r.all.up(&list[..2 * n]);
+                ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
+                if n > 0 {
+                    let r = self.rel.as_ref().unwrap();
+                    self.rel_catch_up(r, r.all.ptr, n, t, self.stream);
+                }
+            }
         }
         ck(unsafe { cuStreamSynchronize(self.stream) }, "sync");
-        let (ftb, n) = (self.sh.ft_b(), self.sh.len());
+        let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());
+        if let Some(r) = &self.rel {
+            r.p.down_at(0, &mut p[ro..n]);
+            r.m.down_at(0, &mut opt.m[ro..n]);
+            r.v.down_at(0, &mut opt.v[ro..n]);
+        }
         self.pw.down_at(0, &mut p[..ftb]);
         self.mw.down_at(0, &mut opt.m[..ftb]);
         self.vw.down_at(0, &mut opt.v[..ftb]);
-        self.pr.down_at(0, &mut p[ftb..n]);
-        self.mr.down_at(0, &mut opt.m[ftb..n]);
-        self.vr.down_at(0, &mut opt.v[ftb..n]);
+        self.pr.down_at(0, &mut p[ftb..ro]);
+        self.mr.down_at(0, &mut opt.m[ftb..ro]);
+        self.vr.down_at(0, &mut opt.v[ftb..ro]);
         if self.fl > 0 {
             self.pf.down_at(0, &mut p[n..]);
             self.mf.down_at(0, &mut opt.m[n..]);
             self.vf.down_at(0, &mut opt.v[n..]);
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SyncPtr16(*mut u16);
+unsafe impl Send for SyncPtr16 {}
+unsafe impl Sync for SyncPtr16 {}
+impl SyncPtr16 {
+    fn get(self) -> *mut u16 {
+        self.0
+    }
+}
+#[derive(Clone, Copy)]
+struct SyncPtr8(*mut u8);
+unsafe impl Send for SyncPtr8 {}
+unsafe impl Sync for SyncPtr8 {}
+impl SyncPtr8 {
+    fn get(self) -> *mut u8 {
+        self.0
     }
 }
 
