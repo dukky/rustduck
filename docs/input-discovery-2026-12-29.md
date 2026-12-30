@@ -67,3 +67,7 @@ Known from the pilot: after quiescence the new net leaves only about 3% less err
 - **Settling the ceiling, rule written before looking (30 Dec):** the same estimate on the 191,334 positions judged on 29 Dec (new net, end of the capture line, `o/Lnew.txt`), no new judging. All games count, the
   set-aside ones too: the screen they were kept for is closed and nothing is chosen here. The number that decides is the share of the error common to positions with the same pawns and kings from **different** openings,
   95% interval by bootstrap over opening groups, pairs weighted by both their groups. Upper end below 3%: closed. Lower end above 3%: the ceiling is passed. Between: open, with a recommendation.
+- **Result: 1.70% [-0.53, 4.02]** of the error (191,334 positions, 3,196 opening groups, 14,973 pairs). **Between the two limits: by the rule the ceiling stays open.** 18 times the pairs of the run on fresh games narrowed the interval
+  only a little: they come from few structures, and this interval also counts both groups of a pair. The calculation was done on the laptop from a copy, as madrid was playing matches.
+- **Recommendation: do not build it.** Both samples put the most ANY added function of pawns and kings could remove at about 1.7%, little over half the bar, and a real net gets part of that; the hit rate reaches 90% only with a table
+  as large as Zen 5's level 2 cache. What stays unknown: a net that feeds the later layers, and the time cost. Only a small training pair would answer the first; more judging would not.
