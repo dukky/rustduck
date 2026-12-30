@@ -1172,7 +1172,7 @@ impl Default for SearchParams {
     fn default() -> Self {
         Self {
             futility_margin_d1: 74,
-            reverse_futility_margin_d1: 43,
+            reverse_futility_margin_d1: 20,
             reverse_futility_margin_d2: 94,
             reverse_futility_margin_d3: 235,
             null_reduction_base_1024: 4704,
