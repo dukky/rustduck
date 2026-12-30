@@ -96,7 +96,7 @@ impl EvalCache {
         // whenever the evaluator changes). The search consumes side-to-move
         // evals, which is what the net gives.
         let eval = match &board.nnue {
-            Some(st) => nnue_for_side(board, st),
+            Some(st) => crate::second::mixed(board, nnue_for_side(board, st)),
             None => eval_for_side_cached(board, &mut self.pawns),
         };
         if let Ok(e) = i16::try_from(eval) {

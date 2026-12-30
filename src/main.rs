@@ -14,6 +14,8 @@ mod picklist;
 mod psqt;
 mod rel;
 mod search;
+#[path = "second/mod.rs"]
+mod second;
 mod syzygy;
 mod tt;
 mod tune;
@@ -1498,6 +1500,9 @@ fn uci_options(tune: bool) -> String {
         "option name BookFile type string default\n",
         "option name EvalFile type string default\n",
         "option name UseNNUE type check default true\n",
+        "option name Mix type spin default 0 min 0 max 100\n",
+        "option name MixKind type spin default 1 min 1 max 2\n",
+        "option name MixScale type spin default 1000 min 1 max 4000\n",
         "option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10\n",
         "option name SyzygyPath type string default <empty>\n",
         "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n",
@@ -1624,6 +1629,10 @@ fn uci_main() {
         }
         if cmd.starts_with("tune ") {
             tune::handle_tune(cmd);
+            continue;
+        }
+        if cmd == "opinion" {
+            second::print_opinion(&mut board, engine.active_net());
             continue;
         }
         if cmd.starts_with("evalhash") {

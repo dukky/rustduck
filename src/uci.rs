@@ -138,6 +138,10 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         }
         return;
     }
+    if crate::second::set_option(&n, &value) {
+        engine.clear_for_new_game();
+        return;
+    }
     if n == "hash" {
         if let Ok(mb) = value.trim().parse::<usize>() {
             engine.set_hash(mb);

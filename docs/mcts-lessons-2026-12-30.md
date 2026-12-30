@@ -1,0 +1,31 @@
+# What can Rustduck learn from our Monte Carlo engine? (30 December 2026)
+
+Branch `mcts-lessons-1230`, never to be merged (research code in `src/second/`, off by default, bench 109426 as main). The Monte Carlo engine is ours
+(`dukky/engine-learning`, branch `mcts-1230`); question numbers are those of its `experiments/t80-bootstrap/MATCHES.md`.
+
+## Rules, written before any of the three tests was run (30 December, 21:40 UTC)
+
+Already answered by earlier tests and not repeated: the policy net for ordering, for sparing late quiets, at the root (22, 23 and 26 December); the Monte Carlo engine as a second opinion on
+300 positions (26 December); spread and uncertainty (28 December); better order for checks (23 December). Three leads had no test:
+
+**A. The correction net, free.** K186 (512 wide, trained on what a Rustduck net gets wrong) mixed into every evaluation of Rustduck as the Monte Carlo engine mixes it: expected score `(1 - w) tanh(cp / 297) + w v`,
+then back to centipawns, times one constant that keeps the mean size of the evaluation (from 1,500 stored positions, no search: 1.405 for w = 0.35, 1.233 for 0.20, 1.020 for the control). Its time is not counted.
+25,000 nodes a move, UHO openings, both colours, against the same binary with the mix off, 2,000 games an arm:
+- `K35` w = 0.35, as in the Monte Carlo engine; `K20` w = 0.20.
+- `P35`, control: Rustduck's own net before the threat net (weaker by 56 Elo) at w = 0.35. It says what *any* second net gives by averaging errors.
+- **Alive** if the better K arm has its lower end at +20 or more. Reason: the net can never run beside ours (it costs more than a node), it could only be folded in by training; with a third of a gain surviving
+  training (a guess) and 0.7 from fixed nodes to the clock (measured over ten cases), +20 becomes about +5. **Special** (the correction, not just averaging) only if K beats P35 with the interval of the difference above zero.
+- If P35 alone reaches +20: the finding is "average several nets as teacher", not a lead from the Monte Carlo engine. Below: closed.
+
+**B. Which positions does the Monte Carlo engine understand better?** The 4,250 positions of `judge-check-1229` (whole games, four a game), where the moves of main and of 43 other builds at 100,000 nodes are already
+judged. Our Monte Carlo engine (settings and nets of question 57) gets the time main needs for 100,000 nodes, both measured four at a time on the same server. Judges as there: A = main at 1M nodes after the move, S = Stockfish 19 at 300,000, a black box.
+- **Ideal chooser**, without the luck of noisy judgements: A chooses between main's move and the other's, S gives the points; and the other way round; the mean of the two. For the Monte Carlo engine and for each of the other builds.
+  "Something there" only if the Monte Carlo engine's chooser gain is above that of `prev` (main before the threat net) with the 95% interval of the difference above zero.
+- **Classes, fixed now:** pieces left (9 or more besides pawns and kings, 5 to 8, up to 4); level (main's score within 100) or not; main in check; its move a capture or not; the Monte Carlo move a check, a capture, a quiet move that loses material by exchange, another quiet move;
+  6 or more pawns blocked by pawns; kings on opposite wings with queens on. A class is a lead if there the Monte Carlo move is better than main's on average under S on one half of the opening lines (lower end above 0)
+  and again above 0 on the other half. With about 12 classes one false alarm in the first half is likely; the second half is there for that.
+
+**C. Tree values as training labels.** Same positions, only those not in check where main's move is no capture or promotion (the kind the trainer keeps). Labels: main after 5,000 nodes (today's data), after 10,000, the Monte Carlo root value at the time of 5,000 and of 10,000 nodes, and the mean of main at 5,000
+and the tree at the time of 5,000. Truth: S's value of main's 100,000-node move, and A's. Every label is brought to expected score with one constant of its own, fitted on one half of the lines; the squared error is taken on the other half, and the reverse.
+- **Goes on to a net** only if the tree value or the blend has at least 5% less squared error than main at equal time (blend against 10,000 nodes) with S as truth, interval clear of zero, and is no worse with A as truth. (Same mark as the labels that look ahead, 26 December.) Known limit: a smaller label error has not always
+  meant a better net.
