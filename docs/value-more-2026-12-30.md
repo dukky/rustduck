@@ -22,6 +22,9 @@ correction. Its nodes are not counted. Everything else (null move, futility, `im
 - A 200-node search sees tactics and buys depth: the ceilings are upper values; only `net` is to scale.
 - At least 400 games an arm; more only where a half is within its error of the bar.
 
+**Changed 22:20 UTC, before any result** (10 games of the first arm were finished and thrown away unread but for the pace): a game took over two minutes a core on the shared server. Now 5,000 counted nodes a move and helper searches of 100 nodes (squared error against the outside engines 98; 200 nodes 85, 5,000 nodes 31,
+quiescence 165, static 613). At least 300 games an arm. `net` at 7% takes 16% off the static error, a little more than the newest net did (13%).
+
 ## 2 and 4. What foretells the error; better corrections
 A log of these nodes from searches of 100,000 nodes by the new net (the positions of the study), with everything the engine knows there: hash entry, the five correction entries, sixteen shadow tables that learn the same way but are never used
 (larger tables; keys: move two plies back, last two moves, threatened pieces, material, pawns with kings, the exact position; learning from captures too; learning from quiescence), the values and residuals of the ancestors at the last iteration, the residual of the last sibling, threats, king, pieces, clock.
