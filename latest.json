@@ -1,6 +1,6 @@
 {
   "status": "continue",
-  "llr": 0.874,
+  "llr": 0.827,
   "llr_bounds": [
     -2.944,
     2.944
@@ -9,17 +9,17 @@
   "elo1": 0.0,
   "ptnml": [
     2,
-    694,
-    2257,
-    680,
-    3
+    807,
+    2614,
+    785,
+    4
   ],
-  "pairs": 3636,
-  "games": 7272,
-  "elo": -0.57,
+  "pairs": 4212,
+  "games": 8424,
+  "elo": -0.74,
   "elo_ci95": [
-    -4.07,
-    2.92
+    -3.99,
+    2.51
   ],
   "test_id": "q-uci-analysis-multipv-mate-1230-1002",
   "candidate": "uci-analysis-multipv-mate",
@@ -27,10 +27,10 @@
   "candidate_sha": "565c11486d52f65883cdad4f0100c9f86b5720fa",
   "base_sha": "0b74dea486e59afd8884a4b44320b3a5d7c8de03",
   "tc": "60+0.6",
-  "wave": 8,
+  "wave": 9,
   "final": false,
   "shard_logs": 18,
-  "updated_at": "2026-12-30T16:17:37+00:00",
+  "updated_at": "2026-12-30T17:15:58+00:00",
   "history": [
     {
       "test_id": "q-uci-analysis-multipv-mate-1230-1002",
@@ -255,6 +255,34 @@
       "elo0": -3.0,
       "elo1": 0.0,
       "updated_at": "2026-12-30T16:17:37+00:00"
+    },
+    {
+      "test_id": "q-uci-analysis-multipv-mate-1230-1002",
+      "wave": 9,
+      "games": 8424,
+      "llr": 0.827,
+      "llr_bounds": [
+        -2.944,
+        2.944
+      ],
+      "elo": -0.74,
+      "elo_ci95": [
+        -3.99,
+        2.51
+      ],
+      "ptnml": [
+        2,
+        807,
+        2614,
+        785,
+        4
+      ],
+      "status": "continue",
+      "final": false,
+      "tc": "60+0.6",
+      "elo0": -3.0,
+      "elo1": 0.0,
+      "updated_at": "2026-12-30T17:15:58+00:00"
     }
   ]
 }
