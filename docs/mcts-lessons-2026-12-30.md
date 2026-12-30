@@ -34,3 +34,6 @@ and the tree at the time of 5,000. Truth: S's value of main's 100,000-node move,
 Rustduck already reduces quiet checks by almost a ply less (merged 9 November, +12.9), exempts them from futility, and extends the reply by a ply (worth nothing: -1.4 [-14.7, +12.0]). Better *order* for them lost 30, quiet checks in quiescence -0.9.
 Not tried in games: checks that the **move count** drops (depth 1 to 3, no exemption), and a reduction two plies smaller. An exemption from the exchange test had 192 games. Arms, 25,000 nodes, 2,000 games each, same binary:
 `keep` quiet checks dropped neither by move count nor by exchange; `less` `LmrCheck1024` 963 -> 2048; `both`. **A lead** if an arm has its lower end above 0 and its centre at +8 or more: then 100,000 nodes on OpenBench. Three arms, so a lower end just above 0 is weak evidence. Else: a value for the next tune at most.
+
+**Order and savings, fixed 21:30 UTC, still before any game** (one server with four slow cores): `K35` 2,000 games first. `P35` is played only if the upper end of `K35` is +20 or more, `K20` (1,000 games) too. Of test D `both` is played first; `keep` and `less` only if `both` scores +4 or more.
+B and C in between. In B and C the Monte Carlo engine uses its whole time (early stop off: it saves time in games, it does not find other moves).
