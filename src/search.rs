@@ -2305,6 +2305,9 @@ fn negamax_body(
             } else {
                 crate::tunables::razor_margin_d2()
             };
+            if twonets::dumping() {
+                twonets::rule('Z', key, depth, ply, alpha, beta, false, alpha - margin, refined, twonets::RFP, se + margin <= alpha, board);
+            }
             if se + margin <= alpha {
                 return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
             }
@@ -2324,6 +2327,9 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             margin = by_fullness(margin, full);
+            if twonets::dumping() {
+                twonets::rule('V', key, depth, ply, alpha, beta, true, beta + margin, refined, twonets::RFP, se - margin >= beta, board);
+            }
             if se - margin >= beta {
                 return se;
             }
@@ -2343,6 +2349,10 @@ fn negamax_body(
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
+        if twonets::dumping() && has_non_pawn {
+            let thr = beta + crate::tunables::nmp_eval_margin();
+            twonets::rule('U', key, depth, ply, alpha, beta, true, thr, refined, twonets::NULL, value_for(twonets::NULL).is_some_and(|se| se >= thr), board);
+        }
         if has_non_pawn && value_for(twonets::NULL).is_some_and(|se| se >= beta + crate::tunables::nmp_eval_margin()) {
             let old_ep = board.en_passant;
             let old_halfmove = board.halfmove_clock;
@@ -2542,6 +2552,14 @@ fn negamax_body(
     let node_futility = value_for(twonets::FUT).map_or(i32::MAX, |se| {
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
+    // The margin has no history term (FutilityHistMul 0), so it is one number for the node's quiets.
+    let futility_logged = twonets::dumping() && !in_check && beta - alpha <= 1 && depth <= crate::tunables::futility_max_depth() && excluded.is_none();
+    let futility_thr = alpha - crate::tunables::futility_base() - by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full);
+    let mut futility_acted = false;
+    if futility_logged {
+        assert_eq!(crate::tunables::futility_hist_mul(), 0);
+        twonets::rule('F', key, depth, ply, alpha, beta, false, futility_thr, refined, twonets::FUT, node_futility <= alpha, board);
+    }
     futile_node &= node_futility <= alpha;
 
     loop {
@@ -2552,6 +2570,10 @@ fn negamax_body(
                 m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
             };
             if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
+                if futility_logged && !futility_acted && !picker.bufs.unscored_quiets.is_empty() {
+                    futility_acted = true;
+                    twonets::rule('f', key, depth, ply, alpha, beta, false, futility_thr, refined, twonets::FUT, true, board);
+                }
                 picker.bufs.unscored_quiets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
@@ -2731,6 +2753,10 @@ fn negamax_body(
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
+                    if futility_logged && !futility_acted {
+                        futility_acted = true;
+                        twonets::rule('f', key, depth, ply, alpha, beta, false, futility_thr, refined, twonets::FUT, true, board);
+                    }
                     best = best.max(futility_value);
                     if futile_node {
                         futile_node = false;
@@ -3173,6 +3199,9 @@ fn quiescence(
     // what a fail-low node returns, as in negamax.
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
+        if twonets::dumping() {
+            twonets::rule('S', key, 0, ply, alpha, beta, true, beta, refined, twonets::QS, stand_pat >= beta, board);
+        }
         if stand_pat >= beta {
             if stalemated(board, &mut search.move_buf) {
                 return 0;

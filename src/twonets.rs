@@ -69,21 +69,48 @@ pub(crate) fn set_option(name: &str, value: &str) -> bool {
 #[inline(never)]
 pub(crate) fn dump(kind: char, key: u64, depth: i32, ply: usize, alpha: i32, beta: i32, raw: [i32; 2], ce: [i32; 2], se: [i32; 2], board: &crate::Board) {
     use std::io::Write;
-    static OUT: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
-    let n = DUMP.load(Relaxed) as u64;
-    if n == 0 || (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) % n != 0 {
+    if !sampled(key) {
         return;
     }
-    let out = OUT.get_or_init(|| {
-        let path = crate::env_var("DUMP").expect("RUSTDUCK_DUMP");
-        std::sync::Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(path).expect("open the sample file"))
-    });
     let _ = writeln!(
-        out.lock().unwrap(),
+        out().lock().unwrap(),
         "{kind} {depth} {ply} {alpha} {beta} {} {} {} {} {} {} {}",
         raw[0], raw[1], ce[0], ce[1], se[0], se[1],
         crate::tune::board_to_fen(board)
     );
+}
+
+/// One rule's real decision at a sampled node, written where the search takes it. The rule fires when the value it reads
+/// is at or over `thr` (`over`) or at or under it. Lines: `= rule depth ply alpha beta over thr old new net acted | FEN`.
+/// Rules: Z razoring, V reverse futility, U null move entry, F futility of the node's quiets (eligible, threshold),
+/// f the first quiet that futility really took away there, S stand pat. `depth` is the depth the rule saw.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn rule(name: char, key: u64, depth: i32, ply: usize, alpha: i32, beta: i32, over: bool, thr: i32, se: Option<[i32; 2]>, u: usize, acted: bool, board: &crate::Board) {
+    use std::io::Write;
+    let Some(se) = se else { return };
+    if !sampled(key) {
+        return;
+    }
+    let _ = writeln!(
+        out().lock().unwrap(),
+        "= {name} {depth} {ply} {alpha} {beta} {} {thr} {} {} {} {} | {}",
+        over as u8, se[0], se[1], net(u), acted as u8,
+        crate::tune::board_to_fen(board)
+    );
+}
+
+fn sampled(key: u64) -> bool {
+    let n = DUMP.load(Relaxed) as u64;
+    n != 0 && (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) % n == 0
+}
+
+fn out() -> &'static std::sync::Mutex<std::fs::File> {
+    static OUT: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
+    OUT.get_or_init(|| {
+        let path = crate::env_var("DUMP").expect("RUSTDUCK_DUMP");
+        std::sync::Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(path).expect("open the sample file"))
+    })
 }
 
 #[inline(always)]
