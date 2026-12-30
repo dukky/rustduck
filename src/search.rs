@@ -395,6 +395,9 @@ pub(crate) struct Search {
     /// Best move of the last root search that did not fail low, for ordering a
     /// restricted root: that one leaves no table entry to take it from.
     root_best: Option<Move>,
+    /// Last root move of the current iteration that beat alpha in a finished
+    /// search: what to play when the clock ends the iteration.
+    root_raised: Option<Move>,
     pub(crate) killers: [[Option<Move>; 2]; MAX_PLY],
     /// Plies of singular extension on the path from the root to each ply (the
     /// singular path budget below); written for ply + 1 by its parent.
@@ -446,6 +449,7 @@ impl Search {
             stop_on_input_close: false,
             restricted_root: false,
             root_best: None,
+            root_raised: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
@@ -1528,9 +1532,15 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 break;
             }
 
+            search.root_raised = None;
             let (score, mv, completed) =
                 aspiration_search(board, d, best_score, hash, &mut search, engine, &mut root_moves, &mut rep_stack);
             if !completed {
+                // The previous best move is searched first, so a move that beat
+                // alpha was better than it, one ply deeper than its score.
+                if search.root_raised.is_some() {
+                    best_move = search.root_raised;
+                }
                 break;
             }
 
@@ -1994,6 +2004,7 @@ fn search_root(
         }
         if score > alpha {
             alpha = score;
+            search.root_raised = Some(mv);
         }
         if alpha >= beta {
             break;
