@@ -1,0 +1,90 @@
+diff --git a/src/lazy.rs b/src/lazy.rs
+index 5d62edf5..794a49f5 100644
+--- a/src/lazy.rs
++++ b/src/lazy.rs
+@@ -55,10 +55,12 @@ pub(crate) enum For {
+ const NEVER: i32 = 1 << 20;
+ /// Points a foretold value must be beyond the bound, by rule (`For`) and `Step::cap`, for 0.1%, 0.3% and 1% of the skips
+ /// to be wrong: 2.95M evaluations of 57 searches of 400,000 nodes.
+-const MARGINS: [[[i32; 8]; 3]; 3] = [
+-    [[346, 370, 623, 628, 773, NEVER, NEVER, NEVER], [251, 372, 585, 517, NEVER, NEVER, NEVER, NEVER], [214, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]],
+-    [[296, 279, 563, 554, 764, NEVER, NEVER, NEVER], [175, 288, 584, 487, NEVER, NEVER, NEVER, NEVER], [129, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]],
+-    [[228, 198, 453, 475, 618, NEVER, NEVER, NEVER], [95, 191, 547, 382, NEVER, NEVER, NEVER, NEVER], [56, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]],
++const MARGINS: [[[i32; 8]; 3]; 5] = [
++    [[440, 516, 778, 819, 1162, NEVER, NEVER, NEVER], [344, 422, 704, 707, 766, NEVER, NEVER, NEVER], [297, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]],
++    [[371, 378, 678, 750, 1162, NEVER, NEVER, NEVER], [253, 314, 656, 551, 766, NEVER, NEVER, NEVER], [210, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]],
++    [[50, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]; 3],
++    [[100, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]; 3],
++    [[253, 256, 551, 664, 1093, NEVER, NEVER, NEVER], [145, 231, 459, 465, 738, NEVER, NEVER, NEVER], [107, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER]],
+ ];
+ 
+ /// Whether any of this is in use.
+@@ -116,7 +118,7 @@ impl Lazy {
+         if !step.known || parent.raw == UNKNOWN {
+             return None;
+         }
+-        let margin = MARGINS[(crate::tunables::lazy_rule() - 1).clamp(0, 2) as usize][f as usize][step.cap as usize & 7];
++        let margin = MARGINS[(crate::tunables::lazy_rule() - 1).clamp(0, 4) as usize][f as usize][step.cap as usize & 7];
+         if margin == NEVER {
+             return None;
+         }
+diff --git a/src/search.rs b/src/search.rs
+index 811f8be4..3c49cf25 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -2145,6 +2145,22 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
+     None
+ }
+ 
++/// Study only: 1 pays for the net and does not use it; 2 only where it agrees; 3 only where it does not.
++#[inline(always)]
++fn study(board: &Board, engine: &mut EngineState, ci: &CorrIdx, bar: i32) -> bool {
++    let mode = crate::tunables::lazy_study();
++    if mode == 0 {
++        return true;
++    }
++    let raw = std::hint::black_box(crate::eval::nnue_for_side(board, board.nnue.as_ref().unwrap()));
++    let agrees = engine.corr.apply(ci, scale_static_eval(board, raw, &engine.search_params)) >= bar;
++    match mode {
++        2 => agrees,
++        3 => !agrees,
++        _ => true,
++    }
++}
++
+ /// How far the static eval must be above beta for reverse futility pruning.
+ #[inline(always)]
+ fn rfp_margin(board: &Board, engine: &EngineState, depth: i32, improving: bool) -> i32 {
+@@ -2285,7 +2301,7 @@ fn negamax_body(
+             if let Some((v, m)) = foretold(board, engine, ci, tt_entry, key, ply, crate::lazy::For::ReverseFutility) {
+                 let improving = ply >= 2 && search.static_evals[ply - 2] != NO_EVAL && v > search.static_evals[ply - 2];
+                 let margin = rfp_margin(board, engine, depth, improving);
+-                if v - m - margin >= beta {
++                if v - m - margin >= beta && study(board, engine, ci, beta + margin) {
+                     return crate::lazy::score(v, m, beta + margin);
+                 }
+             }
+@@ -3187,7 +3203,7 @@ fn quiescence(
+     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+     if let (true, Some(ci)) = (crate::lazy::on() && ply > 0 && beta - alpha <= 1 && beta.abs() < MATE_SCORE - 1000, &corr_idx) {
+         if let Some((v, m)) = foretold(board, engine, ci, tt_entry, key, ply, crate::lazy::For::StandPat) {
+-            if v - m >= beta {
++            if v - m >= beta && study(board, engine, ci, beta) {
+                 return if stalemated(board, &mut search.move_buf) { 0 } else { crate::lazy::score(v, m, beta) };
+             }
+         }
+diff --git a/src/tunables.rs b/src/tunables.rs
+index bbc93922..e68e7ed6 100644
+--- a/src/tunables.rs
++++ b/src/tunables.rs
+@@ -199,8 +199,9 @@ tunables! {
+ 
+     // Lazy evaluation (lazy.rs): 0 = off, else the certainty wanted of a skipped evaluation (1 = 0.1% wrong, 2 = 0.3%,
+     // 3 = 1%); how much of the margin the score handed up gives away.
+-    lazy_rule, "LazyRule", 0, 0, 3;
++    lazy_rule, "LazyRule", 0, 0, 5;
+     lazy_score_pct, "LazyScorePct", 100, 0, 100;
++    lazy_study, "LazyStudy", 0, 0, 9;
+ }
+ 
+ #[cfg(test)]

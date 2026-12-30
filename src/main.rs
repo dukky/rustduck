@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod diag;
 mod emit;
 mod eval;
 mod evalcache;
@@ -1632,6 +1633,14 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        if cmd == "diagopen" {
+            diag::d().open();
+            continue;
+        }
+        if cmd == "diagdone" {
+            diag::d().finish(0);
             continue;
         }
         if cmd.starts_with("bench") {

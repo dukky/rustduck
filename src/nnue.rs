@@ -2166,6 +2166,7 @@ impl<L: Layout> NnueState<L> {
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
         let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
         let mut rel = self.rel.borrow_mut();
+        let mut stale = None;
         {
             let stack = self.stack.borrow();
             let m = &stack[self.top];
@@ -2173,6 +2174,12 @@ impl<L: Layout> NnueState<L> {
                 if ROWS_LATE {
                     self.prefetch_pending();
                 }
+                let d = crate::diag::d();
+                if d.out.is_some() && (d.logged + 1) % d.every == 0 {
+                    let mirror = [0, 1].map(|p| m.ctx[p].flip != 0);
+                    stale = rel.stale(&board.bb, &board.squares, self.top, m.known, mirror);
+                }
+                d.changed = 0;
                 rel.update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
                 m.related.set(true);
                 if self.top > 0 && m.known != Some(self.top - 1) {
@@ -2181,7 +2188,36 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
-        self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
+        let v = self.evaluate_with(stm, pieces, Some(rel.sums(self.top)));
+        let d = crate::diag::d();
+        d.evals += 1;
+        let old = stale.map_or(crate::diag::NONE, |s| self.evaluate_with(stm, pieces, Some(&s)) / 2);
+        let none = if stale.is_some() { self.evaluate_with(stm, pieces, Some(&[crate::rel::Extra::ZERO; 2])) / 2 } else { crate::diag::NONE };
+        if d.ablate && d.evals % 500 == 0 {
+            let mirror = [0, 1].map(|p| self.stack.borrow()[self.top].ctx[p].flip != 0);
+            d.sampled += 1;
+            for g in 0..64 {
+                let cell = |a: u8, x: usize, vk: u8, y: usize| {
+                    let (ak, own) = ((a & 7) as usize, (a ^ vk) & 8 == 0);
+                    match g {
+                        0..=59 => !(ak * 10 + (vk & 7) as usize * 2 + own as usize == g),
+                        // Own rooks and queens guarded by others than the king; own men guarded by a knight; both; those
+                        // by the king.
+                        60 => !(own && ak != 5 && (vk & 7) >= 3),
+                        61 => !(own && ak == 1),
+                        62 => !(own && (ak != 5 && (vk & 7) >= 3 || ak == 1)),
+                        _ => !(own && ak == 5 && x != y),
+                    }
+                };
+                if let Some(s) = rel.without(rows, self.top, mirror, cell) {
+                    let e = (self.evaluate_with(stm, pieces, Some(&s)) - v) as f64 / 2.0;
+                    let t = &mut d.abl[g];
+                    *t = [t[0] + 1.0, t[1] + e, t[2] + e * e];
+                }
+            }
+        }
+        d.last = Some([v / 2, old, none, d.changed]);
+        v
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.

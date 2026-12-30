@@ -51,7 +51,7 @@ pub(crate) const LANES: usize = if ON { COLS } else { 0 };
 const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
-const fn reach(kind: usize, s: usize) -> u64 {
+pub(crate) const fn reach(kind: usize, s: usize) -> u64 {
     let (mut m, mut t) = (0u64, 0);
     let (f, r) = ((s % 8) as i32, (s / 8) as i32);
     while t < 64 {
@@ -708,7 +708,71 @@ impl State {
                 *seen = *new;
             }
         }
+        {
+            let d = crate::diag::d();
+            d.updates += 1;
+            d.rebuilds += same.iter().filter(|x| !**x).count() as u64;
+            if d.updates % 16 == 0 {
+                let mut x = new.occ;
+                while x != 0 {
+                    let a = x.trailing_zeros() as usize;
+                    x &= x - 1;
+                    let mut t = new.att[a] & new.victims;
+                    while t != 0 {
+                        let v = t.trailing_zeros() as usize;
+                        t &= t - 1;
+                        d.row(2, new.codes[a], a, new.codes[v], v);
+                    }
+                }
+            }
+        }
         unsafe { (*ply).last ^= 1 };
+    }
+
+    /// Study: the sums of ply `top` without the relations of attackers `a` on victims `v` of the same colour or not.
+    pub(crate) fn without(&self, rows: &Rows, top: usize, mirror: [bool; 2], keep: impl Fn(u8, usize, u8, usize) -> bool) -> Option<[Extra; 2]> {
+        let seen = self.plies[top].last();
+        let mut sum = self.plies[top].sum;
+        let mut any = false;
+        let mut x = seen.occ;
+        while x != 0 {
+            let a = x.trailing_zeros() as usize;
+            x &= x - 1;
+            let mut t = seen.att[a] & seen.victims;
+            while t != 0 {
+                let v = t.trailing_zeros() as usize;
+                t &= t - 1;
+                if keep(seen.codes[a], a, seen.codes[v], v) {
+                    continue;
+                }
+                any = true;
+                for p in 0..2 {
+                    let flip = if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 };
+                    let r = row(seen.codes[a] as usize ^ 8 * p, a ^ flip, seen.codes[v] as usize ^ 8 * p, v ^ flip);
+                    let src = sum[p];
+                    unsafe { sum_plain(rows.w.as_ptr() as *const u8, &src, &mut sum[p], Found { subs: &[(r * COLS) as u32], adds: &[] }) };
+                }
+            }
+        }
+        any.then_some(sum)
+    }
+
+    /// Study: the sums `update` would start from.
+    pub(crate) fn stale(&self, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2]) -> Option<[Extra; 2]> {
+        let mut new = Seen::EMPTY;
+        new.occ = b.occ[0] | b.occ[1];
+        codes(b, squares, &mut new.codes);
+        let ply = self.plies.get(top)?;
+        let mut from = ply;
+        let mut at = changed(ply.last(), &new);
+        if let Some(k) = known {
+            let than = changed(self.plies[k].last(), &new);
+            if than.count_ones() < at.count_ones() {
+                (from, at) = (&self.plies[k], than);
+            }
+        }
+        let _ = at;
+        (from.last().mirror == mirror).then_some(from.sum)
     }
 }
 
@@ -873,6 +937,17 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         let was = old.att[s] & old.victims & on(old.occ);
         let is = new.att[s] & new.victims & on(new.occ);
         let stays = was & is & !at & on(!at);
+        {
+            let d = crate::diag::d();
+            for (k, mut x, c) in [(0, was ^ stays, &old.codes), (1, is ^ stays, &new.codes)] {
+                while x != 0 {
+                    let v = x.trailing_zeros() as usize;
+                    x &= x - 1;
+                    d.changed += 1;
+                    d.row(k, c[s], s, c[v], v);
+                }
+            }
+        }
         gone.add(was ^ stays, old.codes[s], s);
         lost += (was ^ stays).count_ones() as usize;
         came.add(is ^ stays, new.codes[s], s);

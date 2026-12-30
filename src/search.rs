@@ -1872,6 +1872,8 @@ fn search_root(
         let raw = root_entry
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
+        crate::diag::d().last = None;
+        crate::diag::d().note(0, raw);
         let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
         tt_refine_eval(root_entry, corr, 0, board.halfmove_clock)
     };
@@ -1898,6 +1900,7 @@ fn search_root(
         }
 
         let nodes_before = search.nodes;
+        crate::diag::d().steps[1] = crate::diag::Step::new(board, mv);
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
@@ -2269,6 +2272,31 @@ fn negamax_body(
         _ => false,
     };
 
+    if excluded.is_none() {
+        match static_eval {
+            Some(se) => {
+                let (mut lo, mut hi, mut kind) = (-1 << 20, 1 << 20, 2);
+                if beta - alpha <= 1 && depth <= 2 {
+                    lo = alpha - if depth == 1 { crate::tunables::razor_margin_d1() } else { crate::tunables::razor_margin_d2() };
+                    kind = 1;
+                }
+                if beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && beta.abs() < MATE_SCORE - 1000 {
+                    let mut margin = match depth {
+                        1 => engine.search_params.reverse_futility_margin_d1,
+                        2 => engine.search_params.reverse_futility_margin_d2,
+                        d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+                    };
+                    if improving {
+                        margin -= margin / 4;
+                    }
+                    hi = beta + by_fullness(margin, if crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 });
+                    kind = 1;
+                }
+                crate::diag::d().node(key, ply, kind, depth, lo, hi, se, raw_static_eval.unwrap());
+            }
+            None => crate::diag::d().note(ply, crate::diag::NONE),
+        }
+    }
     let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -2322,6 +2350,7 @@ fn negamax_body(
             let old_side = board.side_to_move;
 
             board.en_passant = None;
+            crate::diag::d().steps[(ply + 1) & 255].known = false;
             board.side_to_move = board.side_to_move.opposite();
             board.halfmove_clock = board.halfmove_clock.saturating_add(1);
             if old_side == Color::Black {
@@ -2409,6 +2438,7 @@ fn negamax_body(
                 if !see_ge(board, mv, see_threshold) {
                     continue;
                 }
+                crate::diag::d().steps[(ply + 1) & 255] = crate::diag::Step::new(board, mv);
                 let undo = board.make_move(mv);
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
@@ -2783,6 +2813,7 @@ fn negamax_body(
             }
         }
         let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
+        crate::diag::d().steps[(ply + 1) & 255] = crate::diag::Step::new(board, mv);
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
@@ -2840,8 +2871,12 @@ fn negamax_body(
                     was_pv: tt_pv && !pv_node,
                     improving,
                     // The child evaluates itself from the same cache entry anyway.
-                    near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    near_alpha: !gives_check && {
+                        let t = crate::tunables::lmr_child_eval_margin() - alpha;
+                        let raw = engine.eval_cache.eval(board, child_key);
+                        crate::diag::d().child(child_key, ply + 1, depth, t);
+                        -raw > alpha - crate::tunables::lmr_child_eval_margin()
+                    },
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
@@ -3132,6 +3167,7 @@ fn quiescence(
         }
     }
 
+    let from_negamax = handoff.is_some();
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
@@ -3147,6 +3183,10 @@ fn quiescence(
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
 
+    match static_eval {
+        Some(v) => crate::diag::d().node(key, ply, 0, from_negamax as i32, alpha, beta, v, raw_static_eval.unwrap()),
+        None => crate::diag::d().note(ply, crate::diag::NONE),
+    }
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
     let mut best = floor;
@@ -3205,6 +3245,7 @@ fn quiescence(
         }
         let early = prefetch_child(key, board, mv, engine);
 
+        crate::diag::d().steps[(ply + 1) & 255] = crate::diag::Step::new(board, mv);
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
