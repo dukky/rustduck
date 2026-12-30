@@ -18,7 +18,7 @@
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,
-  "next_seed": 646,
+  "next_seed": 647,
   "consecutive_bursts": 0,
   "identical_merges": [
     "b7828e730c21cacd8e24c767b6598c1a3e0bfed3",
@@ -258,11 +258,5 @@
     "baedde1e5bffc5466f3f5bb25e0bcce4980c90ad",
     "b77cbd2ea2a86d8c38959c437858a2edc7d0b014",
     "8af0b1179a477eda6afb7aaead8bc5f4e362d70b"
-  ],
-  "cancel_sweep": [
-    {
-      "prefix": "SPRT q-time-tilt-1229-1229-0733 ",
-      "until": "2026-12-30T01:20:19Z"
-    }
   ]
 }
