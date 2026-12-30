@@ -64,3 +64,6 @@ Known from the pilot: after quiescence the new net leaves only about 3% less err
   Ceiling: positions with the same pawns and kings from different openings share **1.6% [-1.1, 4.5]** of the error (840 pairs). **Open against the bar of 3%.** Pairs within a game are too few to use (206 at ten or more
   differing squares: 8.3% [-11, 34]). Lower bound from the first screen: pairs of pawns and kings with one fixed value each, 0.39 ± 0.07% of the new net's error.
   The 192,000 positions judged on 29 Dec would give many times the pairs without any new judging. Time cost of such a net was not measured.
+- **Settling the ceiling, rule written before looking (30 Dec):** the same estimate on the 191,334 positions judged on 29 Dec (new net, end of the capture line, `o/Lnew.txt`), no new judging. All games count, the
+  set-aside ones too: the screen they were kept for is closed and nothing is chosen here. The number that decides is the share of the error common to positions with the same pawns and kings from **different** openings,
+  95% interval by bootstrap over opening groups, pairs weighted by both their groups. Upper end below 3%: closed. Lower end above 3%: the ceiling is passed. Between: open, with a recommendation.

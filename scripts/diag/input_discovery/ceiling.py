@@ -18,7 +18,7 @@ near = lambda d: "1-2" if d <= 2 else "3-4" if d <= 4 else "5-6" if d <= 6 else 
 S = collections.defaultdict(lambda: collections.defaultdict(lambda: [0., 0]))
 by = collections.defaultdict(list)
 for i, w in enumerate(rows): by[w[0]].append(i)
-for g, l in by.items():
+for g, l in ({} if 'cross' in sys.argv else by).items():
     for a in range(len(l)):
         for b in range(a):
             i, j = l[a], l[b]
@@ -29,12 +29,14 @@ for g, l in by.items():
             t[0] += e[i] * e[j]; t[1] += 1
 over = collections.defaultdict(list)
 for i, w in enumerate(rows): over[P[i][0]].append(i)
+X = collections.defaultdict(lambda: [0., 0])
 for l in over.values():
     for a in range(len(l)):
         for b in range(a):
             i, j = l[a], l[b]
-            if G[rows[i][0]][1] != G[rows[j][0]][1] and P[i][1] != P[j][1]:
-                t = S[("same", "other openings")][G[rows[i][0]][1]]; t[0] += e[i] * e[j]; t[1] += 1
+            g, h = G[rows[i][0]][1], G[rows[j][0]][1]
+            if g != h and P[i][1] != P[j][1]:
+                t = X[(g, h)]; t[0] += e[i] * e[j]; t[1] += 1
 print(f"{len(rows)} positions, {len(set(G[w[0]][1] for w in rows))} opening groups, error {v:.6f}")
 groups = sorted(set(G[w[0]][1] for w in rows)); R = random.Random(1)
 draws = [collections.Counter(R.choices(groups, k=len(groups))) for _ in range(400)]
@@ -45,7 +47,16 @@ def f(d, c=None):
         s += k * x[0]; n += k * x[1]
     return 100 * s / n / v if n else 0.
 def ci(x): x = sorted(x); return f"[{x[10]:.2f}, {x[389]:.2f}]"
-for d in ("1-2", "3-4", "5-6", "7-9", "10+", "other openings"):
+# Pairs across openings belong to two groups: each draw weighs them by both.
+def cross(c=None):
+    s = n = 0
+    for (g, h), x in X.items():
+        k = 1 if c is None else c[g] * c[h]
+        s += k * x[0]; n += k * x[1]
+    return 100 * s / n / v if n else 0.
+print(f"DECIDES same pawns and kings, other openings: {cross():.2f}% {ci([cross(c) for c in draws])} ({sum(x[1] for x in X.values())} pairs, {len(X)} pairs of groups)")
+if "cross" in sys.argv: sys.exit()
+for d in ("1-2", "3-4", "5-6", "7-9", "10+"):
     a, b = S.get(("same", d)), S.get(("different", d))
     if not a: continue
     o = f"{d} squares: same {f(a):.2f}% {ci([f(a, c) for c in draws])} ({sum(x[1] for x in a.values())} pairs)"
