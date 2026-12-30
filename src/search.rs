@@ -763,7 +763,7 @@ impl LateQuiet {
         r -= self.history;
         // Node type: expected cut nodes reduce more, PV nodes less.
         r += when(self.cut_node, p.lmr_cut_node_1024);
-        r -= when(self.pv_node, p.lmr_pv_node * t::LMR_ONE);
+        r -= when(self.pv_node, p.lmr_pv_node_1024);
         r += when(
             !self.pv_node && !self.cut_node,
             t::lmr_all_node_slope_1024() * (depth - t::lmr_all_node_min_depth()).max(0),
@@ -978,8 +978,11 @@ impl MovePicker {
             if captures_only && see_score < 0 {
                 continue;
             }
-            let score = capture_stage_score_from_see(board, mv, see_score)
-                + if captures_only { 0 } else { capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_div() };
+            let history = if captures_only { 0 } else { capture_history_score(engine, side, board, mv) };
+            let mut score = capture_stage_score_from_see(board, mv, see_score) + history / crate::tunables::capture_history_div();
+            if see_score >= 0 {
+                score += history * crate::tunables::capture_history_win_mul();
+            }
             let e = Scored::new(mv, score);
             push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
         }
@@ -2122,6 +2125,14 @@ fn tb_score(wdl: i32, ply: usize) -> (i32, Bound) {
     }
 }
 
+/// Whether a node of remaining `depth` (StaleIirDepth or more) has only an
+/// entry StaleIirGap or more plies shallower. A gap of 0 turns the rule off.
+#[inline(always)]
+fn stale_entry(depth: i32, entry_depth: i32) -> bool {
+    let gap = crate::tunables::stale_iir_gap();
+    gap > 0 && depth >= crate::tunables::stale_iir_depth() && entry_depth + gap <= depth
+}
+
 #[cold]
 #[inline(never)]
 fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usize, engine: &mut EngineState, key: u64) -> Option<i32> {
@@ -2307,7 +2318,10 @@ fn negamax_body(
     // after futility/RFP so those prunes are decided on the node's true depth
     // (and IirMinDepth > 3 keeps them from triggering on reduced depth here),
     // but before null move so its reduction and the main loop use the cheaper depth.
-    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth() {
+    // The same ply comes off a deep node whose only entry is from a much shallower search (off by default).
+    if tt_move.is_none() && depth >= crate::tunables::iir_min_depth()
+        || excluded.is_none() && tt_entry.is_some_and(|e| stale_entry(depth, e.depth as i32))
+    {
         depth -= 1;
     }
 
@@ -3901,6 +3915,13 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_entry_takes_nothing_off_while_the_gap_is_zero() {
+        for (depth, entry) in [(9, 0), (20, 1), (40, 0)] {
+            assert!(!stale_entry(depth, entry), "depth {depth}, entry {entry}");
+        }
+    }
+
+    #[test]
     fn lmr_terms_move_the_total_by_their_own_amount() {
         use crate::tunables as t;
         let p = SearchParams::default();
@@ -3916,7 +3937,7 @@ mod tests {
             assert_eq!(r(LateQuiet { gives_check: true, ..PLAIN }), -t::lmr_check_1024());
             assert_eq!(r(LateQuiet { history: 77, ..PLAIN }), -77);
             assert_eq!(r(LateQuiet { cut_node: true, ..PLAIN }) + all_node, p.lmr_cut_node_1024);
-            assert_eq!(r(LateQuiet { pv_node: true, ..PLAIN }) + all_node, -p.lmr_pv_node * 1024);
+            assert_eq!(r(LateQuiet { pv_node: true, ..PLAIN }) + all_node, -p.lmr_pv_node_1024);
             assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
@@ -5130,7 +5151,8 @@ mod tests {
             if is_tactical_move(board, mv) {
                 let value = see(board, mv);
                 let history = if captures_only { 0 } else { capture_history_score(engine, side, board, mv) };
-                let score = capture_stage_score_from_see(board, mv, value) + history / crate::tunables::capture_history_div();
+                let extra = if value >= 0 { history * crate::tunables::capture_history_win_mul() } else { 0 };
+                let score = capture_stage_score_from_see(board, mv, value) + history / crate::tunables::capture_history_div() + extra;
                 if value >= 0 {
                     good.push((mv, score));
                 } else if !captures_only {

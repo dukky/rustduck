@@ -1143,9 +1143,9 @@ struct SearchParams {
     // piece to a square no lesser piece attacks (0 = off).
     threat_escape_bonus: i32,
     lmp_limit_d1: usize,
-    // LMR adjustments by node type: + at expected cut nodes (1/1024 ply), - at PV nodes (plies).
+    // LMR adjustments by node type: + at expected cut nodes, - at PV nodes (both 1/1024 ply).
     lmr_cut_node_1024: i32,
-    lmr_pv_node: i32,
+    lmr_pv_node_1024: i32,
     lmp_limit_d2: usize,
     // Plies the TT move loses when not singular but its TT score is >= beta.
     se_negative_extension: i32,
@@ -1181,7 +1181,7 @@ impl Default for SearchParams {
             threat_escape_bonus: 8085,
             lmp_limit_d1: 6,
             lmr_cut_node_1024: 2240,
-            lmr_pv_node: 0,
+            lmr_pv_node_1024: 0,
             se_negative_extension: 1,
             lmp_limit_d2: 9,
             lmp_limit_d3: 13,
@@ -1520,7 +1520,7 @@ fn uci_options(tune: bool) -> String {
         add("NmpDepthMul1024", "spin", p.null_reduction_depth_1024.to_string(), " min 64 max 640");
         add("LmpLimitD1", "spin", p.lmp_limit_d1.to_string(), " min 0 max 24");
         add("LmrCutNode1024", "spin", p.lmr_cut_node_1024.to_string(), " min 0 max 4096");
-        add("LmrPvNode", "spin", p.lmr_pv_node.to_string(), " min 0 max 4");
+        add("LmrPvNode1024", "spin", p.lmr_pv_node_1024.to_string(), " min 0 max 3072");
         add("SeNegativeExtension", "spin", p.se_negative_extension.to_string(), " min 0 max 3");
         add("LmpLimitD2", "spin", p.lmp_limit_d2.to_string(), " min 0 max 32");
         add("LmpLimitD3", "spin", p.lmp_limit_d3.to_string(), " min 0 max 40");

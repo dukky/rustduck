@@ -155,6 +155,10 @@ tunables! {
     probcut_min_depth, "ProbcutMinDepth", 5, 3, 9;
     // IIR from this depth (>= 4: futility/RFP/razoring decide on the true depth).
     iir_min_depth, "IirMinDepth", 4, 4, 10;
+    // The same ply off a node of depth StaleIirDepth or more whose table entry is at least StaleIirGap plies shallower
+    // (gap 0 = off).
+    stale_iir_gap, "StaleIirGap", 0, 0, 12;
+    stale_iir_depth, "StaleIirDepth", 9, 6, 16;
     // Aspiration: each fail widens the failing side by AspirationWindow * AspirationWidenMul,
     // and that step grows by AspirationWidenGrowthPct % per fail (0 = linear, the old rule).
     aspiration_widen_mul, "AspirationWidenMul", 2, 1, 8;
@@ -173,6 +177,9 @@ tunables! {
     corr_weight_cont, "CorrWeightCont", 42, 0, 256;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
     capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
+    // Extra weight of capture history among captures that do not lose material (0 = as before). One unit of history times
+    // this is added to (victim * 16 + SEE) * 1024, so at 64 the bound is worth about 64 cp of victim.
+    capture_history_win_mul, "CaptureHistoryWinMul", 0, 0, 512;
     capture_history_see_div, "CaptureHistorySeeDiv", 64, 16, 256;
     // History updates, in % of history_bonus(depth): malus on the other tried quiets
     // (main + continuation), the continuation-history share of both, and capture bonus/malus.
