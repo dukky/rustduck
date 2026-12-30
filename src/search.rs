@@ -2839,9 +2839,14 @@ fn negamax_body(
                     pv_node,
                     was_pv: tt_pv && !pv_node,
                     improving,
-                    // The child evaluates itself from the same cache entry anyway.
-                    near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    // The child's own static eval: scaled and corrected as every
+                    // eval that alpha comes from. The child reads the same entries.
+                    near_alpha: !gives_check && {
+                        let raw = engine.eval_cache.eval(board, child_key);
+                        let raw = scale_static_eval(board, raw, &engine.search_params);
+                        let child = engine.corr.apply(&CorrIdx::new(board, Some(mv)), raw);
+                        -child > alpha - crate::tunables::lmr_child_eval_margin()
+                    },
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
