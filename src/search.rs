@@ -1872,6 +1872,7 @@ fn search_root(
         let raw = root_entry
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
+        engine.lazy.note(0, Some(raw));
         let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
         tt_refine_eval(root_entry, corr, 0, board.halfmove_clock)
     };
@@ -1899,6 +1900,7 @@ fn search_root(
 
         let nodes_before = search.nodes;
         let undo = board.make_move(mv);
+        engine.lazy.moved(1, mv, &undo);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
 
@@ -2143,6 +2145,34 @@ fn syzygy_cutoff(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usiz
     None
 }
 
+/// How far the static eval must be above beta for reverse futility pruning.
+#[inline(always)]
+fn rfp_margin(board: &Board, engine: &EngineState, depth: i32, improving: bool) -> i32 {
+    let p = &engine.search_params;
+    let mut margin = match depth {
+        1 => p.reverse_futility_margin_d1,
+        2 => p.reverse_futility_margin_d2,
+        d => p.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+    };
+    if improving {
+        margin -= margin / 4;
+    }
+    by_fullness(margin, if crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 })
+}
+
+/// For a position whose value is not stored anywhere: its static eval if the net says what is foretold (`lazy.rs`),
+/// and how far that must be beyond a bound of rule `f`.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn foretold(board: &Board, engine: &mut EngineState, ci: &CorrIdx, tt: Option<crate::tt::TTEntry>, key: u64, ply: usize, f: crate::lazy::For) -> Option<(i32, i32)> {
+    if tt.is_some_and(|e| e.static_eval().is_some()) || engine.eval_cache.get(key).is_some() {
+        return None;
+    }
+    let (raw, margin) = engine.lazy.foretell(ply, f)?;
+    let v = engine.corr.apply(ci, scale_static_eval(board, raw, &engine.search_params));
+    Some((tt_refine_eval(tt, v, ply, board.halfmove_clock), margin))
+}
+
 /// Plies to extend a singular TT move whose alternatives stayed `gap` cp below
 /// the singular beta: two at non-PV nodes when they are far below, else one.
 fn singular_plies(gap: i32, pv_node: bool) -> i32 {
@@ -2250,12 +2280,26 @@ fn negamax_body(
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    if let (true, Some(ci)) = (crate::lazy::on(), &corr_idx) {
+        if beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && excluded.is_none() && beta.abs() < MATE_SCORE - 1000 {
+            if let Some((v, m)) = foretold(board, engine, ci, tt_entry, key, ply, crate::lazy::For::ReverseFutility) {
+                let improving = ply >= 2 && search.static_evals[ply - 2] != NO_EVAL && v > search.static_evals[ply - 2];
+                let margin = rfp_margin(board, engine, depth, improving);
+                if v - m - margin >= beta {
+                    return crate::lazy::score(v, m, beta + margin);
+                }
+            }
+        }
+    }
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
             .and_then(|entry| entry.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    if excluded.is_none() {
+        engine.lazy.note(ply, raw_static_eval);
+    }
     let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
@@ -2287,15 +2331,7 @@ fn negamax_body(
             && depth <= RFP_MAX_DEPTH
             && beta.abs() < MATE_SCORE - 1000
         {
-            let mut margin = match depth {
-                1 => engine.search_params.reverse_futility_margin_d1,
-                2 => engine.search_params.reverse_futility_margin_d2,
-                d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
-            };
-            if improving {
-                margin -= margin / 4;
-            }
-            margin = by_fullness(margin, full);
+            let margin = rfp_margin(board, engine, depth, improving);
             if se - margin >= beta {
                 return se;
             }
@@ -2323,6 +2359,7 @@ fn negamax_body(
 
             board.en_passant = None;
             board.side_to_move = board.side_to_move.opposite();
+            engine.lazy.null_moved(ply + 1);
             board.halfmove_clock = board.halfmove_clock.saturating_add(1);
             if old_side == Color::Black {
                 board.fullmove_number = board.fullmove_number.saturating_add(1);
@@ -2410,6 +2447,7 @@ fn negamax_body(
                     continue;
                 }
                 let undo = board.make_move(mv);
+                engine.lazy.moved(ply + 1, mv, &undo);
                 let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
@@ -2784,6 +2822,7 @@ fn negamax_body(
         }
         let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
         let undo = board.make_move(mv);
+        engine.lazy.moved(ply + 1, mv, &undo);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
             st.prefetch_pending();
@@ -2840,8 +2879,19 @@ fn negamax_body(
                     was_pv: tt_pv && !pv_node,
                     improving,
                     // The child evaluates itself from the same cache entry anyway.
-                    near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    near_alpha: !gives_check && {
+                        let bar = alpha - crate::tunables::lmr_child_eval_margin();
+                        let guess = if crate::lazy::on() && engine.eval_cache.get(child_key).is_none() {
+                            engine.lazy.foretell(ply + 1, crate::lazy::For::Look).filter(|&(v, m)| (-v - bar).abs() >= m)
+                        } else {
+                            None
+                        };
+                        let v = match guess {
+                            Some((v, _)) => v,
+                            None => engine.eval_cache.eval(board, child_key),
+                        };
+                        -v > bar
+                    },
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
@@ -3135,12 +3185,20 @@ fn quiescence(
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
     let mut best_move = None;
     let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    if let (true, Some(ci)) = (crate::lazy::on() && ply > 0 && beta - alpha <= 1 && beta.abs() < MATE_SCORE - 1000, &corr_idx) {
+        if let Some((v, m)) = foretold(board, engine, ci, tt_entry, key, ply, crate::lazy::For::StandPat) {
+            if v - m >= beta {
+                return if stalemated(board, &mut search.move_buf) { 0 } else { crate::lazy::score(v, m, beta) };
+            }
+        }
+    }
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
             .and_then(|entry| entry.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
+    engine.lazy.note(ply, raw_static_eval);
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
     let static_eval = raw_static_eval
         .zip(corr_idx)
@@ -3206,6 +3264,7 @@ fn quiescence(
         let early = prefetch_child(key, board, mv, engine);
 
         let undo = board.make_move(mv);
+        engine.lazy.moved(ply + 1, mv, &undo);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
             st.prefetch_pending();

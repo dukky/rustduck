@@ -196,6 +196,11 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+
+    // Lazy evaluation (lazy.rs): 0 = off, else the certainty wanted of a skipped evaluation (1 = 0.1% wrong, 2 = 0.3%,
+    // 3 = 1%); how much of the margin the score handed up gives away.
+    lazy_rule, "LazyRule", 0, 0, 3;
+    lazy_score_pct, "LazyScorePct", 100, 0, 100;
 }
 
 #[cfg(test)]

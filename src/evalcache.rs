@@ -78,6 +78,12 @@ impl EvalCache {
         let _ = ptr;
     }
 
+    /// The value of the position with this key, if it is stored.
+    #[inline(always)]
+    pub(crate) fn get(&self, key: u64) -> Option<i32> {
+        self.entries.at(key).get(key)
+    }
+
     /// `key` must be the zobrist key of `board` (as maintained by search).
     #[inline(always)]
     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
