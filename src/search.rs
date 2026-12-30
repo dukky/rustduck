@@ -2478,6 +2478,7 @@ fn negamax_body(
         }
         return 0;
     }
+    let only_move = search.move_buf.len() == 1;
     let mut picker = MovePicker::new(
         board,
         engine,
@@ -2598,7 +2599,11 @@ fn negamax_body(
                         return 0;
                     }
                     if s < singular_beta {
-                        extension = singular_plies(singular_beta - s, pv_node);
+                        // Without another legal move the verification has only its
+                        // own bound to return, one point below: the gap is as wide
+                        // as if every alternative were mated.
+                        let gap = if only_move { INF } else { singular_beta - s };
+                        extension = singular_plies(gap, pv_node);
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
@@ -4868,6 +4873,27 @@ mod tests {
                 );
                 assert!(score >= 300, "the table move must cut: {score}");
                 assert_eq!(search.se_ext[3], expected, "alpha {alpha}, used {used}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn an_only_legal_move_is_extended_by_two_plies_off_the_pv() {
+        thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            // Kh7 is the one legal move; the table calls it best and deep enough.
+            let mut board = Board::new();
+            board.set_fen("4R1k1/5pp1/8/8/8/8/8/6K1 b - - 0 1");
+            let only = parse_uci_move(&mut board, "g8h7").unwrap();
+            for (beta, plies) in [(-299, 2), (-200, 1)] {
+                let mut engine = EngineState::new();
+                let key = board_hash(&board, &engine.zobrist);
+                engine.tt.store(key, 6, -300, None, Bound::Exact, Some(only), false);
+                let mut search = Search::new(None);
+                negamax(
+                    &mut board, 7, -300, beta, 3, &mut search, &mut engine,
+                    &mut vec![key], key, None, true, None, false,
+                );
+                assert_eq!(search.se_ext[4], plies, "beta {beta}");
             }
         }).unwrap().join().unwrap();
     }
