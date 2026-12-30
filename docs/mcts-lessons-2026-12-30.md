@@ -53,3 +53,36 @@ Bar taken over from the teacher study of 29 December: a teacher is worth a test 
 It can only soften B in the Monte Carlo engine's favour.
 
 **23:37 UTC:** `K10` is not played: test E shows that a dose of 0.10 already makes the static value 1.5% [0.7, 2.3] worse, and it was only a check.
+
+# Results
+
+**Little or nothing.** No knowledge, net or label of the Monte Carlo engine makes Rustduck stronger. What came out on the way: averaging Rustduck's own last two nets does (row 1 below), and that has nothing to do with the tree.
+
+**A. The correction net: closed.** Free of charge at 25,000 nodes: -47.6 [-66.5, -28.6] in 500 games, where +20 was needed. A net trained on the older NNUE's errors is not the cause of the loss: refitted to today's net (K186n) the static error is as bad.
+
+**B. No kind of position is understood better.** Hundredths of a point a move against main at 100,000 nodes, 4,250 positions; the chooser is the gain of an ideal choice between the two moves:
+
+| | average, S | average, A | ideal chooser | rank of the chooser among 52 engines |
+|---|---|---|---|---|
+| Monte Carlo, equal time on the crowded server (13,500 positions) | -0.738 [-0.864, -0.615] | -0.726 | +0.162 [+0.118, +0.208] | 50 |
+| Monte Carlo, 50,000 simulations | -0.504 [-0.610, -0.407] | -0.500 | +0.156 [+0.118, +0.195] | 51 |
+| main before the threat net | -0.106 [-0.185, -0.020] | -0.143 | +0.194 [+0.145, +0.249] | |
+| an old build at 50,000 nodes | -0.329 [-0.420, -0.233] | -0.340 | +0.164 [+0.118, +0.213] | |
+
+- Even a perfect judge would gain less from asking the Monte Carlo engine than from asking almost any other build of our own. -0.50 is about -385 Elo at 7.7 a hundredth, close to the 350 known.
+- All 14 classes are negative under S with the interval below zero, bar one: quiet moves that lose material on the crowded server (35 positions, -2.7 [-5.9, +0.9]). No class was positive in both halves. Its checks: -1.2 and -0.9 where it chose one and main did not.
+
+**C. Tree values are worse labels.** 3,174 quiet positions, squared error against the deep search, S as truth (A says the same): the tree at the time of 5,000 nodes +72% [+59, +87] against main's 5,000-node score; at the time of 10,000 +88% [+74, +104]; even with the time of 100,000 nodes +49% [+37, +61] against main's 10,000.
+Any share of it in a blend makes the label worse. (Crowded server as in B, so the tree had about a quarter to a third of its usual work; the last figure shows that more work does not close the gap.) By the way: 10,000 nodes instead of 5,000 lower the error by 15% [9, 21] for twice the time.
+
+**E. Static value on the same positions** (squared error against the threat net's, S as truth):
+
+| | error |
+|---|---|
+| net before (weaker by 56 Elo) | +5.3% [-0.6, +11.0] |
+| **both, old net at 0.35** | **-4.0% [-5.9, -2.2]** |
+| both, half and half | -3.7% [-6.5, -0.7] |
+| correction net at 0.10 / 0.35 | +1.5% [+0.7, +2.3] / +10.7% [+8.0, +13.6] |
+| refitted correction at 0.10 / 0.35 | +1.4% / +10.3% |
+
+The mean of our two nets is really closer to deep searches, but half of the 8% asked for a teacher.

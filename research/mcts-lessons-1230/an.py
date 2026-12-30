@@ -126,7 +126,7 @@ for k in 'AS':
         bs.sort(); m=sum(x[0] for x in ls)/sum(x[1] for x in ls)-1
         print(f'  {a:34s} rmse {math.sqrt(sum(E[a].values())/len(idx)):.4f}  squared error against {ref}: {m:+.1%} [{bs[25]:+.1%}, {bs[975]:+.1%}]')
 # E
-st={int(l.split()[0]):list(map(float,l.split()[1:])) for l in open(D+'new/static.txt')}
+st={int(l.split()[0]):list(map(float,l.split()[1:])) for l in open((sys.argv[2] if len(sys.argv)>2 else D+'new/static.txt'))}
 at=lambda v:math.atanh(max(-.9975,min(.9975,v)))*297
 def mx(i,w,k): return at((1-w)*math.tanh(st[i][0]/297)+w*st[i][k])
 C={'threat net':lambda i:at(math.tanh(st[i][0]/297)),'net before':lambda i:at(st[i][2]),'both, 0.35':lambda i:mx(i,.35,2),'both, 0.50':lambda i:mx(i,.5,2),'correction 0.10':lambda i:mx(i,.1,1),'correction 0.35':lambda i:mx(i,.35,1),'correction alone':lambda i:at(st[i][1])}
