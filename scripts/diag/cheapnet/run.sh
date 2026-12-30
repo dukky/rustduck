@@ -1,6 +1,6 @@
 #!/bin/bash
 # commit-check: two 1/10-scale nets on the 1080 Ti, about 2.5 h each and 30 min for the warm start of h768: the same playing value for less time (docs/cheap-net-2026-12-30.md, bars there).
-# run.sh ARM...   ARM: lean-s1 (--rel-lean: 28% fewer relation changes) or h768-s1 (768 columns, 512 with relations). Start through turn.sh, after ~/agent-runs/xray's control, which is the control here:
+# run.sh ARM...   ARM: lean-s1 (--rel-lean: 23% fewer relation changes) or h768-s1 (768 columns, 512 with relations). Start through turn.sh, after ~/agent-runs/xray's control, which is the control here:
 # same trainer but for the switch, data, order, seed. DRY=1 checks what needs no card. Log run.log. Made from xray/run.sh.
 cd ~/agent-runs/cheap || exit 1
 export LD_LIBRARY_PATH=$HOME/cuda-12.8/targets/x86_64-linux/lib:/usr/lib/wsl/lib NNUE_CUDA_HEAD_CH=1024 NNUE_CUDA_REL=f,a
