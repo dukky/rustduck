@@ -203,6 +203,7 @@ pub(crate) fn forget() {
             l.t.fill(0);
             l.sib = [(0, 0); PLY];
             l.unc = [(0, 0); PLY];
+            writeln!(l.out, "#").unwrap(); // the end of a root
             l.out.flush().unwrap();
         })
     }
