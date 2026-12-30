@@ -16,12 +16,21 @@
 //! products of the pairwise layer. They are stored after the head's extra
 //! rows, train in float like the piece rows and are exported to `<net>.rel`
 //! as i16 at QA. `--rel-clip c` keeps them within +-c of these units.
+//!
+//! `--xray` (with `--rel full`, off by default) puts `XRAY` more rows behind
+//! them for the triples (S, B, T): a bishop, rook or queen S, the first piece B
+//! on one of its rays and the next piece T behind B (docs/xray-inputs.md).
+//! Kings count as B and as T. A row is S's colour and kind, B's, T's and B's
+//! square: 2 x 3 x 12 x 12 x 64 = 55,296.
 
 use super::{attacks::*, batch::{par_units, Pool}, Sample, CLIP, QA};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
-/// Relations kept per perspective (more only in positions nobody reaches).
-pub const MAX: usize = 128;
+/// Relations and triples kept per perspective (more only in positions nobody
+/// reaches).
+pub const MAX: usize = 192;
+/// `--xray`.
+static XRAYS: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
 static MODE: AtomicU32 = AtomicU32::new(0);
 static WIDTH: AtomicU32 = AtomicU32::new(0);
@@ -119,12 +128,29 @@ pub const PAIRS: usize = BASE.1 as usize;
 pub const FULL: usize = 2 * PAIRS * 10;
 pub const KINDS: usize = 12 * 10 * 64;
 
+pub const XRAY: usize = 2 * 3 * 12 * 12 * 64;
+pub fn set_xray(on: bool) {
+    XRAYS.store(on, Relaxed);
+}
+pub fn xray() -> bool {
+    XRAYS.load(Relaxed)
+}
+
 pub fn rows() -> usize {
     match mode() {
         0 => 0,
         1 => KINDS,
-        _ => FULL,
+        _ => FULL + if xray() { XRAY } else { 0 },
     }
+}
+
+/// The triple's row among those behind the relation rows: slider, blocker and
+/// target as (colour, kind), colour 0 = the perspective's own; the blocker's
+/// square from its side. The engine's `rel::xray::index`.
+#[inline(always)]
+pub fn xray_index(slider: (usize, usize), blocker: (usize, usize), target: (usize, usize), b: usize) -> usize {
+    let s = slider.0 * 3 + slider.1 - 2;
+    ((s * 12 + blocker.0 * 6 + blocker.1) * 12 + target.0 * 6 + target.1) * 64 + b
 }
 
 /// Feature of attacker `(ca, ka, a)` on victim `(cv, kv, v)`; colours 0 = the
@@ -194,6 +220,47 @@ pub fn fill(s: &Sample, out: &mut Rels) {
             }
         }
     }
+    if !(full && xray()) {
+        return;
+    }
+    for c in 0..2 {
+        for k in 2..5 {
+            let mut x = bb[c][k];
+            while x != 0 {
+                let a = x.trailing_zeros() as usize;
+                x &= x - 1;
+                // What the slider reaches once the first piece on each ray is gone.
+                let near = attacks(k, a, occ);
+                let mut t = attacks(k, a, occ & !near) & !near & occ;
+                while t != 0 && out.n < MAX {
+                    let v = t.trailing_zeros() as usize;
+                    t &= t - 1;
+                    // The blocker: the one piece that both see.
+                    let between = attacks(k, a, occ) & attacks(k, v, occ) & occ & line(a, v);
+                    let b = between.trailing_zeros() as usize;
+                    let of = |s: usize, p: usize| (((side[1] >> s & 1) as usize != p) as usize, kind[s] as usize);
+                    for (p, persp) in [stm, 1 - stm].into_iter().enumerate() {
+                        let me = ((c != persp) as usize, k);
+                        out.f[p][out.n] = (FULL + xray_index(me, of(b, persp), of(v, persp), b ^ flip[p])) as u32;
+                    }
+                    out.n += 1;
+                }
+            }
+        }
+    }
+}
+
+/// The squares strictly between two squares on a common rank, file or diagonal.
+fn line(a: usize, b: usize) -> u64 {
+    let (df, dr) = ((b % 8) as i32 - (a % 8) as i32, (b / 8) as i32 - (a / 8) as i32);
+    let step = 8 * dr.signum() + df.signum();
+    let mut m = 0;
+    let mut s = a as i32 + step;
+    while s != b as i32 {
+        m |= 1u64 << s;
+        s += step;
+    }
+    m
 }
 
 /// acc (2H) += the rows of `r`; `w` = the row block.

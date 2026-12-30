@@ -3624,6 +3624,10 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     if let Some(c) = val("--rel-clip") {
         rel::set_clip(c.parse().expect("--rel-clip"));
     }
+    // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
+    let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
+    assert!(!xray || mode == 2, "--xray needs --rel full");
+    rel::set_xray(xray);
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
@@ -3676,7 +3680,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3692,6 +3696,23 @@ mod tests {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
+        rel::set_xray(v.len() > 3);
+        if rel::xray() {
+            // The triples through a blocker of the fixture, which the engine's test reads too.
+            assert_eq!(rel::rows(), rel::FULL + rel::XRAY);
+            for line in include_str!("../../../scripts/diag/xray/fixture.txt").lines() {
+                let parts: Vec<&str> = line.split('|').collect();
+                let r = encode(&format!("{} | 0 | 0.5", parts[0])).unwrap();
+                let mut x = rel::Rels::NONE;
+                rel::fill(&decode(&r, 0.5, 8, false, KingLayout::by_name("kb64-a")), &mut x);
+                for p in 0..2 {
+                    let mut got: Vec<usize> = x.f[p][..x.n].iter().filter(|&&f| f as usize >= rel::FULL).map(|&f| f as usize - rel::FULL).collect();
+                    got.sort();
+                    let want: Vec<usize> = parts[1 + p].split_whitespace().map(|x| x.parse().unwrap()).collect();
+                    assert_eq!(got, want, "{line}, side {p}");
+                }
+            }
+        }
         let clipped = v[2] > 0;
         if clipped {
             rel::set_clip(v[2]);

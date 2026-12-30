@@ -22,6 +22,8 @@
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
 
+mod xray;
+
 use crate::bitboard::{king_attacks, BoardBB};
 #[cfg(not(target_feature = "avx2"))]
 use crate::bitboard::{bishop_attacks, rook_attacks};
@@ -234,6 +236,8 @@ struct Found<'a> {
 pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
+    /// The number of the first row for triples through one blocker (`xray`), for a file that has them.
+    xray: Option<usize>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -259,8 +263,9 @@ impl Rows {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
-        if rows != ROWS || b.len() != HEADER + rows * cols {
-            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows", b.len()));
+        let through = rows == ROWS + xray::ROWS;
+        if rows != ROWS && !through || b.len() != HEADER + rows * cols {
+            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows (or {} with those through a blocker)", b.len(), ROWS + xray::ROWS));
         }
         if !ON || cols != COLS {
             let has = if ON { format!("rows of {COLS}") } else { "no relation inputs".into() };
@@ -283,6 +288,8 @@ impl Rows {
         let rows = if own_order() { fast::ROWS } else { ROWS };
         #[cfg(not(target_arch = "x86_64"))]
         let rows = ROWS;
+        let first = through.then_some(rows);
+        let rows = rows + if through { xray::ROWS } else { 0 };
         // SAFETY: all-zero is valid.
         let mut w = unsafe { crate::nnue::head::hot_table::<Line>(rows * COLS / 64) };
         // SAFETY: as many bytes were allocated.
@@ -304,10 +311,22 @@ impl Rows {
                 }
             }
         }
+        // Those through a blocker: in the file's order, behind the others.
+        if let Some(first) = first {
+            for i in 0..xray::ROWS {
+                let to: &mut [u8; COLS] = (&mut bytes[(first + i) * COLS..][..COLS]).try_into().unwrap();
+                let src: &[u8; COLS] = b[(ROWS + i) * COLS..][..COLS].try_into().unwrap();
+                for (p, (to, &j)) in to.iter_mut().zip(&from).enumerate() {
+                    let x = src[j];
+                    least = least.min(x as i8);
+                    *to = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+                }
+            }
+        }
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        Ok(Rows { w })
+        Ok(Rows { w, xray: first })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -544,12 +563,16 @@ struct Seen {
     occ: u64,
     /// What a relation can point at: all but the kings.
     victims: u64,
+    /// Bishops, rooks and queens.
+    sliders: u64,
+    /// For files with triples through a blocker: what each of the sliders reaches without its first blockers.
+    ext: [u64; 64],
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
 }
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2] };
+    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, sliders: 0, ext: [0; 64], mirror: [false; 2] };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -665,6 +688,7 @@ impl State {
         new.occ = b.occ[0] | b.occ[1];
         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
         codes(b, squares, &mut new.codes);
+        new.sliders = (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k]);
         new.mirror = mirror;
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
@@ -679,6 +703,9 @@ impl State {
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
+        if rows.xray.is_some() {
+            xray::diff(rows, old, new, at, flip, l);
+        }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             for p in 0..2 {
@@ -692,6 +719,9 @@ impl State {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l, rows);
+                if rows.xray.is_some() {
+                    xray::diff(rows, seen, new, changed(seen, new), flip, l);
+                }
                 unsafe {
                     l.apply(rows, p, sum, sum);
                     (*ply).sum[p] = *sum;
@@ -1354,6 +1384,14 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                 }
             }
         }
+        if let Some(first) = rows.xray {
+            for i in xray::by_walking(b, p) {
+                let src = *out;
+                let one = Found { subs: &[], adds: &[((first + i) * COLS) as u32] };
+                // SAFETY: two valid sums.
+                unsafe { sum_plain(rows.w.as_ptr() as *const u8, &src, out, one) };
+            }
+        }
     }
     out
 }
@@ -1369,12 +1407,16 @@ mod tests {
 
     /// A file of rows for the net `net`, from a value for each row and column.
     fn file(net: &[u8], value: impl Fn(usize, usize) -> i8) -> Vec<u8> {
+        file_of(ROWS, net, value)
+    }
+
+    fn file_of(rows: usize, net: &[u8], value: impl Fn(usize, usize) -> i8) -> Vec<u8> {
         let mut b = MAGIC.to_vec();
         b.extend([1, 0]);
         b.extend((COLS as u16).to_le_bytes());
-        b.extend((ROWS as u32).to_le_bytes());
+        b.extend((rows as u32).to_le_bytes());
         b.extend([0; 4]);
-        for r in 0..ROWS {
+        for r in 0..rows {
             b.extend((0..COLS).map(|c| value(r, c) as u8));
         }
         seal(&mut b, net);
@@ -1398,11 +1440,11 @@ mod tests {
 
     /// The embedded net with rows of values up to 9, which leave its evaluations below the limit; and, as a joined file,
     /// with rows of up to 127.
-    fn nets() -> [Arc<Network>; 2] {
-        static NETS: OnceLock<[Arc<Network>; 2]> = OnceLock::new();
+    fn nets() -> [Arc<Network>; 3] {
+        static NETS: OnceLock<[Arc<Network>; 3]> = OnceLock::new();
         NETS.get_or_init(|| {
-            [9, 127].map(|most| {
-                let rows = file(embedded_file(), |r, c| value(r, c, most));
+            [(ROWS, 9), (ROWS, 127), (ROWS + xray::ROWS, 127)].map(|(n, most)| {
+                let rows = file_of(n, embedded_file(), |r, c| value(r, c, most));
                 Arc::new(Network::from_bytes(&[embedded_file(), &rows].concat()).unwrap())
             })
         })
@@ -1497,7 +1539,13 @@ mod tests {
     /// queens, pawns on the last ranks left out) and walks that jump between plies.
     #[test]
     fn updates_match_the_definition() {
-        let rows = Rows::from_bytes(&file(b"", |r, c| value(r, c, 127)), b"", |q| q).unwrap();
+        for n in [ROWS, ROWS + xray::ROWS] {
+            updates(n);
+        }
+    }
+
+    fn updates(n: usize) {
+        let rows = Rows::from_bytes(&file_of(n, b"", |r, c| value(r, c, 127)), b"", |q| q).unwrap();
         let mut state = State::new(true);
         let mut x = 11u64;
         let mut known = vec![None; 40];
@@ -1596,7 +1644,7 @@ mod tests {
         // Positions, those in check, turns passed; promotions, en passant, castling, kings across the middle.
         let mut seen = [0u32; 7];
         for (i, fen) in starts.iter().flat_map(|f| [f; 4]).enumerate() {
-            let net = &nets()[i % 2];
+            let net = &nets()[(i / 4 + i) % 3];
             let mut rnd = |n: u64| splitmix64(&mut seed) % n;
             let mut board = Board::new();
             board.set_fen(fen);
