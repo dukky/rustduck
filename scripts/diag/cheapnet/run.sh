@@ -16,15 +16,18 @@ drop() { rm -f run/"${1:?}"/net.e?.bin run/"${1:?}"/net.e?.bin.rel; }
 for a in "$@"; do inputs $a > /dev/null || die "no arm $a"; done
 sha256sum -c inputs.sha > /dev/null 2>&1 || die "an input, a script or a trainer changed since it was pinned"
 while read -r f; do [ "$(stat -Lc %s "$f" 2>/dev/null)" = "$(awk -v f="$f" '$4 == f { print $3 }' $ND/counts.txt)" ] || die "data file $f"; done < <(sed -E 's/^--data ([^ ]+).*/\1/' $ND/arms/control)
+# the 122 files of the warm start, in their order, by size (chain.sizes: from the pin of the first 16-wide head, 24 Dec)
+case " $* " in *" h768-s1 "*) diff <(grep -v '^--data$' ~/agent-runs/rel-full/warm1024/chain.args | xargs stat -Lc '%s %n') chain.sizes > /dev/null || die "a file of the warm start is not as pinned";; esac
 [ "$(avail)" -ge 25600 ] || die "only $(avail) MB free on /"
 [ -n "$DRY" ] && { for a in "$@"; do echo "$a: $(inputs $a) $R"; done; [ -s $CTL/done.txt ] && echo "control done" || echo "control not done yet"; echo DRY_OK; exit; }
 [ -s $CTL/done.txt ] || die "the control is not done"
 exec 9<> $HOME/agent-runs/nets-gpu.lock; flock -w 1800 9 || die "nets-gpu.lock"
-bash check.sh > chk/check.out 2>&1 9>&-
-[ "$(tail -1 chk/check.out)" = "CHECKS OK" ] || die "$(tail -1 chk/check.out)"
-say "checks passed: $(grep ^SPEED chk/check.out | tr '\n' ' ')"
+bash check.sh "$@" > chk/check.out 2>&1 9>&-
+grep -q "^OK " chk/check.out || die "no arm passed its checks: $(grep ^FAILED chk/check.out | tail -1)"
+say "checks: $(grep -E '^(OK|FAILED) ' chk/check.out | tr '\n' ';') $(grep ^SPEED chk/check.out | tr '\n' ' ')"
 for a in "$@"; do
   [ -s run/$a/done.txt ] && { say "ARM $a is already done"; continue; }
+  grep -qx "OK $a" chk/check.out || { say "ARM $a not trained: $(grep "^FAILED $a" chk/check.out)"; continue; }
   [ "$(avail)" -ge 25600 ] || { say "ARM $a FAILED: only $(avail) MB free on /"; continue; }
   [ $a = h768-s1 ] && { bash warm768.sh 9>&- || { say "ARM $a FAILED: warm start"; continue; }; }
   mkdir -p run/$a; : > run/$a/val.txt; o=run/$a/net.bin; L=run/$a/train.log; t0=$SECONDS; say "ARM $a starts, $(avail) MB free"
