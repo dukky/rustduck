@@ -1,0 +1,37 @@
+test	nodes	dev	base	dev file	base file	elo	pm	family
+61	100000	l5-s1	ctl-s1	732027D2	8C39BA5D	-1.82	6.08	layout
+62	100000	q4-s1	ctl-s1	DF498296	8C39BA5D	6.07	6.16	layout
+74	100000	W6	W4	160C21CF	CB8743E4	-0.55	3.89	data and target
+75	100000	a-s1	ctl-s1	E83380EB	8C39BA5D	7.73	6.24	layout
+77	100000	a-s2	ctl-s2	C4C4D101	22B789D2	11.97	6.02	layout
+78	100000	q4-s2	ctl-s2	D8E92FAE	22B789D2	2.95	5.83	layout
+88	100000	outscale	v10	blob 7937ef3e50 in 2a42fce1	6C19A060	21.01	6.16	size, head, length
+91	100000	h1024	h1536	731F4B51	C4BD903F	-43.83	6.08	size, head, length
+92	100000	experts	ctl-s1	2441F8E1	8C39BA5D	33.42	6.13	size, head, length
+93	100000	expcont	experts	B779B477	2441F8E1	3.99	4.12	size, head, length
+120	100000	kb64a	outscale	38571A7D	blob 7937ef3e50 in 6e29c95a	6.08	3.79	layout
+140	104959	skip-s1	ctl-s1	1BCE723A	8C39BA5D	13.79	6.02	size, head, length
+141	106716	h16-s1	ctl-s1	225F9B32	8C39BA5D	8.50	6.22	size, head, length
+142	106716	h16-s2	ctl-s2	3C43FE9D	22B789D2	9.07	6.11	size, head, length
+159	100000	mix-s1	a-s1	5A6D9082	E83380EB	6.42	6.08	data and target
+161	100000	mix-s2	a-s2	65CC0E53	C4C4D101	2.42	6.10	data and target
+167	100000	arm10	arm5	CE145528	F651841D	-3.21	6.28	data and target
+168	100000	lc0-2023	a-s1	4F704707	E83380EB	-1.65	6.04	data and target
+169	100000	lc0-2023	a-s2	4F704707	C4C4D101	-1.30	5.79	data and target
+170	100000	own-25	a-s1	89E112CD	E83380EB	-4.26	6.00	data and target
+171	100000	own-60	a-s1	FD2D6895	E83380EB	-0.78	6.08	data and target
+172	100000	no-old	a-s1	36D19C46	E83380EB	3.30	6.01	data and target
+173	100000	newer	a-s1	5099BC7D	E83380EB	-3.46	5.98	data and target
+175	100000	wide	a-s1	BCF4E71C	E83380EB	23.81	6.06	relations
+179	100000	rel512	a-s1	429B3E9E	E83380EB	79.91	6.19	relations
+182	100000	rel256	a-s1	E647204D	E83380EB	71.70	6.16	relations
+185	100000	rel256c	a-s1	B894306A	E83380EB	66.28	6.02	relations
+186	100000	rel512c	a-s1	EF76AE29	E83380EB	75.75	6.30	relations
+191	100000	finish-s1	hard-s1	240EFE22	B3509C86	0.09	7.57	data and target
+192	100000	finish-s2	hard-s2	2FB8619D	42972FF1	0.26	7.58	data and target
+193	100000	finish-s3	hard-s3	ED58C21D	AD2E52AF	1.13	7.35	data and target
+194	100000	finish-s4	hard-s4	74B9782E	54621287	-3.73	7.24	data and target
+199	100000	leela-labels	a-s1	45802ED4	E83380EB	0.35	5.86	data and target
+203	100000	net-alone	a-s1	3D7CCC1B	E83380EB	7.04	5.99	data and target
+205	100000	h1024-rel512c	rel512c	B30DE8C0	EF76AE29	-7.64	5.86	size, head, length
+214	100000	new	old	blobs 9f411a026b + ed01a6bc3e in 74346e25	blob 4d3bbe5a1e in 6294d947	56.16	6.13	relations
