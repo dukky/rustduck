@@ -31,6 +31,15 @@ use crate::nnue::head::lane;
 use crate::nnue::H;
 use crate::Piece;
 
+/// Study (never to be merged): RELSPLIT leaves steps out; with rows of zeros the values stay the same.
+/// 0 all; 1 rows go to one of eight places (no cache misses); 2 sums without rows; 3 no sums; 4 no row numbers either;
+/// 5 codes and comparison only; 6 nothing.
+pub(crate) static STEP_OUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[inline(always)]
+pub(crate) fn out() -> u32 {
+    STEP_OUT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
     let own = include_bytes!("../net/rel.bin");
@@ -662,6 +671,12 @@ impl State {
     /// any. `mirror`: whether each perspective's king is on files e-h.
     #[inline(never)]
     pub(crate) fn update(&mut self, rows: &Rows, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2]) {
+        if out() == 6 {
+            if top + 1 >= self.plies.len() {
+                self.grow(2 * (top + 2));
+            }
+            return;
+        }
         // One more than there are plies: `base` looks at the one above, too.
         if top + 1 >= self.plies.len() {
             self.grow(2 * (top + 2));
@@ -684,6 +699,11 @@ impl State {
             if than.count_ones() < at.count_ones() {
                 (from, old, at) = (below, below.last(), than);
             }
+        }
+        if out() == 5 {
+            std::hint::black_box((from, at));
+            unsafe { (*ply).last ^= 1 };
+            return;
         }
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
@@ -716,7 +736,11 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
+        if out() >= 3 {
+            return;
+        }
         let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let (subs, adds) = if out() == 2 { (&subs[..0], &adds[..0]) } else { (subs, adds) };
         // SAFETY: per the caller.
         unsafe { rows.sum(from, to, Found { subs, adds }) }
     }
@@ -727,6 +751,9 @@ impl Lists {
     #[inline(always)]
     fn listed(&mut self, rows: &Rows) {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
+        if out() >= 2 {
+            return;
+        }
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
             row[self.gone..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
@@ -959,6 +986,10 @@ impl Changes {
         // Black sees the other colour, and the board turned.
         let seen = [flip[0], flip[1] | 8 << 6];
         let w = rows.w.as_ptr() as *const u8;
+        if out() == 4 {
+            return n;
+        }
+        let (mask, load) = (if out() == 1 { 7 * COLS as u32 } else { !0 }, out() < 2);
         // SAFETY: the first `self.n` entries were written, and entry `self.n` is written here, `self.n` being at most 64. A
         // set in them is not empty, and has at most 8 squares, so there is room in the lists.
         unsafe {
@@ -971,9 +1002,9 @@ impl Changes {
                 for p in 0..2 {
                     let f = &FROM_BYTE[((*e).from as usize ^ seen[p]) & (16 * 64 - 1)];
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
-                    let at = f.row + nth * 10 * COLS as u32 + victim[p];
+                    let at = (f.row + nth * 10 * COLS as u32 + victim[p]) & mask;
                     *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
-                    if LOAD {
+                    if LOAD && load {
                         prefetch(w.wrapping_add(at as usize));
                     }
                 }
@@ -1245,6 +1276,10 @@ mod fast {
     #[allow(clippy::too_many_arguments)]
     unsafe fn numbers(a: __m512i, v: __m512i, n: usize, gone: usize, old: &Codes, new: &Codes, flip: [usize; 2], l: &mut Lists, to: usize) {
         assert!(n <= 64 && to + n <= 2 * LIST);
+        if out() == 4 {
+            return;
+        }
+        let mask = _mm512_set1_epi32(if out() == 1 { 7 * COLS as i32 } else { -1 });
         let halves = [(_mm512_castsi512_si256(a), _mm512_castsi512_si256(v)), (_mm512_extracti64x4_epi64::<1>(a), _mm512_extracti64x4_epi64::<1>(v))];
         // SAFETY: the features are enabled; the lists have room for `n` entries rounded up to 32.
         unsafe {
@@ -1290,7 +1325,7 @@ mod fast {
                         let both = _mm512_or_si512(_mm512_cvtepu16_epi32(pair), _mm512_slli_epi32::<16>(_mm512_cvtepu16_epi32(victim)));
                         let row = _mm512_madd_epi16(both, _mm512_set1_epi32(1 << 16 | 10));
                         let at = l.row[p].as_mut_ptr().add(to + i + 16 * h);
-                        _mm512_storeu_si512(at as *mut __m512i, _mm512_slli_epi32::<{ COLS.trailing_zeros() }>(row));
+                        _mm512_storeu_si512(at as *mut __m512i, _mm512_and_si512(mask, _mm512_slli_epi32::<{ COLS.trailing_zeros() }>(row)));
                     }
                 }
             }

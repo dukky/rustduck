@@ -2187,7 +2187,7 @@ impl<L: Layout> NnueState<L> {
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
     #[inline(always)]
     pub(crate) fn known_maps(&self, board: &Board, by: Color) -> Option<crate::movegen::ThreatMaps> {
-        if !crate::rel::ON || !self.stack.borrow()[self.top].related.get() {
+        if !crate::rel::ON || crate::rel::out() >= 5 || !self.stack.borrow()[self.top].related.get() {
             return None;
         }
         Some(self.rel.borrow().maps(&board.bb, self.top, by as usize))

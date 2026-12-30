@@ -1634,6 +1634,10 @@ fn uci_main() {
             syzygy::handle_tbprobe(&mut board, &engine);
             continue;
         }
+        if let Some(x) = cmd.strip_prefix("relsplit ") {
+            rel::STEP_OUT.store(x.trim().parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
+            continue;
+        }
         if cmd.starts_with("bench") {
             handle_bench(cmd, &mut board, &mut engine);
             continue;
