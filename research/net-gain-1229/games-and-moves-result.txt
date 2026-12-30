@@ -1,0 +1,90 @@
+allnew      +57.9 +-11.3  1200 games
+alone0      +55.0 +- 8.0  2300 games
+alone1      +41.6 +- 7.8  2200 games
+alone2       +1.7 +- 7.6  2200 games
+alone3       +3.8 +-11.7  1100 games
+alone4       +7.6 +-11.6  1100 games
+alone5       +8.5 +-10.9  1100 games
+drop0       +47.1 +- 7.8  2300 games
+drop1       +55.9 +- 7.7  2200 games
+drop2       +61.1 +- 8.3  2200 games
+drop3       +65.5 +-11.1  1100 games
+drop4       +48.3 +-11.3  1100 games
+drop5       +59.6 +-11.6  1100 games
+jitter       -4.3 +-17.6  400 games
+pairnew     +58.2 +-11.4  1000 games
+pairold      +9.0 +-11.4  1000 games
+seed         +4.3 +-16.6  400 games
+stranger   -107.5 +-27.1  200 games
+use  alone          last           interaction    share
+QS    +55.0 +- 8.0    +10.7 +-13.7    -44.2 +-15.9    +32.9 +- 8.0
+RFP   +41.6 +- 7.8     +1.9 +-13.7    -39.6 +-15.7    +21.8 +- 7.9
+NULL   +1.7 +- 7.6     -3.3 +-14.0     -5.0 +-15.9     -0.8 +- 8.0
+FUT    +3.8 +-11.7     -7.7 +-15.8    -11.4 +-19.7     -1.9 +- 9.8
+RED    +7.6 +-11.6     +9.5 +-16.0     +2.0 +-19.7     +8.6 +- 9.9
+PROB   +8.5 +-10.9     -1.8 +-16.2    -10.3 +-19.6     +3.4 +- 9.8
+
+allnew    less drop0      +17.1 +-15.7  on 600 shared openings
+allnew    less drop1       +2.1 +-14.7  on 600 shared openings
+allnew    less drop2       +1.5 +-14.9  on 600 shared openings
+allnew    less drop3      -12.2 +-16.4  on 500 shared openings
+allnew    less drop4      +11.4 +-16.0  on 500 shared openings
+allnew    less drop5       -2.5 +-17.6  on 500 shared openings
+allnew    less pairnew     -2.1 +-15.5  on 500 shared openings
+pairnew   less alone0      +8.9 +-16.2  on 500 shared openings
+pairnew   less alone1     +19.8 +-16.0  on 500 shared openings
+drop0     less alone1      +5.3 +-11.0  on 1100 shared openings
+drop1     less alone0      +0.6 +-10.9  on 1100 shared openings
+alone0    less alone1     +13.7 +-11.1  on 1100 shared openings
+pairold   less alone2     +11.1 +-16.0  on 500 shared openings
+
+scales, cp for a factor e: [82, 88, 124, 127]
+3000 positions 500 openings; without a judged move 0
+arm        differs%  outside: loss - old      better/worse/equal %      ours: old judge, new judge; loss of old 1.449 1.263 1.300 1.304
+a0cross     34.6   +0.188 +-0.134    9.3 12.4 12.8   +0.169 +-0.128  +0.186 +-0.142
+alone0      29.0   -0.087 +-0.114    9.4  8.0 11.6   -0.074 +-0.116  -0.096 +-0.120
+alone1      27.5   +0.014 +-0.125    8.4  8.5 10.5   -0.019 +-0.122  -0.051 +-0.124
+alone2      15.6   -0.054 +-0.079    4.4  4.0  7.2   -0.038 +-0.082  -0.057 +-0.078
+alone3      25.4   +0.058 +-0.113    7.9  8.1  9.4   +0.050 +-0.113  +0.018 +-0.120
+alone4      25.4   -0.028 +-0.110    8.1  7.5  9.8   -0.004 +-0.117  -0.022 +-0.119
+alone5       6.2   +0.011 +-0.073    2.0  2.0  2.2   -0.007 +-0.064  +0.020 +-0.070
+drop0       28.1   -0.074 +-0.111    9.0  8.4 10.7   +0.021 +-0.115  -0.063 +-0.119
+drop1       30.6   -0.027 +-0.129    9.8  8.7 12.1   +0.012 +-0.128  -0.097 +-0.137
+drop2       31.0   -0.091 +-0.114    9.9  8.9 12.2   -0.009 +-0.118  -0.175 +-0.117
+drop3       32.7   -0.059 +-0.135   10.3  9.1 13.3   -0.025 +-0.132  -0.169 +-0.141
+drop4       32.2   -0.100 +-0.112   10.1  8.3 13.8   -0.017 +-0.120  -0.096 +-0.125
+drop5       31.1   -0.081 +-0.126   10.1  8.6 12.4   -0.052 +-0.133  -0.186 +-0.133
+new         31.1   -0.130 +-0.131   10.1  8.6 12.4   -0.064 +-0.134  -0.199 +-0.136
+newjit1     31.8   -0.087 +-0.120   10.3  9.1 12.4   -0.023 +-0.124  -0.152 +-0.129
+newjit2     31.7   -0.087 +-0.126    9.8  8.8 13.1   -0.004 +-0.128  -0.173 +-0.132
+newnocorr   32.1   -0.115 +-0.121   10.4  8.7 12.9   -0.042 +-0.131  -0.175 +-0.127
+old          0.0   +0.000 +-0.000    0.0  0.0  0.0   +0.000 +-0.000  +0.000 +-0.000
+oldjit1     25.0   +0.050 +-0.103    7.3  7.7 10.0   +0.069 +-0.101  +0.025 +-0.116
+oldjit2     26.3   -0.025 +-0.116    8.0  7.9 10.4   +0.019 +-0.117  -0.041 +-0.119
+oldnocorr   25.9   -0.007 +-0.098    7.6  7.8 10.6   -0.010 +-0.108  +0.004 +-0.105
+stranger    32.1   +0.278 +-0.135    8.9 11.4 11.8   +0.333 +-0.138  +0.335 +-0.148
+
+new against old, outside judges: share of positions, moves differ, new better / worse (by over 1), gain a move, share of the whole gain
+all                                            100.0%  31.1%  10.1  8.6   +0.130 +-0.131   100%
+phase: 40+ of pieces                            45.8%  32.7%  13.4 11.3   +0.244 +-0.218    86%
+phase: 20-39                                    24.5%  27.9%   9.3  7.2   +0.030 +-0.291     6%
+phase: under 20                                 29.7%  31.3%   5.7  5.5   +0.037 +-0.121     9%
+material level                                  43.2%  32.4%  12.5  9.9   +0.210 +-0.209    70%
+material uneven                                 56.8%  30.1%   8.3  7.6   +0.070 +-0.174    30%
+in check                                         6.8%  20.1%   4.9  2.5   +0.193 +-0.182    10%
+best move takes or promotes                     18.6%  15.3%   5.6  4.8   +0.131 +-0.233    19%
+best move quiet                                 81.4%  34.7%  11.1  9.4   +0.130 +-0.144    81%
+best move gives check                            7.3%  21.8%   6.4  5.5   +0.146 +-0.344     8%
+nothing attacked                                78.3%  34.3%  10.9  9.7   +0.126 +-0.154    76%
+1 piece hangs or is attacked by a cheaper one   17.8%  21.0%   6.9  5.1   +0.136 +-0.275    19%
+2 or more                                        3.9%  13.8%   7.8  1.7   +0.190 +-0.278     6%
+king ring attacked by 0-1 pieces                78.1%  32.4%  10.6  9.2   +0.163 +-0.146    98%
+by 2                                            19.9%  26.8%   8.4  6.0   +0.070 +-0.247    11%
+by 3 or more                                     2.1%  24.2%   8.1  9.7   -0.547 +-1.044    -9%
+no pin                                          86.9%  31.3%  10.0  8.9   +0.134 +-0.118    89%
+a pin                                           13.1%  29.9%  10.7  6.1   +0.105 +-0.618    11%
+no passed pawn                                  55.9%  33.2%  11.5 10.8   +0.081 +-0.170    35%
+a passed pawn                                   44.1%  28.4%   8.3  5.7   +0.193 +-0.202    65%
+decided (over 0.85 or under 0.15)               19.0%  45.5%  11.2  8.9   +0.211 +-0.220    31%
+open                                            81.0%  27.7%   9.8  8.5   +0.111 +-0.153    69%
+gain from wins, losses: 0.612 -0.482  by size of the difference (1-5, 5-15, over 15):  [np.float64(0.004), np.float64(0.003), np.float64(0.12), np.float64(0.004)]
