@@ -68,5 +68,5 @@ else:
         if not all(x) or x[0][2] in ("(none)", "0000") or len(x[0][2]) < 4: continue
         t = [1 / (1 + math.exp(-max(-9999, min(9999, int(q[1]))) / s)) for q, s in zip(x, S)]
         v = [V[0][i], V[1][i]]
-        print(";".join([w[0], w[2], w[3], w[5], w[8], w[9], f"{t[0]:.5f}", f"{t[1]:.5f}", x[0][2], x[1][2], *v[0], *v[1]])); n += 1
+        print(";".join([w[0], w[2], w[3], w[5], w[8], w[9], f"{t[0]:.5f}", f"{t[1]:.5f}", x[0][2], x[1][2], *v[0], *v[1], w[1]])); n += 1
     print(n, "positions", file=sys.stderr)

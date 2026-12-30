@@ -47,3 +47,8 @@ Known from the pilot: after quiescence the new net leaves only about 3% less err
 - 29 Dec, afternoon: parked by the owner. Unfinished: judging (about 306,000 of 611,000), effect of sample size, ceiling of any added pawn-and-king term (`ceiling.py`, not yet run to a result),
   table hit rates in long searches, rows changed a move. Three games only: a pawns-and-kings table hit 88.6% with 4,096 entries, 90.1% with 8,192, 91.2% with 16,384.
 - Not done: tree search over products (`boost.rs` compiles, never run on real data), our engine at 1M nodes and Lc0 scores as further views, planted effect with the repaired method.
+- **30 Dec, pawn-and-king checks, written before they ran** (owner's word; fresh games 10,800 to 11,599, sampled with the engine as merged into this branch; about 45 minutes of judging; judges' scale 135 from 29 Dec).
+  Hit rate: a direct-mapped table asked at every evaluation the net is really asked for, in games and in 3M-node searches. Bar: 90%, table within level 2 cache (1 MB on Zen 5, 256 KB on Broadwell). An entry is taken as 64 bytes
+  (32 values of 16 bits, or 56 of 8 bits with a key), so 16,384 entries are 1 MB and 4,096 are 256 KB.
+  Ceiling: `ceiling.py`, errors of the present net at the end of the capture line. Bar: 3% of the error. The other form of the bar (a third of attack inputs on 1.1) rests on the failed screen and is not used.
+  The ceiling holds for a term added to the net's value; a net fed into the later layers could do more, which this does not measure.
