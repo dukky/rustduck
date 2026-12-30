@@ -48,3 +48,8 @@ The bar stays that of the rules: a lead ("average several nets as teacher") if t
 Bar taken over from the teacher study of 29 December: a teacher is worth a test net only if it is at least 8% closer to deep searches than the threat net (interval clear of zero, S as truth). Each value scaled by a constant fitted on the other half of the lines.
 
 **22:22 UTC, B and C started again before any result was looked at:** another agent's games had begun on the server in the middle of the timed searches, so "equal time" was not equal. Now each position is played in a pair: main searches its nodes, then the Monte Carlo engine gets the time main has just taken, under the same load.
+
+**23:35 UTC, after B, C, E were read; a check of B only.** The shared server gave the Monte Carlo engine 13,500 positions in the time of 100,000 Rustduck nodes; at 10+0.1 on GitHub it gets about 60,000 a move, about 50,000 in the time of 100,000 of our nodes. So B is repeated with a fixed 50,000 simulations a move (same rules, same judges).
+It can only soften B in the Monte Carlo engine's favour.
+
+**23:37 UTC:** `K10` is not played: test E shows that a dose of 0.10 already makes the static value 1.5% [0.7, 2.3] worse, and it was only a check.
