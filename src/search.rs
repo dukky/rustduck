@@ -2086,7 +2086,9 @@ fn negamax(
     if board.halfmove_clock >= 100 {
         return fifty_move_score(board, ply);
     }
-    if is_repetition(rep_stack, key, board.halfmove_clock) {
+    // Not across a null move: nobody can play one to repeat the position (as in
+    // `upcoming_repetition`).
+    if is_repetition(&rep_stack[search.null_idx..], key, board.halfmove_clock) {
         return 0;
     }
     if is_insufficient_material(board) {
@@ -3096,7 +3098,7 @@ fn quiescence(
             return fifty_move_score(board, ply);
         }
 
-        if is_repetition(rep_stack, key, board.halfmove_clock) {
+        if is_repetition(&rep_stack[search.null_idx..], key, board.halfmove_clock) {
             return 0;
         }
         // ply > 0 keeps qsearch_gap (tuner, called at ply 0) unaffected.
