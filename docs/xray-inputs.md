@@ -1,7 +1,8 @@
 # Inputs through one blocker (x-rays): design, costs, and the bar (30 Dec 2026)
 
 Branch `xray-inputs-1230`. Engine and trainer support exist, off unless the net's file has the rows. **Nothing is
-trained, the code is not reviewed, nothing is merged or queued.**
+trained, nothing is merged or queued.** Reviewed 30 Dec at 332ac4d1: the feature code is right; three things around it
+were not, see "After the review".
 
 ## The inputs
 
@@ -79,12 +80,26 @@ about 4 h for the present design at 1/10; the triples add list entries), 9 to 10
 needed. CPU trainer speed with `--xray` was not measured. Servers (estimates for our eight): 4,000 games at 100k nodes
 under 1 h; if it passes, 4,000 at 10+0.1 about 1 h and at 60+0.6 about 6 h.
 
+## After the review (30 Dec, before any training)
+
+- **Control.** `h1024-rel512c` has the older output head (`pairwise`, first layer 32), which this engine cannot load. So
+  the arm and a new control are both trained in the shipped head (`pairwise-skip`, first layer 16, from the warm start
+  of the shipped net), same data, order and seed. One more net, about 2.6 h of card. The bar above is unchanged.
+- **CUDA.** `rel_catchup` was launched with one grid row per waiting relation row; a grid holds 65,535 and with `--xray`
+  about 100,000 wait (52,600 to 54,500 without), so the fast path (`NNUE_CUDA_REL=f,a`) would have stopped with an
+  error. It is now launched in pieces. Not yet run on a card.
+- **Embedding.** The build accepts both row counts. Rows of zeros embedded: bench 109426; random rows of +-9: 128895
+  embedded and through `EvalFile`.
+- **16 bits.** `embedded_sums_fit_their_lanes` now counts the triples, one a ray at most. Embedded net 30,674 of 32,767
+  as before; with random rows of +-9 32,258; of +-127 52,945, so it fails as it should. A trained net may fail this
+  bound without ever overflowing in play: then the bound has to be made tighter, or the rows' limit lower, before use.
+
 ## What is built
 
 - Engine: `src/rel/xray.rs` (finding and the definition by walking), a few lines in `src/rel.rs`. A rows file with
   130,336 rows switches it on; the embedded net has 75,040, so it is off.
 - Trainer: `--xray` (needs `--rel full`), in `tools/nnue-trainer/src/rel.rs`. The batch trainer and the CUDA kernels
-  take lists of row numbers, so they need no change. The trainer under `tools/` here is `threat-teacher-1229`'s,
+  take lists of row numbers, so the kernels need no change (one launch did, see above). The trainer under `tools/` here is `threat-teacher-1229`'s,
   copied unchanged in its own commit (main has no relation trainer).
 - `scripts/net_pack.py` accepts both row counts.
 

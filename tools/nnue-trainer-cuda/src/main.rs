@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 type CuResult = i32;
 type CuDevice = i32;
 type CuPtr = u64;
+/// CUDA's limit on a grid's size in y.
+const MAX_GRID: usize = 65_535;
 type Handle = *mut c_void;
 
 #[link(name = "cuda")]
@@ -784,7 +786,11 @@ impl GpuTrainer {
     fn rel_catch_up(&self, r: &RelState, list: CuPtr, n: usize, t: u64, st: Handle) {
         use Arg::*;
         let w = rel::width(self.sh.h);
-        launch(self.k.rel_catchup, (w.div_ceil(128) as u32, n as u32), 128, st, &[P(self.hist.ptr), I(self.hist.n as i32), I(t as i32), P(list), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), I(w as i32), F(rel::clip()), F(0.0), F(1.0)]);
+        // One grid row per relation row, and a grid has at most 65,535 (more rows than that wait with --xray).
+        for from in (0..n).step_by(MAX_GRID) {
+            let list = list + (from * 2 * std::mem::size_of::<u32>()) as CuPtr;
+            launch(self.k.rel_catchup, (w.div_ceil(128) as u32, (n - from).min(MAX_GRID) as u32), 128, st, &[P(self.hist.ptr), I(self.hist.n as i32), I(t as i32), P(list), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), I(w as i32), F(rel::clip()), F(0.0), F(1.0)]);
+        }
     }
 
     fn catch_up(&self, list: CuPtr, n: usize, t: u64, st: Handle) {

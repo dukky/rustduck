@@ -50,7 +50,7 @@ pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
 /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
 pub(crate) const LANES: usize = if ON { COLS } else { 0 };
-const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
+const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && (EMBEDDED.len() == HEADER + ROWS * COLS || EMBEDDED.len() == HEADER + (ROWS + xray::ROWS) * COLS), "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
 const fn reach(kind: usize, s: usize) -> u64 {
@@ -1712,7 +1712,17 @@ mod tests {
         let net = Network::embedded_as_file();
         let (rows, ft) = (&EMBEDDED[HEADER..], net.ft_i16());
         let (mut most, mut loose) = (0, 0);
+        let triples = rows.get(ROWS * COLS..).filter(|t| !t.is_empty());
         for sign in [1i32, -1] {
+            // The most a triple can add, by slider (colour * 3 + kind - 2) and blocker's square: any blocker, any target.
+            let through: Vec<[i32; COLS]> = triples.map_or(Vec::new(), |t| {
+                let mut top = vec![[0i32; COLS]; 6 * 64];
+                for (i, row) in t.chunks_exact(COLS).enumerate() {
+                    let m = &mut top[i / (64 * 144) * 64 + i % 64];
+                    m.iter_mut().zip(row).for_each(|(m, &x)| *m = (*m).max(sign * x as i8 as i32));
+                }
+                top
+            });
             // What a piece adds by all it could attack, by code (the colour, 0 or 8, plus pawn, knight, bishop, rook,
             // queen, king), square and column.
             let mut attacks = vec![vec![[0i32; COLS]; 64]; 16];
@@ -1720,6 +1730,8 @@ mod tests {
                 for (a, f) in from.iter().enumerate() {
                     // A ray holds one victim at most, and so does each other square.
                     let mut rays = std::collections::BTreeMap::<(i32, i32), [i32; COLS]>::new();
+                    // A ray holds one triple at most as well.
+                    let mut behind = std::collections::BTreeMap::<(i32, i32), [i32; COLS]>::new();
                     for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
                         let (df, dr) = ((v % 8) as i32 - (a % 8) as i32, (v / 8) as i32 - (a / 8) as i32);
                         let far = matches!(code % 8, 2..=4);
@@ -1728,8 +1740,13 @@ mod tests {
                             let r = file_row(code, a, victim, v) * COLS;
                             ray.iter_mut().zip(&rows[r..r + COLS]).for_each(|(m, &x)| *m = (*m).max(sign * x as i8 as i32));
                         }
+                        if far && !through.is_empty() {
+                            let slider = (code >> 3) * 3 + (code & 7) - 2;
+                            let ray = behind.entry((df.signum(), dr.signum())).or_insert([0; COLS]);
+                            ray.iter_mut().zip(&through[slider * 64 + v]).for_each(|(m, &x)| *m = (*m).max(x));
+                        }
                     }
-                    for ray in rays.values() {
+                    for ray in rays.values().chain(behind.values()) {
                         attacks[code][a].iter_mut().zip(ray).for_each(|(s, x)| *s += x);
                     }
                 }
