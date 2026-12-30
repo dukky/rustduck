@@ -40,3 +40,6 @@ B and C in between. In B and C the Monte Carlo engine uses its whole time (early
 
 **Changed after the first 500 games of `K35`** (played on the laptop, same nodes; -47.6 [-66.5, -28.6]): its upper end is far below +20, so by the rule above `K35` is closed, its other 1,500 games are not played, and neither `P35` nor `K20` is owed.
 Two arms are played all the same, as a check and not as a second chance: `P35` (does the mixing itself work? a net close to ours should cost little or gain) and `K10`, w = 0.10, constant 1.121, 1,000 games (if the correction carried news for our net, a small dose would show it first). Only `K10` with a lower end of +20 could reopen test A.
+
+**22:00 UTC:** first 500 games of the control `P35`: +30.0 (155 won, 233 drawn, 112 lost; pairs 3, 52, 105, 79, 11). The mixing works, and the control gains where the correction loses. Its planned 2,000 games are finished on the server (1,500 on other openings) and pooled.
+The bar stays that of the rules: a lead ("average several nets as teacher") if the lower end of all 2,000 is +20 or more.
