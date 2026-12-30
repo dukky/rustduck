@@ -228,18 +228,32 @@ struct Line([u8; 64]);
 struct Found<'a> {
     subs: &'a [u32],
     adds: &'a [u32],
+    /// Rows that count twice (`partners`): to subtract, to add.
+    twice: [&'a [u32]; 2],
 }
 
 #[derive(Clone)]
 pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
+    /// Whether two pieces that attack one another have the same row both ways, as in nets trained from zero: the two
+    /// inputs are always on together, so they get the same gradients. Then one of them is read and counts twice.
+    twins: bool,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
 #[cfg(target_arch = "x86_64")]
 fn own_order() -> bool {
     fast::enabled()
+}
+
+/// `own_order` on x86, false elsewhere.
+#[inline(always)]
+fn own_order_here() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return own_order();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }
 
 /// Where a relation's row is in `Rows`.
@@ -307,7 +321,21 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        Ok(Rows { w })
+        let at = |code, a, victim, v| &bytes[row(code, a, victim, v) * COLS..][..COLS];
+        let mut twins = !own_order_here();
+        'all: for (code, reaches) in FROM.iter().enumerate() {
+            for (a, f) in reaches.iter().enumerate() {
+                for v in (0..a).filter(|v| f.reach >> v & 1 == 1) {
+                    for victim in [0, 1, 2, 3, 4, 8, 9, 10, 11, 12].into_iter().filter(|_| code & 7 != 5) {
+                        if twins && FROM[victim][v].reach >> a & 1 == 1 && at(code, a, victim, v) != at(victim, v, code, a) {
+                            twins = false;
+                            break 'all;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Rows { w, twins })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -347,7 +375,7 @@ unsafe fn sum_plain(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) 
         *dst = *src;
         &mut *dst
     };
-    for (rows, sign) in [(l.adds, 1i16), (l.subs, -1)] {
+    for (rows, sign) in [(l.adds, 1i16), (l.subs, -1), (l.twice[1], 2), (l.twice[0], -2)] {
         for &r in rows {
             // SAFETY: a row is `COLS` bytes.
             let r = unsafe { std::slice::from_raw_parts(w.add(r as usize), COLS) };
@@ -381,6 +409,7 @@ unsafe fn sum512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     const N: usize = if COLS >= 512 { 8 } else { COLS / 64 };
     // SAFETY: AVX-512BW is enabled; offsets stay below `COLS`.
     unsafe {
+        debug_assert!(l.twice == [&[]; 2], "the vector search for relations counts none twice");
         let bias = _mm512_set1_epi16(((l.adds.len() as i32 - l.subs.len() as i32) * 128) as i16);
         for o in (0..COLS).step_by(64 * N) {
             let mut all = [_mm512_setzero_si512(); N];
@@ -432,7 +461,8 @@ unsafe fn walk256<const FROM: usize, const N: usize>(w: *const u8, src: *const E
     use std::arch::x86_64::*;
     // SAFETY: AVX2 is enabled for the whole build; offsets stay below `COLS`.
     unsafe {
-        let bias = _mm256_set1_epi16(((l.adds.len() as i32 - l.subs.len() as i32) * 128) as i16);
+        let [less, more] = l.twice;
+        let bias = _mm256_set1_epi16(((l.adds.len() as i32 - l.subs.len() as i32 + 2 * (more.len() as i32 - less.len() as i32)) * 128) as i16);
         let mut all = [_mm256_setzero_si256(); N];
         let mut hi = all;
         macro_rules! row {
@@ -443,6 +473,12 @@ unsafe fn walk256<const FROM: usize, const N: usize>(w: *const u8, src: *const E
                     hi[q] = $op(hi[q], _mm256_srai_epi16::<8>(v));
                 }
             };
+        }
+        each!(w, more, r, { row!(r, _mm256_add_epi16) });
+        each!(w, less, r, { row!(r, _mm256_sub_epi16) });
+        for q in 0..N {
+            all[q] = _mm256_add_epi16(all[q], all[q]);
+            hi[q] = _mm256_add_epi16(hi[q], hi[q]);
         }
         each!(w, l.adds, r, { row!(r, _mm256_add_epi16) });
         each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
@@ -465,6 +501,22 @@ unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     unsafe {
         for o in (0..COLS).step_by(128) {
             let mut v: [int16x8_t; 16] = std::array::from_fn(|q| vld1q_s16((src as *const i16).add(o + 8 * q)));
+            for &r in l.twice[1] {
+                let r = w.add(r as usize);
+                for q in 0..8 {
+                    let b = vld1q_s8(r.add(o + 16 * q) as *const i8);
+                    v[2 * q] = vaddq_s16(v[2 * q], vshll_n_s8::<1>(vget_low_s8(b)));
+                    v[2 * q + 1] = vaddq_s16(v[2 * q + 1], vshll_high_n_s8::<1>(b));
+                }
+            }
+            for &r in l.twice[0] {
+                let r = w.add(r as usize);
+                for q in 0..8 {
+                    let b = vld1q_s8(r.add(o + 16 * q) as *const i8);
+                    v[2 * q] = vsubq_s16(v[2 * q], vshll_n_s8::<1>(vget_low_s8(b)));
+                    v[2 * q + 1] = vsubq_s16(v[2 * q + 1], vshll_high_n_s8::<1>(b));
+                }
+            }
             for &r in l.adds {
                 let r = w.add(r as usize);
                 for q in 0..8 {
@@ -555,11 +607,79 @@ struct Seen {
     victims: u64,
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
+    kinds: Kinds,
 }
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2] };
+    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], kinds: Kinds { knights: 0, diag: 0, ortho: 0, pawns: [0; 2] } };
 }
+
+/// The pieces by what they can attack back, both colours but for pawns.
+#[derive(Clone, Copy)]
+struct Kinds {
+    knights: u64,
+    diag: u64,
+    ortho: u64,
+    pawns: [u64; 2],
+}
+
+impl Kinds {
+    #[inline(always)]
+    fn new(b: &BoardBB) -> Self {
+        let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
+        Kinds { knights: both(1), diag: both(2) | both(4), ortho: both(3) | both(4), pawns: [b.pieces[0][0], b.pieces[1][0]] }
+    }
+
+    /// Of `victims`, which the piece `code` on `s` attacks: those that attack it back. They always do while it attacks
+    /// them, so both relations come and go together.
+    #[inline(always)]
+    fn partners(&self, code: u8, s: usize, victims: u64) -> u64 {
+        let code = code as usize & 15;
+        let (diagonal, back) = (&DIAGONAL[s & 63], BACK[code]);
+        victims
+            & (self.knights & back[0]
+                | self.diag & diagonal & back[1]
+                | self.ortho & !diagonal & back[2]
+                | self.pawns[0] & PAWNS_ON[0][s & 63] & back[3]
+                | self.pawns[1] & PAWNS_ON[1][s & 63] & back[4])
+    }
+}
+/// By code: whether knights, bishops and queens, rooks and queens, white and black pawns can attack it back.
+const BACK: [[u64; 5]; 16] = {
+    let mut t = [[0; 5]; 16];
+    let mut c = 0;
+    while c < 2 {
+        let i = c * 8;
+        t[i] = [0, !0, 0, if c == 1 { !0 } else { 0 }, if c == 0 { !0 } else { 0 }];
+        t[i + 1] = [!0, 0, 0, 0, 0];
+        t[i + 2] = [0, !0, 0, !0, !0];
+        t[i + 3] = [0, 0, !0, 0, 0];
+        t[i + 4] = [0, !0, !0, !0, !0];
+        c += 1;
+    }
+    t
+};
+/// Where a white and a black pawn attack a square from.
+static PAWNS_ON: [[u64; 64]; 2] = {
+    let mut t = [[0; 64]; 2];
+    let mut s = 0;
+    while s < 64 {
+        let one = 1u64 << s;
+        t[0][s] = (one >> 9) & NOT_H | (one >> 7) & NOT_A;
+        t[1][s] = (one << 7) & NOT_H | (one << 9) & NOT_A;
+        s += 1;
+    }
+    t
+};
+static DIAGONAL: [u64; 64] = {
+    let mut t = [0; 64];
+    let mut s = 0;
+    while s < 64 {
+        t[s] = reach(2, s);
+        s += 1;
+    }
+    t
+};
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
 #[repr(C, align(64))]
@@ -585,12 +705,18 @@ struct Lists {
     row: [[u32; 2 * LIST + 32]; 2],
     gone: usize,
     n: usize,
+    /// The same for the rows that count twice.
+    twice: [[u32; 2 * LIST + 32]; 2],
+    twice_gone: usize,
+    twice_n: usize,
+    /// Places left free behind those to subtract, which `Changes::rows` may write to: 1, or 0 from the vector code.
+    gap: usize,
 }
 const LIST: usize = 8 * 64;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; 2 * LIST + 32]; 2], gone: 0, n: 0 })
+        Box::new(Lists { row: [[0; 2 * LIST + 32]; 2], gone: 0, n: 0, twice: [[0; 2 * LIST + 32]; 2], twice_gone: 0, twice_n: 0, gap: 0 })
     }
 }
 
@@ -675,6 +801,9 @@ impl State {
         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
         codes(b, squares, &mut new.codes);
         new.mirror = mirror;
+        if !own_order_here() {
+            new.kinds = Kinds::new(b);
+        }
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
         let mut at = changed(old, new);
@@ -716,9 +845,10 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
-        let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let (subs, adds) = (&self.row[p][..self.gone], &self.row[p][self.gone + self.gap..self.n]);
+        let (less, more) = (&self.twice[p][..self.twice_gone], &self.twice[p][self.twice_gone + self.gap..self.twice_n]);
         // SAFETY: per the caller.
-        unsafe { rows.sum(from, to, Found { subs, adds }) }
+        unsafe { rows.sum(from, to, Found { subs, adds, twice: [less, more] }) }
     }
 
     /// Once the vector code has found the rows: starts loading those to add. Those to subtract were added not long ago:
@@ -855,7 +985,8 @@ fn changed(old: &Seen, new: &Seen) -> u64 {
 fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
     // What went and what came, by attacker. Branches on whether something did, or on the kind of a piece, are hard to
     // predict: appended always and counted if so, and one way for all kinds.
-    let (mut gone, mut came, mut lost) = (Changes::new(), Changes::new(), 0);
+    let (mut gone, mut came, mut lost, mut lost_twice) = (Changes::new(), Changes::new(), 0, 0);
+    let twins = (rows.twins as u64).wrapping_neg();
     let mut x = look;
     while x != 0 {
         let s = x.trailing_zeros() as usize;
@@ -873,14 +1004,22 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         let was = old.att[s] & old.victims & on(old.occ);
         let is = new.att[s] & new.victims & on(new.occ);
         let stays = was & is & !at & on(!at);
-        gone.add(was ^ stays, old.codes[s], s);
-        lost += (was ^ stays).count_ones() as usize;
-        came.add(is ^ stays, new.codes[s], s);
+        // Of two pieces that attack one another, the one on the higher square brings the relation in, for both.
+        let split = |k: &Kinds, code: u8, all: u64| {
+            let both = k.partners(code, s, all) & twins;
+            (all & !(both & !0 << s), both & !(!0 << s))
+        };
+        let (less, less_twice) = split(&old.kinds, old.codes[s], was ^ stays);
+        let (more, more_twice) = split(&new.kinds, new.codes[s], is ^ stays);
+        gone.add(less, less_twice, old.codes[s], s);
+        lost += (less & !less_twice).count_ones() as usize;
+        lost_twice += less_twice.count_ones() as usize;
+        came.add(more, more_twice, new.codes[s], s);
     }
     // What came first: its rows load while the numbers of the others are worked out.
-    l.n = came.rows::<true>(&new.codes, flip, l, lost, rows);
-    gone.rows::<false>(&old.codes, flip, l, 0, rows);
-    l.gone = lost;
+    (l.n, l.twice_n) = came.rows::<true>(&new.codes, flip, l, [lost + 1, lost_twice + 1], rows);
+    gone.rows::<false>(&old.codes, flip, l, [0; 2], rows);
+    (l.gone, l.twice_gone, l.gap) = (lost, lost_twice, 1);
 }
 
 /// Attack sets of pawns, knights and kings by code and square, none for the others.
@@ -905,6 +1044,8 @@ const SLIDES: [u8; 16] = [0, 0, 1, 2, 3, 0, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0];
 #[derive(Clone, Copy)]
 struct Change {
     victims: u64,
+    /// Those among them whose rows count twice.
+    twice: u64,
     /// Its place in `FROM_BYTE`, as white sees it.
     from: u32,
 }
@@ -944,47 +1085,52 @@ impl Changes {
     }
 
     #[inline(always)]
-    fn add(&mut self, victims: u64, code: u8, s: usize) {
+    fn add(&mut self, victims: u64, twice: u64, code: u8, s: usize) {
         let from = (code as u32 & 15) << 6 | s as u32;
         // SAFETY: `differences_plain` adds at most one entry for each of 64 squares.
-        unsafe { self.of.get_unchecked_mut(self.n) }.write(Change { victims, from });
+        unsafe { self.of.get_unchecked_mut(self.n) }.write(Change { victims, twice, from });
         self.n += (victims != 0) as usize;
     }
 
-    /// The rows (`file_row`) of all of them, from place `n` of the lists on; returns the place after them. `LOAD`: starts
+    /// The rows (`file_row`) of all of them, from the places `n` of the two lists on; returns the places after them. `LOAD`: starts
     /// loading them. A number at a time: vectors would have to wait for what is written here piece by piece.
     #[inline(always)]
-    fn rows<const LOAD: bool>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
-        assert!(n <= LIST);
+    fn rows<const LOAD: bool>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, n: [usize; 2], rows: &Rows) -> (usize, usize) {
+        let [mut n, mut m] = n;
+        assert!(n <= LIST + 1 && m <= LIST + 1);
         // Black sees the other colour, and the board turned.
         let seen = [flip[0], flip[1] | 8 << 6];
         let w = rows.w.as_ptr() as *const u8;
         // SAFETY: the first `self.n` entries were written, and entry `self.n` is written here, `self.n` being at most 64. A
         // set in them is not empty, and has at most 8 squares, so there is room in the lists.
         unsafe {
-            self.of.get_unchecked_mut(self.n).write(Change { victims: 0, from: 0 });
+            self.of.get_unchecked_mut(self.n).write(Change { victims: 0, twice: 0, from: 0 });
             let mut e = self.of.as_ptr() as *const Change;
             let mut left = (*e).victims;
             while left != 0 {
                 let v = left.trailing_zeros() as usize;
                 let victim = &BY_VICTIM[codes[v] as usize & 15];
+                let twice = ((*e).twice >> v & 1) as usize;
                 for p in 0..2 {
                     let f = &FROM_BYTE[((*e).from as usize ^ seen[p]) & (16 * 64 - 1)];
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
+                    // Into both lists; only one goes on.
                     *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
+                    *l.twice.get_unchecked_mut(p).get_unchecked_mut(m) = at;
                     if LOAD {
                         prefetch(w.wrapping_add(at as usize));
                     }
                 }
-                n += 1;
+                n += 1 - twice;
+                m += twice;
                 left &= left - 1;
                 // On to the next attacker, without a branch.
                 e = e.add((left == 0) as usize);
                 left |= (*e).victims & ((left == 0) as u64).wrapping_neg();
             }
         }
-        n
+        (n, m)
     }
 }
 
@@ -1391,7 +1537,7 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                             let own = |c: usize, k: usize| (c != p) as usize * 8 + k;
                             let row = row(own(c, k), a ^ flip, own(cv, kv), v ^ flip);
                             let src = *out;
-                            let one = Found { subs: &[], adds: &[(row * COLS) as u32] };
+                            let one = Found { subs: &[], adds: &[(row * COLS) as u32], twice: [&[]; 2] };
                             // SAFETY: two valid sums.
                             unsafe { sum_plain(rows.w.as_ptr() as *const u8, &src, out, one) };
                         }
@@ -1481,7 +1627,7 @@ mod tests {
                 for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
                     let victim = [0, 1, 2, 3, 4, 8, 9, 10, 11, 12][(a + v) % 10];
                     let mut got = Extra::ZERO;
-                    let one = Found { subs: &[], adds: &[(row(code, a, victim, v) * COLS) as u32] };
+                    let one = Found { subs: &[], adds: &[(row(code, a, victim, v) * COLS) as u32], twice: [&[]; 2] };
                     // SAFETY: two valid sums, a row of the net.
                     unsafe { sum_plain(rows.w.as_ptr() as *const u8, &Extra::ZERO, &mut got, one) };
                     let r = file_row(code, a, victim, v);
