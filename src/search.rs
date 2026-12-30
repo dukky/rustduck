@@ -1396,6 +1396,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     }
     // Refresh the NNUE accumulators for this search or detach them for HCE.
     board.attach_nnue(engine.active_net());
+    crate::second::attach(board);
 
     // Timed and infinite searches deepen until stopped; a bare `go` keeps the old fixed depth.
     let timed = movetime.is_some() || wtime.is_some() || btime.is_some() || node_limit.is_some();

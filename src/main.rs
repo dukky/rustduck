@@ -403,6 +403,8 @@ struct Board {
     /// NNUE accumulator stack; `None` (the default) costs one branch per
     /// make/undo and leaves the HCE path untouched.
     nnue: Option<Box<nnue::NnueState>>,
+    /// Research: the net before (`second`).
+    second: Option<Box<second::prev::NnueState>>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -463,6 +465,7 @@ impl Board {
             hce_live: true,
             bb: bitboard::BoardBB::default(),
             nnue: None,
+            second: None,
         };
         b.set_startpos();
         b
@@ -860,6 +863,10 @@ impl Board {
             st.push_move(self, mv);
             self.nnue = Some(st);
         }
+        if let Some(mut st) = self.second.take() {
+            st.push_move(self, mv);
+            self.second = Some(st);
+        }
         let moving_piece = self.squares[mv.from() as usize].unwrap();
         let mut captured = self.squares[mv.to() as usize];
         let mut captured_sq = if captured.is_some() { mv.to() } else { NO_SQUARE };
@@ -970,6 +977,9 @@ impl Board {
 
     fn undo_move(&mut self, mv: Move, undo: Undo) {
         if let Some(st) = self.nnue.as_mut() {
+            st.pop();
+        }
+        if let Some(st) = self.second.as_mut() {
             st.pop();
         }
         self.side_to_move = self.side_to_move.opposite();

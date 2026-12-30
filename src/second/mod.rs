@@ -10,7 +10,7 @@ pub(crate) const H_OWN: usize = 512;
 #[path = "own/nnue.rs"]
 mod own;
 #[path = "prev/nnue.rs"]
-mod prev;
+pub(crate) mod prev;
 
 use crate::Board;
 use std::cell::RefCell;
@@ -66,6 +66,10 @@ pub(crate) fn opinion(board: &Board, kind: i32) -> f32 {
             (st.evaluate_board(board) as f32 / 800.0).tanh()
         })
     } else {
+        // the search carries the old net's accumulators move by move, as its own
+        if let Some(st) = board.second.as_deref() {
+            return (st.evaluate(board.side_to_move, board.bb.occ_all().count_ones()) as f32 / 2.0 / 297.0).tanh();
+        }
         PREV.with_borrow_mut(|s| {
             let st = s.get_or_insert_with(|| Box::new(prev::NnueState::new(prev_net(), board)));
             st.refresh(board);
@@ -98,4 +102,19 @@ pub(crate) fn print_opinion(board: &mut Board, net: Option<Arc<crate::nnue::Netw
     let e = board.nnue.as_ref().map_or(0, |st| crate::eval::nnue_for_side(board, st));
     let get = |var: &str, k: i32| if crate::env_var(var).is_ok() { opinion(board, k) } else { f32::NAN };
     println!("{}|{} {:.5} {:.5}", crate::tune::board_to_fen(board), e, get("NET2", 1), get("NET3", 2));
+}
+
+/// Attach the old net's accumulators when it is mixed in, detach them otherwise.
+pub(crate) fn attach(board: &mut Board) {
+    let had = board.second.take();
+    if MIX.load(Relaxed) != 0 && KIND.load(Relaxed) == 2 {
+        let net = prev_net();
+        board.second = Some(match had {
+            Some(mut st) if st.uses(&net) => {
+                st.refresh(board);
+                st
+            }
+            _ => Box::new(prev::NnueState::new(net, board)),
+        });
+    }
 }
