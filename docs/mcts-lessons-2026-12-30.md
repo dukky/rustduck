@@ -37,3 +37,6 @@ Not tried in games: checks that the **move count** drops (depth 1 to 3, no exemp
 
 **Order and savings, fixed 21:30 UTC, still before any game** (one server with four slow cores): `K35` 2,000 games first. `P35` is played only if the upper end of `K35` is +20 or more, `K20` (1,000 games) too. Of test D `both` is played first; `keep` and `less` only if `both` scores +4 or more.
 B and C in between. In B and C the Monte Carlo engine uses its whole time (early stop off: it saves time in games, it does not find other moves).
+
+**Changed after the first 500 games of `K35`** (played on the laptop, same nodes; -47.6 [-66.5, -28.6]): its upper end is far below +20, so by the rule above `K35` is closed, its other 1,500 games are not played, and neither `P35` nor `K20` is owed.
+Two arms are played all the same, as a check and not as a second chance: `P35` (does the mixing itself work? a net close to ours should cost little or gain) and `K10`, w = 0.10, constant 1.121, 1,000 games (if the correction carried news for our net, a small dose would show it first). Only `K10` with a lower end of +20 could reopen test A.
