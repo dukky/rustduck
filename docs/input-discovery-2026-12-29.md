@@ -52,3 +52,15 @@ Known from the pilot: after quiescence the new net leaves only about 3% less err
   (32 values of 16 bits, or 56 of 8 bits with a key), so 16,384 entries are 1 MB and 4,096 are 256 KB.
   Ceiling: `ceiling.py`, errors of the present net at the end of the capture line. Bar: 3% of the error. The other form of the bar (a third of attack inputs on 1.1) rests on the failed screen and is not used.
   The ceiling holds for a term added to the net's value; a net fed into the later layers could do more, which this does not measure.
+- **Result, 30 Dec** (800 games; 46,514 positions, all judged twice). Table hits, % of evaluations asked for; mean of four batches, 95% by batch (three degrees of freedom):
+
+| Entries (64 bytes each) | Games, 60,000-node searches | 40 searches of 3M nodes |
+|---|---|---|
+| 4,096 (256 KB) | 89.7 ± 0.4 | 87.4 ± 3.6 |
+| 8,192 (512 KB) | 91.2 ± 0.4 | 89.2 ± 3.6 |
+| 16,384 (1 MB) | 92.1 ± 0.4 | 90.9 ± 3.4 |
+
+  With 1 MB of level 2 cache the bar is met in games and open in long searches; the whole cache would be the table's, and the net needs it too. With 256 KB it is missed.
+  Ceiling: positions with the same pawns and kings from different openings share **1.6% [-1.1, 4.5]** of the error (840 pairs). **Open against the bar of 3%.** Pairs within a game are too few to use (206 at ten or more
+  differing squares: 8.3% [-11, 34]). Lower bound from the first screen: pairs of pawns and kings with one fixed value each, 0.39 ± 0.07% of the new net's error.
+  The 192,000 positions judged on 29 Dec would give many times the pairs without any new judging. Time cost of such a net was not measured.
