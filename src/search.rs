@@ -2130,7 +2130,8 @@ fn tb_score(wdl: i32, ply: usize) -> (i32, Bound) {
 #[inline(always)]
 fn stale_entry(depth: i32, entry_depth: i32) -> bool {
     let gap = crate::tunables::stale_iir_gap();
-    gap > 0 && depth >= crate::tunables::stale_iir_depth() && entry_depth + gap <= depth
+    // Never less than 3: a gap of 1 catches every revisit by iterative deepening and hollows out the search (review).
+    gap > 0 && depth >= crate::tunables::stale_iir_depth() && entry_depth + gap.max(3) <= depth
 }
 
 #[cold]
