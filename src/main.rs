@@ -1501,6 +1501,7 @@ fn uci_options(tune: bool) -> String {
         "option name EvalFile type string default\n",
         "option name UseNNUE type check default true\n",
         "option name Mix type spin default 0 min 0 max 100\n",
+        "option name KeepChecks type spin default 0 min 0 max 1\n",
         "option name MixKind type spin default 1 min 1 max 2\n",
         "option name MixScale type spin default 1000 min 1 max 4000\n",
         "option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10\n",

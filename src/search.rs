@@ -2672,11 +2672,14 @@ fn negamax_body(
             // `max(1)`: LmpLimit* = 0 (allowed by the UCI option) would also
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
-            if idx >= limit.max(1) {
+            let kept = idx >= limit.max(1)
+                && crate::second::keep_checks()
+                && check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv);
+            if idx >= limit.max(1) && !kept {
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if crate::tunables::lmp_hist_mul_16() == 0 && !crate::second::keep_checks() {
                     picker.bufs.quiets.clear();
                 }
                 continue;
@@ -2746,7 +2749,11 @@ fn negamax_body(
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
             if !safe && !see_ge(board, mv, threshold) {
-                continue;
+                if crate::second::keep_checks() && check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv) {
+                    // research: searched all the same
+                } else {
+                    continue;
+                }
             }
         }
 

@@ -19,13 +19,21 @@ use std::sync::{Arc, OnceLock};
 
 static MIX: AtomicI32 = AtomicI32::new(0);
 static KIND: AtomicI32 = AtomicI32::new(1);
+/// Quiet checks are not dropped by the move count or by the exchange test (test D).
+static KEEP: AtomicI32 = AtomicI32::new(0);
 static SCALE: AtomicI32 = AtomicI32::new(1000);
+
+#[inline(always)]
+pub(crate) fn keep_checks() -> bool {
+    KEEP.load(Relaxed) != 0
+}
 
 pub(crate) fn set_option(name: &str, value: &str) -> bool {
     let at = match name {
         "mix" => &MIX,
         "mixkind" => &KIND,
         "mixscale" => &SCALE,
+        "keepchecks" => &KEEP,
         _ => return false,
     };
     at.store(value.trim().parse().expect("a number"), Relaxed);

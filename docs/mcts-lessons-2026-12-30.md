@@ -29,3 +29,8 @@ judged. Our Monte Carlo engine (settings and nets of question 57) gets the time 
 and the tree at the time of 5,000. Truth: S's value of main's 100,000-node move, and A's. Every label is brought to expected score with one constant of its own, fitted on one half of the lines; the squared error is taken on the other half, and the reverse.
 - **Goes on to a net** only if the tree value or the blend has at least 5% less squared error than main at equal time (blend against 10,000 nodes) with S as truth, interval clear of zero, and is no worse with A as truth. (Same mark as the labels that look ahead, 26 December.) Known limit: a smaller label error has not always
   meant a better net.
+
+**D. Do checks deserve more search?** (added 21:55 UTC, before any game of any test.) The Monte Carlo engine's +38 for checks comes from searching them more than their share, not from a fact its net lacks (its `NETS-DESIGN.md`, 30 December).
+Rustduck already reduces quiet checks by almost a ply less (merged 9 November, +12.9), exempts them from futility, and extends the reply by a ply (worth nothing: -1.4 [-14.7, +12.0]). Better *order* for them lost 30, quiet checks in quiescence -0.9.
+Not tried in games: checks that the **move count** drops (depth 1 to 3, no exemption), and a reduction two plies smaller. An exemption from the exchange test had 192 games. Arms, 25,000 nodes, 2,000 games each, same binary:
+`keep` quiet checks dropped neither by move count nor by exchange; `less` `LmrCheck1024` 963 -> 2048; `both`. **A lead** if an arm has its lower end above 0 and its centre at +8 or more: then 100,000 nodes on OpenBench. Three arms, so a lower end just above 0 is weak evidence. Else: a value for the next tune at most.
