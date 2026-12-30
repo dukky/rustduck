@@ -17,6 +17,14 @@
 //! rows, train in float like the piece rows and are exported to `<net>.rel`
 //! as i16 at QA. `--rel-clip c` keeps them within +-c of these units.
 //!
+//! `--rel-lean` (with `--rel full`, off by default) leaves out the relations
+//! that cost most for what they say (docs/cheap-net-2026-12-30.md): an own
+//! rook or queen guarded by anything but the king, and own men guarded by a
+//! knight (`left_out`); and two pieces that attack one another, whose two
+//! rows are always on together, count as one relation, in the row of the
+//! attacker on the lower square, seen from the perspective. The rows' numbers
+//! stay the same; those left out stay zero.
+//!
 //! `--xray` (with `--rel full`, off by default) puts `XRAY` more rows behind
 //! them for the triples (S, B, T): a bishop, rook or queen S, the first piece B
 //! on one of its rays and the next piece T behind B (docs/xray-inputs.md).
@@ -31,6 +39,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 pub const MAX: usize = 192;
 /// `--xray`.
 static XRAYS: AtomicBool = AtomicBool::new(false);
+/// `--rel-lean`.
+static LEAN: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
 static MODE: AtomicU32 = AtomicU32::new(0);
 static WIDTH: AtomicU32 = AtomicU32::new(0);
@@ -136,6 +146,16 @@ pub fn xray() -> bool {
     XRAYS.load(Relaxed)
 }
 
+pub fn set_lean(on: bool) {
+    LEAN.store(on, Relaxed);
+}
+/// Whether `--rel-lean` leaves out a piece of kind `ka` attacking (`own`:
+/// guarding) one of kind `kv`.
+#[inline(always)]
+pub fn left_out(own: bool, ka: usize, kv: usize) -> bool {
+    own && (ka == 1 || ka != 5 && kv >= 3)
+}
+
 pub fn rows() -> usize {
     match mode() {
         0 => 0,
@@ -183,6 +203,7 @@ pub fn fill(s: &Sample, out: &mut Rels) {
         0 => return,
         m => m == 2,
     };
+    let lean = full && LEAN.load(Relaxed);
     let bb = boards(r);
     let stm = (r[27] == 1) as usize;
     let side = [0, 1].map(|c: usize| bb[c].iter().fold(0, |a, b| a | b));
@@ -212,6 +233,28 @@ pub fn fill(s: &Sample, out: &mut Rels) {
                     let v = t.trailing_zeros() as usize;
                     t &= t - 1;
                     let cv = (side[1] >> v & 1) as usize;
+                    if lean {
+                        let (own, kv) = (cv == c, kind[v] as usize);
+                        if left_out(own, k, kv) {
+                            continue;
+                        }
+                        // The line between them is open, so the squares decide whether the victim attacks back.
+                        let back = REACH[if kv == 0 && cv == 1 { 6 } else { kv }][v] >> a & 1 == 1;
+                        if back && k != 5 && !left_out(own, kv, k) {
+                            if a > v {
+                                continue;
+                            }
+                            for (p, persp) in [stm, 1 - stm].into_iter().enumerate() {
+                                let (mut x, mut y) = ((c, k, a ^ flip[p]), (cv, kv, v ^ flip[p]));
+                                if x.2 > y.2 {
+                                    (x, y) = (y, x);
+                                }
+                                out.f[p][out.n] = index(true, (x.0 != persp) as usize, x.1, x.2, (y.0 != persp) as usize, y.1, y.2) as u32;
+                            }
+                            out.n += 1;
+                            continue;
+                        }
+                    }
                     for (p, persp) in [stm, 1 - stm].into_iter().enumerate() {
                         out.f[p][out.n] = index(full, (c != persp) as usize, k, a ^ flip[p], (cv != persp) as usize, kind[v] as usize, v ^ flip[p]) as u32;
                     }

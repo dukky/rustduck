@@ -3624,6 +3624,10 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     if let Some(c) = val("--rel-clip") {
         rel::set_clip(c.parse().expect("--rel-clip"));
     }
+    // `--rel-lean` (no value): fewer relations.
+    let lean = rest.iter().position(|a| a == "--rel-lean").map(|i| rest.remove(i)).is_some();
+    assert!(!lean || mode == 2, "--rel-lean needs --rel full");
+    rel::set_lean(lean);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
@@ -3680,7 +3684,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:127:0:1"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3696,7 +3700,33 @@ mod tests {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
-        rel::set_xray(v.len() > 3);
+        rel::set_xray(v.len() > 3 && v[3] == 1);
+        rel::set_lean(v.len() > 4);
+        if v.len() > 4 {
+            // Be6 and the pawn d5 attack one another: one relation, in the row of the lower square. Left out: Qd1 and the
+            // pawn e3 guard Rd4, Nf3 too; Be6 guards Qd7, which guards it back and so is listed.
+            let r = encode("4k3/3q4/4bn2/3P4/2BR4/4PN2/8/3Q2K1 w - - 0 1 | 0 | 0.5").unwrap();
+            let mut x = rel::Rels::NONE;
+            rel::fill(&decode(&r, 0.5, 8, false, NO_BUCKETS), &mut x);
+            let mut got = x.f[0][..x.n].to_vec();
+            got.sort();
+            let f = |ca, ka, a, cv, kv, v| rel::index(true, ca, ka, a, cv, kv, v) as u32;
+            let (w, b) = (0, 1);
+            let sq = |s: &str| (s.as_bytes()[0] - b'a') as usize + 8 * (s.as_bytes()[1] - b'1') as usize;
+            let mut want = vec![
+                f(w, 4, sq("d1"), w, 1, sq("f3")),
+                f(w, 3, sq("d4"), w, 2, sq("c4")),
+                f(w, 3, sq("d4"), w, 0, sq("d5")),
+                f(w, 2, sq("c4"), w, 0, sq("d5")),
+                f(w, 0, sq("d5"), b, 2, sq("e6")),
+                f(b, 4, sq("d7"), w, 0, sq("d5")),
+                f(b, 4, sq("d7"), b, 2, sq("e6")),
+                f(b, 1, sq("f6"), w, 0, sq("d5")),
+                f(b, 5, sq("e8"), b, 4, sq("d7")),
+            ];
+            want.sort();
+            assert_eq!(got, want);
+        }
         if rel::xray() {
             // The triples through a blocker of the fixture, which the engine's test reads too.
             assert_eq!(rel::rows(), rel::FULL + rel::XRAY);
