@@ -2387,7 +2387,10 @@ fn negamax_body(
         let probcut_beta = beta + crate::tunables::probcut_margin();
         let tt_says_no = tt_entry
             .map(|e| {
-                e.depth as i32 >= depth - 3 && score_from_tt(e.score, ply) < probcut_beta
+                // A lower bound below probcut_beta does not say the score is below it.
+                e.bound != Bound::Lower
+                    && e.depth as i32 >= depth - 3
+                    && score_from_tt(e.score, ply) < probcut_beta
             })
             .unwrap_or(false);
         if let (false, Some(se)) = (tt_says_no, static_eval) {
@@ -4852,21 +4855,22 @@ mod tests {
     #[test]
     fn clearly_singular_move_is_extended_twice_only_off_the_pv() {
         thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            // Beta is high enough that ProbCut (beta + 223) does not cut first.
             // (alpha, singular plies already on the path, expected at the child)
-            for (alpha, used, expected) in [(299, 0, 2), (290, 0, 1), (299, 1, 1)] {
+            for (alpha, used, expected) in [(499, 0, 2), (490, 0, 1), (499, 1, 1)] {
                 let mut board = Board::new();
                 board.set_fen("k7/8/8/3q4/8/8/8/K2R4 w - - 0 1");
                 let mv = parse_uci_move(&mut board, "d1d5").unwrap();
                 let mut engine = EngineState::new();
                 let key = board_hash(&board, &engine.zobrist);
-                engine.tt.store(key, 5, 320, None, Bound::Lower, Some(mv), false);
+                engine.tt.store(key, 5, 520, None, Bound::Lower, Some(mv), false);
                 let mut search = Search::new(None);
                 search.se_ext[2] = used;
                 let score = negamax(
-                    &mut board, 8, alpha, 300, 2, &mut search, &mut engine,
-                    &mut vec![key], key, None, false, None, alpha == 299,
+                    &mut board, 8, alpha, 500, 2, &mut search, &mut engine,
+                    &mut vec![key], key, None, false, None, alpha == 499,
                 );
-                assert!(score >= 300, "the table move must cut: {score}");
+                assert!(score >= 500, "the table move must cut: {score}");
                 assert_eq!(search.se_ext[3], expected, "alpha {alpha}, used {used}");
             }
         }).unwrap().join().unwrap();
