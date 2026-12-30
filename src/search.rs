@@ -401,6 +401,9 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    /// Extra late move reduction at the root side's nodes, 1/1024 ply, and as
+    /// much less at the opponent's (`ahead_reduction`); set per iteration.
+    lmr_own_side: i32,
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -448,6 +451,7 @@ impl Search {
             root_best: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            lmr_own_side: 0,
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -1648,6 +1652,7 @@ fn aspiration_search(
     root_moves: &mut Vec<Move>,
     rep_stack: &mut Vec<u64>,
 ) -> (i32, Option<Move>, bool) {
+    search.lmr_own_side = ahead_reduction(prev_score, crate::tunables::lmr_ahead_1024(), crate::tunables::lmr_ahead_margin());
     let mut alpha = -INF;
     let mut beta = INF;
     // `prev_score > -INF`: a Lazy SMP helper whose first iteration starts at
@@ -1766,6 +1771,21 @@ fn helper_search(
         }
     }
     search.flush_nodes();
+}
+
+/// Late move reductions by who is ahead: how much more (1/1024 ply) the root
+/// side's own moves are reduced, given the last finished iteration's score for
+/// the root side (-INF: none yet). The opponent's moves get as much less.
+/// Ahead, a missed move of our own is usually made good by another and a missed
+/// refutation is not; behind, it is the other way round. The idea is from Yew
+/// Jin Lim and Wee Sun Lee, "Properties of Forward Pruning in Game-Tree Search",
+/// AAAI 2006; the size and the band without a shift are our own.
+fn ahead_reduction(score: i32, setting: i32, margin: i32) -> i32 {
+    if score == -INF || score.abs() <= margin {
+        0
+    } else {
+        setting * score.signum()
+    }
 }
 
 fn root_node_index(mv: Move) -> usize {
@@ -2843,7 +2863,13 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let mut r = late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params);
+                // Every ply changes the side to move, a null move too, and a singular
+                // verification stays on its ply: an even ply is the root side's.
+                if crate::tunables::lmr_ahead_1024() != 0 {
+                    r += if ply % 2 == 0 { search.lmr_own_side } else { -search.lmr_own_side };
+                }
+                whole_plies(r, depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -3948,6 +3974,16 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn the_side_ahead_has_its_own_moves_reduced_more() {
+        let shift = |score, setting| ahead_reduction(score, setting, 50);
+        assert_eq!([-INF, -51, -50, 0, 50, 51, MATE_SCORE].map(|s| shift(s, 512)), [0, -512, 0, 0, 0, 512, 512]);
+        for score in [-INF, -900, -51, 0, 51, 900] {
+            assert_eq!(shift(score, -512), -shift(score, 512), "the reverse, {score}");
+            assert_eq!(shift(score, 0), 0);
+        }
+    }
 
     #[test]
     fn clock_limits_honour_movestogo() {

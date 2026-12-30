@@ -136,6 +136,11 @@ tunables! {
     // table is then neither read nor written).
     pawn_hist_order_pct, "PawnHistOrderPct", 0, 0, 200;
     pawn_hist_coupled_pct, "PawnHistCoupledPct", 0, 0, 200;
+    // LMR by who is ahead (`ahead_reduction` in search.rs), 0 = off: with the last iteration's score
+    // above LmrAheadMargin cp our own quiets are reduced this much more and the opponent's this much
+    // less (1/1024 ply), below -LmrAheadMargin the other way round; a negative setting is the reverse.
+    lmr_ahead_1024, "LmrAhead1024", 0, -1024, 1024;
+    lmr_ahead_margin, "LmrAheadMargin", 50, 0, 1000;
     // LMR for captures (not the TT move): the quiet table scaled by
     // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
     // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1

@@ -29,6 +29,9 @@ If you believe something is missing or wrong, please open an issue.
   them): the first version's middlegame tables were those of Tomasz Michniewski's
   [Simplified Evaluation Function](https://www.chessprogramming.org/Simplified_Evaluation_Function). Since
   30 October 2026 the engine uses values fitted to our own positions, with those tables as the starting point.
+- **Late move reductions by who is ahead** (`LmrAhead1024`, off by default): reducing our own moves more than
+  the opponent's when ahead and less when behind, after Yew Jin Lim and Wee Sun Lee, "Properties of Forward
+  Pruning in Game-Tree Search", AAAI 2006 ([paper](https://cdn.aaai.org/AAAI/2006/AAAI06-160.pdf)). The sizes are our own.
 - **Static exchange evaluation**: the swap-list algorithm described on the
   [Chess Programming Wiki](https://www.chessprogramming.org/SEE_-_The_Swap_Algorithm).
 - **Threat-escape bonus** (quiets that take a piece away from a cheaper attacker are tried earlier): known from
