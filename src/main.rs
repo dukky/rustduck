@@ -1,3 +1,4 @@
+mod aid;
 mod bitboard;
 mod book;
 mod cycle;
@@ -1241,6 +1242,7 @@ struct EngineState {
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
+    aid: Option<Box<aid::Aid>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1316,6 +1318,7 @@ impl EngineState {
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
             net_state: None,
+            aid: None,
         }
     }
 
@@ -1344,6 +1347,8 @@ impl EngineState {
     }
 
     fn clear_for_new_game(&mut self) {
+        self.aid = None;
+        aid::forget();
         self.tt.clear();
         self.clear_thread_tables();
         for h in self.helpers.iter_mut() {
@@ -1445,6 +1450,7 @@ impl EngineState {
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
             net_state: None,
+            aid: None,
         }
     }
 
@@ -1563,6 +1569,7 @@ fn uci_main() {
             println!("id name Rustduck {version}");
             println!("id author dukky");
             print!("{}", uci_options(cfg!(feature = "tune")));
+            println!("{}", aid::OPTIONS);
             println!("uciok");
             flush_stdout();
             continue;
@@ -1608,6 +1615,10 @@ fn uci_main() {
         }
         if cmd.starts_with("divide") {
             handle_divide(cmd, &mut board);
+            continue;
+        }
+        if let Some(f) = cmd.strip_prefix("labelf ") {
+            aid::labelf(f.trim(), &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("selftest") {

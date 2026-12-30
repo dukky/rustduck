@@ -196,6 +196,13 @@ impl CorrectionHistory {
         sum >> CORR_WEIGHT_SHIFT
     }
 
+    /// The five entries of a node (research log).
+    pub(crate) fn entries(&self, idx: &CorrIdx) -> [i32; 5] {
+        let t = &self.tables[idx.stm];
+        [t[0][idx.slots[0] as usize] as i32, t[1][idx.slots[1] as usize] as i32, t[2][idx.slots[2] as usize] as i32, t[3][idx.slots[3] as usize] as i32,
+            idx.cont.map_or(0, |i| self.cont[idx.stm][i as usize] as i32)]
+    }
+
     /// Start loading the entries `correction` will read. A pure hint, given
     /// before the net runs, whose evaluation then hides the loads.
     #[inline(always)]
@@ -533,6 +540,10 @@ fn history_score(history: &HistoryTable, side: Color, threats: u64, mv: Move) ->
 /// Opponent threat maps at a node that orders quiets; all-zero (and free)
 /// when both threat features are off, which reproduces the threat-blind search.
 #[inline(always)]
+pub(crate) fn threat_maps_of(board: &Board, by: Color) -> ThreatMaps {
+    threat_maps(board, by)
+}
+
 fn node_threat_maps(board: &Board, params: &SearchParams) -> ThreatMaps {
     if params.threat_history || params.threat_escape_bonus != 0 {
         threat_maps(board, board.side_to_move.opposite())
@@ -1631,6 +1642,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    crate::aid::report(engine);
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -2260,6 +2272,9 @@ fn negamax_body(
         .zip(corr_idx)
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
+    if crate::aid::dumping() {
+        crate::aid::enter(board, ply, prev_move, corr_eval.unwrap_or(99_999), static_eval.unwrap_or(99_999), tt_entry);
+    }
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
@@ -2271,6 +2286,25 @@ fn negamax_body(
 
     let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
     if let Some(se) = static_eval {
+        // Ceiling test (`aid`): the value razoring and reverse futility read, and the one they return.
+        let mut se = se;
+        if excluded.is_none() && beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && beta.abs() < MATE_SCORE - 1000 {
+            let mut m = match depth {
+                1 => engine.search_params.reverse_futility_margin_d1,
+                2 => engine.search_params.reverse_futility_margin_d2,
+                d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+            };
+            if improving {
+                m -= m / 4;
+            }
+            let thr = beta + by_fullness(m, full);
+            if crate::aid::dumping() {
+                crate::aid::dump(board, engine, key, 'R', depth, ply, alpha, beta, thr, raw_static_eval, corr_eval.unwrap(), se, tt_entry, corr_idx, improving);
+            }
+            if crate::aid::ON.load(Ordering::Relaxed) == 1 {
+                se = crate::aid::value(board, engine, key, se, thr, false);
+            }
+        }
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
                 crate::tunables::razor_margin_d1()
@@ -2974,6 +3008,7 @@ fn negamax_body(
             }
             if excluded.is_none() {
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
+                    if crate::aid::dumping() { crate::aid::learn(board, key, ply, depth, best, ce, Bound::Lower, !best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)), false); }
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
                 }
                 engine.tt.store(
@@ -3007,6 +3042,7 @@ fn negamax_body(
         Bound::Exact
     };
     if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
+        if crate::aid::dumping() { crate::aid::learn(board, key, ply, depth, best, ce, bound, !best_move.is_some_and(|mv| mv.promotion().is_some() || is_capture_move(board, mv)), false); }
         update_correction(engine, board, &ci, depth, best, best_move, ce, bound);
     }
     // A fail-low node's best move is only the highest of scores that all
@@ -3019,6 +3055,39 @@ fn negamax_body(
         .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
 
     best
+}
+
+/// Score of the deepest finished iteration within `nodes` nodes (ceiling test, `aid`).
+pub(crate) fn plain_nodes(board: &mut Board, engine: &mut EngineState, moves: &mut Vec<Move>, nodes: u64) -> Option<i32> {
+    let key = board_hash(board, &engine.zobrist);
+    let mut search = Search::new(None);
+    search.node_limit = nodes;
+    let mut rep_stack = vec![key];
+    let mut last = None;
+    for d in 1..60 {
+        let (score, mv, completed) = search_root(board, d, -INF, INF, key, &mut search, engine, moves, &mut rep_stack);
+        if !completed {
+            break;
+        }
+        last = Some(score);
+        if let Some(i) = mv.and_then(|m| moves.iter().position(|x| *x == m)) {
+            moves.swap(0, i);
+        }
+    }
+    last
+}
+
+/// A legal capture or promotion that does not lose material (ceiling test, `aid`).
+pub(crate) fn has_sound_noisy(b: &mut Board) -> bool {
+    let mut m = Vec::new();
+    b.generate_legal_moves(true, &mut m);
+    m.iter().any(|&mv| see_ge(b, mv, 0))
+}
+
+pub(crate) fn qvalue(board: &mut Board, engine: &mut EngineState, key: u64) -> i32 {
+    let mut search = Search::new(None);
+    let mut rep_stack = vec![key];
+    quiescence(board, -INF, INF, &mut search, engine, &mut rep_stack, key, 0, None, None)
 }
 
 /// |quiescence - static eval| for the side to move; 0 means the position is quiet.
@@ -3146,6 +3215,19 @@ fn quiescence(
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+    let mut aid_ce = 99_999;
+    let static_eval = static_eval.map(|se| {
+        if crate::aid::dumping() {
+            let ce = engine.corr.apply(&corr_idx.unwrap(), scale_static_eval(board, raw_static_eval.unwrap(), &engine.search_params));
+            aid_ce = ce;
+            crate::aid::enter(board, ply, prev_move, ce, se, tt_entry);
+            crate::aid::dump(board, engine, key, 'Q', 0, ply, alpha, beta, beta, raw_static_eval, ce, se, tt_entry, corr_idx, false);
+        }
+        if crate::aid::ON.load(Ordering::Relaxed) == 1 { crate::aid::value(board, engine, key, se, beta, true) } else { se }
+    });
+    if crate::aid::dumping() && in_check {
+        crate::aid::enter(board, ply, prev_move, 99_999, 99_999, tt_entry);
+    }
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3221,6 +3303,7 @@ fn quiescence(
         }
 
         if score >= beta {
+            if crate::aid::dumping() && !in_check { crate::aid::learn(board, key, ply, 0, score, aid_ce, Bound::Lower, false, true); }
             engine
                 .tt
                 .store(
@@ -3245,6 +3328,7 @@ fn quiescence(
     // pruned), so best > -INF here unless the position had no moves.
     let best = if best == -INF { alpha } else { best };
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
+    if crate::aid::dumping() && !in_check { crate::aid::learn(board, key, ply, 0, best, aid_ce, bound, false, true); }
     engine
         .tt
         .store(key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);
