@@ -209,12 +209,6 @@ impl Adds {
     /// lies in one part too if `o` is one of 32.
     #[inline(always)]
     pub(crate) fn at(self, o: usize) -> Option<*const i16> {
-        if pairs::ON && cfg!(target_arch = "x86_64") {
-            // Both parts follow each other in the lanes. All lanes of a kernel's step of 64 are in one, which the compiler
-            // sees only when asked about the step.
-            let part = if o / 64 * 64 < COLS { self.rel } else { (self.pairs as *const i16).wrapping_sub(COLS) as *const Extra };
-            return Some((part as *const i16).wrapping_add(o));
-        }
         if let Some(r) = Extra::at(o) {
             return Some((self.rel as *const i16).wrapping_add(r));
         }

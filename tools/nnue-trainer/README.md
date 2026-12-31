@@ -325,3 +325,9 @@ the scale out instead (loss at the loss-optimal factor).
   `--rel-clip C` (off by default) keeps the exported rows within `+-C` by clamping them after every AdamW step; 127 makes them fit an i8.
 
 Give the same flags to `train`, `eval` and `fen-eval`. A net without its rows file loads with zero rows. In the CUDA trainer `NNUE_CUDA_THR_CHECK=N` and `NNUE_CUDA_REL_CHECK=N` compare the kernels with the host every N batches.
+
+## Pawn pairs (`--pawn-pairs near|files`)
+
+With `--rel full --rel-width` of half the columns: one more row for each pair of pawns on the same or neighbouring files, on the columns that the
+relations leave free, in the box of `--rel-clip` (`src/pairs.rs`, `docs/pawn-pairs.md`). They follow the relation rows in `<net>.rel`. Off by default;
+without it nothing changes.

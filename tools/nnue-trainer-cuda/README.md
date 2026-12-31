@@ -375,3 +375,9 @@ z1 host diff ~1e-6 (fp32 order), W_t gradient diff 0; at lr 2e-3 GPU val
 0.021144 (quantized 0.021175) vs CPU trainer 0.021147 (0.021168), train
 loss equal to 6 digits, no-threats GPU val 0.021163; resume reproduces the
 checkpoint's val loss; `kb16m-s4` works the same.
+
+## Pawn pairs (`--pawn-pairs near|files`)
+
+Their rows are stepped, caught up and exported with the relation rows. Two things differ in the kernels: the forward pass runs once for the relations and once
+for the pairs, whose sums go to the other columns (`cut`, `part`), and the top bit of a segment's length says that its row reads those columns. Checked by
+`NNUE_CUDA_REL_CHECK` like the relations; `check.sh` in the run directory (`docs/pawn-pairs.md`) has the whole list. **Not run on a card yet.**
