@@ -78,7 +78,7 @@ for a, rows in A.items(): o, n, al = fit(rows, shuffle=a == 'shuffled labels'); 
 e0 = (stt - y) ** 2; pr = np.array([t[4] for t in T]); pm = {p: i for i, p in enumerate(pr) if p}; pp = [(pm[p], pm[-p]) for p in pm if p > 0 and -p in pm]
 for m in ('mean', 'ridge', 'net'):
     print('== form', m); E = {a: (stt + R[a][m] - y) ** 2 for a in R}
-    for s in sets:
+    for s in [s for s in sets if (nam == s).any()]:
         print(f'  {s}: untouched net {1e4 * e0[nam == s].mean():.1f}e-4')
         for a in R: print(f'    {a:22s} less error than the untouched net %+.1f%% [%+.1f, %+.1f]; than ordinary %+.1f%% [%+.1f, %+.1f]' % (*cmp(e0 - E[a], e0, s), *cmp(E['ordinary'] - E[a], E['ordinary'], s)) + ('; twins against no twins %+.1f%% [%+.1f, %+.1f]' % cmp(E['families, no twins'] - E[a], E['families, no twins'], s) if a == 'families, twins' else ''))
     print('  better move put first by value alone: untouched %.1f%%, ' % (100 * np.mean([stt[i] > stt[j] for i, j in pp])) + ', '.join(f'{a} %.1f' % (100 * np.mean([(stt + R[a][m])[i] > (stt + R[a][m])[j] for i, j in pp])) for a in R) + f'  (n {len(pp)})')

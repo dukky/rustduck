@@ -22,9 +22,10 @@ def rate(sel, kinds, who='f', t=.05, w=0, C='ctl'):
             if x: v = q['w'] if w else 1; A[j, gi[r['seed']['game']]] += v * np.mean(x); A[j + 1, gi[r['seed']['game']]] += v
     return A
 def show(n, A):
-    s = A.sum(1); B = A[:, BI].sum(2); a, c = 100 * s[0] / s[1], 100 * s[2] / max(s[3], 1e-9)
+    s = np.maximum(A.sum(1), 1e-12); B = A[:, BI].sum(2); a, c = 100 * s[0] / s[1], 100 * s[2] / max(s[3], 1e-9)
     with np.errstate(all='ignore'): q = (B[0] / B[1]) / (B[2] / B[3])
-    print(f'  {n:34s} seeds {a:5.1f}% ({s[1]:.0f})  controls {c:4.1f}% ({s[3]:.0f})  ratio {a / max(c, 1e-9):5.1f} [%.1f, %.1f]' % tuple(np.nanpercentile(q, [2.5, 97.5])))
+    lo, hi = np.nanpercentile(q[np.isfinite(q) | np.isinf(q)], [2.5, 97.5]) if s[1] and s[3] else (0, 0)
+    print(f'  {n:34s} seeds {a:5.1f}% ({s[1]:.0f})  controls {c:4.1f}% ({s[3]:.0f})  ratio {a / max(c, 1e-9):5.1f} [{lo:.1f}, {hi:.1f}]')
 if __name__ == '__main__':
     print(len(R), 'families', sum(r['ctl'] is not None for r in R), 'with a control', len(GK), 'games;', sum(len(r['seed']['nb']) + len((r['ctl'] or {'nb': []})['nb']) for r in R), 'neighbours')
     for ph, sel in (('middle game', mid), ('endings', lambda q: not mid(q)), ('all', lambda q: True)):
