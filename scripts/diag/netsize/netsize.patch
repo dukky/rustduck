@@ -34,7 +34,7 @@ index 1656f817..10133a90 100644
 +                }
 +                // 32 rows of 32 weights that are in memory next to one another: those of the second layer of two buckets
 +                let (v, weights) = (std::hint::black_box(&v).as_ptr(), self.w2.as_ptr().add(b & 6).cast::<f32>());
-+                const { assert!(H1 == 16) };
++                const { assert!(H1 == 16 || !DEEP) };
 +                let end = if WIDE {
 +                    let mut a = [[_mm512_setzero_ps(); 2]; 2];
 +                    let mut k = 0;
