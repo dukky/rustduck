@@ -56,6 +56,15 @@ for arm in N.ARMS:
             for d in (e, -e): v[i] = x + d; z.append(n(b).square().sum().item())
             v[i] = x; num = (z[0] - z[1]) / (2 * e); worst = max(worst, abs(num - g[k].view(-1)[i].item()) / (1e-6 + abs(num) + abs(g[k].view(-1)[i].item()))); m += 1
     ok(worst < 1e-4, f'gradients of {arm}: {m} weights against differences, worst relative error {worst:.1e}')
+# every arm begins as the pieces-only net it starts from, to the bit, and all its new parts learn within a few steps
+N.HOW[0] = 'csr'; w = N.Net('r0', H=64, D=16, K=32); op = N.adam(w); bb = N.Batch(f.feats(R[:2000]), 'cpu')
+for _ in range(30): N.step(w, op, [bb], [bb.target], 1e-3)
+v0 = w(bb).detach(); st = w.state_dict(); same = []; dead = []
+for arm in N.ARMS:
+    n = N.Net(arm, H=64, D=16, K=32); n.load_state_dict(st, strict=False); same.append(torch.equal(n(bb).detach(), v0)); p0 = {k: p.detach().clone() for k, p in n.named_parameters()}; op = N.adam(n)
+    for _ in range(5): N.step(n, op, [bb], [bb.target], 1e-3)
+    dead += [f'{arm}.{k}' for k, p in n.named_parameters() if torch.equal(p, p0[k])]
+ok(all(same), 'step 0: all seven arms give exactly the values of the net they start from'); ok(not dead, 'all their weights move within 5 steps ' + ' '.join(dead))
 # 6. the codes: forward is the row of the largest sum, backward that of the full mixture
 Pn = len(b.psq); p = torch.softmax(torch.randn(Pn, 8, dtype=torch.double), 1).requires_grad_(); W = torch.randn(8 * N.PIECE, 5, dtype=torch.double, requires_grad=True); G = torch.randn(24, 5, dtype=torch.double)
 o = N.Pick.apply(p, W, b.psq, b.slots); (o * G).sum().backward(); c = p.argmax(1); hard = torch.zeros(24, 5, dtype=torch.double).index_add_(0, b.pos, W[c * N.PIECE + b.psq]); p2 = p.detach().clone().requires_grad_(); W3 = W.detach().view(8, N.PIECE, 5)
@@ -64,9 +73,11 @@ soft = torch.zeros(24, 5, dtype=torch.double).index_add_(0, b.pos, torch.einsum(
 rng = np.random.default_rng(0); t = J['t0']; lo = lambda q: np.log(q / (1 - q)); u = np.clip(t, .02, .98); z = lambda s: lo(np.clip(u + rng.normal(0, s, len(u)), .02, .98)); E = {(k, 1): ((1 / (1 + np.exp(-z(s))) - t) ** 2,) for k, s in (('x', .09), ('y', .1))}; g = analyse.gain(E, 'x', 'y', [1])
 ok(abs(g[0] - 19) < 4 and g[1] < g[0] < g[2], f'gain of a net with 19% less error by construction: {g[0]:.1f} [{g[1]:.1f}, {g[2]:.1f}]')
 r, l, h, w, z = (20, 15, 25), (4, 2, 6), (8, 6, 10), (1, .5, 1.5), (.1, -.1, .3)
-def v(g10=r, c=(r, r), small=(r, r), code=r, look=True, vc=(w, w), vs=w, vk=w): return analyse.verdict(g10, c, small, code, look, vc, vs, vk)
-T = [(v(g10=(5, 1, 9)), 'BROKEN'), (v(look=False), 'GO'), (v(c=(r, l), look=False), 'NO VERDICT'), (v(c=(r, h), look=None), 'NO VERDICT'), (v(c=(r, l)), 'CLOSED'), (v(c=(r, h)), 'BETWEEN'), (v(vc=(w, z)), 'YARDSTICKS DISAGREE'), (v(small=(l, r), code=l), 'CEILING PASSED, NEITHER'), (v(small=None, code=None), 'CEILING PASSED, buildable'),
+def v(g10=r, c=(r, r), small=(r, r), code=r, look=True, vc=(w, w), vs=w, vk=w, up=()): return analyse.verdict(g10, c, small, code, look, vc, vs, vk, up)
+T = [(v(g10=(5, 1, 9)), 'BROKEN'), (v(look=False), 'GO'), (v(c=(r, l), look=False), 'NO VERDICT'), (v(c=(r, h), look=None), 'NO VERDICT'), (v(c=(r, l), small=(l, l)), 'CLOSED'), (v(c=(r, l), up=['r2']), 'STILL GROWING'), (v(c=(r, l), look=False, up=['r2']), 'STILL GROWING'), (v(up=['r2']), 'GO'), (v(c=(r, h)), 'BETWEEN'), (v(vc=(w, z)), 'YARDSTICKS DISAGREE'), (v(small=(l, r), code=l), 'CEILING PASSED, NEITHER'), (v(small=None, code=None), 'CEILING PASSED, buildable'),
      (v(small=None, code=l), 'CEILING PASSED, buildable'), (v(code=l), 'GO: small;'), (v(small=(r, l)), 'GO: code8;'), (v(small=(h, h), code=None), 'GO: small;'), (v(vs=z, code=l), 'CEILING PASSED, NEITHER'), (v(), 'GO: small, code8;')]
 ok(all(x.startswith(y) for x, y in T), f'the {len(T)} verdicts: ' + '; '.join(x[:30] for x, y in T if not x.startswith(y)))
 k = J['k1']; print('      kinds:', ', '.join(f'{n} {100 * x:.1f}%' for n, x in zip(J['kinds'], k.mean(0))))
+H = lambda *g: {'r1': [100] * 4, 'mix': [100] * 4, 'r2': [100 - x for x in g]}
+ok([analyse.growing([H(*g)], 'r2') for g in ((0, 1, 2, 3), (0, 1, 1.5, 2), (0, 3, 2, 4.5), (-6, -4, -2, -.5), (5, 5, 5, 5))] == [True, False, False, False, False], 'which gains still grow')
 print('CHECKS OK')

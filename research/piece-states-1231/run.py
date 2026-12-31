@@ -81,13 +81,18 @@ def speed(get):
     return best[1]
 
 # ---- 2. training of a group of arms in lockstep
+WARM = {}
 def warm(seed, steps):
     """The start of all arms of a seed: a net of pieces only, trained on data of its own. From nothing, relations first make a net worse (their many rows learn at once), and the
     test would measure how fast that passes. The production nets with relations start the same way."""
     f = f'{a.keep}/warm-s{seed}.pt'
+    if seed in WARM: return WARM[seed]
     if not os.path.exists(f):
-        get = data(seed + 100); n, _ = train(('r0',), seed, steps // 3, get, f'warm start {seed}', rates=(1e-3, 5e-4)); get.close(); torch.save(n['r0'].state_dict(), f + '.new'); os.replace(f + '.new', f)
-    return torch.load(f, map_location=dev, weights_only=True)
+        get = data(seed + 100); n, _ = train(('r0',), seed, steps // 3, get, f'warm start {seed}', rates=(1e-3, 5e-4)); get.close(); WARM[seed] = {k: v.cpu() for k, v in n['r0'].state_dict().items()}
+        try: torch.save(WARM[seed], f + '.new'); os.replace(f + '.new', f)
+        except (OSError, RuntimeError) as e: say('warm start not kept:', e)
+    else: WARM[seed] = torch.load(f, map_location='cpu', weights_only=True)
+    return WARM[seed]
 def train(arms, seed, steps, get, tag, target=None, marks=(), ck=None, every=1800, start=None, rates=(5e-4, 1e-5)):
     nets = {k: N.Net(k, seed=seed, dev=dev, **SZ) for k in arms}
     if start: assert all(not n.load_state_dict(start, strict=False).unexpected_keys for n in nets.values())
@@ -109,20 +114,20 @@ def train(arms, seed, steps, get, tag, target=None, marks=(), ck=None, every=180
             say(f'{tag} {i + 1}/{steps} {(i + 1) * BN / 1e6:.0f}M positions, train ' + ' '.join(f'{k} {v:.5f}' for k, v in L.items()) + f', ends in {(time.time() - t0) / (i + 1 - i0) * (steps - i - 1) / 60:.0f} min')
         if i + 1 in marks:
             e = {k: 1e3 * float(((analyse.scaled(values(n, JB)[:len(J["t0"])], J['t0']) - J['t0']) ** 2).mean()) for k, n in nets.items()}; hist.append([i + 1, e]); say(f'{tag} step {i + 1}: M0 error ' + ' '.join(f'{k} {v:.3f}' for k, v in e.items()))
-            if 'r0' in e and i + 1 >= steps // 2 and e['r1'] > e['r0'] and not (a.tiny or a.mid): die('BROKEN: half way the relations have gained nothing')
+            if 'r0' in e and steps // 2 <= i + 1 < steps and e['r1'] > e['r0'] and not (a.tiny or a.mid): die('BROKEN: half way the relations have gained nothing')
         if a.stop_after and i + 1 == a.stop_after and ck: save(ck, nets, ops, i + 1, steps, arms, hist); say('stopped for the test of going on'); sys.exit(9)
         if ck and time.time() - tc > every: save(ck, nets, ops, i + 1, steps, arms, hist); tc = time.time()
     return nets, hist
 def save(ck, nets, ops, i, steps, arms, hist):
     try: torch.save(dict(i=i, steps=steps, arms=list(arms), hist=hist, n={k: n.state_dict() for k, n in nets.items()}, o={k: o.state_dict() for k, o in ops.items()}), ck + '.new'); os.replace(ck + '.new', ck)
-    except OSError as e: say('no checkpoint:', e)
+    except (OSError, RuntimeError) as e: say('no checkpoint:', e)
 
 # ---- 3. the planted effect: every attacked piece that also guards one of its own shifts the target; only its two relations together tell
-SHIFT = .05
+SHIFT = .05; PLANT = 6000                              # 1,500 steps were too few to find it in rehearsal
 def plant(steps, start):
     arms = ('r1', 'r2', 'mix'); it = {}
     for on in (0, 1):
-        get = data(8); nets, _ = train(arms, 1, steps, get, f'plant {"with" if on else "without"}', (lambda b: b.target + SHIFT * N.planted(b, 2)) if on else None, start=start); get.close(); it[on] = {}
+        get = data(8); nets, _ = train(arms, 1, steps, get, f'plant {"with" if on else "without"}', (lambda b: b.target + SHIFT * N.planted(b, 2)) if on else None, start=start, rates=(1e-3, 1e-5)); get.close(); it[on] = {}
         for k, n in nets.items():
             e = []
             for b in each(VB): o = torch.sigmoid(n(b).detach()); e.append(((o - b.target - (SHIFT * N.planted(b, 2) if on else 0)) ** 2).cpu())
@@ -159,13 +164,13 @@ def churn(net):
 
 def group(arms, seed, steps, tag):
     get = data(seed); ck = f'{a.keep}/state-{arms[-1]}-s{seed}.pt'
-    nets, hist = train(arms, seed, steps, get, tag, marks={steps // 4, steps // 2, 3 * steps // 4}, ck=ck, start=warm(seed, steps)); c = get.feed.counts(); get.close(); say(f'{tag}: {c[0] / 1e6:.0f}M records read, {c[1]} judged or validation positions left out')
+    nets, hist = train(arms, seed, steps, get, tag, marks={steps // 4, steps // 2, 3 * steps // 4, steps}, ck=ck, start=warm(seed, steps)); c = get.feed.counts(); get.close(); say(f'{tag}: {c[0] / 1e6:.0f}M records read, {c[1]} judged or validation positions left out')
     JB = batches(jr)
     for k, n in nets.items():
         v = values(n, JB); e = [(1 / (1 + np.exp(-values(n, each(R)))) - look.feats(R)['target']) ** 2 for R in VS]; f = f'{a.out}/pred-{k}-s{seed}.npz'; np.savez(f + '.tmp.npz', v=v, e=np.concatenate(e).astype(np.float32)); os.replace(f + '.tmp.npz', f)
         say(f'{tag} {k}: validation {" ".join(f"{x.mean():.6f}" for x in e)} (own g13, own g19, Lc0); {sum(p.numel() for p in n.parameters()) / 1e6:.1f}M weights')
         try: torch.save({q: p.half() for q, p in n.state_dict().items()}, f'{a.keep}/{k}-s{seed}.pt')
-        except OSError as e: say('net not kept:', e)
+        except (OSError, RuntimeError) as e: say('net not kept:', e)
     if 'code8' in nets: c = churn(nets['code8']); say('codes:', c); json.dump(c, open(a.out + '/churn.json', 'w'))
     json.dump(hist, open(f'{a.out}/curve-{arms[-1]}-s{seed}.json', 'w'))
     if os.path.exists(ck): os.unlink(ck)
@@ -177,8 +182,8 @@ while ms is None:
     if ms is None: PARTS[0] *= 2; say(f'batches in {PARTS[0]} parts')
 wall = lambda g: sum(ms[k] for k in g) * 1.06 + 4
 f = f'{a.out}/steps.json'
-ps = a.plant_steps or (max(4, a.steps // 4) if a.steps else 1500); left = a.hours * 3600 - 600; pt = 2 * ps * wall(('r1', 'r2', 'mix')) / 1e3
-if not a.steps and pt > .08 * left: ps = int(ps * .08 * left / pt); pt = .08 * left
+ps = a.plant_steps or (max(4, a.steps // 4) if a.steps else PLANT); left = a.hours * 3600 - 600; pt = 2 * ps * wall(('r1', 'r2', 'mix')) / 1e3
+if not a.steps and pt > .2 * left: say('the planted effect takes more than a fifth of the night')
 if os.path.exists(f): steps = json.load(open(f))
 elif a.steps: steps = a.steps
 else:
@@ -198,9 +203,12 @@ G = None
 for n, (seed, arms) in enumerate(PLAN):
     if all(os.path.exists(f'{a.out}/pred-{k}-s{seed}.npz') for k in arms): continue
     if G is None and n: G, _ = analyse.main(a.out, say)
-    if n and not (a.tiny or a.mid) and min(G['r2', 'r1'][2], G['r2', 'mix'][2]) < 5: say('no further arms: even the upper end of the gain of r2 is under 5%'); break
+    if n and not (a.tiny or a.mid) and min(G['r2', 'r1'][2], G['r2', 'mix'][2]) < 5 and not analyse.growing(analyse.curves(a.out), 'r2'):
+        # r2 is out; small is trained all the same, and goes on to a second seed (with what it is compared to) if it can still reach its own bar
+        s = G.get(('small', 'r1')); hope = s is None or s[2] >= 7 or analyse.growing(analyse.curves(a.out), 'small')
+        if not (arms == ('small',) and hope or s and hope and seed == 2 and 'r1' in arms): say(f'not trained, even the upper end of the gain of r2 is under 5%: seed {seed} ' + ' '.join(arms)); continue
     if n and (time.time() - T0) / 3600 + hrs(arms) > a.hours + .5: say(f'left for a second night: seed {seed} ' + ' '.join(arms)); continue
     group(arms, seed, steps, f'seed {seed}'); G, _ = analyse.main(a.out, say)
 v = analyse.main(a.out, lambda *x: None)[1]
-if v and v.startswith('NO VERDICT') and not a.tiny: say('the planted effect once more, four times as long'); plant(4 * ps, warm(1, steps)); analyse.main(a.out, say)
+if v and v.startswith('NO VERDICT') and not a.tiny: say('the planted effect once more, twice as long'); plant(2 * ps, warm(1, steps)); analyse.main(a.out, say)
 say('run.py done')

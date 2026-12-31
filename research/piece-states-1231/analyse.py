@@ -24,14 +24,27 @@ def gain(E, x, y, seeds, m=0, w=None, group=None, n=2000):
     if group is None: r = np.random.default_rng(1).poisson(1, (n, len(a))).astype(np.float32); bs = 1 - (r @ a) / (r @ b)
     else: u, i = np.unique(group, return_inverse=True); A, B = [np.bincount(i, q, len(u)) for q in (a, b)]; r = np.random.default_rng(1).poisson(1, (n, len(u))); bs = 1 - (r @ A) / (r @ B)
     return 100 * (1 - a.sum() / b.sum()), *(100 * np.percentile(bs, [2.5, 97.5]))
-def verdict(g10, c, small, code, look, vc, vs, vk):
+def curves(d):
+    """M0 errors at a quarter, half, three quarters and the end, for each seed that has them."""
+    C = {}
+    for f in glob.glob(os.path.join(d, 'curve-*.json')):
+        for i, (_, e) in enumerate(json.load(open(f))[-4:]):
+            for k, v in e.items(): C.setdefault(int(f[:-5].rsplit('-s', 1)[1]), {}).setdefault(k, []).append(v)
+    return list(C.values())
+def growing(C, x):
+    """Whether the gain of x over the better of r1 and mix still grows: above 0 at the end, larger at each of the last two marks, and by 1.5 points or more since half way (seeds averaged)."""
+    C = [c for c in C if all(len(c.get(k, ())) == 4 for k in (x, 'r1', 'mix'))]
+    if not C: return False
+    m = {k: np.mean([c[k] for c in C], 0) for k in (x, 'r1', 'mix')}; g = 100 * (1 - m[x] / np.minimum(m['r1'], m['mix'])); return bool(g[3] > 0 and g[3] > g[2] > g[1] and g[3] - g[1] >= 1.5)
+def verdict(g10, c, small, code, look, vc, vs, vk, up_=()):
     """The bars. Gains as (gain, low, high) in percent. g10: r1 over r0; c: r2 over r1 and over mix; small: over r1 and over mix; code: code8 over r1; look: the planted effect was found;
     vc, vs, vk: the same comparisons (small and code8 over r1) in validation loss, which must lie above zero with their lower ends."""
     if g10[0] < 8 or g10[1] < 4: return 'BROKEN: relations do not show their known gain (8% or more, lower end 4), so nothing here counts'
     w = min(c, key=lambda x: x[0]); up = lambda x: x is not None and x[1] > 0
+    if w[0] < 5 and up_: return 'STILL GROWING: under the bar, but the gain of ' + ' and '.join(up_) + ' was still growing at the end: second night, twice as long'
     if (w[0] < 10 or w[1] < 5) and not look: return 'NO VERDICT: no clear gain, but the planted effect was not found either, so the test may be blind to such a gain'
-    if w[0] < 5: return 'CLOSED: piece states remove under 5% more squared error than relations alone or than the control'
     s = small is not None and small[0][0] >= 7 and small[0][1] >= 4 and small[1][0] >= 5 and up(vs); k = code is not None and code[0] >= 7 and code[1] >= 4 and up(vk)
+    if w[0] < 5: return 'CLOSED: piece states remove under 5% more squared error than relations alone or than the control' + (' (BUT small reaches its own bar, so r2 was no ceiling: look again before closing)' if s else '')
     if not all(up(x) for x in vc): return 'YARDSTICKS DISAGREE: closer to the judges, not better on the training target; no step without a look at why'
     if w[0] < 10 or w[1] < 5: return 'BETWEEN: 5 to 10% (or lower end under 5): only the play test of README.md' + (', with ' + ' and '.join(n for n, x in (('small', s), ('code8', k)) if x) if s or k else ', and only for r2 against r1: no buildable arm reaches its bar')
     if s or k: return 'GO: ' + ', '.join(n for n, x in (('small', s), ('code8', k)) if x) + '; next the play test of README.md'
@@ -65,7 +78,7 @@ def main(d, out=print):
     if os.path.exists(ch):
         c = json.load(open(ch)); out(f'a move, for each view: {c["rels"]:.2f} relations change, {c["touched"]:.2f} pieces are touched' + (f', {c["rows"]:.2f} code rows change beyond the pieces\' own; {c["used"]:.1f} of 8 states in use' if 'rows' in c else ''))
     if all(k in G for k in (('r1', 'r0'), ('r2', 'r1'), ('r2', 'mix'))):
-        g = G.get; v = verdict(G['r1', 'r0'], [G['r2', 'r1'], G['r2', 'mix']], (G['small', 'r1'], G['small', 'mix']) if ('small', 'r1') in G and ('small', 'mix') in G else None, g(('code8', 'r1')), look, [V['r2', 'r1'], V['r2', 'mix']], V.get(('small', 'r1')), V.get(('code8', 'r1')))
+        g = G.get; v = verdict(G['r1', 'r0'], [G['r2', 'r1'], G['r2', 'mix']], (G['small', 'r1'], G['small', 'mix']) if ('small', 'r1') in G and ('small', 'mix') in G else None, g(('code8', 'r1')), look, [V['r2', 'r1'], V['r2', 'mix']], V.get(('small', 'r1')), V.get(('code8', 'r1')), [x for x in ('r2', 'small') if growing(curves(d), x)])
         out('VERDICT ' + v + f' (seeds: {len(has("r1", "r2", "mix"))})'); return G, v
     out('VERDICT none: arms are missing'); return G, None
 if __name__ == '__main__': main(sys.argv[1])

@@ -151,20 +151,21 @@ class Net(torch.nn.Module):
         super().__init__(); s.arm, s.H = arm, H; s.dev = dev; s.seed = seed; p = s.par
         assert arm in ARMS
         p('ft_k', (KINGS * PIECE, H), 0.0); p('ft', (PIECE, H), 0.05); p('ft_b', (H,), 0.0, 0.3)
-        # The large tables start at zero: a random start is noise in every position with a rare relation, and arms with more tables would suffer more. rel_s, st_as, st_vs: a part shared by relations that differ only in the attacker's square; a help in training only, added into the full table for an engine
-        if arm != 'r0': p('rel', (REL, H), 0.0); p('rel_s', (RELK, H), 0.02)
+        # What a new part adds to the net starts at zero (its last weights only, so gradients flow): every arm begins as exactly the net it was warm-started from.
+        # The large tables start at zero too: a random start is noise in every position with a rare relation, and arms with more tables would suffer more. rel_s, st_as, st_vs: a part shared by relations that differ only in the attacker's square; a help in training only, added into the full table for an engine
+        if arm != 'r0': p('rel', (REL, H), 0.0); p('rel_s', (RELK, H), 0.0)
         if arm in ('r2', 'mix', 'r3'):
             p('st_k', (KINGS * PIECE, D), 0.0); p('st', (PIECE, D), 0.2); p('st_a', (REL, D), 0.0); p('st_v', (REL, D), 0.0); p('st_as', (RELK, D), 0.2); p('st_vs', (RELK, D), 0.2); p('st_b', (D,), 0.0)
-            p('up1', (K, D), D ** -.5); p('up1_b', (K,), 0.0); p('to1', (H, K), 0.1 * K ** -.5); p('l1s', (8 * 16, 4 * K), 0.1 * K ** -.5)
+            p('up1', (K, D), D ** -.5); p('up1_b', (K,), 0.0); p('to1', (H, K), 0.0); p('l1s', (8 * 16, 4 * K), 0.0)
         if arm == 'r3':
             for i in range(4): p(f'msg{i}', (D, D), 0.5 * D ** -.5)
-            p('up2', (K, D), D ** -.5); p('up2_b', (K,), 0.0); p('to2', (H, K), 0.1 * K ** -.5); p('l1t', (8 * 16, 4 * K), 0.1 * K ** -.5)
+            p('up2', (K, D), D ** -.5); p('up2_b', (K,), 0.0); p('to2', (H, K), 0.0); p('l1t', (8 * 16, 4 * K), 0.0)
         if arm == 'small':
-            p('sm_k', (KINGS * PIECE, 32), 0.0); p('sm', (PIECE, 32), 0.1); p('sm_a', (RELK, 32), 0.1); p('sm_v', (RELK, 32), 0.1); p('sm_w', (12, 32, 32), 0.2); p('sm_b', (12, 32), 0.0, 0.2); p('l1s', (8 * 16, 128), 0.02)
+            p('sm_k', (KINGS * PIECE, 32), 0.0); p('sm', (PIECE, 32), 0.1); p('sm_a', (RELK, 32), 0.1); p('sm_v', (RELK, 32), 0.1); p('sm_w', (12, 32, 32), 0.2); p('sm_b', (12, 32), 0.0, 0.2); p('l1s', (8 * 16, 128), 0.0)
         if arm == 'code8':
             p('pick', (PIECE, CODES), 0.5); p('pick_a', (REL, CODES), 0.0); p('pick_v', (REL, CODES), 0.0); p('row', (CODES * PIECE, H), 0.0)
             # shared starts for like relations and like pieces: a help in training only, added into the tables above for an engine
-            p('pick_as', (120, CODES), 0.5); p('pick_vs', (120, CODES), 0.5); p('row_s', (CODES, 12, 1, H), 0.05); s.like = KMAP['cpu'].to(dev) // 64
+            p('pick_as', (120, CODES), 0.5); p('pick_vs', (120, CODES), 0.5); p('row_s', (CODES, 12, 1, H), 0.0); s.like = KMAP['cpu'].to(dev) // 64
         p('l1', (8 * 16, H), 0.3 * H ** -.5 * 4); p('l1_b', (8 * 16,), 0.0, 0.3); p('l2', (8, 32, 15), 0.25); p('l2_b', (8, 32), 0.0, 0.25); p('l3', (8, 32), 0.2); p('l3_b', (8,), 0.0)
     def par(s, name, shape, sd, mean=0.0):
         # the same start for what arms share, whatever else they have
