@@ -1,7 +1,7 @@
 #!/bin/bash
 # window.sh CORES MINUTES: worker off, build, time, worker on again whatever happens. All cores at once, one engine alone, several threads.
 # commit-check: best net size for Rustduck, asked for by the owner, short speed measurements
-cd ~/netsize; N=$1; B=~/netsize/bin; L=~/netsize/window.log; S=scripts/diag/netsize; export RAW=~/netsize/raw.jsonl
+cd ~/netsize || exit 1; N=$1; B=~/netsize/bin; L=~/netsize/window.log; S=scripts/diag/netsize; export RAW=~/netsize/raw.jsonl
 trap 'pkill -P $$; [ -n "$WAS" ] && sudo systemctl start ob-worker; echo "WORKER $(systemctl is-active ob-worker) $(date -u +%T)" >> $L; echo DONE >> $L' EXIT
 systemctl is-active -q ob-worker && WAS=1
 sudo systemctl stop ob-worker; sleep 3; echo "START $(date -u +%T)" >> $L
