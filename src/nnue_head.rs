@@ -2671,8 +2671,8 @@ mod tests {
     }
 
     /// What relations and pawn pairs add, all zeros every fifth time.
-    fn random_adds(r: &mut impl FnMut() -> u64, t: usize) -> (Extra, Extra) {
-        let mut one = || Extra(std::array::from_fn(|_| if t % 5 == 0 { 0 } else { (r() % 401) as i16 - 200 }));
+    fn random_adds(r: &mut impl FnMut() -> u64, t: usize) -> (crate::rel::Extra, crate::rel::Extra) {
+        let mut one = || crate::rel::Extra(std::array::from_fn(|_| if t % 5 == 0 { 0 } else { (r() % 401) as i16 - 200 }));
         (one(), one())
     }
 
@@ -3465,7 +3465,7 @@ mod permute {
                 sc.n = 0;
                 for p in 0..2 {
                     let hx = CHUNKS * 2;
-                    let (s, n) = kernels::update_pw::<true>(&mut out, &a.v[p], &[add], &[sub], w0, Adds::ZERO, &mut sc.x.0[p * hx..(p + 1) * hx], p * hx / 4, &mut sc.nnz, sc.n);
+                    let (s, n) = kernels::update_pw::<true>(&mut out, &a.v[p], &[add], &[sub], w0, crate::rel::Adds::ZERO, &mut sc.x.0[p * hx..(p + 1) * hx], p * hx / 4, &mut sc.nnz, sc.n);
                     sink += s;
                     sc.n = n;
                 }
