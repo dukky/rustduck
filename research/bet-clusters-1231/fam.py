@@ -41,7 +41,7 @@ def edit(F, kind, rnd, v0):
             if d is not None: x.set_piece_at(d, pc)
         x.castling_rights = x.clean_castling_rights(); x.ep_square = None
         if x.is_valid() and (b.is_check() or not x.is_check()) and x.legal_moves.count() > 1 and abs(es(f.go(x.fen(), 1000)[0]) - v0) <= .15: return x.fen()
-def around(r, k, rnd, ban=()):
+def around(r, k, rnd, ban=(), short=False):
     """[(kind, fen)] round the board of ply k of the game"""
     F = r['fens'][k]; R = []; seen = {F.split(' ')[0]}; v0 = es(f.go(F, 1000)[0])
     def add(kind, G):
@@ -60,6 +60,7 @@ def around(r, k, rnd, ban=()):
         c += bool(H and add('two', push(G, rnd.choice(H))))
     for kind, c in (('king', 1), ('pawn', 2), ('pair', 1)):
         for _ in range(c): add(kind, edit(F, kind, rnd, v0))
+    if short: return [x for x in R if x[0] != 'one']
     for kind, c in (('far2', 2), ('far4', 4)):
         for _ in range(2):
             G = F
@@ -70,15 +71,22 @@ def around(r, k, rnd, ban=()):
         for j in (i - d, i + d):
             if 0 <= j < len(r['own']) and r['own'][j] not in ban: add(f'g{d}', r['fens'][r['own'][j]])
     return R
-def family(r, k, kind, rnd, m='', b='', ban=()):
+def family(r, k, kind, rnd, m='', b='', ban=(), short=False):
     F = r['fens'][k]; t = F.split(); t[4] = '0'; t[5] = str(int(t[5]) % 40 + 20)
     q = {'id': r['id'], 'type': kind, 'game': r['game'], 'w': r['w'], 'part': r['part'], 'op': r['op'], 'm': m, 'b': b, 'k': k, 'men': men(F)}
-    q['base'] = look(F, (m, b) if m else ()); q['same'] = look(' '.join(t), eng=f2); q['nb'] = [dict(look(G, (m, b) if m and x != 'one' else ()), kind=x) for x, G in around(r, k, rnd, ban)]; return q
+    q['base'] = look(F, (m, b) if m else ()); q['same'] = look(' '.join(t), eng=f2); q['nb'] = [dict(look(G, (m, b) if m and x != 'one' else ()), kind=x) for x, G in around(r, k, rnd, ban, short)]; return q
 def control(r, rnd):
     c0 = abs(es(f.go(r['fen'], 5000)[0]) - .5); mid = men(r['fen']) >= 23
     C = [k for k in r['own'] if abs(k - r['k']) >= 8 and (men(r['fens'][k]) >= 23) == mid and men(r['fens'][k]) >= 8]; C = sorted((abs(abs(es(f.go(r['fens'][k], 5000)[0]) - .5) - c0), k) for k in C)
-    for d, k in C[:6]:
-        if d <= .2 and look(r['fens'][k]).get('l_f', 0) < .01: return k
+    easy = hard = None
+    for d, k in C[:12]:
+        if d > .2 or easy is not None and hard is not None: break
+        if easy is not None and abs(k - easy) < 4: continue
+        x = look(r['fens'][k])
+        if x.get('l_f', 0) >= .01: continue
+        if hard is None and x['j'] and not chess.Board(r['fens'][k]).is_check(): hard = k
+        elif easy is None: easy = k
+    return easy if easy is not None else hard, hard if easy is not None else None
 if __name__ == '__main__':
     S = json.load(open('seeds.json')); done = set()
     if os.path.exists(out): done = {json.loads(l)['id'] for l in open(out) if l.endswith('\n')}
@@ -87,6 +95,7 @@ if __name__ == '__main__':
         for z in [i for q, i in enumerate(order[:N]) if q % n == a]:
             r = S[z]
             if r['id'] in done: continue
-            rnd = random.Random(r['id']); s = family(r, r['k'], 'seed', rnd, r['m'], r['b']); k = control(r, rnd); c = None
+            rnd = random.Random(r['id']); s = family(r, r['k'], 'seed', rnd, r['m'], r['b']); k, k2 = control(r, rnd); c = d = None
             if k is not None: c = family(r, k, 'ctl', rnd, ban=[x for x in r['own'] if abs(x - r['k']) <= 2])
-            h.write(json.dumps({'id': r['id'], 'seed': s, 'ctl': c}) + '\n')
+            if k2 is not None: d = family(r, k2, 'hard', rnd, ban=[x for x in r['own'] if abs(x - r['k']) <= 2], short=True)
+            h.write(json.dumps({'id': r['id'], 'seed': s, 'ctl': c, 'hard': d}) + '\n')

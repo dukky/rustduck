@@ -56,3 +56,5 @@ Only if all three pass: a design for an arm at a tenth of the full scale.
 - Test 2 a: under 30% with twins is closed only if the upper end is under 15%. Test 2 b keeps its stop, because its upper ends are part of it.
 - Test 3: *closed* if the upper end of the gain of families over ordinary positions is under 2% and the planted misunderstanding was learned; between that and the bar: marginal, with the sample that would settle it. Whether twins teach is the real question of this bet.
 - A small real effect is described as a candidate for the next bundle of net changes. Up to 14 server hours in all.
+- **A second, harder control** (after a look at one trial family, whose control was a forced king move in a dead drawn ending): `hard` = another turn of the same game chosen as the control is, not in check, where our five looks (F at 5,000 and 250,000, Rustduck 1.1, both judges) name at least two different moves and F's still loses less than 1 hundredth. Near neighbours only.
+  The bar speaks of the ordinary control. The ratio to `hard` says how much of the clustering is about *mistakes* and not about positions that offer a real choice; it is given beside it.

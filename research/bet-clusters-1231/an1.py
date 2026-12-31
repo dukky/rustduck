@@ -11,11 +11,11 @@ men = lambda F: sum(c.isalpha() for c in F.split()[0]); mid = lambda q: q['men']
 G = collections.defaultdict(list)
 for r in R: G[r['seed']['game']].append(r)
 GK = sorted(G); BI = g.integers(0, len(GK), (2000, len(GK))); gi = {k: i for i, k in enumerate(GK)}
-def rate(sel, kinds, who='f', t=.05, w=0):
+def rate(sel, kinds, who='f', t=.05, w=0, C='ctl'):
     """per game: sum of family rates and number of families, for seeds and controls"""
     A = np.zeros((4, len(GK)))
     for r in R:
-        for j, k in ((0, 'seed'), (2, 'ctl')):
+        for j, k in ((0, 'seed'), (2, C)):
             q = r[k]
             if not q or not sel(r['seed']): continue
             x = [bad(z, who, t) for z in q['nb'] if z['kind'] in kinds] if kinds != 'same' else [bad(q['same'], who, t)]
@@ -28,7 +28,7 @@ def show(n, A):
 if __name__ == '__main__':
     print(len(R), 'families', sum(r['ctl'] is not None for r in R), 'with a control', len(GK), 'games;', sum(len(r['seed']['nb']) + len((r['ctl'] or {'nb': []})['nb']) for r in R), 'neighbours')
     for ph, sel in (('middle game', mid), ('endings', lambda q: not mid(q)), ('all', lambda q: True)):
-        print('==', ph); show('NEAR', rate(sel, NEAR)); show('same position again', rate(sel, 'same'))
+        print('==', ph); show('NEAR', rate(sel, NEAR)); show('NEAR against hard controls', rate(sel, NEAR, C='hard')); show('same position again', rate(sel, 'same'))
         for k in NEAR + ('one', 'far2', 'far4', 'g1', 'g3', 'g6'): show(k, rate(sel, (k,)))
         show('NEAR, loss >= 2', rate(sel, NEAR, t=.02)); show('NEAR, loss >= 10', rate(sel, NEAR, t=.10)); show('NEAR, weighted back', rate(sel, NEAR, w=1)); show('NEAR, F at 5,000 nodes', rate(sel, NEAR, 'f5'))
     print('== controls that must say no'); X = []
