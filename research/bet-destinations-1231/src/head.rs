@@ -2,7 +2,7 @@
 //! `headfens DIR LC0.bin N`: DIR/h.fen (N shuffled fitting positions, then test, J, N) and h.lab. Then `acts` of the patched engine (acts.py) makes h.act, h.head. `head DIR ARM...` with arms as in cot.rs (`base` for none).
 use crate::{board::*, cot::*, fit::*};
 use std::io::{BufReader, Read, Write};
-const X: usize = 1024; const K: f32 = 400.0 / 183.0; // the net's output to the labels' logits (scale of its values on Lc0's labels)
+const X: usize = 1024; const K: f32 = 200.0 / 183.0; // the net's output (engine value = 200 a unit) to the labels' logits (scale of its values on Lc0's labels)
 pub fn fens(a: &[String]) {
     let d = load(&a[0], &a[1], std::env::var("KEEP").map_or(8, |k| k.parse().unwrap()), 7); let n: usize = a[2].parse().unwrap(); assert!(d.fit.len() >= n, "{}", d.fit.len());
     let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{}/h.fen", a[0])).unwrap()); let mut l = std::io::BufWriter::new(std::fs::File::create(format!("{}/h.lab", a[0])).unwrap());
@@ -29,6 +29,10 @@ pub fn run(a: &[String]) {
     let env = |k: &str, d: usize| std::env::var(k).map_or(d, |v| v.parse().unwrap()); let dir = &a[0]; let (th, ep, pre) = (env("T", 1), env("EP", 2), std::env::var("OUT").unwrap_or_default());
     let lab: Vec<f32> = std::fs::read_to_string(format!("{dir}/h.lab")).unwrap().lines().map(|l| l.parse().unwrap()).collect(); let n = lab.len();
     let pos: Vec<Pos> = std::io::BufRead::lines(BufReader::new(std::fs::File::open(format!("{dir}/h.fen")).unwrap())).map(|l| from_fen(&l.unwrap())).collect(); let words: Vec<f32> = std::fs::read(format!("{dir}/h.head")).unwrap().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 8192.0).collect();
+    let mut words = words; { // the output biases, which lie outside the small layers' words: from the engine's own values
+        let v: Vec<f32> = std::io::BufRead::lines(BufReader::new(std::fs::File::open(format!("{dir}/h.val")).unwrap())).take(200_000).map(|l| l.unwrap().parse().unwrap()).collect(); let mut f = BufReader::new(std::fs::File::open(format!("{dir}/h.act")).unwrap()); let mut d = vec![vec![]; 8];
+        for v in v { let i = next(&mut f).unwrap(); if v.abs() < 3000.0 { d[i.b as usize].push(v / 200.0 - pass(&words, 0, &i, &[], 0.0, None)) } }
+        let o = words.len() / 8; for (b, d) in d.iter_mut().enumerate() { d.sort_by(f32::total_cmp); let m = d[d.len() / 2]; println!("bucket {b}: bias {m:.4}, 98% within {:.4}", (d[d.len() * 99 / 100] - d[d.len() / 100]) / 2.0); words[(b + 1) * o - 1] += m } }
     // Planted: the hidden mask of fit.rs moves every label by PLANT hundredths of a logit a square.
     let hidden = parse("XR !YP !Ymin Rays"); let amp = env("PLANT", 0) as f32 / 100.0; let plant = |p: &Pos| if amp > 0.0 { let k = counts(&hidden, &lits(p, false)); amp * (k[..6].iter().map(|&x| x as f32).sum::<f32>() - k[6..].iter().map(|&x| x as f32).sum::<f32>()) } else { 0.0 };
     if amp > 0.0 { std::fs::write(format!("{dir}/{pre}plant.txt"), pos[n..].iter().map(|p| format!("{}\n", plant(p))).collect::<String>()).unwrap() }
@@ -36,7 +40,7 @@ pub fn run(a: &[String]) {
     for spec in &a[1..] {
         let t0 = std::time::Instant::now(); let arm = arm(dir, &spec.replace("base", "pst")); let nc = arm.nc(); let old = words.len() / 8; let s = old + 16 * nc; let mut w = vec![0f32; 8 * s]; for b in 0..8 { w[b * s..][..old].copy_from_slice(&words[b * old..][..old]) }
         let len = w.len(); let (mut m1, mut m2) = (vec![0f32; len], vec![0f32; len]); let mut gs: Vec<Vec<f32>> = (0..th).map(|_| vec![0f32; len]).collect(); let steps = n / B * ep; let mut step = 0;
-        let finish = |w: &[f32], tag: &str| { let mut f = open(); for _ in 0..n { let mut h = [0u8; 3]; f.read_exact(&mut h).unwrap(); f.seek_relative(3 * u16::from_le_bytes([h[1], h[2]]) as i64).unwrap() } let mut o = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{pre}{spec}.{tag}")).unwrap()); let mut c = vec![0f32; nc]; for p in &pos[n..] { let i = next(&mut f).unwrap(); arm.extra(p, &mut c); writeln!(o, "{:.2}", 400.0 * pass(w, nc, &i, &c, 0.0, None)).unwrap() } };
+        let finish = |w: &[f32], tag: &str| { let mut f = open(); for _ in 0..n { let mut h = [0u8; 3]; f.read_exact(&mut h).unwrap(); f.seek_relative(3 * u16::from_le_bytes([h[1], h[2]]) as i64).unwrap() } let mut o = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{pre}{spec}.{tag}")).unwrap()); let mut c = vec![0f32; nc]; for p in &pos[n..] { let i = next(&mut f).unwrap(); arm.extra(p, &mut c); writeln!(o, "{:.2}", 200.0 * pass(w, nc, &i, &c, 0.0, None)).unwrap() } };
         if spec == "base" { finish(&w, "start") }
         for _ in 0..ep { let mut f = open(); for b in 0..n / B {
             let items: Vec<Item> = (0..B).map(|_| next(&mut f).unwrap()).collect();
@@ -45,6 +49,12 @@ pub fn run(a: &[String]) {
             for o in more.iter_mut() { for (a, b) in g0.iter_mut().zip(o.iter_mut()) { *a += *b; *b = 0.0 } }
             for (((w, g), m), v) in w.iter_mut().zip(g0.iter_mut()).zip(&mut m1).zip(&mut m2) { let d = *g / B as f32; *g = 0.0; *m = 0.9 * *m + 0.1 * d; *v = 0.999 * *v + 0.001 * d * d; *w -= lr * *m * c1 / ((*v * c2).sqrt() + 1e-8) }
         } }
-        finish(&w, "end"); println!("{spec}: {nc} counts, {} s", t0.elapsed().as_secs());
+        finish(&w, "end");
+        if let (Ok(c), true) = (std::env::var("CHOOSE"), spec == "base") { // `deep:24,wide:6`: circuits chosen on what this net leaves, on fitting positions
+            let few = 400_000; let mut f = open(); let v: Vec<f32> = (0..few).map(|_| 200.0 * pass(&w, 0, &next(&mut f).unwrap(), &[], 0.0, None)).collect();
+            let s = Set { t: (0..few).map(|i| sg(lab[i] / 294.0 + plant(&pos[i]))).collect(), k: vec![K / 200.0; few], b: vec![0.0; few], p: pos[..few].to_vec(), v };
+            for c in c.split(',') { let (k, n) = c.split_once(':').unwrap(); let cs = expand(&choose(&s, n.parse().unwrap(), false, 1, 3, k == "wide")); std::fs::write(format!("{dir}/{pre}s{k}.combos"), cs.iter().map(|c| name(c) + "\n").collect::<String>()).unwrap() }
+        }
+        println!("{spec}: {nc} counts, {} s", t0.elapsed().as_secs());
     }
 }
