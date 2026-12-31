@@ -1765,7 +1765,8 @@ pub(crate) mod tests {
         }
         let net = Network::embedded_as_file();
         let (rows, ft) = (&EMBEDDED[HEADER..], net.ft_i16());
-        let (mut most, mut loose) = (0, 0);
+        // By half of the columns, that of the relations first.
+        let (mut most, mut loose) = ([0; 2], [0; 2]);
         // The columns that relations feed; with pawn pairs the others too.
         let paired = rows.len() > ROWS * COLS;
         for (sign, right) in [(1i32, false), (-1, false), (1, true), (-1, true)].into_iter().take(if paired { 4 } else { 2 }) {
@@ -1835,12 +1836,12 @@ pub(crate) mod tests {
                         more.sort_unstable_by_key(|&x| -x);
                         game += more[..8].iter().map(|&x| x.max(0)).sum::<i32>();
                     }
-                    loose = loose.max(bias + any);
-                    most = most.max(bias + any.min(game));
+                    loose[right as usize] = loose[right as usize].max(bias + any);
+                    most[right as usize] = most[right as usize].max(bias + any.min(game));
                 }
             }
         }
-        eprintln!("no lane can go beyond {most} of 32767 ({loose} with any 32 pieces)");
-        assert!(most <= 32767, "an accumulator lane could overflow ({most})");
+        eprintln!("no lane can go beyond {} of 32767 ({} with any 32 pieces); with pawn pairs, the other columns: {} ({})", most[0], loose[0], most[1], loose[1]);
+        assert!(most.iter().all(|&m| m <= 32767), "an accumulator lane could overflow ({most:?})");
     }
 }
