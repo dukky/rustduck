@@ -33,28 +33,44 @@ This differs from the `nets-pawn-inputs` branch (22 Dec, parked): that one fed n
 | active, positions evaluated in `bench 13` | 20.5 | |
 | per evaluation and side in `bench`: rows changed against the accumulator below, `files` | 3.1 (42% of updates change the pawns) | 9.3 (30 Dec) |
 
-Pawn structures are less repetitive than hoped: with a table of 256 entries a side 18% of the look-ups are new, with 1,024 14%, with 4,096 10%; a new one takes 8.6 rows.
+Pawn structures are less repetitive than hoped: 53% of evaluations see other pawns than the last one, and with a table of 256 structures 18% see new ones, with 1,024 13%, with 4,096 10%. A new one is
+8.2 rows a side away from the last one used, 5.9 from the best of 16.
 
 ## Engine
 
 `src/rel/pairs.rs`. The pairs' sums are kept apart from the accumulators, like the relations', and added on the way to the activation (`rel::Adds`). A table keyed by the pawns and the
-side's mirroring holds 1,024 sums a side; a new structure starts from the last one used, and the pairs that went and came are subtracted and added with the relations' vector code. A build whose
-embedded net has no pairs has none of this (`pairs::ON`), and refuses such a net in `EvalFile` with a message.
+two sides' mirroring holds 4,096 structures, both sides' sums in one entry, the keys apart from the sums. A new structure starts from the most similar of the 16 used last; the pairs that went and
+came are found once for both sides, and their rows subtracted and added with the relations' vector code. A build whose embedded net has no pairs has none of this (`pairs::ON`), and refuses such
+a net in `EvalFile` with a message.
 
-**Time per node**, rows of zeros, so the same tree (1,188,953 nodes at depth 13), interleaved in random order, one core:
+**Time per node**, rows of zeros, so the same tree (1,188,953 nodes at depth 13), interleaved in random order, one core, against this branch with main's net (which is level with main: -0.2% [-1.9, +0.9]):
 
-| | AVX2 (server `canada`, alone, 20 rounds) | AVX-512 (desktop, under load, 14 rounds, wide spread) |
+| | AVX2 (server `canada`, alone, 16 to 20 rounds) | AVX-512 (server `nuremberg`, to come) |
 |---|---|---|
-| this branch with main's net, against main | +1.2% (quartiles 0.0 to +2.2) | an earlier form -0.5% (-4.0 to +2.1) |
-| **with `near`, against this branch with main's net** | **+7.8%** (+7.1 to +8.9) | **about +8%** (+1.6 to +17) |
-| the same against main | +9.2% (+8.0 to +10.1) | |
-| `files`, 256 entries a side, an earlier form | +10.0% (+8.7 to +11.5) | |
+| **pairs `near`, today's form** (two runs) | **+8.2%** (+7.6 to +9.2) and **+8.7%** (+8.0 to +10.3) | to come |
+| the first table (one entry a side, 1,024 a side) | +9.7% (+8.8 to +11.3) | to come |
+| pairs inside the accumulators, only the changed ones applied | +13.8% (+12.7 to +15.3) | to come |
+| today's form, only 256 of the 512 columns touched | +5.8% (+5.2 to +7.7) | to come |
 
-The +1.2% without pairs is near the noise, but a merge to main would need a speed test of its own.
+### Where it goes (31 Dec, evening)
 
-**The aim of 2% is missed by far.** Tried: sums inside the accumulators (all columns +17 to +18%, half +11%), sums in a table (+8.6%), the table in a huge page and its entries requested early
-(+7.9%), starting from the most similar of four entries, and one choice of part per kernel step (no gain, taken out again). Fewer rows hardly help. In a profile (desktop, AVX2 kernels) about two thirds of the
-extra time is new structures, the rest look-ups and the additions. At 76 Elo a doubling, 8% is **about -8 Elo**. Left to try after a pass: 256 columns (about half of it, a guess).
+Parts switched off one at a time, on `canada` (first table): the additions alone +2.8%, plus finding and loading sums +5.2%, plus new structures +9.5%. Cycles counted in today's form, of about 10,000
+per evaluation, search included: 0.55 times per evaluation the pawns are not those of the last one, and loading that structure's sums costs 200; 0.11 times it is a new one, for 1,800 cycles each, 200 in all,
+of which only a third is adding rows; the additions and slower neighbours take about 100, and the rest is what the search loses from its caches.
+
+**It is memory traffic, not arithmetic.** A changed structure means 32 cache lines of sums, a new one about 100 lines of rows, and a line from the shared cache costs some 11 cycles there. Things that
+changed the arithmetic or the misses without changing the lines hardly moved the time:
+
+| Tried | Result |
+|---|---|
+| 45% fewer extra instructions (the kernels choose their part once a step; pairs found once for both sides) and 44% fewer rows (best start of 16; four times the entries) | +9.0% instead of +9.5% |
+| tables of 64, 256, 1,024 and 4,096 structures; sums requested early, not at all, or past the L2 cache | all within 1.5% of each other |
+| **pairs in the accumulators**, so that a node whose pawns stay pays nothing | nothing to pay is right (+1.5% with no pairs applied), but every change then means some 94 lines of rows for both sides instead of 32 of ready sums: finding and requesting alone +10.1%, +13.8% in all |
+| refreshes from the table | not built: 0.23 refreshes per evaluation could at best save part of what the form above loses |
+| structures split into halves of the board (counted only) | 0.17 instead of 0.24 new ones at equal memory, but twice the additions |
+
+**The aim of 2 to 3% is out of reach with 512 columns on such a server.** Even 256 columns cost +5.8%. All 1,024 columns would double the lines: +17% when it was built first, and no
+cheaper way was found. At 76 Elo a doubling, 8% is **about -8 Elo**.
 
 ## The arm and the bar (fixed before any training)
 
@@ -109,7 +125,13 @@ the host; the fast path, both backward kernels and forced catch-ups give the sam
 
 ## For the reviewer
 
-- `Adds` holds raw pointers: `sums` gives two entries that must stay as they are during one evaluation (one table a side, so the second look-up cannot replace the first's entry).
-- `Pairs::replace` with source and destination the same entry.
+- `Adds` holds raw pointers: `Cache::sums` gives two sums that must stay as they are during one evaluation. Only another call changes the table.
+- `Pairs::replace` with source and destination the same entry; `Adds::step` points before the sums of the pairs, so that all lanes of a step use one offset.
 - CUDA: `cut` and `part`, the top bit of a segment's length, list capacity 128 a side on average with pairs (asserted).
-- `docs/peer-analysis-2026-11-19.md` in this repository states another family's number of rows and how it comes about. I saw that line in a search; the sets, columns and order here are my own, from the brief's hint "files at most one apart".
+
+## Provenance
+
+The set of pairs, their order, the columns and the engine code are our own, designed from the general idea (public: nets with inputs for pairs of pawns) and the hint "for instance files at most one apart"
+in the task. No other engine's code, paper or forum post was opened for it. Two things about another family were seen: `docs/peer-analysis-2026-11-19.md` in this repository, found by a search, gives a
+row count of 4,560 and the product it comes from, and the task and the owner's size survey mention "about 4,500" rows. That is all pairs of 96 pawn squares; ours are 906 (or 1,488) chosen by what the
+pawns can still do to each other, and numbered in our own order.

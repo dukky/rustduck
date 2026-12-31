@@ -221,10 +221,10 @@ impl Pairs {
     }
 }
 
-/// A pawn structure and the sums of its pairs, by side, with the mirroring of the sides. All zeros: no pawns.
-#[repr(C, align(64))]
-struct Entry {
-    sums: [Extra; 2],
+/// A pawn structure and the mirroring of the two sides. All zeros: no pawns.
+#[derive(Clone, Copy, PartialEq)]
+#[repr(C, align(32))]
+struct Key {
     pawns: Pawns,
     flips: [u8; 2],
 }
@@ -236,75 +236,85 @@ const RECENT: usize = 16;
 
 /// The sums of the pawn structures seen lately.
 pub(crate) struct Cache {
-    /// Empty for a net without pawn pairs.
-    entries: HugeBuf<Entry>,
+    /// By entry, its structure: apart from the sums, so that looking for one reads a few lines that stay near.
+    keys: Box<[Key]>,
+    /// The sums of its pairs, by side. Both are empty for a net without pawn pairs.
+    sums: HugeBuf<[Extra; 2]>,
     /// The structures used last, each change in the place of the oldest, and their entries (which may hold others by now).
-    recent: [(Pawns, usize); RECENT],
+    recent: [(Key, usize); RECENT],
     next: usize,
 }
 
 impl Clone for Cache {
     /// Empty: it fills up again soon.
     fn clone(&self) -> Self {
-        Cache::new(self.entries.len() > 0)
+        Cache::new(!self.keys.is_empty())
     }
 }
 
 impl Cache {
     pub(crate) fn new(used: bool) -> Self {
-        // SAFETY: all-zero is a valid `Entry`.
-        let entries = unsafe { HugeBuf::zeroed(if used { KEPT } else { 0 }) };
-        Cache { entries, recent: [([0; 2], 0); RECENT], next: 0 }
+        let (n, none) = (if used { KEPT } else { 0 }, Key { pawns: [0; 2], flips: [0; 2] });
+        // SAFETY: all-zero is valid, and right for a structure without pawns.
+        Cache { keys: vec![none; n].into(), sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0 }
     }
 
     /// Both sides' sums for the pawns `p`, the squares of each side mirrored by its `flips` (0 or 7). They stay as they
     /// are until the next call.
     #[inline(always)]
     pub(crate) fn sums(&mut self, rows: &Pairs, p: &Pawns, flips: [u8; 2]) -> [*const Extra; 2] {
-        let key = p[0].wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ p[1].wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(29);
-        let key = key.wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        let at = ((key >> 48) as usize ^ (flips[0] as usize & 1 | flips[1] as usize & 2) << 10) % KEPT;
-        let e = &self.entries[at];
-        if e.pawns != *p || e.flips != flips {
-            self.work_out(rows, p, flips, at);
+        let key = Key { pawns: *p, flips };
+        if self.recent[self.next].0 != key {
+            self.other(rows, key);
         }
-        if self.recent[self.next].0 != *p {
-            self.next = (self.next + 1) % RECENT;
-            self.recent[self.next] = (*p, at);
-        }
-        let sums = &self.entries[at].sums as *const [Extra; 2] as *const Extra;
-        // Finding the relations comes first, long enough to hide these loads.
-        for half in 0..4 {
-            request((sums as *const u8).wrapping_add(half * COLS));
-        }
+        let sums = &self.sums[self.recent[self.next].1] as *const [Extra; 2] as *const Extra;
         [sums, sums.wrapping_add(1)]
+    }
+
+    /// Makes `key`, which is not that of the last call, the structure used last.
+    #[inline(never)]
+    fn other(&mut self, rows: &Pairs, key: Key) {
+        let p = &key.pawns;
+        let hash = p[0].wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ p[1].wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(29);
+        let hash = hash.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        let at = ((hash >> 48) as usize ^ (key.flips[0] as usize & 1 | key.flips[1] as usize & 2) << 10) % KEPT;
+        // Finding the relations comes first, long enough to hide these loads.
+        let sums = &self.sums[at] as *const _ as *const u8;
+        for half in 0..4 {
+            request(sums.wrapping_add(half * COLS));
+        }
+        if self.keys[at] != key {
+            self.work_out(rows, key, at);
+        }
+        self.next = (self.next + 1) % RECENT;
+        self.recent[self.next] = (key, at);
     }
 
     /// Fills entry `at`, starting from the most similar of the structures used last, if it has fewer pawns elsewhere than
     /// there are pawns.
     #[cold]
     #[inline(never)]
-    fn work_out(&mut self, rows: &Pairs, p: &Pawns, flips: [u8; 2], at: usize) {
+    fn work_out(&mut self, rows: &Pairs, key: Key, at: usize) {
+        let p = &key.pawns;
         let changes = |old: &Pawns| (old[0] ^ p[0]).count_ones() + (old[1] ^ p[1]).count_ones();
         let (mut from, mut least) = (None, changes(&[0; 2]));
-        for (pawns, i) in &self.recent {
-            let n = changes(pawns);
-            if n < least && self.entries[*i].pawns == *pawns && self.entries[*i].flips == flips {
+        for (old, i) in &self.recent {
+            let n = changes(&old.pawns);
+            if n < least && old.flips == key.flips && self.keys[*i] == *old {
                 (from, least) = (Some(*i), n);
             }
         }
         const NONE: [Extra; 2] = [Extra::ZERO; 2];
-        let entries = self.entries.as_mut_ptr();
+        let sums = self.sums.as_mut_ptr();
         // SAFETY: both are entries of the table, or the one read is the constant; `replace` lets them be the same.
         unsafe {
             let (src, before) = match from {
-                Some(i) => (&raw const (*entries.add(i)).sums, (*entries.add(i)).pawns),
+                Some(i) => (sums.add(i) as *const _, self.keys[i].pawns),
                 None => (&NONE as *const _, [0; 2]),
             };
-            let e = entries.add(at);
-            rows.replace(src, &raw mut (*e).sums, &before, p, flips);
-            ((*e).pawns, (*e).flips) = (*p, flips);
+            rows.replace(src, sums.add(at), &before, p, key.flips);
         }
+        self.keys[at] = key;
     }
 }
 
