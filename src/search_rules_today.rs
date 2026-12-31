@@ -440,22 +440,31 @@ fn a_probcut_needs_a_move_that_beats_the_raised_bound_twice() {
 
 #[test]
 #[ignore = "describes today's search rule"]
-fn a_node_without_a_table_move_is_searched_less_deeply() {
-    let _rule = Rule("Only a node without a table move is searched a ply less, from the depth set for it.");
+fn a_node_without_a_table_move_or_with_a_stale_entry_is_searched_less_deeply() {
+    let _rule = Rule("Only a node without a table move, or whose entry is from a much shallower search, is searched a ply less, from the depth set for each.");
+    let (mut without, mut stale) = (0, 0);
+    let lmr_from = SearchParams::default().lmr_min_move_index;
     every_node(|t, id, n| {
         let p = if n.kind == Kind::Main { t.parts(id) } else { return false };
-        if p.tried.is_empty() || n.excluded.is_some() {
+        // The table move may be extended: read the depth off the next one,
+        // which is too early to be reduced.
+        let Some(first) = p.tried.first().filter(|_| n.excluded.is_none()) else { return false };
+        let full = n.depth + n.in_check as i32;
+        let best = n.entry.and_then(|e| e.best);
+        let (unknown, old) = (best.is_none() && full >= crate::tunables::iir_min_depth(), only_a_stale_entry(n, full));
+        let known = if best != Some(first.mv) {
+            t.nodes[first.searches[0]].depth
+        } else if let Some(second) = p.tried.get(1).filter(|_| lmr_from > 1) {
+            t.nodes[second.searches[0]].depth
+        } else {
             return false;
-        }
-        let (full, used) = (n.depth + n.in_check as i32, t.move_depth(id, &p));
-        let unknown = n.entry.and_then(|e| e.best).is_none();
-        if unknown && full >= crate::tunables::iir_min_depth() {
-            assert!(used < full, "{}", t.at(id));
-            return true;
-        }
-        assert_eq!(used, full, "{}", t.at(id));
-        false
+        };
+        assert_eq!(known + 1, full - (unknown || old) as i32, "{}", t.at(id));
+        without += unknown as usize;
+        stale += (old && !unknown) as usize;
+        unknown || old
     });
+    assert!(without > 0 && (stale > 0 || crate::tunables::stale_iir_gap() == 0));
 }
 
 #[test]
@@ -680,7 +689,8 @@ fn moves_of_a_position_once_on_the_principal_variation_are_reduced_less() {
     let stored = |pv: bool| {
         move |rig: &mut Rig| {
             let first = rig.legal()[0];
-            rig.store(0, 0, 4, Bound::Upper, Some(first), pv);
+            // Not so shallow that the node would take a ply off for it.
+            rig.store(depth - 1, 0, 4, Bound::Upper, Some(first), pv);
             false
         }
     };
@@ -785,7 +795,8 @@ fn the_table_move_is_extended_only_when_every_other_move_fails_below_it() {
     let (mut singular, mut not) = (0, 0);
     every_node(|t, id, n| {
         let p = if n.kind == Kind::Main { t.parts(id) } else { return false };
-        let normal = n.depth + n.in_check as i32 - 1;
+        let full = n.depth + n.in_check as i32;
+        let normal = full - only_a_stale_entry(n, full) as i32 - 1;
         let known = n.entry.and_then(|e| e.best);
         let first = p.tried.first().filter(|m| Some(m.mv) == known).map(|m| t.nodes[m.searches[0]].depth);
         let Some(v) = p.verification.map(|v| &t.nodes[v]) else {
@@ -837,22 +848,24 @@ fn singular_extensions_on_a_path_stay_within_their_budget() {
         if n.kind == Kind::Root {
             return false;
         }
-        // Count them on the way up, and compare with the search's own count.
-        let (mut taken, mut i) = (0, id);
+        // Count their plies on the way up, and compare with the search's own count.
+        let (mut taken, mut last, mut i) = (0, 0, id);
         while let Some(parent) = t.nodes[i].parent {
             let (up, child) = (&t.nodes[parent], &t.nodes[i]);
-            let extended = child.kind == Kind::Main
-                && up.kind == Kind::Main
-                && child.ply > up.ply
-                && child.depth > up.depth + up.in_check as i32 - 1;
-            taken += extended as i32;
+            let full = up.depth + up.in_check as i32;
+            if child.kind == Kind::Main && up.kind == Kind::Main && child.ply > up.ply {
+                let plies = (child.depth - (full - only_a_stale_entry(up, full) as i32 - 1)).max(0);
+                last = if i == id { plies } else { last };
+                taken += plies;
+            }
             i = parent;
         }
         if n.ply < MAX_PLY && n.kind == Kind::Main {
             assert_eq!(n.singular_on_path, taken, "{}", t.at(id));
         }
-        // One is granted while the path is still within budget.
-        assert!((taken - 1) * crate::tunables::se_path_plies_x4() < 4 * n.ply as i32, "{taken}: {}", t.at(id));
+        // One (of one or two plies) is granted while the path is within budget.
+        let before = (taken - last) * crate::tunables::se_path_plies_x4();
+        assert!(last == 0 || before < 4 * (n.ply as i32 - 1), "{taken}: {}", t.at(id));
         most = most.max(taken);
         taken > 0
     });
