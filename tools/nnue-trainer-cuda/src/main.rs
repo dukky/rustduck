@@ -9,7 +9,7 @@
 
 use nnue_trainer::batch::{par_units, BatchTrainer, Pool};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use nnue_trainer::{decode, rel, threats_on, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS, MAX_THREATS, THREAT_FEATURES};
+use nnue_trainer::{decode, pairs, rel, threats_on, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS, MAX_THREATS, THREAT_FEATURES};
 use std::ffi::{c_void, CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -868,7 +868,7 @@ impl RelState {
         let (mut p, mut a) = (vec![0.0f32; self.p.n], vec![0.0f32; n * 2 * h]);
         self.p.down_at(0, &mut p);
         acc.down_at(0, &mut a);
-        let (half, w) = (h / 2, rel::width(h) / 2);
+        let (half, w) = (h / 2, if pairs::on() { h / 2 } else { rel::width(h) / 2 });
         let (mut worst, mut top) = (0.0f32, 0.0f32);
         for (j, r) in x.rels[..n].iter().enumerate() {
             let mut want = vec![0.0f32; 2 * h];
@@ -904,11 +904,14 @@ struct RelSlot {
     rels: Vec<rel::Rels>,
     hist: Vec<u32>,
     hoff: HBuf<u32>,
+    hcut: HBuf<u32>,
     hlist: HBuf<u32>,
     hpairs: HBuf<u32>,
     hsegs: HBuf<[u32; 2]>,
     hrows: HBuf<[u32; 2]>,
     off: DBuf<u32>,
+    /// `--pawn-pairs`: per sample its first row on the other columns; else empty.
+    cut: DBuf<u32>,
     list: DBuf<u32>,
     pairs: DBuf<u32>,
     segs: DBuf<[u32; 2]>,
@@ -934,18 +937,20 @@ impl<T> SyncAny<T> {
 
 impl RelSlot {
     fn new(b: usize) -> Self {
-        // 64 relations a sample on average is twice what games have.
-        let (inc, rows) = (2 * b * 64, rel::rows());
+        // 64 relations a sample on average is twice what games have; a pawn pair has two rows.
+        let (inc, rows) = (2 * b * if pairs::on() { 192 } else { 64 }, rel::rows());
         let segs = rows.min(inc) + inc / rel::RSEG + 1;
         RelSlot {
             rels: vec![rel::Rels::NONE; b],
             hist: Vec::new(),
             hoff: HBuf::new(b + 1),
+            hcut: HBuf::new(b),
             hlist: HBuf::new(inc),
             hpairs: HBuf::new(inc),
             hsegs: HBuf::new(segs),
             hrows: HBuf::new(rows + 1),
             off: DBuf::new(b + 1),
+            cut: DBuf::new(if pairs::on() { b } else { 0 }),
             list: DBuf::new(inc),
             pairs: DBuf::new(inc),
             segs: DBuf::new(segs),
@@ -969,12 +974,15 @@ impl RelSlot {
                 rel::fill(&decode(&recs[i], 0.0, buckets, mirror[i], kl), unsafe { &mut *rels.at(i) });
             }
         });
-        let o = rel::Plan { off: self.hoff.slice(), list: self.hlist.slice(), pairs: self.hpairs.slice(), segs: self.hsegs.slice(), rows: self.hrows.slice() };
+        let o = rel::Plan { off: self.hoff.slice(), cut: self.hcut.slice(), list: self.hlist.slice(), pairs: self.hpairs.slice(), segs: self.hsegs.slice(), rows: self.hrows.slice() };
         (self.total, self.nseg, self.nrow) = rel::plan(pool, &self.rels[..n], o, &mut self.hist);
     }
 
     fn up(&self, n: usize, cs: Handle) {
         self.off.up_async(&self.hoff, n + 1, cs);
+        if self.cut.n > 0 {
+            self.cut.up_async(&self.hcut, n, cs);
+        }
         self.list.up_async(&self.hlist, self.total, cs);
         self.pairs.up_async(&self.hpairs, self.total, cs);
         self.segs.up_async(&self.hsegs, self.nseg, cs);
@@ -1341,14 +1349,18 @@ impl Backend for GpuTrainer {
         let mut fargs = vec![P(sl.ss.ptr), P(sl.order.ptr), P(wt), P(self.pr.ptr), P(self.acc.ptr), P(self.gout.ptr), P(sl.loss.ptr), I(hi), I(bi), I(hd), P(self.dacc.ptr), P(fh8)];
         let rw = rel::width(h) as i32;
         if f2 {
-            fargs.push(I(if self.rel.is_some() { rw } else { 0 }));
+            // The columns that hold sums before it: with pawn pairs all.
+            fargs.push(I(if pairs::on() { hi } else if self.rel.is_some() { rw } else { 0 }));
         }
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
             assert!(f2 && rw % 32 == 0, "--rel needs forward2");
-            if r.how.tiles {
-                launch(k.rel_forward_t, ((2 * n as u32).div_ceil(4), rw as u32 / 128), 128, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), I(2 * n as i32)]);
-            } else {
-                launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw)]);
+            let (cut, parts) = if pairs::on() { (x.cut.ptr, 2) } else { (0, 1) };
+            for part in 0..parts {
+                if r.how.tiles {
+                    launch(k.rel_forward_t, ((2 * n as u32).div_ceil(4), rw as u32 / 128), 128, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), I(2 * n as i32), P(cut), I(part)]);
+                } else {
+                    launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), P(cut), I(part)]);
+                }
             }
             if rel_check(opt.step) {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");
@@ -1399,6 +1411,7 @@ impl Backend for GpuTrainer {
             if std::env::var_os("NNUE_CUDA_REL_ROWS").is_none() {
                 launch(k.rel_backward_t, ((x.nseg as u32).div_ceil(4), rw as u32 / 32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw), I(x.nseg as i32)]);
             } else {
+                assert!(x.nseg <= MAX_GRID, "NNUE_CUDA_REL_ROWS: {} segments, more than a grid holds", x.nseg);
                 launch(k.rel_backward, (tiles, x.nseg as u32), 128, st, &[P(self.dacc.ptr), P(x.pairs.ptr), P(x.segs.ptr), P(r.part.ptr), I(hi), I(rw)]);
             }
             if !r.how.lazy || rel_check(opt.step) {

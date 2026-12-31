@@ -22,13 +22,22 @@
 //! on one of its rays and the next piece T behind B (docs/xray-inputs.md).
 //! Kings count as B and as T. A row is S's colour and kind, B's, T's and B's
 //! square: 2 x 3 x 12 x 12 x 64 = 55,296.
+//!
+//! `--pawn-pairs R` (with `--rel full --rel-width H/2`, not with `--xray`) puts
+//! the rows of the pawn pairs behind the relation rows (`pairs.rs`). They are H
+//! wide, all columns of an accumulator, and kept as two rows of H / 2 each: the
+//! first on the columns of the relations (left), the second on the others
+//! (right). So everything that handles rows here and in the CUDA trainer sees
+//! rows of one width, and only the columns of the right ones differ.
 
-use super::{attacks::*, batch::{par_units, Pool}, Sample, CLIP, QA};
+use super::{attacks::*, batch::{par_units, Pool}, pairs, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// Relations and triples kept per perspective (more only in positions nobody
 /// reaches).
-pub const MAX: usize = 192;
+pub const MOST: usize = 192;
+/// With two rows for each of the 120 pairs that 16 pawns can form.
+pub const MAX: usize = MOST + 240;
 /// `--xray`.
 static XRAYS: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
@@ -140,8 +149,13 @@ pub fn rows() -> usize {
     match mode() {
         0 => 0,
         1 => KINDS,
-        _ => FULL + if xray() { XRAY } else { 0 },
+        _ => FULL + if xray() { XRAY } else { 2 * pairs::rows() },
     }
+}
+/// Whether row `f` lies on the right columns.
+#[inline(always)]
+pub fn right(f: usize) -> bool {
+    pairs::on() && f >= FULL && (f - FULL) % 2 == 1
 }
 
 /// The triple's row among those behind the relation rows: slider, blocker and
@@ -165,24 +179,50 @@ pub fn index(full: bool, ca: usize, ka: usize, a: usize, cv: usize, kv: usize, v
     (ca * PAIRS + pair) * 10 + cv * 5 + kv
 }
 
-/// Both perspectives' relations of a record, 0 = the side to move.
+/// Both perspectives' relations of a record, 0 = the side to move; the rows
+/// from `cut` on are those on the right columns.
 #[derive(Clone, Copy)]
 pub struct Rels {
     pub f: [[u32; MAX]; 2],
     pub n: usize,
+    pub cut: usize,
 }
 impl Rels {
-    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0 };
+    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, cut: 0 };
 }
 
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
 pub fn fill(s: &Sample, out: &mut Rels) {
-    let r = &s.rec;
     out.n = 0;
-    let full = match mode() {
-        0 => return,
-        m => m == 2,
-    };
+    if mode() != 0 {
+        relations(s, out);
+    }
+    out.cut = out.n;
+    if pairs::on() {
+        let at = out.n;
+        let m = pairs::each(s, flips(s), |k, r| {
+            for p in 0..2 {
+                out.f[p][at + k] = (FULL + 2 * r[p]) as u32;
+            }
+        });
+        for p in 0..2 {
+            let (left, right) = out.f[p][at..at + 2 * m].split_at_mut(m);
+            right.iter_mut().zip(left).for_each(|(r, l)| *r = *l + 1);
+        }
+        (out.cut, out.n) = (at + m, at + 2 * m);
+    }
+}
+
+/// Square flip of each perspective: its own flips on top of `mirror`.
+fn flips(s: &Sample) -> [usize; 2] {
+    let stm = (s.rec[27] == 1) as usize;
+    let files = if s.mirror { 7 } else { 0 };
+    [0, 1].map(|p| (if stm ^ p == 1 { 56 } else { 0 }) ^ files ^ s.kflip[p] as usize)
+}
+
+fn relations(s: &Sample, out: &mut Rels) {
+    let r = &s.rec;
+    let full = mode() == 2;
     let bb = boards(r);
     let stm = (r[27] == 1) as usize;
     let side = [0, 1].map(|c: usize| bb[c].iter().fold(0, |a, b| a | b));
@@ -197,9 +237,7 @@ pub fn fill(s: &Sample, out: &mut Rels) {
             }
         }
     }
-    // Square of each perspective: its own flips on top of `mirror`.
-    let files = if s.mirror { 7 } else { 0 };
-    let flip = [0, 1].map(|p| (if stm ^ p == 1 { 56 } else { 0 }) ^ files ^ s.kflip[p] as usize);
+    let flip = flips(s);
     let victims = occ & !(bb[0][5] | bb[1][5]);
     for c in 0..2 {
         for k in 0..6 {
@@ -208,7 +246,7 @@ pub fn fill(s: &Sample, out: &mut Rels) {
                 let a = x.trailing_zeros() as usize;
                 x &= x - 1;
                 let mut t = victims & if k == 0 { pawn_attacks(1 << a, c == 1) } else { attacks(k, a, occ) };
-                while t != 0 && out.n < MAX {
+                while t != 0 && out.n < MOST {
                     let v = t.trailing_zeros() as usize;
                     t &= t - 1;
                     let cv = (side[1] >> v & 1) as usize;
@@ -232,7 +270,7 @@ pub fn fill(s: &Sample, out: &mut Rels) {
                 // What the slider reaches once the first piece on each ray is gone.
                 let near = attacks(k, a, occ);
                 let mut t = attacks(k, a, occ & !near) & !near & occ;
-                while t != 0 && out.n < MAX {
+                while t != 0 && out.n < MOST {
                     let v = t.trailing_zeros() as usize;
                     t &= t - 1;
                     // The blocker: the one piece that both see.
@@ -269,9 +307,10 @@ pub fn add(w: &[f32], h: usize, r: &Rels, acc: &mut [f32]) {
     let wd = width(h);
     for side in 0..2 {
         let (lo, hi) = acc[side * h..(side + 1) * h].split_at_mut(h / 2);
-        for &f in &r.f[side][..r.n] {
+        for (i, &f) in r.f[side][..r.n].iter().enumerate() {
             let row = &w[f as usize * wd..(f as usize + 1) * wd];
-            for (d, src) in [(&mut lo[..wd / 2], &row[..wd / 2]), (&mut hi[..wd / 2], &row[wd / 2..])] {
+            let c = if i < r.cut { 0 } else { wd / 2 };
+            for (d, src) in [(&mut lo[c..c + wd / 2], &row[..wd / 2]), (&mut hi[c..c + wd / 2], &row[wd / 2..])] {
                 for (x, y) in d.iter_mut().zip(src) {
                     *x += *y;
                 }
@@ -289,17 +328,20 @@ pub fn add(w: &[f32], h: usize, r: &Rels, acc: &mut [f32]) {
 pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize, n: usize) {
     let wd = width(h);
     let q = c0 % (h / 2);
-    if q >= wd / 2 {
-        return;
-    }
-    let n = n.min(wd / 2 - q);
-    let at = q + if c0 >= h / 2 { wd / 2 } else { 0 };
-    for side in 0..2 {
-        let d = std::slice::from_raw_parts(dacc.add(side * h + c0), n);
-        for &f in &r.f[side][..r.n] {
-            let o = std::slice::from_raw_parts_mut(g.add(f as usize * wd + at), n);
-            for (x, y) in o.iter_mut().zip(d) {
-                *x += *y;
+    // The left rows and their first column of a half, then the right ones.
+    for (of, first) in [(0..r.cut, 0), (r.cut..r.n, wd / 2)] {
+        let (a, e) = (q.max(first), (q + n).min(first + wd / 2));
+        if a >= e || of.is_empty() {
+            continue;
+        }
+        let at = a - first + if c0 >= h / 2 { wd / 2 } else { 0 };
+        for side in 0..2 {
+            let d = std::slice::from_raw_parts(dacc.add(side * h + c0 + a - q), e - a);
+            for &f in &r.f[side][of.clone()] {
+                let o = std::slice::from_raw_parts_mut(g.add(f as usize * wd + at), e - a);
+                for (x, y) in o.iter_mut().zip(d) {
+                    *x += *y;
+                }
             }
         }
     }
@@ -307,14 +349,17 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
 
 /// Pairs per gradient segment (the CUDA trainer's `rel_backward`).
 pub const RSEG: usize = 256;
+/// Added to the length of a segment of a right row.
+pub const RIGHT: u32 = 1 << 31;
 
 /// What the CUDA kernels read of a batch. `off` / `list`: per sample its rows,
 /// first the side to move's, then the opponent's. `pairs`: the (sample, side)
 /// pairs sorted by row, in sample order within a row; `segs` cuts them up
 /// (start, length), `rows` lists the rows that occur (row, first segment) and
-/// one entry past the end.
+/// one entry past the end. `cut`: per sample `Rels::cut`.
 pub struct Plan<'a> {
     pub off: &'a mut [u32],
+    pub cut: &'a mut [u32],
     pub list: &'a mut [u32],
     pub pairs: &'a mut [u32],
     pub segs: &'a mut [[u32; 2]],
@@ -341,6 +386,7 @@ pub fn plan(pool: &Pool, rels: &[Rels], o: Plan, hist: &mut Vec<u32>) -> (usize,
     o.off[0] = 0;
     for (i, r) in rels.iter().enumerate() {
         o.off[i + 1] = o.off[i] + r.n as u32;
+        o.cut[i] = r.cut as u32;
     }
     let total = 2 * o.off[n] as usize;
     assert!(total <= o.list.len() && total <= o.pairs.len(), "--rel: {total} relations in a batch");
@@ -370,8 +416,9 @@ pub fn plan(pool: &Pool, rels: &[Rels], o: Plan, hist: &mut Vec<u32>) -> (usize,
         if at > a {
             o.rows[nr] = [f as u32, ns as u32];
             nr += 1;
+            let right = if right(f) { RIGHT } else { 0 };
             for s in (a..at).step_by(RSEG) {
-                o.segs[ns] = [s, (at - s).min(RSEG as u32)];
+                o.segs[ns] = [s, (at - s).min(RSEG as u32) | right];
                 ns += 1;
             }
         }
@@ -405,14 +452,15 @@ pub(crate) mod tests {
     fn plan_speed() {
         let Some(path) = std::env::var_os("REL_SPEED") else { return };
         set(2, 512);
+        pairs::set(std::env::var("PAIRS").map_or(0, |v| v.parse().unwrap()));
         let recs = crate::read_recs(std::path::Path::new(&path));
         let kl = crate::KingLayout::by_name("kb64-a");
         const B: usize = 16384;
         let n = (recs.len() / B).min(40);
         for threads in [1, 2, 3] {
             let (mut rels, mut hist) = (vec![Rels::NONE; B], Vec::new());
-            let (mut off, mut list, mut pairs) = (vec![0; B + 1], vec![0; 128 * B], vec![0; 128 * B]);
-            let (mut segs, mut rows) = (vec![[0; 2]; 100_000], vec![[0; 2]; FULL + 1]);
+            let (mut off, mut cut, mut list, mut pairs) = (vec![0; B + 1], vec![0; B], vec![0; 256 * B], vec![0; 256 * B]);
+            let (mut segs, mut rows) = (vec![[0; 2]; 100_000], vec![[0; 2]; rows() + 1]);
             let mut ms = [0.0f64; 2];
             Pool::with(threads, |pool| {
                 for b in recs.chunks_exact(B).take(n) {
@@ -426,11 +474,12 @@ pub(crate) mod tests {
                     });
                     ms[0] += t.elapsed().as_secs_f64() * 1e3;
                     let t = std::time::Instant::now();
-                    plan(pool, &rels, Plan { off: &mut off, list: &mut list, pairs: &mut pairs, segs: &mut segs, rows: &mut rows }, &mut hist);
+                    plan(pool, &rels, Plan { off: &mut off, cut: &mut cut, list: &mut list, pairs: &mut pairs, segs: &mut segs, rows: &mut rows }, &mut hist);
                     ms[1] += t.elapsed().as_secs_f64() * 1e3;
                 }
             });
-            println!("threads {threads}: fill {:.2} plan {:.2} ms", ms[0] / n as f64, ms[1] / n as f64);
+            let mean = |f: fn(&Rels) -> usize| rels.iter().map(f).sum::<usize>() as f64 / B as f64;
+            println!("threads {threads}: fill {:.2} plan {:.2} ms; last batch: {:.1} rows a side, {:.1} of them right", ms[0] / n as f64, ms[1] / n as f64, mean(|r| r.n), mean(|r| r.n - r.cut));
         }
     }
 
@@ -445,10 +494,10 @@ pub(crate) mod tests {
         }
         want.sort();
         for threads in [1, 3] {
-            let (mut off, mut list, mut pairs) = (vec![0; n + 1], vec![0; want.len()], vec![0; want.len()]);
+            let (mut off, mut cut, mut list, mut pairs) = (vec![0; n + 1], vec![0; n], vec![0; want.len()], vec![0; want.len()]);
             let (mut segs, mut rows, mut hist) = (vec![[0; 2]; want.len()], vec![[0; 2]; nf + 1], vec![7; 5]);
             for _ in 0..2 {
-                let o = Plan { off: &mut off, list: &mut list, pairs: &mut pairs, segs: &mut segs, rows: &mut rows };
+                let o = Plan { off: &mut off, cut: &mut cut, list: &mut list, pairs: &mut pairs, segs: &mut segs, rows: &mut rows };
                 let (total, ns, nr) = Pool::with(threads, |p| plan(p, rels, o, &mut hist));
                 assert_eq!(total, want.len());
                 let mut got = Vec::new();
@@ -456,12 +505,15 @@ pub(crate) mod tests {
                     let e = rows[k + 1][1];
                     assert!(rows[k][1] < e && (k + 1 < nr || e as usize == ns));
                     for s in &segs[rows[k][1] as usize..e as usize] {
-                        assert!(s[1] > 0 && s[1] as usize <= RSEG && s[0] as usize == got.len());
-                        got.extend(pairs[s[0] as usize..(s[0] + s[1]) as usize].iter().map(|&p| (rows[k][0], p)));
+                        let len = s[1] & !RIGHT;
+                        assert!(len > 0 && len as usize <= RSEG && s[0] as usize == got.len());
+                        assert_eq!(s[1] != len, right(rows[k][0] as usize));
+                        got.extend(pairs[s[0] as usize..(s[0] + len) as usize].iter().map(|&p| (rows[k][0], p)));
                     }
                 }
                 assert_eq!(got, want);
                 for (i, r) in rels.iter().enumerate() {
+                    assert!(cut[i] as usize == r.cut && r.f.iter().all(|f| (0..r.n).all(|k| right(f[k] as usize) == (k >= r.cut))));
                     let l = &list[2 * off[i] as usize..2 * off[i + 1] as usize];
                     assert!(l[..r.n] == r.f[0][..r.n] && l[r.n..] == r.f[1][..r.n]);
                 }

@@ -73,10 +73,20 @@ __device__ __forceinline__ int rel_col(int q, int H, int S) { return q < S / 2 ?
 // Before forward: acc[pair][rel_col(q)] = the sum of the pair's relation rows
 // (pair = 2 j + side; its rows list[2 off[j] + side n ..], n = off[j + 1] - off[j],
 // in list order). forward2 then starts from it. Block = pair, S / 4 threads.
-extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S) {
+// --pawn-pairs (cut not null): the pair's rows from the cut[j]-th on lie on the
+// other columns, S / 2 further on in each half; one launch for the rows before
+// it (part 0), one for the rest (part 1).
+__device__ __forceinline__ void rel_part(const uint32_t *cut, int part, int j, const uint32_t *&l, uint32_t &n) {
+    if (!cut) return;
+    uint32_t c = cut[j];
+    if (part) { l += c; n -= c; } else n = c;
+}
+extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S,
+                                       const uint32_t *cut, int part) {
     int j = blockIdx.x, side = blockIdx.y, q = threadIdx.x * 4;
     uint32_t o = off[j], n = off[j + 1] - o;
     const uint32_t *l = list + 2 * (size_t)o + side * n;
+    rel_part(cut, part, j, l, n);
     float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
     uint32_t i = 0;
     for (; i + 4 <= n; i += 4) {
@@ -90,18 +100,20 @@ extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, con
         float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
         a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
     }
-    *(float4 *)(acc + ((size_t)j * 2 + side) * H + rel_col(q, H, S)) = a;
+    *(float4 *)(acc + ((size_t)j * 2 + side) * H + rel_col(q, H, S) + part * S / 2) = a;
 }
 
 // The same sums, 128 columns of every pair before the next 128: neighbours in
 // time then read the same part of the popular rows, and more of it is in the
 // L2 cache. Block = 4 pairs, one a warp.
-extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S, int npairs) {
+extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S, int npairs,
+                                         const uint32_t *cut, int part) {
     int k = blockIdx.x * 4 + threadIdx.x / 32, q = blockIdx.y * 128 + threadIdx.x % 32 * 4;
     if (k >= npairs) return;
     int j = k / 2, side = k % 2;
     uint32_t o = off[j], n = off[j + 1] - o;
     const uint32_t *l = list + 2 * (size_t)o + side * n;
+    rel_part(cut, part, j, l, n);
     float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
     uint32_t i = 0;
     for (; i + 4 <= n; i += 4) {
@@ -115,16 +127,18 @@ extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, c
         float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
         a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
     }
-    *(float4 *)(acc + (size_t)k * H + rel_col(q, H, S)) = a;
+    *(float4 *)(acc + (size_t)k * H + rel_col(q, H, S) + part * S / 2) = a;
 }
 
 // Row gradients. The host sorts the batch's (row, pair) incidences by row and
 // cuts each row's run into segments of up to RSEG pairs: one block of 128
-// columns per segment, then the segments of a row in order.
+// columns per segment, then the segments of a row in order. The top bit of n:
+// a row on the other columns (--pawn-pairs, rel::RIGHT).
 struct RSeg { uint32_t start, n; };
 __device__ __forceinline__ void rel_segment(const float *dacc, const uint32_t *pairs, RSeg sg, float *part, int k, int q, int H, int S) {
     const uint32_t *p = pairs + sg.start;
-    int c = rel_col(q, H, S);
+    int c = rel_col(q, H, S) + (sg.n >> 31) * S / 2;
+    sg.n &= 0x7fffffffu;
     float g = 0.0f;
     uint32_t i = 0;
     for (; i + 4 <= sg.n; i += 4) {

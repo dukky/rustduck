@@ -16,11 +16,14 @@
 //!
 //! - `RDRL`, a version byte (1), a zero byte, the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
 //!   Adler-32 of its `nnue.bin` followed by the row bytes as u32: so no other net's rows are taken;
-//! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order.
+//! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order; behind them, in a net trained with
+//!   `--pawn-pairs`, those of its pawn pairs (`pairs`).
 //!
 //! The joined form, `nnue.bin` directly followed by `rel.bin`, is what `EvalFile` and the Makefile's `EVALFILE=` take.
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
+
+pub(crate) mod pairs;
 
 use crate::bitboard::{king_attacks, BoardBB};
 #[cfg(not(target_feature = "avx2"))]
@@ -48,7 +51,7 @@ pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
 /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
 pub(crate) const LANES: usize = if ON { COLS } else { 0 };
-const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
+const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && known_len(EMBEDDED.len(), COLS), "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
 const fn reach(kind: usize, s: usize) -> u64 {
@@ -86,6 +89,12 @@ const HEADER: usize = 16;
 /// Whether these bytes start as a file of rows does.
 pub(crate) const fn is_rows(b: &[u8]) -> bool {
     b.len() >= HEADER && b[0] == MAGIC[0] && b[1] == MAGIC[1] && b[2] == MAGIC[2] && b[3] == MAGIC[3]
+}
+
+/// Whether a file of rows of `cols` columns can be this long: relations alone, or with pawn pairs.
+const fn known_len(bytes: usize, cols: usize) -> bool {
+    let relations = HEADER + ROWS * cols;
+    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::reach_of((bytes - relations) / cols).is_some()
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
@@ -234,6 +243,8 @@ struct Found<'a> {
 pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
+    /// Those of the pawn pairs, if the net has them.
+    pub(crate) pairs: Option<pairs::Pairs>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -259,8 +270,8 @@ impl Rows {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
-        if rows != ROWS || b.len() != HEADER + rows * cols {
-            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows", b.len()));
+        if rows < ROWS || b.len() != HEADER + rows * cols || !known_len(b.len(), cols) {
+            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows alone or with pawn pairs", b.len()));
         }
         if !ON || cols != COLS {
             let has = if ON { format!("rows of {COLS}") } else { "no relation inputs".into() };
@@ -307,7 +318,8 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        Ok(Rows { w })
+        let pairs = if b.len() > ROWS * COLS { Some(pairs::Pairs::from_bytes(&b[ROWS * COLS..], slot)?) } else { None };
+        Ok(Rows { w, pairs })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -316,26 +328,35 @@ impl Rows {
     /// Both must be valid; they may be the same.
     #[inline(always)]
     unsafe fn sum(&self, src: *const Extra, dst: *mut Extra, l: Found) {
-        let w = self.w.as_ptr() as *const u8;
-        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-        // SAFETY: the rows are `COLS` bytes each (`Lists`), and the CPU features are checked or the build's.
-        unsafe {
-            if crate::nnue::head::kernels::pw512() != 0 {
-                sum512(w, src, dst, l)
-            } else {
-                sum256(w, src, dst, l)
-            }
+        // SAFETY: the rows are `COLS` bytes each (`Lists`).
+        unsafe { sum(self.w.as_ptr() as *const u8, src, dst, l) }
+    }
+}
+
+/// `dst = src - Σ subs + Σ adds` (wrapping), the rows at `w`.
+///
+/// # Safety
+/// Both must be valid, and `COLS` bytes at each place of `l`; they may be the same.
+#[inline(always)]
+unsafe fn sum(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    // SAFETY: per the caller, and the CPU features are checked or the build's.
+    unsafe {
+        if crate::nnue::head::kernels::pw512() != 0 {
+            sum512(w, src, dst, l)
+        } else {
+            sum256(w, src, dst, l)
         }
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: the rows are `COLS` bytes each (`Lists`); NEON is baseline.
-        unsafe {
-            sum_neon(w, src, dst, l)
-        }
-        #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
-        // SAFETY: per the caller.
-        unsafe {
-            sum_plain(w, src, dst, l)
-        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: per the caller; NEON is baseline.
+    unsafe {
+        sum_neon(w, src, dst, l)
+    }
+    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
+    // SAFETY: per the caller.
+    unsafe {
+        sum_plain(w, src, dst, l)
     }
 }
 
@@ -1409,7 +1430,7 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
 
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::nnue::{evaluate_acc, Active, Network, NnueState};
     use crate::tt::splitmix64;
@@ -1430,9 +1451,14 @@ mod tests {
         b
     }
 
-    fn seal(b: &mut [u8], net: &[u8]) {
+    pub(super) fn seal(b: &mut [u8], net: &[u8]) {
         let sum = adler32([net, &b[HEADER..]]);
         b[12..16].copy_from_slice(&sum.to_le_bytes());
+    }
+
+    /// Rows of values up to `most` for the net `net`.
+    pub(super) fn random_file(net: &[u8], most: i64) -> Vec<u8> {
+        file(net, |r, c| value(r, c, most))
     }
 
     /// A value in -most..=most that looks random.
@@ -1607,7 +1633,7 @@ mod tests {
     }
 
     /// Evaluates the board as it stands and compares with a fresh state's and with the sums from the definition.
-    fn check(net: &Arc<Network>, board: &Board) -> i32 {
+    pub(super) fn check(net: &Arc<Network>, board: &Board) -> i32 {
         let e = board.nnue.as_ref().unwrap().evaluate_board(board);
         assert_eq!(e, NnueState::<Active>::new(net.clone(), board).evaluate_board(board));
         let all = net.refresh_with_relations(board);
@@ -1732,6 +1758,17 @@ mod tests {
                     }
                     for ray in rays.values() {
                         attacks[code][a].iter_mut().zip(ray).for_each(|(s, x)| *s += x);
+                    }
+                }
+            }
+            // Half of what each of its pairs adds goes to a pawn: 15 at most, one on a square.
+            if rows.len() > ROWS * COLS {
+                let of = pairs::tests::by_pawn(&rows[ROWS * COLS..]);
+                for (code, a, near) in of {
+                    for (c, s) in attacks[code][a].iter_mut().enumerate() {
+                        let mut v: Vec<i32> = near.iter().map(|on_square| on_square.iter().map(|&r| (sign * rows[ROWS * COLS + r * 2 * COLS + c] as i8 as i32).max(0)).max().unwrap()).collect();
+                        v.sort_unstable_by_key(|&x| -x);
+                        *s += (v.iter().take(15).sum::<i32>() + 1) / 2;
                     }
                 }
             }

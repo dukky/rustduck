@@ -36,6 +36,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::hugemem::HugeBuf;
+use crate::rel::pairs::{Lists as PairLists, Pairs, Pawns};
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
@@ -1502,6 +1503,12 @@ impl Network {
         }
     }
 
+    /// The rows of the pawn pairs, of a net trained with them (`crate::rel::pairs`).
+    #[inline(always)]
+    pub(crate) fn pairs(&self) -> Option<&Pairs> {
+        self.rel.as_ref()?.pairs.as_ref()
+    }
+
     /// Both accumulators from scratch, with what the relations add.
     #[cfg(test)]
     pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
@@ -1571,12 +1578,23 @@ impl Accumulator {
                 }
             }
         }
+        if let Some(pairs) = net.pairs() {
+            for (pi, k) in ctx.iter().enumerate() {
+                pairs.replace(&mut acc.v[pi], &[0; 2], &pawns(&board.bb.pieces), pi, k.flip);
+            }
+        }
         acc
     }
 }
 
 /// Piece bitboards, `[colour][kind]` (as `BoardBB::pieces`).
 type PieceBBs = [[u64; 6]; 2];
+
+/// The pawns among them, by colour.
+#[inline(always)]
+fn pawns(bb: &PieceBBs) -> Pawns {
+    [bb[0][PieceType::Pawn as usize], bb[1][PieceType::Pawn as usize]]
+}
 
 /// Finny-table entry: the accumulator of one perspective in one king
 /// context for the pieces in `bb`. Refreshing applies only the difference
@@ -1586,6 +1604,9 @@ type PieceBBs = [[u64; 6]; 2];
 struct CacheEntry {
     acc: [i16; H],
     bb: PieceBBs,
+    /// The pawns whose pairs `acc` holds (nets with pawn pairs). Not always those of `bb`, which a refresh may leave
+    /// as they are.
+    paired: Pawns,
 }
 
 /// Refresh perspective `persp` in king context `k` for the position `bb`
@@ -1841,6 +1862,9 @@ struct Slot {
     delta: Delta,
     ctx: [KingCtx; 2],
     refresh: [bool; 2],
+    /// Nets with pawn pairs: whether the move changed the pawns, and then those before and after it.
+    pawned: bool,
+    pawns: [Pawns; 2],
     /// Which perspectives of this ply's accumulator are computed (bit `pi`).
     valid: Cell<u8>,
     /// Whether an update started from the last accumulator evaluated at this
@@ -1861,6 +1885,8 @@ impl Slot {
         delta: Delta::EMPTY,
         ctx: [KingCtx::ZERO; 2],
         refresh: [false; 2],
+        pawned: false,
+        pawns: [[0; 2]; 2],
         valid: Cell::new(0),
         wanted: Cell::new(true),
         related: Cell::new(false),
@@ -1902,6 +1928,8 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// `L::REFRESH`.
     cache: RefCell<HugeBuf<CacheEntry>>,
     rel: RefCell<crate::rel::State>,
+    /// Whether the net has pawn pairs.
+    paired: bool,
     _layout: PhantomData<L>,
 }
 
@@ -1924,6 +1952,7 @@ impl<L: Layout> NnueState<L> {
         v.push(Slot::EMPTY);
         let mut s = Self {
             rel: RefCell::new(crate::rel::State::new(net.rel.is_some())),
+            paired: net.pairs().is_some(),
             net,
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
@@ -2001,6 +2030,16 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        if self.paired {
+            // A capture, promotions included, has its victim in lane 2, castling a rook.
+            let pawn = |lane: u32| (slot.delta.feats[0] >> (16 * lane + 6) & 0x3ff) as usize % 6 == PieceType::Pawn as usize;
+            slot.pawned = pawn(1) || slot.delta.n > 2 && pawn(2);
+            if slot.pawned {
+                let mut bb = [[0; 6]; 2];
+                bb_after(board, &slot.delta, &mut bb);
+                slot.pawns = [pawns(&board.bb.pieces), pawns(&bb)];
+            }
+        }
         if crate::rel::ON {
             slot.related.set(false);
             slot.strangers.set(0);
@@ -2268,6 +2307,10 @@ impl<L: Layout> NnueState<L> {
 /// Both perspectives, as bits (`Slot::valid`, `pis` of `apply_delta_with`).
 const BOTH: u8 = 3;
 
+/// One perspective's sums, aligned as in `Accumulator`.
+#[repr(C, align(64))]
+struct Sums([i16; H]);
+
 /// Where a pending ply's update reads its record and writes its accumulator.
 struct Dst<'a> {
     m: &'a Slot,
@@ -2434,6 +2477,14 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let half = if persp == stm { 0 } else { 1 };
         if L::REFRESH && dst.m.refresh[pi] {
             let mut c = cache.borrow_mut();
+            if let Some(pairs) = net.pairs() {
+                // The entry's pairs first; then its pieces, whose rows alone the refresh knows.
+                let (e, now) = (&mut c[pi * 2 * L::KB + k.slot()], pawns(&m.bb));
+                if e.paired != now {
+                    pairs.replace(&mut e.acc, &e.paired, &now, pi, k.flip);
+                    e.paired = now;
+                }
+            }
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if const { R::NARROW && !R::LO2 } {
                 let e = &mut c[pi * 2 * L::KB + k.slot()];
@@ -2465,7 +2516,20 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         }
         let f = |lane: usize| R::get(net, d.row(pi, lane, k));
         let (a0, s0) = (f(0), f(1));
-        let (s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
+        let (mut s, o) = (&src.v[pi], &mut dst.acc.v[pi]);
+        let mut paired = std::mem::MaybeUninit::<Sums>::uninit();
+        if m.pawned {
+            if let Some(pairs) = net.pairs() {
+                let mut l = PairLists::new();
+                if pairs.diff(&m.pawns[0], &m.pawns[1], pi, k.flip, &mut l) {
+                    // SAFETY: `H` aligned values each; `apply` writes all of `paired`.
+                    s = unsafe {
+                        pairs.apply(s.as_ptr(), paired.as_mut_ptr() as *mut i16, &l);
+                        &(*paired.as_ptr()).0
+                    };
+                }
+            }
+        }
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;

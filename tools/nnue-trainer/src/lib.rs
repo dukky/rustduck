@@ -76,6 +76,7 @@ pub mod batch;
 pub mod packed;
 pub mod attacks;
 mod outfit;
+pub mod pairs;
 pub mod pawns;
 pub mod rel;
 mod remap;
@@ -1260,6 +1261,7 @@ impl Shape {
     }
     /// `--rel` (pairwise heads only): the relation rows (`rel.rs`), after the threat rows.
     pub fn rel_len(&self) -> usize {
+        assert!(!self.pw() || !pairs::on() || 2 * rel::width(self.h) == self.h, "--pawn-pairs needs --rel-width of half the columns");
         if self.pw() { rel::rows() * rel::width(self.h) } else { 0 }
     }
     pub fn rel_off(&self) -> usize {
@@ -3624,10 +3626,14 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     if let Some(c) = val("--rel-clip") {
         rel::set_clip(c.parse().expect("--rel-clip"));
     }
+    // `--pawn-pairs R`: rows for pairs of pawns at most R files apart (`pairs.rs`), behind the relation rows.
+    let reach = val("--pawn-pairs").map_or(0, |v| v.parse().expect("--pawn-pairs"));
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
     rel::set_xray(xray);
+    assert!(reach == 0 || mode == 2 && width > 0 && !xray, "--pawn-pairs needs --rel full, --rel-width of half the columns, and no --xray");
+    pairs::set(reach);
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
@@ -3680,7 +3686,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:127:p7"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3694,9 +3700,26 @@ mod tests {
     #[ignore = "run by relations_gradients_and_files in a child process"]
     fn relations_child() {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
+        let (m, reach) = m.split_once(":p").unwrap_or((&m, "0"));
+        pairs::set(reach.parse().unwrap());
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
         rel::set_xray(v.len() > 3);
+        if reach == "1" {
+            // The pawn pairs of the fixture, which the engine's test reads too.
+            for line in include_str!("../../../scripts/diag/pawn-pairs/fixture.txt").lines() {
+                let parts: Vec<&str> = line.split('|').collect();
+                let r = encode(&format!("{} | 0 | 0.5", parts[0])).unwrap();
+                let mut x = rel::Rels::NONE;
+                rel::fill(&decode(&r, 0.5, 8, false, KingLayout::by_name("kb64-a")), &mut x);
+                for p in 0..2 {
+                    let mut got: Vec<usize> = x.f[p][..x.n].iter().filter(|&&f| f as usize >= rel::FULL).map(|&f| f as usize - rel::FULL).collect();
+                    got.sort();
+                    let want: Vec<usize> = parts[1 + p].split_whitespace().flat_map(|x| { let k: usize = x.parse().unwrap(); [2 * k, 2 * k + 1] }).collect();
+                    assert_eq!(got, want, "{line}, side {p}");
+                }
+            }
+        }
         if rel::xray() {
             // The triples through a blocker of the fixture, which the engine's test reads too.
             assert_eq!(rel::rows(), rel::FULL + rel::XRAY);
@@ -3731,7 +3754,8 @@ mod tests {
             vec![f(1, 1, 36 ^ 56, 0, 0, 51 ^ 56), f(0, 0, 43 ^ 56, 1, 1, 36 ^ 56), f(0, 5, 59 ^ 56, 0, 0, 51 ^ 56)],
         ];
         want.iter_mut().for_each(|v| v.sort());
-        assert_eq!(list(&decode(&r, 0.5, 8, false, NO_BUCKETS)), want);
+        let got = list(&decode(&r, 0.5, 8, false, NO_BUCKETS));
+        assert_eq!(got.map(|v| v.into_iter().filter(|&f| !pairs::on() || (f as usize) < rel::FULL).collect::<Vec<_>>()), want);
         // A position and its colour-swapped, rank-flipped twin (the other side to move) agree;
         // a file-mirrored board gives the same under a mirroring layout with the king on the other half.
         for (a, b) in [
@@ -3751,6 +3775,9 @@ mod tests {
         rel::tests::plan_matches_a_sort(&rels);
         // Gradient against finite differences, and the batch trainer against the reference.
         for (h, buckets, kl, factorise) in [(64, 8, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb4"), true)] {
+            if pairs::on() {
+                rel::set(v[0], h / 2);
+            }
             let sh = Shape { h, buckets, kb: kl.kb(), hd: 2 };
             let fac = Fac::new(sh, factorise);
             let mut rng = Rng::new(13);
@@ -3775,7 +3802,14 @@ mod tests {
                 let mut on: Vec<usize> = (ro..n).filter(|&i| g[i].abs() > 1e-6).collect();
                 assert!(on.len() > 100, "{}", on.len());
                 on.sort_by(|a, b| g[*b].abs().total_cmp(&g[*a].abs()));
-                for &i in &on[..20] {
+                // The largest of all, and with pawn pairs of theirs, left and right.
+                let mut some = on[..20].to_vec();
+                for right in [false, true].into_iter().take(2 * pairs::on() as usize) {
+                    let theirs = on.iter().filter(|&&i| (i - ro) / rel::width(h) >= rel::FULL && rel::right((i - ro) / rel::width(h)) == right);
+                    some.extend(theirs.take(20));
+                }
+                assert_eq!(some.len(), if pairs::on() { 60 } else { 20 });
+                for &i in &some {
                     let (mut a, mut b) = (p.clone(), p.clone());
                     a[i] += 4e-3;
                     b[i] -= 4e-3;
