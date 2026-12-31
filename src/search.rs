@@ -2221,7 +2221,8 @@ fn negamax(
             LastHalfmove::PlayOn => {}
         }
     }
-    let (mut alpha, mut floor) = (alpha, -INF);
+    // At clock 99 with a quiet move at hand no report below the draw is true, whatever the window.
+    let (mut alpha, mut floor) = (alpha, if can_draw { 0 } else { -INF });
     if alpha < 0 && (can_draw || upcoming_repetition(board, rep_stack, key, search, ply)) {
         if beta <= 0 {
             return 0;
@@ -3252,6 +3253,9 @@ fn quiescence(
                 LastHalfmove::CanDraw => can_draw = true,
                 LastHalfmove::PlayOn => {}
             }
+        }
+        if can_draw {
+            floor = 0; // whatever the window: no report below the draw is true
         }
         // Fail-soft floor: a forced draw is available when the repetition check
         // (or clock 99) raised alpha to 0, so the node never scores below it.
