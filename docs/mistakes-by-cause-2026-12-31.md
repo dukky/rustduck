@@ -39,3 +39,8 @@ every figure is weighted back, so it speaks of all such turns. **Set aside at th
 **Could the net express it?** Today's net adds up piece placements by king zone and attack relations between pairs, then a small head. It cannot tie two relations to the same piece, and has no notion of routes, plans or fortresses.
 
 **Machine.** One small server, at most 10 hours.
+
+**Added 31 Dec 10:40 UTC, after the exploratory part's value errors and before any set-aside turn was looked at:**
+- *Second, larger check of the value.* 31,446 positions inside our search trees with values of both judges (`net-gain-1229`) and of our 5,000-node search with the same net (`value-ceiling-1230`), openings from another book. Nobody has sorted these by the groups below. Same cells, same formula, interval by opening. These are positions a search visits, many of them odd, so a group must hold on the set-aside turns or here with the same sign in the other.
+- *Judges' noise.* A quarter of the squared error is the judges disagreeing with one another. Beside the square stands the product (ours - judge 1) x (ours - judge 2), which such noise does not raise.
+- *Tested on the set-aside part:* the groups with z of 2 or more on the exploratory part (`confirm.py` picks them), the three busy-defender groups and the pins whatever their z, and the planted group. Holm over all of these.
