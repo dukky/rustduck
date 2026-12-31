@@ -1,0 +1,6 @@
+AidOn=0 50 nodes to depth: +0.0% +-0.0
+AidOn=1,AidNodes=100 50 nodes to depth: -18.0% +-14.9
+AidOn=1,AidNodes=100,AidSide=1 50 nodes to depth: +10.0% +-14.0
+AidOn=1,AidNodes=100,AidSide=2 50 nodes to depth: -11.5% +-12.2
+AidOn=1,AidNodes=100,AidSide=3 50 nodes to depth: -2.4% +-17.3
+AidOn=1,AidNodes=100,AidBlend=7 50 nodes to depth: -1.6% +-10.9

@@ -1,0 +1,3 @@
+#!/bin/bash
+# qcg.sh NAME START ROUNDS NODES "options": the change against the same binary with it off
+cd ~/valceil; mkdir -p gq; ./fc-val -engine name=$1 cmd=./qc-eng $5 -engine name=base cmd=./qc-eng -each proto=uci tc=inf nodes=$4 option.Hash=16 option.Threads=1 -openings file=$HOME/netgain/UHO.epd format=epd order=random start=$2 -srand 1230 -rounds $3 -games 2 -repeat -concurrency 4 -recover -ratinginterval 0 -draw movenumber=40 movecount=8 score=10 -resign movecount=3 score=600 -pgnout file=gq/$1-$2.pgn append=false > gq/$1-$2.log 2>&1; grep -E "^(Elo|Games|Ptnml)" gq/$1-$2.log | tail -3

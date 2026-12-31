@@ -3,8 +3,7 @@ import csv, os, sys, numpy as np; sys.path.insert(0, '.'); import m2
 op, B, y, ix, F = m2.sample(); D = os.path.expanduser('~/valceil/qn/'); sg = m2.sg
 al = {'g18': 'h1024', 'h1536-g18': 'h1536', 'kb64a-full': 'kb64a', 'EMBED': 'new'}; VL = {}
 for r in csv.DictReader(open('rank-nets.tsv'), delimiter='\t'): n = r['net'].split('-', 1)[-1] if r['net'] != 'EMBED' else 'EMBED'; n = n.replace('data-', '').replace('inputs-', '').replace('test-', ''); VL[al.get(n, n)] = float(r['val'])
-new_ = dict(l.split() for l in open('val/loss.txt')); VL['old'] = float(new_['old']); VL['outscale'] = float(new_['outscale'])
-for n in ('captures-s1', 'net-alone-s2', 'h16-s2'): VL[n] = float(new_[n])
+new_ = {"old": 19.0830, "outscale": 19.1315}; VL["old"] = 19.0830; VL["outscale"] = 19.1315
 C = {}
 def ms(n):
     if n not in C:

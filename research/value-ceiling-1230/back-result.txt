@@ -1,0 +1,18 @@
+stand pat, all: 26407; today 415; quiescence 122; share of (value - bound): 0.5: 645 0.75: 503 0.9: 446 1: 415 1.1: 391 1.25: 363 1.5: 336 ; + constant 346 ; + theirs hanging 299 ; + sound capture 256 ; mean truth - value 144
+stand pat, no sound capture: 11384; today 153; quiescence 153; share of (value - bound): 0.5: 243 0.75: 182 0.9: 161 1: 153 1.1: 149 1.25: 148 1.5: 160 ; + constant 152 ; + theirs hanging 152 ; + sound capture 152 ; mean truth - value 40
+stand pat, sound capture: 15023; today 614; quiescence 99; share of (value - bound): 0.5: 949 0.75: 747 0.9: 661 1: 614 1.1: 574 1.25: 526 1.5: 469 ; + constant 365 ; + theirs hanging 334 ; + sound capture 334 ; mean truth - value 222
+reverse futility, all: 28810; today 422; quiescence 109; share of (value - bound): 0.5: 799 0.75: 570 0.9: 472 1: 422 1.1: 381 1.25: 337 1.5: 299 ; + constant 295 ; + theirs hanging 250 ; + sound capture 217 ; mean truth - value 186
+reverse futility, no sound capture: 9597; today 173; quiescence 172; share of (value - bound): 0.5: 354 0.75: 232 0.9: 190 1: 173 1.1: 165 1.25: 165 1.5: 195 ; + constant 166 ; + theirs hanging 166 ; + sound capture 166 ; mean truth - value 61
+reverse futility, sound capture: 19213; today 545; quiescence 78; share of (value - bound): 0.5: 1021 0.75: 738 0.9: 613 1: 545 1.1: 489 1.25: 422 1.5: 351 ; + constant 271 ; + theirs hanging 243 ; + sound capture 243 ; mean truth - value 248
+stand pat cut though lost: 5.9% of nodes, cost 27.2; not cut though won: 14.0%, cost 296.5, of it left after quiescence 47.5; quiescence over, truth under 12.8
+   cut 0-25 above: 21% of cuts, wrong 28.1%, cost 13.1
+   cut 25-50 above: 13% of cuts, wrong 14.4%, cost 6.0
+   cut 50-100 above: 18% of cuts, wrong 8.9%, cost 5.6
+   cut 100-200 above: 18% of cuts, wrong 3.4%, cost 2.1
+   cut 200-9999 above: 30% of cuts, wrong 0.5%, cost 0.4
+reverse futility cut though lost: 1.3% of nodes, cost 6.3; not cut though won: 21.4%, cost 433.2, of it left after quiescence 43.0; quiescence over, truth under 13.2
+   cut 0-25 above: 0% of cuts, wrong 0.0%, cost 0.0
+   cut 25-50 above: 4% of cuts, wrong 9.0%, cost 1.0
+   cut 50-100 above: 19% of cuts, wrong 4.9%, cost 2.8
+   cut 100-200 above: 31% of cuts, wrong 1.8%, cost 1.8
+   cut 200-9999 above: 46% of cuts, wrong 0.3%, cost 0.6

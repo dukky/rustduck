@@ -1,0 +1,184 @@
+
+stand pat: 45025 nodes; squared error x1e4 of the value 591, after a rescaling that knows the bound 469; of the quiescence value 144
+  own five entries, new weights                    less  +0.1 +-0.1%
+  larger tables (pawn, own, their pieces)          less  +0.0 +-0.1%
+  move two back; last two moves                    less  +0.0 +-0.1%
+  threatened pieces                                less  +0.1 +-0.1%
+  material                                         less  -0.0 +-0.0%
+  pawns and kings                                  less  +0.0 +-0.0%
+  exact position                                   less  -0.0 +-0.0%
+  learning from captures too                       less  +1.1 +-0.3%
+  learning from quiescence                         less  +1.0 +-0.2%
+  all tables                                       less  +2.0 +-0.4%
+  ancestors: errors known to the hash table        less  +0.3 +-0.1%
+  ancestors: their values                          less  +0.4 +-0.1%
+  last sibling, last at this ply                   less  +2.3 +-0.4%
+  fifty-move count                                 less  +0.1 +-0.1%
+  all of these                                     less  +4.4 +-0.5%
+  shuffled (control)                               less  -0.2 +-0.1%
+  threats: capture there, ours and theirs hanging  less +15.6 +-0.8%
+  trees on everything                              less +23.4 +-1.0%
+  trees on the rescaling alone                     less  +0.6 +-0.3%
+
+stand pat, no sound capture: 19518 nodes; squared error x1e4 of the value 148, after a rescaling that knows the bound 147; of the quiescence value 158
+  own five entries, new weights                    less  +0.3 +-0.3%
+  larger tables (pawn, own, their pieces)          less  +0.4 +-0.3%
+  move two back; last two moves                    less  -0.0 +-0.3%
+  threatened pieces                                less  -0.1 +-0.1%
+  material                                         less  -0.2 +-0.1%
+  pawns and kings                                  less  -0.0 +-0.1%
+  exact position                                   less  -0.0 +-0.0%
+  learning from captures too                       less  +0.2 +-0.2%
+  learning from quiescence                         less  +0.2 +-0.2%
+  all tables                                       less  +0.5 +-0.5%
+  ancestors: errors known to the hash table        less  +0.1 +-0.2%
+  ancestors: their values                          less  +0.0 +-0.1%
+  last sibling, last at this ply                   less  -0.1 +-0.2%
+  fifty-move count                                 less  -0.1 +-0.1%
+  all of these                                     less  +0.3 +-0.6%
+  shuffled (control)                               less  -0.4 +-0.2%
+  threats: capture there, ours and theirs hanging  less  +0.1 +-0.1%
+  trees on everything                              less  -2.4 +-1.2%
+  trees on the rescaling alone                     less  -3.0 +-1.1%
+
+reverse futility (value not hopeless): 41903 nodes; squared error x1e4 of the value 478, after a rescaling that knows the bound 344; of the quiescence value 130
+  own five entries, new weights                    less  -0.0 +-0.1%
+  larger tables (pawn, own, their pieces)          less  -0.0 +-0.0%
+  move two back; last two moves                    less  +0.0 +-0.1%
+  threatened pieces                                less  +0.3 +-0.2%
+  material                                         less  -0.1 +-0.1%
+  pawns and kings                                  less  +0.0 +-0.1%
+  exact position                                   less  +0.0 +-0.0%
+  learning from captures too                       less  +3.0 +-0.5%
+  learning from quiescence                         less  +0.2 +-0.1%
+  all tables                                       less  +4.1 +-0.6%
+  ancestors: errors known to the hash table        less  +0.2 +-0.1%
+  ancestors: their values                          less  +0.1 +-0.1%
+  last sibling, last at this ply                   less  +5.6 +-0.6%
+  fifty-move count                                 less  +0.1 +-0.1%
+  all of these                                     less  +8.7 +-0.8%
+  shuffled (control)                               less  -0.1 +-0.1%
+  threats: capture there, ours and theirs hanging  less +23.4 +-1.2%
+  trees on everything                              less +31.8 +-1.2%
+  trees on the rescaling alone                     less  +2.2 +-0.5%
+
+reverse futility, no sound capture: 15874 nodes; squared error x1e4 of the value 162, after a rescaling that knows the bound 158; of the quiescence value 180
+  own five entries, new weights                    less  +0.1 +-0.3%
+  larger tables (pawn, own, their pieces)          less  +0.1 +-0.3%
+  move two back; last two moves                    less  +0.1 +-0.4%
+  threatened pieces                                less  -0.1 +-0.2%
+  material                                         less  -0.2 +-0.2%
+  pawns and kings                                  less  -0.0 +-0.2%
+  exact position                                   less  -0.0 +-0.0%
+  learning from captures too                       less  -0.1 +-0.2%
+  learning from quiescence                         less  +0.2 +-0.2%
+  all tables                                       less  +0.5 +-0.6%
+  ancestors: errors known to the hash table        less  +0.0 +-0.1%
+  ancestors: their values                          less  +0.1 +-0.2%
+  last sibling, last at this ply                   less  -0.1 +-0.3%
+  fifty-move count                                 less  -0.1 +-0.2%
+  all of these                                     less  +0.3 +-0.7%
+  shuffled (control)                               less  -0.7 +-0.3%
+  threats: capture there, ours and theirs hanging  less  -0.0 +-0.1%
+  trees on everything                              less  -1.6 +-1.4%
+  trees on the rescaling alone                     less  -3.7 +-1.3%
+
+stand pat: 45025 nodes, 58.6% cut; cost of wrong answers per 100 nodes
+  today                                             87.52  less  +0.0 +-0.0%
+  rescaled                                          90.74  less  -3.7 +-2.1%
+  own five entries, new weights                     89.98  less  -2.8 +-2.2%
+  larger tables (pawn, own, their pieces)           90.65  less  -3.6 +-2.2%
+  move two back; last two moves                     90.13  less  -3.0 +-2.2%
+  threatened pieces                                 92.14  less  -5.3 +-2.4%
+  material                                          90.25  less  -3.1 +-2.1%
+  pawns and kings                                   90.55  less  -3.5 +-2.2%
+  exact position                                    90.74  less  -3.7 +-2.1%
+  learning from captures too                        91.86  less  -5.0 +-2.6%
+  learning from quiescence                          90.86  less  -3.8 +-2.4%
+  all tables                                        93.05  less  -6.3 +-2.7%
+  ancestors: errors known to the hash table         90.05  less  -2.9 +-2.0%
+  ancestors: their values                           90.12  less  -3.0 +-2.6%
+  last sibling, last at this ply                    92.63  less  -5.8 +-2.6%
+  fifty-move count                                  91.21  less  -4.2 +-2.4%
+  all of these                                      92.84  less  -6.1 +-3.1%
+  shuffled (control)                                91.61  less  -4.7 +-2.2%
+  threats: capture there, ours and theirs hanging  107.73  less -23.1 +-4.3%
+  trees on everything                              103.22  less -17.9 +-4.0%
+
+stand pat, no sound capture: 19518 nodes, 58.3% cut; cost of wrong answers per 100 nodes
+  today                                            102.97  less  +0.0 +-0.0%
+  rescaled                                         105.64  less  -2.6 +-2.2%
+  own five entries, new weights                    104.41  less  -1.4 +-2.7%
+  larger tables (pawn, own, their pieces)          104.79  less  -1.8 +-2.6%
+  move two back; last two moves                    102.75  less  +0.2 +-2.2%
+  threatened pieces                                105.73  less  -2.7 +-2.4%
+  material                                         104.96  less  -1.9 +-2.2%
+  pawns and kings                                  105.45  less  -2.4 +-2.2%
+  exact position                                   105.64  less  -2.6 +-2.2%/home/ubuntu/valceil/foretell.py:65: RuntimeWarning: Mean of empty slice
+  d = se - beta; print(nm, *[f'{lo}-{hi}: {np.clip(v - beta, -500, 500)[w & (d >= lo) & (d < hi)].mean():.0f}/{np.median((v - beta)[w & (d >= lo) & (d < hi)]):.0f}' for lo, hi in ((0, 25), (25, 50), (50, 100), (100, 200), (200, 400), (400, 1500))])
+/home/ubuntu/valceil/ve/lib/python3.12/site-packages/numpy/_core/_methods.py:136: RuntimeWarning: invalid value encountered in scalar divide
+  ret = ret.dtype.type(ret / rcount)
+/home/ubuntu/valceil/ve/lib/python3.12/site-packages/numpy/_core/fromnumeric.py:4110: RuntimeWarning: Mean of empty slice
+  return _methods._mean(a, axis=axis, dtype=dtype,
+
+  learning from captures too                       105.74  less  -2.7 +-3.1%
+  learning from quiescence                         104.59  less  -1.6 +-2.8%
+  all tables                                       103.37  less  -0.4 +-3.1%
+  ancestors: errors known to the hash table        105.72  less  -2.7 +-2.4%
+  ancestors: their values                          104.89  less  -1.9 +-2.4%
+  last sibling, last at this ply                   105.10  less  -2.1 +-2.4%
+  fifty-move count                                 105.58  less  -2.5 +-2.5%
+  all of these                                     102.91  less  +0.1 +-3.1%
+  shuffled (control)                               106.30  less  -3.2 +-2.7%
+  threats: capture there, ours and theirs hanging  105.17  less  -2.1 +-2.5%
+  trees on everything                              101.47  less  +1.5 +-3.8%
+
+reverse futility (value not hopeless): 41903 nodes, 68.8% cut; cost of wrong answers per 100 nodes
+  today                                              6.98  less  +0.0 +-0.0%
+  rescaled                                           6.66  less  +4.5 +-5.5%
+  own five entries, new weights                      6.65  less  +4.7 +-5.6%
+  larger tables (pawn, own, their pieces)            6.62  less  +5.2 +-5.5%
+  move two back; last two moves                      6.65  less  +4.7 +-5.6%
+  threatened pieces                                  6.72  less  +3.7 +-7.0%
+  material                                           6.62  less  +5.1 +-5.4%
+  pawns and kings                                    6.76  less  +3.1 +-5.6%
+  exact position                                     6.66  less  +4.5 +-5.5%
+  learning from captures too                         6.19  less +11.3 +-7.6%
+  learning from quiescence                           6.79  less  +2.7 +-5.7%
+  all tables                                         6.44  less  +7.7 +-10.2%
+  ancestors: errors known to the hash table          6.57  less  +5.8 +-5.5%
+  ancestors: their values                            6.67  less  +4.5 +-5.4%
+  last sibling, last at this ply                     6.96  less  +0.3 +-10.2%
+  fifty-move count                                   6.69  less  +4.0 +-5.5%
+  all of these                                       6.28  less +10.0 +-10.6%
+  shuffled (control)                                 6.81  less  +2.3 +-6.0%
+  threats: capture there, ours and theirs hanging   10.25  less -46.9 +-22.2%
+  trees on everything                                8.09  less -15.9 +-15.3%
+
+reverse futility, no sound capture: 15874 nodes, 60.5% cut; cost of wrong answers per 100 nodes
+  today                                              9.63  less  +0.0 +-0.0%
+  rescaled                                           9.73  less  -1.0 +-4.1%
+  own five entries, new weights                      9.90  less  -2.8 +-5.6%
+  larger tables (pawn, own, their pieces)            9.90  less  -2.9 +-5.6%
+  move two back; last two moves                      9.82  less  -2.1 +-4.8%
+  threatened pieces                                  9.88  less  -2.7 +-4.7%
+  material                                           9.97  less  -3.6 +-4.8%
+  pawns and kings                                   10.12  less  -5.1 +-5.9%
+  exact position                                     9.73  less  -1.0 +-4.1%
+  learning from captures too                         9.78  less  -1.6 +-6.1%
+  learning from quiescence                           9.52  less  +1.1 +-3.9%
+  all tables                                         9.68  less  -0.6 +-6.8%
+  ancestors: errors known to the hash table          9.84  less  -2.3 +-4.7%
+  ancestors: their values                            9.66  less  -0.4 +-6.0%
+  last sibling, last at this ply                     9.40  less  +2.4 +-6.1%
+  fifty-move count                                   9.82  less  -2.0 +-5.4%
+  all of these                                       9.36  less  +2.8 +-7.3%
+  shuffled (control)                                10.15  less  -5.4 +-7.8%
+  threats: capture there, ours and theirs hanging    9.80  less  -1.8 +-4.3%
+  trees on everything                               11.26  less -16.9 +-13.7%
+
+score handed back by a cut: mean truth above the bound, by the value above the bound (centipawns), and squared error of handing back beta + share x (value - beta)
+stand pat 0-25: 80/14 25-50: 139/57 50-100: 194/129 100-200: 285/263 200-400: 400/502 400-1500: 493/882
+    0: 1366.0 0.25: 904.0 0.5: 644.9 0.75: 503.1 1.0: 415.3
+reverse futility 0-25: nan/nan 25-50: 170/87 50-100: 201/135 100-200: 287/257 200-400: 404/497 400-1500: 490/904
+    0: 1749.1 0.25: 1167.5 0.5: 798.9 0.75: 569.7 1.0: 421.5

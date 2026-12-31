@@ -2,6 +2,39 @@
 
 Research branch, never merged. Follows `net-gain-2026-12-29.md` (its branch): all of the newest net's +58 comes through these two places.
 
+## Answer (31 December, 03:45 UTC)
+**A much better value at these two places would be worth +167 +-26 at 5,000 nodes a move, nearly all of it where today's value does not cut and a better one would. Nothing the engine knows at the node finds those places, beyond captures, and asking quiescence about captures lost 20 Elo. No change is proposed; what is left there needs a better net.**
+
+| arm (300 games, 5,000 nodes a move, helper 100 nodes, free) | Elo, 95% by opening |
+|---|---|
+| `full` | **+167 +-26** |
+| `q` stand pat; `r` reverse futility and razoring | +117 +-26; +86 +-29 |
+| `net`, 7% of the way (static error 16% lower, the newest net: 13%) | +60 +-28 |
+| **`missed`**: only not cutting when it should | **+130 +-28** |
+| `false`: only cutting when it should not | +50 +-26 |
+| `score`: right cuts, only the score handed back; `under`: neither cuts | -20 +-28; -1 +-27 |
+| `near`, `far`: within 50 of the threshold, beyond | +73 +-27; +81 +-27 |
+| `quiet`, `tact`: without, with a sound capture | +95 +-28; +84 +-28 |
+| `swap` (control, 100 games) | loses 98% |
+
+- By the rule only `missed` holds the gain (78% of `full`, 79 +-38 above `false`). Near and far, quiet and tactical: spread.
+- **The score a cut hands back is worth nothing** (`score`, bar +40): the study's guess that the two places share a gain through the returned score is not supported.
+- Mostly not saved nodes: `full` needs 18 +-15% fewer to depth 9, `missed` 12 +-12%. The helper sees deeper than the node; no net can do that. Upper values; only `net` is to scale.
+
+**What foretells the error (94,000 logged nodes): only captures.** Static squared error at stand pat 591, quiescence value 144. Where the mover has no sound capture (148) every table, key, ancestor, sibling, threat count, clock and all together take off +0.3 +-0.6% (stand pat) and +0.3 +-0.7% (reverse futility); bar 2%.
+Over all nodes the tables give 2.0 +-0.4% and 4.1 +-0.6%, everything 4.4 and 8.7%: that passes the letter of the bar, but it is the captures about to be made, and at as many cuts as today the cost of wrong answers does not fall (stand pat 6 +-3% worse; reverse futility 10 +-11% better, needed a clear 10%). Not built.
+An earlier table keyed on threatened pieces also took 3.8% off the error and played -4.0 [-11.9, +3.9]. King safety and the net's output blocks were seen only through the piece count and the trees, not tested by name.
+
+**Correction history:** new weights for the five entries +0.1 to +0.3%, tables 64 times larger 0.0 to +0.4%, new keys nothing. Finished at these nodes.
+
+**The built change, `QsCutMargin` (branch `value-qscut-1230`, off, bench 109426): -20.2 +-8.6, 2,000 games at 25,000 nodes. Closed.** Offline its cuts were as safe as today's (2.1% wrong against 2.0%). Counting wrong cuts misled once more, as with halved margins (-13).
+
+**A measure for the next net: none.** The candidate fixed before use (A) scatters 18.0 Elo over 30 pairs, the validation loss 10.2. The error of the quiescence value (E) 9.7, not the 3 better that were asked.
+Why M2 failed is clearer: three quarters of the static error at tree nodes is captures, which `captures-s1` learnt and quiescence settles anyway. A was meant to leave that out and is worse still: it misses the nets with attack inputs. `captures-s1` itself could not be tried (its file was not at hand), nor four other nets.
+**Training on positions from these nodes:** `pos-pilot-1222` tried it (22% of samples from the search: ordinary error +5.9%, validation loss +3.5%, failed) and `captures-s1` lost 64. This log says why: 57 to 62% of these nodes have a sound capture and would teach what quiescence knows. Untested: only the quiet ones among them. A guess, small: +0 to +5.
+
+Files: `research/value-ceiling-1230/`. Deviations from the rules are dated below.
+
 # Rules, written before any result
 ## 1. Ceiling
 `src/aid.rs`: at stand pat (quiescence) and at reverse futility nodes with razoring (null window, depth up to 7) the value the rule reads, and returns, is replaced by the score of a separate search of 200 nodes with its own hash table, histories and
