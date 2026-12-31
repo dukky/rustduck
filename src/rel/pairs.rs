@@ -362,6 +362,32 @@ pub(crate) mod tests {
         [net, &rows].concat()
     }
 
+    /// For comparing with the trainer (scripts/diag/pawn-pairs/agree.py): 2,000 positions from random games that start
+    /// at the bench positions, and this engine's evaluations.
+    #[test]
+    #[ignore = "a tool: PAIRS_NET names the file"]
+    fn agreement() {
+        let net = Arc::new(Network::from_bytes(&std::fs::read(std::env::var("PAIRS_NET").unwrap()).unwrap()).unwrap());
+        let (mut seed, mut left, mut moves) = (3, 2000, Vec::new());
+        for fen in crate::uci::BENCH_FENS.iter().cycle() {
+            let mut b = Board::new();
+            b.set_fen(fen);
+            b.attach_nnue(Some(net.clone()));
+            for _ in 0..splitmix64(&mut seed) % 30 {
+                b.generate_legal_moves(false, &mut moves);
+                if moves.is_empty() {
+                    break;
+                }
+                b.make_move(moves[(splitmix64(&mut seed) >> 1) as usize % moves.len()]);
+            }
+            println!("EVAL {} | {}", crate::tune::board_to_fen(&b), b.nnue.as_ref().unwrap().evaluate_board(&b));
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+
     #[test]
     fn numbers() {
         assert_eq!((PAIRS, set_of(0), set_of(906), set_of(1488)), ([906, 1488], None, Some(0), Some(1)));
