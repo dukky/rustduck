@@ -1,0 +1,89 @@
+1. all 35 ideas: mean -0.7, true spread 2.0 [0.6, 3.4]
+   without the three clear losers (32): mean +0.1, true spread 0.0 [0.0, 1.5]
+   point estimates above 0: 15 of 35
+   expected value given its test, prior mean -0.3, spread 1.0:
+      double singular (60+0.6)               +0.6 ± 0.9
+      slow refutation                        -0.0 ± 0.9
+      one ply less at PV                     -0.0 ± 0.9
+      stale entry, 200k and 100k pooled      +0.4 ± 0.9
+      credit for table cutoffs               -0.1 ± 0.9
+      eval margins in reductions (60+0.6)    -0.0 ± 0.9
+      follow-up history                      -0.0 ± 0.9
+      passer pushes kept, second form        -0.1 ± 0.9
+      null move by gap                       +0.2 ± 0.8
+      reverse futility follows history       -0.0 ± 0.9
+      correction by last two moves           -0.0 ± 0.9
+      eval-change history                    -0.2 ± 1.0
+      instant refutations                    -0.2 ± 0.9
+      two-ply history rebuilt                -0.1 ± 0.9
+   expected value given its test, prior mean -0.3, spread 1.5:
+      double singular (60+0.6)               +1.4 ± 1.3
+      slow refutation                        +0.3 ± 1.3
+      one ply less at PV                     +0.3 ± 1.3
+      stale entry, 200k and 100k pooled      +0.9 ± 1.1
+      credit for table cutoffs               +0.2 ± 1.3
+      eval margins in reductions (60+0.6)    +0.2 ± 1.2
+      follow-up history                      +0.2 ± 1.2
+      passer pushes kept, second form        +0.0 ± 1.3
+      null move by gap                       +0.5 ± 1.0
+      reverse futility follows history       +0.2 ± 1.2
+      correction by last two moves           +0.2 ± 1.2
+      eval-change history                    -0.1 ± 1.4
+      instant refutations                    -0.1 ± 1.3
+      two-ply history rebuilt                -0.0 ± 1.2
+2. switches played on/off in the games of the tune; kept if the estimate is above +0.5
+   prior (mean, spread)  switches  games    gain ±sd   kept  of them truly below 0   total below 0
+   -0.3, 1.0              3    25000    +0.4 ±0.9    0.9      0.2                 16%
+   -0.3, 1.0              6    25000    +0.9 ±1.3    1.8      0.5                 20%
+   -0.3, 1.0             12    25000    +1.8 ±2.2    3.5      0.9                 20%
+   -0.3, 1.0             20    25000    +2.9 ±3.2    5.9      1.6                 17%
+   -0.3, 1.0             30    25000    +4.3 ±4.3    8.8      2.4                 15%
+   -0.3, 1.0              3    50000    +0.5 ±0.8    0.8      0.1                 10%
+   -0.3, 1.0              6    50000    +1.1 ±1.3    1.6      0.3                 13%
+   -0.3, 1.0             12    50000    +2.1 ±2.1    3.2      0.5                 14%
+   -0.3, 1.0             20    50000    +3.6 ±3.0    5.3      0.9                 11%
+   -0.3, 1.0             30    50000    +5.3 ±4.1    7.8      1.3                  9%
+   -0.3, 1.5              3    25000    +1.0 ±1.4    1.0      0.2                 10%
+   -0.3, 1.5              6    25000    +2.1 ±2.0    2.0      0.3                 10%
+   -0.3, 1.5             12    25000    +4.2 ±3.1    4.0      0.7                  7%
+   -0.3, 1.5             20    25000    +6.9 ±4.3    6.7      1.1                  4%
+   -0.3, 1.5             30    25000   +10.3 ±5.6   10.0      1.6                  3%
+   -0.3, 1.5              3    50000    +1.1 ±1.4    0.9      0.1                  6%
+   -0.3, 1.5              6    50000    +2.2 ±2.0    1.9      0.2                  6%
+   -0.3, 1.5             12    50000    +4.6 ±3.0    3.8      0.4                  3%
+   -0.3, 1.5             20    50000    +7.6 ±4.2    6.3      0.6                  2%
+   -0.3, 1.5             30    50000   +11.4 ±5.5    9.5      0.9                  1%
+   -1.0, 1.5              3    25000    +0.4 ±1.0    0.6      0.2                 13%
+   -1.0, 1.5              6    25000    +0.8 ±1.5    1.2      0.3                 18%
+   -1.0, 1.5             12    25000    +1.7 ±2.2    2.5      0.6                 19%
+   -1.0, 1.5             20    25000    +2.9 ±3.1    4.2      1.1                 17%
+   -1.0, 1.5             30    25000    +4.2 ±4.3    6.2      1.6                 15%
+   -1.0, 1.5              3    50000    +0.5 ±1.0    0.6      0.1                  7%
+   -1.0, 1.5              6    50000    +1.0 ±1.4    1.1      0.2                 10%
+   -1.0, 1.5             12    50000    +2.0 ±2.1    2.2      0.3                 13%
+   -1.0, 1.5             20    50000    +3.5 ±3.0    3.8      0.6                 11%
+   -1.0, 1.5             30    50000    +5.2 ±4.0    5.6      0.9                  8%
+   the same ideas tested one by one at the same total of 50,000 games, kept above +0.5 (prior -0.3, 1.5):
+      6 ideas, 8333 games each: +1.5
+      12 ideas, 4166 games each: +2.0
+      20 ideas, 2500 games each: +2.1
+   all switched on untested, 12 ideas: -3.6
+   ordinary tune, c = a quarter of the dose: a rule worth +1 moves 0.24 c by its worth, 0.35 c by chance: z 0.71; at both ends z 1.31
+   ordinary tune, c = a quarter of the dose: a rule worth +2 moves 0.49 c by its worth, 0.35 c by chance: z 1.41; at both ends z 2.62
+   ordinary tune, c = a quarter of the dose: a rule worth +3 moves 0.73 c by its worth, 0.35 c by chance: z 2.12; at both ends z 3.92
+3. twelve switches, 50,000 games: total kept by the bar (prior -0.3, 1.5; a kept rule costs 0.2 in upkeep)
+   bar -0.5: +4.5 in games, +3.2 after upkeep, 6.6 kept, 1.8 below 0
+   bar +0.0: +4.7 in games, +3.7 after upkeep, 5.1 kept, 1.0 below 0
+   bar +0.5: +4.5 in games, +3.8 after upkeep, 3.8 kept, 0.4 below 0
+   bar +1.0: +4.0 in games, +3.4 after upkeep, 2.6 kept, 0.1 below 0
+   bar +1.5: +3.1 in games, +2.8 after upkeep, 1.7 kept, 0.0 below 0
+4. before the match: forecast +1.8 for the moves, about +0.6 for the three switches: +2.4 ± 2.2 (1 sd); measured +8.9 ± 2.6; together +5.1 ± 1.7
+   its 21 z values: mean square 2.67 (chance 1), 5 beyond 1.96, 10 under 1
+5. the first bundle, 14 rules, 50,000 games (error of each rule 0.76, one sd)
+   prior -0.3, 1.0: all on without the screen +1.1; screened +4.2, 95% of cases -0.6 to +9.7; rule by rule QuietSumOrder -0.3, FollowupOrderPct +0.3, EvalHistMul16 +0.3, TtCutCreditPct -0.1, LmpDeepStep +0.8, LmpImprovingPct +0.0, LmrTtCapture1024 +0.1, LmrSlowRefute1024 -0.0, LmrEvasion +0.4, LmrChildCorrected -0.4, NmpGapDiv +0.2, RfpHistMul -0.0, CorrWeightPair -0.0, RfpOppWorse -0.3
+   prior +0.0, 0.7: all on without the screen +2.6; screened +3.4, 95% of cases -0.9 to +8.2; rule by rule QuietSumOrder +0.0, FollowupOrderPct +0.3, EvalHistMul16 +0.3, TtCutCreditPct +0.1, LmpDeepStep +0.7, LmpImprovingPct +0.2, LmrTtCapture1024 +0.2, LmrSlowRefute1024 +0.1, LmrEvasion +0.4, LmrChildCorrected -0.1, NmpGapDiv +0.3, RfpHistMul +0.1, CorrWeightPair +0.1, RfpOppWorse +0.0
+   prior -0.3, 1.5: all on without the screen +4.4; screened +8.2, 95% of cases +1.7 to +15.6; rule by rule QuietSumOrder -0.3, FollowupOrderPct +0.8, EvalHistMul16 +0.9, TtCutCreditPct +0.2, LmpDeepStep +1.1, LmpImprovingPct +0.4, LmrTtCapture1024 +0.4, LmrSlowRefute1024 +0.3, LmrEvasion +0.8, LmrChildCorrected -0.6, NmpGapDiv +0.5, RfpHistMul +0.2, CorrWeightPair +0.2, RfpOppWorse -0.3
+6. one 1/10 net arm, 8,000 games: error of the match 1.9, of the seed 2.5 (one sd), together 3.1
+   bar +0: passes if truly 0 / +3 / +5 / +8: 50% / 83% / 94% / 99%
+   bar +3: passes if truly 0 / +3 / +5 / +8: 17% / 50% / 74% / 94%
+   bar +5: passes if truly 0 / +3 / +5 / +8: 6% / 26% / 50% / 83%
