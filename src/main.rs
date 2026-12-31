@@ -13,6 +13,7 @@ mod nnue;
 mod picklist;
 mod psqt;
 mod rel;
+mod replay;
 mod search;
 mod syzygy;
 mod tt;
@@ -1632,6 +1633,10 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        if cmd.starts_with("rpbench ") {
+            replay::bench(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("bench") {

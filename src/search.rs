@@ -1,3 +1,4 @@
+use crate::replay;
 use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP};
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
@@ -1552,6 +1553,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
 
             completed_depth = d;
+            replay::iteration(d, search.nodes);
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
             }
@@ -1895,6 +1897,7 @@ fn search_root(
         search.root_nodes = vec![0; 64 * 64];
     }
 
+    let root_id = if replay::on() { replay::rp().new_id(0) } else { 0 };
     for (idx, mv) in root_moves.iter().copied().enumerate() {
         if search.should_stop() {
             return (best_score, best_move, false);
@@ -1903,6 +1906,7 @@ fn search_root(
         let nodes_before = search.nodes;
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
+        if replay::on() { replay::rp().path[0] = mv.raw(); replay::rp().id[0] = root_id; }
         rep_stack.push(child_key);
 
         let mut score;
@@ -1928,7 +1932,7 @@ fn search_root(
             } else {
                 0
             };
-            score = -negamax(
+            score = -rp_child(
                 board,
                 depth - 1 - reduction,
                 -alpha - 1,
@@ -2051,6 +2055,113 @@ pub(crate) fn print_info(depth: i32, score: i32, nodes: u64, time_ms: u64, best:
     flush_stdout();
 }
 
+/// Hash scores are ignored where a script or a zone must be followed to its leaves.
+fn rp_no_scores() -> bool {
+    replay::on() && (replay::rp().mode == 2 || replay::rp().mode == 1 && replay::rp().var == 6)
+}
+
+pub(crate) struct ZInfo {
+    z1: u64, zl: u64, zt: u64, score: i32, se: i32, sampled: bool, weight: u32,
+}
+
+impl ZInfo {
+    /// Bit k: rule k would throw the move away. Second: which zones it touches, and whether it attacks something.
+    fn rules(&self, reached: u64, forcing: bool, idx: usize, alpha: i32) -> (u32, u32) {
+        let r = replay::rp();
+        let low = self.score <= alpha;
+        // A threat: passing costs half a pawn or more against the static score.
+        let thr = low && self.se - self.score >= 50;
+        let (o1, ol, ot) = (self.z1 & reached == 0, self.zl & reached == 0, self.zt & reached == 0);
+        let coin = r.coin(50);
+let b = [true, low, low && o1, low && ol, low && ot, low && ol && !forcing, thr, thr && ol, thr && ot && !forcing,
+            low && coin, low && idx >= 4, low && idx >= 8, false, thr && o1];
+        let mut mask = 0;
+        for (k, x) in b.iter().enumerate() { mask |= u32::from(*x) << k; }
+        (mask, u32::from(!o1) | u32::from(!ol) << 1 | u32::from(!ot) << 2 | u32::from(forcing) << 3)
+    }
+}
+
+/// What the opponent does if the side to move passes: searched as the null move is, at no charge and without a trace.
+fn free_null(board: &mut Board, depth: i32, alpha: i32, ply: usize, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, se: Option<i32>) -> Option<ZInfo> {
+    let own = &board.bb.pieces[color_index(board.side_to_move)];
+    if own[1] | own[2] | own[3] | own[4] == 0 { return None; }
+    let p = &engine.search_params;
+    let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE;
+    let (ep, clock, full, side) = (board.en_passant, board.halfmove_clock, board.fullmove_number, board.side_to_move);
+    board.en_passant = None;
+    board.side_to_move = side.opposite();
+    board.halfmove_clock = clock.saturating_add(1);
+    let child_key = null_move_hash(key, ep, &engine.zobrist);
+    rep_stack.push(child_key);
+    let (nodes, null_idx) = (search.nodes, search.null_idx);
+    search.null_idx = rep_stack.len() - 1;
+    crate::tt::FROZEN.store(true, Ordering::Relaxed);
+    replay::rp().mode = 2;
+    replay::rp().path[ply] = 1;
+    replay::rp().base = ply;
+    // Full window: the opponent must show a move, not merely stand above beta.
+    let score = -negamax(board, depth - 1 - reduction, -INF, INF, ply + 1, search, engine, rep_stack, child_key, None, false, None, true);
+    let r = replay::rp();
+    r.mode = 0;
+    crate::tt::FROZEN.store(false, Ordering::Relaxed);
+    r.cost += search.nodes - nodes;
+    search.nodes = nodes;
+    search.null_idx = null_idx;
+    rep_stack.pop();
+    (board.en_passant, board.halfmove_clock, board.fullmove_number, board.side_to_move) = (ep, clock, full, side);
+    let weight = match depth { 3..=4 => 64, 5..=7 => 16, _ => 2 };
+    let sampled = r.coin(100) && crate::tt::splitmix64(&mut r.rng) % weight == 0;
+    Some(ZInfo { z1: r.r1, zl: r.rl, zt: r.rt, score, se: se.unwrap_or(0), sampled, weight: weight as u32 })
+}
+
+/// A null-window child of a later sibling: first the scripted opponent, free of charge, then the search as it is.
+#[allow(clippy::too_many_arguments)]
+fn rp_child(board: &mut Board, depth: i32, alpha: i32, beta: i32, ply: usize, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>,
+    key: u64, prev_move: Option<Move>, allow_null: bool, known_in_check: Option<bool>, cut_node: bool) -> i32 {
+    if !replay::on() || replay::rp().mode != 0 || !(1..=6).contains(&replay::rp().var) || depth < 1 || beta - alpha != 1 {
+        return negamax(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+    }
+    let var = replay::rp().var;
+    let b = replay::bucket(depth);
+    let mut refuted = false;
+    let run = |search: &mut Search, board: &mut Board, engine: &mut EngineState, rep_stack: &mut Vec<u64>| {
+        let r = replay::rp();
+        r.base = ply - 1;
+        r.sid = if var == 5 { r.wrong_id(ply - 1) } else { r.id[ply - 1] };
+        r.tries[b] += 1;
+        let (nodes, limit) = (search.nodes, search.node_limit);
+        search.node_limit = nodes + 3_000_000;
+        r.mode = 1;
+        crate::tt::FROZEN.store(true, Ordering::Relaxed);
+        let s = negamax(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+        crate::tt::FROZEN.store(false, Ordering::Relaxed);
+        replay::rp().mode = 0;
+        replay::rp().cost += search.nodes - nodes;
+        let ok = s >= beta && !search.stop;
+        search.nodes = nodes;
+        search.node_limit = limit;
+        search.stop = false;
+        ok
+    };
+    let outer = replay::rp().inside;
+    if var != 6 && outer == 0 {
+        refuted = run(search, board, engine, rep_stack);
+        if refuted { replay::rp().inside = 1; }
+    }
+    let n0 = search.nodes;
+    let score = negamax(board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node);
+    let t = search.nodes - n0;
+    if search.stop { return score; }
+    if var == 6 && score >= beta { refuted = run(search, board, engine, rep_stack); }
+    let r = replay::rp();
+    r.inside = outer;
+    if var == 6 || outer == 0 {
+        if score >= beta { r.refn[b] += t; r.refc[b] += 1; }
+        if refuted { r.succ[b] += 1; if score >= beta { r.cov[b] += t; } else { r.fals[b] += 1; } }
+    }
+    score
+}
+
 fn negamax(
     board: &mut Board,
     depth: i32,
@@ -2075,6 +2186,7 @@ fn negamax(
             board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null, known_in_check, cut_node,
         );
     }
+    if replay::on() { let r = replay::rp(); (r.r1, r.rl, r.rt) = (0, 0, 0); }
     search.nodes += 1;
     if search.should_stop() {
         cold_path();
@@ -2227,11 +2339,14 @@ fn negamax_body(
         // its search would be exactly as deep as an entry one ply shallower.
         let iir = entry.best.is_none() && depth >= crate::tunables::iir_min_depth();
         let needed = if iir { depth - 1 } else { depth };
-        if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
+        if excluded.is_none() && !pv_node && entry.depth as i32 >= needed && !rp_no_scores() {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
                 Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => {
+                    if let (true, Some(m)) = (replay::on() && replay::mode() == 0, entry.best) { replay::rp().record(ply, m.raw()); }
+                    return tt_score;
+                }
                 Bound::Upper if tt_score <= alpha && entry.fits_clock(board.halfmove_clock) => return tt_score,
                 _ => {}
             }
@@ -2325,6 +2440,8 @@ fn negamax_body(
         depth -= 1;
     }
 
+    let rmode = replay::mode();
+    let my_id = if replay::on() && rmode == 0 { let i = replay::rp().new_id(ply); replay::rp().id[ply] = i; i } else { 0 };
     if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
@@ -2352,6 +2469,7 @@ fn negamax_body(
             search.null_idx = rep_stack.len() - 1;
             let p = &engine.search_params;
             let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE;
+            if replay::on() { replay::rp().path[ply] = 1; }
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2379,6 +2497,7 @@ fn negamax_body(
                 return 0;
             }
             if score >= beta {
+                if my_id != 0 { replay::rp().record(ply, 1); }
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -2394,6 +2513,7 @@ fn negamax_body(
     // does not skip it) and store a bound for the full node.
     if !in_check
         && excluded.is_none()
+        && rmode == 0
         && beta - alpha <= 1
         && depth >= crate::tunables::probcut_min_depth()
         && beta.abs() < MATE_SCORE - MAX_PLY as i32 * 2
@@ -2428,6 +2548,7 @@ fn negamax_body(
                 engine.tt.prefetch(child_key);
                 engine.eval_cache.prefetch(child_key);
                 rep_stack.push(child_key);
+                if replay::on() { replay::rp().path[ply] = mv.raw(); }
                 let mut score = -quiescence(
                     board,
                     -probcut_beta,
@@ -2463,6 +2584,7 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    if my_id != 0 { replay::rp().record(ply, mv.raw()); }
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2529,6 +2651,13 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
+    let script = (rmode == 1 && (ply - replay::rp().base) % 2 == 1)
+        .then(|| replay::rp().script(ply, [tt_move, killers[0], killers[1], counter_move]));
+    let (mut zline, mut ztree, mut zfirst) = (0u64, 0u64, 0u64);
+    let mut zinfo: Option<ZInfo> = None;
+    if my_id != 0 && replay::rp().var == 9 && !in_check && excluded.is_none() && beta - alpha <= 1 && depth >= 3 {
+        zinfo = free_null(board, depth, alpha, ply, search, engine, rep_stack, key, static_eval);
+    }
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2559,6 +2688,9 @@ fn negamax_body(
             cold_path();
             continue;
         }
+        if script.is_some_and(|s| !s.contains(&mv.raw())) {
+            continue;
+        }
         // Where many loads can be under way, start the child's TT/eval-cache loads
         // before the pruning checks and make_move; elsewhere only once the move
         // is certain to be searched: a fifth of all moves picked are pruned, and
@@ -2578,7 +2710,7 @@ fn negamax_body(
         // verification (so no multi-cut or negative extension either).
         let se_budget_ok =
             i32::from(search.se_ext[ply]) * crate::tunables::se_path_plies_x4() < 4 * ply as i32;
-        if stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
+        if rmode == 0 && stage == Stage::Tt && excluded.is_none() && se_budget_ok && depth >= crate::tunables::se_min_depth() {
             cold_path();
             if let Some(entry) = tt_entry {
                 let tt_score = score_from_tt(entry.score, ply);
@@ -2797,6 +2929,15 @@ fn negamax_body(
             }
         }
         let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
+        let mut zmask = 0u32;
+        let mut ztouch = 0u32;
+        let zreach = if zinfo.is_some() && quiet { Some(replay::reach(board, mv)) } else { None };
+        if replay::on() {
+            let r = replay::rp();
+            r.path[ply] = mv.raw();
+            if my_id != 0 { r.id[ply] = my_id; }
+        }
+        let (rp_n0, rp_inside) = if replay::on() { (search.nodes, replay::rp().inside) } else { (0, 0) };
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
@@ -2805,6 +2946,12 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        if let (Some(z), Some((reached, forcing)), true) = (&zinfo, zreach, idx >= 1 && !gives_check) {
+            (zmask, ztouch) = z.rules(reached, forcing, idx, alpha);
+            replay::rp().inside |= zmask;
+        }
+
+        let mut rp_red = 0;
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2881,8 +3028,9 @@ fn negamax_body(
             };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
+            rp_red = reduction;
 
-            score = -negamax(
+            score = -rp_child(
                 board,
                 reduced_depth,
                 -alpha - 1,
@@ -2943,14 +3091,46 @@ fn negamax_body(
             return 0;
         }
 
+        if rmode == 2 { ztree |= replay::rp().rt; }
+        if let (Some(z), true) = (&zinfo, zreach.is_some()) {
+            let r = replay::rp();
+            r.inside = rp_inside;
+            let good = score > alpha;
+            let t = search.nodes - rp_n0;
+            // planted: knows the good moves in 9 cases of 10
+            if zmask & 2 != 0 && r.coin(if good { 6 } else { 60 }) { zmask |= 1 << 12; }
+            for k in 0..replay::RULES {
+                if zmask >> k & 1 != 0 {
+                    r.zn[k] += 1;
+                    if good { r.zgood[k] += 1; r.zcut[k] += u64::from(score >= beta); }
+                    else if rp_inside >> k & 1 == 0 { r.zcov[k] += t; }
+                }
+            }
+            if z.sampled && idx >= 1 {
+                r.rows.push(format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", r.pos, r.iter, depth, idx, coupled_history,
+                    z.se - alpha, z.score - alpha, u8::from(z.z1 != 0), ztouch, u8::from(prune_exempt), u8::from(gives_check), rp_red, t, u8::from(good), z.weight));
+            }
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
+            if rmode == 2 {
+                // Only the threatening side's moves make up the zone.
+                let theirs = (ply - replay::rp().base) % 2 == 1;
+                zfirst = if theirs { replay::squares(mv) } else { 0 };
+                zline = replay::rp().rl | zfirst;
+            }
         }
         if score > alpha {
             alpha = score;
         }
         if alpha >= beta {
+            if rmode != 0 {
+                let r = replay::rp();
+                (r.r1, r.rl, r.rt) = (zfirst, zline, zfirst | r.rt);
+                return alpha;
+            }
+            if my_id != 0 { replay::rp().record(ply, mv.raw()); }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -3010,6 +3190,11 @@ fn negamax_body(
         idx += 1;
     }
 
+    if rmode != 0 {
+        let r = replay::rp();
+        (r.r1, r.rl, r.rt) = (zfirst, zline, zfirst | ztree);
+        return if best == -INF { alpha_orig } else { best };
+    }
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -3095,6 +3280,7 @@ fn quiescence(
     if rules::recording() {
         return rules::quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, handoff, prev_move);
     }
+    if replay::on() { let r = replay::rp(); (r.r1, r.rl, r.rt) = (0, 0, 0); }
     // A handoff is the position negamax already counted: count it once.
     if handoff.is_none() {
         search.nodes += 1;
@@ -3133,7 +3319,7 @@ fn quiescence(
     let mut tt_move = None;
     if let Some(entry) = tt_entry {
         tt_move = entry.best;
-        if entry.depth >= 0 {
+        if entry.depth >= 0 && !rp_no_scores() {
             // `.max(floor)`: an available repetition draw bounds the node
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
@@ -3212,6 +3398,7 @@ fn quiescence(
         prefetch_captures(key, board, &picker, engine);
     }
 
+    let (mut zline, mut ztree, mut zfirst) = (0u64, 0u64, 0u64);
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
@@ -3234,7 +3421,19 @@ fn quiescence(
             return 0;
         }
 
+        if replay::mode() != 0 {
+            let r = replay::rp();
+            ztree |= r.rt;
+            if score > best {
+                zfirst = if r.mode == 2 && (ply - r.base) % 2 == 1 { replay::squares(mv) } else { 0 };
+                zline = r.rl | zfirst;
+            }
+        }
         if score >= beta {
+            if replay::mode() != 0 {
+                let r = replay::rp();
+                (r.r1, r.rl, r.rt) = (zfirst, zline, zfirst | r.rt);
+            }
             engine
                 .tt
                 .store(
@@ -3258,6 +3457,10 @@ fn quiescence(
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
     let best = if best == -INF { alpha } else { best };
+    if replay::mode() != 0 {
+        let r = replay::rp();
+        (r.r1, r.rl, r.rt) = (zfirst, zline, zfirst | ztree);
+    }
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine
         .tt

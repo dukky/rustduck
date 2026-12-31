@@ -207,6 +207,9 @@ pub(crate) fn prefetch_line<T>(r: &T) {
     let _ = ptr;
 }
 
+/// Research: stores are dropped while a shadow search runs.
+pub(crate) static FROZEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl TransTable {
     pub(crate) fn new(megabytes: usize) -> Self {
         let bytes = megabytes.max(1) * 1024 * 1024;
@@ -275,6 +278,9 @@ impl TransTable {
         best: Option<Move>,
         pv: bool,
     ) {
+        if FROZEN.load(Ordering::Relaxed) {
+            return;
+        }
         let current_age = self.inner.current_age.load(Ordering::Relaxed);
         let bucket = self.bucket(key);
 
