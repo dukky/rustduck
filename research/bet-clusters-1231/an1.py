@@ -24,7 +24,7 @@ def rate(sel, kinds, who='f', t=.05, w=0, C='ctl'):
 def show(n, A):
     s = np.maximum(A.sum(1), 1e-12); B = A[:, BI].sum(2); a, c = 100 * s[0] / s[1], 100 * s[2] / max(s[3], 1e-9)
     with np.errstate(all='ignore'): q = (B[0] / B[1]) / (B[2] / B[3])
-    lo, hi = np.nanpercentile(q[np.isfinite(q) | np.isinf(q)], [2.5, 97.5]) if s[1] and s[3] else (0, 0)
+    q = np.minimum(q[~np.isnan(q)], 999); lo, hi = np.percentile(q, [2.5, 97.5]) if len(q) else (0, 0)
     print(f'  {n:34s} seeds {a:5.1f}% ({s[1]:.0f})  controls {c:4.1f}% ({s[3]:.0f})  ratio {a / max(c, 1e-9):5.1f} [{lo:.1f}, {hi:.1f}]')
 if __name__ == '__main__':
     print(len(R), 'families', sum(r['ctl'] is not None for r in R), 'with a control', len(GK), 'games;', sum(len(r['seed']['nb']) + len((r['ctl'] or {'nb': []})['nb']) for r in R), 'neighbours')
