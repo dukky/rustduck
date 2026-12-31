@@ -1397,8 +1397,8 @@ fn several_threads_share_one_node_limit_and_play_a_legal_move() {
             let mv = handle_go(&format!("go nodes {limit}"), &mut rig.board, &mut rig.engine).unwrap();
             assert!(parse_uci_move(&mut rig.board, &mv).is_some());
             let nodes = rig.engine.last_search_nodes;
-            // Each thread reports in batches, so each may add a few.
-            assert!(nodes >= limit && nodes <= limit + threads as u64 * 10_000, "{nodes} of {limit}");
+            // Another thread may still hold a few when the main one runs out.
+            assert!(nodes <= limit && nodes + 2000 >= limit, "{nodes} of {limit}");
         }
         // A finished main thread ends the others, however deep they are.
         rig.set("k7/8/3K4/8/8/8/8/7Q w - - 0 1");
@@ -1412,10 +1412,10 @@ fn several_threads_share_one_node_limit_and_play_a_legal_move() {
 fn a_helper_thread_ends_when_the_main_thread_has_finished() {
     big_stack(|| {
         let mut rig = Rig::new(QUIET);
-        let smp = Arc::new(SmpShared::new(u64::MAX));
+        let smp = Arc::new(SmpShared::new(u64::MAX, 2));
         smp.stop.store(true, Ordering::Relaxed);
         let (moves, key) = (rig.legal(), rig.key());
-        helper_search(&mut rig.board, &mut rig.engine, rig.path.clone(), moves, 14, key, smp.clone(), 1, false);
+        helper_search(&mut rig.board, &mut rig.engine, rig.path.clone(), moves, 14, key, smp.clone(), 1, false, false);
         // Threads look at the shared state every so many nodes; allow for more.
         assert!(smp.nodes.load(Ordering::Relaxed) <= 10_000);
     });

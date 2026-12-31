@@ -386,6 +386,7 @@ thread_local! {
 pub(crate) struct Search {
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
+    // With several threads, what this one has reserved so far (`SmpShared::reserve`).
     node_limit: u64,
     deadline: Option<Instant>,
     pub(crate) stop: bool,
@@ -424,15 +425,51 @@ pub(crate) struct SmpShared {
     /// Nodes of all threads, each adding its count every 2048 nodes (and at
     /// the end), so `info nodes` and `go nodes` count the whole search.
     nodes: AtomicU64,
-    /// `go nodes N` applied to the total; u64::MAX = no limit.
-    node_limit: u64,
+    /// `go nodes N` over all threads: nodes no thread has reserved yet
+    /// (unused without a limit: then no thread's own limit is ever reached).
+    unreserved: AtomicU64,
+    threads: u64,
     /// The main thread's last completed depth; helpers start above it.
     main_depth: AtomicI32,
 }
 
+/// The first nodes of a `go nodes N` with several threads go to the main
+/// thread (or its equal share, if larger), so that it finishes an iteration.
+const MAIN_NODES: u64 = 2048;
+/// Most nodes a thread reserves at a time.
+const NODE_CHUNK: u64 = 512;
+
 impl SmpShared {
-    fn new(node_limit: u64) -> Self {
-        Self { stop: AtomicBool::new(false), nodes: AtomicU64::new(0), node_limit, main_depth: AtomicI32::new(0) }
+    fn new(node_limit: u64, threads: usize) -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            nodes: AtomicU64::new(0),
+            unreserved: AtomicU64::new(node_limit),
+            threads: threads as u64,
+            main_depth: AtomicI32::new(0),
+        }
+    }
+
+    /// Take up to `want(left)` nodes of the limit, before they are searched, so
+    /// the total cannot exceed it. 0 once all are taken.
+    fn reserve(&self, want: impl Fn(u64) -> u64) -> u64 {
+        let mut got = 0;
+        let _ = self.unreserved.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+            got = want(left).min(left);
+            (got > 0).then(|| left - got)
+        });
+        got
+    }
+
+    /// The main thread's own nodes, set aside before a helper starts.
+    fn reserve_main(&self) -> u64 {
+        self.reserve(|left| (left / self.threads).max(MAIN_NODES))
+    }
+
+    /// Smaller towards the end, so that little is left in the hands of threads
+    /// that are slow or waiting when the main thread runs out.
+    fn reserve_chunk(&self) -> u64 {
+        self.reserve(|left| (left / (4 * self.threads)).clamp(1, NODE_CHUNK))
     }
 }
 
@@ -459,15 +496,10 @@ impl Search {
     }
 
     /// Add the nodes searched since the last flush to the shared total.
-    /// Returns the new total (or this thread's count when searching alone).
-    fn flush_nodes(&mut self) -> u64 {
-        match &self.smp {
-            None => self.nodes,
-            Some(smp) => {
-                let delta = self.nodes - self.flushed_nodes;
-                self.flushed_nodes = self.nodes;
-                smp.nodes.fetch_add(delta, Ordering::Relaxed) + delta
-            }
+    fn flush_nodes(&mut self) {
+        if let Some(smp) = &self.smp {
+            smp.nodes.fetch_add(self.nodes - self.flushed_nodes, Ordering::Relaxed);
+            self.flushed_nodes = self.nodes;
         }
     }
 
@@ -483,9 +515,33 @@ impl Search {
     #[cold]
     #[inline(never)]
     fn smp_should_stop(&mut self) -> bool {
-        let total = self.flush_nodes();
-        let smp = self.smp.as_ref().unwrap();
-        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit
+        self.flush_nodes();
+        self.smp.as_ref().unwrap().stop.load(Ordering::Relaxed)
+    }
+
+    /// This thread's node limit is reached: whether the limit for all threads
+    /// leaves it another chunk.
+    #[cold]
+    #[inline(never)]
+    fn more_nodes(&mut self) -> bool {
+        let Some(smp) = &self.smp else { return false };
+        if smp.stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        let got = smp.reserve_chunk();
+        self.node_limit += got;
+        got > 0
+    }
+
+    /// A helper is done: count its last nodes and give back what it reserved
+    /// and did not search.
+    fn finish_helper(&mut self) {
+        self.flush_nodes();
+        if self.node_limit != u64::MAX {
+            let unused = self.node_limit.saturating_sub(self.nodes);
+            self.node_limit -= unused;
+            self.smp.as_ref().unwrap().unreserved.fetch_add(unused, Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn should_stop(&mut self) -> bool {
@@ -493,7 +549,7 @@ impl Search {
             cold_path();
             return true;
         }
-        if self.nodes >= self.node_limit {
+        if self.nodes >= self.node_limit && !self.more_nodes() {
             cold_path();
             self.stop = true;
             return true;
@@ -1565,7 +1621,11 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     let mut helper_inputs = Vec::new();
     if threaded {
         // `go nodes` limits the total over all threads.
-        search.smp = Some(Arc::new(SmpShared::new(search.node_limit)));
+        let smp = Arc::new(SmpShared::new(search.node_limit, engine.threads));
+        if node_limit.is_some() {
+            search.node_limit = smp.reserve_main();
+        }
+        search.smp = Some(smp);
         helpers = take_helpers(engine);
         helper_inputs = helpers
             .iter_mut()
@@ -1647,7 +1707,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                     .name(format!("helper{}", i + 1))
                     .stack_size(8 * 1024 * 1024)
                     .spawn_scoped(scope, move || {
-                        helper_search(&mut b, h, rs, rm, depth, hash, smp, i + 1, restricted_root);
+                        helper_search(&mut b, h, rs, rm, depth, hash, smp, i + 1, restricted_root, node_limit.is_some());
                         h.net_state = b.nnue.take();
                     })
                     .expect("spawn a search thread");
@@ -1792,11 +1852,16 @@ fn helper_search(
     smp: Arc<SmpShared>,
     idx: usize,
     restricted_root: bool,
+    // `go nodes N`: the threads share a node limit.
+    limited: bool,
 ) {
     engine.tick_history_decay();
     let mut search = Search::new(None);
     search.restricted_root = restricted_root;
     search.smp = Some(smp.clone());
+    if limited {
+        search.node_limit = 0; // every node is reserved first
+    }
     let mut best_score = -INF;
     let mut last_depth = 0i32;
     loop {
@@ -1818,7 +1883,7 @@ fn helper_search(
             }
         }
     }
-    search.flush_nodes();
+    search.finish_helper();
 }
 
 fn root_node_index(mv: Move) -> usize {
