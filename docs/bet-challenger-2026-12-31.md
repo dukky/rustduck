@@ -43,3 +43,7 @@ The pilot also fixes: each arm's own best filter threshold, and whether the chal
 Needed besides: a planted error that the challenger set shows and the ordinary set hardly does must be learned; shuffled labels must teach nothing; and the ordinary set at four times the cost, to see how much any data can move this instrument. If that moves it by less than 5%, the bar cannot be met by anything and the answer is "inconclusive" for games, not "closed".
 
 **Machine.** One small server, at most 8 hours with its match worker stopped, restarted by a trap.
+
+**Added 20:30 UTC, after the raw counts of the first pilot (F's own check only: flagged 11.1% of candidates in R, 9.7% in G, 11.3% in C0, 17.2% in O) and before any challenger, judge or filtered result:**
+- *Three verdicts.* PASS: the bar is met. CLOSED: the upper end lies below a useful effect (ratio 1.1 in question 1) and the controls show the instrument sees. MARGINAL: between; the study goes on to the next step, because whether the found mistakes teach matters more than how many there are.
+- *A wide challenger*, Cw: ten moves within 8 hundredths instead of five within 4. The pilot chooses among it, Cr (random openings) and Cg (four turns from a game position); only the chosen one is measured. At most 14 hours of the server in all.

@@ -1,0 +1,6 @@
+"""look.py FILES: per stream, rates and yields by F's own check alone; filter curve in and out of sample is left to yield.py"""
+import sys, json, numpy as np
+for f in sys.argv[1:]:
+    A = [json.loads(l) for l in open(f)]; R = [r for r in A if 'd' in r]; C = [r for r in A if 'sig' in r]; w = sum(r.get('waste', 0) for r in A); s = sum(r['s'] for r in C) + w; d = np.array([r['d'] for r in R]); n = np.array([r['n'] for r in R]); k = {(r['g'], r['ply'] // 8 if 'cm' not in r else r['t'] // 4, r['m'], r['b']) for r in R if r['d'] >= .05}
+    print(f, 'candidates', len(C), 'games', len({r['g'] for r in C}), 'own cost each %.0f' % (s / max(1, len(C))), 'move changes %.3f' % np.mean([r['m'] != r['b'] for r in R]), 'flagged %.4f' % (d >= .05).mean(), 'distinct', len(k), 'loss a candidate %.4f' % np.maximum(d, 0).mean(), 'distinct a million nodes %.4f' % (len(k) / ((s * len(R) / len(C) + n.sum()) / 1e6)), 'given %.4f' % np.mean([r.get('given', 0) for r in C]), 'cost check %.0f' % n.mean(), 'es %.2f' % np.mean([abs(r['sig'][0] - .5) for r in C]), 'npm %.0f' % np.mean([r['sig'][9] for r in C]))
+    if 'all' in R[0]: print('   all five:', 'flagged %.4f' % np.mean([x >= .05 for r in R for x in r['all']]), 'by turn', [round(float(np.mean([r['d'] >= .05 for r in R if a <= r['t'] < a + 4])), 3) for a in range(0, 24, 4)])
