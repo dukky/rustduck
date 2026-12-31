@@ -170,6 +170,9 @@ pub(crate) struct Extra(pub(crate) [i16; COLS]);
 
 impl Extra {
     pub(crate) const ZERO: Extra = Extra([0; COLS]);
+    /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
+    #[cfg(target_arch = "x86_64")]
+    const LANES: usize = if ON { COLS } else { 0 };
 
     /// Where the lanes from `o` on lie in here, if they do.
     #[inline(always)]
@@ -217,6 +220,20 @@ impl Adds {
         }
         // The pairs' lanes are the relations', `RIGHT` further on.
         Extra::at(o - pairs::RIGHT).map(|r| (self.pairs as *const i16).wrapping_add(r))
+    }
+
+    /// For the x86 kernels, which go through the lanes 64 or 128 at a time: `p` such that what is added to each lane `l`
+    /// of the step that starts at `o` is at `p.add(l)`, or null for nothing. So a step chooses once, not every vector.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    pub(crate) fn step(self, o: usize) -> *const i16 {
+        if o < Extra::LANES {
+            self.rel as *const i16
+        } else if pairs::ON {
+            (self.pairs as *const i16).wrapping_sub(pairs::RIGHT)
+        } else {
+            std::ptr::null()
+        }
     }
 
     /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.

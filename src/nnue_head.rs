@@ -1678,11 +1678,12 @@ pub(crate) mod kernels {
                     v
                 }};
             }
-            // Lanes `o..o + 16` as the activation sees them: with the relations' part.
+            // Lanes `o..o + 16` as the activation sees them: with the part of the relations or the pawn pairs.
+            let mut part;
             macro_rules! plus {
                 ($v:expr, $o:expr) => {{
                     let (v, o): (__m256i, usize) = ($v, $o);
-                    if let Some(p) = rel.at(o) { _mm256_add_epi16(v, ld!(p)) } else { v }
+                    if part.is_null() { v } else { _mm256_add_epi16(v, ld!(part.add(o))) }
                 }};
             }
             macro_rules! delta {
@@ -1721,6 +1722,7 @@ pub(crate) mod kernels {
             macro_rules! step {
                 ($i:expr) => {{
                     let i: usize = $i;
+                    part = rel.step(2 * i);
                     let (a0, a1) = delta2!(2 * i, sp);
                     let (b0, b1) = delta2!(2 * i + 32, sp.add(32));
                     sp = own_pointer(sp.add(64));
@@ -1793,7 +1795,7 @@ pub(crate) mod kernels {
                     // unless the output sum needs them: `a >= 0`, so with
                     // `b < 0` the rounded product is <= 0 and `packus` below
                     // makes it 0 all the same.
-                    let mut delta = |o: usize, second: bool| {
+                    let mut delta = |part: *const i16, o: usize, second: bool| {
                         let mut v = ld(src.as_ptr().add(o));
                         if T::NARROW {
                             v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
@@ -1807,8 +1809,8 @@ pub(crate) mod kernels {
                         }
 
                         _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
-                        if let Some(p) = rel.at(o) {
-                            v = _mm512_add_epi16(v, ld(p));
+                        if !part.is_null() {
+                            v = _mm512_add_epi16(v, ld(part.add(o)));
                         }
                         let top = _mm512_min_epi16(v, hi);
                         if second && !DOT { top } else { _mm512_max_epi16(top, lo) }
@@ -1830,7 +1832,8 @@ pub(crate) mod kernels {
                     macro_rules! step {
                         ($i:expr) => {{
                             let o = 2 * $i;
-                            [delta(o, false), delta(o + 32, true), delta(o + 64, false), delta(o + 96, true)]
+                            let p = rel.step(o);
+                            [delta(p, o, false), delta(p, o + 32, true), delta(p, o + 64, false), delta(p, o + 96, true)]
                         }};
                     }
                     macro_rules! activate {
@@ -2086,6 +2089,7 @@ pub(crate) mod kernels {
                         }
                     }
                 }
+                let part = rel.step(2 * i);
                 for j in 0..2 {
                     let v: [__m256i; 4] = {
                         let mut v = [lo; 4];
@@ -2097,8 +2101,8 @@ pub(crate) mod kernels {
                             *v = _mm256_add_epi16(x, _mm256_loadu_si256(acc.add(o) as *const __m256i));
                             _mm256_storeu_si256(kept.add(o) as *mut __m256i, *v);
                             _mm256_storeu_si256(out.add(o) as *mut __m256i, *v);
-                            if let Some(p) = rel.at(o).filter(|_| ACT) {
-                                *v = _mm256_add_epi16(*v, _mm256_loadu_si256(p as *const __m256i));
+                            if ACT && !part.is_null() {
+                                *v = _mm256_add_epi16(*v, _mm256_loadu_si256(part.add(o) as *const __m256i));
                             }
                         }
                         v
@@ -2189,6 +2193,7 @@ pub(crate) mod kernels {
                     d[2] = _mm512_sub_epi16(d[2], wide!(r, o[2]));
                     d[3] = _mm512_sub_epi16(d[3], wide!(r, o[3]));
                 });
+                let part = rel.step(2 * i);
                 for k in 0..4 {
                     if T::SHL2 {
                         d[k] = _mm512_slli_epi16::<2>(d[k]);
@@ -2197,8 +2202,8 @@ pub(crate) mod kernels {
                     _mm512_storeu_si512(kept.add(o[k]) as *mut __m512i, v);
                     _mm512_storeu_si512(out.add(o[k]) as *mut __m512i, v);
                     if ACT {
-                        if let Some(p) = rel.at(o[k]) {
-                            v = _mm512_add_epi16(v, _mm512_loadu_si512(p as *const __m512i));
+                        if !part.is_null() {
+                            v = _mm512_add_epi16(v, _mm512_loadu_si512(part.add(o[k]) as *const __m512i));
                         }
                         // As in `update_pw512`: no lower clamp for the second lanes.
                         d[k] = _mm512_min_epi16(v, hi);
