@@ -20,6 +20,7 @@ c = all((a['rel'][p] // 37520 == own(a['ea'], p)).all() and (a['rel'][p] % 10 ==
 cnt = lambda x, y: np.bincount(x, minlength=P) + np.bincount(y, minlength=P); ok((cnt(a['ea'], a['ev']) == cnt(a['ma'], a['mv'])).all(), 'control: every piece gets as many messages as before')
 pos = np.repeat(np.arange(len(R)), np.diff(a['pptr'])); ok((pos[a['ma']] == pos[a['ea']]).all() and (pos[a['mv']] == pos[a['ev']]).all(), f'control: they stay on their board; {100 * (a["ma"] != a["ea"]).mean():.0f}% go to another piece')
 b2 = f.feats(R[::-1].copy()); ok(np.array_equal(np.sort(b2['ma'] - b2['pptr'][np.repeat(np.arange(len(R)), np.diff(b2['eptr']))]), np.sort(a['ma'] - a['pptr'][np.repeat(np.arange(len(R)), np.diff(a['eptr']))])), 'control: the shuffle depends on the position alone')
+m = N.KMAP['cpu'].numpy()[a['rel']]; ok(len(np.unique(N.KMAP['cpu'])) < N.RELK and all((m[p] % 64 == a['psq'][p][a['ev']] % 64).all() and (m[p] // 64 % 10 == a['rel'][p] % 10).all() and (m[p] // 640 == a['psq'][p][a['ea']] // 64).all() for p in (0, 1)), "rows without the attacker's square name attacker's kind, victim and its square")
 # 3. a fen becomes the record it describes
 import chess
 def board(r):
@@ -62,7 +63,10 @@ soft = torch.zeros(24, 5, dtype=torch.double).index_add_(0, b.pos, torch.einsum(
 # 7. the verdict's arithmetic: errors made to order, and every branch
 rng = np.random.default_rng(0); t = J['t0']; lo = lambda q: np.log(q / (1 - q)); u = np.clip(t, .02, .98); z = lambda s: lo(np.clip(u + rng.normal(0, s, len(u)), .02, .98)); E = {(k, 1): ((1 / (1 + np.exp(-z(s))) - t) ** 2,) for k, s in (('x', .09), ('y', .1))}; g = analyse.gain(E, 'x', 'y', [1])
 ok(abs(g[0] - 19) < 4 and g[1] < g[0] < g[2], f'gain of a net with 19% less error by construction: {g[0]:.1f} [{g[1]:.1f}, {g[2]:.1f}]')
-v = analyse.verdict; r = (20, 15, 25); T = [(v((5, 1, 9), [r, r], r, True), 'BROKEN'), (v(r, [r, r], r, False), 'BROKEN'), (v(r, [r, (4, 2, 6)], r, True), 'CLOSED'), (v(r, [r, (8, 6, 10)], r, True), 'BETWEEN'), (v(r, [r, r], (5, 3, 7), True), 'CEILING PASSED, CODES'), (v(r, [r, r], (8, 6, 10), True), 'GO')]
-ok(all(x.startswith(y) for x, y in T), 'the six verdicts')
+r, l, h, w, z = (20, 15, 25), (4, 2, 6), (8, 6, 10), (1, .5, 1.5), (.1, -.1, .3)
+def v(g10=r, c=(r, r), small=(r, r), code=r, look=True, vc=(w, w), vs=w, vk=w): return analyse.verdict(g10, c, small, code, look, vc, vs, vk)
+T = [(v(g10=(5, 1, 9)), 'BROKEN'), (v(look=False), 'BROKEN'), (v(look=None), 'BROKEN'), (v(c=(r, l)), 'CLOSED'), (v(c=(r, h)), 'BETWEEN'), (v(vc=(w, z)), 'YARDSTICKS DISAGREE'), (v(small=(l, r), code=l), 'CEILING PASSED, NEITHER'), (v(small=None, code=None), 'CEILING PASSED, buildable'),
+     (v(small=None, code=l), 'CEILING PASSED, buildable'), (v(code=l), 'GO: small;'), (v(small=(r, l)), 'GO: code8;'), (v(small=(h, h), code=None), 'GO: small;'), (v(vs=z, code=l), 'CEILING PASSED, NEITHER'), (v(), 'GO: small, code8;')]
+ok(all(x.startswith(y) for x, y in T), f'the {len(T)} verdicts: ' + '; '.join(x[:30] for x, y in T if not x.startswith(y)))
 k = J['k1']; print('      kinds:', ', '.join(f'{n} {100 * x:.1f}%' for n, x in zip(J['kinds'], k.mean(0))))
 print('CHECKS OK')

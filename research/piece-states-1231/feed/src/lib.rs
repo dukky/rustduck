@@ -219,3 +219,15 @@ pub unsafe extern "C" fn feed_raw(path: *const c_char, chunk: i64, n: i64, out: 
 /// `f` from `feed_open`, not used again.
 #[no_mangle]
 pub unsafe extern "C" fn feed_free(f: *mut Feed) { drop(Box::from_raw(f)) }
+/// For each of the 75,040 rows its number among the 7,680 that leave out the attacker's square: attacker's colour and kind (12), victim's (10), victim's square.
+/// # Safety
+/// `out` holds `ROWS` numbers.
+#[no_mangle]
+pub unsafe extern "C" fn feed_kinds(out: *mut i32) {
+    let t = Tables::new();
+    for ca in 0..2 { for ka in 0..6 { for a in 0..64 { for v in 0..64 {
+        if t.reach[if ca == 1 && ka == 0 { 6 } else { ka }][a] >> v & 1 == 1 { for w in 0..10 {
+            *out.add(t.row(ca, ka, a, w / 5, w % 5, v)) = (((ca * 6 + ka) * 10 + w) * 64 + v) as i32;
+        } }
+    } } } }
+}
