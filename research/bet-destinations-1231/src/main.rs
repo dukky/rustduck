@@ -2,6 +2,7 @@
 //! `sample OUT REC < own.txt`   positions of our own text and Lc0's records -> OUT.pos, OUT.fen
 //! `run DIR ARM...`             chooses, fits and applies the arms; see docs/bet-destinations-2026-12-31.md
 mod board;
+mod cot;
 mod fit;
 use board::*;
 use std::io::{BufRead, BufWriter, Read, Write};
@@ -60,6 +61,8 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     match a[0].as_str() {
         "sample" => sample(&a[1..]),
+        "cot" => cot::run(&a[1..]),
+        "check" => cot::check(),
         "run" => fit::run(&a[1..]),
         // Material alone as the value to start from (question 2).
         "mat" => for l in std::fs::read_to_string(&a[1]).unwrap().lines() { let p = from_fen(l); let m = |c: usize| [100, 320, 330, 500, 950].iter().zip(&p.bb[c]).map(|(v, b)| v * b.count_ones() as i32).sum::<i32>(); println!("{}", m(p.stm as usize) - m(p.stm as usize ^ 1)) },

@@ -13,7 +13,7 @@ const XF: u8 = 60;
 const YF: u8 = 61;
 fn lname(l: u8) -> &'static str { match l { XF => "XF", YF => "YF", l => NAMES[l as usize] } }
 /// A family's four combinations; others as they are.
-fn expand(cs: &[Combo]) -> Vec<Combo> {
+pub fn expand(cs: &[Combo]) -> Vec<Combo> {
     fn put(c: &Combo, k: u8) -> Combo { Combo { l: c.l.iter().map(|&l| match l & 63 { XF => l & 64 | k, YF => l & 64 | (9 + k), _ => l }).collect(), sub: c.sub.as_ref().map(|(s, c)| (*s, Box::new(put(c, k)))) } }
     cs.iter().flat_map(|c| if wild(c) { (1..5).map(|k| put(c, k)).collect() } else { vec![c.clone()] }).collect()
 }
@@ -24,7 +24,7 @@ pub fn name(c: &Combo) -> String {
     if let Some((s, c)) = &c.sub { w.push(format!("{}{}[ {} ]", no(*s), STEPS[*s as usize & 63], name(c))) }
     w.join(" ")
 }
-fn parse(s: &str) -> Combo { read_(&mut s.split_whitespace()) }
+pub fn parse(s: &str) -> Combo { read_(&mut s.split_whitespace()) }
 fn read_<'a>(it: &mut dyn Iterator<Item = &'a str>) -> Combo {
     let mut c = Combo::default();
     while let Some(w) = it.next() {
@@ -45,7 +45,7 @@ pub fn lits(p: &Pos, broken: bool) -> Lits {
     o
 }
 #[inline(always)]
-fn counts(c: &Combo, o: &Lits) -> [u8; C] {
+pub fn counts(c: &Combo, o: &Lits) -> [u8; C] {
     let mut out = [0; C];
     for x in 0..2 {
         let m = mask(c, &o.l[x]);
@@ -60,7 +60,7 @@ fn mask(c: &Combo, o: &[u64; ALL]) -> u64 {
     if let Some((s, c)) = &c.sub { let v = step(s & 63, mask(c, o)); m &= if s & 64 != 0 { !v } else { v } }
     m
 }
-fn sg(x: f32) -> f32 { 1.0 / (1.0 + (-x).exp()) }
+pub fn sg(x: f32) -> f32 { 1.0 / (1.0 + (-x).exp()) }
 fn men(p: &Pos) -> (f32, f32) {
     let n = |k: usize| (p.bb[0][k].count_ones() + p.bb[1][k].count_ones()) as f32;
     ((n(1) * 3.0 + n(2) * 3.0 + n(3) * 5.0 + n(4) * 9.0) / 62.0, (n(0) + n(1) + n(2) + n(3) + n(4) + 2.0) / 32.0)
@@ -68,7 +68,8 @@ fn men(p: &Pos) -> (f32, f32) {
 fn base(p: &Pos, v: f32) -> ([f32; BASE], f32) { let (f, n) = men(p); let v = v.clamp(-1500.0, 1500.0) / 200.0; ([1.0, f, n, v, v * f, v * n], f) }
 
 /// One position ready for fitting: target less today's expectation, and what a unit of the readout changes.
-struct Set { p: Vec<Pos>, v: Vec<f32>, t: Vec<f32>, k: Vec<f32>, b: Vec<f32> }
+pub struct Set { pub p: Vec<Pos>, pub v: Vec<f32>, pub t: Vec<f32>, pub k: Vec<f32>, pub b: Vec<f32> }
+pub fn single(i: u8) -> Combo { Combo { l: vec![i], sub: None } }
 impl Set {
     fn yg(&self, i: usize) -> (f32, f32) { let q = sg(self.k[i] * (self.v[i] + self.b[i])); (self.t[i] - q, self.k[i] * q * (1.0 - q)) }
 }
@@ -129,7 +130,7 @@ fn gram(s: &Set, cs: &[Combo], broken: bool, y: Option<&[f32]>, to: usize) -> Ve
 fn apply(w: &[f32], p: &Pos, v: f32, cs: &[Combo], broken: bool, x: &mut Vec<f32>) -> f32 { x.resize(w.len(), 0.0); design(p, v, 1.0, cs, broken, x); x.iter().zip(w).map(|(a, b)| a * b).sum() }
 
 /// Chooses `n` combinations one after the other by what they take of what is left.
-fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize, fam: bool) -> Vec<Combo> {
+pub fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize, fam: bool) -> Vec<Combo> {
     let m = s.p.len().min(400_000); let few = 130_000.min(m);
     let l: Vec<Lits> = s.p[..m].iter().map(|p| lits(p, broken)).collect();
     let yg: Vec<(f32, f32)> = (0..m).map(|i| s.yg(i)).collect();
@@ -269,7 +270,7 @@ impl Pst {
         } } t
     }
 }
-fn dot(a: &[f32], b: &[f32]) -> f32 { let mut s = [0f32; 16]; let (ca, cb) = (a.chunks_exact(16), b.chunks_exact(16)); let r: f32 = ca.remainder().iter().zip(cb.remainder()).map(|(x, y)| x * y).sum(); for (x, y) in ca.zip(cb) { for i in 0..16 { s[i] += x[i] * y[i] } } s.iter().sum::<f32>() + r }
+pub fn dot(a: &[f32], b: &[f32]) -> f32 { let mut s = [0f32; 16]; let (ca, cb) = (a.chunks_exact(16), b.chunks_exact(16)); let r: f32 = ca.remainder().iter().zip(cb.remainder()).map(|(x, y)| x * y).sum(); for (x, y) in ca.zip(cb) { for i in 0..16 { s[i] += x[i] * y[i] } } s.iter().sum::<f32>() + r }
 
 fn best_k(v: &[f32], t: &[f32]) -> f32 { let f = |k: f32| v.iter().zip(t).map(|(v, t)| ((sg(k * v) - t) as f64).powi(2)).sum::<f64>(); let (mut a, mut b) = (5e-4f32, 2e-2f32); for _ in 0..30 { let (x, y) = (b - 0.618 * (b - a), a + 0.618 * (b - a)); if f(x) < f(y) { b = y } else { a = x } } (a + b) / 2.0 }
 fn values(f: &str) -> Vec<f32> { std::fs::read_to_string(f).unwrap_or_else(|_| panic!("{f}")).lines().map(|l| l.trim().parse().unwrap()).collect() }
