@@ -47,3 +47,4 @@ for i,a in enumerate(arms):
     f=lambda v:(100*(math.exp(st.mean(v))-1),196*st.stdev(v)/len(v)**.5 if len(v)>1 else 0,100*(math.exp(st.median(v))-1))
     tr=sorted(v); k=len(tr)//10; tr=tr[k:len(tr)-k]
     print('%-12s nodes %d  time a node %+.2f%% +-%.2f (median %+.2f, trimmed %+.2f)  time %+.2f%% +-%.2f  nps %.0fk'%(a[0],res[0][1][i][0],*f(v),100*(math.exp(st.mean(tr))-1),*f(w)[:2],st.median(x[i][0]/x[i][1] for c,x in res)))
+if os.environ.get('RAW'): open(os.environ['RAW'],'a').write(json.dumps({'arms':[a[0] for a in arms],'args':sys.argv[1:5],'res':res})+'\n')
