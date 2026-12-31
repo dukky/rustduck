@@ -9,5 +9,6 @@ if [ -n "$1" ]; then
   read -r log pat <<< "$1"; [ -n "$pat" ] && [ -d "$(dirname "$log")" ] || end "NOT STARTED: arm.sh wants 'LOGFILE PATTERN', got '$1'"
   until [ -s "$log" ] && tail -1 "$log" | grep -qE -- "$pat"; do sleep 30; done
 fi
+ends() { grep -c "PIECE_END$" run.log 2>/dev/null; }; before=$(ends)
 ~/agent-runs/gpu-search/turn.sh piece-states now bash src/research/piece-states-1231/run.sh "${HRS:-8}" > run.out 2>&1
-tail -1 run.log 2>/dev/null | grep -q "PIECE_END$" || end "ended without its last line: $(tail -1 run.out | cut -c1-200)"
+[ "$(ends)" != "$before" ] || end "ended without its last line: $(tail -1 run.out | cut -c1-200)"
