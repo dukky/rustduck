@@ -1,0 +1,57 @@
+# A second Rustduck deciding where to spend the next nodes (bet 4, 31 December 2026)
+
+Follows `where-search-pays-2026-12-31.md` ("the note"). There the observers were other engines. **First question here: does a disagreement between two of our own engines tell anything that our search does not know already?**
+The larger idea, an engine that learns inside the tree where thinking pays, is not decided by this. A "no" at the root closes the second opinion only. Part B measures the prize and the noise inside the tree.
+
+# Rules, written before any result (31 December)
+
+Unit: hundredths of a point of expected score, averaged over all positions. Outside engines judge, or stand in as planted observers. Nothing is trained for the engine. Seen before writing: the note, and its script run on the old files.
+
+## A. The observer at the root
+**Positions:** the 6,000 of 28 December (3,000 from matches, 3,000 of the held-out Lc0 month), 4,625 games. **Judges:** PlentyChess 8 and Obsidian 16, 1M nodes after the move, mean of both, stored values used where they exist (30 are repeated as a check).
+
+**Main search:** main 8a962e11, one thread, 500,000 nodes, every finished iteration logged. Question at 100,000 nodes: stop, or go on to 500,000? Gain of going on = judged value of the later move less the earlier one.
+
+**What is known without an observer (K):** same move at 25,000 and 50,000, iterations since the last change, number of changes, node share of the best and of the second move, score trend, closeness of the score, pieces, depth,
+and the gap to the best other move from a separate search of 30,000 nodes, free of charge. This is more than the clock rule has.
+
+**Observers, 25,000 nodes each, own table and histories** (100,000 for three of them: what an observer of equal strength would say)
+| name | what differs |
+|---|---|
+| `rd11` (also 100k) | release 1.1: net without attack inputs, older search |
+| `rd10` | release 1.0: older net and search |
+| `rel512c` (also 100k) | 1/10 net, 1,536 columns, with attack inputs, own training start |
+| `lc0kb64` (also 100k) | 1/10 net, no attack inputs, other king layout, Lc0 data only |
+| `own60kb64` | the same with 60% own data |
+| `wide` | 1/10 net with other extra inputs |
+| `careful` | main's net, wider margins and smaller reductions |
+| `hce` | main's search with the hand-written evaluation |
+| `mcts` | our Monte Carlo engine with its own nets, 12,500 simulations (about the time of 100,000 nodes, so favoured) |
+
+Same net, no other opinion: `noise`, main with -1, 0 or +1 centipawn added to every evaluation. **Planted:** Stockfish 19 and Gaia at 25,000 nodes. **Shuffled:** each observer's answers exchanged within phase and score bands.
+
+**Measure S.** A ridge regression foretells the gain, from K, and from K plus the observer (its flag, the flag times stability, gap and node share, difference of the two scores). Ten parts by game, always fitted on the other nine, five divisions averaged.
+Each sends the 40% with the highest forecast on to 500,000. S = gain collected with the observer less gain without; the observer costs nothing. 95% by game. Also with all own observers together (the ceiling), at 20% and 60%, and with boosted trees as a check on the ridge.
+
+**Bars**
+- *Own disagreement carries information:* S at least +0.05, one-sided p under 0.025 after Holm over the twelve own observers, and S above that of `noise`.
+- *Closed:* none passes, and the upper end of the best one and of all together is under 10% of the loss K leaves (step 3 of the note wants 10% less loss *after* paying the observer, so a free one below that cannot reach it).
+- Otherwise inconclusive: more positions, if the server hours allow.
+- *Controls:* at least one planted observer must have S clear of zero, else the test is blind and the answer is inconclusive; shuffled answers must be within ±0.03 or include 0.
+
+If it passes: the equal-time test, games with one clock and one of 8 threads as observer, as in the note, with its bar (10% less loss, lower end above zero).
+
+## B. Pilot inside the tree (whatever A says)
+**Question:** how much judged score hangs on one internal decision, how much of that is chance, and how many samples would a learner need?
+
+- *Decision:* a late quiet move at a null-window node of remaining depth 3 or more where the reduction rule applies. A first search of 50,000 nodes counts them by depth (3-4, 5-6, 7-8, 9 and more). Two of the four classes are taken per position in turn, and in each one decision with equal probability, so its probability is known.
+- *Arms, from the identical state* (the search is deterministic up to there): **cut** (the move is dropped), **full** (searched without reduction), **default**. The rest runs to the same 50,000 nodes in all.
+- *Chance:* from the decision on, evaluations get the ±1 centipawn disturbance, two seeds. Default against default with the other seed is the floor.
+- *Readings.* (1) How often the final move changes, against the floor. (2) Reproducible part of an effect: mean of (arm - default, seed 1) x (arm - default, seed 2). (3) **Prize of a perfect choice at one decision**: choose the arm with seed 1, score it with seed 2, and the reverse
+  (what can be known beforehand at most); the best arm within one seed is given as the upper limit, which includes luck. (4) Decisions a learner needs to show a rule that catches a tenth of the reproducible variance: 7.85 x variance of the effect / (0.1 x reproducible variance).
+  (5) Prize times decisions per search, set against the loss a 50,000-node search leaves: an upper limit, since savings overlap.
+- **Worth a learner from final decisions:** reading 3 clear of zero and reading 4 at most 2 million decisions (about what eight servers make in a week; recomputed from the measured rate). **Not this way:** the arms change the final move no more than the floor + 2 points in every class, or reading 4 over 20 million. Between: noted.
+- *Planted:* in 5% of the decisions the `full` effect is replaced by a real one, the same position's move at 200,000 nodes against that at 50,000; reading 2 must rise clear of its old value.
+- It is set beside: perfect reductions +94 Elo, none of it captured; the fitted pruning rule that saved 37.8% of the nodes and played worse.
+
+Machine: one small server, at most 8 hours.

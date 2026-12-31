@@ -1,0 +1,17 @@
+diff --git a/src/search.rs b/src/search.rs
+index c8f050b1..4f1128d7 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -1559,6 +1559,12 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState)
+             let nodes = search.total_nodes();
+             if !QUIET_SEARCH.with(|q| q.get()) {
+                 print_info(d, best_score, nodes, elapsed, best_move);
++                // bet-second-opinion: node shares of the best move and of the largest other move, per mille.
++                if let Some(m) = best_move {
++                    let own = search.root_nodes[root_node_index(m)];
++                    let other = search.root_nodes.iter().enumerate().filter(|x| x.0 != root_node_index(m)).map(|x| *x.1).max().unwrap_or(0);
++                    println!("info string so {} {} {}", d, own * 1000 / search.nodes.max(1), other * 1000 / search.nodes.max(1));
++                }
+                 reported_nodes = nodes;
+             }
+             if nodes >= SOFT_NODE_LIMIT.with(|s| s.get()) {
