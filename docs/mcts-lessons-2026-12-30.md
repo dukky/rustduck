@@ -56,9 +56,11 @@ It can only soften B in the Monte Carlo engine's favour.
 
 # Results
 
-**Little or nothing.** No knowledge, net or label of the Monte Carlo engine makes Rustduck stronger. What came out on the way: averaging Rustduck's own last two nets does (row 1 below), and that has nothing to do with the tree.
+**Little or nothing.** No knowledge, net or label of the Monte Carlo engine makes Rustduck stronger. On the way: averaging Rustduck's own last two nets does gain a little when it is free, and that has nothing to do with the tree.
 
 **A. The correction net: closed.** Free of charge at 25,000 nodes: -47.6 [-66.5, -28.6] in 500 games, where +20 was needed. A net trained on the older NNUE's errors is not the cause of the loss: refitted to today's net (K186n) the static error is as bad.
+
+**The control: +15.3 [+6.7, +23.9], 2,000 games** (`P35`, the net before at 0.35, free; +30.0 in the first 500, +10.4 [+0.6, +20.3] in the 1,500 on the server). A real gain, so the mixing works, but below the bar of +20 at the lower end: **no lead by the rule.** With a third surviving training it would be +3 to +4 at fixed nodes.
 
 **B. No kind of position is understood better.** Hundredths of a point a move against main at 100,000 nodes, 4,250 positions; the chooser is the gain of an ideal choice between the two moves:
 
