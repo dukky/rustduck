@@ -36,19 +36,22 @@ def growing(C, x):
     C = [c for c in C if all(len(c.get(k, ())) == 4 for k in (x, 'r1', 'mix'))]
     if not C: return False
     m = {k: np.mean([c[k] for c in C], 0) for k in (x, 'r1', 'mix')}; g = 100 * (1 - m[x] / np.minimum(m['r1'], m['mix'])); return bool(g[3] > 0 and g[3] > g[2] > g[1] and g[3] - g[1] >= 1.5)
-def verdict(g10, c, small, code, look, vc, vs, vk, up_=()):
+def verdict(g10, c, small, code, look, vc, vs, vk, up_=(), n=(2, 2, 2)):
     """The bars. Gains as (gain, low, high) in percent. g10: r1 over r0; c: r2 over r1 and over mix; small: over r1 and over mix; code: code8 over r1; look: the planted effect was found;
-    vc, vs, vk: the same comparisons (small and code8 over r1) in validation loss, which must lie above zero with their lower ends."""
+    vc, vs, vk: the same comparisons (small and code8 over r1) in validation loss, which must lie above zero with their lower ends; up_: arms whose gain still grows; n: seeds of r2, small, code8.
+    One seed can close only if an upper end is under 5% too, and can never say GO."""
     if g10[0] < 8 or g10[1] < 4: return 'BROKEN: relations do not show their known gain (8% or more, lower end 4), so nothing here counts'
-    w = min(c, key=lambda x: x[0]); up = lambda x: x is not None and x[1] > 0
-    if w[0] < 5 and up_: return 'STILL GROWING: under the bar, but the gain of ' + ' and '.join(up_) + ' was still growing at the end: second night, twice as long'
-    if (w[0] < 10 or w[1] < 5) and not look: return 'NO VERDICT: no clear gain, but the planted effect was not found either, so the test may be blind to such a gain'
+    w = min(c, key=lambda x: x[0]); up = lambda x: x is not None and x[1] > 0; two = n[0] > 1
     s = small is not None and small[0][0] >= 7 and small[0][1] >= 4 and small[1][0] >= 5 and up(vs); k = code is not None and code[0] >= 7 and code[1] >= 4 and up(vk)
-    if w[0] < 5: return 'CLOSED: piece states remove under 5% more squared error than relations alone or than the control' + (' (BUT small reaches its own bar, so r2 was no ceiling: look again before closing)' if s else '')
+    under = w[0] < 5 if two else min(x[2] for x in c) < 5
+    if under and up_: return 'STILL GROWING: under the bar, but the gain of ' + ' and '.join(up_) + ' was still growing at the end: second night, twice as long'
+    if not look and (under or two and (w[0] < 10 or w[1] < 5)): return 'NO VERDICT: no clear gain, but the planted effect was not found either, so the test may be blind to such a gain'
+    if under: return 'CLOSED: piece states remove under 5% more squared error than relations alone or than the control' + ('' if two else ', upper end included') + (' (BUT small reaches its own bar, so r2 was no ceiling: look again before closing)' if s else '')
+    if not two: return f'SECOND NIGHT: one seed decides nothing here; the lesser gain of r2 is {w[0]:+.1f}% [{w[1]:+.1f}, {w[2]:+.1f}] (bar 10, closed under 5)' + ''.join(f', {x} reaches its bar' for x, y in (('small', s), ('code8', k)) if y)
     if not all(up(x) for x in vc): return 'YARDSTICKS DISAGREE: closer to the judges, not better on the training target; no step without a look at why'
-    if w[0] < 10 or w[1] < 5: return 'BETWEEN: 5 to 10% (or lower end under 5): only the play test of README.md' + (', with ' + ' and '.join(n for n, x in (('small', s), ('code8', k)) if x) if s or k else ', and only for r2 against r1: no buildable arm reaches its bar')
-    if s or k: return 'GO: ' + ', '.join(n for n, x in (('small', s), ('code8', k)) if x) + '; next the play test of README.md'
-    if small is None or code is None: return 'CEILING PASSED, buildable arms not all measured: second night'
+    if w[0] < 10 or w[1] < 5: return 'BETWEEN: 5 to 10% (or lower end under 5): only the play test of README.md' + (', with ' + ' and '.join(x for x, y in (('small', s), ('code8', k)) if y) if s or k else ', and only for r2 against r1: no buildable arm reaches its bar')
+    if s and n[1] > 1 or k and n[2] > 1: return 'GO: ' + ', '.join(x for x, y in (('small', s and n[1] > 1), ('code8', k and n[2] > 1)) if y) + '; next the play test of README.md'
+    if small is None or code is None or min(n) < 2: return 'CEILING PASSED, buildable arms not all measured with two seeds: second night'
     return 'CEILING PASSED, NEITHER BUILDABLE ARM: the knowledge is there but neither form carries it; no engine work'
 def main(d, out=print):
     J, P = load(d); E = errors(J, P); S = sorted({s for _, s in P}); has = lambda *a: [s for s in S if all((x, s) in P for x in a)]
@@ -78,7 +81,7 @@ def main(d, out=print):
     if os.path.exists(ch):
         c = json.load(open(ch)); out(f'a move, for each view: {c["rels"]:.2f} relations change, {c["touched"]:.2f} pieces are touched' + (f', {c["rows"]:.2f} code rows change beyond the pieces\' own; {c["used"]:.1f} of 8 states in use' if 'rows' in c else ''))
     if all(k in G for k in (('r1', 'r0'), ('r2', 'r1'), ('r2', 'mix'))):
-        g = G.get; v = verdict(G['r1', 'r0'], [G['r2', 'r1'], G['r2', 'mix']], (G['small', 'r1'], G['small', 'mix']) if ('small', 'r1') in G and ('small', 'mix') in G else None, g(('code8', 'r1')), look, [V['r2', 'r1'], V['r2', 'mix']], V.get(('small', 'r1')), V.get(('code8', 'r1')), [x for x in ('r2', 'small') if growing(curves(d), x)])
+        g = G.get; v = verdict(G['r1', 'r0'], [G['r2', 'r1'], G['r2', 'mix']], (G['small', 'r1'], G['small', 'mix']) if ('small', 'r1') in G and ('small', 'mix') in G else None, g(('code8', 'r1')), look, [V['r2', 'r1'], V['r2', 'mix']], V.get(('small', 'r1')), V.get(('code8', 'r1')), [x for x in ('r2', 'small') if growing(curves(d), x)], tuple(len(has('r1', 'mix', x)) for x in ('r2', 'small', 'code8')))
         out('VERDICT ' + v + f' (seeds: {len(has("r1", "r2", "mix"))})'); return G, v
     out('VERDICT none: arms are missing'); return G, None
 if __name__ == '__main__': main(sys.argv[1])

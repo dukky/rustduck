@@ -56,6 +56,7 @@ M1, the squared error at 31,446 search nodes, serves the breakdown only: nets th
 1. **The test works:** `r1` at least 8% over `r0`, lower end 4 or more (known: 15% in 1/10-scale nets). Otherwise BROKEN, no verdict.
 2. **Closed:** `r2` under 5% over `r1` *or* over `mix`, the planted effect was found (below), and the gain does not still grow.
    **Still growing** (blocks CLOSED, for `r2` or `small`): the gain on M0 over the better of `r1` and `mix`, seeds averaged, is above 0 at the end, larger at three quarters than at half, larger again at the end, and up by 1.5 points or more since half way. Then the verdict is "second night": `r1 mix r2 small` with twice the steps. The marks are a quarter, half, three quarters, end.
+   **One seed** (after the first night) can only say BROKEN, STILL GROWING, or CLOSED if the upper 95% end of `r2`'s gain over `r1` or `mix` is under 5% as well; never GO. Everything else is "second night". GO names only arms with two seeds.
    If `small` reaches its own bar while `r2` fails, the verdict stays CLOSED for the states but says so: `r2` was then no ceiling.
 3. **Ceiling passed:** `r2` at least 10% over **both**, lower ends 5 or more.
 4. **`small` passes:** 7% over `r1`, lower end 4 or more, and 5% over `mix`. **`code8` passes:** 7% over `r1`, lower end 4 or more.
@@ -77,7 +78,7 @@ A slow engine at **fixed nodes**, which needs no fast code: Rustduck with one sw
 ## Planted effect
 
 Real positions and real targets, plus 0.05 for each attacked piece that also guards one of its own, own minus other's. Only two relations of one piece together tell it, though their sums tell part. `r1`, `r2`, `mix` are trained with and without it, 6,000 steps each from the warm start (98M positions, about an hour in all).
-*Share found* = 1 − (extra error with it ÷ its variance), on 300,000 held-out positions. **`r2` must find at least 0.10 more than `r1` and than `mix`**, or a result under the bars counts as NO VERDICT, not as closed (then the plant is repeated twice as long). A gain that *is* seen needs no such proof.
+*Share found* = 1 − (extra error with it ÷ its variance), on 300,000 held-out positions. **`r2` must find at least 0.10 more than `r1` and than `mix`**, or a result under the bars counts as NO VERDICT, not as closed (then the plant is repeated twice as long, if at least 3 hours are left). A gain that *is* seen needs no such proof.
 `toy.py` asks the same with nothing else to learn, for three known quantities (one relation; two of one piece; the neighbour's relation).
 
 ## Where the gain should sit

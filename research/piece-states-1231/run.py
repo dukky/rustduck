@@ -48,6 +48,7 @@ def clean():
     gc.collect()
     if a.cpu: return float('inf')
     torch.cuda.empty_cache(); return torch.cuda.mem_get_info()[0] / 2 ** 30
+def held(): return 0. if a.cpu else torch.cuda.memory_allocated() / 2 ** 30          # what this program holds; the card's free memory also moves with Windows and is only logged
 FAKE = os.environ.get('PIECE_FAKE_OOM', '').split(':')         # ARM:STEP, for the rehearsal
 def one_step(net, op, x, target, lr, i=-1):
     """One step; if the card is full, the same batch again in twice as many parts, and so from then on (PARTS)."""
@@ -77,15 +78,15 @@ def speed(get, m=12):
     X = [get() for _ in range(4)]; r = {}; N.HOW[0] = 'csr'                     # index_add_ took twice as long for every arm on this card
     for arm in N.ARMS:
         while True:
-            free = clean(); n = N.Net(arm, dev=dev, **SZ); op = N.adam(n); peak = 0.
+            free = clean(); had = held(); n = N.Net(arm, dev=dev, **SZ); op = N.adam(n); peak = 0.
             if not a.cpu: torch.cuda.reset_peak_memory_stats()
             for i in range(m + 4):
                 if i == 4: sync(); t = time.time()
                 one_step(n, op, X[i % 4], None, 1e-4)
             sync(); r[arm] = (time.time() - t) / m * 1e3
             if not a.cpu: peak = torch.cuda.max_memory_allocated() / 2 ** 30
-            n = op = None; after = clean(); say(f'SPEED {arm}: {r[arm]:.0f} ms a step in {PARTS[arm]} part(s); card: {free:.1f} GB free before, {peak:.1f} used at the peak, {after:.1f} free after')
-            if after < free - .3: die('memory is not given back')
+            n = op = None; after = clean(); say(f'SPEED {arm}: {r[arm]:.0f} ms a step in {PARTS[arm]} part(s); card: {free:.1f} GB free before, {peak:.1f} used at the peak, {after:.1f} free after, {had:.2f} -> {held():.2f} held by us')
+            if held() > had + .1 : die('memory is not given back')
             if peak <= .8 * free: break
             PARTS[arm] *= 2
             if PARTS[arm] > 16: die(f'{arm} does not fit on the card')
@@ -188,9 +189,9 @@ def memory():
     """The card test: every arm at full size to its peak, then the two largest as in the night: steps with the plant, a mark, held-out values, a checkpoint written and read."""
     get = data(9); ms = speed(get, 4)
     for k in ('r3', 'r2'):
-        free = clean(); ck = f'{a.keep}/state-memory.pt'; n, _ = train(k, 1, 12, get, f'memory {k}', lambda b: b.target + SHIFT * N.planted(b, 2), marks={12}, start=None); values(n, each(VS[0][:50000])); op = N.adam(n); save(ck, n, op, 12, 24, [])
-        n, _ = train(k, 1, 24, lambda: X, f'memory {k} again', ck=ck) if (X := get()) else None; os.unlink(ck); p = 0 if a.cpu else torch.cuda.max_memory_allocated() / 2 ** 30; n = op = None; after = clean(); say(f'memory {k}: peak {p:.1f} GB, free {free:.1f} before, {after:.1f} after')
-        if after < free - .3: die('memory is not given back')
+        free = clean(); had = held(); ck = f'{a.keep}/state-memory.pt'; n, _ = train(k, 1, 12, get, f'memory {k}', lambda b: b.target + SHIFT * N.planted(b, 2), marks={12}, start=None); values(n, each(VS[0][:50000])); op = N.adam(n); save(ck, n, op, 12, 24, [])
+        n, _ = train(k, 1, 24, lambda: X, f'memory {k} again', ck=ck) if (X := get()) else None; os.unlink(ck); p = 0 if a.cpu else torch.cuda.max_memory_allocated() / 2 ** 30; n = op = None; after = clean(); say(f'memory {k}: peak {p:.1f} GB, free {free:.1f} before, {after:.1f} after; {had:.2f} -> {held():.2f} held by us')
+        if held() > had + .1 : die('memory is not given back')
     get.close(); say(f'MEMORY OK in {time.time() - T0:.0f} s')
 
 torch.set_num_threads(2); VB = np.concatenate([v[::3] for v in VS])
@@ -224,5 +225,6 @@ for seed, arm in PLAN:
     group(arm, seed, steps)
     if arm != 'r0': G, _ = analyse.main(a.out, say if arm not in ('r1', 'mix') else lambda *x: None)
 v = analyse.main(a.out, lambda *x: None)[1]
-if v and v.startswith('NO VERDICT') and not a.tiny: say('the planted effect once more, twice as long'); plant(2 * ps, warm(1, steps)); analyse.main(a.out, say)
+if v and v.startswith('NO VERDICT') and a.hours - (time.time() - T0) / 3600 < 3: say('the planted effect is not repeated: under 3 hours left')
+elif v and v.startswith('NO VERDICT') and not a.tiny: say('the planted effect once more, twice as long'); plant(2 * ps, warm(1, steps)); analyse.main(a.out, say)
 say('run.py done')
