@@ -23,6 +23,34 @@ use crate::nnue::H;
 pub(crate) const ON: bool = EMBEDDED.len() > HEADER + ROWS * COLS && EMBEDDED.len() != HEADER + ROWS * COLS + super::direct::BYTES || cfg!(test);
 /// How far behind the lanes that relations add to (`Extra::at`) those of the pawn pairs are.
 pub(super) const RIGHT: usize = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
+/// Neurons of a half of the accumulator that pawn pairs feed: all that relations do not, or only the first of them (nets
+/// trained with `--pair-cols`).
+pub(crate) const NEURONS: usize = if super::EMBEDDED_NARROW == 0 { COLS / 2 } else { 32 * super::EMBEDDED_NARROW as usize };
+const _: () = assert!(NEURONS == 32 || NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
+/// Lanes of a sum, and bytes of a row as kept here.
+const WIDTH: usize = 2 * NEURONS;
+
+/// What the pawn pairs add to one perspective: `Extra` for the lanes they feed.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Part(pub(crate) [i16; WIDTH]);
+
+impl Part {
+    pub(crate) const ZERO: Part = Part([0; WIDTH]);
+    pub(crate) const LANES: usize = WIDTH;
+
+    /// Where the lanes from `o` on, none of them a relation's, lie in here, if they do.
+    #[inline(always)]
+    pub(super) const fn at(o: usize) -> Option<usize> {
+        if cfg!(target_arch = "x86_64") {
+            if o >= RIGHT && o < RIGHT + WIDTH { Some(o - RIGHT) } else { None }
+        } else if o % (H / 2) >= RIGHT && o % (H / 2) < RIGHT + NEURONS {
+            Some(o / (H / 2) * NEURONS + o % (H / 2) - RIGHT)
+        } else {
+            None
+        }
+    }
+}
 
 /// Pawns of both sides, by colour.
 pub(crate) type Pawns = [u64; 2];
@@ -75,17 +103,19 @@ pub(super) const fn set_of(rows: usize) -> Option<usize> {
     }
 }
 
-/// Start loading `COLS` bytes, on x86 past the L2 cache: these lines are used once or twice, and with a normal hint they
+/// Start loading `N` bytes, on x86 past the L2 cache: these lines are used once or twice, and with a normal hint they
 /// pushed out what the next nodes need (1% of the time on a server with 256 KB of L2). A hint.
 #[inline(always)]
-fn request(p: *const u8) {
+fn request<const N: usize>(p: *const u8) {
     #[cfg(target_arch = "x86_64")]
-    for i in 0..COLS / 64 {
+    for i in 0..N / 64 {
         // SAFETY: a hint.
         unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_NTA }>(p.wrapping_add(64 * i) as *const i8) };
     }
     #[cfg(not(target_arch = "x86_64"))]
-    super::prefetch(p);
+    for i in 0..N.div_ceil(128) {
+        crate::tt::prefetch_line(unsafe { &*p.wrapping_add(128 * i) });
+    }
 }
 
 /// Rows to subtract and to add, as the bytes they start at.
@@ -100,7 +130,7 @@ impl Lists {
 
 #[derive(Clone)]
 pub(crate) struct Pairs {
-    /// The rows, `COLS` bytes each, for the lanes of an `Extra` in order, each at its `place`.
+    /// The rows, `WIDTH` bytes each, for the lanes of a `Part` in order, each at its `place`.
     w: HugeBuf<Line>,
     /// Number of each pair, in either order: ascending by the smaller of its two pawns, then by the other.
     row: Box<[[u16; PAWNS]; PAWNS]>,
@@ -137,20 +167,26 @@ impl Pairs {
         if b.iter().any(|&x| x as i8 == i8::MIN) {
             return Err("pawn pairs: a value beyond -127 to 127".into());
         }
-        // Where each byte of a file's row goes: the second quarter of the neurons, then the fourth.
-        let mut to = [0; COLS];
+        // Where each byte of a file's row goes: the second quarter of the neurons, then the fourth. None: nowhere.
+        let mut to = [None; COLS];
         for (j, to) in to.iter_mut().enumerate() {
             let l = lane(j / (COLS / 2) * (H / 2) + slot(COLS / 2 + j % (COLS / 2)));
-            let c = if l < RIGHT { None } else { Extra::at(l - RIGHT) };
-            *to = place(c.ok_or("the neuron order takes a column of the pawn pairs out of its half's second")?);
+            if Extra::at(l).is_some() {
+                return Err("the neuron order takes a column of the pawn pairs out of its half's second".into());
+            }
+            *to = Part::at(l).map(place);
         }
         // SAFETY: all-zero is valid.
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(b.len() / 64) };
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(n * WIDTH / 64) };
         // SAFETY: as many bytes were allocated.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, b.len()) };
-        for (src, dst) in b.chunks_exact(COLS).zip(bytes.chunks_exact_mut(COLS)) {
+        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, n * WIDTH) };
+        for (src, dst) in b.chunks_exact(COLS).zip(bytes.chunks_exact_mut(WIDTH)) {
             for (&x, &p) in src.iter().zip(&to) {
-                dst[p] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+                match p {
+                    Some(p) => dst[p] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 },
+                    None if x == 0 => (),
+                    None => return Err("pawn pairs: a value in a column that the header says is unused".into()),
+                }
             }
         }
         Ok(Pairs { w, row, near })
@@ -173,8 +209,8 @@ impl Pairs {
                     let t = m.trailing_zeros() as usize;
                     m &= m - 1;
                     for side in 0..2 {
-                        let at = of[side][code(side, d, t)] as usize * COLS;
-                        request(w.wrapping_add(at));
+                        let at = of[side][code(side, d, t)] as usize * WIDTH;
+                        request::<WIDTH>(w.wrapping_add(at));
                         list[side][list_of][n] = at as u32;
                     }
                     n += 1;
@@ -206,12 +242,12 @@ impl Pairs {
     ///
     /// # Safety
     /// Both must be valid; they may be the same. `find` filled `l`.
-    unsafe fn add(&self, src: *const [Extra; 2], dst: *mut [Extra; 2], l: &Lists) {
+    unsafe fn add(&self, src: *const [Part; 2], dst: *mut [Part; 2], l: &Lists) {
         for (side, [subs, adds]) in l.row.iter().enumerate() {
-            // SAFETY: per the caller, whose `find` wrote as many of each; rows of `COLS` bytes.
+            // SAFETY: per the caller, whose `find` wrote as many of each; rows of `WIDTH` bytes.
             unsafe {
                 let found = Found { subs: &subs[..l.n[0]], adds: &adds[..l.n[1]] };
-                sum(self.w.as_ptr() as *const u8, (src as *const Extra).add(side), (dst as *mut Extra).add(side), found)
+                sum::<WIDTH>(self.w.as_ptr() as *const u8, (src as *const i16).add(side * WIDTH), (dst as *mut i16).add(side * WIDTH), found)
             }
         }
     }
@@ -251,7 +287,7 @@ pub(crate) struct Cache {
     /// By entry, its structure: apart from the sums, so that looking for one reads a few lines that stay near.
     keys: Box<[Key]>,
     /// The sums of its pairs, by side. Both are empty for a net without pawn pairs.
-    sums: HugeBuf<[Extra; 2]>,
+    sums: HugeBuf<[Part; 2]>,
     /// The structures used last, each change in the place of the oldest, and their entries (which may hold others by now).
     recent: [(Key, usize); RECENT],
     next: usize,
@@ -289,20 +325,20 @@ impl Cache {
 
     /// The sums last requested. They stay as they are until the next request.
     #[inline(always)]
-    pub(crate) fn sums(&mut self, rows: &Pairs) -> [*const Extra; 2] {
+    pub(crate) fn sums(&mut self, rows: &Pairs) -> [*const Part; 2] {
         if self.open {
             self.add(rows);
         }
-        let sums = &self.sums[self.recent[self.next].1] as *const [Extra; 2] as *const Extra;
+        let sums = &self.sums[self.recent[self.next].1] as *const [Part; 2] as *const Part;
         [sums, sums.wrapping_add(1)]
     }
 
     #[inline(never)]
     fn add(&mut self, rows: &Pairs) {
         crate::cold_path();
-        const NONE: [Extra; 2] = [Extra::ZERO; 2];
+        const NONE: [Part; 2] = [Part::ZERO; 2];
         self.open = false;
-        let to = &mut self.sums[self.recent[self.next].1] as *mut [Extra; 2];
+        let to = &mut self.sums[self.recent[self.next].1] as *mut [Part; 2];
         // SAFETY: both are entries of the table, or the one read is the constant; they may be the same.
         unsafe { rows.add(self.from.map_or(&NONE as *const _, |i| (self.sums.as_ptr()).add(i)), to, &self.lists) };
     }
@@ -316,8 +352,9 @@ impl Cache {
         let at = ((hash >> 48) as usize ^ (key.flips[0] as usize & 1 | key.flips[1] as usize & 2) << 10) % KEPT;
         // Finding the relations comes first, long enough to hide these loads.
         let sums = &self.sums[at] as *const _ as *const u8;
-        for half in 0..4 {
-            request(sums.wrapping_add(half * COLS));
+        // Both sides', of two bytes a lane.
+        for i in 0..4 {
+            request::<WIDTH>(sums.wrapping_add(i * WIDTH));
         }
         if self.keys[at] != key {
             self.work_out(rows, key, at);
@@ -348,14 +385,14 @@ impl Cache {
 
 /// Both perspectives' sums for `b`, not from updates.
 #[cfg(test)]
-pub(crate) fn from_scratch(rows: Option<&Pairs>, b: &crate::Board) -> [Extra; 2] {
-    let mut out = [Extra::ZERO; 2];
+pub(crate) fn from_scratch(rows: Option<&Pairs>, b: &crate::Board) -> [Part; 2] {
+    let mut out = [Part::ZERO; 2];
     if let Some(rows) = rows {
         let flips = [0, 1].map(|p| if b.bb.pieces[p][5].trailing_zeros() & 7 >= 4 { 7 } else { 0 });
         let mut l = Lists::EMPTY;
         rows.find(&[0; 2], &pawns(&b.bb), flips, &mut l);
         // SAFETY: two valid pairs of sums.
-        unsafe { rows.add(&[Extra::ZERO; 2], &mut out, &l) };
+        unsafe { rows.add(&[Part::ZERO; 2], &mut out, &l) };
     }
     out
 }
@@ -419,7 +456,8 @@ pub(crate) mod tests {
         let net = crate::nnue::split_joined(crate::EMBEDDED_NET_FILE).0;
         let mut rows = random_file(net, 9);
         let mut x = 77;
-        rows.extend((0..PAIRS[files as usize] * COLS).map(|_| ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8));
+        rows.extend((0..PAIRS[files as usize] * COLS).map(|i| if i % (COLS / 2) < NEURONS { ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8 } else { 0 }));
+        rows[5] = crate::rel::EMBEDDED_NARROW;
         rows[8..12].copy_from_slice(&((ROWS + PAIRS[files as usize]) as u32).to_le_bytes());
         seal(&mut rows, net);
         [net, &rows].concat()

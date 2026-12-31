@@ -28,6 +28,19 @@ static SET: AtomicU32 = AtomicU32::new(0);
 pub fn set(set: u32) {
     SET.store(set, Relaxed);
 }
+/// `--pair-cols N`: the pairs feed only the first N of the columns of each half that relations leave (0: all). The rows'
+/// other columns start at zero and get no gradient, so they stay there.
+static COLS: AtomicU32 = AtomicU32::new(0);
+pub fn set_cols(n: usize) {
+    COLS.store(n as u32, Relaxed);
+}
+/// Of the `half` columns that pairs can feed in each half of an accumulator, how many they do.
+pub fn cols(half: usize) -> usize {
+    match COLS.load(Relaxed) as usize {
+        0 => half,
+        n => n.min(half),
+    }
+}
 pub fn on() -> bool {
     SET.load(Relaxed) > 0
 }

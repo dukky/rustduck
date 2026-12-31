@@ -324,7 +324,8 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
     for (of, first) in [(0..r.cut, 0), (r.cut..r.n, wd / 2)] {
-        let (a, e) = (q.max(first), (q + n).min(first + wd / 2));
+        let cols = if first > 0 { pairs::cols(wd / 2) } else { wd / 2 };
+        let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;
         }

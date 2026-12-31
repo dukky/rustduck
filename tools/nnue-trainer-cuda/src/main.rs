@@ -886,6 +886,11 @@ impl RelState {
         let (mut g, mut d) = (vec![0.0f32; self.g.n], vec![0.0f32; n * 2 * h]);
         self.g.down_at(0, &mut g);
         dacc.down_at(0, &mut d);
+        if pairs::on() {
+            // What `rel_adam` leaves out (--pair-cols).
+            let (w, half) = (rel::width(h), rel::width(h) / 2);
+            g[rel::FULL * w..].iter_mut().enumerate().filter(|(i, _)| i % half >= pairs::cols(half)).for_each(|(_, x)| *x = 0.0);
+        }
         let mut want = vec![0.0f32; g.len()];
         for (j, r) in x.rels[..n].iter().enumerate() {
             for c0 in [0, h / 2] {
@@ -1484,8 +1489,9 @@ impl Backend for GpuTrainer {
         }
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32), F(CLIP)]);
         if let (Some(r), Some(x), true) = (&self.rel, &sl.rel, self.rel.as_ref().is_some_and(|r| r.how.lazy)) {
-            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip())]);
+            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip()), I(rel::FULL as i32), I(if pairs::on() { pairs::cols(rw as usize / 2) as i32 } else { rw })]);
         } else if let Some(r) = &self.rel {
+            assert!(!pairs::on() || pairs::cols(usize::MAX) == usize::MAX, "--pair-cols needs NNUE_CUDA_REL with a");
             launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32), F(rel::clip())]);
         }
         mark(12);

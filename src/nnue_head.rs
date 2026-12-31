@@ -2708,9 +2708,9 @@ mod tests {
     }
 
     /// What relations and pawn pairs add, all zeros every fifth time.
-    fn random_adds(r: &mut impl FnMut() -> u64, t: usize) -> (crate::rel::Extra, crate::rel::Extra) {
-        let mut one = || crate::rel::Extra(std::array::from_fn(|_| if t % 5 == 0 { 0 } else { (r() % 401) as i16 - 200 }));
-        (one(), one())
+    fn random_adds(r: &mut impl FnMut() -> u64, t: usize) -> (crate::rel::Extra, crate::rel::pairs::Part) {
+        let mut one = |_| if t % 5 == 0 { 0 } else { (r() % 401) as i16 - 200 };
+        (crate::rel::Extra(std::array::from_fn(&mut one)), crate::rel::pairs::Part(std::array::from_fn(&mut one)))
     }
 
     fn random_acc(r: &mut impl FnMut() -> u64, zero_frac: u64) -> [i16; H] {

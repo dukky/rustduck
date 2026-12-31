@@ -3636,6 +3636,12 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     }
     // `--pawn-pairs near|files`: rows for pairs of pawns (`pairs.rs`), behind the relation rows.
     let set = val("--pawn-pairs").map_or(0, |v| 1 + ["near", "files"].iter().position(|m| *m == v).expect("--pawn-pairs near|files") as u32);
+    // `--pair-cols N`: on N columns of each half only.
+    if let Some(n) = val("--pair-cols") {
+        let n = n.parse().expect("--pair-cols");
+        assert!(set > 0 && [32, 64, 128].contains(&n), "--pair-cols 32|64|128 goes with --pawn-pairs");
+        pairs::set_cols(n);
+    }
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");

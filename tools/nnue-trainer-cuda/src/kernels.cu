@@ -1299,12 +1299,13 @@ __device__ __forceinline__ void adam_rel(const AdamC &c, float decay, float &p, 
 // --rel, the rows of the batch only (NNUE_CUDA_REL `a`): rel_reduce and
 // adam_flat in one, the gradient straight into the step. The other rows wait
 // for rel_catchup.
-extern "C" __global__ void rel_adam(AdamC c, float *p, float *m, float *v, const float *part, const uint2 *rows, int S, float clip) {
+extern "C" __global__ void rel_adam(AdamC c, float *p, float *m, float *v, const float *part, const uint2 *rows, int S, float clip, uint32_t pfrom, int pcols) {
     int q = blockIdx.x * 128 + threadIdx.x;
     if (q >= S) return;
     uint2 r = rows[blockIdx.y];
     float s = 0.0f;
     for (uint32_t k = r.y, e = rows[blockIdx.y + 1].y; k < e; k++) s += part[(size_t)k * S + q];
+    if (r.x >= pfrom && q % (S / 2) >= pcols) s = 0.0f;     // --pair-cols: a column that pairs do not feed
     size_t i = (size_t)r.x * S + q;
     float pp = p[i], mm = m[i], vv = v[i];
     adam_rel(c, c.decay, pp, mm, vv, s, clip);

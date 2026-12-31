@@ -51,21 +51,26 @@ const _: () = {
 };
 
 /// `ORDER` as it is used. The columns relations add to (`crate::rel`) must be their half's first; a fit to a net
-/// that has them leaves them there (`netloop.py`), another one, built with some net by EVALFILE, is sorted here.
+/// that has them leaves them there (`netloop.py`), another one, built with some net by EVALFILE, is sorted here. Behind
+/// them come those that pawn pairs add to, if these are not all others.
 pub(super) const SLOTS: [usize; ORDER.len()] = {
     let first = if crate::rel::EMBEDDED.is_empty() { 0 } else { crate::rel::COLS / 2 };
+    let ends = [first, if crate::rel::EMBEDDED.is_empty() { 0 } else { first + crate::rel::pairs::NEURONS }, ORDER.len()];
     let mut to = [0; ORDER.len()];
-    let (mut i, mut a, mut b) = (0, 0, first);
-    while i < ORDER.len() {
-        if ORDER[i] < first {
-            to[a] = ORDER[i];
-            a += 1;
-        } else {
-            to[b] = ORDER[i];
-            b += 1;
+    let (mut n, mut k, mut from) = (0, 0, 0);
+    while k < ends.len() {
+        let mut i = 0;
+        while i < ORDER.len() {
+            if ORDER[i] >= from && ORDER[i] < ends[k] {
+                to[n] = ORDER[i];
+                n += 1;
+            }
+            i += 1;
         }
-        i += 1;
+        from = ends[k];
+        k += 1;
     }
+    assert!(n == ORDER.len());
     to
 };
 
