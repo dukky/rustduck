@@ -12,6 +12,7 @@ thread_local! {
     pub(super) static EXIT: Cell<u8> = const { Cell::new(0) };
 }
 struct Log { out: std::io::BufWriter<std::fs::File>, eng: HugeBox<EngineState>, root: u32, cost: u64 }
+fn spent() -> u64 { LOG.with_borrow(|l| l.as_ref().unwrap().cost) }
 
 pub(super) fn on() -> bool { ON.get() }
 fn mix(k: u64) -> u64 { let x = (k ^ (k >> 31)).wrapping_mul(0x9E37_79B9_7F4A_7C15); x ^ (x >> 29) }
@@ -89,11 +90,13 @@ pub(super) fn quiets(b: &mut Board, depth: i32, alpha: i32, ply: usize, se: i32,
         let ck = child_hash(key, b, m, u, &e.zobrist);
         rep.push(ck);
         let child = if chk { se } else { -e.eval_cache.eval(b, ck) };
+        let c0 = spent();
         let v = ask(b, depth - 1, -alpha - 1, ply + 1, rep, ck, Some(m), true, false, 40_000).map(|v| -v);
+        let cost = ((spent() - c0).max(1) as f64).ln() * 1000.0;
         let far = match v { Some(v) if v > alpha => ask(b, depth - 1, -alpha - 50, ply + 1, rep, ck, Some(m), true, false, 40_000).map_or(2, |v| (-v >= alpha + 50) as i32), Some(_) => 0, None => 2 };
         rep.pop();
         b.undo_move(m, u);
-        items.push([m.raw() as i16, c(h), c(ch), c(ph), k, chk as i16, c(see), (esc != 0) as i16, c(child - alpha), v.map_or(2, |v| (v > alpha) as i16), far as i16, v.map_or(0, |v| c(v - alpha))]);
+        items.push([m.raw() as i16, c(h), c(ch), c(ph), k, chk as i16, c(see), (esc != 0) as i16, c(child - alpha), v.map_or(2, |v| (v > alpha) as i16), far as i16, cost as i16]);
     }
     let p2 = if ply >= 2 { search.static_evals[ply - 2] } else { NO_EVAL };
     write(b'M', b, prev, &[depth, alpha, se, cut as i32, improving as i32, idx as i32, ply as i32, tt.is_some() as i32, p2, bonus, tt_pv as i32, b.en_passant.map_or(64, |s| s as i32)], &items);
@@ -118,6 +121,8 @@ pub(super) fn value(b: &mut Board, depth: i32, alpha: i32, beta: i32, thr: i32, 
     let up = |k: usize| if ply >= k { search.static_evals[ply - k] } else { NO_EVAL };
     write(b'V', b, prev, &[depth, alpha, beta, thr, se, ce, raw, up(1), up(2), improving as i32, q, t, noisy as i32, tt.map_or(-1, |e| e.depth as i32), ply as i32], &[]);
 }
+
+pub(super) fn noisy(b: &mut Board) -> bool { let mut m = Vec::new(); b.generate_legal_moves(true, &mut m); m.iter().any(|&m| see_ge(b, m, 0)) }
 
 /// Deepest finished iteration within `nodes` nodes.
 fn plain(b: &mut Board, e: &mut EngineState, moves: &mut Vec<Move>, nodes: u64) -> (i32, Option<Move>, u64) {

@@ -28,7 +28,8 @@ fn best_family(c: &[[[f64; 2]; 8]]) -> (f64, u8) {
 
 /// Where the gates read: moves = bits at two squares; positions = counts over squares.
 pub enum Src { Moves { t: Vec<Vec<u8>>, f: Vec<Vec<u8>>, k: Vec<Vec<u8>> }, Boards { m: Vec<[Vec<u64>; 2]>, reg: Vec<[[u64; 3]; 2]> } }
-pub struct Pool { pub src: Src, pub lits: Vec<u8>, pub steps: bool }
+/// `apart`: a gate reads the target square or the square of origin, never both, and no earlier gate.
+pub struct Pool { pub src: Src, pub lits: Vec<u8>, pub steps: bool, pub apart: bool }
 impl Src {
     fn col(&self, i: In) -> &Vec<u8> { if let Src::Moves { t, f, k } = self { match i.place { 0 => &t[i.lit as usize], 1 => &f[i.lit as usize], _ => &k[i.lit as usize] } } else { unreachable!() } }
     fn mask(&self, i: In, v: u8, r: usize) -> u64 { if let Src::Boards { m, .. } = self { step(i.step, m[i.lit as usize][v as usize][r]) } else { unreachable!() } }
@@ -91,12 +92,12 @@ impl Pool {
             let ng = if fam { 0 } else { out.iter().take_while(|g| g.layer < 9).count() };
             let layer = |c: &Gate, out: &Vec<Gate>| 1 + c.i.iter().map(|i| if i.place != 2 && i.lit as usize >= L { out[i.lit as usize - L].layer } else { 0 }).max().unwrap();
             let mut mk = |r: &mut Rng| { loop { let mut c = Gate { i: [self.draw(r, ng, &hot), self.draw(r, ng, &hot), self.draw(r, ng, &hot)], view: if boards { r.n(2) as u8 } else { 0 }, region: if boards { r.n(3) as u8 } else { 0 }, fam: fam as u8, ..Default::default() };
-                if fam && !c.i.iter().any(|i| i.place != 2 && i.lit < 32) { continue } if c.i[0] == c.i[1] || c.i[1] == c.i[2] || c.i[0] == c.i[2] { continue } c.layer = layer(&c, &out); if c.layer <= 3 { return c } } };
+                if fam && !c.i.iter().any(|i| i.place != 2 && i.lit < 32) { continue } if self.apart { let p = c.i[0].place; if p == 2 || c.i.iter().any(|i| i.place == 2 && (p == 1 || fam) || i.lit as usize >= L) { continue } for i in &mut c.i { if i.place != 2 { i.place = p } } } if c.i[0] == c.i[1] || c.i[1] == c.i[2] || c.i[0] == c.i[2] { continue } c.layer = layer(&c, &out); if c.layer <= 3 { return c } } };
             let mut cand: Vec<Gate> = (0..tries).map(|_| mk(&mut r)).collect();
             for round in 0..3 {
                 let sc = par(cand.len(), |i| self.score(&cand[i], &rs, &g, &h)); for (c, s) in cand.iter_mut().zip(sc) { (c.gain, c.tab) = s }
                 cand.sort_by(|a, b| b.gain.total_cmp(&a.gain)); cand.truncate(8); if round == 2 { break }
-                let base = cand.clone(); for b in &base { for j in 0..3 { for _ in 0..if fam { 6 } else { 14 } { let mut c = b.clone(); c.i[j] = mk(&mut r).i[j]; if c.i[0] == c.i[1] || c.i[1] == c.i[2] || c.i[0] == c.i[2] || fam && !c.i.iter().any(|i| i.place != 2 && i.lit < 32) { continue } if boards && r.n(4) == 0 { c.region = r.n(3) as u8 } c.layer = layer(&c, &out); if c.layer <= 3 { cand.push(c) } } } }
+                let base = cand.clone(); for b in &base { for j in 0..3 { for _ in 0..if fam { 6 } else { 14 } { let mut c = b.clone(); c.i[j] = mk(&mut r).i[j]; if self.apart && c.i[j].place != 2 { c.i[j].place = b.i[(j + 1) % 3].place.min(b.i[(j + 2) % 3].place) } if self.apart && (c.i.iter().filter(|i| i.place == 2).count() > 1 || c.i.iter().any(|i| i.place == 1) && c.i.iter().any(|i| i.place != 1)) { continue } if c.i[0] == c.i[1] || c.i[1] == c.i[2] || c.i[0] == c.i[2] || fam && !c.i.iter().any(|i| i.place != 2 && i.lit < 32) { continue } if boards && r.n(4) == 0 { c.region = r.n(3) as u8 } c.layer = layer(&c, &out); if c.layer <= 3 { cand.push(c) } } } }
             }
             let sc = par(cand.len(), |i| self.score(&cand[i], &rb, &g, &h)); for (c, s) in cand.iter_mut().zip(sc) { (c.gain, c.tab) = s }
             let c = cand.into_iter().max_by(|a, b| a.gain.total_cmp(&b.gain)).unwrap();

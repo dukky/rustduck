@@ -104,15 +104,20 @@ pub fn linear(y: &Y, f: &[Vec<f32>], off: &[f32], ridge: f64) -> (Vec<f32>, Vec<
         let (g, h, _) = y.grad(&s);
         let r: Vec<(Vec<f64>, f64)> = par(k + 1, |a| {
             let mut v = vec![0f64; k + 1]; let mut b = 0.0;
-            for &i in &rows { let xa = if a < k { f[a][i] } else { 1.0 }; if xa == 0.0 { continue } b += (xa * g[i]) as f64; let q = xa * h[i]; for c in 0..a.min(k) { v[c] += (q * f[c][i]) as f64 } v[a] += (q * if a < k { f[a][i] } else { 1.0 }) as f64 }
+            for &i in &rows { let xa = if a < k { f[a][i] } else { 1.0 }; if xa == 0.0 { continue } b += (xa * g[i]) as f64; let q = xa * h[i].max(if y.loss == Loss::Sq { 0.0 } else { 0.003 }); for c in 0..a.min(k) { v[c] += (q * f[c][i]) as f64 } v[a] += (q * if a < k { f[a][i] } else { 1.0 }) as f64 }
             (v, b)
         });
         let mut m: Vec<Vec<f64>> = r.iter().map(|r| r.0.clone()).collect(); let mut b: Vec<f64> = r.iter().map(|r| r.1).collect();
         for a in 0..=k { for c in 0..a { m[c][a] = m[a][c] } m[a][a] += ridge + 1e-6; b[a] -= ridge * w[a] }
         for a in 0..=k { let p = m[a][a]; for c in a + 1..=k { let q = m[c][a] / p; if q != 0.0 { for d in a..=k { m[c][d] -= q * m[a][d] } b[c] -= q * b[a] } } }
         let mut d = vec![0.0; k + 1]; for a in (0..=k).rev() { d[a] = (b[a] - (a + 1..=k).map(|c| m[a][c] * d[c]).sum::<f64>()) / m[a][a] }
-        for a in 0..=k { w[a] += d[a] }
-        s = par(n, |i| off[i] + (w[k] + (0..k).map(|c| w[c] * f[c][i] as f64).sum::<f64>()) as f32);
+        let old = y.mean(&s, 0); let mut st = 1.0;
+        loop {
+            let v: Vec<f64> = (0..=k).map(|a| w[a] + st * d[a]).collect();
+            let z: Vec<f32> = par(n, |i| off[i] + (v[k] + (0..k).map(|c| v[c] * f[c][i] as f64).sum::<f64>()) as f32);
+            if y.loss == Loss::Sq || y.mean(&z, 0) <= old { w = v; s = z; break }
+            st *= 0.4; if st < 0.01 { break }
+        }
     }
     (s, w)
 }

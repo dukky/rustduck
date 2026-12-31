@@ -4,6 +4,8 @@ use crate::picklist::QuietInputs;
 use super::*;
 #[path = "bitlog.rs"]
 pub(crate) mod bitlog;
+#[path = "bitord.rs"]
+pub(crate) mod bitord;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -894,6 +896,7 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    circuit: bool,
 }
 
 impl Drop for MovePicker {
@@ -946,6 +949,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            circuit: false,
         };
 
         let b = &mut **picker.bufs;
@@ -998,6 +1002,11 @@ impl MovePicker {
     /// Out of line: most calls of `next` do not come here.
     #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
+        if self.circuit {
+            if let Some(c) = bitord::order() {
+                return self.score_quiets_circuit(board, engine, c);
+            }
+        }
         self.score_quiets_with(board, engine, Kernel::best());
     }
 
@@ -2287,6 +2296,9 @@ fn negamax_body(
         _ => false,
     };
 
+    if let (true, Some(se)) = (beta - alpha == 1 && excluded.is_none(), static_eval) {
+        depth += bitord::turn(board, prev_move, depth, se, alpha);
+    }
     let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
@@ -2319,7 +2331,7 @@ fn negamax_body(
             if bitlog::pick(key, 2, 601) {
                 bitlog::value(board, depth, alpha, beta, beta + margin, ply, se, corr_eval.unwrap(), raw_static_eval.unwrap(), search, prev_move, improving, tt_entry);
             }
-            if se - margin >= beta {
+            if se + bitord::value(board, prev_move, se, bitord::RFP.get()) - margin >= beta {
                 bitlog::EXIT.set(1);
                 return se;
             }
@@ -2520,6 +2532,7 @@ fn negamax_body(
 
     prefetch_captures(key, board, &picker, engine);
 
+    picker.circuit = !in_check && depth >= bitord::MIND.get() && match bitord::CUT.get() { 0 => true, 1 => cut_node, _ => !cut_node };
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2528,6 +2541,7 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    let circuit_lmr = if !in_check && depth >= engine.search_params.lmr_min_depth { bitord::lmr(board, prev_move, &picker.bufs.unscored_quiets) } else { None };
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2877,7 +2891,8 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let bits = circuit_lmr.as_ref().map_or(0, |(c, mean)| { board.undo_move(mv, undo); let s = c.score(mover_kind(board, mv), mv) - mean; let _ = board.make_move(mv); (s.clamp(-3.0, 3.0) * bitord::LMR.get() as f32) as i32 });
+                whole_plies(late.reduction(engine.lmr_table[d][m] - bits + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -3185,7 +3200,8 @@ fn quiescence(
     // what a fail-low node returns, as in negamax.
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
-        if beta - alpha == 1 && beta.abs() < 20_000 && bitlog::pick(key, 4, 1501) {
+        let stand_pat = stand_pat + bitord::value(board, prev_move, stand_pat, bitord::QS.get());
+        if beta - alpha == 1 && beta.abs() < 20_000 && (bitlog::pick(key, 4, 1501) || stand_pat < beta && stand_pat > beta - 300 && bitlog::pick(key, 6, 41) && !bitlog::noisy(board)) {
             let ce = engine.corr.apply(&corr_idx.unwrap(), scale_static_eval(board, raw_static_eval.unwrap(), &engine.search_params));
             bitlog::value(board, 0, alpha, beta, beta, ply, stand_pat, ce, raw_static_eval.unwrap(), search, prev_move, false, tt_entry);
         }
@@ -3238,7 +3254,13 @@ fn quiescence(
 
     let watch = !in_check && beta - alpha == 1 && beta.abs() < 20_000 && bitlog::pick(key, 5, 97);
     let mut seen: Vec<[i16; 12]> = Vec::new();
+    let caps = if in_check { None } else { bitord::cap().map(|c| (c, bitord::Moves::new(c, board, prev_move))) };
     while let Some((mv, stage)) = picker.next(board, engine) {
+        if let Some((c, m)) = &caps {
+            if beta - alpha == 1 && mv.promotion().is_none() && bitord::capture(c, m, board, engine, mv, static_eval.unwrap(), alpha) < bitord::SKIP.get() {
+                continue;
+            }
+        }
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;
