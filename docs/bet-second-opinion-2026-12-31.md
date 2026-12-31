@@ -58,3 +58,13 @@ Machine: one small server, at most 14 hours (8 at first).
 
 **Added 20:35 UTC, before any result of the searches was looked at (owner: tests should be fair and not stop an idea for being marginal):** three verdicts. *Pass*: the bar. *Closed*: the upper end is below what would be useful (10% of the loss for A) and the planted effect was found and the control quiet.
 *Marginal*: anything between, or a real effect under the bar; it goes on to the next cheap step or names the sample that would settle it. The bars stay.
+
+## C. A third opinion that settles the dispute (added 20:50 UTC, before any answer of an observer was compared with anything)
+From `settling-disagreements-2026-12-31.md` (54252d81). Own verdict; A and B are not touched.
+- **Pair, fixed now:** main at 100,000 nodes; *scout* `rel512c` at 25,000; *tie-breaker* `lc0kb64` at 25,000, asked only when the scout differs. It backs one of the two: that move is played. It names a third move: main goes on to 500,000. It never sees the proposals.
+- **Costs** in main nodes: measured time per node of each program on the server; and, as the kindest case, every node at main's price.
+- **1. Direction:** switching to the scout's move is worth less than zero when main is backed and more than zero when the scout is backed, both intervals clear.
+- **2. Against one observer at the same total cost:** scout only; the affordable number of disputes goes on to 500,000, those first where main changed its move since 25,000 (ties at random, in expectation).
+- **3. Against ordinary search at the same total cost:** main's own move after exactly the mean cost of the rule. **Pass:** at least 10% less loss, lower end above 0. **Closed:** direction fails with intervals that exclude the size seen with outside engines, or the upper end of 3 is below 10% of the loss, at the kindest price. Else marginal.
+- Controls: tie-breaker shuffled within phase and score bands; `noise` as scout, tie-breaker or both; main at 25,000 as scout. Reported: repairs and spoiled moves of 5 points or more that both judges see. Planted: Stockfish and Gaia as the pair.
+- Other pairs of own programs are exploratory.

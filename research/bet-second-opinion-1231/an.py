@@ -22,8 +22,10 @@ mv = {i: [t[at(t, n)][3] for n in CP] for i, t in T.items()}
 if sys.argv[1:] == ['need']:
     from chesslib import Board
     r = []; end = {}
+    ob = [rd(o) for o in ('rel512c', 'lc0kb64', 'noise', 'careful', 'rd10', 'hce') if os.path.exists(f'out/{o}.txt')]
+    if len(ob) < 6: ob = []
     for x in X:
-        ms = set(mv[x['id']])
+        ms = set(mv[x['id']]) | {o[x['id']][0] for o in ob} - {'-'}
         if len(ms) < 2: continue
         for m in ms:
             k = x['id'] + '|' + m
