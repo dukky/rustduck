@@ -47,3 +47,5 @@ At least 3,000 games each, and 3,000 of `reduce` directly against `shuffled`.
 
 **Repair, 22:10 UTC.** The free null move had no node limit, and in the first series four games hung on one move each (open window, no hash scores). It is now given up after 20,000 nodes, and then the node has no zone. The 394 finished games of arm 13 (+0.9 ±20.6) and 200 of arm 11 (-72 ±28) are set aside and the arms start afresh with new openings.
 Two arms are added before their first game: 16 `reply`, as 13 but with the zone of the last reply that refuted an earlier move at the same node, which costs no search; 17, its shuffled control. Same bars as 13.
+
+**Shortened, 22:45 UTC,** at the coordinator's request, since another study needs the server. The bars stay, the samples shrink. `skip` is stopped as lost (-79 ±30 after 202 games of the second series; its upper end is far under 0). Still to play: `reduce` against `shuffled` 2,000 games, `free` 1,000, `rank` 200. Seen so far, 500 games each against main: `reduce` -6 ±17, `reply` +8 ±18, `shuffled` -5 ±18. The list was cut after seeing these; the direct match uses new openings and counts alone.
