@@ -9,6 +9,8 @@ license = "Apache-2.0"
 tune = []
 # Counts how often each rule of src/switches.rs changes a decision; `bench` prints it. Never for play.
 reach = ["tune"]
+# OpenBench only, never merge: match runner drops options that `uci` does not list.
+default = ["tune"]
 # Scalar move writing only (no AVX-512 / NEON kernels), for A/B measurement.
 scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
