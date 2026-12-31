@@ -14,6 +14,7 @@ mod picklist;
 mod psqt;
 mod rel;
 mod search;
+mod second;
 mod syzygy;
 mod tt;
 mod tune;
@@ -401,6 +402,8 @@ struct Board {
     /// NNUE accumulator stack; `None` (the default) costs one branch per
     /// make/undo and leaves the HCE path untouched.
     nnue: Option<Box<nnue::NnueState>>,
+    /// Research: the second net's (`second`).
+    second: Option<Box<second::nnue::NnueState>>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -461,6 +464,7 @@ impl Board {
             hce_live: true,
             bb: bitboard::BoardBB::default(),
             nnue: None,
+            second: None,
         };
         b.set_startpos();
         b
@@ -622,11 +626,16 @@ impl Board {
             st.refresh(self);
             self.nnue = Some(st);
         }
+        if let Some(mut st) = self.second.take() {
+            st.refresh(self);
+            self.second = Some(st);
+        }
     }
 
     /// Attach (refreshing from scratch) or detach the NNUE accumulators.
     fn attach_nnue(&mut self, net: Option<std::sync::Arc<nnue::Network>>) {
         self.hce_live = net.is_none();
+        second::attach(self, net.is_some());
         if self.hce_live {
             self.eval_acc = self.recompute_eval_acc();
         }
@@ -858,6 +867,10 @@ impl Board {
             st.push_move(self, mv);
             self.nnue = Some(st);
         }
+        if let Some(mut st) = self.second.take() {
+            st.push_move(self, mv);
+            self.second = Some(st);
+        }
         let moving_piece = self.squares[mv.from() as usize].unwrap();
         let mut captured = self.squares[mv.to() as usize];
         let mut captured_sq = if captured.is_some() { mv.to() } else { NO_SQUARE };
@@ -968,6 +981,9 @@ impl Board {
 
     fn undo_move(&mut self, mv: Move, undo: Undo) {
         if let Some(st) = self.nnue.as_mut() {
+            st.pop();
+        }
+        if let Some(st) = self.second.as_mut() {
             st.pop();
         }
         self.side_to_move = self.side_to_move.opposite();
@@ -1498,6 +1514,9 @@ fn uci_options(tune: bool) -> String {
         "option name BookFile type string default\n",
         "option name EvalFile type string default\n",
         "option name UseNNUE type check default true\n",
+        "option name MixFile type string default <empty>\n",
+        "option name Mix type spin default 0 min 0 max 100\n",
+        "option name MixScale type spin default 1000 min 1 max 4000\n",
         "option name FtStore type combo default auto var auto var i16 var i8 var i8x4 var i10\n",
         "option name SyzygyPath type string default <empty>\n",
         "option name SyzygyProbeLimit type spin default 5 min 0 max 7\n",
@@ -1624,6 +1643,10 @@ fn uci_main() {
         }
         if cmd.starts_with("tune ") {
             tune::handle_tune(cmd);
+            continue;
+        }
+        if cmd == "opinion" {
+            second::print_opinion(&mut board, engine.active_net());
             continue;
         }
         if cmd.starts_with("evalhash") {

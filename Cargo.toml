@@ -12,6 +12,9 @@ scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
 simd-pawns-only = []
 
+# Research (src/second): the second net has main's shape, for controls.
+second-as-main = []
+
 [profile.release]
 lto = true
 codegen-units = 1

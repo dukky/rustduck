@@ -138,6 +138,10 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         }
         return;
     }
+    if crate::second::set_option(&n, value.as_ref()) {
+        engine.clear_for_new_game();
+        return;
+    }
     if n == "hash" {
         if let Ok(mb) = value.trim().parse::<usize>() {
             engine.set_hash(mb);
@@ -788,7 +792,7 @@ mod tests {
             let after = |key: &str| words.iter().position(|w| *w == key).and_then(|i| words.get(i + 1)).copied();
             let default = after("default").unwrap_or("");
             // SearchParams and the options above; `tunables!` prints its own values.
-            if crate::tunables::ALL.iter().any(|t| t.0 == name) || matches!(name.as_str(), "Clear Hash" | "EvalFile") {
+            if crate::tunables::ALL.iter().any(|t| t.0 == name) || matches!(name.as_str(), "Clear Hash" | "EvalFile" | "MixFile" | "Mix" | "MixScale") {
                 continue;
             }
             handle_setoption(&format!("setoption name {name} value {default}"), &mut engine);

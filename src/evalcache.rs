@@ -87,6 +87,12 @@ impl EvalCache {
         }
     }
 
+    /// The value kept for `key`, if any (tests).
+    #[cfg(test)]
+    pub(crate) fn known(&self, key: u64) -> Option<i32> {
+        self.entries.at(key).get(key)
+    }
+
     /// Evaluate and store. Out of line, so a hit runs without the
     /// evaluator's stack frame and register saves.
     #[inline(never)]
