@@ -43,5 +43,9 @@ A candidate must beat the validation loss on the study's 30 pairs plus `captures
 static error there is captures that quiescence settles by itself. So M1 to M3 mostly graded what the search does not need. New: **A**, the cost of the wrong side of beta (as in M2) of the answer quiescence really gives, the static value where it is at or over beta, else the quiescence
 value with empty tables; same frozen nodes, one scale a net from its quiescence values. Described only: the squared error of the quiescence value (E), its cost (C). `captures-s1` is predicted from a line that never saw it.
 
+## The change built, and its match, fixed 31 December 01:00 UTC before its first game
+`QsCutMargin` on `value-qscut-1230`: at reverse futility nodes the value does not cut, quiescence is asked whether a capture lifts the node over beta by 100. From the log: 24% of those nodes pass, 2.1% of them wrongly, against 2.0% for today's cuts. But it saves **no nodes to depth 11** (+0.1 +-5.6% from depth 2 on, +5.4 +-5.9% with depth 1).
+So one match only, margin 100 from depth 2 on: 2,000 games at 25,000 nodes; closed if the point is below +5 or the lower end below zero (instead of the 6,000 planned below: a change that saves nothing does not deserve them).
+
 ## Games for what is built
 At most two changes, off by default. 25,000 nodes a move, 6,000 games: supported if at least +5 with the lower end above zero. Then 100,000 nodes, 2,000 games, as a check of the sign only. Nothing here accepts a change; that stays with the usual tests.
