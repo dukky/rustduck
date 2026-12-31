@@ -1445,6 +1445,7 @@ fn work_is_counted_for_each_root_move_apart() {
         let mut rig = Rig::new("3n4/2P5/8/8/8/k7/8/7K w - - 0 1");
         let mut moves = rig.legal();
         assert_eq!(moves.iter().filter(|m| m.promotion().is_some()).count(), 8);
+        rig.search.root_nodes = moves.iter().map(|&mv| (mv, 0)).collect();
         let mut searched = Vec::new();
         for depth in 1..=5 {
             let nodes = record(|| {

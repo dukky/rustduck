@@ -406,7 +406,8 @@ pub(crate) struct Search {
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move over the whole search, for
-    /// node-fraction time management.
+    /// node-fraction time management. Listed by `handle_go` for the main thread
+    /// only: nothing reads a helper's, so its list stays empty.
     root_nodes: Vec<(Move, u64)>,
     /// rep_stack index of the position after the most recent null move on
     /// the current path (0 when there is none); repetition lookahead must
@@ -1613,6 +1614,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
             }
         }
     }
+    search.root_nodes = root_moves.iter().map(|&mv| (mv, 0)).collect();
     let mut best_move = Some(root_moves[0]);
     let mut stable_iterations = 0usize;
     let mut completed_depth = 0i32;
@@ -2007,9 +2009,6 @@ fn search_root(
 
     let mut best_move = None;
     let mut best_score = -INF;
-    if search.root_nodes.is_empty() {
-        search.root_nodes = root_moves.iter().map(|&mv| (mv, 0)).collect();
-    }
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {
         if search.should_stop() {
