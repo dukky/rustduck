@@ -43,14 +43,17 @@ embedded net has no pairs has none of this (`pairs::ON`), and refuses such a net
 
 **Time per node**, rows of zeros, so the same tree (1,188,953 nodes at depth 13), interleaved in random order, one core:
 
-| | AVX2 (server `canada`, alone, 20 rounds) | AVX-512 (desktop, under load, 14 to 16 rounds) |
+| | AVX2 (server `canada`, alone, 20 rounds) | AVX-512 (desktop, under load, 14 rounds, wide spread) |
 |---|---|---|
-| this branch, main's net | +1.6% (quartiles -0.7 to +2.5), least time -0.6% | -0.5% (-4.0 to +2.1), least time +0.2% |
-| **with `near`** | **+7.8%** (+7.1 to +8.9) | **+5 to +9%** |
-| `files`, 256 entries, an earlier form | +10.0% (+8.7 to +11.5) | |
+| this branch with main's net, against main | +1.2% (quartiles 0.0 to +2.2) | an earlier form -0.5% (-4.0 to +2.1) |
+| **with `near`, against this branch with main's net** | **+7.8%** (+7.1 to +8.9) | **about +8%** (+1.6 to +17) |
+| the same against main | +9.2% (+8.0 to +10.1) | |
+| `files`, 256 entries a side, an earlier form | +10.0% (+8.7 to +11.5) | |
+
+The +1.2% without pairs is near the noise, but a merge to main would need a speed test of its own.
 
 **The aim of 2% is missed by far.** Tried: sums inside the accumulators (all columns +17 to +18%, half +11%), sums in a table (+8.6%), the table in a huge page and its entries requested early
-(+7.9%), starting from the most similar of four entries, and one choice of part per kernel step (no gain, taken out again). Fewer rows hardly help. In a profile about two thirds of the
+(+7.9%), starting from the most similar of four entries, and one choice of part per kernel step (no gain, taken out again). Fewer rows hardly help. In a profile (desktop, AVX2 kernels) about two thirds of the
 extra time is new structures, the rest look-ups and the additions. At 76 Elo a doubling, 8% is **about -8 Elo**. Left to try after a pass: 256 columns (about half of it, a guess).
 
 ## The arm and the bar (fixed before any training)
@@ -99,7 +102,8 @@ the host; the fast path, both backward kernels and forced catch-ups give the sam
 - **Trainer:** gradients against finite differences (20 of the pairs' own), batch against reference bit by bit, both sets, with the limit.
 - **Engine against trainer** (`scripts/diag/pawn-pairs/agree.py`), 2,000 positions, random rows: mean 0.25 cp, most 0.50, as with rows of zeros; the rows move the value by 95 cp on average.
 - **Bench:** 109426 with main's net and with rows of zeros embedded; 137575 with random rows, embedded and through `EvalFile`, and in the first engine, which kept the sums in the accumulators.
-- **Embedding:** the build takes both row counts, and `embedded_sums_fit_their_lanes` counts the pairs in their own columns.
+- **Embedding:** the build takes both row counts, and `embedded_sums_fit_their_lanes` counts the pairs in their own columns: at most 10,224 of 32,767 with rows of zeros, 17,619
+  with random rows of up to 127 (the relations' columns 30,674 as before).
 
 ## For the reviewer
 
