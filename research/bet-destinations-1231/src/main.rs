@@ -4,6 +4,7 @@
 mod board;
 mod cot;
 mod fit;
+mod head;
 use board::*;
 use std::io::{BufRead, BufWriter, Read, Write};
 
@@ -62,6 +63,8 @@ fn main() {
     match a[0].as_str() {
         "sample" => sample(&a[1..]),
         "cot" => cot::run(&a[1..]),
+        "headfens" => head::fens(&a[1..]),
+        "head" => head::run(&a[1..]),
         "check" => cot::check(),
         "run" => fit::run(&a[1..]),
         // Material alone as the value to start from (question 2).

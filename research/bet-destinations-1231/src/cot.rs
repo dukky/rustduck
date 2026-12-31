@@ -3,12 +3,12 @@
 use crate::{board::*, fit::*};
 use std::io::{Read, Write};
 const SCALE: f32 = 294.0;
-fn to_pos(r: &[u8; 32]) -> Pos {
+pub fn to_pos(r: &[u8; 32]) -> Pos {
     let mut p = Pos::default(); let (mut x, mut i) = (u64::from_le_bytes(r[..8].try_into().unwrap()), 0);
     while x != 0 { let c = r[8 + i / 2] >> (4 * (i % 2)) & 15; p.bb[(c >> 3) as usize][(c & 7) as usize] |= x & x.wrapping_neg(); x &= x - 1; i += 1 }
     p.stm = r[27]; p
 }
-fn score(r: &[u8; 32]) -> f32 { let s = i16::from_le_bytes([r[24], r[25]]) as f32; if r[27] == 1 { -s } else { s } }
+pub fn score(r: &[u8; 32]) -> f32 { let s = i16::from_le_bytes([r[24], r[25]]) as f32; if r[27] == 1 { -s } else { s } }
 const PAIRS: usize = 3752;
 const PIECE: usize = 768 * 9; // shared, then 8 king blocks
 const REL: usize = PIECE + 2 * PAIRS * 10;
@@ -88,23 +88,23 @@ impl Net {
         out
     }
 }
-struct Arm { rel: bool, cs: Vec<Combo>, broken: Vec<Combo> }
+pub struct Arm { rel: bool, cs: Vec<Combo>, broken: Vec<Combo> }
 impl Arm {
-    fn nc(&self) -> usize { 12 * (self.cs.len() + self.broken.len()) }
-    fn extra(&self, p: &Pos, out: &mut [f32]) {
+    pub fn nc(&self) -> usize { 12 * (self.cs.len() + self.broken.len()) }
+    pub fn extra(&self, p: &Pos, out: &mut [f32]) {
         let n = self.cs.len();
         for (cs, br, at) in [(&self.cs, false, 0), (&self.broken, true, n)] { if cs.is_empty() { continue } let o = lits(p, br); for (c, x) in cs.iter().zip(out[at * 12..].chunks_exact_mut(12)) { for (x, n) in x.iter_mut().zip(counts(c, &o)) { *x = n as f32 * 0.25 } } }
     }
 }
-pub fn run(a: &[String]) {
-    let env = |k: &str, d: usize| std::env::var(k).map_or(d, |v| v.parse().unwrap());
-    let (dir, th, h, ep, keep, seed) = (&a[0], env("T", 1), env("H", 128), env("EP", 2), env("KEEP", 2) as u64, env("SEED", 1) as u64);
+pub struct Data { pub jj: Vec<(f32, Pos)>, pub nn: Vec<(f32, Pos)>, pub fit: Vec<[u8; 32]>, pub test: Vec<([u8; 32], u32)>, pub ix: Vec<u32> }
+/// Lc0's records for fitting, one in `keep`, their order for this seed, and the test sets.
+pub fn load(dir: &str, from: &str, keep: u64, seed: u64) -> Data {
     let read = |n: &str| -> Vec<(f32, Pos)> { std::fs::read_to_string(format!("{dir}/{n}.tsv")).unwrap().lines().map(|l| { let (t, f) = l.split_once('\t').unwrap(); (t.parse().unwrap(), from_fen(f)) }).collect() };
     let (jj, nn) = (read("J"), read("N")); let judged: std::collections::HashSet<u64> = jj.iter().chain(&nn).map(|x| hash(&x.1)).collect();
     // Blocks of 100,000 records: one in ten is the test, another one is left out (it was `tune` before).
     let mut fit: Vec<[u8; 32]> = vec![]; let mut test: Vec<([u8; 32], u32)> = vec![]; let mut seen = judged.clone();
     for pass in 0..2 {
-        let mut f = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(&a[1]).unwrap()); let mut r = [0u8; 32]; let mut at = 0u64;
+        let mut f = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(from).unwrap()); let mut r = [0u8; 32]; let mut at = 0u64;
         while f.read_exact(&mut r).is_ok() {
             let part = mix(at / 100_000 ^ 77 ^ 1 << 40) % 10; at += 1; let dice = mix(at ^ 0x5EED);
             if pass == 0 && part == 9 && dice % 14 == 0 || pass == 1 && part < 8 && dice % keep == 0 {
@@ -114,14 +114,25 @@ pub fn run(a: &[String]) {
             }
         }
     }
+    let mut ix: Vec<u32> = (0..fit.len() as u32).collect(); { let mut s = mix(seed ^ 0xABCD); for i in (1..ix.len()).rev() { s = mix(s); ix.swap(i, (s % (i as u64 + 1)) as usize) } }
+    Data { jj, nn, fit, test, ix }
+}
+/// An arm from its name.
+pub fn arm(dir: &str, spec: &str) -> Arm {
+    let mut arm = Arm { rel: false, cs: vec![], broken: vec![] }; let file = |n: &str| std::fs::read_to_string(format!("{dir}/{n}.combos")).unwrap().lines().map(parse).collect::<Vec<_>>();
+    for w in spec.split('+') { match w { "pst" => (), "rel" => arm.rel = true, "mob" => arm.cs.extend((0..9).filter(|&i| i != 6).map(single)), "fixed" => arm.cs.extend(std::fs::read_to_string("fixed.txt").unwrap().lines().filter(|l| !l.starts_with('#')).map(parse)),
+        w => match w.split_once('=') { Some(("file", n)) => arm.cs.extend(file(n)), Some(("broken", n)) => arm.broken.extend(file(n)), _ => panic!("{w}") } } }
+    arm
+}
+pub fn run(a: &[String]) {
+    let env = |k: &str, d: usize| std::env::var(k).map_or(d, |v| v.parse().unwrap());
+    let (dir, th, h, ep, keep, seed) = (&a[0], env("T", 1), env("H", 128), env("EP", 2), env("KEEP", 2) as u64, env("SEED", 1) as u64);
+    let Data { jj, nn, fit, test, ix } = load(dir, &a[1], keep, seed);
     println!("fit {} test {}", fit.len(), test.len()); let t = tables();
     { let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/held.txt")).unwrap()); for (r, g) in &test { writeln!(f, "2 1 {g} 0 {} {}", sg(score(r) / SCALE), tactical(&to_pos(r)).1 as u8).unwrap() } }
-    let mut ix: Vec<u32> = (0..fit.len() as u32).collect(); { let mut s = mix(seed ^ 0xABCD); for i in (1..ix.len()).rev() { s = mix(s); ix.swap(i, (s % (i as u64 + 1)) as usize) } }
     const B: usize = 8192;
     for spec in &a[2..] {
-        let t0 = std::time::Instant::now(); let mut arm = Arm { rel: false, cs: vec![], broken: vec![] }; let file = |n: &str| std::fs::read_to_string(format!("{dir}/{n}.combos")).unwrap().lines().map(parse).collect::<Vec<_>>();
-        for w in spec.split('+') { match w { "pst" => (), "rel" => arm.rel = true, "mob" => arm.cs.extend((0..9).filter(|&i| i != 6).map(single)), "fixed" => arm.cs.extend(std::fs::read_to_string("fixed.txt").unwrap().lines().filter(|l| !l.starts_with('#')).map(parse)),
-            w => match w.split_once('=') { Some(("file", n)) => arm.cs.extend(file(n)), Some(("broken", n)) => arm.broken.extend(file(n)), _ => panic!("{w}") } } }
+        let t0 = std::time::Instant::now(); let arm = arm(dir, spec);
         let nc = arm.nc(); let mut net = Net::new(h, nc, seed); let warm = std::env::var("WARM").ok();
         if let Some(f) = &warm { let b = std::fs::read(format!("{dir}/{f}.net")).unwrap(); let w: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(); let mut o = Net { h, nc: 0, w: vec![] }; while (ROWS + 1) * h + B8 * o.small() < w.len() { o.nc += 12 } assert_eq!((ROWS + 1) * h + B8 * o.small(), w.len()); o.w = w; net.from(&o) }
         let len = net.w.len(); let (mut m1, mut m2) = (vec![0f32; len], vec![0f32; len]); let mut gs: Vec<Vec<f32>> = (0..th).map(|_| vec![0f32; len]).collect();
