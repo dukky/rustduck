@@ -1,6 +1,15 @@
 {
   "pending": [],
-  "current": null,
+  "current": {
+    "branch": "audit-fixes-1231",
+    "mode": "ltc-nonreg",
+    "test_id": "q-audit-fixes-1231-1231-2045",
+    "sha": "a3c757c79cb077b8de6cd1cdc3787ef51e2e472a",
+    "base_sha": "54252d814716a65a9ff7f0305d0b50d446803bfb",
+    "started": "2026-12-31T20:46:01Z",
+    "bench": 134095,
+    "evalhash": "1ccf2ef0d3778df2+458a1c7420516e9d"
+  },
   "check_base": "b8b47ba656aef5e64f27d73f52f3593aba5f093f",
   "merges_since_check": 4,
   "merges_since_ladder": 4,

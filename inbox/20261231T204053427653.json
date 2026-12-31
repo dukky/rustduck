@@ -1,1 +1,0 @@
-{"add": "audit-fixes-1231:ltc-nonreg", "front": false, "preempt": false, "reviewed": {"audit-fixes-1231": "4e5ed5b8 independent reviewer (31 Dec): OK to queue at the correctness gate; brute force on 480 positions, 40,320 searches: main 1,666 wrong decisions at clock 99, branch 0; the reviewer's floor fix is in, tried in the reviewer's own copy"}}
