@@ -1,0 +1,15 @@
+# Older and other versions: name url sha256 (published digests, read from the release pages by gh)
+coda-0.9.2 https://github.com/adamtwiss/coda/releases/download/v0.9.2/coda-0.9.2-linux-x86-64-v3 8e3c3a650c00853c45dacc6a01016bbc68833b781685e671b547b663e72a5bb4
+coda-0.9.3 https://github.com/adamtwiss/coda/releases/download/v0.9.3/coda-0.9.3-linux-x86-64-v3 6c53fd714edd7c8b445a0db5fc618fdb8ca0e9ff887a6a03e191b333fcd9c53d
+coda-0.9.4 https://github.com/adamtwiss/coda/releases/download/v0.9.4/coda-0.9.4-linux-x86-64-v3 5919dbf153abfa7cb9f728f242723f3e7c218c35bc04e1b53bd02fceb121e5b8
+coda-0.9.5 https://github.com/adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-linux-x86-64-v3 2c5c5b257001fdde1381d6c4c18ebb78c7554eeb0468806c30c3c11c4e2f0230
+triumviratus-6.0 https://github.com/Tors3/Triumviratus/releases/download/v6.0/triumviratus_linux_avx2 b782f2db2cc9c718c3bdf97c09d998e99cfffa2e3407ed793d07c191a5129cf7
+triumviratus-7.0 https://github.com/Tors3/Triumviratus/releases/download/v7.0/triumviratus_linux_avx2 3645c7fadc82ff6aa4c308014267f932d3d3e002aa3e4e951b51f754c8229f1c
+triumviratus-8.0 https://github.com/Tors3/Triumviratus/releases/download/v8.0/Triumviratus_8.0_linux_avx2 ecf91f514f72865f077cb505fedb135c012b49ecb22db5720d51b3cc2ae7849e
+triumviratus-8.1 https://github.com/Tors3/Triumviratus/releases/download/v8.1/Triumviratus_8.1_linux_avx2 057273f29ad508116d0dc616a5ebdb89a1e5f094c5e9998b60b28e26505e7f02
+viridithas-20 https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v3 eb53de2fde546f3ba294407e3e8986dc3859bb1818f2ef4cf2fd85d077779973
+viridithas-19 https://github.com/cosmobobak/viridithas/releases/download/v19.0.1/viridithas-19.0.1-linux-x86-64-v3 d76f4099aa068f8841767bcc2a4ce17ff0c921c44160cb446fe07ad868cbf9c5
+gaia-4.2.6 https://github.com/jromang/gaiachess/releases/download/v4.2.6/gaiachess-linux-universal 3645a3368eba6395c953e5e746dee8fd87896234fefcae28eb4eefa6b3f64598
+gaia-4.3.0 https://github.com/jromang/gaiachess/releases/download/v4.3.0/gaiachess-linux-universal 2426e83a44dc13e28c27db6a46ddfa26cc8fb2426fe1dcd4325cc68498d5b5cb
+gaia-4.4.4 https://github.com/jromang/gaiachess/releases/download/v4.4.4/gaiachess-linux-universal f0b76019d44d3595c32f6ba0aec843523149a82dbf2ed97065f2897f570cb39e
+reckless-0.9.0 https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-avx2 09ba1634faaffec55d237a7efecfb27d5152f6f1400f24dd63af9bde00a054f6
