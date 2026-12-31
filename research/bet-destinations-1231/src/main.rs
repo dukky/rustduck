@@ -43,7 +43,7 @@ fn sample(a: &[String]) {
         let o = |p: &Pos| p.bb.iter().flatten().fold(0u64, |m, v| m | v).count_ones();
         if diff > 8 || o(&p) > o(&last) || res != lres { game += 1 }
         last = p; lres = res; at += 1;
-        put(p, if p.stm == 1 { -s } else { s }, if p.stm == 1 { 2 - res } else { res }, 1, (at / 400) as u32, 7, at / 100_000);
+        put(p, if p.stm == 1 { -s } else { s }, if p.stm == 1 { 2 - res } else { res }, 1, (at / 400) as u32, 3, at / 100_000);
     }
     println!("lc0 games about {game}"); game = 1 << 20; let first = game;
     let mut ply = 0;
@@ -52,7 +52,7 @@ fn sample(a: &[String]) {
         let p = from_fen(fen); let now = fen.split_whitespace().nth(5).unwrap().parse::<i32>().unwrap() * 2 + p.stm as i32;
         if now <= ply { game += 1 } ply = now;
         let res = (res * 2.0) as u8;
-        put(p, if p.stm == 1 { -s } else { s }, if p.stm == 1 { 2 - res } else { res }, 0, game, 7, game as u64);
+        put(p, if p.stm == 1 { -s } else { s }, if p.stm == 1 { 2 - res } else { res }, 0, game, 35, game as u64);
     }
     println!("own games {}; kept own {} lc0 {}; repeated {dup}, of them judged {hit}", game - first, n[0], n[1]);
 }

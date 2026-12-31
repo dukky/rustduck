@@ -23,6 +23,8 @@ Bar: worth a training run of its own if at about equal nanoseconds a circuit has
 
 **Changed after a first look at four arms (20:41 UTC).** `mob`, `fixed` and two of `rand` had been fitted and looked at; `deep`, `wide`, `learn`, the broken controls, the old net and the plant had not. Each arm's small layer was trained apart from the base's, and the noise between two such trainings (0.1% on T, up to 0.7% on J) was larger than the gains, some of which came out negative. So the base is now fitted once, and every arm is fitted to what the base leaves, by the same two readouts. All arms are fitted again in this way. Bars unchanged.
 
+**Changed after a second look at the same four kinds of arm (21:02 UTC), before `deep`, `wide`, `learn`, the broken controls, the old net and the plant.** Fitted on both sources, `mob`, `fixed` and `rand` alike took 0.5% [0.4, 0.6] off the error on held-out *own* games, nothing on Lc0's and nothing on the judged positions. Our own stored labels were made by older nets, and this gain is most likely the older nets' habits, not chess. So everything is now fitted and tuned on Lc0's labels alone, with three times as many of those positions (about 3.5 million); own games stay as a test. All arms again, bars unchanged; "both sources" on T now asks that own games do not get worse.
+
 # Rules fixed beforehand
 
 **The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.

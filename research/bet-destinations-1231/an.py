@@ -26,7 +26,7 @@ for s, nm in ((0, 'T own'), (1, 'T lc0')): sets[nm] = ('T', te & (src == s)); se
 S['T'] = (ht, hv, htac.astype(bool), game + 1e8 * src)
 def load(arm):
     X = {n: np.loadtxt(f'{D}/{pre}{arm}.{n}') for n in 'JNT'}; tu = part == 1; e = []
-    for c in (0, 1): e.append(sum(((sg(scale(hv[m] + X['T'][m, c], ht[m]) * (hv[m] + X['T'][m, c])) - ht[m]) ** 2).mean() for m in (tu & (src == 0), tu & (src == 1))))
+    for c in (0, 1): e.append(sum(((sg(scale(hv[m] + X['T'][m, c], ht[m]) * (hv[m] + X['T'][m, c])) - ht[m]) ** 2).mean() for m in (tu & (src == 1),)))
     c = int(e[1] < e[0]); return {n: X[n][:, c] for n in X}, 'rm'[c], e
 A = {a: [load(x) for x in a.split(',')] for a in ['base'] + arms}
 for a in A: print(a, 'readout', ''.join(x[1] for x in A[a]), 'tune x1e4', ' '.join('%.4f/%.4f' % (1e4 * x[2][0], 1e4 * x[2][1]) for x in A[a]))

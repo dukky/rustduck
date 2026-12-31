@@ -69,7 +69,7 @@ o += '''    let near = |k: u64| step_k::<true>(step_k::<true>(k) | k) | k;
 static ROWS: Al<[i8; 512 * G]> = Al([1; 512 * G]);
 /// Stops the compiler from knowing the result; returns something of it.
 #[inline(never)] #[target_feature(enable = "avx2,bmi1,bmi2,popcnt")]
-pub unsafe fn shadow(b: &BoardBB, att: &[u64; 64], black: bool) {
+pub unsafe fn shadow(b: &BoardBB, att: &[u64; 64], codes: &[u8; 64], black: bool) {
     use std::arch::x86_64::*;
     let (sw, sb) = (attacks::<true>(&b.pieces[0], att), attacks::<false>(&b.pieces[1], att));
     let mut m = Al([0u64; 4 * G]); let (x, y) = m.0.split_at_mut(2 * G);

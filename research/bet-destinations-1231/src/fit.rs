@@ -298,7 +298,7 @@ pub fn run(a: &[String]) {
     for s in 0..2 { let i: Vec<&Row> = rows.iter().filter(|r| r.src == s as u8 && r.part == 0).step_by(4).collect(); la[s] = best_k(&i.iter().map(|r| r.score as f32).collect::<Vec<_>>(), &i.iter().map(|r| r.res as f32 / 2.0).collect::<Vec<_>>()) }
     for s in 0..2 { let i: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].src == s as u8 && rows[i].part == 0).step_by(4).collect(); k[s] = best_k(&i.iter().map(|&i| v[i]).collect::<Vec<_>>(), &i.iter().map(|&i| raw_t(&rows[i], la[rows[i].src as usize])).collect::<Vec<_>>()) }
     println!("{} rows; scale own 1/{:.0}, lc0 1/{:.0}, judged 1/{:.0}; labels 1/{:.0}, 1/{:.0}", rows.len(), 1.0 / k[0], 1.0 / k[1], 1.0 / kj, 1.0 / la[0], 1.0 / la[1]);
-    let mut ix: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].part == 0).collect(); ix.sort_by_key(|&i| mix(i as u64));
+    let mut ix: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].part == 0 && rows[i].src == 1).collect(); ix.sort_by_key(|&i| mix(i as u64));
     let mut fitset = Set { b: vec![0.0; ix.len()], p: ix.iter().map(|&i| rows[i].p).collect(), v: ix.iter().map(|&i| v[i]).collect(), t: ix.iter().map(|&i| raw_t(&rows[i], la[rows[i].src as usize])).collect(), k: ix.iter().map(|&i| k[rows[i].src as usize]).collect() };
     let held: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].part > 0).collect();
     { let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{d}/{pre}held.txt")).unwrap()); for &i in &held { let r = &rows[i]; writeln!(f, "{} {} {} {} {} {}", r.part, r.src, r.game, v[i], raw_t(r, la[r.src as usize]), tactical(&r.p).1 as u8).unwrap() } }
@@ -323,8 +323,8 @@ pub fn run(a: &[String]) {
         std::fs::write(format!("{d}/{pre}{arm}.combos"), cs.iter().map(|c| name(c) + "\n").collect::<String>()).unwrap();
         let g = gram(&fitset, &cs, broken, None, fitset.p.len()); let n = BASE + 2 * C * cs.len() + 1;
         // The ridge is chosen on `tune`.
-        let tune: Vec<usize> = held.iter().copied().filter(|&i| rows[i].part == 1).collect(); let (mut best, mut w) = (f64::MAX, vec![]);
-        for r in [1e-5, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0] { let x = solve(&g, n, r).0; let mut b = vec![]; let e = tune.iter().step_by(3).map(|&i| { let q = &rows[i]; let k = k[q.src as usize]; ((sg(k * (v[i] + off(&q.p, v[i]) + apply(&x, &q.p, v[i], &cs, broken, &mut b))) - raw_t(q, la[q.src as usize])) as f64).powi(2) }).sum::<f64>(); if e < best { (best, w) = (e, x) } }
+        let tune: Vec<usize> = held.iter().copied().filter(|&i| rows[i].part == 1 && rows[i].src == 1).collect(); let (mut best, mut w) = (f64::MAX, vec![]);
+        for r in [1e-5, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0] { let x = solve(&g, n, r).0; let mut b = vec![]; let e = tune.iter().step_by(2).map(|&i| { let q = &rows[i]; let k = k[q.src as usize]; ((sg(k * (v[i] + off(&q.p, v[i]) + apply(&x, &q.p, v[i], &cs, broken, &mut b))) - raw_t(q, la[q.src as usize])) as f64).powi(2) }).sum::<f64>(); if e < best { (best, w) = (e, x) } }
         if kind == "base" { w.fill(0.0) } let t1 = t0.elapsed().as_secs(); let pst = (kind == "pst").then(|| Pst::train(&fitset, &w, seed as usize, 1)); let mut net = Net::train(&fitset, &cs, broken, &w, seed); if kind == "base" { net.o.fill(0.0) }
         let out = |f: &str, it: &mut dyn Iterator<Item = (Pos, f32)>| { let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{d}/{pre}{arm}.{f}")).unwrap()); let (mut b, mut x, mut h) = (vec![], vec![0f32; net.n], [0f32; HID]); let (mut pf, mut pa) = ([vec![], vec![]], vec![0f32; 2 * seed.min(1024) as usize]); for (p, v) in it { let e = net.input(&p, v, &cs, broken, &w, &mut b, &mut x); let m = pst.as_ref().map_or_else(|| net.forward(&x, &mut h), |t| t.forward(&p, &mut pf, &mut pa)); let e = e + off(&p, v); writeln!(f, "{:.2} {:.2}", e, e + m).unwrap() } };
         for (j, n) in judged.iter().zip(["J", "N"]) { out(n, &mut j.1.iter().copied().zip(j.2.iter().copied())) }
