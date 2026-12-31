@@ -74,3 +74,8 @@ Information = how much of Cheap's held-out log loss (or squared error) goes away
 
 **In the engine,** the best two or three only: written out as Rust operations, time a node measured. Then nodes to depth 13 on 400 positions; the chosen move at 25,000 nodes judged by a 1,000,000-node search of our own; then games between our own builds at 25,000 nodes a move.
 Supported: at least +8 with the lower end above 0. Closed: upper end under +5. Our lesson is that rules that look better offline play badly, so the offline table only chooses, it never recommends a merge.
+
+## Notes while working
+- 21:50 UTC: the first runs of the position tasks (8 to 11) are void: the choice of gates did not centre the gradient, and the planted gate was not found (9 to 23%). Repaired (92% found on use 10), all position tasks run again. The move tasks were not touched by the fault (planted gate 94% found).
+- Shuffled gave a gain for quiet order at first: the literals that never change (ranks, edge) told it plain square values. The squares are now part of Cheap; Shuffled is quiet since.
+- A second rival for use 1, since trees with the exchange value of every quiet are dearer than what the engine reads today: `e` = today's own sum of tables, refitted, with gates that read one square only (one instruction adds a weight to 64 squares).

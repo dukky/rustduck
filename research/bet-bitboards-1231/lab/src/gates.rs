@@ -58,10 +58,10 @@ impl Pool {
                 // Counts: gain of subset S = (sum g)^2 / (S'CS), columns centred.
                 let mut tot = vec![0f64; 256];
                 for i in &lanes {
-                    let (mut b, mut m, mut q, mut w) = ([0f64; 8], [0f64; 8], [[0f64; 8]; 8], 0.0);
-                    for &r in rows { let r = r as usize; let k = cells([self.src.mask(i[0], c.view, r), self.src.mask(i[1], c.view, r), self.src.mask(i[2], c.view, r)], reg[r][c.view as usize][c.region as usize]); let (gg, hh) = (g[r] as f64, h[r] as f64); w += hh;
+                    let (mut b, mut m, mut q, mut w, mut gt) = ([0f64; 8], [0f64; 8], [[0f64; 8]; 8], 0.0, 0.0);
+                    for &r in rows { let r = r as usize; let k = cells([self.src.mask(i[0], c.view, r), self.src.mask(i[1], c.view, r), self.src.mask(i[2], c.view, r)], reg[r][c.view as usize][c.region as usize]); let (gg, hh) = (g[r] as f64, h[r] as f64); w += hh; gt += gg;
                         for a in 0..8 { let ka = k[a] as f64; if ka == 0.0 { continue } b[a] += gg * ka; m[a] += hh * ka; for d in 0..=a { q[a][d] += hh * ka * k[d] as f64 } } }
-                    for (tab, t) in tot.iter_mut().enumerate().skip(1).take(254) { let (mut x, mut y, mut z) = (0.0, 0.0, 0.0); for a in 0..8 { if tab >> a & 1 == 1 { x += b[a]; y += m[a]; z += q[a][a]; for d in 0..a { if tab >> d & 1 == 1 { z += 2.0 * q[a][d] } } } } let v = z - y * y / w; if v > 1e-3 * w { *t += x * x / v } }
+                    for (tab, t) in tot.iter_mut().enumerate().skip(1).take(254) { let (mut x, mut y, mut z) = (0.0, 0.0, 0.0); for a in 0..8 { if tab >> a & 1 == 1 { x += b[a]; y += m[a]; z += q[a][a]; for d in 0..a { if tab >> d & 1 == 1 { z += 2.0 * q[a][d] } } } } let v = z - y * y / w; if v > 1e-3 * w { let x = x - y * gt / w; *t += x * x / v } }
                 }
                 (0..256).map(|t| (tot[t], t as u8)).fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a })
             }
@@ -83,23 +83,36 @@ impl Pool {
     pub fn grow(&mut self, y: &Y, off: &[f32], want: usize, fam: bool, marks: &[usize], seed: u64, mut at: impl FnMut(usize, &[f32])) -> (Vec<Gate>, Vec<f64>) {
         let n = y.n(); let mut r = Rng(seed); let fit: Vec<u32> = (0..n as u32).filter(|&i| y.part[i as usize] == 0).collect();
         let boards = matches!(self.src, Src::Boards { .. });
-        let small = if boards { 12_000 } else { 80_000 }; let big = if boards { 80_000 } else { 600_000 }; let tries = if fam { 250 } else { 700 };
+        let k = threads().max(2) / 2; let small = if boards { 15_000 * k } else { 40_000 * k }; let big = if boards { 60_000 * k } else { 300_000 * k }; let tries = if fam { 250 } else { 700 };
         let mut s = off.to_vec(); let mut out: Vec<Gate> = vec![]; let mut cols: Vec<Vec<f32>> = vec![]; let mut hot: Vec<In> = vec![]; let mut w = vec![];
         while out.len() < want {
-            let (g, h, _) = y.grad(&s);
+            let (mut g, mut h, _) = y.grad(&s);
             let a = r.n(fit.len()); let sub = |k: usize| -> Vec<u32> { if fit.len() <= k { fit.clone() } else { let st = (fit.len() / k).max(1); fit.iter().skip(a % st).step_by(st).cloned().collect() } }; // rows apart from one another
-            let (rs, rb) = (sub(small), sub(big));
+            // Boards: rows drawn by the size of their gradient and weighted back, so that the few surprising ones are nearly all seen.
+            let mut draw = |k: usize, g: &mut Vec<f32>, h: &mut Vec<f32>| -> Vec<u32> { if fit.len() <= k { return fit.clone() } let m = fit.iter().map(|&i| g[i as usize].abs() as f64).sum::<f64>(); let (g0, h0) = (g.clone(), h.clone());
+                fit.iter().filter(|&&i| { let i = i as usize; let q = (k as f64 * (0.5 * g0[i].abs() as f64 / m + 0.5 / fit.len() as f64)).min(1.0); let on = r.f() < q; if on { g[i] = (g0[i] as f64 / q) as f32; h[i] = (h0[i] as f64 / q) as f32 } on }).cloned().collect() };
+            let (gb, hb); let (rs, rb) = if boards { let (mut g2, mut h2) = (g.clone(), h.clone()); let rb = draw(big, &mut g2, &mut h2); let rs = draw(small, &mut g, &mut h); (gb, hb) = (g2, h2); (rs, rb) } else { (gb, hb) = (g.clone(), h.clone()); (sub(small), sub(big)) };
             let ng = if fam { 0 } else { out.iter().take_while(|g| g.layer < 9).count() };
             let layer = |c: &Gate, out: &Vec<Gate>| 1 + c.i.iter().map(|i| if i.place != 2 && i.lit as usize >= L { out[i.lit as usize - L].layer } else { 0 }).max().unwrap();
             let mut mk = |r: &mut Rng| { loop { let mut c = Gate { i: [self.draw(r, ng, &hot), self.draw(r, ng, &hot), self.draw(r, ng, &hot)], view: if boards { r.n(2) as u8 } else { 0 }, region: if boards { r.n(3) as u8 } else { 0 }, fam: fam as u8, ..Default::default() };
                 if fam && !c.i.iter().any(|i| i.place != 2 && i.lit < 32) { continue } if self.apart { let p = c.i[0].place; if p == 2 || c.i.iter().any(|i| i.place == 2 && (p == 1 || fam) || i.lit as usize >= L) { continue } for i in &mut c.i { if i.place != 2 { i.place = p } } } if c.i[0] == c.i[1] || c.i[1] == c.i[2] || c.i[0] == c.i[2] { continue } c.layer = layer(&c, &out); if c.layer <= 3 { return c } } };
             let mut cand: Vec<Gate> = (0..tries).map(|_| mk(&mut r)).collect();
+            if boards && !fam { // a beam: every literal alone, then with every other, then a third
+                let all: Vec<In> = self.lits.iter().map(|&l| In { lit: l, step: 0, place: 0 }).collect(); let mut beam: Vec<Gate> = vec![];
+                for v in 0..2 { for g in 0..3 { for &a in &all { beam.push(Gate { i: [a, a, a], view: v, region: g, layer: 1, ..Default::default() }) } } }
+                for (level, keep) in [(1, 12), (2, 12), (3, 40)] {
+                    let sc = par(beam.len(), |i| self.score(&beam[i], &rs, &g, &h)); for (c, s) in beam.iter_mut().zip(sc) { (c.gain, c.tab) = s }
+                    beam.sort_by(|a, b| b.gain.total_cmp(&a.gain)); beam.truncate(keep); if level == 3 { break }
+                    beam = beam.iter().flat_map(|c| all.iter().map(|&a| { let mut d = c.clone(); if level == 1 { d.i[1] = a } d.i[2] = a; d })).collect();
+                }
+                cand.extend(beam);
+            }
             for round in 0..3 {
                 let sc = par(cand.len(), |i| self.score(&cand[i], &rs, &g, &h)); for (c, s) in cand.iter_mut().zip(sc) { (c.gain, c.tab) = s }
                 cand.sort_by(|a, b| b.gain.total_cmp(&a.gain)); cand.truncate(8); if round == 2 { break }
                 let base = cand.clone(); for b in &base { for j in 0..3 { for _ in 0..if fam { 6 } else { 14 } { let mut c = b.clone(); c.i[j] = mk(&mut r).i[j]; if self.apart && c.i[j].place != 2 { c.i[j].place = b.i[(j + 1) % 3].place.min(b.i[(j + 2) % 3].place) } if self.apart && (c.i.iter().filter(|i| i.place == 2).count() > 1 || c.i.iter().any(|i| i.place == 1) && c.i.iter().any(|i| i.place != 1)) { continue } if c.i[0] == c.i[1] || c.i[1] == c.i[2] || c.i[0] == c.i[2] || fam && !c.i.iter().any(|i| i.place != 2 && i.lit < 32) { continue } if boards && r.n(4) == 0 { c.region = r.n(3) as u8 } c.layer = layer(&c, &out); if c.layer <= 3 { cand.push(c) } } } }
             }
-            let sc = par(cand.len(), |i| self.score(&cand[i], &rb, &g, &h)); for (c, s) in cand.iter_mut().zip(sc) { (c.gain, c.tab) = s }
+            let sc = par(cand.len(), |i| self.score(&cand[i], &rb, &gb, &hb)); for (c, s) in cand.iter_mut().zip(sc) { (c.gain, c.tab) = s }
             let c = cand.into_iter().max_by(|a, b| a.gain.total_cmp(&b.gain)).unwrap();
             cols.extend(self.outputs(&c, n)); if !fam { self.keep(&c, n) } for i in c.i { hot.push(i) } if hot.len() > 40 { hot.drain(..3); }
             out.push(c);
