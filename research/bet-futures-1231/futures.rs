@@ -21,7 +21,7 @@ const GAME: u64 = 1_000;
 const PICK: u64 = 2_000;
 const STEP: u64 = 10_000;
 const LONG: u64 = 40_000;
-const DEEP: u64 = 250_000;
+const DEEP: u64 = 100_000;
 const CHEAP: u64 = 5_000;
 const EXTEND: u64 = 1_000;
 /// A pair is kept if the second move's score is at most this much below the first, and the first is no wider than that.

@@ -54,3 +54,10 @@ Three sizes of data: 1/16, 1/4, all. Three seeds. Training stops at the best hel
 - Test 1 alone cannot give a go: a large headroom with `s4+true` no better than `s4` means "deeper search helps", which we know.
 
 Cost: one small server; a pilot of 100 roots sets the numbers (at least 4,000 pairs in the main set); at most 8 hours tonight. The pilot's roots are not used again.
+
+**Set after the pilot (590 pairs from 170 games, 20:25 UTC), before the main set and the learning set:**
+- The pilot is too small to say anything about the events (240 features on 470 pairs: every chooser is overfitted, `base` loses more than always playing A), but it shows the noise: about +-25% of the lost score. For the 5% bar the main set must have about **30,000 pairs**, not 4,000.
+- Paid for by cheaper values: own deep value 100,000 nodes instead of 250,000, outside engines 40,000 each instead of 100,000. In the pilot the own deep value picked the judges' move almost always (0.05 hundredths lost against 1.7 for always A), so there is room.
+- Added, described only: the same arms on top of the two scores that chose the moves (`pick`), which is nearer to use, and `s1+true` against `s1`.
+- Learning set: 48,000 games, about a million children.
+- The program was checked against python-chess: 62,460 events and facts of 172 children, none wrong. 99% of the cheap lines come whole out of the hash table.
