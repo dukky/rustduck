@@ -11,11 +11,11 @@ Sums: [`research/small-ideas-1231/bundle.py`](../research/small-ideas-1231/bundl
 4. **How to do it matters.** An ordinary tune, as this evening's, with its usual small steps sees a rule worth +2 at only 1.4 standard errors; the same games with the rule fully on or fully off see it at 2.6. Switching everything on without a test would bring about +1.
 5. **This evening's +8.9 does not show that the three ideas gained.** With the forecast it reads about +5 ± 3. The tune gave evidence for the stale-entry reduction only; the other two moved by less than chance.
 6. **Particle physics, Gomoku and shogi did land something.** The physics form (a small layer for each particle) is an arm of the piece-state training planned for tonight. Rapfi's Gomoku net says smaller is better on the clock, and our 768-column net tests that.
-   Shogi gives one new number: **removing repeated positions from the training data +18.8 [+7, +30]**. We have never counted ours.
-7. **What landed in 2025 and 2026 and matters for a CPU engine is mostly in the top engines already, and with us:** attack inputs, pairs of pawns, training for rounding, correction history, Leela-scored data. Of the public list we lack two net items: 32 output heads and cleaned duplicates.
+   Shogi gives one new number: **removing repeated positions from the training data +18.8 [+7, +30]**. Counted since (section g): 22.5% of ours are repeats, nearly all in openings and in endings of six men or fewer.
+7. **What landed in 2025 and 2026 and matters for a CPU engine is mostly in the top engines already, and with us:** attack inputs, pairs of pawns, training for rounding, correction history, Leela-scored data. Of the public list we lack two net items: 32 output heads and thinned repeats.
 8. **The famous machine-learning advances mostly do not apply:** they need large dense nets, graphics cards or scarce data. Muon, the most copied, loses its lead when the old method is tuned well.
 9. **How the top engines got ahead agrees with your point.** Stockfish gained 46 and 44 Elo in two releases; Triumviratus reports 21 and 14 in two months, naming many small changes and no single cause. They also clean up: Triumviratus threw out about 300 dead settings.
-10. **Do next:** count the duplicates (an hour of desktop CPU, no card), port the 14 rules (table b), and start the bundle after the net is settled.
+10. **Do next:** port the 14 rules (table b), and start the bundle after the net is settled.
 
 ## Part 1. The harvest
 
@@ -115,7 +115,7 @@ An arm at 1/10 scale with 8,000 games has an error of 3.1 Elo with its seed. It 
 
 | Item | What | Time a node | Elo (G) | Together? |
 |---|---|---|---|---|
-| 1. **Repeats removed** | same board and side at most twice, label the mean of all copies. **Count first:** 200 million positions of one Lc0 month and all own pools; **go on at 5% or more in boards seen 10 times** (the bar of 30 December), or at 15% repeats in all (new) | 0 | +1, up to +8 if we have shogi's 40% | bundle A |
+| 1. **Repeats removed** | **counted, both bars passed** (14.6% of positions in boards seen more than 10 times, bar 5%; 22.5% repeats, bar 15%): each board kept with chance 2/count, section g | 0 | +1 [0, +4] | bundle A |
 | 2. **32 output heads** | by men and by enemy queen, in place of 8 | about 0, not measured | +2 [-1, +5] | bundle A |
 | 3. Error exponent | one value a little over 2, scale matched | 0 | +0.5 | bundle A |
 | 4. Blended labels | as in the full net of today | 0 | +3.8 [-0.4, +8.0] measured | in the control *and* the arm |
@@ -186,6 +186,40 @@ After the new policy net, with the method of question 63 (20,000 games, fitted s
 
 **What would show this advice wrong:** a planted bad rule not found; or a bundle forecast at +3 or more that ends below 0. After two such cases go back to single tests.
 
+## (g) Repeats in our training data, counted
+
+All 21.22 billion positions of the present recipe were read, and one board in 256 (by hash) counted exactly: 80 million positions. "The same board" = the same input to the net (side to move and mirror image taken into account).
+Checked against a plain count on 710,000 positions: equal. 19 minutes on two threads; the net in training beside it kept its speed. Tool and full tables: `research/small-ideas-1231/repeats/`.
+
+**16.4 billion different boards: 22.5% are repeats, against the shogi team's 40%.** (The slice itself shows 20.0%: by chance it missed some of the most frequent openings. The per-source removal figures are corrected for that; the other shares are as counted.)
+
+| | seen once | twice | 3 to 10 | more | repeats inside the source | repeats against everything |
+|---|---|---|---|---|---|---|
+| own games (three sets) | 83 to 85% | 4 to 4.5% | 3 to 4% | 8% | 9 to 12% | 12 to 13% |
+| T80 (each of five months) | 71% | 4% | 5% | 20% | 25 to 26% | 30% |
+
+- **Between sources:** 22 to 24% of a T80 month's positions are also in any one other month, 5 to 9% in one own set; 4 to 5% of own positions are in one T80 month. Inside one game: 0.3 to 0.8%.
+- **Where** (share that would go):
+
+| kept positions before it in the game | own | T80 | | men on the board | own | T80 |
+|---|---|---|---|---|---|---|
+| 0 to 23 | 4.7% | 52% | | 32 | 12% | 84% |
+| 24 to 79 | 3.6% | 3.1% | | 27 to 31 | 2.9% | 38% |
+| 80 and later | 44% | 39% | | 7 to 26 | 4.6% | 4.3% |
+| | | | | 2 to 6 | 72% | 62% |
+
+  Half of all repeats have 27 men or more, 36% six or fewer. The 62% of positions with 7 to 26 men hold 14% of them.
+- **Labels inside repeats.** Scores agree: typical spread 0.005 to 0.010 of expected result in T80, 0.015 to 0.035 in own data, against 0.05 to 0.26 between boards. Results do not: 0.21 to 0.32 in T80, as much as between any such positions; 0.07 to 0.18 in own data. So one copy taken at random would swap a good average for one noisy result.
+
+**Verdict.** By "under 5% outside the first plies" the idea is *not* closed: 12% (T80) and 16% (own) remain after the first 24. But that is the small endings. **For the middle game, 7 to 26 men, it is closed: 4.4%.** What thinning would really do is take weight off openings and tiny endings, a change of the mix of phases, and our mix changes gave nothing at full size (-0.6 [-4.5, +3.4]).
+Shogi has no small endings, so its +18.8 does not carry over as it stands. My guess: +1 [0, +4]. Worth a place in bundle A, not an arm of its own.
+
+**How, and at what cost (G)**
+- **Weight 1/count and "one copy with the mean label" are the same thing for squared error, on average.** So no labels need changing: the loader keeps a record with chance min(1, k/count), k = 2.
+- The boards with 10 copies or more are 49 million and hold most of the excess: a table of their hashes and counts takes about 0.4 GB, against 253 million boards and some 2 GB from 3 copies on.
+- Building it: about 1 to 1.5 hours of two threads. In training: one hash and one memory read for each decoded record, under 0.2 µs against 1.5 µs a position now. Work: about a day with its review, off by default. The samples per epoch stay the same, so fewer files are not read faster.
+- **Cheaper form with most of the effect:** thin by men alone (T80 at 32 men to a quarter, both sources at six or fewer to a third): ten lines, no table.
+
 ## What was read, and doubts
 
 - **Harvest, in full:** the reviews of 30 and 31 December, history step, mistakes, leap review, both Monte Carlo notes. **In part:** plan.md, claims audit, wiki comparison, search audit, idea reports, net size, cheap net. All OpenBench results through `tried.py`. The peer analysis was not opened; the commit note of `retune-1222` mentions it as a source for hindsight, which I left out.
@@ -195,4 +229,4 @@ After the new policy net, with the method of question 63 (20,000 games, fitted s
 - The size of spread among our ideas (0 to 1.5) is the weakest number here, and the whole forecast hangs on it. Its ideas had passed a first look, and I chose the list.
 - Pooled figures mix fixed nodes, short and long games, and nets of different weeks.
 - Rule 14 and 16 are widely known ideas; I give them from general knowledge, without a source, and their sizes are ours.
-- The shogi result on repeats is one team, one net shape, and 40% repeats. Lc0's data may hold far fewer.
+- The shogi result on repeats is one team, one net shape, and 40% repeats. Ours has 22.5%, in other phases (section g).
