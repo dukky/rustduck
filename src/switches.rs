@@ -195,8 +195,12 @@ pub(super) fn evasion_reduction(depth: i32, idx: usize, params: &SearchParams) -
     t::lmr_evasion().min((depth - 2).max(0))
 }
 
-/// Most plies OnNmpGap adds.
-const NMP_GAP_MAX: i32 = 3;
+/// Most plies OnNmpGap adds. Both numbers of the rule are from our own searches
+/// (31 Dec, 75,690 null moves probed; tune/rules-1231/null-lead): from a lead of
+/// 150 cp on, a shallower null move makes no more wrong cuts (2 in 10,000, against
+/// 18 to 22 at a lead of 100 to 150), so the first ply comes at 150. It saves 13%
+/// of the nodes spent there; a second one, from 300, another 3%; a third under 1%.
+const NMP_GAP_MAX: i32 = 2;
 
 /// Plies the null move is searched shallower by the static eval's lead over beta.
 #[inline(always)]
@@ -222,7 +226,9 @@ pub(super) fn tt_capture_term(tt_capture: bool) -> i32 {
 /// Whether the opponent's last move lowered his own static eval by more than
 /// moves usually do. `parent`: his eval before it (NO_EVAL in check), `se`: ours
 /// after it. The usual drop has to be taken off: the net thinks less of a side
-/// that has just moved, so 82% of all moves lower the mover's eval.
+/// that has just moved, so 82% of all moves lower the mover's eval. With 100 cp
+/// taken off it is still true at 48% of the nodes that ask, so the rule is partly
+/// a plain cut of the margin: a gain may come from that alone.
 #[inline(always)]
 pub(super) fn opponent_worse(se: i32, parent: i32) -> bool {
     parent != NO_EVAL && -se < parent - t::rfp_opp_worse_drop()

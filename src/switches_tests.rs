@@ -345,11 +345,11 @@ fn a_null_move_far_over_beta_is_searched_shallower() {
             let tree = searched(&mut rig, MANY_QUIETS, 12, -lead - 1, Some("e1g1"));
             tree.nodes[tree.parts(0).null.expect("a null move")].depth
         };
-        for (lead, plies) in [(50, 0), (199, 0), (200, 1), (450, 2), (600, 3), (1500, 3)] {
+        for (lead, plies) in [(50, 0), (149, 0), (150, 1), (299, 1), (300, 2), (1500, 2)] {
             assert_eq!(depth_below(lead, 0) - depth_below(lead, 1000), plies, "{lead}");
         }
         set("OnNmpGap", 1000);
-        assert_eq!([-900, 0, 199, 200, 5000].map(null_gap_plies), [0, 0, 0, 1, 3]);
+        assert_eq!([-900, 0, 149, 150, 5000].map(null_gap_plies), [0, 0, 0, 1, 2]);
     });
 }
 
