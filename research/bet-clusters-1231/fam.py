@@ -84,9 +84,9 @@ def control(r, rnd):
         if easy is not None and abs(k - easy) < 4: continue
         x = look(r['fens'][k])
         if x.get('l_f', 0) >= .01: continue
-        if hard is None and x['j'] and not chess.Board(r['fens'][k]).is_check(): hard = k
-        elif easy is None: easy = k
-    return easy if easy is not None else hard, hard if easy is not None else None
+        if easy is None: easy = k
+        elif x['j'] and not chess.Board(r['fens'][k]).is_check(): hard = k
+    return easy, hard
 if __name__ == '__main__':
     S = json.load(open('seeds.json')); done = set()
     if os.path.exists(out): done = {json.loads(l)['id'] for l in open(out) if l.endswith('\n')}
