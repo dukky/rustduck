@@ -448,12 +448,13 @@ impl Tree {
     }
 
     /// The depth the node's moves were searched with (its own, after the check
-    /// extension and the reduction without a table move).
+    /// extension and the reduction without a table move or with a stale one).
     fn move_depth(&self, id: usize, p: &Parts) -> i32 {
         let n = &self.nodes[id];
         let first = &p.tried[0];
         if n.kind == Kind::Main && n.entry.and_then(|e| e.best) == Some(first.mv) {
-            return n.depth + n.in_check as i32;
+            let full = n.depth + n.in_check as i32;
+            return full - only_a_stale_entry(n, full) as i32;
         }
         self.nodes[first.searches[0]].depth + 1
     }
@@ -470,6 +471,13 @@ impl Tree {
         let n = &self.nodes[id];
         format!("{:?} depth {} window ({}, {}) score {} in {} after {}", n.kind, n.depth, n.alpha, n.beta, n.score, self.name, line.join(" "))
     }
+}
+
+/// Whether the node, `full` plies deep, has only an entry from a much
+/// shallower search, for which it takes a ply off.
+fn only_a_stale_entry(n: &Node, full: i32) -> bool {
+    use crate::tunables::{stale_iir_depth, stale_iir_gap};
+    n.excluded.is_none() && n.entry.is_some_and(|e| stale_entry(full, e.depth as i32, stale_iir_gap(), stale_iir_depth()))
 }
 
 /// Middlegames, endgames, checks, promotions, near mates and near draws.
