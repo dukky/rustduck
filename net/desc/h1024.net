@@ -1,5 +1,5 @@
 # The full-size net with relations: 1,024 columns, 512 of them with attacks and defences. How to read this file: scripts/netref.py.
-sha256     ce6f453f4ec9cab445ff0aab4d55e81b8b990734d7704665ea91ec75849143fb 5e009d3bbf20f8b61acad91e2a3f78460df509d9020844ae831db731e6b3004b
+sha256     0822f2dc9b6972f1a27ad8f9ee733ed8a758d4fa314b12f6c9d69709561cf100 13bd39e3267ca2ab05c8bb4aa7fa26f647f9c50b880c413f117f7760c1694969
 form       bytes                      # of the piece rows: bytes (with an 8-byte header and a shift) or words
 columns    1024                       # one side's accumulator: 16 bits a column, sums wrap round
 pieces     map kb64-a.map order side kind square columns 0-1023

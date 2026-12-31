@@ -3,7 +3,7 @@
 //! depend on which pairs activate together, so `netloop.py embed` refits the
 //! order to every new net (`refit_layout`: `datagen` positions, then the
 //! `head_permute` test in nnue_head.rs) and rewrites the Fit line.
-//! Fit: given with net h1024 (order.json).
+//! Fit: given with net h1024bl (order.json).
 
 pub(super) const ORDER: [usize; 512] = [
     112, 37, 253, 96, 246, 70, 97, 231, 184, 229, 211, 137, 93, 255, 220, 160,
