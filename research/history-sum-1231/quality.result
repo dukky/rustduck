@@ -1,0 +1,5 @@
+1000 games 18304 positions
+joint3     +0.021 [-0.035, +0.079]  Elo +16 [-27, +61]  valued differently 24%
+shuffled   -0.009 [-0.066, +0.049]  Elo -7 [-51, +38]  valued differently 24%
+sum        +0.020 [-0.033, +0.076]  Elo +16 [-25, +59]  valued differently 22%
+own2s      +0.027 [-0.026, +0.085]  Elo +21 [-20, +66]  valued differently 22%

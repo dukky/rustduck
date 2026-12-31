@@ -1,0 +1,9 @@
+2026-12-31T12:33:03Z start
+2026-12-31T13:39:35Z end 0
+2026-12-31T13:39:35Z worker started again
+2026-12-31T13:39:48Z after: start
+2026-12-31T14:02:18Z AFTER_END
+2026-12-31T14:02:18Z worker started again (after)
+2026-12-31T14:03:08Z quality: start
+2026-12-31T15:10:07Z Q_END
+2026-12-31T15:10:07Z worker started again (quality)

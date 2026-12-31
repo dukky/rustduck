@@ -1,0 +1,66 @@
+700 games 298958 nodes with a cut; 0 of 1349699 left out (copy ran out of nodes)
+
+all nodes: 298958 nodes
+  search          66.82  +0.00 [+0.00, +0.00]
+  today           66.82  +0.00 [+0.00, +0.00]
+  sum             66.80  -0.02 [-0.03, -0.00]
+  shuffled        68.24  +1.41 [+1.27, +1.56]
+  joint           68.18  +1.36 [+1.26, +1.47]
+  joint3          68.76  +1.93 [+1.80, +2.08]
+  margin          66.77  -0.05 [-0.16, +0.06]
+  own3            68.32  +1.50 [+1.38, +1.62]
+  planted         67.94  +1.12 [+1.07, +1.18]
+
+depth 1-2: 82888 nodes
+  search          67.12  +0.00 [+0.00, +0.00]
+  today           67.12  +0.00 [+0.00, +0.00]
+  sum             67.10  -0.02 [-0.04, -0.00]
+  shuffled        68.47  +1.35 [+1.17, +1.52]
+  joint           68.38  +1.26 [+1.14, +1.39]
+  joint3          68.98  +1.86 [+1.69, +2.04]
+  margin          67.04  -0.08 [-0.22, +0.06]
+  own3            68.56  +1.44 [+1.28, +1.60]
+  planted         68.25  +1.13 [+1.06, +1.19]
+
+depth 3-5: 99584 nodes
+  search          66.88  +0.00 [+0.00, +0.00]
+  today           66.88  +0.00 [+0.00, +0.00]
+  sum             66.86  -0.02 [-0.03, -0.00]
+  shuffled        68.46  +1.58 [+1.42, +1.74]
+  joint           68.51  +1.63 [+1.51, +1.74]
+  joint3          68.97  +2.09 [+1.94, +2.23]
+  margin          66.91  +0.04 [-0.09, +0.16]
+  own3            68.50  +1.62 [+1.48, +1.75]
+  planted         67.96  +1.09 [+1.02, +1.16]
+
+depth 6+: 116486 nodes
+  search          55.50  +0.00 [+0.00, +0.00]
+  today           55.50  +0.00 [+0.00, +0.00]
+  sum             55.47  -0.02 [-0.04, -0.01]
+  shuffled        57.58  +2.08 [+1.89, +2.27]
+  joint           57.66  +2.16 [+2.00, +2.32]
+  joint3          58.57  +3.07 [+2.86, +3.27]
+  margin          55.67  +0.17 [+0.04, +0.30]
+  own3            57.79  +2.29 [+2.13, +2.46]
+  planted         56.88  +1.39 [+1.29, +1.48]
+
+expected cut nodes: 202809 nodes
+  search          71.55  +0.00 [+0.00, +0.00]
+  today           71.55  +0.00 [+0.00, +0.00]
+  sum             71.55  +0.00 [-0.01, +0.02]
+  shuffled        72.93  +1.39 [+1.23, +1.54]
+  joint           72.83  +1.28 [+1.17, +1.40]
+  joint3          73.26  +1.71 [+1.57, +1.86]
+  margin          71.55  -0.00 [-0.12, +0.12]
+  own3            72.92  +1.37 [+1.24, +1.50]
+  planted         72.57  +1.02 [+0.96, +1.08]
+
+where the first three were tried (74097): one of them cuts 89.5%, the first 67.0%; so planted should show +1.12
+late quiets favoured today: 16.9%
+  today          threshold 0
+  sum            threshold 0
+  shuffled       threshold -512
+  joint          threshold -256
+  joint3         threshold -512
+  margin         threshold 0
+  own3           threshold 0

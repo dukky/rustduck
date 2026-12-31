@@ -3,6 +3,54 @@
 Research branch `bet-histsum-1231`, never merged. The idea is number 2 of `outside-instant-2026-12-31.md` (its branch): we rank quiet moves by the sum of two history tables, but teach each table alone.
 Processors train the same kind of tables together, by the error of the sum.
 
+# Answer (31 December, 15:20 UTC)
+
+**Closed: teaching by the error of the sum is not what helps.** The best rule clears all three numbers, but so does, on the first two, the control whose errors belong to other moves, and by the rules it must not.
+Today's rule with the step doubled and the quiets ranked by the plain sum does as well in the search. No clean branch was made, no games were played.
+
+| 700 held-out games; 1,000 live games | first-move cut rate among quiets, points | nodes to depth 13 | quality at 25,000 nodes, Elo |
+|---|---|---|---|
+| **bar** | **+1.0** | **−3.0%** | **point ≥ 0** |
+| today | 66.82 | 0 | 0 |
+| `joint3`, r 2 (the best) | +1.93 [+1.80, +2.08] | −5.9% [−7.7, −4.1] | +16 [−27, +61] |
+| `joint`, r 2 | +1.36 [+1.26, +1.47] | −5.6% [−7.2, −3.9] | – |
+| `own3`, r 2 (each table alone) | +1.50 [+1.38, +1.62] | −6.1% [−7.9, −4.3] | – |
+| `margin`, r 1, θ 0.5 (the processors' rule) | −0.05 [−0.16, +0.06] | −3.9% [−5.7, −2.0] | – |
+| **`shuffled`, r 2 (control)** | **+1.41 [+1.27, +1.56]** | **−9.5% [−11.3, −7.7]** | −7 [−51, +38] |
+| `sum` (control: today's teaching, ranked by the sum) | −0.02 [−0.03, −0.00] | −4.1% [−5.9, −2.4] | +16 [−25, +59] |
+| planted | +1.12, computed +1.12 | – | – |
+
+Added after these were read, to explain them (they decide nothing), on the 300 tuning games and the live games:
+
+| | cut rate | nodes to depth 13 | quality, Elo |
+|---|---|---|---|
+| today's rule, r 2, today's reading | +1.12 [+1.00, +1.26] | −2.5% [−4.3, −0.7] | – |
+| today's rule, r 2, ranked by the sum | +1.10 [+0.98, +1.24] | −6.6% [−8.3, −4.8] | +21 [−20, +66] |
+| the same, r 3 | +1.65 [+1.49, +1.82] | – | – |
+| `joint`, r 2; r 3 | +1.48; +2.09 | – | – |
+
+**What the numbers say**
+- **Most of the gain is the step.** At today's step `joint` gains 0.28 and `shuffled` 0.36 (tuning games). At twice the step every rule gains over a point, today's too.
+- What joint teaching adds at an equal step is about 0.4 points (`joint` over today's rule 0.38, `joint3` over `own3` 0.43), under the bar, and the sum of another move gives as much.
+- The third table (our own move before) adds 0.4 to 0.6, less than the bar.
+- **Fewer nodes to a depth is no proof of better order here.** `sum` orders as well as today, not better, and still saves 4%: it changes which late quiets are reduced one ply less. The control with foreign errors saves most.
+  So bar 2 was a poor bar for a change that also feeds the reductions.
+- The quality measure could not separate anything: ±43 Elo, not the ±30 expected.
+
+**Ceiling, seen again:** the first quiet cuts at 67% of these nodes, and one of the first three at 89.5%. There is room, but it asks for knowledge the tables do not have.
+
+**What is left, and small:** the size of the step and the reading by the sum are ordinary tuning numbers. A 1.45 times larger bonus was level at long time control (+0.2 [−3.3, +3.7], 5 December).
+Reading by the sum, with its own threshold for the reduction, was not tried in games; it could be one switch in the next tune. My guess is 0 to +2 Elo, 10% for +3. For joint teaching itself: 3%.
+
+**Faults of this test**
+- The best r was at the edge of the grid (2), so larger steps would show larger offline gains still.
+- The rules lacked today's rule with a doubled step as a control; it was added afterwards.
+- The threshold was found in steps of 256 and counts of exactly zero fell into the step above zero. So for `sum`, `own3` and `margin` (threshold 0) fewer late quiets than today got the smaller reduction, for `joint` and `joint3` at least as many.
+- Four of the 1,000 live games were seen for `joint` while the tool was tried (nodes +31% [0, +71]); nothing was changed for it.
+- A first trial of the tool (3 tuning games) had a fault: quiets left over from a quiescence node were taken for the node's own. Repaired before the main run.
+
+Server: plumstead 12:33 to 15:10 UTC, worker running again. Tools and raw tables: `research/history-sum-1231/`, `src/hsum.rs`. With the study off, or learning beside the search, the bench is main's (109426).
+
 # Rules, written before any result (31 December)
 
 ## 1. What it could gain at most
