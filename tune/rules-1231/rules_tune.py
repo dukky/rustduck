@@ -2,6 +2,7 @@
 """Tune a package of small search rules, each fully on or fully off, inside one OpenBench SPSA tune.
 
   rules_tune.py inputs --engine ./rustduck [--check]   print the "SPSA Inputs" (starting values from the engine)
+  rules_tune.py form --engine ./rustduck --commit SHA --bench N [--check]   the whole form for /tune/new/, as JSON
   rules_tune.py read ID [--save FILE]                  fetch a tune's public pages, print the effect of every rule
   rules_tune.py read --file FILE                       the same from a saved file
   rules_tune.py simulate [--reps N]                    the whole procedure offline: what 50,000 games find
@@ -32,17 +33,7 @@ The two engines of a pair are mirror images: where one has rules A and B, the ot
 of two rules then shows up as w/2 in the effect of each and can never be told apart, from single results neither.
 An effect is that of the rule with every other rule half on.
 
-HOW TO START (after the new net's match, on the main of that day)
-1. Rebase tune-rules-1231 on main; all rules off must give main's bench in a plain and in a tune build. Put the
-   commit of tune-rules-1231-ob (default features = tune) on top and push it.
-2. `inputs --check --engine ...` into a new tune: 8 pairs per point, 32 iterations (512 games), 20.0+0.2, Hash 256,
-   Alpha 1e-9, Gamma 1e-9, A-ratio 0.1, BATCHED, MULTIPLE, the rest as tune 225. It holds one bad rule of known size
-   (OnHalfSpeed: half the speed, about -60) and one that does nothing. `read ID`: go on if the bad rule reads
-   between -110 and -30, no other line is marked "?!", all sums are whole numbers and there are no crashes or time losses.
-   If the bad rule reads positive or near 0, the signs or the options are wrong: stop.
-3. `inputs --engine ...`: 3125 iterations = 50,000 games. Do not change a bar after looking.
-4. `read ID --save FILE`; write the forecast into plan.md. Switch the kept rules on, delete the rest with its code,
-   set the tuned numbers, and play 4,000 games at 60+0.6 against the exact main it was tuned on.
+HOW TO START: CHECKLIST.md beside this file.
 """
 import argparse, json, math, random, re, subprocess, sys, urllib.request
 
@@ -61,11 +52,13 @@ AT_MOST = {"order": 2, "margin": 1}
 # Reserve, not in the inputs: OnLowPly (acts at about 1 in 1,000 nodes, fewer the longer the search).
 RECHECK = ["OnLmrPvNode", "OnCaptureWin"]   # merged on 31 Dec with nothing speaking for them: out if below 0 again
 # Name, min, max, C. The start is the engine's own. Not here, because rules in the same games move them:
-# LmpLimitD1 and D3 (OnLmpDeep, OnLmpImproving), NmpBase1024 (OnNmpGap), HistoryBonusMul (the "order" group).
+# LmpLimitD1 and D3 (OnLmpDeep, OnLmpImproving), NmpBase1024 (OnNmpGap), HistoryBonusMul (the "order" group). Nor
+# AspirationWidenMul: 2 is a whole number, so any step plays 1 in half the games, which costs 32% more nodes.
 NUMBERS = [("ReverseFutilityMarginD1", 10, 120, 10), ("RazorMarginD1", 20, 300, 25), ("RazorMarginD2", 50, 500, 45),
            ("NmpEvalMargin", 0, 60, 6), ("CorrScalePct", 40, 180, 20), ("CorrBonusDepthDiv", 2, 12, 1),
-           ("AspirationWidenMul", 1, 5, 0.7), ("AspirationWindow", 10, 50, 4), ("LmrPriority1024", 0, 2048, 250),
-           ("LmrChildEval1024", 0, 2048, 220), ("LmrTableBase", -900, 400, 80), ("StaleIirGap", 3, 12, 1)]
+           ("AspirationWindow", 10, 50, 4), ("LmrPriority1024", 0, 2048, 250),
+           ("LmrChildEval1024", 0, 2048, 220), ("LmrTableBase", -900, 400, 80), ("StaleIirGap", 3, 12, 1),
+           ("NmpGapDiv", 50, 400, 40)]     # acts only in the engine that has OnNmpGap, one of each pair
 
 
 # ---- Inputs ----------------------------------------------------------------
@@ -89,6 +82,22 @@ def inputs(engine, check):
             sys.exit(f"{name}: start {start} or range {lo} to {hi} does not fit the engine's {least} to {most}")
         lines.append(f"{name}, int, {start}, {lo}, {hi}, {c}, {R_NUMBER}")
     return lines
+
+
+def form(engine, commit, bench, check):
+    """The fields of the server's "Create Tune" page, as tune 225 had them apart from Alpha, Gamma and the inputs."""
+    text = ("512-game check of the rule tune: OnHalfSpeed must read -110 to -30, OnNothing about 0. Information only." if check else
+            "14 small rules and 2 re-checks, each fully on against fully off, with 12 ordinary numbers; 50,000 games at 20+0.2. "
+            "Read with tune/rules-1231/rules_tune.py read, not from the values. One candidate, one match of 4,000 games at 60+0.6.")
+    return {
+        "dev_engine": "Rustduck", "dev_repo": "https://github.com/dukky/rustduck", "dev_branch": commit, "dev_bench": str(bench),
+        "dev_network": "", "dev_options": "Threads=1 Hash=256", "dev_time_control": "20.0+0.2",
+        "spsa_reporting_type": "BATCHED", "spsa_distribution_type": "MULTIPLE", "spsa_inputs": "\r\n".join(inputs(engine, check)),
+        "spsa_alpha": "1e-9", "spsa_gamma": "1e-9", "spsa_A_ratio": "0.1", "spsa_iterations": "32" if check else "3125",
+        "spsa_pairs_per": str(PAIRS), "book_name": "UHO_Lichess_4852_v1.epd", "upload_pgns": "FALSE", "workload_size": "8",
+        "priority": "5" if check else "-2", "throughput": "1000", "info": text, "syzygy_wdl": "DISABLED", "syzygy_adj": "DISABLED",
+        "win_adj": "movecount=3 score=600", "draw_adj": "movenumber=40 movecount=8 score=10", "scale_method": "BASE",
+        "scale_nps": "490000", "isa_regex": "", "uarch_regex": ""}
 
 
 # ---- Reading a tune --------------------------------------------------------
@@ -273,11 +282,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="what", required=True)
     p = sub.add_parser("inputs"); p.add_argument("--engine", required=True); p.add_argument("--check", action="store_true")
+    p = sub.add_parser("form"); p.add_argument("--engine", required=True); p.add_argument("--check", action="store_true")
+    p.add_argument("--commit", required=True); p.add_argument("--bench", required=True)
     p = sub.add_parser("read"); p.add_argument("id", nargs="?"); p.add_argument("--save"); p.add_argument("--file")
     p = sub.add_parser("simulate"); p.add_argument("--reps", type=int, default=200)
     a = parser.parse_args()
     if a.what == "inputs":
         print("\n".join(inputs(a.engine, a.check)))
+    elif a.what == "form":
+        print(json.dumps(form(a.engine, a.commit, a.bench, a.check), indent=1))
     elif a.what == "simulate":
         simulate(a.reps)
     else:

@@ -2570,7 +2570,9 @@ fn negamax_body(
             let gap_plies = switches::null_gap_plies(static_eval.map_or(0, |se| se - beta));
             if COUNTING {
                 hit(Rule::NullMoves);
-                switches::add(Rule::NmpGap, (gap_plies > 0) as i64);
+                // Without a ply left to take off, quiescence answers either way.
+                let plain = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE;
+                switches::add(Rule::NmpGap, (gap_plies > 0 && depth - 1 - plain > 0) as i64);
             }
             let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE + gap_plies;
             let score = -negamax(

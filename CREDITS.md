@@ -58,7 +58,8 @@ If you believe something is missing or wrong, please open an issue.
 - **A package of small search rules** (`src/switches.rs`, all off by default): late move pruning at more depths and by
   whether the eval improves, a history keyed on the side's own last move, one for the first plies, a history taught by
   the change of the eval, a deeper null move far above beta, more reduction after a capturing table move, credit for table
-  cutoffs and a correction by the last two moves are publicly discussed ideas in several forms; a reverse futility margin by
+  cutoffs, a correction by the last two moves, and a smaller reverse futility margin when the opponent's last move made his
+  own static eval worse ("opponent worsening") are publicly discussed ideas in several forms; a reverse futility margin by
   history is described on the [Chess Programming Wiki](https://www.chessprogramming.org/Reverse_Futility_Pruning). We
   have not established who first published them. Forms, sizes and code are our own.
 - **Remembering that a position was on the principal variation** in its hash entry, and reducing its moves less:

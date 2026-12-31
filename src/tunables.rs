@@ -247,14 +247,16 @@ tunables! {
     followup_order_pct, "FollowupOrderPct", 100, 0, 200;
     followup_update_pct, "FollowupUpdatePct", 100, 0, 300;
     on_eval_hist, "OnEvalHist", 0, 0, 1000;
-    // Update of the last quiet move = gain in cp * Mul16 / 16 + Offset, within +-Max. The offset
-    // makes the mean update nil (31 Dec: the mean gain is about -140 cp, a move costs its side the turn).
+    // Update of the last quiet move = gain in cp * Mul16 / 16 + Offset, within +-Max. 128 is
+    // what was played in December. An offset that makes the mean update nil (275) is another rule: 62% of the
+    // updates are then positive, 46% of late quiets get the relief for a history above 0 (19% at 128, 14% with
+    // the rule off) and the tree grows by 38% instead of 11% (review of 31 Dec).
     eval_hist_mul_16, "EvalHistMul16", 32, 0, 64;
-    eval_hist_offset, "EvalHistOffset", 275, -512, 512;
+    eval_hist_offset, "EvalHistOffset", 128, -512, 512;
     eval_hist_max, "EvalHistMax", 768, 0, 2048;
     on_nmp_gap, "OnNmpGap", 0, 0, 1000;
-    // Points over beta for each further ply of null-move reduction.
-    nmp_gap_div, "NmpGapDiv", 200, 100, 400;
+    // Points over beta for each further ply of null-move reduction (where 150 comes from: NMP_GAP_MAX).
+    nmp_gap_div, "NmpGapDiv", 150, 50, 400;
     on_lmr_tt_capture, "OnLmrTtCapture", 0, 0, 1000;
     // Reduction between nodes with and without a capturing table move, 1/1024 ply.
     lmr_tt_capture_1024, "LmrTtCapture1024", 1024, -512, 1536;
