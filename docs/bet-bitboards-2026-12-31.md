@@ -58,6 +58,13 @@ Games of our own datagen at 5,000 nodes a move, new seed. One root a game; every
 - **Shuffled:** the same whole procedure, the literals taken from another position of the same phase and depth. Must give nothing.
 - **Planted:** labels in which a hidden AND of three literals moves the log odds by 1. At least half of the possible gain must be found, or the verdict is "inconclusive".
 
+## Made for the machine (from the owner, 21:00 UTC, before any result)
+We will nearly always run AVX2 (4 boards a register) or AVX-512 (8), so the search for circuits knows that; nothing is vectorised afterwards.
+- **The basic gate is any function of three inputs** (VPTERNLOG), not an AND: for three literals the best of the 256 tables is found exactly (sort the eight cells by gradient, cut once). This takes the place of the ANDs above. A gate may take earlier gates as inputs, at most three layers.
+- **Families:** besides free gates, an arm `Circ-fam` chooses gates that are the *same* table for eight lanes (six kinds of piece and two unions, or both sides by four kinds, or eight neighbours), each lane with its own weight. 64 answers = 8 instructions. Compared with free gates at an equal number of answers and at an equal number of instructions.
+- **Report** gates, layers, and measured nanoseconds for AVX-512 (Zen 5) and AVX2 (each three-input gate split into two-input ones) side by side: alone at full throughput, one after the other (each result needed by the next), and inside the engine with the clock's change included. NEON: counted only, unless the laptop is free.
+- Shifts by one amount a lane, VPOPCNTQ for counts (AVX2: byte tables), GFNI or VPSHUFB for turning boards.
+
 ## Bars
 Information = how much of Cheap's held-out log loss (or squared error) goes away; 95% intervals by root or game.
 - **PASS (offline):** Circ-64 takes off at least 3%, lower end 1.5, at least three times Shuffled; **and** the use's own number is at least 10% better than Cheap at an equal rate of the other error (1: mean number of quiets tried before the cutting one; 2: misses caught when 10% of late quiets are spared; 3: quiets dropped at 1% of good ones lost; 5: captures skipped at 1% of good ones lost; 7, 8: cost of wrong cuts at an equal number of cuts; 9: calls saved at equal cost; 10, 11: turned verdicts caught at 5% of nodes; 13: net calls saved at 0.5% wrong decisions; 15: Brier score).
