@@ -2176,13 +2176,11 @@ impl<L: Layout> NnueState<L> {
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
         let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
         let mut rel = self.rel.borrow_mut();
-        let more = match self.net.pairs() {
-            Some(rows) if pairs::ON => {
-                let flips = self.stack.borrow()[self.top].ctx.map(|k| k.flip);
-                self.pairs.borrow_mut().sums(rows, &pairs::pawns(&board.bb), flips)
-            }
-            _ => [&crate::rel::Extra::ZERO as *const _; 2],
-        };
+        let pawns = if pairs::ON { self.net.pairs().map(|p| (p, self.pairs.borrow_mut())) } else { None };
+        let mut pawns = pawns.map(|(rows, mut cache)| {
+            cache.request(rows, &pairs::pawns(&board.bb), self.stack.borrow()[self.top].ctx.map(|k| k.flip));
+            (rows, cache)
+        });
         {
             let stack = self.stack.borrow();
             let m = &stack[self.top];
@@ -2198,6 +2196,7 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
+        let more = pawns.as_mut().map_or([&crate::rel::Extra::ZERO as *const _; 2], |(rows, cache)| cache.sums(rows));
         let rel = rel.sums(self.top);
         self.evaluate_with(stm, pieces, Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] })))
     }

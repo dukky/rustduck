@@ -18,7 +18,6 @@ use crate::bitboard::BoardBB;
 use crate::hugemem::HugeBuf;
 use crate::nnue::head::lane;
 use crate::nnue::H;
-use std::mem::MaybeUninit;
 
 /// Whether this build knows pawn pairs: the embedded net has them (tests always do).
 pub(crate) const ON: bool = EMBEDDED.len() > HEADER + ROWS * COLS || cfg!(test);
@@ -89,6 +88,16 @@ fn request(p: *const u8) {
     super::prefetch(p);
 }
 
+/// Rows to subtract and to add, as the bytes they start at.
+struct Lists {
+    /// By side; first those to subtract.
+    row: [[[u32; MOST]; 2]; 2],
+    n: [usize; 2],
+}
+impl Lists {
+    const EMPTY: Lists = Lists { row: [[[0; MOST]; 2]; 2], n: [0; 2] };
+}
+
 #[derive(Clone)]
 pub(crate) struct Pairs {
     /// The rows, `COLS` bytes each, for the lanes of an `Extra` in order, each at its `place`.
@@ -147,18 +156,14 @@ impl Pairs {
         Ok(Pairs { w, row, near })
     }
 
-    /// `dst = src`, whose pawns are `before`, with the pairs of `after` instead: both sides' sums, each side's squares
-    /// mirrored by its `flips` (0 or 7).
-    ///
-    /// # Safety
-    /// Both must be valid; they may be the same.
-    unsafe fn replace(&self, src: *const [Extra; 2], dst: *mut [Extra; 2], before: &Pawns, after: &Pawns, flips: [u8; 2]) {
+    /// The pairs that go and come when the pawns `before` become those of `after`, into `l`, their rows on the way from
+    /// memory; each side's squares mirrored by its `flips` (0 or 7).
+    fn find(&self, before: &Pawns, after: &Pawns, flips: [u8; 2], l: &mut Lists) {
         let turn = [flips[0] as usize, flips[1] as usize ^ 56];
         let code = |side: usize, c: usize, s: usize| (s ^ turn[side]) - 8 + if c == side { 0 } else { 48 };
         let w = self.w.as_ptr() as *const u8;
         let mut now = *before;
-        // By side; first the rows to subtract, then those to add.
-        let mut list = [[[const { MaybeUninit::<u32>::uninit() }; MOST]; 2]; 2];
+        let list = &mut l.row;
         // A pair counts for both sides or for neither, so it is looked for once.
         let mut pairs = |now: &Pawns, c: usize, s: usize, list_of: usize, mut n: usize| {
             let of = [0, 1].map(|side| &self.row[code(side, c, s)]);
@@ -170,7 +175,7 @@ impl Pairs {
                     for side in 0..2 {
                         let at = of[side][code(side, d, t)] as usize * COLS;
                         request(w.wrapping_add(at));
-                        list[side][list_of][n].write(at as u32);
+                        list[side][list_of][n] = at as u32;
                     }
                     n += 1;
                 }
@@ -194,12 +199,19 @@ impl Pairs {
                 m &= m - 1;
             }
         }
-        for (side, [subs, adds]) in list.iter().enumerate() {
-            // SAFETY: the first `gone` and `came` were written, and a `MaybeUninit<u32>` is laid out as a `u32`; per the
-            // caller; rows of `COLS` bytes.
+        l.n = [gone, came];
+    }
+
+    /// `dst = src` with the changes of `l`, for both sides.
+    ///
+    /// # Safety
+    /// Both must be valid; they may be the same. `find` filled `l`.
+    unsafe fn add(&self, src: *const [Extra; 2], dst: *mut [Extra; 2], l: &Lists) {
+        for (side, [subs, adds]) in l.row.iter().enumerate() {
+            // SAFETY: per the caller, whose `find` wrote as many of each; rows of `COLS` bytes.
             unsafe {
-                let found = Found { subs: std::slice::from_raw_parts(subs.as_ptr().cast(), gone), adds: std::slice::from_raw_parts(adds.as_ptr().cast(), came) };
-                sum(w, (src as *const Extra).add(side), (dst as *mut Extra).add(side), found)
+                let found = Found { subs: &subs[..l.n[0]], adds: &adds[..l.n[1]] };
+                sum(self.w.as_ptr() as *const u8, (src as *const Extra).add(side), (dst as *mut Extra).add(side), found)
             }
         }
     }
@@ -243,6 +255,11 @@ pub(crate) struct Cache {
     /// The structures used last, each change in the place of the oldest, and their entries (which may hold others by now).
     recent: [(Key, usize); RECENT],
     next: usize,
+    /// The rows that make the sums of the last structure asked for from those of entry `from` (none: from nothing), if
+    /// it was a new one: `sums` adds them.
+    lists: Box<Lists>,
+    from: Option<usize>,
+    open: bool,
 }
 
 impl Clone for Cache {
@@ -256,19 +273,38 @@ impl Cache {
     pub(crate) fn new(used: bool) -> Self {
         let (n, none) = (if used { KEPT } else { 0 }, Key { pawns: [0; 2], flips: [0; 2] });
         // SAFETY: all-zero is valid, and right for a structure without pawns.
-        Cache { keys: vec![none; n].into(), sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0 }
+        Cache { keys: vec![none; n].into(), sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0, lists: Box::new(Lists::EMPTY), from: None, open: false }
     }
 
-    /// Both sides' sums for the pawns `p`, the squares of each side mirrored by its `flips` (0 or 7). They stay as they
-    /// are until the next call.
+    /// Starts to load both sides' sums for the pawns `p`, the squares of each side mirrored by its `flips` (0 or 7), or
+    /// what makes them if they are new. `sums` gives them; the relations are found between the two, while this is on its
+    /// way from memory.
     #[inline(always)]
-    pub(crate) fn sums(&mut self, rows: &Pairs, p: &Pawns, flips: [u8; 2]) -> [*const Extra; 2] {
+    pub(crate) fn request(&mut self, rows: &Pairs, p: &Pawns, flips: [u8; 2]) {
         let key = Key { pawns: *p, flips };
         if self.recent[self.next].0 != key {
             self.other(rows, key);
         }
+    }
+
+    /// The sums last requested. They stay as they are until the next request.
+    #[inline(always)]
+    pub(crate) fn sums(&mut self, rows: &Pairs) -> [*const Extra; 2] {
+        if self.open {
+            self.add(rows);
+        }
         let sums = &self.sums[self.recent[self.next].1] as *const [Extra; 2] as *const Extra;
         [sums, sums.wrapping_add(1)]
+    }
+
+    #[inline(never)]
+    fn add(&mut self, rows: &Pairs) {
+        crate::cold_path();
+        const NONE: [Extra; 2] = [Extra::ZERO; 2];
+        self.open = false;
+        let to = &mut self.sums[self.recent[self.next].1] as *mut [Extra; 2];
+        // SAFETY: both are entries of the table, or the one read is the constant; they may be the same.
+        unsafe { rows.add(self.from.map_or(&NONE as *const _, |i| (self.sums.as_ptr()).add(i)), to, &self.lists) };
     }
 
     /// Makes `key`, which is not that of the last call, the structure used last.
@@ -290,7 +326,7 @@ impl Cache {
         self.recent[self.next] = (key, at);
     }
 
-    /// Fills entry `at`, starting from the most similar of the structures used last, if it has fewer pawns elsewhere than
+    /// Lists what makes entry `at` from the most similar of the structures used last, if it has fewer pawns elsewhere than
     /// there are pawns.
     #[cold]
     #[inline(never)]
@@ -304,17 +340,9 @@ impl Cache {
                 (from, least) = (Some(*i), n);
             }
         }
-        const NONE: [Extra; 2] = [Extra::ZERO; 2];
-        let sums = self.sums.as_mut_ptr();
-        // SAFETY: both are entries of the table, or the one read is the constant; `replace` lets them be the same.
-        unsafe {
-            let (src, before) = match from {
-                Some(i) => (sums.add(i) as *const _, self.keys[i].pawns),
-                None => (&NONE as *const _, [0; 2]),
-            };
-            rows.replace(src, sums.add(at), &before, p, key.flips);
-        }
-        self.keys[at] = key;
+        let before = from.map_or([0; 2], |i| self.keys[i].pawns);
+        rows.find(&before, p, key.flips, &mut self.lists);
+        (self.from, self.open, self.keys[at]) = (from, true, key);
     }
 }
 
@@ -324,8 +352,10 @@ pub(crate) fn from_scratch(rows: Option<&Pairs>, b: &crate::Board) -> [Extra; 2]
     let mut out = [Extra::ZERO; 2];
     if let Some(rows) = rows {
         let flips = [0, 1].map(|p| if b.bb.pieces[p][5].trailing_zeros() & 7 >= 4 { 7 } else { 0 });
+        let mut l = Lists::EMPTY;
+        rows.find(&[0; 2], &pawns(&b.bb), flips, &mut l);
         // SAFETY: two valid pairs of sums.
-        unsafe { rows.replace(&[Extra::ZERO; 2], &mut out, &[0; 2], &pawns(&b.bb), flips) };
+        unsafe { rows.add(&[Extra::ZERO; 2], &mut out, &l) };
     }
     out
 }
@@ -525,7 +555,11 @@ pub(crate) mod tests {
                 let now = pawns(&board.bb);
                 let state = board.nnue.as_ref().unwrap();
                 state.evaluate_board(&board);
-                let got = state.pairs.borrow_mut().sums(pairs, &now, flips);
+                let got = {
+                    let mut cache = state.pairs.borrow_mut();
+                    cache.request(pairs, &now, flips);
+                    cache.sums(pairs)
+                };
                 let fresh = from_scratch(Some(pairs), &board);
                 for p in 0..2 {
                     // SAFETY: entries of the table, not changed since.
