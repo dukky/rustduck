@@ -1,7 +1,7 @@
 # Pairs of pawns as inputs: design, costs, and the bar (31 Dec 2026)
 
 Branch `pawn-pairs-1231`. Engine, CPU trainer and CUDA trainer know them; off unless `--pawn-pairs` is given or the embedded net has the rows.
-**Nothing is trained, nothing is merged or queued, and the CUDA part has not run on a card.**
+**Nothing is merged or queued.** The CUDA part passed its checks on the card on 31 December (18:34 UTC), and the arm `pairs-s1` has been training since.
 
 ## The inputs
 
@@ -45,12 +45,14 @@ a net in `EvalFile` with a message.
 
 **Time per node**, rows of zeros, so the same tree (1,188,953 nodes at depth 13), interleaved in random order, one core, against this branch with main's net (which is level with main: -0.2% [-1.9, +0.9]):
 
-| | AVX2 (server `canada`, alone, 16 to 20 rounds) | AVX-512 (server `nuremberg`, to come) |
+| | AVX2 (server `canada`, alone, 16 to 20 rounds) | AVX-512 (Zen 5 desktop under load, 40 rounds, wide spread) |
 |---|---|---|
-| **pairs `near`, today's form** (two runs) | **+8.2%** (+7.6 to +9.2) and **+8.7%** (+8.0 to +10.3) | to come |
-| the first table (one entry a side, 1,024 a side) | +9.7% (+8.8 to +11.3) | to come |
-| pairs inside the accumulators, only the changed ones applied | +13.8% (+12.7 to +15.3) | to come |
-| today's form, only 256 of the 512 columns touched | +5.8% (+5.2 to +7.7) | to come |
+| **pairs `near`, today's form** (two runs) | **+8.2%** (+7.6 to +9.2) and **+8.7%** (+8.0 to +10.3) | **+5.8%** (+0.7 to +10.6) |
+| the first table (one entry a side, 1,024 a side) | +9.7% (+8.8 to +11.3) | +6.6% (+3.8 to +11.0) |
+| pairs inside the accumulators, only the changed ones applied | +13.8% (+12.7 to +15.3) | +10.6% (+3.8 to +14.5) |
+| today's form, only 256 of the 512 columns touched | +5.8% (+5.2 to +7.7) | +6.2% (+2.8 to +10.6) |
+
+`nuremberg` was playing timed games when its loan ended, so AVX-512 on a server is not measured. The desktop's numbers only say that the order is the same and the cost perhaps a little lower.
 
 ### Where it goes (31 Dec, evening)
 

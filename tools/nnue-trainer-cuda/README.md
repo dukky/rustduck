@@ -380,4 +380,4 @@ checkpoint's val loss; `kb16m-s4` works the same.
 
 Their rows are stepped, caught up and exported with the relation rows. Two things differ in the kernels: the forward pass runs once for the relations and once
 for the pairs, whose sums go to the other columns (`cut`, `part`), and the top bit of a segment's length says that its row reads those columns. Checked by
-`NNUE_CUDA_REL_CHECK` like the relations; `check.sh` in the run directory (`docs/pawn-pairs.md`) has the whole list. **Not run on a card yet.**
+`NNUE_CUDA_REL_CHECK` like the relations; `check.sh` in the run directory (`docs/pawn-pairs.md`) has the whole list. It passed on the 1080 Ti on 31 December 2026.
