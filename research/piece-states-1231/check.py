@@ -65,6 +65,14 @@ for arm in N.ARMS:
     for _ in range(5): N.step(n, op, [bb], [bb.target], 1e-3)
     dead += [f'{arm}.{k}' for k, p in n.named_parameters() if torch.equal(p, p0[k])]
 ok(all(same), 'step 0: all seven arms give exactly the values of the net they start from'); ok(not dead, 'all their weights move within 5 steps ' + ' '.join(dead))
+# nothing of a batch outlives its step, without Python's search for circles (this filled the card in the first night)
+import gc, weakref
+gc.collect(); gc.disable(); left = []
+for arm in N.ARMS:
+    n = N.Net(arm, H=64, D=16, K=32); op = N.adam(n); bb = N.Batch(f.feats(R[:500]), 'cpu'); t = bb.target + .05 * N.planted(bb, 2); N.step(n, op, [bb], [t], 1e-3)
+    L = [x for x in [bb.rels, bb.pieces, bb.slots, *(bb._msg or []), *[y for z in bb._ends.values() for y in z if isinstance(y, N.List)]]]; L += [x._t for x in L if x._t is not None]; W = [weakref.ref(x) for x in [bb, bb.rel, *L, *[x.frm for x in L]]]; del bb, L, t; x = y = z = None
+    left += [arm for w in W if w() is not None]
+gc.enable(); ok(not left, 'a batch is freed at once after its step, in every arm ' + ' '.join(left))
 # 6. the codes: forward is the row of the largest sum, backward that of the full mixture
 Pn = len(b.psq); p = torch.softmax(torch.randn(Pn, 8, dtype=torch.double), 1).requires_grad_(); W = torch.randn(8 * N.PIECE, 5, dtype=torch.double, requires_grad=True); G = torch.randn(24, 5, dtype=torch.double)
 o = N.Pick.apply(p, W, b.psq, b.slots); (o * G).sum().backward(); c = p.argmax(1); hard = torch.zeros(24, 5, dtype=torch.double).index_add_(0, b.pos, W[c * N.PIECE + b.psq]); p2 = p.detach().clone().requires_grad_(); W3 = W.detach().view(8, N.PIECE, 5)

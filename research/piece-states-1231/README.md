@@ -29,11 +29,13 @@ If it does so in round 1, then round 1 already *is* the idea, and "round 2 over 
 ## Data, steps, seeds
 
 - The production control's data and mix (own and Lc0), through the trainer's own stream (stride 4, buffer 64M, contradictory records skipped), target half result, half score. **Left out:** the 36,065 judged positions and all positions of val-g13, val-g19 and T80 March 2024. That is about 5% of the stream, no sign of a leak: they are the openings that Lc0's games share and endings with three to five pieces.
-- Arms of a stage train **side by side**; all arms of a seed see the **same batches** (16,384) in the same steps, with the same start for shared weights and the same rate (5e-4 to 1e-5), in whatever stage. So no arm has luckier data.
+- Arms train **one after another**, but all arms of a seed see the **same batches** (16,384) in the same order and steps, with the same start for shared weights and the same rate (5e-4 to 1e-5): the feeder's order depends on the seed alone. So no arm has luckier data. (Four at once did not fit on the card in the first try, 31 December 21:33.)
+  An arm whose peak passes 80% of the free memory gets each batch in 2, 4 ... parts with the gradients added up: the same step.
 - **Warm start:** all arms of a seed start from one net of pieces only (a third of the steps, data of its own); what each arm adds starts at zero, so at step 0 **every arm is exactly the same net** (checked). Found in rehearsal: from nothing, every arm with relations is *worse* than pieces alone for the first millions of positions, because its many rows all learn at once. The production nets with relations start the same way.
-- **Stages, in this order:** seed 1 `r0 r1 mix r2`; `small`; `code8`; seed 2 (other start, other order of the data) `r1 mix r2`; `small`; `code8`; last `r3`. A stage that does not fit in the night is left for a second one: start it again, it takes what is missing.
-  If after the first stage the upper 95% end of `r2`'s gain over `r1` or `mix` is under 5% and it no longer grows, `code8` and `r3` are dropped. `small` is trained all the same (it beat `r2` in the toy), and gets its second seed, with `r1 mix r2` beside it, if its upper end still reaches its 7%.
-- Steps are set from the speed measured on the card at the start, so that all but `r3` fits in the hours given; if that leaves under 150M positions an arm, so that seed 1 fits; if that is still too few, the run stops. **Guess: 300 to 600 million an arm.**
+- **Order.** First night: plant, then seed 1 `r0 r1 mix r2 small code8`. Second night: seed 2 (other start, other order of the data) `r1 mix r2 small code8`, last `r3`. What is missing is taken up when the run is started again, with the same number of steps.
+  If, once `r2` is trained, the upper 95% end of `r2`'s gain over `r1` or `mix` is under 5% and it no longer grows, `code8` and `r3` are dropped. `small` is trained all the same (it beat `r2` in the toy), and gets its second seed, with `r1 mix r2` beside it, if its upper end still reaches its 7%.
+- Steps are set from the speed measured on the card, so that the first night fits the hours given (under 150M positions an arm the run stops). Measured in the first try, ms a step: `r0` 30, `r1` 54, `mix` 169, `r2` 166, `small` 105, `code8` 118, `r3` 352.
+  That gives about **32,000 steps, 530M positions an arm**, in a first night of 8 hours: plant 1.4 h, `r0` 0.3, `r1` 0.6, `mix` 1.7, `r2` 1.6, `small` 1.0, `code8` 1.2. The second night about 6 h, with `r3` 9. Both seeds in one night would leave 285M each: too thin, so two nights.
 
 ## Two yardsticks
 
@@ -118,9 +120,11 @@ cd ~/agent-runs/piece-states
 DRY=1 bash src/research/piece-states-1231/run.sh                                                       # pins, disk, data sizes, all CPU checks, a rehearsal in small
 nohup setsid bash src/research/piece-states-1231/arm.sh > arm.out 2>&1 < /dev/null &                     # takes its turn: turn.sh waits for the card
 # or behind a given job:   arm.sh "$HOME/agent-runs/JOB/run.log JOB_END$|NOT STARTED"                     # first waits for that last line of its log
+# before that, 3 minutes on the card: every arm at full size to its peak memory, the two largest also with checkpoint and held-out values
+~/agent-runs/gpu-search/turn.sh piece-memory now env CARDTEST=1 bash ~/agent-runs/piece-states/src/research/piece-states-1231/run.sh      # cardtest.log ends with CARDTEST_OK
 ```
 
 `HRS=6` before `bash` gives it 6 hours. Log `run.log`, last line `PIECE_END`; verdict in `verdict.txt`. To stop: kill the `run.py` process; `run.sh` then writes the last lines. Started again it goes on from the last checkpoint.
 Stops by itself: a changed file, disk under 25 GB, card and CPU disagree, a loss that runs away, relations without gain at half way, 40 minutes without a log line, two hours over time (`run.sh`).
 PyTorch 2.7.1 for CUDA 12.6 is the version used: its builds still carry the kernels for this card (`sm_60`), those for 12.8 do not. It lies on the overflow drive (5 GB), as do checkpoints and nets.
-**The card itself is untested with this code:** it was busy, so the first minutes of the night compare it with the CPU for every arm and stop if they differ.
+The first minutes compare the card with the CPU for every arm and stop if they differ; on 31 December they agreed (values to 2e-7).

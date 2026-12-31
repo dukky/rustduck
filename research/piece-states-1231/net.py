@@ -11,7 +11,7 @@ An arm is a sum of rows into an accumulator for each perspective, then the engin
          over own and over enemy pieces, go straight into the 16-wide layer. No codes; an engine would redo only the pieces a move touches (docs/outside-instant-2026-12-31.md)
   code8  r1, and each piece picks one of 8 rows for its kind and square by the largest of 8 sums over its own relations: what an engine could update move by move
 """
-import ctypes, math, os, zlib
+import ctypes, math, os, weakref, zlib
 import numpy as np, torch
 from torch.autograd import Function
 
@@ -71,7 +71,7 @@ HOW = ['csr']
 class List:
     """n results, m table rows; `to` ascending (ptr given) or not."""
     def __init__(s, frm, m, n, ptr=None, to=None):
-        s.frm, s.m, s.n = frm, m, n; s.ptr, s.to_ = ptr, to; s._t = None
+        s.frm, s.m, s.n = frm, m, n; s.ptr, s.to_ = ptr, to; s._t = s._back = None
         if ptr is None: s._sort()
     def _sort(s):
         o = torch.argsort(s.to_); s.frm = s.frm[o]; s.to_ = s.to_[o]; c = torch.bincount(s.to_, minlength=s.n); s.ptr = torch.cat([c.new_zeros(1), c.cumsum(0)])
@@ -81,7 +81,9 @@ class List:
         return s.to_
     @property
     def t(s):
-        if s._t is None: s._t = List(s.to, s.n, s.m, to=s.frm.long()); s._t._t = s
+        # The way back is a weak link: two lists holding each other are only freed when Python next looks for circles, and until then whole batches stay on the card
+        if s._back is not None and (b := s._back()) is not None: return b
+        if s._t is None: s._t = List(s.to, s.n, s.m, to=s.frm.long()); s._t._back = weakref.ref(s)
         return s._t
     def mul(s, W):
         if HOW[0] == 'add': return W.new_zeros(s.n, W.shape[1]).index_add_(0, s.to, W.index_select(0, s.frm))
