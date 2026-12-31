@@ -20,13 +20,13 @@ host() { awk '/rel-check/ { n++; for (i = 1; i < NF; i++) if ($i == "diff") { if
 # Without this nothing may be trained: the switch off is the control's trainer, byte for byte
 NNUE_CUDA_REL=f,a t $OLD off0 $W $S --max-batches 60; NNUE_CUDA_REL=f,a t $NEW off1 $W $S --max-batches 60; same off0 off1
 h768() {
-  # 768 columns take an older kernel for the forward pass of the small layers, which nothing else compares with the host: 8 batches on the CPU and on the card, the same losses.
-  # First as the warm start does it, with its pair of trainers (at 1,024 columns the two were equal in all six places), then as the arm does it.
-  local g; mapfile -t DATA < $W1/chain.args
-  for g in nnue-trainer nnue-trainer-cuda; do
-    timeout 900 $N $H/$g train "${DATA[@]}" --hidden 768 --buckets 8 --threads 2 --stream-stride 4 --loader-threads 0 --epoch-size 400000000 --seed 1 --head pairwise-skip --half --val $D/val-g13.bin --checkpoint /dev/null \
-      --shuffle-buffer 1048576 --epochs 10 --lr 1e-3 --lr-end 1e-5 --max-batches 8 --out chk/warm-$g.bin > chk/warm-$g.log 2>&1 || bad "warm-$g: $(grep -v '^progress' chk/warm-$g.log | tail -1 | cut -c1-200)"
-  done
+  # 768 columns take an older kernel for the small layers. From 6 to 31 December it read three of them from unwritten memory (mended on h768-fix-1231; widths.sh compares every layer's gradient at four widths).
+  # So the warm start takes our trainer, not that of net-heads: first the two byte for byte where that one was right, at 1,024 columns; then 8 batches at 768 on the CPU and on the card, the same losses, as the warm start does it and as the arm does it.
+  mapfile -t DATA < $W1/chain.args
+  local g; warm() { local g=$1 o=$2; shift 2; timeout 900 $N $g train "${DATA[@]}" --buckets 8 --threads 2 --stream-stride 4 --loader-threads 0 --epoch-size 400000000 --seed 1 --head pairwise-skip --half --val $D/val-g13.bin --checkpoint /dev/null \
+      --shuffle-buffer 1048576 --epochs 10 --lr 1e-3 --lr-end 1e-5 "$@" --out chk/$o.bin > chk/$o.log 2>&1 || bad "$o: $(grep -v '^progress' chk/$o.log | tail -1 | cut -c1-200)"; }
+  warm $H/nnue-trainer-cuda warm0 --hidden 1024 --max-batches 60; warm $NEW warm1 --hidden 1024 --max-batches 60; cmp chk/warm0.bin chk/warm1.bin && echo "SAME warm0 warm1" || bad "warm0 and warm1 differ"
+  for g in nnue-trainer nnue-trainer-cuda; do warm bin16/$g warm-$g --hidden 768 --max-batches 8; done
   losses warm-nnue-trainer warm-nnue-trainer-cuda 0.000002
   LIMIT=1500 t $CPU cpu768 --hidden 768 $S --max-batches 8; NNUE_CUDA_REL=f,a t $NEW card768 --hidden 768 $S --max-batches 8; losses cpu768 card768 0.00001
   NNUE_CUDA_REL_CHECK=2 NNUE_CUDA_REL=f,a t $NEW host768 --hidden 768 $S --max-batches 6; host host768

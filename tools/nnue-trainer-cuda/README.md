@@ -63,6 +63,11 @@ s45): CPU 0.049903 / 0.039111 / 0.037563, GPU 0.049905 / 0.039107 /
 
 ## Head (`--head`): UNTESTED ON CUDA
 
+> **31 December 2026.** Two kernels do the small layers: `head_forward_g` (pairwise heads, `--hidden` a multiple of 512) and `head_forward` (every
+> other width, and the dense head at any width). From 6 December (06e53e56) to 31 December the second read b2, W3 and b3 from unwritten shared
+> memory, so what it trained was wrong (also the "NaN at H 256" of 22 December). Mended on `h768-fix-1231`. Branches from between still have it.
+> After any change to either kernel: `scripts/diag/cheapnet/widths.sh` compares card and CPU, layer by layer, at 512 to 1,536 columns.
+
 Written on the laptop without a GPU or nvcc (2026-11-13, branch
 `head-v2`): the host code type-checks (`NNUE_CUDA_NO_NVCC=1 cargo check`)
 and `src/kernels.cu` passes a clang `-x cuda -fsyntax-only` device pass

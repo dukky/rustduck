@@ -1,8 +1,8 @@
 #!/bin/bash
-# commit-check: warm start of the 768-wide net, about 30 min on the 1080 Ti: rel-full/warm1024.sh with another width: same trainer, 122 files in the same order, seed, rates.
+# commit-check: warm start of the 768-wide net, about 30 min on the 1080 Ti: rel-full/warm1024.sh with another width and our trainer (net-heads' is wrong at 768 columns, see check.sh; at 1,024 the two write the same bytes): 122 files in the same order, seed, rates.
 # Called by run.sh, inside its turn on the card (which holds nets-gpu.lock).
 cd ~/agent-runs/cheap && mkdir -p warm768 && cd warm768 || exit 1
-B=~/agent-runs/net-heads/bin16; D=~/rustduck-data; W=~/agent-runs/rel-full/warm1024
+B=~/agent-runs/cheap/bin16; D=~/rustduck-data; W=~/agent-runs/rel-full/warm1024
 export LD_LIBRARY_PATH=$HOME/cuda-12.8/targets/x86_64-linux/lib:/usr/lib/wsl/lib NNUE_CUDA_HEAD_CH=1024; unset NNUE_CUDA_REL
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a warm.log; }; fail() { say "WARM FAILED: $*"; exit 1; }
 [ -s m1.bin ] && [ -s done.txt ] && [ "$(sha256sum m1.bin | cut -c1-64)" = "$(cat done.txt)" ] && { say "already there"; exit 0; }
