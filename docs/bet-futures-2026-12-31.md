@@ -61,3 +61,8 @@ Cost: one small server; a pilot of 100 roots sets the numbers (at least 4,000 pa
 - Added, described only: the same arms on top of the two scores that chose the moves (`pick`), which is nearer to use, and `s1+true` against `s1`.
 - Learning set: 48,000 games, about a million children.
 - The program was checked against python-chess: 62,460 events and facts of 172 children, none wrong. 99% of the cheap lines come whole out of the hash table.
+
+**Three verdicts (the coordinator's rule for all bets, 20:30 UTC; before the main set). The bars above stay; this replaces "Closed" and "Between":**
+- **Pass:** as "Go on" above.
+- **Closed:** the planted effect was found, the control is quiet, *and* the upper 95% end lies under what would still be useful: in test 2 the gain of `events` over `score` under 0.3 doublings of data at the full size, or its gain over `present` or over `shuffled` under 0.3 doublings (then the events are not what teaches). For test 1 alone: `pscore+pred` over `pscore` under 2% of the lost score.
+- **Marginal:** everything else. A real gain below the bar is described as a candidate for the next net bundle. If the interval is what stands in the way, the sample that would settle it is named and, within 14 server hours in two nights, taken.
