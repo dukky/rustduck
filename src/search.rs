@@ -405,9 +405,9 @@ pub(crate) struct Search {
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
-    /// Nodes spent under each root move (from * 64 + to) over the whole search,
-    /// for node-fraction time management. Allocated by the first search_root.
-    root_nodes: Vec<u64>,
+    /// Nodes spent under each root move over the whole search, for
+    /// node-fraction time management.
+    root_nodes: Vec<(Move, u64)>,
     /// rep_stack index of the position after the most recent null move on
     /// the current path (0 when there is none); repetition lookahead must
     /// not reach behind it.
@@ -501,6 +501,11 @@ impl Search {
             smp.nodes.fetch_add(self.nodes - self.flushed_nodes, Ordering::Relaxed);
             self.flushed_nodes = self.nodes;
         }
+    }
+
+    /// Nodes this thread spent under one root move.
+    fn nodes_under(&self, mv: Move) -> u64 {
+        self.root_nodes.iter().find(|n| n.0 == mv).map_or(0, |n| n.1)
     }
 
     /// Nodes of the whole search so far: every thread's flushed count plus
@@ -1686,7 +1691,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 if d >= NODE_TM_MIN_DEPTH && search.nodes > 0 {
                     if let Some(m) = best_move {
                         let params = &engine.search_params;
-                        let frac = search.root_nodes[root_node_index(m)] * 100 / search.nodes;
+                        let frac = search.nodes_under(m) * 100 / search.nodes;
                         let pct = params.node_tm_base.saturating_sub(frac) * params.node_tm_scale / 100;
                         target = target * pct / 100;
                     }
@@ -1886,10 +1891,6 @@ fn helper_search(
     search.finish_helper();
 }
 
-fn root_node_index(mv: Move) -> usize {
-    mv.from() as usize * 64 + mv.to() as usize
-}
-
 /// Time in ms for a move whose result the tables have settled, given the
 /// normal soft target: enough to look for a mate, and twice that to set
 /// problems in a drawn or lost position, where the opponent can still err.
@@ -2007,7 +2008,7 @@ fn search_root(
     let mut best_move = None;
     let mut best_score = -INF;
     if search.root_nodes.is_empty() {
-        search.root_nodes = vec![0; 64 * 64];
+        search.root_nodes = root_moves.iter().map(|&mv| (mv, 0)).collect();
     }
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {
@@ -2100,7 +2101,10 @@ fn search_root(
 
         rep_stack.pop();
         board.undo_move(mv, undo);
-        search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
+        let spent = search.nodes - nodes_before;
+        if let Some(n) = search.root_nodes.iter_mut().find(|n| n.0 == mv) {
+            n.1 += spent;
+        }
 
         if search.stop {
             return (best_score, best_move, false);
