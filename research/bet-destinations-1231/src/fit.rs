@@ -126,14 +126,15 @@ fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize) -> Vec<Combo>
     let b: Vec<([f32; BASE], f32)> = (0..m).map(|i| base(&s.p[i], s.v[i])).collect();
     let mut rng = mix(seed); let mut out: Vec<Combo> = vec![];
     let mut y: Vec<f32> = yg.iter().map(|x| x.0).collect();
-    for round in 0..n + 1 {
+    let mut round = 0;
+    loop {
         { // what is left after all chosen so far
             let g = gram(s, &out, broken, None, m); let (w, took) = solve(&g, BASE + 2 * C * out.len() + 1, 1e-3); let mut x = vec![];
             let all: f64 = yg.iter().map(|x| (x.0 as f64).powi(2)).sum();
             for i in 0..m { y[i] = yg[i].0 - yg[i].1 * apply(&w, &s.p[i], s.v[i], &out, broken, &mut x) }
-            println!("  {round} taken {:.4}% of the label's rest{}", 100.0 * took / all, out.last().map_or(String::new(), |c| "  ".to_string() + &name(c)));
+            println!("  {} taken {:.4}% of the label's rest{}", out.len(), 100.0 * took / all, out.last().map_or(String::new(), |c| "  ".to_string() + &name(c)));
         }
-        if round == n { break }
+        if out.len() >= n { break }
         let gain = |c: &Combo, a: usize, e: usize| -> f64 {
             const N: usize = BASE + 2 * C + 1; let (mut g, mut tmp) = ([0f64; N * N], [0f32; N * N]); let mut x = vec![0f32; 1024 * N];
             let mut any = 0u64;
@@ -163,7 +164,7 @@ fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize) -> Vec<Combo>
             top.extend(many(&c, a, a + few)); top.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1))); top.dedup_by(|a, b| a.1 == b.1);
         }
         let c: Vec<Combo> = top.into_iter().map(|x| x.1).filter(|c| !out.contains(c)).take(40).collect();
-        out.push(many(&c, 0, m)[0].1.clone());
+        let take = 1 + (out.len() >= 24) as usize; out.extend(many(&c, 0, m).into_iter().take(take).map(|x| x.1)); round += 1;
         let _ = std::io::stdout().flush();
     }
     out
@@ -229,6 +230,34 @@ impl Net {
         t
     }
 }
+/// For question 2: a plain piece-square net, both perspectives, `h` columns each, squared clipped units, one row of output weights for each of 8 piece counts.
+struct Pst { h: usize, a: Vec<f32>, o: Vec<f32> }
+impl Pst {
+    fn feats(p: &Pos, s: usize, out: &mut Vec<usize>) { out.clear(); let me = p.stm as usize ^ s; for c in 0..2 { for k in 0..6 { let mut x = p.bb[c ^ me][k]; while x != 0 { let q = x.trailing_zeros() as usize ^ if me == 1 { 56 } else { 0 }; x &= x - 1; out.push(c * 384 + k * 64 + q) } } } }
+    fn bucket(p: &Pos) -> usize { ((p.bb.iter().flatten().map(|b| b.count_ones()).sum::<u32>() as usize - 1) / 4).min(7) }
+    fn forward(&self, p: &Pos, f: &mut [Vec<usize>; 2], acc: &mut [f32]) -> f32 {
+        let h = self.h; let mut o = 0.0; let w = &self.o[Self::bucket(p) * 2 * h..][..2 * h];
+        for s in 0..2 { Self::feats(p, s, &mut f[s]); let a = &mut acc[s * h..][..h]; a.copy_from_slice(&self.a[768 * h..]); for &i in &f[s] { for (a, w) in a.iter_mut().zip(&self.a[i * h..][..h]) { *a += w } } for (a, w) in a.iter().zip(&w[s * h..]) { let c = a.clamp(0.0, 1.0); o += c * c * w } }
+        o * 100.0
+    }
+    fn train(s: &Set, w: &[f32], h: usize, seed: u64) -> Pst {
+        let mut rng = mix(seed); let mut u = || { rng = mix(rng); (rng >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0 };
+        let mut t = Pst { h, a: (0..769 * h).map(|_| u() * 0.1).collect(), o: vec![0.0; 16 * h] }; for b in &mut t.a[768 * h..] { *b = 0.4 }
+        for b in &mut t.o { *b = 0.0 } let na = t.a.len(); let len = na + t.o.len(); let (mut m, mut v2) = (vec![0f32; len], vec![0f32; len]);
+        const B: usize = 4096; const EP: usize = 6; let steps = s.p.len() / B * EP; let mut step = 0; let th = threads();
+        for _ in 0..EP { for b0 in (0..s.p.len() / B).map(|i| i * B) {
+            let parts: Vec<Vec<f32>> = std::thread::scope(|sc| (0..th).map(|q| { let t = &t; sc.spawn(move || {
+                let mut g = vec![0f32; len]; let (mut f, mut acc, mut x) = ([vec![], vec![]], vec![0f32; 2 * h], vec![]);
+                for i in b0 + B * q / th..b0 + B * (q + 1) / th {
+                    let e = apply(w, &s.p[i], s.v[i], &[], false, &mut x) + t.forward(&s.p[i], &mut f, &mut acc); let q = sg(s.k[i] * (s.v[i] + e)); let d = (q - s.t[i]) * q * (1.0 - q) * s.k[i] * 1e4; let ob = Self::bucket(&s.p[i]) * 2 * h;
+                    for side in 0..2 { let a = &mut acc[side * h..][..h]; for (j, a) in a.iter_mut().enumerate() { let c = a.clamp(0.0, 1.0); g[na + ob + side * h + j] += d * c * c; *a = if *a > 0.0 && *a < 1.0 { d * 2.0 * c * t.o[ob + side * h + j] } else { 0.0 } } for &i in f[side].iter().chain([&768]) { for (g, a) in g[i * h..][..h].iter_mut().zip(a.iter()) { *g += a } } }
+                } g }) }).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect());
+            step += 1; let lr = 1.5e-3 * (1.0 - step as f32 / steps as f32).max(0.02); let (c1, c2) = (1.0 - 0.9f32.powi(step as i32), 1.0 - 0.999f32.powi(step as i32));
+            let mut g = vec![0f32; len]; for p in parts { for (a, b) in g.iter_mut().zip(p) { *a += b / B as f32 } }
+            for i in 0..len { m[i] = 0.9 * m[i] + 0.1 * g[i]; v2[i] = 0.999 * v2[i] + 0.001 * g[i] * g[i]; let d = lr * (m[i] / c1 / ((v2[i] / c2).sqrt() + 1e-8)); let w = if i < na { &mut t.a[i] } else { &mut t.o[i - na] }; *w -= d + lr * 1e-3 * *w }
+        } } t
+    }
+}
 fn dot(a: &[f32], b: &[f32]) -> f32 { let mut s = [0f32; 16]; let (ca, cb) = (a.chunks_exact(16), b.chunks_exact(16)); let r: f32 = ca.remainder().iter().zip(cb.remainder()).map(|(x, y)| x * y).sum(); for (x, y) in ca.zip(cb) { for i in 0..16 { s[i] += x[i] * y[i] } } s.iter().sum::<f32>() + r }
 
 fn best_k(v: &[f32], t: &[f32]) -> f32 { let f = |k: f32| v.iter().zip(t).map(|(v, t)| ((sg(k * v) - t) as f64).powi(2)).sum::<f64>(); let (mut a, mut b) = (5e-4f32, 2e-2f32); for _ in 0..30 { let (x, y) = (b - 0.618 * (b - a), a + 0.618 * (b - a)); if f(x) < f(y) { b = y } else { a = x } } (a + b) / 2.0 }
@@ -267,7 +296,7 @@ pub fn run(a: &[String]) {
     for arm in &a[2..] {
         let t0 = std::time::Instant::now(); let (kind, seed) = arm.split_once(':').map_or((arm.as_str(), 1), |(k, s)| (k, s.parse::<u64>().unwrap())); let broken = kind.starts_with("broken");
         let cs: Vec<Combo> = match kind {
-            "base" => vec![], "mob" => (0..9).filter(|&i| i != 6).map(|i| Combo { l: vec![i], sub: None }).collect(), "fixed" => hand.clone(),
+            "base" | "pst" => vec![], "prefix" => std::fs::read_to_string(format!("{d}/{pre}deep.combos")).unwrap().lines().take(seed as usize).map(parse).collect(), "mob" => (0..9).filter(|&i| i != 6).map(|i| Combo { l: vec![i], sub: None }).collect(), "fixed" => hand.clone(),
             "rand" => { let mut r = mix(seed * 1000); let mut o: Vec<Combo> = vec![]; while o.len() < 24 { let c = random(&mut r, 3); let n: u32 = (0..2000).map(|i| counts(&c, &lits(&fitset.p[i], false)).iter().map(|&x| x as u32).sum::<u32>()).sum(); if n > 400 { o.push(c) } } o }
             "rel" => { let x = ["XP", "XN", "XB", "XR", "XQ", "XK"]; x.iter().flat_map(|a| ["Ypn", "Yn", "Yb", "Yr", "Yq", "Xp", "Xn", "Xb", "Xr", "Xq"].iter().map(move |b| parse(&format!("{a} {b}")))).collect() }
             "learn" | "deep" | "broken" => choose(&fitset, env("SIZE").map_or(24, |s| s.parse().unwrap()), broken, seed, if kind == "learn" { 1 } else { 3 }),
@@ -279,8 +308,8 @@ pub fn run(a: &[String]) {
         // The ridge is chosen on `tune`.
         let tune: Vec<usize> = held.iter().copied().filter(|&i| rows[i].part == 1).collect(); let (mut best, mut w) = (f64::MAX, vec![]);
         for r in [1e-5, 1e-3, 1e-2, 1e-1, 1.0] { let x = solve(&g, n, r).0; let mut b = vec![]; let e = tune.iter().step_by(3).map(|&i| { let q = &rows[i]; let k = k[q.src as usize]; ((sg(k * (v[i] + apply(&x, &q.p, v[i], &cs, broken, &mut b))) - raw_t(q, la[q.src as usize])) as f64).powi(2) }).sum::<f64>(); if e < best { (best, w) = (e, x) } }
-        let t1 = t0.elapsed().as_secs(); let net = Net::train(&fitset, &cs, broken, &w, seed);
-        let out = |f: &str, it: &mut dyn Iterator<Item = (Pos, f32)>| { let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{d}/{pre}{arm}.{f}")).unwrap()); let (mut b, mut x, mut h) = (vec![], vec![0f32; net.n], [0f32; HID]); for (p, v) in it { let e = net.input(&p, v, &cs, broken, &w, &mut b, &mut x); writeln!(f, "{:.2} {:.2}", e, e + net.forward(&x, &mut h)).unwrap() } };
+        let t1 = t0.elapsed().as_secs(); let pst = (kind == "pst").then(|| Pst::train(&fitset, &w, seed as usize, 1)); let net = Net::train(&fitset, &cs, broken, &w, seed);
+        let out = |f: &str, it: &mut dyn Iterator<Item = (Pos, f32)>| { let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{d}/{pre}{arm}.{f}")).unwrap()); let (mut b, mut x, mut h) = (vec![], vec![0f32; net.n], [0f32; HID]); let (mut pf, mut pa) = ([vec![], vec![]], vec![0f32; 2 * seed.min(1024) as usize]); for (p, v) in it { let e = net.input(&p, v, &cs, broken, &w, &mut b, &mut x); let m = pst.as_ref().map_or_else(|| net.forward(&x, &mut h), |t| t.forward(&p, &mut pf, &mut pa)); writeln!(f, "{:.2} {:.2}", e, e + m).unwrap() } };
         for (j, n) in judged.iter().zip(["J", "N"]) { out(n, &mut j.1.iter().copied().zip(j.2.iter().copied())) }
         out("T", &mut held.iter().map(|&i| (rows[i].p, v[i])));
         println!("{arm}: {} combinations, {t1} + {} s", cs.len(), t0.elapsed().as_secs() - t1); let _ = std::io::stdout().flush();

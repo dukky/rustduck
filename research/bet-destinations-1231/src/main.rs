@@ -61,6 +61,8 @@ fn main() {
     match a[0].as_str() {
         "sample" => sample(&a[1..]),
         "run" => fit::run(&a[1..]),
+        // Material alone as the value to start from (question 2).
+        "mat" => for l in std::fs::read_to_string(&a[1]).unwrap().lines() { let p = from_fen(l); let m = |c: usize| [100, 320, 330, 500, 950].iter().zip(&p.bb[c]).map(|(v, b)| v * b.count_ones() as i32).sum::<i32>(); println!("{}", m(p.stm as usize) - m(p.stm as usize ^ 1)) },
         "tact" => for l in std::fs::read_to_string(&a[1]).unwrap().lines() { println!("{}", tactical(&from_fen(l)).1 as u8) },
         "show" => { let p = from_fen(&a[1]); for x in 0..2 { let (l, r) = literals(&p, x); println!("side {x}: regions {:?}", r.map(|m| m.count_ones())); for (i, m) in l.iter().enumerate() { println!("{:6} {:016x} {:?}", NAMES[i], m, r.map(|q| (q & m).count_ones())) } } }
         _ => panic!("?"),
