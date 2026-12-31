@@ -60,7 +60,7 @@ It can only soften B in the Monte Carlo engine's favour.
 
 **A. The correction net: closed.** Free of charge at 25,000 nodes: -47.6 [-66.5, -28.6] in 500 games, where +20 was needed. A net trained on the older NNUE's errors is not the cause of the loss: refitted to today's net (K186n) the static error is as bad.
 
-**The control: +15.3 [+6.7, +23.9], 2,000 games** (`P35`, the net before at 0.35, free; +30.0 in the first 500, +10.4 [+0.6, +20.3] in the 1,500 on the server). A real gain, so the mixing works, but below the bar of +20 at the lower end: **no lead by the rule.** With a third surviving training it would be +3 to +4 at fixed nodes.
+**The control: +15.3 [+6.6, +24.0], 2,000 games** (`P35`, the net before at 0.35, free; +30.0 in the first 500, +10.4 [+0.6, +20.3] in the 1,500 on the server). A real gain, so the mixing works, but below the bar of +20 at the lower end: **no lead by the rule.** With a third surviving training it would be +3 to +4 at fixed nodes.
 
 **B. No kind of position is understood better.** Hundredths of a point a move against main at 100,000 nodes, 4,250 positions; the chooser is the gain of an ideal choice between the two moves:
 
@@ -88,3 +88,27 @@ Any share of it in a blend makes the label worse. (Crowded server as in B, so th
 | refitted correction at 0.10 / 0.35 | +1.4% / +10.3% |
 
 The mean of our two nets is really closer to deep searches, but half of the 8% asked for a teacher.
+
+**D. More search for checks: nothing.** `both` (kept from late pruning, and reduced by one more ply): **-0.3 [-9.2, +8.5]**, 2,000 games at 25,000 nodes. Below +4, so `keep` and `less` were not played. A gain of a few Elo is not excluded.
+
+# Ranked list
+
+Elo at fixed nodes unless said; "guess" marks what nobody has measured.
+
+| | Idea | Measured in the Monte Carlo engine | Rustduck today, and earlier tests | Time a node; effort | Elo to expect in Rustduck |
+|---|---|---|---|---|---|
+| 1 | **Mean of our last two nets as the net's share of a blended label** (found on the way, not a Monte Carlo idea) | - | mix played free +15.3 [+6.6, +24.0]; 4.0% closer to deep searches, 8% asked. Labels blended with one net: +3.8 [-0.4, +8.0] over two seeds | none at play; one more scoring pass and a 1/10 net | +1 to +3 over the present blend, guess; one match would not show it |
+| 2 | A tune value for checks (`LmrCheck1024`, exemption from the move count) | fixed bonus +38 | already reduced a ply less (+12.9 when merged), exempt from futility; order -30, quiescence -0.9, extension about 0; here -0.3 [-9.2, +8.5] | none; one line in the next tune | 0 to +2, guess |
+| 3 | Correction net, beside the net or folded in | +23, +14, +11, and +10 on the clock | test A: -47.6 [-66.5, -28.6] free; static value 10.7% worse | - | below 0: closed |
+| 4 | Tree values or blends as labels | - | test C: 49 to 88% more squared error | - | below 0: closed. Visit counts have no use without a move head |
+| 5 | Asking the tree, or learning its kind of positions | veto by Rustduck +34 free, -4 on the clock (the other way round) | test B: ideal chooser 50th and 51st of 52; 26 December: no better than a second search | - | closed, both ways |
+| 6 | Policy net for order, reductions, root; small move head | the policy is where its nets paid, +13 to +29 | perfect order at root and PV nodes saves 18.7% of nodes, the real net none; sparing late quiets, free, -0.3 [-12, +12]; a much better ranker (AUC 0.94) lost 2 to 48 | about 17 us a call against about 2 | closed; no new reason found |
+| 7 | Spread of values as uncertainty; time use | spread +18, stop share -25, more clock -2 | 28 December: a forecast must correlate 0.7 with the true size, ours 0.37; fitted stopping -5; `TmLateTilt` +0.1 | - | closed; its time rules are weaker than ours |
+| 8 | Speed: units grouped by activity, profile-guided build, line ends, timing side by side | grouping about 20% of one layer, profile 1 to 2%, 1.12 to 1.23 times in all | all in place: neuron order refitted for every net, released builds profile-guided, slider lines from 2 KB, exact interleaved timing. Remembered line ends touch about 5% of our time | - | under 1%, guess |
+
+**Next steps.** (1) If a label pass is made for the next net anyway, score with both nets and store the mean; no separate project. (2) Check values go on the next tune's list. Nothing here deserves a net run or a long test of its own.
+
+**What is not proven.** Games were at 25,000 nodes, not 100,000 and not on the clock. Test A used one way of mixing; its loss is large and its static error agrees, so another weight is unlikely to turn it. In B and C the judges are alpha-beta engines, one of them Rustduck; blind spots that both share would not show.
+In C the tree worked on a crowded server. For the Monte Carlo engine itself: K186 makes the static value of quiet positions worse, although it gained there in games, so static error does not rank its nets.
+
+Scripts: `research/mcts-lessons-1230/` (`all.sh`, `arms.py`, `m50k.py`, `an.py`, `games.sh`).
