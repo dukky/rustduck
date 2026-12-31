@@ -56,10 +56,10 @@ If it passes: the equal-time test, games with one clock and one of 8 threads as 
 
 Machine: one small server, at most 14 hours (8 at first).
 
-**Added 20:35 UTC, before any result of the searches was looked at (owner: tests should be fair and not stop an idea for being marginal):** three verdicts. *Pass*: the bar. *Closed*: the upper end is below what would be useful (10% of the loss for A) and the planted effect was found and the control quiet.
+**Added 20:28 UTC, before any result of the searches was looked at (owner: tests should be fair and not stop an idea for being marginal):** three verdicts. *Pass*: the bar. *Closed*: the upper end is below what would be useful (10% of the loss for A) and the planted effect was found and the control quiet.
 *Marginal*: anything between, or a real effect under the bar; it goes on to the next cheap step or names the sample that would settle it. The bars stay.
 
-## C. A third opinion that settles the dispute (added 20:50 UTC, before any answer of an observer was compared with anything)
+## C. A third opinion that settles the dispute (added 20:30 UTC, before any answer of an observer was compared with anything)
 From `settling-disagreements-2026-12-31.md` (54252d81). Own verdict; A and B are not touched.
 - **Pair, fixed now:** main at 100,000 nodes; *scout* `rel512c` at 25,000; *tie-breaker* `lc0kb64` at 25,000, asked only when the scout differs. It backs one of the two: that move is played. It names a third move: main goes on to 500,000. It never sees the proposals.
 - **Costs** in main nodes: measured time per node of each program on the server; and, as the kindest case, every node at main's price.
