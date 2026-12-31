@@ -49,8 +49,6 @@ pub(crate) const EMBEDDED: &[u8] = {
 pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 /// The trainer's `--rel-width`: the embedded rows'.
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
-/// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
-pub(crate) const LANES: usize = if ON { COLS } else { 0 };
 const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && known_len(EMBEDDED.len(), COLS), "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
@@ -82,7 +80,7 @@ const fn reach(kind: usize, s: usize) -> u64 {
 /// (From, to) pairs of one colour's pieces on an empty board; there is a row for each of them, each colour and each of
 /// the ten victims.
 const PAIRS: usize = 3752;
-const ROWS: usize = 2 * PAIRS * 10;
+pub(crate) const ROWS: usize = 2 * PAIRS * 10;
 const MAGIC: [u8; 4] = *b"RDRL";
 const HEADER: usize = 16;
 
@@ -94,7 +92,7 @@ pub(crate) const fn is_rows(b: &[u8]) -> bool {
 /// Whether a file of rows of `cols` columns can be this long: relations alone, or with pawn pairs.
 const fn known_len(bytes: usize, cols: usize) -> bool {
     let relations = HEADER + ROWS * cols;
-    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::kind_of((bytes - relations) / cols).is_some()
+    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::set_of((bytes - relations) / cols).is_some()
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
@@ -188,34 +186,57 @@ impl Extra {
             None
         }
     }
+}
 
-    /// Adds this part to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+/// What is added to one perspective's accumulator on the way to the activation: the sums of its relations, and on the
+/// other lanes those of its pawn pairs (nets with them). `Copy`, and used only while both are alive: during one
+/// evaluation (`NnueState::evaluate_board`), or in a test.
+#[derive(Clone, Copy)]
+pub(crate) struct Adds {
+    pub(crate) rel: *const Extra,
+    pub(crate) pairs: *const Extra,
+}
+
+impl Adds {
+    pub(crate) const ZERO: Adds = Adds { rel: &Extra::ZERO, pairs: &Extra::ZERO };
+
+    #[cfg(test)]
+    pub(crate) fn of(rel: &Extra, pairs: &Extra) -> Adds {
+        Adds { rel, pairs }
+    }
+
+    /// What is added to the lanes from `o` on, if there is anything. `o` is a multiple of 16; a whole vector of 32 lanes
+    /// lies in one part too if `o` is one of 32.
     #[inline(always)]
-    pub(crate) fn to(&self, acc: &mut [i16; H], out: bool) {
-        if !ON {
-            return;
+    pub(crate) fn at(self, o: usize) -> Option<*const i16> {
+        if let Some(r) = Extra::at(o) {
+            return Some((self.rel as *const i16).wrapping_add(r));
         }
-        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
-        let each = |v: &mut [i16], x: &[i16]| {
-            for (v, &x) in v[..n].iter_mut().zip(x) {
+        if !pairs::ON {
+            return None;
+        }
+        // The pairs' lanes are the relations', `RIGHT` further on.
+        Extra::at(o - pairs::RIGHT).map(|r| (self.pairs as *const i16).wrapping_add(r))
+    }
+
+    /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+    #[inline(always)]
+    pub(crate) fn to(self, acc: &mut [i16; H], out: bool) {
+        for (o, v) in acc.chunks_exact_mut(COLS / 2).enumerate() {
+            let Some(p) = self.at(o * COLS / 2) else { continue };
+            // SAFETY: half of a part starts at each of these lanes.
+            let x = unsafe { std::slice::from_raw_parts(p, COLS / 2) };
+            for (v, &x) in v.iter_mut().zip(x) {
                 *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
             }
-        };
-        each(acc, &self.0);
-        if n < COLS {
-            each(&mut acc[H / 2..], &self.0[n..]);
         }
     }
 
-    /// The accumulator with this part.
+    /// The accumulator with this added.
     #[allow(dead_code)]
-    pub(crate) fn plus(&self, acc: &[i16; H]) -> [i16; H] {
+    pub(crate) fn plus(self, acc: &[i16; H]) -> [i16; H] {
         let mut v = *acc;
-        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
-        v[..n].iter_mut().zip(&self.0).for_each(|(v, x)| *v = v.wrapping_add(*x));
-        if n < COLS {
-            v[H / 2..H / 2 + n].iter_mut().zip(&self.0[n..]).for_each(|(v, x)| *v = v.wrapping_add(*x));
-        }
+        self.to(&mut v, false);
         v
     }
 }
@@ -318,7 +339,13 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        let pairs = if b.len() > ROWS * COLS { Some(pairs::Pairs::from_bytes(&b[ROWS * COLS..], slot)?) } else { None };
+        let pairs = if b.len() == ROWS * COLS {
+            None
+        } else if pairs::ON {
+            Some(pairs::Pairs::from_bytes(&b[ROWS * COLS..], slot)?)
+        } else {
+            return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
+        };
         Ok(Rows { w, pairs })
     }
 
@@ -1740,8 +1767,8 @@ pub(crate) mod tests {
         let (rows, ft) = (&EMBEDDED[HEADER..], net.ft_i16());
         let (mut most, mut loose) = (0, 0);
         // The columns that relations feed; with pawn pairs the others too.
-        let paired = pairs::kind_of((rows.len() - ROWS * COLS) / COLS);
-        for (sign, right) in [(1i32, false), (-1, false), (1, true), (-1, true)].into_iter().take(if paired.is_some() { 4 } else { 2 }) {
+        let paired = rows.len() > ROWS * COLS;
+        for (sign, right) in [(1i32, false), (-1, false), (1, true), (-1, true)].into_iter().take(if paired { 4 } else { 2 }) {
             let neuron = |c: usize| c / (COLS / 2) * (H / 2) + c % (COLS / 2) + if right { COLS / 2 } else { 0 };
             // What a piece adds by all it could attack, by code (the colour, 0 or 8, plus pawn, knight, bishop, rook,
             // queen, king), square and column.
@@ -1765,11 +1792,10 @@ pub(crate) mod tests {
                 }
             }
             // Half of what each of its pairs adds goes to a pawn: 15 at most, one on a square.
-            if let Some((_, all)) = paired.filter(|(_, all)| right || *all) {
-                let at = |r: usize| (ROWS + if all { 2 * r + right as usize } else { r }) * COLS;
+            if right {
                 for (code, a, near) in pairs::tests::by_pawn((rows.len() - ROWS * COLS) / COLS) {
                     for (c, s) in attacks[code][a].iter_mut().enumerate() {
-                        let most = |square: &Vec<usize>| square.iter().map(|&r| sign * rows[at(r) + c] as i8 as i32).max().unwrap().max(0);
+                        let most = |square: &Vec<usize>| square.iter().map(|&r| sign * rows[(ROWS + r) * COLS + c] as i8 as i32).max().unwrap().max(0);
                         let mut v: Vec<i32> = near.iter().map(most).collect();
                         v.sort_unstable_by_key(|&x| -x);
                         *s += (v.iter().take(15).sum::<i32>() + 1) / 2;

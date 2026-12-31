@@ -9,15 +9,14 @@
 //!   both: those that have not passed each other, each ahead of the other.
 //! - `files`, 1,488 pairs: all of them.
 //!
-//! Their rows go to the columns that the relations do not feed, or with
-//! `--pawn-pairs-all` to all.
+//! Their rows go to the columns that the relations do not feed.
 //!
 //! A pawn is a number: its square less 8 for an own pawn, 48 more for one of
 //! the other side. The pairs (a, b), a < b, of a set are numbered in ascending
 //! order of a, then b. The engine's `rel::pairs` does the same.
 
 use super::{attacks::boards, Sample};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::OnceLock;
 
 const PAWNS: usize = 96;
@@ -25,19 +24,12 @@ const PAWNS: usize = 96;
 const NONE: u16 = u16::MAX;
 /// 0 = off, 1 = `near`, 2 = `files`.
 static SET: AtomicU32 = AtomicU32::new(0);
-/// `--pawn-pairs-all`.
-static ALL: AtomicBool = AtomicBool::new(false);
 
-pub fn set(set: u32, all: bool) {
+pub fn set(set: u32) {
     SET.store(set, Relaxed);
-    ALL.store(all, Relaxed);
 }
 pub fn on() -> bool {
     SET.load(Relaxed) > 0
-}
-/// Whether the rows go to all columns.
-pub fn all() -> bool {
-    ALL.load(Relaxed)
 }
 
 /// Whether pawns `a` < `b` make a pair.

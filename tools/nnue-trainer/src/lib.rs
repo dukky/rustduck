@@ -3632,10 +3632,8 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
     rel::set_xray(xray);
-    let all = rest.iter().position(|a| a == "--pawn-pairs-all").map(|i| rest.remove(i)).is_some();
     assert!(set == 0 || mode == 2 && width > 0 && !xray, "--pawn-pairs needs --rel full, --rel-width of half the columns, and no --xray");
-    assert!(set > 0 || !all, "--pawn-pairs-all needs --pawn-pairs");
-    pairs::set(set, all);
+    pairs::set(set);
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
@@ -3688,7 +3686,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:p2", "2:32:127:p3", "2:32:0:p4"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:p2"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3702,9 +3700,9 @@ mod tests {
     #[ignore = "run by relations_gradients_and_files in a child process"]
     fn relations_child() {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
-        // p1 near, p2 files, p3 and p4 the same on all columns.
+        // p1 near, p2 files.
         let (m, kind) = m.split_once(":p").map_or((&m[..], 0), |(m, k)| (m, k.parse::<u32>().unwrap()));
-        pairs::set(if kind > 2 { kind - 2 } else { kind }, kind > 2);
+        pairs::set(kind);
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
         rel::set_xray(v.len() > 3);
@@ -3718,8 +3716,7 @@ mod tests {
                 for p in 0..2 {
                     let mut got: Vec<usize> = x.f[p][..x.n].iter().filter(|&&f| f as usize >= rel::FULL).map(|&f| f as usize - rel::FULL).collect();
                     got.sort();
-                    let rows = parts[1 + p + if kind % 2 == 0 { 2 } else { 0 }].split_whitespace().map(|x| x.parse::<usize>().unwrap());
-                    let want: Vec<usize> = rows.flat_map(|k| if kind > 2 { 2 * k..2 * k + 2 } else { k..k + 1 }).collect();
+                    let want: Vec<usize> = parts[2 * kind as usize - 1 + p].split_whitespace().map(|x| x.parse().unwrap()).collect();
                     assert_eq!(got, want, "{line}, side {p}");
                 }
             }
@@ -3806,14 +3803,10 @@ mod tests {
                 let mut on: Vec<usize> = (ro..n).filter(|&i| g[i].abs() > 1e-6).collect();
                 assert!(on.len() > 100, "{}", on.len());
                 on.sort_by(|a, b| g[*b].abs().total_cmp(&g[*a].abs()));
-                // The largest of all, and with pawn pairs of theirs, left and right.
+                // The largest of all, and with pawn pairs of theirs.
                 let mut some = on[..20].to_vec();
-                let sides: &[bool] = if !pairs::on() { &[] } else if pairs::all() { &[false, true] } else { &[true] };
-                for &right in sides {
-                    let theirs = on.iter().filter(|&&i| (i - ro) / rel::width(h) >= rel::FULL && rel::right((i - ro) / rel::width(h)) == right);
-                    some.extend(theirs.take(20));
-                }
-                assert_eq!(some.len(), 20 + 20 * sides.len());
+                some.extend(on.iter().filter(|&&i| rel::right((i - ro) / rel::width(h))).take(20));
+                assert_eq!(some.len(), if pairs::on() { 40 } else { 20 });
                 for &i in &some {
                     let (mut a, mut b) = (p.clone(), p.clone());
                     a[i] += 4e-3;

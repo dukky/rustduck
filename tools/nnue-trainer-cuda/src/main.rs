@@ -937,8 +937,8 @@ impl<T> SyncAny<T> {
 
 impl RelSlot {
     fn new(b: usize) -> Self {
-        // 64 relations a sample on average is twice what games have; a pawn pair has two rows.
-        let (inc, rows) = (2 * b * if pairs::on() { 192 } else { 64 }, rel::rows());
+        // 64 relations a sample on average is twice what games have; and up to 60 pawn pairs go with them.
+        let (inc, rows) = (2 * b * if pairs::on() { 128 } else { 64 }, rel::rows());
         let segs = rows.min(inc) + inc / rel::RSEG + 1;
         RelSlot {
             rels: vec![rel::Rels::NONE; b],
