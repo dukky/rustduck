@@ -4,6 +4,7 @@
 - RD_EXT_EVAL=<command>: another program's own `eval` command (a black box behind a pipe) gives the values, times RD_EXT_MUL.
   RD_EXT_KEY: start of the line that holds the number, RD_EXT_END: start of the last line of an answer, RD_EXT_VIEW=w: the number is White's view.
 - RD_EXT_MODE: all (default) | in:<class> | not:<class> (theirs only there, ours elsewhere) | self (ours times RD_EXT_MUL, no pipe) | nil (everything runs, ours is used)
+  classes: see fn class in ext.rs below; rnd:P:K = P% of the bands of K men, drawn anew for every game: a control that lasts down a line as a class does
   | level (ours, shifted by the mean of theirs less ours over the root and its replies) | rank (theirs, shifted back by it)."""
 import re, sys
 d = sys.argv[1] + "/src/"
@@ -21,17 +22,21 @@ sub("search.rs", "\nfn see_ge(board", "\npub(crate) fn see_ge(board")
 sub("evalcache.rs", "            Some(st) => nnue_for_side(board, st),", "            Some(st) => crate::ext::eval(board, nnue_for_side(board, st)),")
 sub("search.rs", "    raw * (p.rule50_div - clock) / p.rule50_div", "    (raw + crate::ext::shift(board)) * (p.rule50_div - clock) / p.rule50_div")
 sub("search.rs", "-engine.eval_cache.eval(board, child_key) >", "-(engine.eval_cache.eval(board, child_key) + crate::ext::shift(board)) >")
+sub("nnue.rs", "    top: usize,\n    /// Finny", "    pub(crate) top: usize,\n    /// Finny")
 sub("main.rs", "            let best = handle_go(cmd, &mut board, &mut engine);", "            ext::root(&board, engine.active_net());\n            let best = handle_go(cmd, &mut board, &mut engine);")
 s = open(d + "main.rs").read()
 m = re.search(r"^mod \w+;", s, re.M)
 s = s[:m.start()] + "mod ext;\n" + s[m.start():]
 anchor = '        if cmd.starts_with("bench") {'
 assert s.count(anchor) == 1
-s = s.replace(anchor, '''        if cmd.starts_with("evalfen") || cmd == "eval" {
+s = s.replace(anchor, '''        if cmd.starts_with("evalfen") || cmd == "eval" || cmd == "extlog" {
             ext::handle(cmd, &mut board, engine.active_net());
             continue;
         }
 ''' + anchor, 1)
+a = '        if cmd.starts_with("position") {\n'
+assert s.count(a) == 1
+s = s.replace(a, a + "            ext::game(cmd);\n")
 open(d + "main.rs", "w").write(s)
 EXT = r'''//! Study only: see research/net-gap-1231/patch_engine.py.
 use crate::{Board, Color};
@@ -41,7 +46,19 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 struct Ext { _c: Child, w: ChildStdin, r: BufReader<ChildStdout>, key: String, end: String, white: bool, line: String }
 #[derive(Clone, PartialEq)]
 enum Mode { Off, All, Own, Nil, Level, Rank, In(String), Not(String) }
-struct State { mode: Mode, mul: f64, ext: Option<Ext>, shift: i32 }
+/// With RD_EXT_LOG=1: nodes with a value, those that take theirs, those whose parent has a value too, and of these the ones where the two take different scorers.
+struct State { mode: Mode, mul: f64, ext: Option<Ext>, shift: i32, log: Option<([u64; 4], Vec<Option<bool>>)> }
+thread_local! { static GAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
+fn hash(s: &[u8], h: u64) -> u64 {
+    let mut h = s.iter().fold(h ^ 0xcbf29ce484222325, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    h = (h ^ (h >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94d049bb133111eb);
+    h ^ (h >> 31)
+}
+
+/// The opening a `position` command starts from names the game.
+pub(crate) fn game(cmd: &str) { GAME.with(|g| g.set(hash(cmd.split(" moves").next().unwrap().trim().as_bytes(), 0))); }
 thread_local! { static ST: std::cell::RefCell<Option<State>> = const { std::cell::RefCell::new(None) }; }
 
 fn open() -> State {
@@ -59,8 +76,9 @@ fn open() -> State {
         x if x.starts_with("not:") => Mode::Not(x[4..].into()),
         x => panic!("mode {x}"),
     };
+    let log = (!var("RD_EXT_LOG").is_empty()).then(|| ([0; 4], vec![None; 512]));
     let mul = var("RD_EXT_MUL").parse().unwrap_or(1.0);
-    if cmd.is_empty() { return State { mode, mul, ext: None, shift: 0 }; }
+    if cmd.is_empty() { return State { mode, mul, ext: None, shift: 0, log }; }
     let mut c = Command::new(cmd).env_remove("RD_EXT_EVAL").env_remove("RD_EXT_MODE").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("external evaluation");
     let mut w = c.stdin.take().unwrap();
     let mut r = BufReader::with_capacity(1 << 16, c.stdout.take().unwrap());
@@ -71,7 +89,7 @@ fn open() -> State {
         line.clear();
         assert!(r.read_line(&mut line).unwrap() > 0, "external evaluation ended");
     }
-    State { mode, mul, ext: Some(Ext { _c: c, w, r, key: var("RD_EXT_KEY"), end: var("RD_EXT_END"), white: var("RD_EXT_VIEW") == "w", line }), shift: 0 }
+    State { mode, mul, ext: Some(Ext { _c: c, w, r, key: var("RD_EXT_KEY"), end: var("RD_EXT_END"), white: var("RD_EXT_VIEW") == "w", line }), shift: 0, log }
 }
 
 /// Their value for the side to move in our units; None: no number (in check for that engine).
@@ -111,6 +129,11 @@ fn class(name: &str, board: &Board, fen: &str, own: i32) -> bool {
         "decided" => own.abs() >= 250,
         // Half of all positions, by a hash of the placement: what switching between two scorers costs by itself.
         "half" => fen.bytes().take_while(|&b| b != b' ').fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)).count_ones() % 2 == 0,
+        x if x.starts_with("rnd:") => {
+            let (p, k) = x[4..].split_once(':').unwrap();
+            let men = fen.split(' ').next().unwrap().bytes().filter(|b| b.is_ascii_alphabetic()).count();
+            hash(&[(men / k.parse::<usize>().unwrap()) as u8], GAME.with(|g| g.get())) % 100 < p.parse().unwrap()
+        }
         "tactical" => tactical(board, fen),
         "pawns12" => both('p') >= 12,
         // Two or more pawns that stand head to head; kings on opposite wings with pieces left; a passed pawn on either side.
@@ -178,7 +201,20 @@ pub(crate) fn eval(board: &Board, own: i32) -> i32 {
 /// Modes level and rank: what is added to every value of this search, for the side to move.
 #[inline]
 pub(crate) fn shift(board: &Board) -> i32 {
+    ST.with(|x| if let Some(s) = x.borrow_mut().as_mut() { note(s, board) });
     ST.with(|x| x.borrow().as_ref().map_or(0, |s| if board.side_to_move == Color::White { s.shift } else { -s.shift }))
+}
+
+fn note(s: &mut State, board: &Board) {
+    let Some((n, last)) = &mut s.log else { return };
+    let fen = crate::datagen::board_to_fen(board);
+    let c = match &s.mode { Mode::In(c) => class(c, board, &fen, 0), Mode::Not(c) => !class(c, board, &fen, 0), _ => return };
+    let ply = board.nnue.as_ref().unwrap().top;
+    n[0] += 1;
+    n[1] += c as u64;
+    if let Some(Some(p)) = ply.checked_sub(1).map(|p| last[p]) { n[2] += 1; n[3] += (p != c) as u64; }
+    last[ply] = Some(c);
+    last[ply + 1..].fill(None);
 }
 
 /// Before every search: the mean of theirs less ours, White's view, over the root and its replies that are not check.
@@ -213,6 +249,11 @@ pub(crate) fn root(board: &Board, net: Option<std::sync::Arc<crate::nnue::Networ
 }
 
 pub(crate) fn handle(cmd: &str, board: &mut Board, net: Option<std::sync::Arc<crate::nnue::Network>>) {
+    if cmd == "extlog" {
+        ST.with(|x| if let Some((n, _)) = x.borrow().as_ref().and_then(|s| s.log.as_ref()) { println!("extlog {} {} {} {}", n[0], n[1], n[2], n[3]) });
+        crate::uci::flush_stdout();
+        return;
+    }
     if cmd == "eval" {
         board.attach_nnue(net);
         println!("eval {}", crate::eval::eval_for_side(board));
