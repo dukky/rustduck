@@ -21,6 +21,8 @@ Bar: worth a training run of its own if at about equal nanoseconds a circuit has
 - The bar is judged on whichever of `deep` and `wide` is better on *tune*, against its own broken control.
 - Gates: AND with negations is enough for the choice, because the readout is linear in the counts and count(A or B) = count(A) + count(B) - count(A and B). When compiled, two of them make one three-input instruction (VPTERNLOG) on AVX-512. Gates **and** longest chain are reported for each set; prices are measured in the engine, on AVX-512 only if such a machine is granted.
 
+**Changed after a first look at four arms (20:50 UTC).** `mob`, `fixed` and two of `rand` had been fitted and looked at; `deep`, `wide`, `learn`, the broken controls, the old net and the plant had not. Each arm's small layer was trained apart from the base's, and the noise between two such trainings (0.1% on T, up to 0.7% on J) was larger than the gains, some of which came out negative. So the base is now fitted once, and every arm is fitted to what the base leaves, by the same two readouts. All arms are fitted again in this way. Bars unchanged.
+
 # Rules fixed beforehand
 
 **The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.
