@@ -68,9 +68,10 @@ permissions:
 env:
   FASTCHESS_VERSION: v1.8.2-alpha
   FASTCHESS_SHA256: 1003f920bebe841acdab5e6d7871e93171a4586857b3ec91c21ef5777f26ff96
-  BOOK: 8moves_v3.pgn
-  BOOKS_SHA: 2ec69181c0b1367c5c58bcf5304a79c7b198b655   # commit of official-stockfish/books
-  BOOK_SHA256: 7e1e9dd118b4bb97d8a8b5b8a790c86e21f8509d59a27d2883767d94477be02e
+  # This branch only: unbalanced openings, so the fitted number is NOT on the CCRL scale.
+  BOOK: UHO_Lichess_4852_v1.epd
+  BOOKS_SHA: 426eca422c202ef381a1380ada1873a7f185c4b9   # commit of official-stockfish/books
+  BOOK_SHA256: 4e298f11e8acfa106babe02968f2e61582145e7874c59284690b20b9650e0e07
   # Same cache entry as sprt.yml (scripts/fetch_syzygy.py, 3-4-5 WDL+DTZ).
   SYZYGY_KEY: syzygy-345-v1
   # CCRL's speed benchmark (https://computerchess.org.uk/ccrl/404/about.html),
@@ -415,7 +416,7 @@ jobs:
             -each proto=uci tc="$TC" option.Hash=256 \
             -rounds "$ROUNDS" -repeat \
             -concurrency "$(nproc)" \
-            -openings file="$BOOK" format=pgn order=random \
+            -openings file="$BOOK" format=epd order=random \
             -srand "$SEED" \
             -draw movenumber=40 movecount=8 score=10 \
             -resign movecount=3 score=600 \
