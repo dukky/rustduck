@@ -33,12 +33,18 @@ use crate::Piece;
 
 /// Study (never to be merged): RELSPLIT leaves steps out; with rows of zeros the values stay the same.
 /// 0 all; 1 rows go to one of eight places (no cache misses); 2 sums without rows; 3 no sums; 4 no row numbers either;
-/// 5 codes and comparison only; 6 nothing.
+/// 5 codes and comparison only; 6 nothing. 7: all, but the sums are written to and read from one place, never
+/// the ply's (the most that not storing them could save).
 pub(crate) static STEP_OUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[inline(always)]
 pub(crate) fn out() -> u32 {
-    STEP_OUT.load(std::sync::atomic::Ordering::Relaxed)
+    STEP_OUT.load(std::sync::atomic::Ordering::Relaxed) % 7
 }
+fn scratch() -> bool {
+    STEP_OUT.load(std::sync::atomic::Ordering::Relaxed) == 7
+}
+
+static mut SCRATCH: [Extra; 2] = [Extra::ZERO; 2];
 
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
@@ -650,6 +656,9 @@ impl State {
     /// Both perspectives' sums of ply `top`, once `update` has worked them out.
     #[inline(always)]
     pub(crate) fn sums(&self, top: usize) -> &[Extra; 2] {
+        if scratch() {
+            return unsafe { &*(&raw const SCRATCH) };
+        }
         &self.plies[top].sum
     }
 
@@ -717,7 +726,8 @@ impl State {
         if same != [false; 2] {
             for p in 0..2 {
                 if same[p] {
-                    unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
+                    let to = if scratch() { unsafe { &raw mut SCRATCH[p] } } else { unsafe { &raw mut (*ply).sum[p] } };
+                    unsafe { l.apply(rows, p, &raw const (*from).sum[p], to) };
                 }
             }
         }

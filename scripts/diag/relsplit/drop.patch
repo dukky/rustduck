@@ -1,0 +1,31 @@
+diff --git a/src/rel.rs b/src/rel.rs
+index 901a27b9..d36dd2e6 100644
+--- a/src/rel.rs
++++ b/src/rel.rs
+@@ -301,7 +301,7 @@ impl Rows {
+                 for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
+                     for victim in [0, 1, 2, 3, 4, 8, 9, 10, 11, 12] {
+                         let (r, mut file) = (row(code, a, victim, v), file_row(code, a, victim, v));
+-                        if LEAN && a > v && attacks_back(code, a, victim, v) {
++                        if false && LEAN && a > v && attacks_back(code, a, victim, v) {
+                             // The trainer's row for both, on both places: whichever attacker is asked for.
+                             file = file_row(victim, v, code, a);
+                         }
+@@ -602,14 +602,9 @@ impl Kinds {
+     fn lean(&self, code: u8, s: usize, victims: u64) -> u64 {
+         let (code, s) = (code as usize & 15, s & 63);
+         let own = if code & 8 == 0 { self.white } else { !self.white };
+-        let (diagonal, r) = (&DIAGONAL[s], &RULES[code]);
+-        let counts = !(own & (r.guards | self.ortho & r.heavy));
+-        let back = self.knights & r.knights
+-            | self.diag & diagonal & r.diag
+-            | self.ortho & !diagonal & r.ortho
+-            | self.pawns[0] & PAWNS_ON[0][s] & r.pawns[0]
+-            | self.pawns[1] & PAWNS_ON[1][s] & r.pawns[1];
+-        victims & counts & !(back & !(own & r.one_way) & !(!0 << s))
++        let r = &RULES[code];
++        let _ = s;
++        victims & !(own & (r.guards | self.ortho & r.heavy))
+     }
+ }
+ 

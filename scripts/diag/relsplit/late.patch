@@ -1,0 +1,86 @@
+diff --git a/src/nnue.rs b/src/nnue.rs
+index bc7d9f59..85045f72 100644
+--- a/src/nnue.rs
++++ b/src/nnue.rs
+@@ -2173,7 +2173,13 @@ impl<L: Layout> NnueState<L> {
+                 if ROWS_LATE {
+                     self.prefetch_pending();
+                 }
+-                rel.update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
++                // The plies below that this accumulator builds on, if they are missing: `evaluate_with` would do it.
++                let below = || {
++                    if ROWS_LATE && m.valid.get() == 0 && self.net.small_out {
++                        self.bring_below(&stack, m, self.top - 1);
++                    }
++                };
++                rel.update_then(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0), below);
+                 m.related.set(true);
+                 if self.top > 0 && m.known != Some(self.top - 1) {
+                     let below = &stack[self.top - 1].strangers;
+@@ -2193,6 +2199,20 @@ impl<L: Layout> NnueState<L> {
+         Some(self.rel.borrow().maps(&board.bb, self.top, by as usize))
+     }
+ 
++    /// Brings ply `k` up to date where the ply above it, `m`, builds on it.
++    #[inline(always)]
++    fn bring_below(&self, stack: &[Slot], m: &Slot, k: usize) {
++        let mut need = BOTH & !stack[k].valid.get();
++        if need != 0 {
++            if L::REFRESH {
++                need &= !(m.refresh[0] as u8 | (m.refresh[1] as u8) << 1);
++            }
++            if need != 0 {
++                self.materialise_at(stack, k, need);
++            }
++        }
++    }
++
+     /// `evaluate_board` for a net without relations.
+     #[cfg(test)]
+     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
+@@ -2210,15 +2230,7 @@ impl<L: Layout> NnueState<L> {
+             // then update both perspectives for this ply and take their
+             // output sums in the same pass over the lanes.
+             let k = self.top - 1;
+-            let mut need = BOTH & !stack[k].valid.get();
+-            if need != 0 {
+-                if L::REFRESH {
+-                    need &= !(m.refresh[0] as u8 | (m.refresh[1] as u8) << 1);
+-                }
+-                if need != 0 {
+-                    self.materialise_at(&stack, k, need);
+-                }
+-            }
++            self.bring_below(&stack, m, k);
+             // Three in four of the accumulators evaluated are never built upon.
+             // One that looks like it is not stored: 6 KB less to write, and
+             // `materialise_at` computes it if it is needed after all.
+diff --git a/src/rel.rs b/src/rel.rs
+index b8dd2411..59268b2e 100644
+--- a/src/rel.rs
++++ b/src/rel.rs
+@@ -660,8 +660,15 @@ impl State {
+ 
+     /// Works out ply `top`, whose board is `b`. `known`: the last ply below it whose sums are those of its board, if
+     /// any. `mirror`: whether each perspective's king is on files e-h.
+-    #[inline(never)]
++    #[inline(always)]
+     pub(crate) fn update(&mut self, rows: &Rows, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2]) {
++        self.update_then(rows, b, squares, top, known, mirror, || ());
++    }
++
++    /// `update`, with `meanwhile` done while the rows found are on their way from memory.
++    #[inline(always)]
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn update_then(&mut self, rows: &Rows, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2], meanwhile: impl FnOnce()) {
+         // One more than there are plies: `base` looks at the one above, too.
+         if top + 1 >= self.plies.len() {
+             self.grow(2 * (top + 2));
+@@ -688,6 +695,7 @@ impl State {
+         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
+         let l = &mut *self.lists;
+         find(b, old, at, new, flip, l, rows);
++        meanwhile();
+         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
+         if same != [false; 2] {
+             for p in 0..2 {
