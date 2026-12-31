@@ -1,0 +1,27 @@
+main 6000 20:49:36
+plain 312 20:49:53
+Traceback (most recent call last):
+  File "/home/ubuntu/so/an.py", line 28, in <module>
+    ms = set(mv[x['id']]) | {o[x['id']][0] for o in ob} - {'-'}
+                             ~^^^^^^^^^
+KeyError: 'g|gaia-25k|games-0.pgn:17|28'
+repeat of 30 stored judgements: identical 30 mean difference 0.0 largest 0
+Traceback (most recent call last):
+  File "/home/ubuntu/so/judge.py", line 25, in <module>
+    todo = [(X[i], m) for i, m in (l.rstrip('\n').split('\t') for l in open('need.txt')) if f'{i}|{m}' not in have]
+                                                                       ^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'need.txt'
+judged 20:51:48
+gap 6000 20:53:33
+noise 6000 20:55:05
+careful 6000 20:56:39
+hce 6000 20:57:33
+rd10 6000 20:59:02
+rel512c 6000 21:02:58
+wide 6000 21:05:20
+lc0kb64 6000 21:07:13
+own60kb64 6000 21:09:02
+mcts 6000 21:14:27
+lc0kb64-100 6000 21:20:34
+rel512c-100 6000 21:34:58
+PARTADONE

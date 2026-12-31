@@ -5,7 +5,7 @@ H = os.path.expanduser('~/so/'); N = os.path.expanduser('~/obworker/src/Client/N
 M = {'MCTS_NET': H + 'policy.mcn', 'MCTS_VNET': H + 'K186.bin', 'MCTS_QMODE': '1', 'MCTS_ROOTPUCT': '1', 'MCTS_NRESOLVE': '1', 'MCTS_NNUE_SCALE': '297', 'MCTS_VSPREAD': '1.0',
      'MCTS_VREF': '0.25', 'MCTS_PTEMP': '1.2', 'MCTS_XCLIP': '10', 'MCTS_EARLYSTOP': '0', 'MCTS_OVERHEAD': '0', 'MCTS_CONVERT': '0'}
 CAREFUL = {'LmrTableDiv': 2500, 'SeeQuietMargin': 30, 'SeeCaptureMargin': 160, 'RfpDeepStep': 140, 'FutilityBase': 80, 'ProbcutMargin': 300, 'NmpEvalMargin': 40}
-C = {'main': ('trace', 500000, {}, {}), 'gap': ('trace', 30000, {}, {}), 'noise': ('trace', 25000, {}, {'RUSTDUCK_ENOISE': '1'}), 'careful': ('trace', 25000, CAREFUL, {}),
+C = {'main': ('trace', 500000, {}, {}), 'gap': ('trace', 30000, {}, {}), 'noise': ('trace', 25000, {}, {'RUSTDUCK_ENOISE': '1'}), 'careful': ('tuned', 25000, CAREFUL, {}),
      'hce': ('trace', 25000, {'UseNNUE': 'false'}, {}), 'rd10': ('rd10', 25000, {}, {}),
      'rel512c': ('e0cd', 25000, {'EvalFile': N + 'EF76AE29'}, {}), 'rel512c-100': ('e0cd', 100000, {'EvalFile': N + 'EF76AE29'}, {}), 'wide': ('e0cd', 25000, {'EvalFile': N + 'BCF4E71C'}, {}),
      'lc0kb64': ('e54', 25000, {'EvalFile': N + '4F704707'}, {}), 'lc0kb64-100': ('e54', 100000, {'EvalFile': N + '4F704707'}, {}), 'own60kb64': ('e54', 25000, {'EvalFile': N + 'FD2D6895'}, {}),

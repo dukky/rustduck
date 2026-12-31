@@ -68,3 +68,6 @@ From `settling-disagreements-2026-12-31.md` (54252d81). Own verdict; A and B are
 - **3. Against ordinary search at the same total cost:** main's own move after exactly the mean cost of the rule. **Pass:** at least 10% less loss, lower end above 0. **Closed:** direction fails with intervals that exclude the size seen with outside engines, or the upper end of 3 is below 10% of the loss, at the kindest price. Else marginal.
 - Controls: tie-breaker shuffled within phase and score bands; `noise` as scout, tie-breaker or both; main at 25,000 as scout. Reported: repairs and spoiled moves of 5 points or more that both judges see. Planted: Stockfish and Gaia as the pair.
 - Other pairs of own programs are exploratory.
+
+**Added to B, 1 January 00:00 UTC, after the first 2,600 decisions' moves were counted (0.3 to 1.3% of them change the final move, the ±1 disturbance changes 4 to 9%), before any was judged:** the disturbance touches thousands of evaluations and is no fair floor for one decision. A third run gives a neutral touch of *one* decision:
+its default search done twice (tables and histories are touched, nothing is decided). The registered floor is still reported.

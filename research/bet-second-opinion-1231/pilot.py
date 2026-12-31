@@ -1,6 +1,6 @@
 """pilot.py PASS [LIMIT]: part B, 50,000 nodes. outb/PASS.txt: id, class, decisions of that class, index, what the search saw there, move of the plain search, six moves (default, cut, full with seed 1; the same with seed 2)."""
 import gzip, json, multiprocessing as mp, os, random, subprocess, sys
-B = os.path.expanduser('~/so/bin/pilot')
+B = os.path.expanduser('~/so/bin/pilot2' if os.environ.get('ARMS') else '~/so/bin/pilot'); ARMS = tuple(map(int, os.environ.get('ARMS', '0 1 2').split()))
 class E:
     def __init__(s): s.p = subprocess.Popen([B], stdin=-1, stdout=-1, text=True); s.w('setoption name Hash value 16\n')
     def w(s, t): s.p.stdin.write(t); s.p.stdin.flush()
@@ -17,7 +17,7 @@ def work(a, k, xs, ps, q):
         r = random.Random(f'{ps} {x["id"]}'); m0, n, _ = e.go(x, 0, 0, 9, 0)
         for c in ((0, 2), (1, 3))[(j + ps) % 2]:
             if not n[c]: continue
-            i = r.randrange(n[c]); o = [e.go(x, c, i, arm, seed) for seed in (1, 2) for arm in (0, 1, 2)]
+            i = r.randrange(n[c]); o = [e.go(x, c, i, arm, seed) for seed in (1, 2) for arm in ARMS]
             if len({z[2] for z in o}) != 1 or o[0][2] is None: raise SystemExit(f'not the same state {x["id"]} {[z[2] for z in o]}')
             q.put(f"{x['id']}\t{c}\t{n[c]}\t{i}\t{o[0][2]}\t{m0}\t" + '\t'.join(z[0] for z in o))
         q.put('+' + x['id'])

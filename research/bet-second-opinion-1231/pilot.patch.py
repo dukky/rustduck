@@ -1,5 +1,5 @@
 """pilot.patch.py SRC: main with the pilot of part B (research build only; without an 'so' command it plays as main).
-Before `go nodes N`: "so CLASS INDEX ARM SEED". CLASS 0-3 = remaining depth 3-4, 5-6, 7-8, 9 and more; ARM 0 default, 1 cut, 2 full, 9 count only. SEED: disturbance of the evaluation from the decision on."""
+Before `go nodes N`: "so CLASS INDEX ARM SEED". CLASS 0-3 = remaining depth 3-4, 5-6, 7-8, 9 and more; ARM 0 default, 1 cut, 2 full, 3 the default search done twice (touches the tables, decides nothing), 9 count only. SEED: disturbance of the evaluation from the decision on."""
 import sys
 S = sys.argv[1]
 def sub(f, *ps):
@@ -53,6 +53,9 @@ sub('/src/search.rs', ("            let reduced = reduction > 0;\n", """        
                         continue;
                     }
                     if arm == 2 { reduction = 0; }
+                    if arm == 3 {
+                        negamax(board, (depth - 1 - reduction).max(0), -alpha - 1, -alpha, ply + 1, search, engine, rep_stack, child_key, Some(mv), true, Some(gives_check), reduction > 0 || !cut_node);
+                    }
                 }
             }
             let reduced = reduction > 0;
