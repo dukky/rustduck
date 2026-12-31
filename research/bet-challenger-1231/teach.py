@@ -36,8 +36,10 @@ def acts(fens):
 def feat(A, b):
     """inner numbers, and the same summed with a coarse phase split"""
     A = A.astype(np.float32) / 32; m = (b >= 4)[:, None]; return np.hstack([A * m, A * ~m, np.eye(8, dtype=np.float32)[b]])
+CAL = [1.0, 0.0]
+def base(v): return sgm(np.asarray(v) * CAL[0]) + CAL[1]
 class Set:
-    def __init__(s, X): s.X = X; s.g = [x[0] for x in X]; s.A, s.v, s.b = acts([x[1] for x in X]); s.r = sgm([x[2] for x in X]) - sgm(s.v)
+    def __init__(s, X): s.X = X; s.g = [x[0] for x in X]; s.A, s.v, s.b = acts([x[1] for x in X]); s.y = sgm([x[2] for x in X]); s.r = s.y - base(s.v)
 LAM = np.logspace(1, 6, 11)
 def ridge(s, y=None):
     y = s.r if y is None else y; n = 2056; M = np.zeros((n, n)); q = np.zeros(n)
@@ -50,7 +52,7 @@ def apply(s, W):
 def mlp(s, y, V, yv, outs):
     """tiny net, 32 hidden, epochs chosen on the validation positions; None = no epoch helped, correction 0"""
     from sklearn.neural_network import MLPRegressor
-    F = lambda q: feat(q.A, q.b); X, Xv, O = F(s), F(V), [F(q) for q in outs]; sd = .05; m = MLPRegressor((32,), alpha=1e-2, learning_rate_init=3e-4, batch_size=256, random_state=1); best = ((yv ** 2).mean(), [np.zeros(len(q.v)) for q in outs])
+    F = lambda q: feat(q.A, q.b); X, Xv, O = F(s), F(V), [F(q) for q in outs]; sd = .05; m = MLPRegressor(hidden_layer_sizes=(32,), alpha=1e-2, learning_rate_init=3e-4, batch_size=256, random_state=1); best = ((yv ** 2).mean(), [np.zeros(len(q.v)) for q in outs])
     for ep in range(12):
         o = np.random.default_rng(ep).permutation(len(y)); m.partial_fit(X[o], y[o] / sd); pv = m.predict(Xv) * sd; 
         for c in (.25, .5, 1.):
@@ -65,7 +67,8 @@ if __name__ == '__main__':
     TT = [r for a in range(4) for r in map(json.loads, open(f'test.{a}'))]; tq = np.array([quiet(r['fen'], r['pb'], r['p']) and quiet(r['fen'], r['ob'], r['o']) for r in TT]); X = [(r['g'], r['fen'], 0, '') for r in TT]; Y = (lg([r['p'] for r in TT], 82) + lg([r['o'] for r in TT], 88)) / 2
     keyt = {' '.join(r['fen'].split()[:2]) for r in TT}; cut = lambda S: [x for x in S if ' '.join(x[1].split()[:2]) not in keyt]; T, D, TA, DA, PP = map(cut, (T, D, TA, DA, PP))
     print(f'budget {B / 1e6:.0f}M; positions T {len(T)} D {len(D)} P {len(PP)} TA {len(TA)} DA {len(DA)}; validation {len(GV)}, test {len(TT)} of which quiet {tq.sum()}, ordinary {len(Pt)}')
-    ts, vs, os_ = Set(X), Set(GV), Set(Pt); rt = Y - sgm(ts.v); print('mean squared error x1e4 of the frozen value: test quiet %.2f all %.2f, ordinary %.2f' % (1e4 * (rt[tq] ** 2).mean(), 1e4 * (rt ** 2).mean(), 1e4 * (os_.r ** 2).mean()))
+    vs = Set(GV); a = min(np.arange(.4, 1.3, .02), key=lambda a: np.var(vs.y - sgm(vs.v * a))); CAL[:] = [float(a), float((vs.y - sgm(vs.v * a)).mean())]; print('calibration of the frozen value on the validation positions: scale %.2f, shift %+.4f; error before %.2f' % (*CAL, 1e4 * (vs.r ** 2).mean()))
+    ts, vs, os_ = Set(X), Set(GV), Set(Pt); rt = Y - base(ts.v); print('mean squared error x1e4 of the frozen value: test quiet %.2f all %.2f, ordinary %.2f' % (1e4 * (rt[tq] ** 2).mean(), 1e4 * (rt ** 2).mean(), 1e4 * (os_.r ** 2).mean()))
     n = min(len(T), len(PP)); h = lambda S, m: S[:m]
     A = {'T': T, 'D': D, 'P': PP[:n], 'P/2': PP[:n // 2], 'P/4': PP[:n // 4], 'TP': T[:len(T) // 2] + PP[:n // 2], 'TA': TA, 'DA': DA}; sets = {k: Set(v) for k, v in A.items()}
     for k, s in sets.items(): print(f'{k}: {len(s.r)}, labels off the frozen value by {1e4 * (s.r ** 2).mean():.1f}, mean {100 * s.r.mean():+.2f}')
@@ -85,7 +88,7 @@ if __name__ == '__main__':
             print(' | '.join(z), flush=True)
         return C
     run({k: s.r for k, s in sets.items()}, vs.r, rt, os_.r, list(sets), 'real')
-    run({k: rng.permutation(sets[k].r) for k in 'TP'}, vs.r, rt, os_.r, ['T', 'P'], 'shuffled labels', False)
+    run({k: rng.permutation(sets[k].r - sets[k].r.mean()) for k in 'TP'}, vs.r, rt, os_.r, ['T', 'P'], 'shuffled labels', False)
     from feats import feats; from multiprocessing import Pool
     with Pool(4) as Q: FF = {k: Q.map(feats, [x[1] for x in v], 100) for k, v in (('T', A['T']), ('P', A['P']), ('t', X), ('v', GV), ('o', Pt))}
     K_ = [k for k in FF['T'][0]]; c = {}
