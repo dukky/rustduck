@@ -33,6 +33,10 @@ const REC: usize = 64 + 64 + 128 + 128;
 struct Lab {
     small: crate::hugebox::HugeBox<EngineState>,
     big: crate::hugebox::HugeBox<EngineState>,
+    /// Only quiescence and the net's own value: it never learns from a search, so it needs no clearing.
+    still: crate::hugebox::HugeBox<EngineState>,
+    /// The net's tables of the last board, used again.
+    spare: Option<Box<crate::nnue::NnueState>>,
 }
 
 /// A fresh search: (score of the side to move, best move). No legal move: mated or 0.
@@ -220,11 +224,11 @@ fn child(lab: &mut Lab, root: &Board, mv: Move, pick: i32, deep: bool, game: u32
     let in_check = b.is_in_check(b.side_to_move);
     let worst = moves.iter().filter(|m| b.squares[m.to() as usize].is_some()).map(|&m| research_see(&b, m)).max().unwrap_or(0).max(0);
 
-    lab.small.clear_for_new_game();
-    b.attach_nnue(lab.small.active_net());
+    b.nnue = lab.spare.take();
+    b.attach_nnue(lab.still.active_net());
     let (x, eval) = b.nnue.as_ref().expect("a net").research_input(&b);
     assert_eq!(eval, b.nnue.as_ref().expect("a net").evaluate_board(&b));
-    let quiet = if replies == 0 { if in_check { -MATE_SCORE } else { 0 } } else { research_quiet(&mut b, &mut lab.small) };
+    let quiet = if replies == 0 { if in_check { -MATE_SCORE } else { 0 } } else { research_quiet(&mut b, &mut lab.still) };
 
     // The line: four plies.
     let mut track = Track::new(&start);
@@ -238,7 +242,7 @@ fn child(lab: &mut Lab, root: &Board, mv: Move, pick: i32, deep: bool, game: u32
         // One search, and its own line out of the hash table.
         let (s, m) = fresh(&mut lab.small, &mut b, CHEAP, None, true);
         score = [s; 4];
-        let mut c = b.clone();
+        let mut c = start.clone();
         let mut next = m;
         while let Some(m) = next {
             known.push(m);
@@ -287,18 +291,21 @@ fn child(lab: &mut Lab, root: &Board, mv: Move, pick: i32, deep: bool, game: u32
         ev[1] = e;
     }
     let after = {
-        lab.small.clear_for_new_game();
-        b.attach_nnue(lab.small.active_net());
+        b.attach_nnue(lab.still.active_net());
         b.generate_legal_moves(false, &mut moves);
-        let q = if moves.is_empty() { if b.is_in_check(b.side_to_move) { -MATE_SCORE } else { 0 } } else { research_quiet(&mut b, &mut lab.small) };
+        let q = if moves.is_empty() { if b.is_in_check(b.side_to_move) { -MATE_SCORE } else { 0 } } else { research_quiet(&mut b, &mut lab.still) };
         if plies % 2 == 0 { q } else { -q }
     };
+    let used = b.nnue.take();
     let mut b = start.clone();
+    b.nnue = used;
     let (long, far) = if deep {
         (fresh(&mut lab.small, &mut b, LONG, None, true).0, fresh(&mut lab.big, &mut b, DEEP, None, true).0)
     } else {
         (0, 0)
     };
+
+    lab.spare = b.nnue.take();
 
     // The record, seen by the side to move of the child.
     let flip = if start.side_to_move == Color::White { 0 } else { 56 };
@@ -346,9 +353,10 @@ pub(crate) fn handle(cmd: &str) {
     let next = Arc::new(AtomicU64::new(first));
     let counts: Arc<[AtomicU64; 4]> = Arc::default(); // seen, kept, plies, games
     let begun = Instant::now();
+    let net = EngineState::new().active_net();
     let hands: Vec<_> = (0..threads)
         .map(|_| {
-            let (files, next, counts) = (files.clone(), next.clone(), counts.clone());
+            let (files, next, counts, net) = (files.clone(), next.clone(), counts.clone(), net.clone());
             thread::Builder::new()
                 .stack_size(64 << 20)
                 .spawn(move || {
@@ -356,11 +364,12 @@ pub(crate) fn handle(cmd: &str) {
                     let make = |mb| {
                         let mut e = crate::hugebox::HugeBox::new(EngineState::new());
                         e.set_hash(mb);
+                        e.nnue_net = net.clone();
                         e.own_book = false;
                         e.threads = 1;
                         e
                     };
-                    let mut lab = Lab { small: make(2), big: make(16) };
+                    let mut lab = Lab { small: make(2), big: make(16), still: make(1), spare: None };
                     let (mut player, mut probe) = (make(4), make(1));
                     let mut notes: [AtomicU64; 4] = Default::default();
                     loop {
@@ -437,13 +446,14 @@ fn game(g: u64, seed: u64, roots: u64, deep: bool, e: &mut EngineState, probe: &
     let mut rows = Vec::new();
     for mut t in turns {
         counts[0].fetch_add(1, Ordering::Relaxed);
+        t.nnue = lab.spare.take();
         let (sa, Some(a)) = fresh(&mut lab.small, &mut t, PICK, None, true) else { continue };
         let (sb, Some(c)) = fresh(&mut lab.small, &mut t, PICK, Some(a), true) else { continue };
         if sa.abs() > WIDE || sb < sa - GAP {
             continue;
         }
         counts[1].fetch_add(1, Ordering::Relaxed);
-        t.nnue = None;
+        lab.spare = t.nnue.take();
         let ply = (t.fullmove_number * 2 + u32::from(t.side_to_move == Color::Black)) as u16;
         for (which, (mv, s)) in [(a, sa), (c, sb)].into_iter().enumerate() {
             let mut r = child(lab, &t, mv, s, deep, g as u32, ply, which as u8, notes);
