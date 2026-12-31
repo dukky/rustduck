@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 
 const RANDOM_PLIES_MIN: usize = 8; // default: 8 or 9, so either side can be to move
 const RANDOM_PLIES_MAX: usize = 40;
-const OPENING_PROBE_NODES: u64 = 1000;
+pub(crate) const OPENING_PROBE_NODES: u64 = 1000;
 const OPENING_MAX_SCORE: i32 = 400;
 const MAX_GAME_PLIES: usize = 400;
 const MATE_THRESHOLD: i32 = MATE_SCORE - 1000;
@@ -295,19 +295,19 @@ fn worker(shared: &Shared) {
     }
 }
 
-fn splitmix64(mut x: u64) -> u64 {
+pub(crate) fn splitmix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^ (x >> 31)
 }
 
-fn next_rand(state: &mut u64) -> u64 {
+pub(crate) fn next_rand(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     splitmix64(*state)
 }
 
-fn push_history(board: &Board, engine: &mut EngineState) {
+pub(crate) fn push_history(board: &Board, engine: &mut EngineState) {
     let h = board_hash(board, &engine.zobrist);
     engine.position_history.push(h);
 }
@@ -315,7 +315,7 @@ fn push_history(board: &Board, engine: &mut EngineState) {
 /// Start position plus `rand_plies` or one more random legal plies, retried until the game is
 /// still going and a short search does not find it lopsided. Leaves `engine`
 /// cleared with the opening in its position history; returns the ply count.
-fn random_opening(
+pub(crate) fn random_opening(
     board: &mut Board,
     engine: &mut EngineState,
     probe: &mut EngineState,
@@ -351,7 +351,7 @@ fn random_opening(
     }
 }
 
-fn insufficient_material(board: &Board) -> bool {
+pub(crate) fn insufficient_material(board: &Board) -> bool {
     let mut minors = 0;
     for p in board.squares.iter().flatten() {
         match p.kind {
@@ -363,7 +363,7 @@ fn insufficient_material(board: &Board) -> bool {
     minors <= 1
 }
 
-fn threefold(engine: &EngineState, halfmove_clock: u32) -> bool {
+pub(crate) fn threefold(engine: &EngineState, halfmove_clock: u32) -> bool {
     let hist = &engine.position_history;
     let Some(&key) = hist.last() else { return false };
     let window = (halfmove_clock as usize + 1).min(hist.len());
@@ -474,7 +474,7 @@ fn play_game(
     game.adjudicated = true;
 }
 
-fn board_to_fen(board: &Board) -> String {
+pub(crate) fn board_to_fen(board: &Board) -> String {
     let mut s = String::new();
     for rank in (0..8).rev() {
         let mut empty = 0;

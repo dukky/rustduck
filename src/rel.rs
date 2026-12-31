@@ -1360,7 +1360,6 @@ mod fast {
     }
 }
 
-#[cfg(test)]
 /// Both perspectives' sums of a board, from nothing and from the definition of the rows.
 pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
     let at = |s: usize| b.squares[s].map(|p| (p.color as usize, p.kind as usize));

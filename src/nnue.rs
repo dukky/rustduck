@@ -1503,7 +1503,6 @@ impl Network {
     }
 
     /// Both accumulators from scratch, with what the relations add.
-    #[cfg(test)]
     pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
         let mut acc = Accumulator::refresh(self, board);
         if let Some(rows) = &self.rel {
@@ -1542,7 +1541,6 @@ pub(crate) struct Accumulator {
 
 impl Accumulator {
     /// From scratch, for the active layout.
-    #[cfg(test)]
     pub(crate) fn refresh(net: &Network, board: &Board) -> Self {
         Self::refresh_with::<Active>(net, board)
     }
@@ -1914,6 +1912,20 @@ impl<L: Layout> PartialEq for NnueState<L> {
 impl<L: Layout> Eq for NnueState<L> {}
 
 impl<L: Layout> NnueState<L> {
+    /// Research (futures): what the head reads of `board`, from scratch, and the score.
+    pub(crate) fn research_input(&self, board: &Board) -> (Vec<u8>, i32) {
+        let acc = self.net.refresh_with_relations(board);
+        let (us, them) = if board.side_to_move == Color::White { (0, 1) } else { (1, 0) };
+        let mut x = vec![0u8; H];
+        for (p, base) in [(us, 0), (them, H / 2)] {
+            for i in 0..H / 2 {
+                let at = |j: usize| (acc.v[p][head::lane(j)] as i32).clamp(0, 255);
+                x[base + i] = ((at(i) * at(i + H / 2) + 256) >> 9) as u8;
+            }
+        }
+        (x, evaluate_acc(&self.net, &acc, board.side_to_move, board.bb.occ_all().count_ones()))
+    }
+
     pub(crate) fn new(net: Arc<Network>, board: &Board) -> Self {
         assert_eq!(net.kb, L::KB, "net has {} king buckets, layout needs {}", net.kb, L::KB);
         // SAFETY (both): all-zero is a valid `CacheEntry` / `Accumulator`.

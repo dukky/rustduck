@@ -6,6 +6,8 @@ mod emit;
 mod eval;
 mod evalcache;
 mod eval_params;
+#[path = "../research/bet-futures-1231/futures.rs"]
+mod futures;
 mod hugebox;
 mod hugemem;
 mod movegen;
@@ -1616,6 +1618,10 @@ fn uci_main() {
         }
         if cmd.starts_with("datagen ") {
             datagen::handle_datagen(cmd);
+            continue;
+        }
+        if cmd.starts_with("futures ") {
+            futures::handle(cmd);
             continue;
         }
         if cmd.starts_with("extract ") {

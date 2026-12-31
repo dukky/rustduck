@@ -3037,6 +3037,19 @@ fn negamax_body(
 
 /// |quiescence - static eval| for the side to move; 0 means the position is quiet.
 /// Used by the tuner's position extractor.
+/// Research (futures): quiescence value of a board, own point of view.
+pub(crate) fn research_quiet(board: &mut Board, engine: &mut EngineState) -> i32 {
+    let key = board_hash(board, &engine.zobrist);
+    let mut search = Search::new(None);
+    let mut rep_stack = vec![key];
+    quiescence(board, -INF, INF, &mut search, engine, &mut rep_stack, key, 0, None, None)
+}
+
+/// Research (futures): static exchange value of a move.
+pub(crate) fn research_see(board: &Board, mv: Move) -> i32 {
+    see(board, mv)
+}
+
 pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
     let key = board_hash(board, &engine.zobrist);
     let mut search = Search::new(None);
