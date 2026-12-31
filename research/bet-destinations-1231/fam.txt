@@ -1,0 +1,6 @@
+XF !YP !Ymin E
+XF !Yall Kn
+XF X2 !Y2
+XF Yspan !Yall
+XF K[ Kr E ] !YP
+XF N[ E !Yall ] Yp

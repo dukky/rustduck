@@ -1,0 +1,24 @@
+XN !YP !Ymin E
+XB !YP !Ymin E
+XR !YP !Ymin E
+XQ !YP !Ymin E
+XN !Yall Kn
+XB !Yall Kn
+XR !Yall Kn
+XQ !Yall Kn
+XN X2 !Y2
+XB X2 !Y2
+XR X2 !Y2
+XQ X2 !Y2
+XN Yspan !Yall
+XB Yspan !Yall
+XR Yspan !Yall
+XQ Yspan !Yall
+XN K[ Kr E ] !YP
+XB K[ Kr E ] !YP
+XR K[ Kr E ] !YP
+XQ K[ Kr E ] !YP
+XN N[ E !Yall ] Yp
+XB N[ E !Yall ] Yp
+XR N[ E !Yall ] Yp
+XQ N[ E !Yall ] Yp
