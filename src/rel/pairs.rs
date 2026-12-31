@@ -1,14 +1,19 @@
-//! Pawn-pair inputs (nets trained with `--pawn-pairs R`, docs/pawn-pairs.md): one feature per pair of pawns, of either
-//! colour, whose files are at most `R` apart, seen from each perspective like its pieces: its own first rank at the
-//! bottom, mirrored with its king. The king buckets do not apply.
+//! Pawn-pair inputs (nets trained with `--pawn-pairs`, docs/pawn-pairs.md): one feature per pair of pawns, of either
+//! colour, on the same file or on neighbouring ones, seen from each perspective like its pieces: its own first rank at
+//! the bottom, mirrored with its king. The king buckets do not apply. Two sets are known:
 //!
-//! Their rows go to all `H` neurons and are part of the accumulators, like the pieces' rows: a position whose pawns are
-//! those of the one before it costs nothing. When pawns move, are taken or promote, the pairs that went and came are
-//! put into the sums first (`Pairs::diff`, `Pairs::apply`), then the pieces' update runs as ever. The refresh table keeps
-//! with every entry the pawns whose pairs it holds.
+//! - `near`, 906 pairs: those that can still matter to each other. Of one colour: on one file, or at most two ranks
+//!   apart on neighbouring files. Of both: those that have not passed each other, each ahead of the other.
+//! - `files`, 1,488 pairs: all of them.
 //!
-//! In the file of relation rows (`rel`) they follow those, each as two rows of `H / 2`: the neurons that relations feed
-//! (the first quarter and the third), then the others. The header's number of rows tells `R`.
+//! Their rows go to the `H / 2` neurons that the relations do not feed (the second quarter and the fourth), or to all,
+//! and are part of the accumulators, like the pieces' rows: a position whose pawns are those of the one before it costs
+//! nothing. When pawns move, are taken or promote, the pairs that went and came are put into the sums first
+//! (`Pairs::diff`, `Pairs::apply`), then the pieces' update runs as ever. The refresh table keeps with every entry the
+//! pawns whose pairs it holds.
+//!
+//! In the file of relation rows (`rel`) they follow those, a row of `H / 2` each; or two, first that of the neurons that
+//! relations feed. The header's number of rows tells which of the four kinds they are.
 
 use super::{place, prefetch, sum, Extra, Found, Line, COLS, WORDS};
 use crate::hugemem::HugeBuf;
@@ -23,37 +28,59 @@ const PAWNS: usize = 96;
 /// Pairs that 16 pawns can form.
 const MOST: usize = 120;
 
-/// How many pairs there are with files at most `reach` apart: on one file 15 of either colour and 30 mixed, on two files
-/// 36 and 72.
-const fn count(reach: usize) -> usize {
-    let (mut n, mut d) = (8 * (2 * 15 + 30), 1);
-    while d <= reach {
-        n += (8 - d) * (2 * 36 + 72);
-        d += 1;
+/// Whether pawns `a` < `b` make a pair of the set `near` or, with `all`, `files`.
+const fn counts(a: usize, b: usize, all: bool) -> bool {
+    let (ra, rb) = (a % 48 / 8, b % 48 / 8);
+    let files = (a % 8).abs_diff(b % 8);
+    if files > 1 || a % 48 == b % 48 {
+        return false;
+    }
+    if a / 48 == b / 48 {
+        all || files == 0 || ra.abs_diff(rb) <= 2
+    } else {
+        // `a` is one of our own, which go up.
+        all || rb > ra
+    }
+}
+const fn count(all: bool) -> usize {
+    let (mut n, mut a) = (0, 0);
+    while a < PAWNS {
+        let mut b = a + 1;
+        while b < PAWNS {
+            n += counts(a, b, all) as usize;
+            b += 1;
+        }
+        a += 1;
     }
     n
 }
+/// Pairs of the sets `near` and `files`.
+const PAIRS: [usize; 2] = [count(false), count(true)];
 
-/// `R` of a file with `rows` rows of `H / 2` behind those of the relations.
-pub(super) const fn reach_of(rows: usize) -> Option<usize> {
-    let mut r = 1;
-    while r < 8 {
-        if rows == 2 * count(r) {
-            return Some(r);
+/// Of a file with `rows` rows of `H / 2` behind those of the relations: whether its set is `files`, and whether its
+/// pairs go to all neurons.
+pub(super) const fn kind_of(rows: usize) -> Option<(bool, bool)> {
+    let mut i = 0;
+    while i < 4 {
+        if rows == PAIRS[i / 2] << (i % 2) {
+            return Some((i / 2 == 1, i % 2 == 1));
         }
-        r += 1;
+        i += 1;
     }
     None
 }
 
 #[derive(Clone)]
 pub(crate) struct Pairs {
-    /// `H` bytes a row, for the accumulator's lanes in order, each at its `place`.
+    /// The rows, `H - from` bytes each, for the accumulator's lanes in order from `from` on, each at its `place`.
     w: HugeBuf<Line>,
+    /// `H / 2` if they go to those neurons only that relations do not feed; 0 also where these are not in one piece.
+    from: usize,
     /// Number of each pair, in either order: ascending by the smaller of its two pawns, then by the other.
     row: Box<[[u16; PAWNS]; PAWNS]>,
-    /// By square: the squares of the pawns it makes pairs with.
-    near: [u64; 64],
+    /// By square: those of the pawns of its colour that it makes pairs with; a white pawn's black ones; a black one's
+    /// white ones.
+    near: [[u64; 64]; 3],
 }
 
 /// The pairs that went and came, as the bytes of `Pairs::w` their rows start at. Not initialised beyond `n`.
@@ -77,49 +104,67 @@ impl Pairs {
     /// `b`: the file's bytes behind the relation rows. `slot(q)`: the place of the file's pair `q` of neurons in the
     /// engine's order.
     pub(super) fn from_bytes(b: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
-        let reach = reach_of(b.len() / (H / 2)).ok_or("pawn pairs: not the rows of any file distance")?;
-        let near = std::array::from_fn(|s| {
-            (8..56).filter(|&t| t != s && (t % 8).abs_diff(s % 8) <= reach).fold(0u64, |m, t| m | 1 << t)
+        let (files, all) = kind_of(b.len() / (H / 2)).ok_or("pawn pairs: not as many rows as any set has")?;
+        // As White sees them.
+        let near = std::array::from_fn(|k| {
+            std::array::from_fn(|s| {
+                let on = |t: &usize| match k {
+                    _ if !(8..56).contains(&s) => false,
+                    0 => counts(s.min(*t) - 8, s.max(*t) - 8, files),
+                    1 => counts(s - 8, t - 8 + 48, files),
+                    _ => counts(t - 8, s - 8 + 48, files),
+                };
+                (8..56).filter(on).fold(0u64, |m, t| m | 1 << t)
+            })
         });
         let (mut row, mut n) = (Box::new([[0u16; PAWNS]; PAWNS]), 0);
         for x in 0..PAWNS {
-            for y in x + 1..PAWNS {
-                if x % 48 != y % 48 && (x % 8).abs_diff(y % 8) <= reach {
-                    (row[x][y], row[y][x]) = (n as u16, n as u16);
-                    n += 1;
-                }
+            for y in (x + 1..PAWNS).filter(|&y| counts(x, y, files)) {
+                (row[x][y], row[y][x]) = (n as u16, n as u16);
+                n += 1;
             }
         }
-        assert_eq!(n * H, b.len());
+        let width = if all { H } else { H / 2 };
+        assert_eq!(n * width, b.len());
         if b.iter().any(|&x| x as i8 == i8::MIN) {
             return Err("pawn pairs: a value beyond -127 to 127".into());
         }
-        // Where each byte of a file's row goes: a quarter of the neurons after the other, first, third, second, fourth.
+        // Where each byte of a file's row goes: a quarter of the neurons after the other, second and fourth, or first,
+        // third, second and fourth.
         let quarter = H / 4;
-        let to: Vec<usize> = (0..H)
+        let lanes: Vec<usize> = (0..width)
             .map(|j| {
-                let (q, i) = ([0, 2, 1, 3][j / quarter], j % quarter);
+                let (q, i) = ([1, 3, 0, 2, 1, 3][j / quarter + if all { 2 } else { 0 }], j % quarter);
                 let neuron = q * quarter + i;
-                place(lane(neuron / (H / 2) * (H / 2) + slot(neuron % (H / 2))))
+                lane(neuron / (H / 2) * (H / 2) + slot(neuron % (H / 2)))
             })
             .collect();
+        let from = if lanes.iter().all(|&l| l >= H / 2) { H / 2 } else { 0 };
+        let own = H - from;
         // SAFETY: all-zero is valid.
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(b.len() / 64) };
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(n * own / 64) };
         // SAFETY: as many bytes were allocated.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, b.len()) };
-        for (src, dst) in b.chunks_exact(H).zip(bytes.chunks_exact_mut(H)) {
-            for (&x, &p) in src.iter().zip(&to) {
-                dst[p] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, n * own) };
+        for (src, dst) in b.chunks_exact(width).zip(bytes.chunks_exact_mut(own)) {
+            let mut row = [0u8; H];
+            for (&x, &l) in src.iter().zip(&lanes) {
+                row[l - from] = x;
+            }
+            for (l, &x) in row[..own].iter().enumerate() {
+                dst[place(l)] = x ^ if WORDS && place(l) % 2 == 0 { 0x80 } else { 0 };
             }
         }
-        Ok(Pairs { w, row, near })
+        Ok(Pairs { w, from, row, near })
     }
 
     /// Weight of row `r` for lane `l`.
     #[cfg(test)]
     pub(crate) fn weight(&self, r: usize, l: usize) -> i16 {
-        let p = place(l);
-        let x = self.w[(r * H + p) / 64].0[p % 64];
+        if l < self.from {
+            return 0;
+        }
+        let p = place(l - self.from);
+        let x = self.w[(r * (H - self.from) + p) / 64].0[p % 64];
         (x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 }) as i8 as i16
     }
 
@@ -129,17 +174,19 @@ impl Pairs {
     pub(crate) fn diff(&self, before: &Pawns, after: &Pawns, persp: usize, flip: u8, l: &mut Lists) -> bool {
         let turn = flip as usize ^ if persp == 1 { 56 } else { 0 };
         let code = |c: usize, s: usize| (s ^ turn) - 8 + if c == persp { 0 } else { 48 };
-        let w = self.w.as_ptr() as *const u8;
+        let (w, own) = (self.w.as_ptr() as *const u8, H - self.from);
         let mut now = *before;
         l.n = [0; 2];
         let mut pairs = |now: &Pawns, c: usize, s: usize, list: usize| {
             let of = &self.row[code(c, s)];
             for (d, pawns) in now.iter().enumerate() {
-                let mut m = pawns & self.near[s];
+                let mut m = pawns & self.near[if c == d { 0 } else { 1 + c }][s];
                 while m != 0 {
-                    let at = of[code(d, m.trailing_zeros() as usize)] as usize * H;
+                    let at = of[code(d, m.trailing_zeros() as usize)] as usize * own;
                     m &= m - 1;
-                    prefetch(w.wrapping_add(at));
+                    for part in (0..own).step_by(COLS) {
+                        prefetch(w.wrapping_add(at + part));
+                    }
                     l.of[list][l.n[list]].write(at as u32);
                     l.n[list] += 1;
                 }
@@ -171,10 +218,14 @@ impl Pairs {
     #[inline(always)]
     pub(crate) unsafe fn apply(&self, src: *const i16, dst: *mut i16, l: &Lists) {
         let w = self.w.as_ptr() as *const u8;
-        for at in (0..H).step_by(COLS) {
+        if src != dst as *const i16 {
+            // SAFETY: per the caller.
+            unsafe { std::ptr::copy_nonoverlapping(src, dst, self.from) };
+        }
+        for at in (self.from..H).step_by(COLS) {
             let found = Found { subs: l.get(0), adds: l.get(1) };
-            // SAFETY: per the caller; `COLS` lanes at a time, of rows of `H` bytes.
-            unsafe { sum(w.add(at), src.add(at) as *const Extra, dst.add(at) as *mut Extra, found) }
+            // SAFETY: per the caller; `COLS` lanes at a time, of rows of `H - from` bytes.
+            unsafe { sum(w.add(at - self.from), src.add(at) as *const Extra, dst.add(at) as *mut Extra, found) }
         }
     }
 
@@ -202,18 +253,22 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     /// Rows by a definition of its own: a list of all pawns, own first, a2 to h7, and of its pairs in order.
-    fn listed(reach: i32) -> Vec<[(bool, i32, i32); 2]> {
+    fn listed(files: bool) -> Vec<[(bool, i32, i32); 2]> {
         let pawns: Vec<_> = [true, false].into_iter().flat_map(|own| (1..7).flat_map(move |r| (0..8).map(move |f| (own, r as i32, f as i32)))).collect();
         let mut v = Vec::new();
         for (i, a) in pawns.iter().enumerate() {
-            v.extend(pawns[i + 1..].iter().filter(|b| (a.1, a.2) != (b.1, b.2) && (a.2 - b.2).abs() <= reach).map(|b| [*a, *b]));
+            v.extend(pawns[i + 1..].iter().filter(|b| {
+                let (up, side) = (b.1 - a.1, (b.2 - a.2).abs());
+                let same = a.0 == b.0;
+                side <= 1 && (up, side) != (0, 0) && (files || same && (side == 0 || up.abs() < 3) || !same && up > 0)
+            }).map(|b| [*a, *b]));
         }
         v
     }
 
     /// For each pawn (its code in `rel`, colour * 8, and square): by square, the pairs it can make there.
-    pub(crate) fn by_pawn(rows: &[u8]) -> Vec<(usize, usize, Vec<Vec<usize>>)> {
-        let all = listed(reach_of(rows.len() / COLS).unwrap() as i32);
+    pub(crate) fn by_pawn(rows: usize) -> Vec<(usize, usize, Vec<Vec<usize>>)> {
+        let all = listed(kind_of(rows).unwrap().0);
         let mut out = Vec::new();
         for (own, a) in [true, false].into_iter().flat_map(|own| (8..56).map(move |a| (own, a))) {
             let me = (own, a as i32 / 8, a as i32 % 8);
@@ -229,7 +284,7 @@ pub(crate) mod tests {
     }
 
     /// The rows of `board` by looking at every pair.
-    pub(crate) fn defined(board: &Board, persp: Color, reach: i32) -> Vec<usize> {
+    pub(crate) fn defined(board: &Board, persp: Color, files: bool) -> Vec<usize> {
         let mirror = board.king_square(persp).unwrap() % 8 >= 4;
         let mut on = Vec::new();
         for s in 0..64u8 {
@@ -238,27 +293,29 @@ pub(crate) mod tests {
                 on.push((p.color == persp, if persp == Color::White { r } else { 7 - r }, if mirror { 7 - f } else { f }));
             }
         }
-        listed(reach).iter().enumerate().filter(|(_, [a, b])| on.contains(a) && on.contains(b)).map(|(i, _)| i).collect()
+        listed(files).iter().enumerate().filter(|(_, [a, b])| on.contains(a) && on.contains(b)).map(|(i, _)| i).collect()
     }
 
     /// The embedded net with pseudo-random rows for relations (up to 9) and pawn pairs (up to `most`), as one file.
-    pub(crate) fn net_file(reach: usize, most: i64) -> Vec<u8> {
+    pub(crate) fn net_file(files: bool, all: bool, most: i64) -> Vec<u8> {
         let net = crate::nnue::split_joined(crate::EMBEDDED_NET_FILE).0;
         let mut rows = random_file(net, 9);
         let mut x = 77;
-        rows.extend((0..count(reach) * H).map(|_| ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8));
-        rows[8..12].copy_from_slice(&((ROWS + 2 * count(reach)) as u32).to_le_bytes());
+        rows.extend((0..PAIRS[files as usize] * if all { H } else { H / 2 }).map(|_| ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8));
+        rows[8..12].copy_from_slice(&((ROWS + (PAIRS[files as usize] << all as usize)) as u32).to_le_bytes());
         seal(&mut rows, net);
         [net, &rows].concat()
     }
 
     #[test]
     fn numbers() {
-        for reach in 1..8 {
-            assert_eq!(listed(reach).len(), count(reach as usize));
-            assert_eq!(reach_of(2 * count(reach as usize)), Some(reach as usize));
+        assert_eq!((PAIRS, kind_of(0), kind_of(905)), ([906, 1488], None, None));
+        for files in [false, true] {
+            assert_eq!(listed(files).len(), PAIRS[files as usize]);
+            for all in [false, true] {
+                assert_eq!(kind_of(PAIRS[files as usize] << all as usize), Some((files, all)));
+            }
         }
-        assert_eq!((count(1), count(7), reach_of(0)), (1488, 4512, None));
     }
 
     #[test]
@@ -268,8 +325,10 @@ pub(crate) mod tests {
             let mut board = Board::new();
             board.set_fen(parts[0]);
             for (part, persp) in [(1, board.side_to_move), (2, board.side_to_move.opposite())] {
-                let want: Vec<usize> = parts[part].split_whitespace().map(|x| x.parse().unwrap()).collect();
-                assert_eq!(defined(&board, persp, 1), want, "{line}");
+                for files in [false, true] {
+                    let want: Vec<usize> = parts[part + 2 * files as usize].split_whitespace().map(|x| x.parse().unwrap()).collect();
+                    assert_eq!(defined(&board, persp, files), want, "{line}");
+                }
             }
         }
     }
@@ -278,26 +337,29 @@ pub(crate) mod tests {
     #[test]
     fn updates_match_the_definition() {
         let plain = Network::from_bytes(crate::nnue::split_joined(crate::EMBEDDED_NET_FILE).0).unwrap();
-        for reach in [1, 2, 7] {
+        for (files, all) in [(false, false), (false, true), (true, false), (true, true)] {
             // Rows of up to 127 for the sums; with small ones the evaluations stay below their limit.
             for most in [127, 3] {
-                games(&plain, reach, most);
+                games(&plain, files, all, most);
             }
         }
     }
 
-    fn games(plain: &Network, reach: usize, most: i64) {
-        let file = net_file(reach, most);
+    fn games(plain: &Network, files: bool, all: bool, most: i64) {
+        let file = net_file(files, all, most);
+        let (what, width, count) = (format!("files {files}, all {all}"), if all { H } else { H / 2 }, PAIRS[files as usize]);
         let net = Arc::new(Network::from_bytes(&file).unwrap());
         let pairs = net.pairs().expect("pawn pairs");
-        let rows = &file[file.len() - count(reach) * H..];
+        let rows = &file[file.len() - count * width..];
         let (half, quarter) = (H / 2, H / 4);
-        for r in [0, 1, 77, count(reach) - 1] {
-            for j in 0..H {
+        for r in [0, 1, 77, count - 1] {
+            for j in 0..width {
                 // Left row: the first quarter of each half; right row: the second.
-                let neuron = j % half / quarter * half + j / half * quarter + j % quarter;
-                assert_eq!(pairs.weight(r, lane(neuron)), rows[r * H + j] as i8 as i16);
+                let right = !all || j >= half;
+                let neuron = j % half / quarter * half + if right { quarter } else { 0 } + j % quarter;
+                assert_eq!(pairs.weight(r, lane(neuron)), rows[r * width + j] as i8 as i16);
             }
+            assert!(all || (0..quarter).all(|n| pairs.weight(r, lane(n)) == 0 && pairs.weight(r, lane(half + n)) == 0));
         }
         let mut seed = 5;
         let mut random = |n: usize| (splitmix64(&mut seed) >> 1) as usize % n;
@@ -346,13 +408,13 @@ pub(crate) mod tests {
                 }
                 let mut want = Accumulator::refresh(plain, &board);
                 for (p, persp) in [Color::White, Color::Black].into_iter().enumerate() {
-                    for r in defined(&board, persp, reach as i32) {
+                    for r in defined(&board, persp, files) {
                         seen[4] += 1;
                         want.v[p].iter_mut().enumerate().for_each(|(l, v)| *v = v.wrapping_add(pairs.weight(r, l)));
                     }
                 }
-                assert!(Accumulator::refresh(&net, &board).v == want.v, "from scratch, reach {reach}, game {game}, ply {ply}");
-                assert!(board.nnue.as_ref().unwrap().current().v == want.v, "updated, reach {reach}, game {game}, ply {ply}");
+                assert!(Accumulator::refresh(&net, &board).v == want.v, "from scratch, {what}, game {game}, ply {ply}");
+                assert!(board.nnue.as_ref().unwrap().current().v == want.v, "updated, {what}, game {game}, ply {ply}");
                 check(&net, &board);
             }
         }

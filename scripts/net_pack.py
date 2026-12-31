@@ -28,10 +28,10 @@ import zlib
 MAGIC = b"RDN8"
 REL_MAGIC = b"RDRL"
 # The relation rows, without and with those behind them: for triples through one blocker (--xray, docs/xray-inputs.md),
-# or two for each pawn pair with files at most 1, 2, ... 7 apart (--pawn-pairs, docs/pawn-pairs.md).
+# or for the pawn pairs of either set, twice with --pawn-pairs-all (--pawn-pairs, docs/pawn-pairs.md).
 REL_ROWS = 75040
-PAIR_ROWS = [2 * (480 + 144 * sum(8 - d for d in range(1, r + 1))) for r in range(1, 8)]
-REL_ROW_COUNTS = (REL_ROWS, REL_ROWS + 55296, *(REL_ROWS + n for n in PAIR_ROWS))
+PAIR_ROWS = {("near", False): 906, ("near", True): 2 * 906, ("files", False): 1488, ("files", True): 2 * 1488}
+REL_ROW_COUNTS = (REL_ROWS, REL_ROWS + 55296, *(REL_ROWS + n for n in PAIR_ROWS.values()))
 REL_WIDTHS = (256, 512)
 REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, zero, columns, rows, Adler-32 of the net and the rows
 

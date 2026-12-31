@@ -94,7 +94,7 @@ pub(crate) const fn is_rows(b: &[u8]) -> bool {
 /// Whether a file of rows of `cols` columns can be this long: relations alone, or with pawn pairs.
 const fn known_len(bytes: usize, cols: usize) -> bool {
     let relations = HEADER + ROWS * cols;
-    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::reach_of((bytes - relations) / cols).is_some()
+    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::kind_of((bytes - relations) / cols).is_some()
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
@@ -1739,11 +1739,14 @@ pub(crate) mod tests {
         let net = Network::embedded_as_file();
         let (rows, ft) = (&EMBEDDED[HEADER..], net.ft_i16());
         let (mut most, mut loose) = (0, 0);
-        for sign in [1i32, -1] {
+        // The columns that relations feed; with pawn pairs the others too.
+        let paired = pairs::kind_of((rows.len() - ROWS * COLS) / COLS);
+        for (sign, right) in [(1i32, false), (-1, false), (1, true), (-1, true)].into_iter().take(if paired.is_some() { 4 } else { 2 }) {
+            let neuron = |c: usize| c / (COLS / 2) * (H / 2) + c % (COLS / 2) + if right { COLS / 2 } else { 0 };
             // What a piece adds by all it could attack, by code (the colour, 0 or 8, plus pawn, knight, bishop, rook,
             // queen, king), square and column.
             let mut attacks = vec![vec![[0i32; COLS]; 64]; 16];
-            for (code, from) in FROM.iter().enumerate().filter(|(c, _)| c % 8 < 6) {
+            for (code, from) in FROM.iter().enumerate().filter(|(c, _)| c % 8 < 6 && !right) {
                 for (a, f) in from.iter().enumerate() {
                     // A ray holds one victim at most, and so does each other square.
                     let mut rays = std::collections::BTreeMap::<(i32, i32), [i32; COLS]>::new();
@@ -1762,11 +1765,12 @@ pub(crate) mod tests {
                 }
             }
             // Half of what each of its pairs adds goes to a pawn: 15 at most, one on a square.
-            if rows.len() > ROWS * COLS {
-                let of = pairs::tests::by_pawn(&rows[ROWS * COLS..]);
-                for (code, a, near) in of {
+            if let Some((_, all)) = paired.filter(|(_, all)| right || *all) {
+                let at = |r: usize| (ROWS + if all { 2 * r + right as usize } else { r }) * COLS;
+                for (code, a, near) in pairs::tests::by_pawn((rows.len() - ROWS * COLS) / COLS) {
                     for (c, s) in attacks[code][a].iter_mut().enumerate() {
-                        let mut v: Vec<i32> = near.iter().map(|on_square| on_square.iter().map(|&r| (sign * rows[ROWS * COLS + r * 2 * COLS + c] as i8 as i32).max(0)).max().unwrap()).collect();
+                        let most = |square: &Vec<usize>| square.iter().map(|&r| sign * rows[at(r) + c] as i8 as i32).max().unwrap().max(0);
+                        let mut v: Vec<i32> = near.iter().map(most).collect();
                         v.sort_unstable_by_key(|&x| -x);
                         *s += (v.iter().take(15).sum::<i32>() + 1) / 2;
                     }
@@ -1779,12 +1783,12 @@ pub(crate) mod tests {
                     for a in 0..64 {
                         let own = net.most_of_piece(&ft, kb, code, a, sign);
                         for (c, x) in by_piece[code][a].iter_mut().enumerate() {
-                            *x += own[c / (COLS / 2) * (H / 2) + c % (COLS / 2)];
+                            *x += own[neuron(c)];
                         }
                     }
                 }
                 for c in 0..COLS {
-                    let bias = sign * net.bias(c / (COLS / 2) * (H / 2) + c % (COLS / 2)) as i32;
+                    let bias = sign * net.bias(neuron(c)) as i32;
                     let mut by_square: Vec<i32> = (0..64)
                         .map(|a| (0..16).filter(|p| p % 8 < 6).map(|p| by_piece[p][a][c]).max().unwrap())
                         .collect();

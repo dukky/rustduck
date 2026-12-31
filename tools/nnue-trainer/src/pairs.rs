@@ -1,40 +1,64 @@
-//! Pawn-pair inputs (`--pawn-pairs R`, with `--rel full`; docs/pawn-pairs.md):
-//! one feature per pair of pawns, of either colour, whose files are at most `R`
-//! apart. Colours and squares are seen from the perspective, flipped and
-//! mirrored like its piece features; the king buckets do not apply.
+//! Pawn-pair inputs (`--pawn-pairs SET`, with `--rel full`;
+//! docs/pawn-pairs.md): one feature per pair of pawns, of either colour, on the
+//! same file or on neighbouring ones. Colours and squares are seen from the
+//! perspective, flipped and mirrored like its piece features; the king buckets
+//! do not apply. SET:
+//!
+//! - `near`, 906 pairs: those that can still matter to each other. Of one
+//!   colour: on one file, or at most two ranks apart on neighbouring files. Of
+//!   both: those that have not passed each other, each ahead of the other.
+//! - `files`, 1,488 pairs: all of them.
+//!
+//! Their rows go to the columns that the relations do not feed, or with
+//! `--pawn-pairs-all` to all.
 //!
 //! A pawn is a number: its square less 8 for an own pawn, 48 more for one of
-//! the other side. The pairs (a, b), a < b, that count are numbered in
-//! ascending order of a, then b. The engine's `rel::pairs` does the same.
+//! the other side. The pairs (a, b), a < b, of a set are numbered in ascending
+//! order of a, then b. The engine's `rel::pairs` does the same.
 
 use super::{attacks::boards, Sample};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::OnceLock;
 
 const PAWNS: usize = 96;
 /// A pair that does not count.
 const NONE: u16 = u16::MAX;
-/// `R`; 0 = off.
-static REACH: AtomicU32 = AtomicU32::new(0);
+/// 0 = off, 1 = `near`, 2 = `files`.
+static SET: AtomicU32 = AtomicU32::new(0);
+/// `--pawn-pairs-all`.
+static ALL: AtomicBool = AtomicBool::new(false);
 
-pub fn set(reach: u32) {
-    assert!(reach <= 7, "--pawn-pairs: a file distance of 1 to 7");
-    REACH.store(reach, Relaxed);
+pub fn set(set: u32, all: bool) {
+    SET.store(set, Relaxed);
+    ALL.store(all, Relaxed);
 }
 pub fn on() -> bool {
-    REACH.load(Relaxed) > 0
+    SET.load(Relaxed) > 0
+}
+/// Whether the rows go to all columns.
+pub fn all() -> bool {
+    ALL.load(Relaxed)
 }
 
-/// Whether pawns `a` and `b` can stand together and their files are near enough.
-fn counts(a: usize, b: usize, reach: usize) -> bool {
-    a % 48 != b % 48 && (a % 8).abs_diff(b % 8) <= reach
+/// Whether pawns `a` < `b` make a pair.
+fn counts(a: usize, b: usize, files: bool) -> bool {
+    if a % 48 == b % 48 || (a % 8).abs_diff(b % 8) > 1 {
+        return false;
+    }
+    let (ra, rb) = (a % 48 / 8, b % 48 / 8);
+    match (a < 48, b < 48) {
+        _ if files => true,
+        // An own pawn and an enemy one, which must be ahead.
+        (true, false) => ra < rb,
+        _ => a % 8 == b % 8 || ra.abs_diff(rb) <= 2,
+    }
 }
 
 /// Row of each pair (both orders), and how many there are.
-fn number(reach: usize) -> (Vec<[u16; PAWNS]>, usize) {
+fn number(files: bool) -> (Vec<[u16; PAWNS]>, usize) {
     let (mut t, mut n) = (vec![[NONE; PAWNS]; PAWNS], 0);
     for a in 0..PAWNS {
-        for b in (a + 1..PAWNS).filter(|&b| counts(a, b, reach)) {
+        for b in (a + 1..PAWNS).filter(|&b| counts(a, b, files)) {
             (t[a][b], t[b][a]) = (n as u16, n as u16);
             n += 1;
         }
@@ -43,7 +67,7 @@ fn number(reach: usize) -> (Vec<[u16; PAWNS]>, usize) {
 }
 fn table() -> &'static (Vec<[u16; PAWNS]>, usize) {
     static T: OnceLock<(Vec<[u16; PAWNS]>, usize)> = OnceLock::new();
-    T.get_or_init(|| number(REACH.load(Relaxed) as usize))
+    T.get_or_init(|| number(SET.load(Relaxed) == 2))
 }
 
 /// Pairs there are rows for.
@@ -87,8 +111,8 @@ mod tests {
 
     #[test]
     fn numbers() {
-        for (reach, want) in [(1, 1488), (2, 2352), (7, 4512)] {
-            let (t, n) = number(reach);
+        for (files, want) in [(false, 906), (true, 1488)] {
+            let (t, n) = number(files);
             assert_eq!(n, want);
             let mut seen = vec![0; n];
             for a in 0..PAWNS {

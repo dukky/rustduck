@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Writes fixture.txt: positions and the rows of their pawn pairs (files at most one apart), by a definition of its own,
+"""Writes fixture.txt: positions and the rows of their pawn pairs, by a definition of its own,
 which both the engine's test (src/pairs.rs) and the trainer's (tools/nnue-trainer/src/pairs.rs) read.
 
     python3 scripts/diag/pawn-pairs/fixture.py > scripts/diag/pawn-pairs/fixture.txt
 
-Per line: FEN | rows of the side to move | rows of the other side."""
+Per line: FEN | rows of the side to move | rows of the other side, of the set `near`; | the same two of the set `files`."""
 from itertools import combinations
 
 FENS = [
@@ -23,7 +23,16 @@ FENS = [
 # Every pawn a side can see: its own first, then the enemy's, a2 to h7.
 PAWNS = [(side, rank, file) for side in ("own", "enemy") for rank in range(2, 8) for file in range(1, 9)]
 NEAR = [(a, b) for a, b in combinations(PAWNS, 2) if a[1:] != b[1:] and abs(a[2] - b[2]) <= 1]
-ROW = {frozenset(pair): i for i, pair in enumerate(NEAR)}
+
+def matters(a, b):
+    """Whether two pawns on the same or neighbouring files can still do something for or against each other."""
+    (side_a, rank_a, file_a), (side_b, rank_b, file_b) = a, b
+    if side_a == side_b:
+        return file_a == file_b or -2 <= rank_a - rank_b <= 2
+    return rank_b > rank_a  # a is ours, and b still in front of it
+
+SETS = [[p for p in NEAR if matters(*p)], NEAR]
+ROWS = [{frozenset(pair): i for i, pair in enumerate(s)} for s in SETS]
 
 
 def seen(fen, white):
@@ -45,11 +54,11 @@ def seen(fen, white):
     return out
 
 
-def rows(fen, white):
-    return sorted(ROW[frozenset(p)] for p in combinations(seen(fen, white), 2) if frozenset(p) in ROW)
+def rows(fen, white, row):
+    return sorted(row[frozenset(p)] for p in combinations(seen(fen, white), 2) if frozenset(p) in row)
 
 
-assert len(NEAR) == 1488
+assert [len(s) for s in SETS] == [906, 1488]
 for fen in FENS:
     white = fen.split()[1] == "w"
-    print("|".join([fen, *(" ".join(map(str, rows(fen, w))) for w in (white, not white))]))
+    print("|".join([fen, *(" ".join(map(str, rows(fen, w, r))) for r in ROWS for w in (white, not white))]))

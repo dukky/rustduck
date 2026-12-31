@@ -23,12 +23,12 @@
 //! Kings count as B and as T. A row is S's colour and kind, B's, T's and B's
 //! square: 2 x 3 x 12 x 12 x 64 = 55,296.
 //!
-//! `--pawn-pairs R` (with `--rel full --rel-width H/2`, not with `--xray`) puts
-//! the rows of the pawn pairs behind the relation rows (`pairs.rs`). They are H
-//! wide, all columns of an accumulator, and kept as two rows of H / 2 each: the
-//! first on the columns of the relations (left), the second on the others
-//! (right). So everything that handles rows here and in the CUDA trainer sees
-//! rows of one width, and only the columns of the right ones differ.
+//! `--pawn-pairs` (with `--rel full --rel-width H/2`, not with `--xray`) puts
+//! the rows of the pawn pairs behind the relation rows (`pairs.rs`), on the
+//! columns that relations do not feed (right). With `--pawn-pairs-all` a pair
+//! has two rows, first one on the columns of the relations (left). So
+//! everything that handles rows here and in the CUDA trainer sees rows of one
+//! width, and only the columns of the right ones differ.
 
 use super::{attacks::*, batch::{par_units, Pool}, pairs, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -149,13 +149,13 @@ pub fn rows() -> usize {
     match mode() {
         0 => 0,
         1 => KINDS,
-        _ => FULL + if xray() { XRAY } else { 2 * pairs::rows() },
+        _ => FULL + if xray() { XRAY } else { pairs::rows() << pairs::all() as usize },
     }
 }
 /// Whether row `f` lies on the right columns.
 #[inline(always)]
 pub fn right(f: usize) -> bool {
-    pairs::on() && f >= FULL && (f - FULL) % 2 == 1
+    pairs::on() && f >= FULL && (!pairs::all() || (f - FULL) % 2 == 1)
 }
 
 /// The triple's row among those behind the relation rows: slider, blocker and
@@ -199,17 +199,19 @@ pub fn fill(s: &Sample, out: &mut Rels) {
     }
     out.cut = out.n;
     if pairs::on() {
-        let at = out.n;
+        let (at, twice) = (out.n, pairs::all() as usize);
         let m = pairs::each(s, flips(s), |k, r| {
             for p in 0..2 {
-                out.f[p][at + k] = (FULL + 2 * r[p]) as u32;
+                out.f[p][at + k] = (FULL + (r[p] << twice)) as u32;
             }
         });
-        for p in 0..2 {
-            let (left, right) = out.f[p][at..at + 2 * m].split_at_mut(m);
-            right.iter_mut().zip(left).for_each(|(r, l)| *r = *l + 1);
+        if pairs::all() {
+            for p in 0..2 {
+                let (left, right) = out.f[p][at..at + 2 * m].split_at_mut(m);
+                right.iter_mut().zip(left).for_each(|(r, l)| *r = *l + 1);
+            }
         }
-        (out.cut, out.n) = (at + m, at + 2 * m);
+        (out.cut, out.n) = (at + twice * m, at + (m << twice));
     }
 }
 
@@ -452,7 +454,9 @@ pub(crate) mod tests {
     fn plan_speed() {
         let Some(path) = std::env::var_os("REL_SPEED") else { return };
         set(2, 512);
-        pairs::set(std::env::var("PAIRS").map_or(0, |v| v.parse().unwrap()));
+        // PAIRS: 1 near, 2 files, 3 and 4 the same on all columns.
+        let k: u32 = std::env::var("PAIRS").map_or(0, |v| v.parse().unwrap());
+        pairs::set(if k > 2 { k - 2 } else { k }, k > 2);
         let recs = crate::read_recs(std::path::Path::new(&path));
         let kl = crate::KingLayout::by_name("kb64-a");
         const B: usize = 16384;
