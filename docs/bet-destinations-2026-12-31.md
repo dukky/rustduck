@@ -1,0 +1,35 @@
+# Can whole-board masks over empty squares teach the net something? (31 December 2026)
+
+Bet 5, "learn on destinations", from [the note on where search pays](where-search-pays-2026-12-31.md). **The rules below were written before any number was seen.**
+
+# Rules fixed beforehand
+
+**The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.
+
+**Literals**, for a side X against Y, board turned so that X moves up: reach of X's pawns, knights, bishops, rooks, queens, king, minor pieces, all, squares reached at least twice; the same for Y; empty; X's and Y's men; X's and Y's pawns; squares that X's (Y's) pawns can attack now or after advancing; squares from which a knight, bishop, rook would check Y's king; the open board rays of Y's king; the way in front of X's (Y's) passed pawns; files without X's (Y's) pawns. Each also negated.
+**Combination:** the AND of two to four literals (one for mobility). It is worked out for both sides. **Regions**, disjoint: within two squares of Y's king; within two of X's king; else far half or near half, centre files c-f or outer files. So a combination costs two masks and twelve counts.
+
+## 1. Cost
+
+A shadow path in the engine works out 24 combinations, their 288 counts and the product with 16 dummy rows of weights at every evaluation of the net, and throws the result away. Bench nodes unchanged. Interleaved runs with the same binary's path switched off by a build constant; AVX2. Also 12 combinations. A set that costs over 5% of the time is too dear; then the size that fits 3% is named.
+
+## 2. Information
+
+- **Fitting data:** about 2 million of our own positions (5,000-node labels) and 2 million of Lc0's (January 2024), sampled over whole games, not in check. Split by game 80 / 10 / 10 into fit, tune, test; a position that stands in two parts leaves the later ones. No validation set, no March 2024, no `ls910`; the judged positions are taken out.
+- **What is fitted:** expected score = sigmoid(k v + d), v the value of today's net, k by source, d the readout. Target: the label's score alone (the game's result is mostly noise); the mixture that the net trains on is the check.
+- **Base:** a readout that sees v, the number of pieces and the phase only. It takes out a wrong scale. Every gain is counted beyond this base.
+- **Readouts,** the same for all arms: (a) linear with each count also times the phase, ridge; (b) a layer of 32 on counts, v and phase. For each arm the one that is better on *tune* is used.
+- **Arms, 24 combinations each:** `mob` reach by kind (six kinds, all, twice; the plain counts, 8 combinations); `fixed` a library written by hand; `rand` untrained random combinations, five draws; `learn` chosen one after the other from many thousands of random ones and changes of those already chosen, on fit data only; `broken` the same choice and fit, but in each position each literal's squares are shuffled on their own within each region, so that all counts stay and only the coincidence is lost.
+- **Judged on:** (J) the 9,737 quiet positions of `net-gain-1229` with deep values of two outside engines; that sample is the yardstick M0. Quiet and tactical apart: tactical means that something can be won at once by a simple exchange. (N) its 31,237 nodes of the search tree, second. (T) the test games of the fitting data, by source. Errors after the best single scale, as M0 does. 95% intervals: bootstrap by position on J, by opening on N, by game on T.
+
+**Can the instrument see at all?** Two checks, both required for a verdict of "closed":
+1. *Planted:* the count of one hidden combination, sized to 5% of today's error on J, is added to the truth of every set. `learn` must find at least half of it; `broken` clearly less.
+2. *Known real gain:* the net before the attack inputs (commit 6294d947) has 18% more error on J. The same readout with plain counts of attacked men by kind (`rel`, the relation inputs in small) must take at least 3% off the *old* net's error, lower end above 1. If it cannot, a readout added afterwards cannot stand for a trained input, and a "no" says only that this instrument did not find it.
+
+**Bar for passing:** `learn` takes at least 3% off today's error on J's quiet positions, lower end above 1.5; at least twice what `mob` takes; at least 1.5 points more than `broken`, lower end of the difference above 0; and the same sign on T for both sources.
+**Closed:** `learn` under 3% with the upper end under 5, both instrument checks passed. Between: said as it is.
+A percent here is not turned into Elo: closeness to deep searches has foretold Elo badly (two-net means 4% and 9% closer both gained 15).
+
+## 3. After a pass only
+
+At fixed nodes, the readout added to the engine's value, against the same with `broken`; bar +20 with the lower end above 0 over today's engine and over `broken`. And a design for the trainer with card-hours and odds.
