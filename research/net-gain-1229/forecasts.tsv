@@ -1,3 +1,6 @@
 written (UTC)	test	net	base	measure	fall of the error	forecast Elo at 100k nodes	95% miss	played
 2026-12-30	none yet	h1024bl (full size, blended labels)	main's net	prior, from the two small seeds (203, 218: +7.0, +0.6)	-	+4	+-10	
 2026-12-30	none yet	h1024bl	main's net	M0, val, M2: to be filled with forecast.sh and forecast.py when the net exists, before the match starts				
+2026-12-31 13:2x	230	h1024bl (bc56c4c9)	main (fee0c5fe)	M0	+0.38%	+2	+-26	SPRT 0..5 at 60+0.6
+2026-12-31 13:2x	230	h1024bl (bc56c4c9)	main (fee0c5fe)	val	-0.30%	-6	+-29	
+2026-12-31 13:2x	230	h1024bl (bc56c4c9)	main (fee0c5fe)	M2	+0.84%	+3 (void)	+-17	
