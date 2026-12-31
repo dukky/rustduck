@@ -2,6 +2,8 @@ use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
+#[path = "bitlog.rs"]
+pub(crate) mod bitlog;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -2107,12 +2109,17 @@ fn negamax(
         // bound (the draw is path-dependent, the subtree's bound is not).
         (alpha, floor) = (0, 0);
     }
-    // One call site, so the body is inlined and its 13 arguments stay put.
-    negamax_body(
+    let watch = beta - alpha == 1 && (2..=7).contains(&depth) && beta.abs() < 20_000 && search.excluded[ply].is_none() && bitlog::pick(key, 1, 197);
+    let got = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
     )
-    .max(floor)
+    .max(floor);
+    let exit = bitlog::EXIT.replace(0);
+    if watch && !search.stop && exit != 4 && got.abs() < 20_000 && !board.is_in_check(board.side_to_move) {
+        bitlog::verdict(board, depth, alpha, ply, search, rep_stack, key, prev_move, cut_node, got, exit);
+    }
+    got
 }
 
 /// negamax after the draw and repetition checks.
@@ -2230,9 +2237,9 @@ fn negamax_body(
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
             match entry.bound {
-                Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score,
-                Bound::Upper if tt_score <= alpha && entry.fits_clock(board.halfmove_clock) => return tt_score,
+                Bound::Exact if entry.fits_clock(board.halfmove_clock) => { bitlog::EXIT.set(4); return tt_score }
+                Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => { bitlog::EXIT.set(4); return tt_score }
+                Bound::Upper if tt_score <= alpha && entry.fits_clock(board.halfmove_clock) => { bitlog::EXIT.set(4); return tt_score }
                 _ => {}
             }
         }
@@ -2289,7 +2296,9 @@ fn negamax_body(
                 crate::tunables::razor_margin_d2()
             };
             if se + margin <= alpha {
-                return quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                let v = quiescence(board, alpha, beta, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                bitlog::EXIT.set(3);
+                return v;
             }
         }
 
@@ -2307,7 +2316,11 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             margin = by_fullness(margin, full);
+            if bitlog::pick(key, 2, 601) {
+                bitlog::value(board, depth, alpha, beta, beta + margin, ply, se, corr_eval.unwrap(), raw_static_eval.unwrap(), search, prev_move, improving, tt_entry);
+            }
             if se - margin >= beta {
+                bitlog::EXIT.set(1);
                 return se;
             }
         }
@@ -2382,6 +2395,7 @@ fn negamax_body(
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
+                bitlog::EXIT.set(2);
                 return if score >= MATE_SCORE - MAX_PLY as i32 { beta } else { score };
             }
         }
@@ -2530,7 +2544,13 @@ fn negamax_body(
     });
     futile_node &= node_futility <= alpha;
 
+    let mut watch = bitlog::on() && !in_check && beta - alpha == 1 && excluded.is_none() && (2..=7).contains(&depth) && beta.abs() < 20_000
+        && bitlog::pick(key, 3, [0, 0, 61, 31, 23, 23, 29, 37][depth as usize]);
     loop {
+        if watch && picker.quiets_next() {
+            watch = false;
+            bitlog::quiets(board, depth, alpha, ply, static_eval.unwrap(), search, engine, rep_stack, key, prev_move, cut_node, improving, tt_move, idx, &picker.maps, threats, &killers, counter_move, tt_pv);
+        }
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -3165,6 +3185,10 @@ fn quiescence(
     // what a fail-low node returns, as in negamax.
     let mut best = floor;
     if let Some(stand_pat) = static_eval {
+        if beta - alpha == 1 && beta.abs() < 20_000 && bitlog::pick(key, 4, 1501) {
+            let ce = engine.corr.apply(&corr_idx.unwrap(), scale_static_eval(board, raw_static_eval.unwrap(), &engine.search_params));
+            bitlog::value(board, 0, alpha, beta, beta, ply, stand_pat, ce, raw_static_eval.unwrap(), search, prev_move, false, tt_entry);
+        }
         if stand_pat >= beta {
             if stalemated(board, &mut search.move_buf) {
                 return 0;
@@ -3212,6 +3236,8 @@ fn quiescence(
         prefetch_captures(key, board, &picker, engine);
     }
 
+    let watch = !in_check && beta - alpha == 1 && beta.abs() < 20_000 && bitlog::pick(key, 5, 97);
+    let mut seen: Vec<[i16; 12]> = Vec::new();
     while let Some((mv, stage)) = picker.next(board, engine) {
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
@@ -3234,7 +3260,13 @@ fn quiescence(
             return 0;
         }
 
+        if watch {
+            seen.push(bitlog::item(engine, board, mv, alpha, score));
+        }
         if score >= beta {
+            if watch {
+                bitlog::captures(board, prev_move, static_eval.unwrap(), alpha, beta, ply, &seen);
+            }
             engine
                 .tt
                 .store(
@@ -3255,6 +3287,9 @@ fn quiescence(
         }
     }
 
+    if watch {
+        bitlog::captures(board, prev_move, static_eval.unwrap(), alpha_orig, beta, ply, &seen);
+    }
     // In check with every evasion pruned cannot happen (evasions are not
     // pruned), so best > -INF here unless the position had no moves.
     let best = if best == -INF { alpha } else { best };

@@ -1578,6 +1578,7 @@ fn uci_main() {
         if cmd == "ucinewgame" {
             board.set_startpos();
             engine.clear_for_new_game();
+            search::bitlog::new_root();
             continue;
         }
         if cmd.starts_with("setoption") {
@@ -1608,6 +1609,18 @@ fn uci_main() {
         }
         if cmd.starts_with("divide") {
             handle_divide(cmd, &mut board);
+            continue;
+        }
+        if let Some(a) = cmd.strip_prefix("bitlog ") {
+            search::bitlog::open(a, &engine);
+            continue;
+        }
+        if cmd == "bitlogstat" {
+            search::bitlog::report();
+            continue;
+        }
+        if let Some(a) = cmd.strip_prefix("policyf ") {
+            search::bitlog::policyf(a, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("selftest") {
