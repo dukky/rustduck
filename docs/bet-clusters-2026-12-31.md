@@ -50,3 +50,9 @@ families with twins; families without; single mistakes, as many as the families 
 Only if all three pass: a design for an arm at a tenth of the full scale.
 
 **Machine.** One small server, at most 8 hours with its match worker stopped, restarted by a trap.
+
+**Added 31 December, 20:30 UTC, before any result** (the owner wants fair tests that do not stop an idea for being marginal; this settles what happens between the bars, which stay):
+- Test 1: a middle game ratio of 1.5 to 3 is *marginal* and tests 2 and 3 go on. *Closed* only if its upper end is under 1.5 and `same` has shown that the instrument sees.
+- Test 2 a: under 30% with twins is closed only if the upper end is under 15%. Test 2 b keeps its stop, because its upper ends are part of it.
+- Test 3: *closed* if the upper end of the gain of families over ordinary positions is under 2% and the planted misunderstanding was learned; between that and the bar: marginal, with the sample that would settle it. Whether twins teach is the real question of this bet.
+- A small real effect is described as a candidate for the next bundle of net changes. Up to 14 server hours in all.
