@@ -4,7 +4,7 @@ Every candidate is checked with chance CHECK_SHARE, or when its forecast is over
 import sys, json, random, gzip, chess, time, os
 from common import *
 arm, out, seed, mn = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4]) * 1e6; share = float(sys.argv[5]) if len(sys.argv) > 5 else 1; start = sys.argv[6] if len(sys.argv) > 6 else 'r'
-rnd = random.Random(seed); f = E(); h = open(out, 'a', buffering=1); spent = 0.0; S = 5000; TURNS = 40 if start == 'r' else 4; WIDE, MARG = int(os.environ.get('WIDE', 5)), float(os.environ.get('MARG', .04))
+rnd = random.Random(seed); f = E(); h = open(out, 'a', buffering=1); spent = 0.0; S = 5000; TURNS = 40 if start == 'r' else 4; WIDE, MARG = int(os.environ.get('WIDE', 5)), float(os.environ.get('MARG', .04)); CAND = max(MARG, float(os.environ.get('CAND', 0)))
 FC = None
 if os.path.exists('forecast.py'):
     import forecast; FC = forecast.load(); LOW = float(os.environ.get('LOW', FC.low))
@@ -64,12 +64,12 @@ while spent < mn:
             c, m, sig = look(x); D.append((1 - es(c), u, x, c, m, sig))
         s += S * len(D)
         if not D: break
-        top = max(d[0] for d in D); D = [d for d in D if d[0] >= top - MARG and d[5]]
+        top = max(d[0] for d in D); D = [d for d in D if d[0] >= top - CAND and d[5]]
         if not D: spent += s; h.write(json.dumps({'waste': s, 'g': gid}) + '\n'); break
         if arm == 'O':
             R = [check(f, d[2].fen(), d[4]) for d in D]; k = max(range(len(D)), key=lambda i: (R[i]['d'], rnd.random())); d = D[k]
             emit(gid, 2 * t, t, d[2], d[3], d[4], d[5], S, R[k], {'all': [z['d'] for z in R], 'given': round(top - d[0], 4)})
         else:
             for d in D: emit(gid, 2 * t, t, d[2], d[3], d[4], d[5], s / len(D), None, {'cm': d[1], 'given': round(top - d[0], 4)})
-            d = max(D, key=lambda d: FC(d[5])) if arm == 'C' else rnd.choice(D)
+            D = [d for d in D if d[0] >= top - MARG] or D; d = max(D, key=lambda d: FC(d[5])) if arm == 'C' else rnd.choice(D)
         b = d[2]; b.push_uci(d[4])

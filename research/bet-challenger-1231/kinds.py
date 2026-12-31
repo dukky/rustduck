@@ -7,7 +7,7 @@ from sklearn.model_selection import GroupKFold
 from sklearn.metrics import roc_auc_score as auc
 d = sys.argv[1]; TH = json.load(open(sys.argv[2])); rng = np.random.default_rng(2)
 def cell(r): s = r['sig']; return int(np.digitize(s[9], [20, 36, 50]) * 6 + np.digitize(s[1], [.08, .22]) * 2 + (s[11] >= 3))
-A = {n: S(f'{d}/{n}') for n in TH if n != 'low'}
+A = {n: S(f'{d}/{n}') for n in TH if n != "low"}
 def conf(s, t): return (s.p >= t) & s.dist & (np.nan_to_num(s.j) >= .05)
 def hist(s, k, c=None): return np.bincount([cell(r) for r, q in zip(s.R, k) if q], None if c is None else c[s.g[k]], 24)
 def ess(a, g): a = (a + .25) / (a.sum() + 6); g = g / g.sum(); return 1 / (g * g / a).sum()
