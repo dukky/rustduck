@@ -206,7 +206,7 @@ pub(crate) mod tests {
         let pawns: Vec<_> = [true, false].into_iter().flat_map(|own| (1..7).flat_map(move |r| (0..8).map(move |f| (own, r as i32, f as i32)))).collect();
         let mut v = Vec::new();
         for (i, a) in pawns.iter().enumerate() {
-            v.extend(pawns[i + 1..].iter().filter(|b| (a.1, a.2) != (b.1, b.2) && (a.2 as i32 - b.2 as i32).abs() <= reach).map(|b| [*a, *b]));
+            v.extend(pawns[i + 1..].iter().filter(|b| (a.1, a.2) != (b.1, b.2) && (a.2 - b.2).abs() <= reach).map(|b| [*a, *b]));
         }
         v
     }
