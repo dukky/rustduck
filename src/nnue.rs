@@ -2182,7 +2182,7 @@ impl<L: Layout> NnueState<L> {
     pub(crate) fn evaluate_board(&self, board: &Board) -> i32 {
         let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
-        let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
+        let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None, std::ptr::null()) };
         let mut rel = self.rel.borrow_mut();
         let pawns = if pairs::ON { self.net.pairs().map(|p| (p, self.pairs.borrow_mut())) } else { None };
         let mut pawns = pawns.map(|(rows, mut cache)| {
@@ -2213,12 +2213,8 @@ impl<L: Layout> NnueState<L> {
         let more = pawns.as_mut().map_or([&crate::rel::Extra::ZERO as *const _; 2], |(rows, cache)| cache.sums(rows));
         let rel = rel.sums(self.top);
         let adds = Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] }));
-        let Some((rows, p, flips)) = first else { return self.evaluate_with(stm, pieces, adds) };
-        let sum = self.direct.borrow_mut().sums(rows, &p, flips, stm as usize);
-        head::with_scratch(|s| s.direct = sum);
-        let e = self.evaluate_with(stm, pieces, adds);
-        head::with_scratch(|s| s.direct = std::ptr::null());
-        e
+        let first = first.map_or(std::ptr::null(), |(rows, p, flips)| self.direct.borrow_mut().sums(rows, &p, flips, stm as usize));
+        self.evaluate_with(stm, pieces, adds, first)
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
@@ -2233,12 +2229,13 @@ impl<L: Layout> NnueState<L> {
     /// `evaluate_board` for a net without relations.
     #[cfg(test)]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
-        self.evaluate_with(stm, pieces, None)
+        self.evaluate_with(stm, pieces, None, std::ptr::null())
     }
 
-    /// `rel`: what relations and pawn pairs add to both perspectives, by colour.
+    /// `rel`: what relations and pawn pairs add to both perspectives, by colour. `first`: what pawn pairs add to the first
+    /// layer (`direct`), or null.
     #[inline(always)]
-    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<[Adds; 2]>) -> i32 {
+    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<[Adds; 2]>, first: *const [i16; head::H1]) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2279,7 +2276,13 @@ impl<L: Layout> NnueState<L> {
                     } else {
                         apply_delta_with::<L, true>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
                     };
+                    if direct::ON {
+                        sc.direct = first;
+                    }
                     let h = net.head.as_ref().expect("HEAD net without head").forward_scratch(b, sc);
+                    if direct::ON {
+                        sc.direct = std::ptr::null();
+                    }
                     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
                 });
             }
@@ -2289,7 +2292,10 @@ impl<L: Layout> NnueState<L> {
         drop(stack);
         self.materialise();
         let accs = &mut *self.accs.borrow_mut();
-        match rel {
+        if direct::ON {
+            head::with_scratch(|s| s.direct = first);
+        }
+        let e = match rel {
             None => evaluate_acc(net, &accs[self.top], stm, pieces),
             Some(r) => {
                 let acc = &mut accs[self.top];
@@ -2298,7 +2304,11 @@ impl<L: Layout> NnueState<L> {
                 [0, 1].map(|p| r[p].to(&mut acc.v[p], true));
                 e
             }
+        };
+        if direct::ON {
+            head::with_scratch(|s| s.direct = std::ptr::null());
         }
+        e
     }
 }
 
