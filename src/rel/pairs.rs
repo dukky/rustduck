@@ -211,15 +211,19 @@ struct Entry {
     pawns: Pawns,
     flip: u8,
 }
-/// Structures kept a perspective.
-const KEPT: usize = 256;
+/// Structures kept a perspective: 2 MB in all. On a server with 256 KB of L2, 64 and 256 were 1 to 2% slower.
+const KEPT: usize = 1024;
+
+/// How many of the entries used last are looked at for a start.
+const RECENT: usize = 4;
 
 /// The sums of the pawn structures seen lately, by perspective.
 pub(crate) struct Cache {
     /// `KEPT` for White, then as many for Black; empty for a net without pawn pairs.
     entries: HugeBuf<Entry>,
-    /// The entry used last by each perspective.
-    last: [usize; 2],
+    /// The entries used last by each perspective, each change of entry in the place of the oldest.
+    last: [[usize; RECENT]; 2],
+    next: [usize; 2],
 }
 
 impl Clone for Cache {
@@ -233,7 +237,7 @@ impl Cache {
     pub(crate) fn new(used: bool) -> Self {
         // SAFETY: all-zero is a valid `Entry`.
         let entries = unsafe { if used { crate::nnue::head::hot_table(2 * KEPT) } else { HugeBuf::zeroed(0) } };
-        Cache { entries, last: [0, KEPT] }
+        Cache { entries, last: [[0; RECENT], [KEPT; RECENT]], next: [0; 2] }
     }
 
     /// The sums of `p`, by perspective, whose squares are mirrored by `flips` (0 or 7). They stay as they are until the
@@ -248,7 +252,10 @@ impl Cache {
             if e.pawns != *p || e.flip != flips[persp] {
                 self.work_out(rows, p, persp, flips[persp], at);
             }
-            self.last[persp] = at;
+            if !self.last[persp].contains(&at) {
+                self.last[persp][self.next[persp]] = at;
+                self.next[persp] = (self.next[persp] + 1) % RECENT;
+            }
             let sum = &self.entries[at].sum as *const Extra;
             // Finding the relations comes first, long enough to hide these loads.
             prefetch(sum as *const u8);
@@ -257,13 +264,13 @@ impl Cache {
         })
     }
 
-    /// Fills entry `at`, starting from the entry used last or the one it takes the place of, if one of them has fewer
-    /// pawns elsewhere than there are pawns.
+    /// Fills entry `at`, starting from the most similar of those used last and the one it takes the place of, if it has
+    /// fewer pawns elsewhere than there are pawns.
     #[inline(never)]
     fn work_out(&mut self, rows: &Pairs, p: &Pawns, persp: usize, flip: u8, at: usize) {
         let changes = |old: &Pawns| (old[0] ^ p[0]).count_ones() + (old[1] ^ p[1]).count_ones();
         let (mut from, mut least) = (None, changes(&[0; 2]));
-        for i in [self.last[persp], at] {
+        for i in self.last[persp].into_iter().chain([at]) {
             let e = &self.entries[i];
             if e.flip == flip && changes(&e.pawns) < least {
                 (from, least) = (Some(i), changes(&e.pawns));
