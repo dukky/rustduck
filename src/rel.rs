@@ -23,6 +23,7 @@
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
 
+pub(crate) mod direct;
 pub(crate) mod pairs;
 
 use crate::bitboard::{king_attacks, BoardBB};
@@ -89,10 +90,11 @@ pub(crate) const fn is_rows(b: &[u8]) -> bool {
     b.len() >= HEADER && b[0] == MAGIC[0] && b[1] == MAGIC[1] && b[2] == MAGIC[2] && b[3] == MAGIC[3]
 }
 
-/// Whether a file of rows of `cols` columns can be this long: relations alone, or with pawn pairs.
+/// Whether a file of rows of `cols` columns can be this long: relations alone, or with pawn pairs for the accumulators
+/// (`pairs`) or for the first layer (`direct`).
 const fn known_len(bytes: usize, cols: usize) -> bool {
     let relations = HEADER + ROWS * cols;
-    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::set_of((bytes - relations) / cols).is_some()
+    bytes == relations || bytes == relations + direct::BYTES || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::set_of((bytes - relations) / cols).is_some()
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
@@ -283,6 +285,8 @@ pub(crate) struct Rows {
     w: HugeBuf<Line>,
     /// Those of the pawn pairs, if the net has them.
     pub(crate) pairs: Option<pairs::Pairs>,
+    /// Those that feed the first layer.
+    pub(crate) direct: Option<Box<direct::Direct>>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -308,7 +312,8 @@ impl Rows {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
-        if rows < ROWS || b.len() != HEADER + rows * cols || !known_len(b.len(), cols) {
+        let direct = rows == ROWS && b.len() == HEADER + rows * cols + direct::BYTES;
+        if rows < ROWS || !direct && b.len() != HEADER + rows * cols || !known_len(b.len(), cols) {
             return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows alone or with pawn pairs", b.len()));
         }
         if !ON || cols != COLS {
@@ -356,6 +361,11 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
+        let (b, more) = if direct { b.split_at(ROWS * COLS) } else { (b, &[][..]) };
+        if direct && !direct::ON {
+            return Err("this engine was built without pawn pairs for the first layer, which the net has: build it with this net (make EVALFILE=...)".into());
+        }
+        let direct = direct.then(|| Box::new(direct::Direct::from_bytes(more)));
         let pairs = if b.len() == ROWS * COLS {
             None
         } else if pairs::ON {
@@ -363,7 +373,7 @@ impl Rows {
         } else {
             return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
         };
-        Ok(Rows { w, pairs })
+        Ok(Rows { w, pairs, direct })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).

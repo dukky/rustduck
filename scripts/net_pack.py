@@ -33,11 +33,24 @@ REL_ROWS = 75040
 PAIR_ROWS = {"near": 906, "files": 1488}
 REL_ROW_COUNTS = (REL_ROWS, REL_ROWS + 55296, *(REL_ROWS + n for n in PAIR_ROWS.values()))
 REL_WIDTHS = (256, 512)
+# --pawns-direct (docs/pawn-pairs-speed.md): 2 x 906 rows of 16 i16 behind the relation rows; in the trainer's `.thr` file they
+# follow the 768 + 1,048 rows of --threats and --pawns.
+THREAT_ROWS = 14616
+DIRECT_AT = 2 * 16 * (768 + 1048)
+DIRECT_BYTES = 2 * 16 * 2 * PAIR_ROWS["near"]
 REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, zero, columns, rows, Adler-32 of the net and the rows
 
 
-def rows_to_engine(raw, net):
-    """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes)."""
+def direct_rows(thr):
+    """The rows for the head's first layer (--pawns-direct) of the trainer's `.thr` file: the engine's form."""
+    if len(thr) != 2 * 16 * THREAT_ROWS:
+        raise ValueError(f"{len(thr)} bytes are not {THREAT_ROWS} rows of 16 i16")
+    return thr[DIRECT_AT : DIRECT_AT + DIRECT_BYTES]
+
+
+def rows_to_engine(raw, net, direct=b""):
+    """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes); behind them
+    `direct_rows`, if any."""
     shape = [(n, c) for n in REL_ROW_COUNTS for c in REL_WIDTHS if len(raw) == 2 * n * c]
     if not shape:
         raise ValueError(f"{len(raw)} bytes are not {' or '.join(map(str, REL_ROW_COUNTS))} relation rows of {' or '.join(map(str, REL_WIDTHS))} i16")
@@ -48,7 +61,9 @@ def rows_to_engine(raw, net):
         v.byteswap()
     if min(v) < -127 or max(v) > 127:
         raise ValueError(f"relation rows go from {min(v)} to {max(v)}, beyond 127: train with --rel-clip 127")
-    body = array.array("b", v).tobytes()
+    if len(direct) not in (0, DIRECT_BYTES) or direct and count != REL_ROWS:
+        raise ValueError("rows for the first layer: not all, or together with pawn pairs for the accumulators")
+    body = array.array("b", v).tobytes() + direct
     return REL_HEADER.pack(REL_MAGIC, 1, 0, cols, count, zlib.adler32(body, zlib.adler32(net))) + body
 
 
@@ -56,11 +71,11 @@ def rows_to_trainer(rows, net):
     """The reverse; checks that they belong to `net`."""
     magic, version, zero, cols, n, check = REL_HEADER.unpack_from(rows)
     body = rows[REL_HEADER.size:]
-    if (magic, version, zero) != (REL_MAGIC, 1, 0) or n not in REL_ROW_COUNTS or len(body) != n * cols:
+    if (magic, version, zero) != (REL_MAGIC, 1, 0) or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
         raise ValueError("not a file of relation rows")
     if zlib.adler32(body, zlib.adler32(net)) != check:
         raise ValueError("these relation rows belong to another net")
-    v = array.array("h", array.array("b", body))
+    v = array.array("h", array.array("b", body[: n * cols]))
     if sys.byteorder != "little":
         v.byteswap()
     return v.tobytes()
@@ -68,8 +83,8 @@ def rows_to_trainer(rows, net):
 
 def split_joined(data):
     """(net, engine rows or None) of a net file."""
-    for count, cols in ((n, c) for n in REL_ROW_COUNTS for c in REL_WIDTHS):
-        at = len(data) - REL_HEADER.size - count * cols
+    for count, cols, more in ((n, c, m) for n in REL_ROW_COUNTS for c in REL_WIDTHS for m in (0, DIRECT_BYTES)):
+        at = len(data) - REL_HEADER.size - count * cols - more
         if at > 0 and data[at:at + 4] == REL_MAGIC:
             return data[:at], data[at:]
     return data, None
@@ -101,9 +116,12 @@ def main():
     ap.add_argument("--kb", type=int, help="king buckets x expert bands (e.g. 16, or 64 for kb16m-e4/s4)")
     ap.add_argument("--unpack", action="store_true")
     ap.add_argument("--rel", help="write the relation rows here, not behind the net (empty file: there are none)")
+    ap.add_argument("--direct", metavar="THR", help="the trainer's `.thr` file of a net trained with --pawns-direct: its rows follow the relation rows")
     a = ap.parse_args()
     try:
         data, rows = read_net(a.src)
+        if a.direct and (rows is None or a.unpack):
+            sys.exit("--direct needs a net with relation rows, and packs only")
     except ValueError as e:
         sys.exit(f"{a.src}: {e}")
 
@@ -111,7 +129,7 @@ def main():
         rel = b""
         if rows is not None and not a.unpack:
             try:
-                rel = rows_to_engine(rows, net)
+                rel = rows_to_engine(rows, net, direct_rows(open(a.direct, "rb").read()) if a.direct else b"")
             except ValueError as e:
                 sys.exit(f"{a.src}: {e}")
         with open(a.dst, "wb") as f:

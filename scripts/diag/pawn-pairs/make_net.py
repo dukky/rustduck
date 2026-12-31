@@ -13,14 +13,19 @@ KB, HIDDEN = 64, 1024
 ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("--most", type=int, default=0)
+ap.add_argument("--direct", action="store_true", help="rows for the head's first layer instead (--pawns-direct), up to N / 8192; with --trainer, a third file OUT.thr")
 ap.add_argument("--set", choices=("near", "files"), default="near")
 ap.add_argument("--trainer", action="store_true")
 a = ap.parse_args()
 net = open("net/nnue.bin", "rb").read()
 rel = net_pack.rows_to_trainer(open("net/rel.bin", "rb").read(), net)
 rng = random.Random(1)
-n = net_pack.PAIR_ROWS[a.set] * 512
-rel += array.array("h", (rng.randint(-a.most, a.most) for _ in range(n)) if a.most else bytes(2 * n)).tobytes()
+n = net_pack.DIRECT_BYTES // 2 if a.direct else net_pack.PAIR_ROWS[a.set] * 512
+# The trainer rounds the first layer's weights to 1/64: 128 of 8,192.
+unit = 128 if a.direct else 1
+new = array.array("h", (unit * rng.randint(-a.most // unit, a.most // unit) for _ in range(n)) if a.most else bytes(2 * n)).tobytes()
+if not a.direct:
+    rel += new
 if a.trainer:
     # The plain form: the trainer takes a compact net only without relations.
     assert net[:4] == net_pack.MAGIC and not any(net[5:8])
@@ -28,5 +33,9 @@ if a.trainer:
     ft = array.array("h", (v << net[4] for v in array.array("b", net[8:n])))
     open(a.out, "wb").write(ft.tobytes() + net[n:])
     open(a.out + ".rel", "wb").write(rel)
+    if a.direct:
+        t = bytearray(2 * 16 * net_pack.THREAT_ROWS)
+        t[net_pack.DIRECT_AT : net_pack.DIRECT_AT + len(new)] = new
+        open(a.out + ".thr", "wb").write(t)
 else:
-    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net))
+    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b""))

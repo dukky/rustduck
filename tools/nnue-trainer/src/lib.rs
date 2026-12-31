@@ -755,7 +755,11 @@ pub const PAWN_BASE: usize = 768;
 pub const WIDE_BASE: usize = PAWN_BASE + pawns::FEATURES;
 pub const THREAT_FEATURES: usize = WIDE_BASE + wide::FEATURES;
 
-/// Bit 0 = `--threats`, 1 = `--pawns`, 2 = `--pawn-control`, 3 = `--wide`.
+/// First row of `--pawns-direct` (`pairs::push`): the block of `--wide`, which it excludes, so that no file changes its size.
+pub const DIRECT_BASE: usize = WIDE_BASE;
+const _: () = assert!(pairs::DIRECT <= wide::FEATURES);
+
+/// Bit 0 = `--threats`, 1 = `--pawns`, 2 = `--pawn-control`, 3 = `--wide`, 4 = `--pawns-direct`.
 static ROWS_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 #[inline(always)]
@@ -986,6 +990,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     }
     if rows_mode() & 8 != 0 {
         wide::push(r, mirror, &mut s);
+    }
+    if rows_mode() & 16 != 0 {
+        (s.rec, s.mirror, s.kflip) = (*r, mirror, [ctx[0].1 as u8, ctx[1].1 as u8]);
+        pairs::push(&mut s);
     }
     if rows_mode() & 6 != 0 {
         pawns::push(r, mirror, rows_mode() & 2 != 0, &mut s);
@@ -3613,9 +3621,9 @@ fn head_args(args: Vec<String>) -> Vec<String> {
     out
 }
 
-/// `--threats`, `--pawns`, `--pawn-control`, `--wide` (no value) for every subcommand, taken out of the args.
+/// `--threats`, `--pawns`, `--pawn-control`, `--wide`, `--pawns-direct` (no value) for every subcommand, taken out of the args.
 fn threat_args(args: Vec<String>) -> Vec<String> {
-    const FLAGS: [&str; 4] = ["--threats", "--pawns", "--pawn-control", "--wide"];
+    const FLAGS: [&str; 5] = ["--threats", "--pawns", "--pawn-control", "--wide", "--pawns-direct"];
     let (on, mut rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
     // `--rel kinds|full`, `--rel-width W` and `--rel-clip C` (`rel.rs`).
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
@@ -3636,6 +3644,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     pairs::set(set);
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
+    assert!(rows_mode() & 24 != 24, "--pawns-direct and --wide exclude each other");
     rest
 }
 

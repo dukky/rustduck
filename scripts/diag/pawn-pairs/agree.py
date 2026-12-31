@@ -3,7 +3,8 @@
 
     python3 scripts/diag/pawn-pairs/agree.py WORKDIR
 
-The embedded net with pawn-pair rows of zeros and of random values (nothing is trained), either set; 2,000 positions from
+The embedded net with pawn-pair rows of zeros and of random values (nothing is trained), either set, and with those
+for the first layer (--pawns-direct); 2,000 positions from
 random games. The engine's come from its test `agreement`, the trainer's from `fen-eval`. Run from the repository root."""
 import os, subprocess, sys
 
@@ -13,10 +14,10 @@ run = lambda *a, **k: subprocess.run(a, check=True, capture_output=True, text=Tr
 target = os.environ.get("CARGO_TARGET_DIR")
 trainer = f"{target}/release/nnue-trainer" if target else "tools/nnue-trainer/target/release/nnue-trainer"
 run("cargo", "build", "--release", "--manifest-path", "tools/nnue-trainer/Cargo.toml")
-for kind in ("near", "files"):
+for kind in ("near", "files", "direct"):
     values = {}
-    for name, most in (("zero", 0), ("random", 40)):
-        make = [sys.executable, "scripts/diag/pawn-pairs/make_net.py", "--set", kind, "--most", str(most)]
+    for name, most in (("zero", 0), ("random", 1280 if kind == "direct" else 40)):
+        make = [sys.executable, "scripts/diag/pawn-pairs/make_net.py", *(["--direct"] if kind == "direct" else ["--set", kind]), "--most", str(most)]
         run(*make, f"{work}/engine.bin")
         run(*make, f"{work}/trainer.bin", "--trainer")
         out = run("cargo", "test", "--release", "rel::pairs::tests::agreement", "--", "--ignored", "--nocapture", env=dict(os.environ, PAIRS_NET=f"{work}/engine.bin"))
@@ -24,7 +25,7 @@ for kind in ("near", "files"):
         with open(f"{work}/fens.txt", "w") as f:
             f.writelines(x[0].strip() + "\n" for x in lines)
         out = run(trainer, "fen-eval", "--net", f"{work}/trainer.bin", "--fens", f"{work}/fens.txt", "--head", "pairwise-skip", "--buckets", "8",
-                  "--king-buckets", "kb64-a", "--rel", "full", "--rel-width", "512", "--pawn-pairs", kind)
+                  "--king-buckets", "kb64-a", "--rel", "full", "--rel-width", "512", *(["--pawns-direct"] if kind == "direct" else ["--pawn-pairs", kind]))
         engine, theirs = [float(x[1]) for x in lines], [float(x.rsplit("|", 1)[1]) for x in out.splitlines() if "|" in x]
         assert len(engine) == len(theirs) == 2000, (len(engine), len(theirs))
         # The engine stops at 20,000 centipawns.

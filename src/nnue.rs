@@ -36,7 +36,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::hugemem::HugeBuf;
-use crate::rel::{pairs, Adds};
+use crate::rel::{direct, pairs, Adds};
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
@@ -1509,6 +1509,12 @@ impl Network {
         self.rel.as_ref()?.pairs.as_ref()
     }
 
+    /// The rows of the pawn pairs that feed the first layer (`crate::rel::direct`).
+    #[inline(always)]
+    pub(crate) fn direct(&self) -> Option<&direct::Direct> {
+        self.rel.as_ref()?.direct.as_deref()
+    }
+
     /// Both accumulators from scratch, with what the relations and the pawn pairs add.
     #[cfg(test)]
     pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
@@ -1911,6 +1917,7 @@ pub(crate) struct NnueState<L: Layout = Active> {
     cache: RefCell<HugeBuf<CacheEntry>>,
     rel: RefCell<crate::rel::State>,
     pub(crate) pairs: RefCell<pairs::Cache>,
+    pub(crate) direct: RefCell<direct::Cache>,
     _layout: PhantomData<L>,
 }
 
@@ -1934,6 +1941,7 @@ impl<L: Layout> NnueState<L> {
         let mut s = Self {
             rel: RefCell::new(crate::rel::State::new(net.rel.is_some())),
             pairs: RefCell::new(pairs::Cache::new(net.pairs().is_some())),
+            direct: RefCell::new(direct::Cache::new(net.direct().is_some())),
             net,
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
@@ -2181,6 +2189,12 @@ impl<L: Layout> NnueState<L> {
             cache.request(rows, &pairs::pawns(&board.bb), self.stack.borrow()[self.top].ctx.map(|k| k.flip));
             (rows, cache)
         });
+        let first = if direct::ON { self.net.direct() } else { None };
+        let first = first.map(|rows| {
+            let (p, flips) = (pairs::pawns(&board.bb), self.stack.borrow()[self.top].ctx.map(|k| k.flip));
+            self.direct.borrow_mut().request(&p, flips, stm as usize);
+            (rows, p, flips)
+        });
         {
             let stack = self.stack.borrow();
             let m = &stack[self.top];
@@ -2198,7 +2212,13 @@ impl<L: Layout> NnueState<L> {
         }
         let more = pawns.as_mut().map_or([&crate::rel::Extra::ZERO as *const _; 2], |(rows, cache)| cache.sums(rows));
         let rel = rel.sums(self.top);
-        self.evaluate_with(stm, pieces, Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] })))
+        let adds = Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] }));
+        let Some((rows, p, flips)) = first else { return self.evaluate_with(stm, pieces, adds) };
+        let sum = self.direct.borrow_mut().sums(rows, &p, flips, stm as usize);
+        head::with_scratch(|s| s.direct = sum);
+        let e = self.evaluate_with(stm, pieces, adds);
+        head::with_scratch(|s| s.direct = std::ptr::null());
+        e
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.

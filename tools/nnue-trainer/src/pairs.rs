@@ -15,7 +15,7 @@
 //! the other side. The pairs (a, b), a < b, of a set are numbered in ascending
 //! order of a, then b. The engine's `rel::pairs` does the same.
 
-use super::{attacks::boards, Sample};
+use super::{attacks::boards, Sample, DIRECT_BASE, MAX_THREATS};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::OnceLock;
 
@@ -70,7 +70,30 @@ pub fn rows() -> usize {
 /// Calls `f(number of the pair, [row for the side to move, for the opponent])`
 /// for every pair of `s`; `flip` = the square flip of each perspective.
 /// Returns how many there are.
-pub fn each(s: &Sample, flip: [usize; 2], mut f: impl FnMut(usize, [usize; 2])) -> usize {
+pub fn each(s: &Sample, flip: [usize; 2], f: impl FnMut(usize, [usize; 2])) -> usize {
+    each_of(&table().0, s, flip, f)
+}
+
+/// Rows of `--pawns-direct`: each pair of `near`, for kings on the same half of the files (as each side sees them), and
+/// for kings on different ones.
+pub const DIRECT: usize = 2 * 906;
+
+/// `--pawns-direct`: appends to `s.t` the pairs of `near` as the side to move sees them. Their rows add to the head's
+/// first layer, not to the accumulators.
+pub(crate) fn push(s: &mut Sample) {
+    static T: OnceLock<Vec<[u16; PAWNS]>> = OnceLock::new();
+    let base = DIRECT_BASE + if s.kflip[0] == s.kflip[1] { 0 } else { DIRECT / 2 };
+    let (mut t, mut n) = (s.t, s.nt);
+    each_of(T.get_or_init(|| number(false).0), s, super::rel::flips(s), |_, r| {
+        if n < MAX_THREATS {
+            t[n] = (base + r[0]) as u16;
+            n += 1;
+        }
+    });
+    (s.t, s.nt) = (t, n);
+}
+
+fn each_of(t: &[[u16; PAWNS]], s: &Sample, flip: [usize; 2], mut f: impl FnMut(usize, [usize; 2])) -> usize {
     let bb = boards(&s.rec);
     let stm = (s.rec[27] == 1) as usize;
     let mut own = [[0usize; 2]; 16];
@@ -84,7 +107,7 @@ pub fn each(s: &Sample, flip: [usize; 2], mut f: impl FnMut(usize, [usize; 2])) 
             n += 1;
         }
     }
-    let (t, mut k) = (&table().0, 0);
+    let mut k = 0;
     for i in 1..n {
         for j in 0..i {
             let r = [0, 1].map(|p| t[own[i][p]][own[j][p]]);
@@ -100,6 +123,25 @@ pub fn each(s: &Sample, flip: [usize; 2], mut f: impl FnMut(usize, [usize; 2])) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--pawns-direct` against the fixture, which a script of its own made.
+    #[test]
+    fn direct() {
+        for line in include_str!("../../../scripts/diag/pawn-pairs/fixture.txt").lines() {
+            let parts: Vec<&str> = line.split('|').collect();
+            let r = crate::encode(&format!("{} | 0 | 0.5", parts[0].trim())).unwrap();
+            let bb = boards(&r);
+            let stm = (r[27] == 1) as usize;
+            let mut s = Sample::BLANK;
+            (s.rec, s.kflip) = (r, [stm, 1 - stm].map(|c| if bb[c][5].trailing_zeros() % 8 >= 4 { 7 } else { 0 }));
+            push(&mut s);
+            let base = DIRECT_BASE + if s.kflip[0] == s.kflip[1] { 0 } else { 906 };
+            let mut got: Vec<usize> = s.t[..s.nt].iter().map(|&t| t as usize - base).collect();
+            got.sort_unstable();
+            let want: Vec<usize> = parts[1].split_whitespace().map(|x| x.parse().unwrap()).collect();
+            assert_eq!(got, want, "{line}");
+        }
+    }
 
     #[test]
     fn numbers() {

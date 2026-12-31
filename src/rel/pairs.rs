@@ -20,7 +20,7 @@ use crate::nnue::head::lane;
 use crate::nnue::H;
 
 /// Whether this build knows pawn pairs: the embedded net has them (tests always do).
-pub(crate) const ON: bool = EMBEDDED.len() > HEADER + ROWS * COLS || cfg!(test);
+pub(crate) const ON: bool = EMBEDDED.len() > HEADER + ROWS * COLS && EMBEDDED.len() != HEADER + ROWS * COLS + super::direct::BYTES || cfg!(test);
 /// How far behind the lanes that relations add to (`Extra::at`) those of the pawn pairs are.
 pub(super) const RIGHT: usize = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
 
@@ -31,12 +31,12 @@ pub(crate) fn pawns(b: &BoardBB) -> Pawns {
     [0, 1].map(|c| b.pieces[c][crate::PieceType::Pawn as usize])
 }
 /// A pawn is a number: its square less 8, and 48 more for the other side's.
-const PAWNS: usize = 96;
+pub(super) const PAWNS: usize = 96;
 /// Pairs that 16 pawns can form.
 const MOST: usize = 120;
 
 /// Whether pawns `a` < `b` make a pair of the set `near` or, with `all`, `files`.
-const fn counts(a: usize, b: usize, all: bool) -> bool {
+pub(super) const fn counts(a: usize, b: usize, all: bool) -> bool {
     let (ra, rb) = (a % 48 / 8, b % 48 / 8);
     let files = (a % 8).abs_diff(b % 8);
     if files > 1 || a % 48 == b % 48 {
@@ -62,7 +62,7 @@ const fn count(all: bool) -> usize {
     n
 }
 /// Pairs of the sets `near` and `files`.
-const PAIRS: [usize; 2] = [count(false), count(true)];
+pub(super) const PAIRS: [usize; 2] = [count(false), count(true)];
 
 /// The set of a file with `rows` rows behind those of the relations: 0 `near`, 1 `files`.
 pub(super) const fn set_of(rows: usize) -> Option<usize> {

@@ -208,7 +208,7 @@ pub fn fill(s: &Sample, out: &mut Rels) {
 }
 
 /// Square flip of each perspective: its own flips on top of `mirror`.
-fn flips(s: &Sample) -> [usize; 2] {
+pub(crate) fn flips(s: &Sample) -> [usize; 2] {
     let stm = (s.rec[27] == 1) as usize;
     let files = if s.mirror { 7 } else { 0 };
     [0, 1].map(|p| (if stm ^ p == 1 { 56 } else { 0 }) ^ files ^ s.kflip[p] as usize)
