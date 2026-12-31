@@ -174,6 +174,10 @@ pub(super) fn enter(board: &Board, ply: usize, prev: Option<Move>) {
 }
 
 fn at(s: &State, board: &Board, threats: u64, ply: usize) -> At {
+    // Quiescence orders its evasions by the main table alone.
+    if ply == usize::MAX {
+        return At { side: color_index(board.side_to_move), threats, r1: NONE, r2: NONE };
+    }
     At { side: color_index(board.side_to_move), threats, r1: s.rows[ply + 1], r2: s.rows[ply] }
 }
 
@@ -182,8 +186,7 @@ pub(super) fn score_lists(board: &Board, threats: u64, prev: Option<Move>, ply: 
     let Some(s) = state() else { return false };
     if let Some(l) = s.live {
         let a = at(s, board, threats, ply);
-        debug_assert!(a.r1 == cont_row(board, prev).map_or(NONE, |r| r as u32));
-        let _ = prev;
+        assert!(a.r1 == cont_row(board, prev).map_or(NONE, |r| r as u32));
         let mut k = [0usize; 2];
         for mv in quiets.drain(..) {
             let (f, score) = s.arms[l].score(&a, n, board, mv);

@@ -947,7 +947,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
-            ply: 0,
+            ply: usize::MAX,
         };
 
         let b = &mut **picker.bufs;
@@ -2550,6 +2550,7 @@ fn negamax_body(
                 }
             }
         }
+        hsum::fresh(); // left by a quiescence node's quiets
         let Some((mv, stage)) = picker.next(board, engine) else {
             break;
         };
