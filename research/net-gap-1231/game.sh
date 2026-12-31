@@ -1,6 +1,7 @@
 #!/bin/bash
 # game.sh ARM NODES ROUNDS START: our search with another evaluation (or a mode of it) against today's engine; both colours, games/ARM@NODES-START.pgn
 # ARM: engine[+mode], e.g. triumviratus-9.0, triumviratus-9.0+in:mid, rd+self:1.1; bin:NEW:OLD plays two of our own programs.
+[ -z "$Q" ] && [ -s ~/netgap/queue.txt ] && exec bash ~/netgap/run6.sh  # the large server went over to a queue while run2.sh was playing
 cd ~/netgap; a=$1; n=$2; r=$3; s=$4; mkdir -p games wrap; B=eng/plain; W=wrap/$a
 o=games/$a@$n-$s; [ -s "$o.done" ] && exit 0  # so an interrupted batch is played again from its start
 case $a in

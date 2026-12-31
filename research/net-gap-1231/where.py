@@ -39,10 +39,10 @@ def f(fen):
     k = sum(b.is_pinned(c, s) for c in (True, False) for s in chess.SquareSet(b.occupied_co[c])); r["pinned men"] = "0" if k == 0 else "1" if k == 1 else "2+"
     return r
 if __name__ == "__main__":
-    KJ = judge_scale()
+    KJ = judge_scale(); BASE = os.environ.get("BASE", "rd")  # whose error the others are compared with
     for p in ("lc0", "games"):
         d = load(p); T = (sig(d["a"], KJ[0]) + sig(d["b"], KJ[1])) / 2; Q = d["kind"] == "Q"; E = {}
-        for e in ["rd"] + sys.argv[1:]:
+        for e in [BASE] + sys.argv[1:]:
             v = np.array([float(x) for x in open(f"st/{p}/{e}").read().split()]); v *= 100 if np.abs(v).mean() < 20 else 1; x = np.empty(len(T))
             for h in (0, 1): m = Q & (d["half"] != h); i = d["half"] == h; x[i] = sig(v[i], fit(v[m], T[m]))
             E[e] = 1e4 * (x - T) ** 2
@@ -53,8 +53,8 @@ if __name__ == "__main__":
         for k in R[0]:
             col = np.array([r[k] for r in R]); base = Q if k != "quiet" else np.ones(len(T), bool)
             for g in sorted(set(col)):
-                m = (col == g) & base; o = E["rd"][m].mean(); c = []
+                m = (col == g) & base; o = E[BASE][m].mean(); c = []
                 if m.sum() < 100: continue
                 for e in sys.argv[1:]:
-                    x = E[e] - E["rd"]; lo, hi = boot(x[m], d["game"][m]); c.append(f"{100 * x[m].mean() / o:+.0f}% [{100 * lo / o:+.0f}, {100 * hi / o:+.0f}] {100 * x[m].sum() / x[base].sum():.0f}%")
+                    x = E[e] - E[BASE]; lo, hi = boot(x[m], d["game"][m]); c.append(f"{100 * x[m].mean() / o:+.0f}% [{100 * lo / o:+.0f}, {100 * hi / o:+.0f}] {100 * x[m].sum() / x[base].sum():.0f}%")
                 print(f"| {k} | {g} | {100 * m.sum() / base.sum():.0f}% | {o:.0f} | " + " | ".join(c) + " |")
