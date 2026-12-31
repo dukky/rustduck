@@ -2,7 +2,7 @@
 
 Bet 5, "learn on destinations", from [the note on where search pays](where-search-pays-2026-12-31.md). **The rules below were written before any number was seen.**
 
-# Changes before any result (31 December, 21:00 UTC)
+# Changes before any result (31 December, 20:20 UTC)
 
 The owner passed on the author's own text. Two questions are kept apart; a "no" to the first does not close the second.
 
@@ -14,9 +14,9 @@ The owner passed on the author's own text. Two questions are kept apart; a "no" 
 **Question 2: a bitboard net by itself, as far as time is left.** Circuits chosen in the same way but on top of material alone (piece values by phase), with the layer of 32: 12, 24, 48 and 96 combinations. Beside them, on the same positions with the same number of steps, plain piece-square nets with 16, 64 and 256 columns; today's net; the net before attack inputs; the hand-written evaluation. Losses on T and J; nanoseconds measured, or counted from operations where no code exists.
 Bar: worth a training run of its own if at about equal nanoseconds a circuit has a lower loss on T than the piece-square net of that cost, for at least two sizes, **and** the line of log loss (above today's net) against log cost reaches the old net within today's cost of an evaluation. Otherwise: not supported by this pilot, which is not the same as closed, since greedy choice is weaker than training by gradient.
 
-**Three verdicts (20:35 UTC, still before any result; asked for by the owner for all bets).** PASS: the bar. CLOSED: the upper end below 1% beyond the base, both instrument checks passed. MARGINAL: all between. A readout chosen greedily on a frozen net understates what a net trained with the masks could draw from them, so 1 to 3% that clearly beats `mob` and `broken` is marginal and leads to the design of a training arm at one tenth of the full scale, not to a close. This replaces the line "Closed" below.
+**Three verdicts (20:27 UTC, still before any result; asked for by the owner for all bets).** PASS: the bar. CLOSED: the upper end below 1% beyond the base, both instrument checks passed. MARGINAL: all between. A readout chosen greedily on a frozen net understates what a net trained with the masks could draw from them, so 1 to 3% that clearly beats `mob` and `broken` is marginal and leads to the design of a training arm at one tenth of the full scale, not to a close. This replaces the line "Closed" below.
 
-**The machine (21:10 UTC; no gain of any arm had been looked at).** From the owner: vectors, not single 64-bit words. So the budget is counted in *boards*, 48 a set (24 combinations, two sides): 6 registers of AVX-512, 12 of AVX2, 24 of NEON, and 288 counts. A second way to spend it:
+**The machine (20:33 UTC; no gain of any arm had been looked at).** From the owner: vectors, not single 64-bit words. So the budget is counted in *boards*, 48 a set (24 combinations, two sides): 6 registers of AVX-512, 12 of AVX2, 24 of NEON, and 288 counts. A second way to spend it:
 - New arm **`wide`**: 6 *families* instead of 24 single questions. A family is one combination with a wild literal that stands for knight, bishop, rook and queen in turn, for both sides: eight boards in one register, the same gates for all. Up to three layers as in `deep`. Its control is `brokenwide`.
 - The bar is judged on whichever of `deep` and `wide` is better on *tune*, against its own broken control.
 - Gates: AND with negations is enough for the choice, because the readout is linear in the counts and count(A or B) = count(A) + count(B) - count(A and B). When compiled, two of them make one three-input instruction (VPTERNLOG) on AVX-512. Gates **and** longest chain are reported for each set; prices are measured in the engine, on AVX-512 only if such a machine is granted.
