@@ -1,6 +1,6 @@
-"""teach.py DIR: question 3. Training sets from the measured streams, a correction on the frozen net's inner numbers, tested on untouched rating-game turns against the judges.
-Sets (each from the same node budget B, streams cut there): T challenger triples (before the mistake, after the wrong move, after the better one); D the same from R+; P self-play positions, as many, each with a label of the same mean cost; TA, DA every position the two streams labelled, 5,000-node ones too;
-TP half T, half P. P/2 and P/4 give the learning curve of the ordinary set (four times P costs too much). Positions in check, with a capture or promotion as best move, or a mate score are left out everywhere."""
+"""teach.py DIR: question 3 in its reduced form. Training sets from the measured streams, a correction on the frozen net's inner numbers, tested on rating-game turns of other openings against the judges (pos.tsv, s1.* of bet-mistakes-1231 in mist/).
+T: distinct flagged mistakes of the challenger as triples (the turn, after the wrong move, after the better one); D the same from R+; TA, DA: everything the two streams scored, 5,000-node looks included; all from one budget. P: self-play with deep labels, and Tq, Dq: triples from streams cut at P's budget.
+Positions in check, with a capture or promotion as best move, or a mate score are left out everywhere. The planned full version is in the history of this file."""
 import sys, json, glob, os, subprocess, zlib, numpy as np, chess
 from distinct import load
 d = sys.argv[1]; K = 142; rng = np.random.default_rng(3); sgm = lambda x: 1 / (1 + np.exp(-np.clip(np.asarray(x, float), -40 * K, 40 * K) / K)); lg = lambda x, k: 1 / (1 + np.exp(-np.asarray(x, float) / k))
@@ -62,15 +62,17 @@ def mlp(s, y, V, yv, outs):
 if __name__ == '__main__':
     SC, SD = stream('C'), stream('Rp'); B = min(SC[-1][0], SD[-1][0]); T, D = triples(SC, B), triples(SD, B); TA, DA = triples(SC, B, True), triples(SD, B, True)
     if len(sys.argv) > 2 and sys.argv[2] == 'count': print(f'budget {B / 1e6:.0f}M, positions T {len(T)} D {len(D)}, label nodes for P {B / len(T) - 5000:.0f}'); sys.exit()
-    PP = [r for f in sorted(glob.glob(d + '/P.*')) for r in map(json.loads, open(f)) if 'P' in r]; PP = [x for x in [(r['g'], r['fen'], r['v'], r['b']) for r in PP] if quiet(x[1], x[3], x[2])]; Pt = [r for r in map(json.loads, open(d + '/Pt')) if 'P' in r]; Pt = [x for x in [(r['g'], r['fen'], r['v'], r['b']) for r in Pt] if quiet(x[1], x[3], x[2])]
+    PR = lambda *k: [x for x in [(r['g'], r['fen'], r['v'], r['b']) for i in k for r in map(json.loads, open(f'{d}/P.{i}')) if 'P' in r] if quiet(x[1], x[3], x[2])]; PP, Pt = PR(1, 2, 3), PR(4); BP = B * sum(sum(1 for _ in open(f'{d}/P.{i}')) for i in (1, 2, 3)) * 215222 / B
+    TQ, DQ = triples(SC, BP), triples(SD, BP)
     GV = [(r['g'], r['fen'], r['v'], r['b']) for _, r in stream('G') if 'd' in r]; GV = [x for x in GV if quiet(x[1], x[3], x[2])]
-    TT = [r for a in range(4) for r in map(json.loads, open(f'test.{a}'))]; tq = np.array([quiet(r['fen'], r['pb'], r['p']) and quiet(r['fen'], r['ob'], r['o']) for r in TT]); X = [(r['g'], r['fen'], 0, '') for r in TT]; Y = (lg([r['p'] for r in TT], 82) + lg([r['o'] for r in TT], 88)) / 2
-    keyt = {' '.join(r['fen'].split()[:2]) for r in TT}; cut = lambda S: [x for x in S if ' '.join(x[1].split()[:2]) not in keyt]; T, D, TA, DA, PP = map(cut, (T, D, TA, DA, PP))
+    from collections import defaultdict
+    PO = {int(l.split('\t')[0]): l.rstrip('\n').split('\t') for l in open('mist/pos.tsv')}; J1 = {r['id']: r for a in range(4) for r in map(json.loads, open(f'mist/s1.{a}'))}
+    TT = [{'g': q[2], 'fen': q[9], 'w': float(q[3]), 'p': J1[i]['p'][0], 'pb': J1[i]['p'][1], 'o': J1[i]['o'][0], 'ob': J1[i]['o'][1]} for i, q in PO.items() if i in J1 and (int(q[2], 16) % 10 >= 6 or int(q[2], 16) % 10 < 2) and not chess.Board(q[9]).is_check()]; WT = np.array([r['w'] for r in TT]); WT = np.minimum(WT, np.quantile(WT, .99)); tq = np.array([quiet(r['fen'], r['pb'], r['p']) and quiet(r['fen'], r['ob'], r['o']) for r in TT]); X = [(r['g'], r['fen'], 0, '') for r in TT]; Y = (lg([r['p'] for r in TT], 82) + lg([r['o'] for r in TT], 88)) / 2
+    keyt = {' '.join(r['fen'].split()[:2]) for r in TT}; cut = lambda S: [x for x in S if ' '.join(x[1].split()[:2]) not in keyt]; T, D, TA, DA, PP, TQ, DQ = map(cut, (T, D, TA, DA, PP, TQ, DQ))
     print(f'budget {B / 1e6:.0f}M; positions T {len(T)} D {len(D)} P {len(PP)} TA {len(TA)} DA {len(DA)}; validation {len(GV)}, test {len(TT)} of which quiet {tq.sum()}, ordinary {len(Pt)}')
     vs = Set(GV); a = min(np.arange(.4, 1.3, .02), key=lambda a: np.var(vs.y - sgm(vs.v * a))); CAL[:] = [float(a), float((vs.y - sgm(vs.v * a)).mean())]; print('calibration of the frozen value on the validation positions: scale %.2f, shift %+.4f; error before %.2f' % (*CAL, 1e4 * (vs.r ** 2).mean()))
-    ts, vs, os_ = Set(X), Set(GV), Set(Pt); rt = Y - base(ts.v); print('mean squared error x1e4 of the frozen value: test quiet %.2f all %.2f, ordinary %.2f' % (1e4 * (rt[tq] ** 2).mean(), 1e4 * (rt ** 2).mean(), 1e4 * (os_.r ** 2).mean()))
-    n = min(len(T), len(PP)); h = lambda S, m: S[:m]
-    A = {'T': T, 'D': D, 'P': PP[:n], 'P/2': PP[:n // 2], 'P/4': PP[:n // 4], 'TP': T[:len(T) // 2] + PP[:n // 2], 'TA': TA, 'DA': DA}; sets = {k: Set(v) for k, v in A.items()}
+    ts, vs, os_ = Set(X), Set(GV), Set(Pt); rt = Y - base(ts.v); print('mean squared error x1e4 of the frozen value: test quiet %.2f all %.2f, ordinary %.2f' % (1e4 * np.average(rt[tq] ** 2, weights=WT[tq]), 1e4 * np.average(rt ** 2, weights=WT), 1e4 * (os_.r ** 2).mean()))
+    print(f'budget of P {BP / 1e6:.0f}M'); A = {'T': T, 'D': D, 'TA': TA, 'DA': DA, 'P': PP, 'Tq': TQ, 'Dq': DQ}; sets = {k: Set(v) for k, v in A.items()}; RIV = {'T': 'D', 'TA': 'DA', 'Tq': 'PD', 'Dq': 'P', 'D': '', 'DA': '', 'P': ''}; RV = lambda k: {'T': ['D'], 'TA': ['DA'], 'Tq': ['P', 'Dq'], 'Dq': ['P']}.get(k, [])
     for k, s in sets.items(): print(f'{k}: {len(s.r)}, labels off the frozen value by {1e4 * (s.r ** 2).mean():.1f}, mean {100 * s.r.mean():+.2f}')
     gt = np.unique([x[0] for x in X], return_inverse=True)[1]; go = np.unique([x[0] for x in Pt], return_inverse=True)[1]
     def boot(num, den, g, m=1000): a, b = np.bincount(g, num), np.bincount(g, den); i = rng.integers(0, len(a), (m, len(a))); return np.percentile(a[i].sum(1) / b[i].sum(1) * 100, [2.5, 97.5])
@@ -80,21 +82,21 @@ if __name__ == '__main__':
             s = sets[k.strip('~')]; W = ridge(s, y[k]); ev = ((yv[:, None] - apply(vs, W)) ** 2).mean(0); j = int(np.argmin(ev)); C[k, 'ridge'] = (apply(ts, [W[j]] * len(LAM))[:, 0], apply(os_, [W[j]] * len(LAM))[:, 0], LAM[j])
             if net and len(s.r) < 120000: q = mlp(s, y[k], vs, yv, [ts, os_]); C[k, 'net'] = (q[0], q[1], 0)
         for (k, m), (ct, co, l) in C.items():
-            e, e0, o, o0 = (yt - ct) ** 2, yt ** 2, (yo - co) ** 2, yo ** 2; z = [f'{tag} {m} {k} (penalty {l:.0f}):']
+            e, e0, o, o0 = WT * (yt - ct) ** 2, WT * yt ** 2, (yo - co) ** 2, yo ** 2; z = [f'{tag} {m} {k} (penalty {l:.0f}):']
             for nm, w in (('game quiet', tq), ('game all', tq | True)): b = boot((e0 - e) * w, e0 * w, gt); z.append(f'{nm} error -{100 * ((e0 - e) * w).sum() / (e0 * w).sum():.2f}% [{b[0]:.2f}, {b[1]:.2f}]')
             b = boot(o0 - o, o0, go); z.append(f'ordinary -{100 * (o0 - o).sum() / o0.sum():.2f}% [{b[0]:.2f}, {b[1]:.2f}]')
-            for r in ('P', 'D'):
-                if k in ('T', 'TP', 'TA', 'D') and k != r and (r, m) in C: f = (yt - C[r, m][0]) ** 2; b = boot((f - e) * tq, f * tq, gt); fo = (yo - C[r, m][1]) ** 2; c = boot(fo - o, fo, go); z.append(f'against {r}: {100 * ((f - e) * tq).sum() / (f * tq).sum():+.2f}% [{b[0]:+.2f}, {b[1]:+.2f}], ordinary {100 * (fo - o).sum() / fo.sum():+.2f}% [{c[0]:+.2f}, {c[1]:+.2f}]')
+            for r in RV(k):
+                if (r, m) in C: f = WT * (yt - C[r, m][0]) ** 2; b = boot((f - e) * tq, f * tq, gt); fo = (yo - C[r, m][1]) ** 2; c = boot(fo - o, fo, go); z.append(f'against {r}: {100 * ((f - e) * tq).sum() / (f * tq).sum():+.2f}% [{b[0]:+.2f}, {b[1]:+.2f}], ordinary {100 * (fo - o).sum() / fo.sum():+.2f}% [{c[0]:+.2f}, {c[1]:+.2f}]')
             print(' | '.join(z), flush=True)
         return C
     run({k: s.r for k, s in sets.items()}, vs.r, rt, os_.r, list(sets), 'real')
-    run({k: rng.permutation(sets[k].r - sets[k].r.mean()) for k in 'TP'}, vs.r, rt, os_.r, ['T', 'P'], 'shuffled labels', False)
+    run({k: rng.permutation(sets[k].r - sets[k].r.mean()) for k in ('TA', 'DA')}, vs.r, rt, os_.r, ['TA', 'DA'], 'shuffled labels', False)
     from feats import feats; from multiprocessing import Pool
-    with Pool(4) as Q: FF = {k: Q.map(feats, [x[1] for x in v], 100) for k, v in (('T', A['T']), ('P', A['P']), ('t', X), ('v', GV), ('o', Pt))}
-    K_ = [k for k in FF['T'][0]]; c = {}
+    with __import__('multiprocessing').get_context('fork').Pool(1) as Q: FF = {k: Q.map(feats, [x[1] for x in v], 100) for k, v in (('TA', A['TA']), ('DA', A['DA']), ('t', X), ('v', GV), ('o', Pt))}
+    K_ = [k for k in FF['TA'][0]]; c = {}
     for k in K_:
         for th in (1, 2, 3):
-            a, b, t = (np.mean([f[k] >= th for f in FF[z]]) for z in 'TPt')
+            a, b, t = (np.mean([f[k] >= th for f in FF[z]]) for z in ('TA', 'DA', 't'))
             if t >= .02 and a >= .02 and b > 0 and a < .5: c[k, th] = a / b
-    (k, th), q = max(c.items(), key=lambda x: x[1]); I = {z: np.array([f[k] >= th for f in FF[z]]) * .06 for z in FF}; print(f'planted: +6 hundredths where {k} >= {th}: {100 * (I["T"] > 0).mean():.1f}% of T, {100 * (I["P"] > 0).mean():.1f}% of P, {100 * (I["t"] > 0).mean():.1f}% of the test')
-    run({z: sets[z].r + I[z] for z in 'TP'}, vs.r + I['v'], rt + I['t'], os_.r + I['o'], ['T', 'P'], 'planted', False)
+    (k, th), q = max(c.items(), key=lambda x: x[1]); I = {z: np.array([f[k] >= th for f in FF[z]]) * .06 for z in FF}; print(f'planted: +6 hundredths where {k} >= {th}: {100 * (I["TA"] > 0).mean():.1f}% of TA, {100 * (I["DA"] > 0).mean():.1f}% of DA, {100 * (I["t"] > 0).mean():.1f}% of the test')
+    run({z: sets[z].r + I[z] for z in ('TA', 'DA')}, vs.r + I['v'], rt + I['t'], os_.r + I['o'], ['TA', 'DA'], 'planted', False)
