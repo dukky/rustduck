@@ -47,7 +47,7 @@ for f in glob.glob('mist/s1.?'):
     for r in map(json.loads, open(f)):
         p = POS[r['id']]
         if p[1] == '1' and quiet(p[9], r['m'][1]): T.append(('quiet turns', p[9], ej([r['p'][0], r['o'][0]]), p[2], 0))
-z = np.load('mist/tree.npz')
+z = np.load('tree.npz')
 for F, a, b, o in zip(z['f'], z['a'], z['b'], z['o']):
     if qk(str(F)): T.append(('tree', str(F), (a + b) / 2, f'u{o}', 0))
 B = {x for t in T for x in [t[1].split(' ')[0]]}
@@ -67,7 +67,7 @@ def fit(rows, plant=False, shuffle=False):
         e = sum(((Z[f == k] @ np.linalg.solve(S - GG[k] + al * D, SY - GY[k]) - t[f == k]) ** 2).sum() for k in range(5))
         if best is None or e < best[0]: best = e, al
     w = np.linalg.solve(S + best[1] * D, SY); out = f32(Xt, stt) @ w; net = 0
-    for s in range(3): net = net + MLPRegressor((32,), alpha=1.0, learning_rate_init=5e-4, batch_size=256, early_stopping=True, validation_fraction=.1, n_iter_no_change=4, max_iter=40, random_state=s).fit(Z[:, :-1], 10 * t).predict(f32(Xt, stt)[:, :-1]) / 30
+    for s in range(3): net = net + MLPRegressor(hidden_layer_sizes=(32,), alpha=1.0, learning_rate_init=5e-4, batch_size=256, early_stopping=True, validation_fraction=.1, n_iter_no_change=4, max_iter=40, random_state=s).fit(Z[:, :-1], 10 * t).predict(f32(Xt, stt)[:, :-1]) / 30
     return out, net, best[1]
 sets = ('mist', 'mist, noisy', 'mist, neighbours', 'quiet turns', 'tree'); nam = np.array([t[0] for t in T]); grp = np.unique([t[3] for t in T], return_inverse=True)[1]
 def cmp(d, b, s):
