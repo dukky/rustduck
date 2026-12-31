@@ -1,0 +1,9 @@
+8419 turns 1064 mistakes; loss a turn 0.422 hundredths; the mistakes hold 92% (the rest: small differences)
+c depth                n  540  share of the mistakes' loss 88.8 [82.8, 94.8]
+b not looked at        n   90  share of the mistakes' loss 11.0 [7.5, 15.2]
+a value wrong          n  107  share of the mistakes' loss 11.7 [7.5, 17.3]
+judges take it back    n  327  share of the mistakes' loss -11.5 [-15.6, -8.2]
+halved or better by noise  -11.7 [-15.5, -8.9]
+halved or better by m1     57.3 [49.1, 65.3]
+halved or better by m4     80.1 [74.0, 85.6]
+  by material: 0-20: c 6 b 2 a 3; 20-36: c 19 b 2 a 2; 36-50: c 20 b 3 a 3; 50-80: c 44 b 4 a 3

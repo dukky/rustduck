@@ -1,0 +1,1064 @@
+3	a value wrong	better move too low	0.0401	-0.0439	h5h4	3q1r2/5rbk/1pn1b1p1/pNpN1p2/P2pPP1p/3P2P1/1P1Q1RBP/5RK1 w - - 0 28
+4	b not looked at	ours too high	0.0205	0.0149	e5c4	r3r1k1/bpp2ppp/8/P7/P1nNP1n1/6P1/5PBP/R1BR2K1 w - - 0 20
+9	judges take it back	ours too high	-0.0002	-0.0091	d3e3	8/5pk1/p1r2qp1/Pp6/1P2P2p/2P1QP2/K5P1/2R5 b - - 3 38
+34	c depth	ours too high	0.0133	-0.0212	d1e2	r1bqkb1r/3npppp/3p4/1NpP4/1p2nB2/5N2/PP2QPPP/R3KB1R b KQkq - 1 10
+55	c depth	ours too high	0.0502	-0.0316	d3b1	1q3nk1/3r1pp1/4p2p/p2pPPbP/3P2P1/1P3Q2/4N1K1/1B3R2 b - - 4 59
+56	judges take it back	ours too high	-0.1030	-0.1546	f7f8	r1b2R2/pp6/6kp/3Bp1p1/1PP5/P3K3/8/8 b - - 5 35
+64	c depth	ours too high	0.0296	0.0159	d1a4	Br4k1/5p2/3qpnpp/3Pn3/Q7/4N1P1/5PP1/5RK1 b - - 4 29
+67	c depth	better move too low	0.0565	-0.0815	f2f3	r3k2r/1pq2pbp/1nb1p1p1/p2pP2P/P2P2P1/1QPN1P2/6B1/R1B1K2R b KQkq - 0 19
+68	c depth	ours too high	0.0744	0.0240	d8c7	r4rk1/ppq3pp/2pb4/n2p1pn1/B2P1N1P/2PQ1P2/PP4P1/R1B2RK1 w - - 1 17
+71	c depth	ours too high	0.0548	-0.1565	d2f4	2k3r1/pp3p2/q2pb1rp/2p5/2P1PQ2/1RP2P1P/P5P1/R4B1K b - - 0 24
+75	c depth	better move too low	0.0678	-0.0422	b7b4	r4r1k/5qp1/3B1b1p/3P4/1Q6/p4B2/P4PPP/5RK1 b - - 4 33
+90	c depth	ours too high	0.0192	-0.0102	b6b5	3k1r2/3b4/4p3/pp4P1/2B2P1p/2P1K3/2P5/7R w - - 0 39
+103	judges take it back	ours too high	-0.0271	0.0884	a8f8	5rrk/2p1npq1/bp1p3p/p1b1n1p1/3NP3/PPP1B1PP/3Q1PBN/R3R1K1 w - - 3 22
+108	b not looked at	ours too high	0.0610	0.1364	g4g3	8/8/2B5/4b3/7k/r5p1/7p/5R1K w - - 0 78
+109	judges take it back	ours too high	-0.0057	0.0000	c5c8	2R3k1/p5p1/8/3pr2p/8/1P1P1r2/P5RP/1K6 b - - 1 33
+117	c depth	ours too high	0.0384	-0.0086	h8f8	2kb1r2/p1nr2pp/1p6/2p1R3/2P1N3/8/PP1B2PP/2K1R3 w - - 1 23
+133	c depth	ours too high	0.0484	-0.0683	g4f4	3b1k2/3q1p2/1p1P2r1/3Rp3/4Nr1p/pP3QP1/P4PK1/3R4 w - - 4 40
+134	judges take it back	ours too high	-0.0048	0.0445	h7h6	r2r3k/6p1/5p1p/1p6/8/2Q2P2/PP3KPq/R2R4 w - - 0 31
+135	c depth	ours too high	0.3146	-0.0815	f7f6	3r2k1/rq2b1n1/pNb1pp2/P1p3p1/2PpP1Pp/5P1P/2B3RB/3RQ1K1 w - - 0 67
+137	judges take it back	ours too high	-0.1637	0.1590	c3e4	6k1/6rn/p1q1pb2/P3p3/3rN1p1/1R1BQ1P1/1PP3K1/7R b - - 3 43
+148	judges take it back	better move too low	-0.0321	0.0299	c8f5	rn1q1rk1/4ppbp/p4np1/1Pp2b2/P1p5/4PN2/1B1NBPPP/R2QK2R w KQ - 2 12
+150	c depth	ours too high	0.2811	0.0532	c6e5	r3r1k1/1p1b1p2/1q2pPpp/p2pnn2/3P4/6P1/PP3PBP/R1BQR1K1 w - - 0 19
+158	c depth	ours too high	0.0221	-0.0290	c3c4	r5k1/pp5p/2bpprpP/q1n5/P1P1P3/R7/2P1QPB1/2B2RK1 b - - 0 21
+164	judges take it back	ours too high	-0.0332	-0.0360	a7a6	r3kbnr/1p3ppp/p1p1p3/2Pp4/R2P1B2/1PNbPN2/1P3PPP/4K2R w Kkq - 0 12
+222	c depth	ours too high	0.0458	0.0316	f5d7	8/1p1bk3/p1pr4/P5p1/1PB1p3/2n1P2N/1R3PK1/8 w - - 7 39
+223	c depth	ours too high	0.0253	0.0626	e4c6	8/8/2B1p2p/1p2P2b/p1kp1P2/P5P1/1P1K4/8 b - - 5 52
+244	judges take it back	ours too high	-0.0043	-0.0115	b7g2	1R6/5k2/1P3p2/p7/3B1K2/1r4P1/6b1/8 w - - 8 131
+265	c depth	ours too high	0.1192	-0.0155	e6d5	r3r1k1/pq2bpp1/5n1p/1Ppp4/P4B2/2N5/1P2QPPP/R2R2K1 w - - 0 20
+266	judges take it back	ours too high	-0.0119	-0.0047	b8a6	r4rk1/pb2qpp1/np5p/2P5/4p3/2N1P3/PP1N1PPP/2RQ1RK1 w - - 1 16
+269	judges take it back	better move too low	-0.0106	-0.0568	d3a3	r2q1k1r/1p3ppp/p4b2/nb1N4/8/Q4N2/PP3PPP/3RR1K1 b - - 1 19
+284	judges take it back	ours too high	-0.0293	-0.0555	d5b6	5r2/3r1pbk/1n2p1pp/2p5/1pB5/1Q6/PP3PPP/4R1K1 w - - 2 26
+295	judges take it back	ours too high	0.0025	-0.0029	b2a1	r1r3k1/p1q3bp/2ppb1p1/4np2/Q1P5/P5P1/3NPPBP/BR3RK1 b - - 3 17
+296	c depth	ours too high	0.0610	0.0880	f5e6	3rr1k1/bp1q1pp1/p1p1bnnp/P2pp3/1PP1P3/2NP1NPP/1BQ2PBK/1R2R3 w - - 1 21
+305	c depth	ours too high	0.0295	-0.0171	b6b4	3r4/1p6/3Np1k1/p1n1Pp1p/PrP2PpP/1PR3P1/6K1/3R4 w - - 1 40
+308	c depth	ours too high	0.1413	0.0803	d5d4	2r3k1/1R3p2/4bB2/p1r1n2q/3p1Q1P/1P4P1/6B1/5RK1 w - - 0 37
+311	c depth	better move too low	0.0654	0.0067	b7a8	b1rq4/3r1pbk/ppnpp1pp/2p4n/B1P1P3/2NPQN1P/PP3PPB/3RR1K1 w - - 2 23
+315	c depth	ours too high	0.1732	-0.0537	a8c8	2r3k1/3b1q1p/3pNbpP/1ppPp3/n4p2/1Q1P2P1/3BPPB1/R5K1 w - - 2 38
+323	judges take it back	ours too high	-0.0108	0.0106	g1f3	r3k2r/pp2bppp/2n1p1q1/5b2/2B5/2B2N1P/PPP1QPP1/2KR3R b kq - 2 14
+348	judges take it back	better move too low	0.0067	-0.1199	e2d1	1r6/b2bk3/2p2p1p/4p1pP/pPN1P1P1/2P5/PK1R4/3B4 b - - 22 59
+353	c depth	better move too low	0.1454	0.0180	h7h5	r2qr1k1/1pp2pb1/2n1pnp1/3p1b1p/P1PP4/5NPP/PB1NPPB1/2RQ1RK1 w - - 0 13
+371	a value wrong	ours too high	0.0559	0.1291	f6e4	r1q1r1k1/1p3ppp/4b3/p2pP3/P3nB2/2PQ4/B1P3PP/R4RK1 w - - 1 17
+402	judges take it back	better move too low	-0.0130	-0.0917	g7h6	3q1rk1/rp2n3/1Np1bnpb/P1Pp1p2/3Pp2p/1N2P3/3BBPPP/R3QRK1 w - - 4 20
+424	judges take it back	ours too high	-0.1710	0.0360	h4f5	1r3rk1/p1pq1pp1/3p2b1/n1n1pNPp/1pP1P3/3PBB1P/PP2QP2/1K4RR b - - 6 22
+430	c depth	ours too high	0.1025	-0.0029	g1g2	rr1b4/3b1pk1/4p1pp/pp1pP3/6PP/P1PB1N2/1P3PK1/R1R5 b - - 3 27
+431	judges take it back	ours too high	-0.0086	0.0657	f6e4	3rr3/1p3pk1/p1pn2pq/3pN2p/PP1Pn2P/Q2NP3/5PP1/3RR1K1 w - - 1 30
+432	c depth	ours too high	0.0520	-0.0118	d5d2	3r4/5pk1/1p1p2pp/pPn1r3/P3P3/1PR3PP/3R1PBK/8 b - - 3 33
+433	judges take it back	ours too high	-0.0040	0.0296	d1d2	3r3r/2pk4/3npp2/p1P2b1p/P4P2/1PP2B2/1K1R3P/4R3 b - - 2 29
+440	c depth	ours too high	0.0241	-0.0385	e1g1	1bq2r1k/1p2nr2/pP1p3p/P2Ppppn/2P5/R4P1P/3N1BPK/1B1Q2R1 b - - 3 39
+442	judges take it back	ours too high	0.0042	-0.0126	b8a6	r1br2k1/pp2ppbp/n4np1/2P5/2p2B2/2N1PN2/PP3PPP/2R1KB1R w K - 1 10
+444	judges take it back	ours too high	-0.0086	0.0096	a1b1	1r1q1rk1/1p1bpnbp/p1np2p1/2p2p2/P1P1P2P/1PNPBPP1/4N1B1/1R1Q1RK1 b - - 4 16
+449	c depth	ours too high	0.0169	0.0441	c7b7	2r2rk1/1q3pp1/p2pbnnp/1p2p3/4P3/P1NB1PB1/1PPQ2PP/1K1RR3 w - - 5 22
+456	c depth	ours too high	0.0640	-0.0173	d6e5	r4rk1/ppqn1ppp/1n2p3/2p1b1N1/2PP1B2/4P3/P3QPPP/2R2RK1 w - - 0 16
+466	judges take it back	ours too high	0.0079	-0.0122	h4h5	8/7k/1pq1rbpp/n3pp1P/8/4PNP1/3Q1PK1/B2R4 b - - 0 48
+468	judges take it back	better move too low	-0.0309	-0.0323	e6e5	1rb2rk1/4bpp1/1q1p1n2/p3p1B1/4P3/1P1B1P2/N1P1Q2P/1K1R3R w - - 0 22
+470	judges take it back	ours too high	0.0099	0.0445	a3b3	1k1rr3/1pb3pp/p4p2/P2pn3/1P1N1B1P/1R3P2/2P2KP1/3R4 b - - 5 25
+485	b not looked at	better move too low	0.0258	0.0438	h7h5	r2r2k1/1pp1qp2/3p1np1/pNnPp1bp/2P1P3/PP3QPP/1BB2P2/R2R2K1 w - - 0 24
+501	a value wrong	ours too high	-0.0051	0.0404	g7h7	8/1b1p1p1k/1p2qrpp/2n1p3/p1P5/P1Q1PPR1/1P2B2P/5RK1 w - - 16 33
+507	c depth	ours too high	0.0346	-0.0407	e7f6	r2q1rk1/2pb2pp/p2p1b2/3Pnp2/Pp1N4/8/1PPN1PPP/R1BQR1K1 w - - 2 16
+516	a value wrong	ours too high	0.0473	0.0368	d8e8	r3r1k1/1p1nqpp1/1np1p2p/8/p2PP3/P3RNP1/1PQ2P1P/2R2BK1 w - - 2 25
+549	c depth	ours too high	0.0274	0.0129	a3c1	8/3r1kp1/1pNPbp1p/p3p2P/r3B1P1/3R1PK1/8/2B5 b - - 6 49
+553	c depth	ours too high	0.0044	0.0280	c3d5	r2q1rk1/2p1bppp/p1np1n2/1p1N4/4PBb1/1B3N2/PP3PPP/R2QR1K1 b - - 4 12
+566	c depth	ours too high	0.0263	-0.0335	e8d7	r7/r2k4/2b1n1p1/p2pPpPp/1NpP1P2/R1P5/4NK2/R7 w - - 8 30
+568	c depth	ours too high	0.1213	-0.0340	e5c5	5rk1/2p2p2/1nBnq3/2r5/p1p2Qp1/2P3P1/4PP2/R1B2RK1 w - - 2 30
+569	judges take it back	ours too high	0.0021	0.0426	a6a5	r1bq1rk1/3n1pbp/2n1p1p1/ppppP3/3P1B2/2P2NP1/PPN1QPBP/R4RK1 w - - 0 13
+573	b not looked at	ours too high	0.0630	0.1147	f7e8	4k3/4r3/2p3q1/1pPprp2/pP1Q2b1/P3P1Pp/7P/1B2RRK1 w - - 10 67
+575	b not looked at	ours too high	0.0850	0.0456	d1f3	6r1/4k2p/1p1qp3/pPb2p1P/8/P1R2B2/1PQ2PP1/5K2 b - - 6 30
+582	judges take it back	better move too low	-0.0228	-0.1429	c1g1	2n1rr2/1p3ppk/p1nbp2p/1q1p3P/1P1P2PN/2PN1Q2/3BRP2/6RK b - - 8 34
+585	judges take it back	ours too high	0.0000	-0.0087	b7d7	3q1rk1/3r1pbp/ppn1b1p1/2pNp3/3nP3/2NPBPP1/PP1Q1RBP/2R3K1 w - - 7 21
+606	a value wrong	ours too high	0.0330	0.0388	g3f4	5r2/3qnrbk/2npb1pp/p1pN1p2/PpP2P2/1P1PP2P/1BQN1RB1/5RK1 b - - 0 24
+624	c depth	ours too high	0.1537	0.0320	h7h6	5bk1/1r3p2/2b1r1pp/2qNp1Q1/p1PnP2P/2BP2P1/5RBK/5R2 w - - 0 36
+635	judges take it back	ours too high	0.0069	0.0241	c8f5	rn3rk1/pp3p1p/2pp1qp1/5b2/2PP4/5N1P/PP2BPP1/R2Q1RK1 w - - 2 15
+637	c depth	ours too high	0.0745	-0.0392	d2d8	2bR2k1/5p1p/4n1pP/2p1n3/1p2P2P/1P2B3/r1P1NKB1/7R b - - 0 27
+643	c depth	ours too high	0.0748	-0.0000	f1d1	2r1r1k1/2q2p1n/p1bRp1p1/1p2Q3/6P1/PBN5/1PP4P/1K1R4 b - - 4 26
+647	c depth	ours too high	0.0400	-0.0722	a3a4	1knqr3/1pb2p2/p1pr3p/3p1BpP/PP1P2P1/2NQP3/2R2P2/K1R5 b - - 0 29
+669	c depth	better move too low	0.0453	-0.0224	e2d2	4r3/1pr2pk1/p3pb2/PnBp2p1/3P2P1/3NP3/1PRK1P2/7R b - - 3 30
+680	a value wrong	better move too low	0.0250	-0.0232	c6c5	3r3r/pk3ppp/np2bn2/2p1p3/2P1P3/BPN2P2/P1K1B1PP/R6R w - - 0 16
+682	c depth	ours too high	0.0708	0.0035	e1c1	r1bq1k1r/pp1n1pbp/6p1/2pN4/4Q3/4PN2/PP3PPP/2KR1B1R b - - 4 13
+687	c depth	ours too high	0.0580	-0.0594	e2h5	1rb1k2r/p2pbp2/2n1p2p/1p5B/3qP2P/2NN4/PPPQ2P1/2KR3R b k - 1 15
+697	a value wrong	better move too low	0.0345	-0.0363	b6b7	rnkb1r2/1q4p1/3p1pP1/2pPpP1Q/1pP1P3/PR2N3/8/RK1B4 w - - 1 43
+711	a value wrong	better move too low	0.1052	-0.1638	h8g8	r4qk1/1p6/2b1ppNr/3pR1Qp/p2P2p1/2P3P1/PP3PP1/1B4K1 w - - 2 36
+714	a value wrong	ours too high	0.0216	0.0623	a7a8	R4k2/8/5n1p/6pP/6P1/5K2/8/8 b - - 62 136
+720	judges take it back	ours too high	0.0094	0.0000	b7b6	r1b2rk1/p1p1q1pp/1pnp4/5p2/1PPPp3/P1Q3P1/3NPPBP/R3K2R w KQ - 0 15
+728	judges take it back	ours too high	-0.0057	-0.0259	h4f4	5q2/3b1ppk/1p3n1p/1Pp1QP2/r1B2R2/1R5P/6PK/8 b - - 1 40
+744	c depth	better move too low	0.0555	-0.0230	c2d2	3r1k2/1pp1rp2/3p1np1/pPn4p/2PN2bP/PN2PB2/3R1PP1/2R3K1 b - - 15 24
+748	judges take it back	ours too high	0.0075	0.0232	e7d6	r2q1rk1/p2n1ppp/bppbpn2/3p4/2PP1N2/PPN1P3/2Q1BPPP/R1B2RK1 w - - 6 12
+753	judges take it back	ours too high	-0.0311	0.0409	b5b4	8/1r3qk1/6p1/R6p/1ppPp2P/2P1N1b1/1Q6/5BK1 w - - 0 42
+769	judges take it back	better move too low	-0.0201	0.0015	c1d2	r4rk1/1ppq1pbp/2npb1p1/p3p3/2P5/P1NPP1P1/1P1B1PBP/1R1Q1RK1 b - - 4 14
+770	a value wrong	better move too low	0.0511	-0.1649	c2c3	2r2k2/4npp1/p1b4p/P1pq4/8/2Q1R1NP/1P3PP1/5BK1 b - - 17 40
+772	judges take it back	ours too high	-0.0494	-0.0580	d4d3	5q2/2n2k2/p1prppp1/PpNn3p/1P3P1P/3Q2P1/5P2/1BR3K1 b - - 70 81
+778	c depth	ours too high	0.0595	0.0004	c4d5	r2qr1k1/ppp2pb1/2n1bnpp/3Pp3/8/1PNPPNP1/PB3PBP/2RQ1RK1 b - - 0 12
+779	judges take it back	ours too high	0.0080	-0.0235	a3c5	6k1/5p1p/3n1np1/1rq1p3/8/4N2P/5PP1/B2RQ2K w - - 6 57
+780	judges take it back	ours too high	-0.0353	-0.0766	g2e1	1r1q1rk1/p1n2pbp/b1p1p1p1/1pP5/3P1PPP/P2BP3/1B2Q3/2KRN1R1 b - - 2 24
+786	judges take it back	ours too high	-0.0379	0.0920	h7h5	rn1qkb1r/5pp1/p3pnb1/1p1p3p/6PP/1PN1PN2/PB1P1P2/R2QKB1R w KQkq - 0 11
+815	c depth	ours too high	0.0222	0.0516	f4g3	8/8/2b1k1p1/4B2p/3P2PP/5PK1/8/8 b - - 8 51
+826	c depth	ours too high	0.1301	0.0458	e5e4	r3r1k1/pp4pp/2p3n1/1q1b4/3Pp2P/B1P1QN2/P1P2RP1/4R1K1 w - - 0 24
+841	a value wrong	ours too high	0.0103	0.0090	c6c5	4r3/1p2qpk1/3n1b2/r1pP2p1/1R1P2p1/1QN3P1/5PP1/1R3NK1 w - - 0 30
+846	judges take it back	ours too high	-0.0500	-0.0128	e2e4	r1br2k1/pp5p/4p1p1/5p2/2PPQP2/2B3P1/P6P/1R3RK1 b - - 0 20
+847	b not looked at	better move too low	0.0583	-0.0106	f2f4	r1nrb1k1/1pq2pp1/p2pp2p/2P4P/1P2PPB1/1QN3P1/P2R2K1/3R4 b - - 0 25
+853	c depth	ours too high	0.0777	-0.0841	e2e1	3b1rk1/6p1/p1ppq1P1/2p1pb1p/PrN2P1P/1P1P4/KBP4Q/4R1R1 b - - 2 47
+856	judges take it back	better move too low	0.0043	0.0133	c7c4	8/p4pkp/1p3qp1/4n3/2r1B3/PQ4P1/1P1R1P1P/6K1 w - - 6 27
+863	c depth	ours too high	0.0451	0.0195	d8c7	2r5/1pbq2k1/2b1p2p/3p2p1/PB1PpP2/2Q1P2P/4NKP1/2R5 w - - 2 51
+876	judges take it back	better move too low	-0.0135	-0.0421	a4a5	r2nk2r/pppq1pbp/3pbnp1/PP2p3/2P5/2NP2P1/4PPBP/1RBQK1NR b Kkq - 0 10
+879	c depth	ours too high	0.0504	-0.0541	b5b4	r2qr1k1/4bppp/p2pn3/2pN4/1p2PP2/2Q1B3/PP4PP/3RR1K1 w - - 0 19
+880	a value wrong	better move too low	0.0220	-0.0175	c3e2	r2qk2r/3nbppp/p1p1p3/1pPp3n/3P4/1P2PP1P/PBQ1NP2/R3KB1R b KQkq - 6 12
+883	c depth	better move too low	0.1217	0.0395	c8c3	r5k1/1q1n1p2/4p1pp/p2p4/1b1PP2B/1Pr1P2P/4B1P1/R2Q1RK1 w - - 4 28
+898	c depth	better move too low	0.0897	-0.0328	e8h8	2r4r/5pk1/bp2p1p1/p1npP2p/3N1P2/1P2KBPP/1P2P3/R1R5 w - - 3 26
+912	a value wrong	better move too low	0.0275	-0.0198	c3d5	r4rk1/1ppq1pp1/1p1p1n1p/3Np3/PPPnP2N/3Q2PP/2P2P1K/RR6 b - - 2 22
+913	a value wrong	better move too low	0.0803	-0.1153	f4f5	r1n5/2q3pk/2N2pbp/1P1Q1P2/p7/N2P2P1/7P/4R1K1 b - - 0 37
+924	c depth	ours too high	0.0249	0.0340	d3e4	2r3k1/3q1pp1/4p2p/R2p4/1p1PB3/nP2P2P/1Q2NPP1/6K1 b - - 0 31
+932	c depth	ours too high	0.0287	0.0078	c1b2	3k4/4b1pr/4p3/p1p1Pb1P/1p6/1P2B3/PKP1B3/6R1 b - - 9 33
+933	a value wrong	ours too high	0.0393	0.1077	c8d7	nr5r/3k1pp1/1q1p1b1p/2pPpP2/bpP1P2P/PN1BNQP1/8/RRK5 w - - 3 34
+945	c depth	ours too high	0.0735	-0.0183	g1h2	3r3k/p5p1/2n1B2p/2q5/P2p1P1P/1P1R2P1/5Q1K/8 b - - 6 37
+949	c depth	ours too high	0.0709	0.0405	c1e3	2kr3r/1b5p/p2ppnp1/q1p1n3/Pp2P2P/1P2QP2/1NP1N1P1/R3KB1R b KQ - 3 18
+953	c depth	ours too high	0.2174	0.0000	e8g8	3r2r1/1p3p1k/2p1qnp1/p1PpBb1p/Pb1Pp3/1N2P2P/1P2BPP1/2RQ1RK1 w - - 7 26
+969	c depth	ours too high	0.0547	-0.0519	d3d4	r1bqr1k1/1p3pbp/2pp1np1/pPn1p3/P1PP4/5NP1/1B1NPPBP/R2Q1RK1 b - - 0 12
+971	judges take it back	ours too high	0.0084	-0.0613	h5h6	1r1q1r2/4ppkp/p2p2pP/2p1n3/1PpbP3/P2P2P1/3BQPBK/1R3R2 b - - 0 20
+985	b not looked at	better move too low	0.0196	0.0160	a6a7	r5k1/q1pn1pbp/3p2p1/2nPp3/b1P1P3/B1Q2NPB/3N1P1P/R5K1 w - - 9 24
+987	c depth	ours too high	0.0170	0.0297	g7h6	4r3/p7/2pp1p1k/P1p2Pp1/7p/1P1P1R1P/2P2KP1/8 w - - 1 35
+993	c depth	ours too high	0.0214	-0.0121	e5c6	r4rk1/pb2qpbp/1pN1pnp1/2p5/4PB2/1N4P1/PPP1QPBP/R4RK1 b - - 0 13
+994	judges take it back	ours too high	-0.0576	-0.1118	g3g4	r2q1bk1/1p1br2p/1n4p1/p2P1p1n/P5P1/N1N1BQ1P/1P3RB1/R5K1 b - - 0 21
+999	judges take it back	better move too low	-0.0438	0.0711	f4e6	4r1k1/p4pp1/Ppb1n3/3p2p1/3P2P1/1r3P2/NP1R2P1/R4BK1 w - - 6 34
+1010	c depth	ours too high	0.0264	-0.0105	f1e1	r2q1rk1/ppp2pp1/2nb1n1p/8/2BP2bB/2N2N2/PP3PPP/R2QR1K1 b - - 3 12
+1037	c depth	ours too high	0.0600	0.0126	f1e2	rnbq1rk1/pp2ppbp/6p1/3n4/3N4/1P2P3/PB2BPPP/RN1QK2R b KQ - 1 9
+1040	a value wrong	ours too high	0.0361	0.0490	e7e3	4q3/p7/kpn5/2p2Q1p/2P5/1P2rNP1/P2R2KP/8 w - - 8 40
+1044	a value wrong	ours too high	0.0574	0.0395	a1d1	r1bqr1k1/ppp1bpp1/5n1p/4p3/2P4B/2NBP3/PP1Q1PPP/3RK2R b K - 1 12
+1046	c depth	ours too high	0.1672	-0.0631	g4g5	1r3rk1/1b1nqpb1/2npp1pp/5PP1/1p1PP3/4N2P/1P2N1B1/R1BQ1RK1 b - - 0 19
+1058	c depth	ours too high	0.0497	0.0133	e2h5	r1b1kbn1/3n1pp1/p2ppqP1/1p5B/3NP3/2N4r/PPP2B1P/R2QK2R b KQq - 2 14
+1068	c depth	ours too high	0.0186	0.0171	c1c3	2r1r1k1/3b1ppp/p1p5/2Rp2q1/1P1Q1N2/2R1PP2/P5PP/6K1 b - - 4 27
+1076	a value wrong	better move too low	0.0153	-0.0230	c7c4	2r3k1/bb3pp1/p3p3/P2nP2p/1pr4P/1N4B1/1PPR1PP1/3RN1K1 w - - 6 31
+1093	c depth	ours too high	0.0178	-0.0092	g7g5	r2q1rk1/1ppn3p/3pbp2/p1n3p1/2P1PP2/BPP1Q3/P2N2BP/R3K2R w KQ - 0 15
+1095	a value wrong	ours too high	0.0363	0.0637	f7f6	r1bq1rk1/pp1n2bp/2n1ppp1/2ppP3/3P4/N1P2NP1/PP2QPBP/R1B2RK1 w - - 0 11
+1104	b not looked at	ours too high	0.0420	0.0244	c3g7	8/4k1B1/Pb6/2p3pp/4Pp2/5P2/2P3K1/8 b - - 5 49
+1105	c depth	ours too high	0.0178	0.0273	c5d7	1r6/3N2pk/7p/rP6/2P2p2/8/1K3P2/3R4 b - - 3 37
+1115	judges take it back	ours too high	-0.0133	0.0252	c3d3	8/2k2p2/2p2p2/2p4p/2P1P3/1R1K1P1P/6P1/r7 b - - 1 41
+1120	c depth	ours too high	0.0616	-0.0126	e5f6	2R5/4rpk1/5b1p/1p1r4/5pP1/1P5P/2R1BPK1/8 w - - 9 42
+1123	judges take it back	ours too high	0.0039	-0.0132	a8e8	4r1k1/ppq2pp1/1np1rn2/4b2p/8/PP2NBP1/2Q2P1P/2BR1RK1 w - - 2 23
+1124	c depth	ours too high	0.0128	-0.0123	c6h6	5rk1/6p1/1p5q/3p1r1P/6R1/2PQRP2/1P6/6K1 w - - 3 41
+1132	c depth	ours too high	0.0844	-0.0253	d1a1	2r4r/p3k2p/1p3pp1/P1bPpb2/2P5/4B3/4BPPP/R4RK1 b - - 2 21
+1133	judges take it back	ours too high	-0.0546	0.0466	c6b7	5r2/1bq1b1k1/1r4p1/Rp1p1BP1/p1pP4/2P1NQ2/2P2P2/4RK2 w - - 1 43
+1140	judges take it back	ours too high	0.0084	-0.0098	g5e3	4b1k1/1p2qpp1/rb3n1p/2p5/Pn2P3/1QN1BPP1/6BP/1R1N3K b - - 1 27
+1141	c depth	ours too high	0.0943	-0.0141	b2b1	4Qbk1/4pp1n/6pB/7p/7P/6P1/5PK1/1r6 w - - 21 49
+1142	judges take it back	better move too low	-0.0283	0.0426	d4c5	2rr2k1/p2p1p2/1p4p1/2qP1p2/Q1P2P2/4R1P1/P4PK1/3R4 w - - 4 29
+1145	c depth	ours too high	0.0764	0.0130	e4e5	2r5/p1k1pp2/1p1p2p1/4P2p/PPPK1P1P/6P1/8/3R4 b - - 0 34
+1150	b not looked at	better move too low	0.0353	0.0254	g1g3	2kr3r/pp2bp2/2bppn1p/q5p1/3QP1P1/P1N1B1R1/1PP1BP1P/2KR4 b - - 1 16
+1151	judges take it back	ours too high	-0.0300	-0.0366	d7e8	r3q2k/6p1/2bBpp1p/1pP5/3Pp3/1Q2P2P/1R3PPK/8 w - - 7 32
+1158	c depth	ours too high	0.0357	-0.0362	c2b3	4r3/4bkpb/r2ppp1p/7P/1q2P1PN/1P3PB1/3RQ2K/4R3 b - - 0 34
+1168	b not looked at	better move too low	0.0226	0.0176	f5g3	8/2p2rbk/1p4pp/4P2b/1P3P2/3r2nP/5BBN/2R2R1K w - - 4 46
+1185	c depth	ours too high	0.1662	-0.0267	g7h6	1r1q1rk1/1b2bp2/pp1pn2p/1p1Bp1p1/4P3/P1NP1N2/1PP2P2/R2QK1R1 w Q - 0 21
+1192	c depth	ours too high	0.0789	0.1332	f6g7	4b3/6k1/1p4p1/5p2/1PK2P2/1P1Br2p/7P/R7 w - - 3 45
+1205	judges take it back	ours too high	-0.0079	0.0162	g7h7	8/4qp1k/2b3p1/7p/2BQ3P/5PP1/4P1K1/8 w - - 3 47
+1208	b not looked at	better move too low	0.0287	0.0409	e8h8	1kr4r/1p5p/p3p3/3pP3/P7/K1P4Q/1P6/8 w - - 11 42
+1237	c depth	ours too high	0.0388	-0.0034	f2d4	5r1k/p5p1/1p3q1p/3Bn2P/P2Q1pP1/5P2/1P1R4/5K2 b - - 12 48
+1242	c depth	better move too low	0.0246	0.0322	e2d2	4r3/1b1qn1bk/2n3pp/rpBpp3/1N4P1/P2P1N1P/3Q1PB1/1RR3K1 b - - 5 24
+1245	judges take it back	ours too high	-0.0074	0.0646	d5c6	8/p3p3/k1K5/8/4R1p1/2P3r1/1P6/8 b - - 1 51
+1268	a value wrong	ours too high	0.0277	0.0998	d7e6	3B4/1p6/p1p1b3/P1P5/1k1P4/7p/7K/8 w - - 50 81
+1277	c depth	ours too high	0.0709	-0.0298	f2f4	1brqr1k1/pb1n1pp1/1p2pn1p/4N3/2PP1P2/BRN5/P1Q1B1PP/3R2K1 b - - 0 17
+1280	judges take it back	ours too high	0.0053	0.0295	d8d7	2r1rbk1/pp1q1pp1/2p4p/n2p1b2/3PnB2/2NBP2P/PP3PP1/R1RQN1K1 w - - 6 17
+1291	judges take it back	ours too high	-0.0071	-0.0234	b6e3	6k1/3B1p2/4p2p/p5p1/5P2/1r2b1nP/6PK/2R1R3 w - - 0 35
+1305	c depth	ours too high	0.0920	0.0428	a6d3	r5k1/3n1pp1/1p2p3/p2pP3/3P4/P2b1N2/1Pr2PPP/1R1NR1K1 w - - 5 26
+1308	c depth	ours too high	0.0565	0.0014	g1h2	2r3k1/1p1n2p1/r3pn1p/p2p4/P2P4/1B3R1P/2P1R1PK/4B3 b - - 2 26
+1323	c depth	ours too high	0.0865	-0.0429	a2a4	2r2rk1/p2nbppp/bq1pp3/1p6/PP1PP2P/2NQ1NP1/5PB1/R3R1K1 b - - 0 17
+1348	b not looked at	ours too high	0.0482	0.0226	c5d6	3r1rk1/ppNb2pp/3b1p2/3p4/8/1PP1B3/1P3PPP/R4RK1 w - - 2 20
+1351	c depth	ours too high	0.2690	-0.0258	g1h2	r2q1rk1/5pp1/ppb1p2p/2b5/2nNPB2/2N3PP/PP2QnBK/3RR3 b - - 1 21
+1353	c depth	ours too high	0.0385	0.0283	f4e5	8/4k1pp/2bp1p2/pr2P3/1p2P2P/6P1/3B1KB1/1R6 b - - 0 26
+1356	c depth	better move too low	0.1628	-0.1346	f6d5	1n3r2/rq3pbk/3Rp1pp/2pnN3/1pB4B/8/PP2QPPP/4R1K1 w - - 8 21
+1358	c depth	better move too low	0.0321	0.0440	d1d2	4r1k1/2rnqpp1/pp1np1p1/2b3P1/2P4P/4PN2/P1QRBPK1/BR6 b - - 1 26
+1361	c depth	ours too high	0.0382	0.0106	b5c6	r2q1rk1/1p2bppb/2B1p2p/p2pPn2/P2P4/1N3N1P/1P1B1PP1/2RQ1RK1 b - - 0 20
+1370	c depth	better move too low	0.0467	-0.0154	b2c3	q1r1r1k1/3n1pp1/1p2pn2/pN5p/PbPP3P/2B1NPP1/2R1Q1K1/3R4 b - - 9 34
+1371	judges take it back	ours too high	-0.0113	0.0129	b1b2	7R/1r3p2/4p1kp/5p2/1p3P2/3P2P1/1KP3bP/3B4 b - - 22 77
+1377	c depth	better move too low	0.0879	0.0227	e2g4	1q2r1k1/pp2bp2/2pr2np/3bp2R/6Q1/2N1B2P/PP4P1/1B3RK1 b - - 7 29
+1393	judges take it back	ours too high	-0.0042	0.0202	d6e5	r4rk1/1p1bppbp/nq3np1/2p1p3/2PP4/1PN3P1/1B2PPBP/R2Q1RK1 w - - 0 14
+1396	judges take it back	ours too high	0.0071	0.0335	d4c5	2r1r1k1/1p2qpp1/1R2b2p/p1P5/P1p1nB2/Q1P1PN1P/5PP1/5RK1 b - - 0 22
+1401	c depth	ours too high	0.1117	-0.0478	c3d5	r1b2rk1/1p1pnppp/p1n3q1/3Np3/4P3/5P2/PPPQ2PP/R1B1KB1R b KQ - 4 11
+1404	c depth	ours too high	0.0575	0.0150	c2c1	2r2rk1/1b4b1/pp1Bp1p1/6q1/P1p1p3/2P2P1P/1P4P1/R1QR1BK1 b - - 2 33
+1415	c depth	ours too high	0.0177	0.0152	d1d2	r1bqk2r/1p1nppb1/p2p3p/3Nn1p1/3NP3/6BP/PPPQ1PP1/R3KB1R b KQkq - 4 14
+1421	c depth	ours too high	0.0773	0.0617	e4e3	2rqkb1r/pp3ppp/4n3/4Pb2/P7/4p1P1/1P1N1PBP/R1BQ1RK1 w k - 0 15
+1429	c depth	ours too high	0.0646	-0.0106	d1a1	8/p3r1pp/P1rbkp2/1R6/2n4P/2PN4/5PP1/R3BK2 b - - 2 30
+1435	a value wrong	better move too low	0.0561	-0.0884	g8g7	1br2r2/1b2qpk1/p4np1/B2n4/PpN1p3/1N2P3/1P2BPPP/2RQ1RK1 w - - 2 25
+1445	c depth	better move too low	0.0175	-0.0255	d2c4	r4rk1/pp2qpp1/2p2n1p/3n3P/2N2P2/1P2PQ2/P4PB1/R4RK1 b - - 7 19
+1465	b not looked at	better move too low	0.0368	0.0378	g8h8	3q1r1k/1p2p1bp/1nr2pp1/3pPb2/p1nP4/P1N4P/BP2QPPB/2R1NRK1 w - - 2 20
+1466	judges take it back	ours too high	-0.0045	-0.0211	d1d2	8/p1q2pk1/4pbp1/7p/P1p2P1P/2P2BP1/1P1Q2K1/8 b - - 20 46
+1471	c depth	ours too high	0.0763	0.0081	d1b3	r1b2rk1/ppp2pp1/2n2q1p/2b1p3/2P1B3/1QP2N2/P2P1PPP/R1B1R1K1 b - - 1 12
+1476	c depth	ours too high	0.0488	-0.0060	f3d4	r2qk2r/1b1nbppp/pp2pn2/8/1PBN4/4P3/PB1N1PPP/2RQ1RK1 b kq - 2 13
+1486	judges take it back	ours too high	-0.0044	0.0289	c7e6	6k1/4bppb/1q2n2p/1p1p4/r7/3PPNP1/1RNQ1PBP/6K1 w - - 1 25
+1496	a value wrong	better move too low	0.0105	-0.0858	d5e5	8/2R5/5p2/p3k1p1/8/4P3/4KPPr/8 w - - 0 46
+1498	a value wrong	better move too low	0.0185	-0.0230	d8e8	r1b1qrk1/2p2ppp/p1nbpn2/1p6/3P4/NQ2PN2/PP1BBPPP/2R2RK1 w - - 4 14
+1507	judges take it back	better move too low	-0.0189	-0.0352	e6c4	8/5k2/2r2pp1/P6p/1Bb2P2/8/1KP4P/R7 w - - 4 45
+1508	judges take it back	better move too low	0.0068	0.0198	h7h6	1r3rk1/p3bpp1/4p2p/qp2P3/2p1QB2/2P1P2P/PP3PP1/R4RK1 w - - 0 18
+1518	a value wrong	better move too low	0.0154	-0.0339	h7g7	8/1p4r1/p3R3/P3p1kp/1P2rp2/2PR3P/3K1P2/8 w - - 11 59
+1525	judges take it back	ours too high	-0.0236	0.0029	g1h2	r1bqr1k1/1p1nbppp/2p5/p2pP3/Pn1N1P2/2N3PP/1PP3BK/R1BQR3 b - - 2 16
+1537	c depth	ours too high	0.0536	0.0378	d7e5	r2r2k1/1qp2pbn/2b1p1pp/4n3/p2PN2P/R1P3P1/1PB1QP2/2B1R1K1 w - - 0 25
+1548	c depth	better move too low	0.0073	-0.0252	d1d3	r3qrk1/1pnbb1pp/2p1p3/p2pPp2/2PN1P2/PP1QB1P1/4P1BP/R4RK1 b - - 2 17
+1551	judges take it back	ours too high	0.0091	0.0560	e7d6	5rk1/p2q1rp1/2pbb2p/2ppp3/6PP/1P1P1P2/P1PNQ3/1KB2R1R w - - 2 28
+1565	a value wrong	ours too high	0.1190	0.1918	c8e8	4r3/3Nk3/2pp4/4P3/2P3B1/1P2K2P/pb4P1/7R w - - 1 64
+1568	judges take it back	ours too high	-0.0302	-0.0206	c7c8	2k1r3/p4r2/1p1p2pB/n1pP3p/2P1pPbP/R1P1K1P1/PR6/5B2 w - - 29 56
+1571	c depth	better move too low	0.0953	-0.0513	f1d1	rr6/2k2p2/1npbbp1p/1p1p4/p2P4/1P1BN2P/P1P1NPP1/2RR2K1 b - - 1 20
+1573	c depth	ours too high	0.1037	-0.0510	g1g2	4r1k1/2Q2p2/pN2p3/q2p2p1/7p/6P1/2P2PKP/5B2 b - - 1 32
+1583	judges take it back	better move too low	-0.0073	0.0637	h7h6	1k6/8/1P5R/1K3p2/2Nq1p2/5P2/8/8 b - - 13 77
+1586	judges take it back	better move too low	-0.0015	0.0461	a6a2	8/8/5p1k/1R5p/5NbP/8/r5K1/8 w - - 56 87
+1600	judges take it back	ours too high	0.0085	0.0606	h4h5	r3r1k1/1pp2p1p/3p1bp1/1pn4P/4PP2/P1P1N1P1/1PK3B1/3R3R b - - 0 26
+1609	judges take it back	better move too low	-0.0071	0.0071	e3c1	8/2p2k2/4bpp1/1pP3p1/p2R4/Pq5P/6PK/2Q5 b - - 17 54
+1612	c depth	ours too high	0.0194	0.0774	a4a1	8/1r5k/p1qrbppb/B1p1p2p/1p2P3/1P1PN2P/2P1QPP1/R3R1K1 b - - 5 45
+1619	judges take it back	ours too high	-0.0365	-0.0507	d2c3	r3nrk1/pppbqpp1/1b1p3p/4p3/2P5/1QBP1NPP/PP2PPB1/R4RK1 b - - 1 17
+1643	c depth	ours too high	0.0190	0.0270	f1g2	8/4b3/p7/P2kP3/2N3R1/1r6/6KP/8 b - - 4 45
+1654	c depth	ours too high	0.0152	-0.0130	d8c8	2q2rk1/1p2n1bp/r1npb1p1/p1pBp1B1/Q1P2p2/P1NP2P1/1PN1PP1P/R4RK1 w - - 2 16
+1655	c depth	ours too high	0.0596	0.0144	d1d2	r1bqr1k1/pp3pbp/n1pp1np1/8/2PBP3/2NB3P/PP1QNPP1/R4RK1 b - - 2 11
+1658	b not looked at	ours too high	0.0327	0.0609	e2c3	5r2/knp3r1/1p1q2p1/p3pp2/PR2P2Q/2NPP2P/2P3P1/1R5K b - - 1 37
+1665	judges take it back	ours too high	0.0007	0.0010	a8a7	1r6/r1p2pk1/7p/p2P2pP/RbP3P1/1P3B2/R4PK1/8 w - - 12 46
+1682	c depth	ours too high	0.0501	0.0319	f2f3	8/1rn2k1p/1p1p2pP/1Pp2b2/5P2/4PP2/1B6/R4BK1 b - - 0 38
+1698	c depth	ours too high	0.0150	0.0236	g5f6	8/kp5R/2p1BK2/8/p7/7P/8/6r1 b - - 7 62
+1712	c depth	better move too low	0.0064	0.0348	c5c1	r5k1/1b2qpp1/p4r1p/P2p4/6Q1/3B3P/5PP1/1RR3K1 b - - 9 41
+1721	judges take it back	better move too low	0.0001	0.0164	d7d6	r1bqk2r/p3n1bp/2ppppp1/2p5/4PP2/3P3N/PPPN2PP/R1BQK2R w KQkq - 0 10
+1723	b not looked at	ours too high	0.0324	0.0254	d4e6	1Qb3k1/p4np1/1p2Np2/2r2P1p/4P2B/q6P/6PK/3R4 b - - 3 50
+1726	c depth	ours too high	0.1018	-0.0631	b6c4	2rnkb2/6p1/4p1Rp/1p2P2P/p1n2P2/P7/4N1B1/2B1K3 w - - 1 41
+1730	judges take it back	better move too low	-0.0236	0.0299	b4c5	rnbq1rk1/pp3ppp/4p3/2bn4/2BN4/5N2/PPPB1PPP/R2QK2R w KQ - 5 10
+1744	judges take it back	ours too high	-0.1003	0.0191	g2h3	r2r1qk1/1p3p1p/1P1pn1pP/p1p5/P1P1P3/4QPPB/1R6/5RK1 b - - 4 31
+1751	judges take it back	ours too high	0.0086	0.0078	c5b3	8/4k2p/1b2p3/p2p1pp1/Pp1P2P1/1N2P2P/1P3P2/4K3 b - - 45 59
+1755	judges take it back	ours too high	-0.0033	-0.0237	f4e5	2r1r1k1/p2qnppp/1p2bb2/3pB3/3P4/P1R2N1P/BP1Q1PP1/3R2K1 b - - 10 23
+1759	c depth	ours too high	0.0420	-0.0367	c3a2	r3r1k1/1pqn1ppp/2p1pnb1/p7/PbNPP3/4BPP1/NP4BP/2RQ1RK1 b - - 4 17
+1762	c depth	ours too high	0.1123	-0.0198	e5d4	8/6pk/p6p/1p5P/3BN3/bP1n1P2/P5PK/8 b - - 2 56
+1763	c depth	ours too high	0.0914	-0.0133	f1e1	r1bq1rk1/3nppbp/3p2p1/p7/P1PP1n2/1QN2N2/1B2BPPP/R3R1K1 b - - 4 14
+1773	c depth	better move too low	0.1025	-0.0639	b6b5	6r1/8/2p5/pkp4R/p1b2P1B/2P3P1/1K6/8 w - - 1 87
+1785	c depth	better move too low	0.0533	0.0315	h2h3	4rr2/pkpp3p/1pn5/2b1Pqp1/2P1R3/2N2N1P/PP2QPP1/4R1K1 b - - 0 21
+1787	c depth	ours too high	0.0582	-0.0247	c8e6	1r1b1rk1/1p3ppp/2nNbn2/p1P5/3N4/PPp1P3/2B3PP/1RB2RK1 w - - 3 18
+1799	c depth	ours too high	0.0157	0.0176	b1d2	r1b1r1k1/1p1nqpbp/2pp1np1/p3p3/1PP5/P2PPN2/1BQNBPPP/R4RK1 b - - 2 12
+1804	c depth	ours too high	0.0331	-0.0229	d2e4	8/1n3k2/p1n1p3/1p1b2p1/3PNpP1/PPK2P2/5B2/3B4 b - - 1 44
+1806	judges take it back	ours too high	-0.0052	0.0166	e4d2	2rq1rk1/1b1nbpp1/1p2p2p/pPpp4/2PP4/P3PN1P/1BRnBPP1/Q4RK1 w - - 0 16
+1812	c depth	ours too high	0.0083	-0.0454	a8d8	3rr1k1/pp1bnppp/8/q2p4/3N4/1B3Q1P/PP3PP1/3RR1K1 w - - 1 21
+1826	judges take it back	ours too high	-0.0035	0.0286	a4b3	3q1rk1/p2p1ppp/2n2n2/r7/2P1p3/PQ2B3/4NPPP/R4RK1 b - - 2 20
+1843	c depth	ours too high	0.0763	0.0148	a8d8	3rnrk1/pp4b1/3p3p/2pNn2P/2P3p1/1NR3B1/PP3PP1/2K4R w - - 3 21
+1848	c depth	ours too high	-0.0194	0.1081	g4h4	1r6/3R2pk/2R2p1p/pP1B1P1P/7r/8/4K3/6b1 w - - 4 87
+1849	judges take it back	ours too high	-0.0222	-0.0104	b7b8	1r2q3/2rb1pk1/3p1np1/1p2p1np/1P2P3/PNNBP2P/2R3P1/2R2QK1 w - - 16 38
+1872	c depth	ours too high	0.0489	0.0230	d6d5	r1bq1rk1/4npbp/pp2p1p1/3p4/1PPpPP2/P7/3PB1PP/1RBNQRK1 w - - 0 14
+1876	c depth	ours too high	0.0040	-0.0171	d2e3	3rn1k1/5qp1/1p1Pp1bp/2p1P3/p1P5/P1B1Q2P/4BNP1/6K1 b - - 2 38
+1878	c depth	ours too high	0.0966	0.1225	a5a1	r4rn1/pp2ppk1/2n1b1p1/3pP2P/3P1Q2/1RN1NP2/4B3/q3K2R w K - 1 28
+1887	c depth	ours too high	0.0171	0.0162	c6c5	4r3/pp3kpp/8/2p5/1nP1r3/8/PP4PP/R1KR1B2 w - - 0 22
+1894	a value wrong	ours too high	0.0173	0.0440	d7c5	r1bq1rk1/4ppbp/P2p2p1/n1nP4/2p5/P4NP1/RP2PPBP/1NBQ1RK1 w - - 1 14
+1896	judges take it back	better move too low	-0.0197	-0.1646	c3c4	1k3r2/p2p1P2/bp4R1/4p2p/2qp2p1/6P1/P4QPP/3R2K1 w - - 0 31
+1900	b not looked at	better move too low	0.0441	0.0499	e2e3	r1b2rk1/1p2p1bp/3p1np1/qP1P4/p2Np3/4P1P1/PB3PBP/2RQ1RK1 b - - 0 16
+1928	c depth	ours too high	0.0156	-0.0121	c1c5	2r3k1/4qpp1/1p1bbn1p/p1Rp4/5P2/1P1BPN1P/PB2Q1P1/3R2K1 b - - 0 31
+1941	c depth	ours too high	0.1230	-0.0687	f4g3	5r1r/1p1k4/2b1ppB1/p2p3P/Pb1P4/4P1B1/5PK1/R6R b - - 1 25
+1950	a value wrong	ours too high	0.0255	0.0391	f3d2	3r1rk1/pp1nbppp/2nq4/2p1p3/Q1Pp4/P2P2P1/1P1NPPBP/R1B2RK1 b - - 2 13
+1953	a value wrong	better move too low	0.0670	-0.0920	h1g1	2b5/3rq1k1/pn3bp1/1p3p2/1P2p3/P3P3/B1QN1P2/2R1K1R1 b - - 1 30
+1955	judges take it back	ours too high	-0.0394	0.0151	g1f2	6r1/4bk2/1pp5/p2pPq2/P2P1P1p/1P3R1P/4QB1K/8 b - - 14 50
+1956	c depth	ours too high	0.0526	-0.0297	e5g6	1r4k1/5p2/pp3qnp/2p3p1/B6P/6P1/PP2Q1P1/4R1K1 w - - 2 28
+1961	c depth	ours too high	0.0555	-0.0136	d6e5	4rb1r/5p1k/1pq1p1pp/1Nn1B3/p1PR1PP1/P7/1PQ5/1K1R4 b - - 1 28
+1963	c depth	ours too high	0.0209	0.0275	f4d6	8/8/3B3R/p4k2/p7/1nP2K1P/8/4r3 b - - 2 57
+1969	c depth	ours too high	0.0494	-0.1096	c1c3	4rr2/8/pqNk2pp/2pPpp2/P1Q4P/2R5/1P3PP1/1K6 b - - 1 32
+1970	c depth	ours too high	0.4108	-0.0149	c3c4	6k1/4qppp/p1bp4/B7/P1PQ1P2/6bP/2PR2P1/4r1RK b - - 0 34
+1975	c depth	ours too high	0.2879	-0.0137	c5c4	8/2pqb1k1/b2p2p1/P2Pp3/2p1PpP1/3P1N1r/1R4R1/3Q2K1 w - - 0 40
+1976	c depth	better move too low	0.0362	-0.0456	b7b6	r2q1rk1/3bn1bp/1p3pp1/p1p1p3/nPPp4/P2P1NP1/2NBPPBP/R1Q2RK1 w - - 0 16
+1982	judges take it back	ours too high	-0.0082	-0.0143	h7h6	r2q1rk1/6p1/p3b2p/P1pp1p2/8/2P1PPP1/2QB1KP1/R6R w - - 0 20
+1983	judges take it back	ours too high	-0.0090	-0.0002	e2b5	2r2rk1/pp4b1/2n2p2/1B1ppb1p/3P2pP/1NR1P1B1/PP3PP1/R5K1 b - - 1 19
+1994	c depth	ours too high	0.0727	-0.0258	d2b1	r5k1/2r3pn/1q1b1p1p/1ppPpP2/4P1PP/1P6/1BR1Q1K1/1NR5 b - - 4 36
+2011	a value wrong	ours too high	-0.0236	0.0112	h2g1	8/1r4bk/3q2p1/1bnPppBp/p1p4P/2P1Q1P1/1PBR1P2/1R4K1 b - - 17 59
+2015	judges take it back	ours too high	-0.0165	-0.0306	f2f4	rnbqk2r/3nbp2/p1pp2p1/1p2p1Pp/2PPPP1P/2N3N1/PP6/R1BQKB1R b KQkq - 0 11
+2023	judges take it back	ours too high	-0.0387	-0.0494	b8c6	r1bqk1r1/p4p1p/2nppn1Q/2p5/2P5/P4N2/1P2PPPP/R1B1KB1R w KQq - 3 11
+2028	judges take it back	better move too low	-0.0330	0.0459	g8f8	5k2/5p2/1R2b1p1/1p2r2p/1P5P/1P3BP1/1r3PK1/2R5 w - - 5 34
+2031	c depth	ours too high	0.2021	-0.0770	g2g3	2q2rbk/p5pp/2p2b2/1p1np1rN/1P6/PB4PP/1BP1QP1K/3RR3 b - - 0 27
+2056	a value wrong	better move too low	0.1427	-0.1431	d8d7	5rk1/1ppr4/2nbbq1p/pN1nppp1/2R5/PP1PPN1P/1B2BPP1/1Q3RK1 w - - 4 25
+2058	c depth	ours too high	0.0148	0.0602	g4f5	r2qkb1r/pp3ppp/2n2n2/2p1pb2/2P5/3PBNPP/PP3PB1/RN1Q1RK1 w kq - 1 10
+2061	c depth	ours too high	0.4150	0.0207	g8h7	3q4/6bk/1p4Rp/p2P1p1P/P1BP4/r4pP1/5K2/3Q4 w - - 4 45
+2073	c depth	better move too low	-0.0384	-0.0564	f7f6	4r3/p5k1/5pq1/2R4r/3P1Pp1/4PbB1/P2Q4/4K1R1 w - - 0 30
+2079	c depth	ours too high	0.0468	-0.0076	g7f8	1r2rb2/2pk4/R3p1p1/1p1nP2p/p2NR3/3P3P/PP1BK1P1/8 w - - 6 32
+2080	c depth	ours too high	0.0722	-0.0080	c3e3	2r2rk1/p1qn1pp1/bp1ppn1p/8/P1PBP3/1P2QP2/4B1PP/3RK1NR b K - 2 16
+2088	judges take it back	ours too high	-0.0348	-0.1223	f1g2	rnb1k2r/4bp2/1q1p2p1/p1pP2Pp/1pP1PB1P/6N1/PP4B1/R2QK2R b KQkq - 1 17
+2107	c depth	ours too high	0.0511	0.0015	g1h1	3r1r1k/1p4p1/2pp4/3Pp2p/2Q1Nn1q/P1P2PRP/1P1R2P1/7K b - - 2 39
+2113	c depth	ours too high	0.0419	-0.0214	e1d2	6k1/1p1q1p2/4b1n1/6p1/8/1P1p2PP/PB1Q2B1/6K1 b - - 4 37
+2126	c depth	ours too high	0.0215	0.0074	c4d6	r3k2r/1b2bpp1/1ppNp2p/p2nP3/8/6B1/PPP2PPP/2KR1B1R b kq - 1 19
+2128	judges take it back	ours too high	-0.0212	-0.0448	g1g2	3q1rk1/2r2ppp/p3p1n1/1pb1P3/3NQP2/1P1p2P1/PB1P2KP/2R2R2 b - - 3 21
+2138	a value wrong	better move too low	0.0160	-0.0613	h1a1	2r1q3/pp2r1pk/4pb1p/P2pBp2/1R1Pn3/2P2NPP/1PQ2PK1/R7 b - - 8 32
+2143	a value wrong	ours too high	0.0311	0.0727	f3d4	3r1rk1/3nqpp1/bpp2n1p/p7/PbPNP3/2N5/1BQ2PPP/1B1R1RK1 b - - 0 19
+2144	c depth	ours too high	0.1052	-0.0678	b1c1	6k1/1p3pp1/2p1pnnp/1rq5/3pPP1P/1P1P1NPB/r1P2Q2/2R2R1K b - - 4 27
+2147	c depth	ours too high	0.0825	-0.0180	h2h4	r4bk1/1b3p2/2pq2pp/1p1n4/p2PQ2P/P4NP1/1P1B1PB1/4R1K1 b - - 0 27
+2148	a value wrong	better move too low	0.0681	-0.1107	e1e5	5k2/pp3bp1/1n1r1n1p/4R3/1P3RPP/3B1P2/P1P2K2/8 b - - 2 34
+2152	c depth	better move too low	0.0337	0.0178	a2a3	rnbqr1k1/1pp2pp1/5n1p/p2p4/1b1P4/P1N1P1P1/1P2NPBP/R1BQ1RK1 b - - 0 10
+2157	judges take it back	better move too low	0.0015	-0.0194	d2d1	8/8/1r5n/3k2BP/R5nP/8/8/3K4 b - - 18 68
+2159	a value wrong	better move too low	0.0353	-0.0358	h7g8	6k1/1r1q1p2/p1bp2p1/P1p1p1Pp/7P/2N1RPB1/Q5K1/8 w - - 8 47
+2163	c depth	better move too low	0.1873	-0.1950	d8c8	2Q2R2/1p2p3/p1kp2p1/3b4/8/1P6/P1P1r1q1/1KR5 b - - 3 46
+2172	b not looked at	better move too low	0.0306	0.0136	g7g5	8/5k2/4n2p/6p1/1pK2P2/1P4PP/P7/8 w - - 0 44
+2179	c depth	ours too high	0.0200	-0.0238	h4c4	1r1r1k2/1pp2ppb/1b2p2p/pP2P2P/P1R5/2P2B2/1R3PP1/2B1K3 b - - 12 25
+2184	b not looked at	better move too low	0.0959	-0.0585	g3g4	rq3rk1/2n1bppb/2p1p2p/p1p1P3/P1PpNNPP/BP1P4/4QP2/3R1RK1 b - - 0 28
+2187	b not looked at	better move too low	0.0768	0.2723	f5f2	4Bk2/1pQ5/1P3q2/7p/1P1Pp1p1/6Pn/5r2/5R1K w - - 0 56
+2196	judges take it back	better move too low	-0.0301	0.0558	d4f5	b2q2k1/r2p1p2/p2P1bp1/1pN2N1p/1P3Q2/P2R4/5PP1/6K1 b - - 10 32
+2208	c depth	ours too high	0.0255	-0.0040	e7h4	8/2p3rk/3p2p1/1PnB3p/7q/4Q3/3P2KP/5R2 w - - 6 56
+2240	c depth	better move too low	0.0286	0.0307	d8d4	4b3/R3Rpk1/6p1/7p/p2r1K2/5P1P/6P1/8 w - - 27 63
+2249	c depth	ours too high	0.1349	-0.1189	d3f1	2rn2k1/1b2qp1p/1p2pnpP/p2pN1Q1/P2P4/1P5R/1B1N1PP1/2r2BK1 b - - 3 29
+2263	a value wrong	ours too high	0.0151	0.0319	h2e5	8/p7/1p6/1Pk1b3/P2p4/3K4/8/3B4 w - - 35 70
+2264	judges take it back	ours too high	-0.0129	0.0445	e6e5	r4rk1/pp3ppp/1qn2n2/3pp3/1bPP4/P1N1B2P/1PQ2PP1/R3KB1R w KQ - 0 13
+2265	c depth	better move too low	0.0186	0.0154	b4b2	2kr4/1pp5/p1n1bp2/P3p1p1/4P2p/R2PN2P/1rP2PPN/3RK3 w - - 7 26
+2270	judges take it back	ours too high	-0.0041	0.0161	c5a3	1q4k1/1r3pb1/4pnpp/pB1bN3/P2P1Q1P/B7/5PP1/4R1K1 b - - 18 35
+2274	c depth	ours too high	0.1215	0.0043	e5e6	3r1k2/1b2rpq1/4P3/p1p4p/8/4R2B/2Q3PK/4R3 b - - 0 38
+2277	judges take it back	ours too high	-0.0330	0.0569	a8f8	5r1r/pp1bk2p/n1p4P/5pNp/2PN1P2/4pP1B/PP2P3/3RK3 w - - 2 26
+2280	b not looked at	ours too high	0.0113	0.0216	d6b4	8/8/p5p1/4Pkbp/1Q6/4r1P1/6K1/8 b - - 0 53
+2299	c depth	better move too low	0.0039	0.0196	a8a1	4r1k1/1p2qppp/2p1nn2/8/1PP1p1P1/2B1Q2P/4PPB1/r4RK1 w - - 0 25
+2313	c depth	ours too high	0.0925	-0.0015	f7f5	r1b2rk1/pp2n1b1/7p/2qppp2/B3P1p1/2P3P1/PP1N1PPN/R2QR1K1 w - - 0 18
+2319	judges take it back	better move too low	-0.0101	0.0503	e8g8	1r4rk/3qp2p/1pbp1pp1/p1nN4/P1P1P2P/1P2R1P1/3R1PB1/3Q2K1 w - - 4 28
+2344	c depth	ours too high	0.0366	0.0048	e4g5	3r2k1/1p2n1p1/7p/1P1p1qn1/5N2/1Q2B2P/5PP1/3R2K1 w - - 7 33
+2348	c depth	ours too high	0.2145	-0.2466	d1e3	r4k2/3bp3/2pp4/q3P1Np/3P4/P2QNP2/2P2K2/8 b - - 2 30
+2361	c depth	better move too low	0.1134	0.0543	f7f6	r1br2k1/p3q1pp/5p2/2p5/3nNB2/3P4/PP4PP/R3QRK1 w - - 0 17
+2404	b not looked at	better move too low	0.0276	0.0056	b5b4	r2qrbk1/2p2pp1/p1n1bn1p/3pp3/Pp2P3/2PP1N1P/1PBNQPP1/R1B1R1K1 w - - 0 14
+2408	judges take it back	better move too low	-0.0018	-0.0802	c5d4	1r4k1/2Rb2r1/8/3pp1qp/3bPp2/N4P1P/PP2Q1PN/3R3K w - - 4 29
+2409	c depth	ours too high	0.0224	-0.0203	f8b4	1rb1r1k1/5p2/1pp3p1/p3n2p/PbP1pN1q/2B1P2P/QP1R1PP1/3R1B1K w - - 5 25
+2416	c depth	ours too high	0.0402	0.0178	d4e5	8/3k1p1r/2qbp1p1/p2pB1P1/Pp3P1P/1P2PNK1/3P4/5Q2 b - - 35 49
+2425	c depth	ours too high	0.0315	-0.0865	f3g4	r3k2r/1bq2pp1/p1pppb2/7n/2B1P1QP/2N1B3/PPP2P2/2KRR3 b kq - 4 15
+2443	judges take it back	ours too high	-0.0596	-0.1256	c8b7	4q1k1/1b1r1ppp/3P4/ppB5/3Q3P/1P3BP1/P4P2/6K1 w - - 1 29
+2446	c depth	better move too low	-0.0052	0.0432	c7d8	rr1q2k1/3nbpp1/b2p3p/p3p3/2PPPP2/4B1PP/R1Q1N2K/2R2B2 w - - 5 24
+2452	c depth	ours too high	0.1147	-0.0457	b3c5	1r5k/3q1pp1/1pbpr2p/2n1p2P/p1P1P1P1/P1NBQP2/1P3R2/3R2K1 w - - 1 50
+2462	b not looked at	better move too low	0.0603	-0.0238	g2g3	3qr1k1/3r1p2/p1nP2pp/1p6/2p2N2/P1Q3P1/1P1R1P1P/2KR4 b - - 0 25
+2470	c depth	ours too high	0.0272	-0.0259	g5g4	8/1R3p2/4r1k1/P4p2/b1p3pp/2B2P1P/5KP1/8 w - - 0 35
+2473	c depth	ours too high	0.0558	0.0186	e6a2	r3r2k/1p5n/2p5/4P2N/p2P2PP/5P2/bP2R1K1/6R1 w - - 0 33
+2478	c depth	ours too high	0.0213	0.0314	e7e2	2Q1b3/6k1/3p4/2pP3p/1p1p4/1P1P2PB/2P1q2K/8 w - - 3 42
+2483	a value wrong	better move too low	0.0193	-0.0427	b3e3	1r4k1/pp3pp1/2pq3p/8/3PRn1P/P3QN2/1P3PP1/6K1 b - - 2 28
+2499	c depth	ours too high	0.0695	-0.0141	e8d8	3r2k1/4bp1p/B5pP/p1rR2P1/P3P3/P1p5/2P5/1K4R1 w - - 1 41
+2502	c depth	ours too high	0.0781	0.0531	b2h2	8/pp1r1p2/r3n3/2PpP2p/P2B1Pk1/4K1P1/7R/R7 b - - 3 44
+2503	c depth	ours too high	0.0541	-0.0325	c2c4	r2qr1k1/pp1bppb1/4nnp1/P6p/1PPN4/5PN1/1B4PP/R2QRBK1 b - - 0 17
+2512	judges take it back	ours too high	0.0048	-0.0213	b1b8	1Q6/3q1k2/4b2p/3pPp1P/2pP1Ppb/2N3N1/6PK/8 b - - 5 65
+2516	c depth	ours too high	0.0377	-0.0424	h2h3	r1b2rk1/pp3pp1/2p4p/q2pP3/2pP4/5N1P/PPP1QPP1/R4RK1 b - - 0 15
+2523	c depth	ours too high	0.0106	0.0336	f5d6	8/1p3k2/3N1b2/1p2n1pp/4Q3/1P6/P4q2/2R4K b - - 3 41
+2537	c depth	ours too high	0.0285	0.0025	h5h4	4r1k1/R4pp1/3B2n1/1p6/4PP1p/1bq3PP/5QBK/8 w - - 0 34
+2542	judges take it back	ours too high	0.0072	0.0000	f2d3	2b1n2k/p5p1/1p5p/2pBrP2/2P4q/PnPNB3/4Q2P/5RK1 b - - 1 26
+2575	b not looked at	better move too low	0.1131	-0.0760	g4g3	1k1r4/1p2R1np/pN4pb/P1p2r2/2Bp1P2/1P3PK1/3P3P/4R3 b - - 11 32
+2577	b not looked at	ours too high	0.0477	-0.1214	e3d2	r1n4k/r1qb1nb1/1p1p2p1/1PpPppPp/N1P1P2P/R2N1P2/2QBB3/R4K2 b - - 18 50
+2587	c depth	ours too high	0.0342	-0.0074	d7e6	2r1rbk1/5p2/1pp1q3/p2p2p1/P2Pn2p/1P1NP2P/2R2PPB/2R1Q1K1 w - - 2 31
+2592	c depth	ours too high	0.0214	0.0348	d2d6	r7/6k1/3rp2p/p3N1p1/2B5/R3K1PP/8/8 w - - 10 47
+2595	c depth	ours too high	0.2209	-0.1570	d5f4	2br2k1/1pq2pp1/2n4p/r4N2/N3Bn2/2P2Q2/PP3PPP/R3R1K1 w - - 1 23
+2597	c depth	ours too high	0.0742	0.0161	e3h6	r1b2rk1/1p3p2/p4p1B/8/4P3/2N5/PP4PP/R5K1 b - - 0 23
+2604	c depth	ours too high	0.0187	0.0340	d2d1	8/4k3/pp2p1p1/4nn2/P1p1N3/8/2P4P/3R3K b - - 1 41
+2610	a value wrong	better move too low	0.0103	-0.0694	d4h8	5k1Q/pp2qp1p/2p1b1r1/8/2p5/2N5/PP3PPP/4R1K1 b - - 4 20
+2617	a value wrong	better move too low	0.0886	-0.1451	a1a3	r4rk1/4ppbp/2p3p1/p1q1P1B1/P1p5/R4P2/1PP1QP1P/4R1K1 b - - 2 20
+2624	a value wrong	better move too low	0.0439	-0.0481	h7h6	3r4/8/1p2b1pk/p1p1p1p1/PnPqBrP1/3P1P1P/6KN/1R1QR3 w - - 6 32
+2632	judges take it back	ours too high	-0.0052	-0.1660	e3d2	2b1rrk1/2qn1ppp/2p1n3/p1bppNPP/4P1Q1/3P1N2/B1PB1P2/R4K1R b - - 10 24
+2646	b not looked at	ours too high	0.0108	0.0109	g3c7	3nbk2/1pb4B/p7/2P5/8/P3R3/1PP5/1K6 w - - 3 35
+2664	c depth	ours too high	0.0964	0.0000	c5e4	8/4k3/p2p1p1r/3PpQP1/1pP1n1P1/4q3/P1P1B3/1K3R2 w - - 1 44
+2683	judges take it back	ours too high	-0.0104	0.0369	d8e7	2r2rk1/p3q2p/P1b1pppP/2p2n2/2P5/1N2P3/1Q2BPP1/R4RK1 w - - 4 24
+2685	judges take it back	ours too high	-0.0027	0.0512	c5c2	2q3k1/5p1p/3p2pP/4p3/3nP3/3P2P1/2rQ1PB1/5RK1 w - - 3 30
+2689	c depth	ours too high	0.0324	-0.0081	f3c3	4r1k1/p3rpp1/1p5p/4n3/1P6/2R3PP/BP3P2/2R3K1 b - - 2 28
+2690	c depth	ours too high	0.1217	-0.0077	c1c8	2Rq1rk1/3b1p1p/pn1p1bp1/Bp1Pp3/5P2/3PP1P1/Q3N1BP/5RK1 b - - 0 21
+2692	c depth	better move too low	0.0568	-0.0230	b8b6	5k2/4pp2/1r3b2/pp3P2/5P1p/P1PB1K1P/1P4R1/8 w - - 9 49
+2714	c depth	ours too high	0.1657	0.0009	c1e3	5r1r/1b1q1kpp/1p1pnp2/pPp1pN2/P1P1P1PP/2QPBP2/6R1/R5K1 b - - 2 28
+2730	judges take it back	ours too high	-0.0165	0.1080	e5e6	4rr2/p1p3Q1/2n1k1p1/n2p4/8/1Pp5/P7/2K2R2 w - - 2 31
+2733	judges take it back	ours too high	0.0040	0.0398	c8c6	5rk1/1q2bpp1/p1r1p2p/2PpB3/4b3/4Q3/PP2BPPP/2RR2K1 w - - 3 22
+2736	c depth	ours too high	0.0956	0.0100	c6e5	r2r2k1/1pqbbppp/8/p2pn3/3N2P1/4B2P/PPPQBP2/1K1R3R w - - 2 18
+2739	c depth	ours too high	0.1083	-0.0457	g2g3	rnb4r/p1k1ppbp/1p3np1/2p5/2P1P3/2N1B1P1/PP2NP1P/3RKB1R b K - 0 10
+2764	c depth	ours too high	0.0798	-0.0040	b1d1	5qk1/2p2ppp/1rp5/1n1P4/p1Q2B2/4P2P/5PPK/3R4 b - - 2 32
+2765	c depth	better move too low	0.0099	0.0888	e8c7	r4rk1/ppn4p/2p1p1p1/3pP3/5PP1/q1P3QN/6P1/2R2RK1 w - - 2 23
+2767	b not looked at	ours too high	0.0224	0.0477	d8e7	r3r1k1/1pp1qppp/2n2b2/p3pb2/8/PPBPPN1P/2Q1BPP1/R2R2K1 w - - 3 16
+2770	c depth	better move too low	0.0671	0.0555	b3b4	8/6k1/1R6/5n2/1P1P1Np1/4P3/2r1NK1n/8 b - - 0 54
+2796	c depth	ours too high	0.0356	-0.0394	b2b3	r1bqr1k1/1ppn1ppp/p2bpn2/8/3P4/1P3NP1/P1Q1PPBP/RNB2RK1 b - - 0 10
+2804	c depth	ours too high	0.0712	-0.0015	g5g7	6rk/1p4r1/4Qb2/p6n/P2P3N/8/1P3B1K/8 w - - 27 53
+2805	judges take it back	ours too high	0.0071	-0.0264	h6h5	rr4k1/3Q1pp1/p3p3/6Pp/1P2P2P/P7/5PK1/8 w - - 0 45
+2811	c depth	ours too high	0.0673	0.0298	g3g4	r1bqrbk1/3n1p1p/pp1p2p1/3Pp2n/P5P1/2N1B2P/1PPNQPB1/R4RK1 b - - 0 15
+2823	c depth	ours too high	0.1983	0.0326	h4h5	r1br2k1/4qppp/2n5/2n1pPPP/pp1pP3/2pP1N2/PPP2RB1/R1BQ2K1 b - - 0 21
+2827	c depth	ours too high	0.0335	-0.0233	b7f3	r2qk2r/p1pnbppp/1p2p3/8/3P4/P1PBPb2/2Q2PPP/R1B1K2R w KQkq - 0 11
+2832	c depth	ours too high	0.1288	0.0126	c8a6	r2q1rk1/3n1pbp/b1n1p1p1/2PpP3/1p3B2/4QNP1/PPN2PBP/R4RK1 w - - 1 16
+2838	a value wrong	ours too high	0.0220	0.0377	g7h6	r1q1r1k1/2pb1p2/n2p1npb/B2Pp2p/2P1P2P/R4NP1/Q2N1P2/4RBK1 w - - 1 31
+2858	judges take it back	ours too high	-0.0380	-0.0449	d2c3	r6k/3qbrpp/1n2p3/3pP2N/2p3Q1/1PB1R3/5PPP/2R3K1 b - - 1 26
+2875	c depth	ours too high	0.0577	0.0102	f7f8	r3rqnk/1pp3pp/3p1p2/8/pPn1PP1P/2P2B2/P5QK/2B1R1R1 w - - 4 32
+2880	b not looked at	better move too low	0.0405	-0.0119	h5f4	8/p3rrk1/B1pB3p/2Pp2p1/PR3n2/5n2/5P1P/3R1K2 w - - 2 36
+2882	judges take it back	ours too high	-0.0499	0.0350	e7d7	8/3k1p2/7p/1r4p1/1P4P1/1R1K4/1P4P1/8 w - - 10 48
+2900	a value wrong	ours too high	0.0364	0.1228	e5e8	4Q1k1/5pp1/p7/Pp3P2/1b1B2r1/1b2P3/6p1/6K1 b - - 2 50
+2921	c depth	ours too high	0.0773	0.0286	e3d2	4rrk1/1p1bp1bp/p2p2p1/6BP/1PPnN3/q2B4/3Q1PP1/1R2R1K1 b - - 6 23
+2924	judges take it back	ours too high	-0.0082	-0.0078	b3b4	3r2k1/1p2ppb1/2b3p1/p3q2p/PP2nN2/Q3P2P/4BPP1/2R1B1K1 b - - 0 28
+2931	c depth	ours too high	0.0430	0.0092	f3h4	r2q1rk1/pp3pbp/2n3p1/2pnpb2/7N/2PP2P1/PP1NQPBP/R1B1R1K1 b - - 7 12
+2949	c depth	ours too high	0.0782	-0.0339	c6a4	3k4/2p4R/1p1b1p2/4pB1p/bPr1P2P/4BK2/5P2/8 w - - 6 58
+2950	judges take it back	ours too high	0.0000	0.1125	g7g8	3r2Qr/5P1P/p2n4/5P2/8/8/kP3K2/8 b - - 2 43
+2956	a value wrong	ours too high	0.0433	0.0767	c8c7	4k3/1qrp1p2/p3p1p1/1p2Pn2/5P1r/P2R3P/1PP1Q3/1KBR4 w - - 2 31
+2961	c depth	ours too high	0.0394	0.0184	c1b1	2r5/p1q2k1p/2b1p1rP/1p1p1p1R/3P1Pp1/Q1PB2P1/PP6/1K2R3 b - - 3 31
+2962	b not looked at	better move too low	0.1419	-0.0440	g5g4	1r1k3r/3P4/2p2p2/pp2b2p/P3PnpP/1B3KB1/1PP5/3R3R w - - 0 27
+2967	c depth	ours too high	0.0487	-0.1212	d4a4	1r1qb1k1/1p1r1pp1/4p2p/bP2P2n/R3B3/5NP1/1Q2NPKP/2R5 b - - 2 34
+2977	c depth	ours too high	0.0464	-0.0466	e2d2	1k1r3r/npqbbpp1/p2pp2p/7P/4PPP1/PN1BN2R/KPPQ2R1/8 b - - 26 32
+2978	judges take it back	better move too low	0.0072	0.0045	b7b6	2kr1b1r/p1pq3p/1pn1bp2/3p1pp1/N2P4/P2BP3/1PPQNPPP/R3K2R w KQ - 0 11
+2989	c depth	ours too high	0.0800	-0.0071	a4a5	1b1r1k2/1p3p2/rP2qnp1/P2pp3/8/3PN1Pp/2Q2P1P/RR3BK1 b - - 0 29
+2993	c depth	ours too high	0.0213	0.0446	e8g8	bq3rk1/3n1ppp/4pn2/1p6/3NP3/1B3P2/1P2Q1Pb/1NBR3K w - - 1 17
+2998	c depth	better move too low	0.0557	0.0062	g5h4	r1bqrbk1/1p2pp1p/5np1/p2p4/3P3B/Q2BPN2/PP3PPP/R4RK1 b - - 5 14
+3006	judges take it back	better move too low	-0.0216	-0.0367	h2h3	r1b2rk1/1p1nbppp/p1pp4/q1n5/P1PBP3/1PN3PP/4NPB1/R2Q1RK1 b - - 0 13
+3009	a value wrong	ours too high	0.0152	0.0212	g6g5	3n4/p2Pk3/1p2r3/2pRP1pp/8/4K3/P4p2/3R4 w - - 0 80
+3033	c depth	ours too high	0.0533	0.0712	h7g7	2r5/2r2pk1/R1b2p1p/3p4/p2N4/R3P2P/5PP1/6K1 w - - 8 30
+3043	a value wrong	ours too high	0.0319	0.0500	b2c3	8/p2k1p2/Pp3P1p/4P2p/2pP4/2K3P1/8/8 b - - 1 48
+3056	a value wrong	better move too low	0.0900	-0.1332	a3b4	kn1n3r/1p6/1b2p3/p2pP1Q1/Pq1P4/1P1B2R1/4N1K1/2B5 w - - 19 50
+3067	c depth	ours too high	0.0518	-0.0018	a1a7	3q1rk1/Qb1n1pbp/3pn1p1/1Pp3P1/4P3/2N1BN2/1P2BP1P/5RK1 b - - 3 17
+3068	c depth	ours too high	0.1468	0.0036	g5h4	2q4k/3r2b1/bp2Q1pp/p1pB4/6PB/2P5/PP5P/3R2K1 b - - 2 28
+3069	c depth	ours too high	0.0310	0.0130	c3c2	8/2k5/2n5/1p6/nP2P3/1N6/2K5/4B3 b - - 20 73
+3075	c depth	ours too high	0.0601	-0.0413	d3d4	r1bq1rk1/1pp2ppp/p1np4/2n1p3/P1PPP3/2P3P1/4NPBP/R1BQK2R b KQ - 0 11
+3081	b not looked at	better move too low	0.0121	0.1201	g1b1	8/8/6p1/5k1p/5P1R/7P/5K2/1r6 w - - 58 81
+3117	judges take it back	ours too high	-0.0101	0.0024	g7g6	5r1r/n3q3/2bp1pk1/1p2p1pn/p1pPP1Bp/N1P1P2P/PPQR2PB/K4R2 w - - 14 45
+3125	c depth	ours too high	0.2652	-0.0866	g8h8	7R/5p2/p2r3p/7P/1k4P1/1b3P2/5K2/1B6 b - - 2 43
+3126	b not looked at	better move too low	0.0144	-0.0249	d1d6	6k1/n3rp2/B1rRp1p1/7p/R3NP1P/2b3P1/8/6K1 b - - 3 37
+3133	c depth	ours too high	0.0452	0.0000	b1c1	5nk1/5pp1/3p1n2/3PpQN1/4P3/2q1B1P1/4rP2/2R3K1 b - - 23 47
+3141	c depth	ours too high	0.0646	0.0124	e2e5	5nn1/1p3r1k/2pp1p1p/4RP2/p1P2N1P/2P5/PP3B2/4R1K1 b - - 0 32
+3151	c depth	better move too low	0.1179	-0.0711	c7d8	3k4/1b1n4/5p1p/qP4p1/P7/7P/Q4PP1/5BK1 w - - 1 52
+3155	c depth	better move too low	0.0382	-0.0643	c3e2	3qr1k1/5pp1/p2pbn1p/1pr5/3N4/P3P2P/1P2NPP1/R2QR1K1 b - - 2 20
+3161	a value wrong	better move too low	0.0134	-0.0624	d6b6	1qr3k1/1b3pbp/1r2p1p1/Q2n4/3P1P2/2B3PB/PP3N1P/R3R1K1 w - - 10 27
+3162	c depth	ours too high	0.0896	0.0284	e4e5	r5k1/1R2bp2/4q1p1/4R2p/P1p4P/2N2P2/2Q2PK1/8 b - - 0 34
+3175	a value wrong	better move too low	0.0143	-0.0387	d7e6	8/2n4K/4kP2/R1B4p/6rP/2p5/P7/8 w - - 1 44
+3182	c depth	ours too high	0.0250	-0.0517	d8b6	5k2/6pp/1B6/3pR3/2r5/1b6/6PP/6K1 b - - 5 33
+3185	c depth	ours too high	0.0907	-0.0281	e1g1	1r2kb1r/pp1n1ppp/3ppnb1/q1p5/2PP1BP1/1Q2PN1P/PP1N1PB1/R4RK1 b k - 1 11
+3198	judges take it back	better move too low	-0.2720	0.0959	c1e3	1n3br1/1q3ppk/b1r1p2p/pp1pP2P/3PnN2/PP2BRPB/5PN1/R2Q2K1 b - - 2 27
+3207	a value wrong	ours too high	0.0214	0.0998	c3b3	2r1rbk1/pp3b1p/2p2ppP/5q2/2PPp3/1Q2B3/PP3PP1/2RR1BK1 b - - 3 24
+3209	c depth	ours too high	0.0946	0.0347	d8d7	1r3rk1/p2qppbp/bp1p2p1/1NpP4/P3PP2/4QN1P/1PP1R1P1/3R2K1 w - - 3 18
+3211	judges take it back	better move too low	-0.0042	0.0219	a3a4	r4rk1/1ppq2p1/1p1p1n1p/3Pp3/P7/2N2Q1P/1PP2PP1/4RRK1 b - - 0 17
+3215	c depth	better move too low	0.0357	-0.0453	a5a8	R7/8/6p1/3p4/1P2bk2/1r6/8/3KR3 b - - 1 89
+3224	judges take it back	better move too low	-0.0039	-0.1378	d2d8	2bR4/5pp1/p3p2k/2r5/1pn1PP2/5N1P/1P3KP1/5B2 b - - 3 44
+3232	c depth	better move too low	-0.0530	0.1279	g2g4	r1b1qrk1/ppp3bp/n2p1n2/3Ppp2/2P3PP/2N1BP2/PP1QN3/2KR1B1R b - - 0 13
+3239	judges take it back	ours too high	-0.0273	-0.0348	a1c1	r2b1rk1/1p1q2p1/p1npb1p1/3Npp2/PP2P2P/3PB1P1/3Q1PB1/2R2RK1 b - - 1 18
+3240	judges take it back	ours too high	-0.0009	-0.1440	g4c4	2k5/8/1P5p/K4pp1/2r5/3R2P1/1P6/8 w - - 1 56
+3248	b not looked at	ours too high	0.0334	0.0455	g1d1	6R1/2k5/2p2p2/4b3/2R5/3KP1p1/8/3r4 w - - 3 55
+3251	c depth	ours too high	0.0326	-0.0142	d8e7	rnb1k2r/pp2qpp1/8/2pQP1p1/2p5/2N5/PP3PPP/R3KB1R w KQkq - 1 13
+3264	judges take it back	better move too low	-0.0365	0.0460	d5b7	2r5/1b3p2/4r2p/1p2Pk2/1B3p2/1P1K1P2/P3R2P/5R2 w - - 20 45
+3267	judges take it back	ours too high	-0.0024	0.0051	d2g5	r1br2k1/q1n2pbp/n1p3p1/Rp2p1Q1/1PPp4/1N1P1NPP/1B2PPB1/1R4K1 b - - 1 20
+3269	b not looked at	better move too low	0.0573	-0.0360	b1c1	r2r2k1/4npp1/p4n1p/P1bb4/3N4/5N1P/3B1PP1/2R1RBK1 b - - 2 23
+3270	b not looked at	ours too high	0.0104	-0.0150	f1e1	r2q1rk1/pb1pbppp/1pn1pn2/6B1/3P4/3BPN2/PP1N1PPP/R2QR1K1 b - - 2 10
+3271	c depth	ours too high	0.0374	0.0054	g5f4	r4rk1/3n1pbp/p1qNbnp1/2ppP3/5BP1/3B1N1P/P3QP2/3R1RK1 b - - 2 24
+3272	c depth	ours too high	0.0044	-0.0262	h8g8	4qrk1/5r1p/1p1ppbp1/p1p2p2/P1PnPP1P/2BP2PQ/1P3RBK/R7 w - - 18 40
+3283	judges take it back	ours too high	0.0003	-0.0066	c1c2	rr5k/1p3p1p/3bp1n1/p2p1pq1/3PnN2/P2NP1PP/1PR2PK1/R2QB3 b - - 8 27
+3284	judges take it back	better move too low	0.0069	-0.0373	g3g4	2k4r/ppq1pp1r/2npb3/2p1nN2/2P1PBP1/1PP5/P3Q1BP/3R1RK1 b - - 0 22
+3318	b not looked at	better move too low	0.0440	-0.0288	h7h6	1r3r1k/3q2p1/1p3n1p/2ppp3/P3P3/3P2NP/R2Q1PP1/1R4K1 w - - 0 27
+3336	c depth	ours too high	0.0246	-0.0292	e8e7	r7/2p1qprk/1p1p1n2/p3pPpp/PPP1Pn2/2PBBP1P/7R/R2Q3K w - - 12 30
+3354	judges take it back	ours too high	-0.0007	-0.0257	a4a5	r4rk1/1pbq1pp1/p3b3/P1pNp1pP/2P1P3/3P1BP1/1P3R2/R2Q2K1 b - - 0 21
+3373	c depth	ours too high	0.0364	-0.0185	e6e7	5r2/1pp1P2k/3p2bp/3P1pp1/rnPNnP2/5B1P/6RK/4N1R1 b - - 0 42
+3387	a value wrong	ours too high	-0.0762	-0.0114	h4g6	r1qr1bk1/pb4p1/n4pNp/P1pn4/1pNp2P1/6B1/1PQ1PPBP/R1R3K1 b - - 3 21
+3394	c depth	ours too high	0.0675	0.0332	c3e5	r2r2k1/pp2pp1p/5bp1/2pPB3/1nP2P2/4R1PB/q4P1P/2RQ2K1 b - - 2 21
+3400	judges take it back	better move too low	-0.0185	-0.0448	b5b8	1Qq2b2/5r1k/2rp1nnp/2p2p2/2P2P2/2NP3P/4NB2/RR5K b - - 3 36
+3401	c depth	ours too high	0.0703	0.0265	g7g5	r2r4/1pbbq2k/2p1p2p/p1P2pp1/2BPpP2/1P2P1P1/PB3R1P/R2Q2K1 w - - 0 19
+3409	judges take it back	ours too high	0.0070	-0.0385	f1e3	q2nr1r1/2pb1p1k/3p1Ppp/p1pPp3/2P1P3/R3N1P1/P4RBP/2Q3K1 b - - 1 34
+3411	a value wrong	better move too low	0.0381	-0.1092	e5g6	8/5pp1/6N1/1p1p3p/kn1P3P/4P1P1/3KB3/8 b - - 0 44
+3416	c depth	ours too high	0.0318	-0.0301	b4b5	r2q1rk1/pp1nnpbp/2p3p1/1P1p4/3P1Bb1/2N2NP1/P3PPBP/R2Q1RK1 b - - 0 11
+3422	a value wrong	better move too low	0.0147	-0.0213	d2b4	r3kb1r/1b3ppp/p2ppn2/8/NBP1q3/1P2QN2/1P3PPP/R2R2K1 b kq - 0 16
+3452	a value wrong	ours too high	0.0612	0.1284	f4e5	5r2/1b2q1p1/1k1p2Q1/1NpnP3/1p6/6P1/1P4P1/1K1R1B2 b - - 0 24
+3454	judges take it back	ours too high	-0.0016	0.0438	h5f6	5r2/1bbnq2k/1r3npp/2pp1p2/1P6/2B1PN1P/3N1PP1/1QRR1BK1 w - - 1 31
+3458	c depth	ours too high	0.0150	-0.0115	c6a8	b1rr1k2/2qn1pb1/pp1pp1p1/8/2P1P2P/1PN1Q3/P3NPP1/1BRR2K1 w - - 5 24
+3461	a value wrong	ours too high	0.0928	0.1760	e8c6	1r1b4/1r3pk1/p1qp1n1p/2p1pPp1/1PPnP1P1/P1NQ3P/1R3BK1/1R1B4 w - - 1 33
+3477	c depth	better move too low	0.0323	-0.0176	a1f1	8/1p1r2p1/1Qn2pk1/3Np2p/P3P3/2P2P2/4R1PK/5q2 w - - 24 47
+3480	judges take it back	better move too low	-0.0449	-0.0174	h3h4	2kq2rr/1p1n1p2/p1bp2pp/2p1pP2/P1PbP1PP/1PNP1B2/1BKQ4/5R1R b - - 0 23
+3484	c depth	ours too high	0.0601	0.0154	f6g6	r7/2p1kp2/1pbb2qp/4p3/1P2P1Q1/2PRB1PB/5P1K/8 w - - 0 47
+3487	c depth	ours too high	0.0251	-0.0243	h7h6	r1bq1rk1/2p2pp1/p1np1n1p/1pb1p3/4P3/PB1P1N1P/1PP2PP1/RNBQR1K1 w - - 0 11
+3522	c depth	ours too high	0.0328	-0.0449	d1d2	r3r1k1/pb1nqpb1/1ppp1npp/8/BPP1P3/2N2P1P/P2QNBP1/1R3RK1 b - - 1 17
+3523	c depth	ours too high	0.0261	-0.0146	e1g1	r1b2rk1/1p2ppbp/1q1p2p1/p3n3/P2pP3/1B1P2QP/1PP1NPP1/R1B2RK1 b - - 2 14
+3524	c depth	ours too high	0.0292	0.0290	f6d7	r1b1kb1r/2qn1ppp/p1npp3/1p4P1/3NPP2/P1NB4/1PP4P/R1BQK2R w KQkq - 1 11
+3529	c depth	ours too high	0.1564	-0.0169	h4f4	1rbqkb2/5p2/p1n5/n1p1pP2/2NpPr2/2P2N2/PBQP4/1R2KBR1 w - - 3 23
+3530	b not looked at	ours too high	0.0281	0.0041	c1a3	1k2r2r/1ppn1bp1/2pb1p2/8/3RPPP1/BP3B1p/P1P2N1P/3R2K1 b - - 0 28
+3532	c depth	ours too high	0.0145	-0.0141	g1h2	2r3k1/8/7p/pNpp4/Pn2p1r1/1P2P3/3R1PPK/3R4 b - - 3 35
+3535	c depth	better move too low	0.0710	-0.0348	d1b1	r5k1/1r1nqpp1/1pp1p2p/p1Pp3P/1P1P4/P3PNP1/2Q2PK1/RR6 b - - 3 27
+3544	b not looked at	ours too high	0.0359	-0.0203	h2h3	r1b1nrk1/2q2ppp/pp1p4/4n3/PQ1Np3/4B2P/1PP1BPP1/R2R2K1 b - - 0 17
+3546	judges take it back	ours too high	-0.0058	-0.0411	d7e5	r2qk2r/pp3ppp/2pb1n2/4n3/2Q1P1b1/3B1N2/PP1N1PPP/R1B1K2R w KQkq - 0 11
+3548	c depth	ours too high	0.0086	0.0140	h1d1	3r4/pkp3p1/1pn2pb1/2p1b2p/4P2P/P1N1BP2/1PP1BKP1/3R4 b - - 1 23
+3562	b not looked at	ours too high	0.0584	0.0305	e2e3	8/5p1k/4p2p/2q1P3/2Pr1P2/2R1Q1PK/8/8 b - - 15 73
+3573	c depth	ours too high	0.0453	-0.0052	f8e8	rn1qr1k1/1pp1bppb/5n1p/p2p4/8/1P1P1NP1/PBN1PPBP/R2Q1RK1 w - - 2 12
+3590	c depth	ours too high	0.1035	-0.0424	c2d1	rr4k1/5ppp/1q2p3/p1nbn3/3N4/RPP4P/3N1PP1/R2Q1BK1 b - - 4 27
+3605	c depth	ours too high	0.0206	-0.0220	b7b6	r3k2r/p1qnbppp/1pbppn2/2p5/1P1PP3/2P2N2/P1QNBPPP/R1B2RK1 w kq - 0 11
+3607	c depth	ours too high	0.0414	0.0255	f3d2	7k/3r3n/p2p2r1/2p1pNp1/qpP1P3/1n1PQ3/1P1N1P2/1K1R2R1 b - - 7 44
+3615	judges take it back	ours too high	-0.1217	-0.0843	d3f1	3Q4/n4p1k/3np1p1/1p1p3p/1P1PP3/q5P1/3B1P1P/5BK1 b - - 2 50
+3617	judges take it back	better move too low	0.0082	-0.0214	c8c7	br1q2k1/2rnbpp1/2n1p2p/1p2P2P/1P1pRB2/3P1NP1/2NQ1PB1/R5K1 w - - 5 28
+3618	judges take it back	ours too high	0.0015	0.0106	h2g3	8/p1q1r1k1/1p1rp1p1/2p1RpPp/P2n1P1P/1PQP2K1/2P3B1/4R3 b - - 15 41
+3630	c depth	ours too high	0.0223	-0.0079	d3d4	r2qrnk1/pp3ppp/2pb1n2/4p3/3P2b1/1PN1PNP1/PBQ2PBP/R4RK1 b - - 0 14
+3635	c depth	ours too high	0.0142	0.0079	b3d4	r4bk1/pp3ppp/5p2/8/b2N4/2P1B2P/PP3PP1/2R3K1 b - - 0 20
+3638	judges take it back	ours too high	0.0019	0.0469	d8d7	r5k1/p2q3p/2p1rpb1/3p2p1/P1pPP3/2P2PB1/4Q1PP/2R2RK1 w - - 1 24
+3646	c depth	ours too high	0.1218	0.0058	c3c4	r1bqrb2/pp5B/4kpQ1/2pp4/2PP4/4P2P/P5P1/R4RK1 b - - 0 24
+3655	c depth	ours too high	0.1566	-0.0640	d4d3	3b4/3r1p1k/4nq2/1R1BpNpP/4P1Q1/3p3P/5P1K/8 w - - 0 53
+3670	c depth	ours too high	0.1532	-0.0981	c5d4	4rbk1/5p2/3prP1p/1R1N2p1/3q4/2N1nQ1P/P5P1/5RK1 w - - 10 39
+3672	judges take it back	ours too high	-0.0334	0.0573	c5b6	r2qk2r/ppp1nppp/1bn5/4pb2/2B1N3/P3PN2/2QP1PPP/R1B1K2R w KQkq - 4 12
+3686	judges take it back	better move too low	-0.0354	-0.0147	f8a8	r7/5kpp/3Qp3/1qB5/1p2P3/6P1/1b3P1P/5RK1 w - - 2 29
+3700	judges take it back	better move too low	-0.0233	0.0208	e3h6	8/6p1/1k1b1pPB/1Pp1p2p/2P1P2P/1K6/8/8 b - - 65 79
+3702	judges take it back	ours too high	0.0036	0.0152	e3b6	r2r2k1/1b2qppp/pQ2p3/1p2n3/4P3/2N5/PP3PPP/2RR1BK1 b - - 4 19
+3704	c depth	ours too high	0.0439	0.0201	f5e6	3qr1k1/1ppn1pp1/2npb2p/3Np3/1PPP4/4PNPP/5PB1/Q3R1K1 w - - 1 21
+3705	c depth	ours too high	0.0418	0.0492	h7g6	7r/1p3p2/1n2p1k1/pP1pPpPp/3P3P/P7/3N2P1/2R3K1 w - - 1 35
+3706	judges take it back	better move too low	-0.0478	0.0507	b5b4	rnbqk2r/3nbpp1/p1pp4/4p1Pp/1pPPPP1P/2N5/PP2N3/R1BQKB1R w KQkq - 0 11
+3738	c depth	ours too high	0.0341	-0.0119	c1b1	4rrk1/p1q1b1pp/2ppb3/2p1p3/8/1PBP2P1/P1PNQP1P/1K1R3R b - - 2 17
+3757	c depth	ours too high	0.0276	0.0396	e4f5	3r4/2pr2bk/1p2b1pp/p1qN1P2/P1Pp1P2/1P4PP/6BK/2RQ1R2 b - - 0 33
+3775	judges take it back	better move too low	-0.0114	-0.0137	g2f3	1r1b1rk1/2Rp1pp1/2bP2n1/ppB1pq2/4N2p/PP3BP1/5P1P/3QR1K1 b - - 1 26
+3776	c depth	ours too high	0.0546	-0.0643	e4h7	3r1k2/1b2rpbB/2pq3p/p3N3/3P1P2/4R3/2Q3PK/4R3 b - - 4 31
+3783	b not looked at	better move too low	0.0182	-0.0327	d3c4	8/8/1p1k4/4p3/K1B3R1/P1P1r3/1P3b2/8 b - - 4 53
+3784	judges take it back	ours too high	-0.0240	-0.0278	f7g7	b7/p1r3kp/P5p1/1pP5/1P6/4R1P1/3n3P/R5K1 w - - 3 32
+3792	a value wrong	better move too low	0.0474	-0.0973	c5b3	r2q1rk1/4ppbp/2n3p1/1p1b4/p3N3/PnP4P/1PBNQPP1/R1B2RK1 w - - 1 18
+3799	judges take it back	ours too high	-0.0102	0.0723	e2e4	r1b1kb1r/pp1nqppp/2p5/2Pp4/4PB2/1QN3PP/PP3P2/2KR1B1R b kq - 0 15
+3801	c depth	ours too high	0.0830	0.1808	f5g4	8/1p3rpk/1Pp3q1/P1Pb3p/4nQp1/3B3P/1B6/4R1K1 w - - 0 34
+3802	c depth	ours too high	0.0235	0.0039	b2a3	8/4ppkp/nnp1b1p1/4P3/4N2P/B5P1/4PPBK/8 b - - 2 33
+3806	a value wrong	ours too high	0.0287	0.0457	f8d8	rb1r2k1/1p1nqpp1/2p1pn1p/p2p1b2/P1PP4/1P2PNP1/1B1NQPBP/R4RK1 w - - 1 14
+3813	c depth	better move too low	0.0692	-0.0356	c7b8	1q2r1k1/5pp1/2r1nn1p/p1pp4/P7/1P2P2P/1NQN1PP1/2RR3K w - - 28 36
+3817	c depth	ours too high	0.0970	-0.0248	d7f6	1r1bq3/1r3pk1/p1pp1n1p/4pPp1/1PPnP3/2NQ2PP/PR3BK1/1R1B4 w - - 5 31
+3828	a value wrong	ours too high	0.0223	0.0205	c5a3	2r5/1p1npk1p/2n1b1p1/p3b1P1/4B2P/BPN5/P3NPK1/3R4 b - - 2 30
+3830	c depth	better move too low	0.0574	0.0110	f7f6	2r3k1/p1r3p1/Qp3p1p/n2Pp3/q1p1P3/2R1BP1P/P5PK/R7 w - - 0 29
+3834	judges take it back	ours too high	-0.0626	0.0591	d7f7	2r1r1k1/p4q1p/3pN1p1/3P4/p3p2P/1n2P1P1/1R3P2/3Q1RK1 w - - 4 30
+3860	judges take it back	ours too high	-0.0122	0.0310	b8d8	3r2k1/p2nbqp1/4n2p/P1p1p2r/1pR1N2P/3PBPP1/1P1NQ2K/5R2 w - - 18 37
+3870	b not looked at	better move too low	0.0472	-0.0326	a2a4	1r2rnk1/1p1bqppp/p1pp1n2/3Pp3/PPP1P3/2N2NPP/3Q1PB1/3RR1K1 b - - 0 17
+3885	c depth	better move too low	-0.0125	-0.0326	g1g8	6R1/pppk4/4p2P/5p2/3P4/1P2P3/P1KPq2b/7R b - - 6 31
+3887	c depth	ours too high	0.0707	-0.0152	e2f3	r3k1nr/1bq1bppp/p1p1p3/1p6/4PP2/2N1BB2/PPP3PP/R2Q1RK1 b kq - 4 11
+3900	judges take it back	ours too high	0.0000	0.0990	e6e7	4k3/2p1r3/3r4/Pb2N1p1/1PpPRp1p/2B2P1P/1K4P1/8 w - - 30 69
+3922	c depth	ours too high	0.2002	-0.0442	c8f5	r3kq1r/ppb2pp1/2p2n2/3npb2/2B4p/1P2PN2/PBQP1PPP/R1R3K1 w kq - 0 16
+3950	c depth	ours too high	0.1735	-0.0207	h1c1	4r1k1/3n1p2/p2p1PpP/1p6/2qN1RQ1/P7/1PP4r/1KR5 b - - 1 31
+3965	judges take it back	ours too high	0.0098	0.0361	e5f6	1r2r1k1/2q3b1/BNp1nPp1/2Pp4/3Pb1Pp/2R2N1P/P2Q1P2/4R1K1 b - - 0 26
+3971	a value wrong	better move too low	0.0257	-0.0731	c5d4	3q1r2/1p1nn1pk/3bp1p1/3p2Pp/3pP2P/1PB2P1B/r1PQN3/3R1RK1 w - - 0 23
+3973	a value wrong	better move too low	0.0490	-0.1115	d5c4	8/8/2p4r/pkp5/p1b2P1B/2P3P1/1K2R3/8 w - - 9 91
+3975	judges take it back	ours too high	-0.0179	-0.0347	b3b6	5k2/1p2qp2/pQ3np1/3p3p/4r2P/P1P2NP1/1P1R1PK1/8 b - - 2 35
+3984	b not looked at	better move too low	0.0288	-0.0292	e5d3	rn1q1rk1/1bpp1pbp/4pnp1/8/p2P4/3N2PB/1PPNPP1P/R1BQ1RK1 b - - 7 13
+3986	b not looked at	better move too low	0.0618	-0.0508	d3c4	3brrk1/p2q1p1n/2pp2p1/1p4PP/2B1P3/4B1R1/PP4Q1/3N1RK1 b - - 0 27
+3990	c depth	ours too high	0.0331	-0.0030	f8g8	1r1qr1k1/5pbp/2bp2p1/pppN4/2PpP2P/1P1P2P1/P2Q1PB1/1R3RK1 w - - 3 19
+3995	judges take it back	ours too high	0.0087	0.0186	a4b3	k1r4r/1p5P/3n4/p2P4/8/1qPQPP1R/4KP2/3R4 w - - 2 51
+3997	c depth	ours too high	0.0319	0.0225	b6b5	3r3r/1b3pk1/2ppn1p1/1p4Pp/4PP1R/1PN2B2/1KPR2P1/8 w - - 0 30
+4002	b not looked at	better move too low	0.0858	-0.0230	g1h2	1k3r1r/1p6/p2p4/Pn1Npqbp/1P2Q3/3PB1P1/5P1K/2R2R2 b - - 1 26
+4005	judges take it back	ours too high	0.0030	-0.0030	e7a3	r1r1k3/2B4p/p5p1/1p6/4p3/bP2P2P/P2RK1P1/2R5 w - - 3 34
+4011	judges take it back	better move too low	-0.0254	0.0495	f6d5	r3k2r/1p1n1ppp/1qp5/p1bn4/2Qp4/1P3NPP/P3PPB1/1RB2RK1 w kq - 1 15
+4015	judges take it back	ours too high	-0.0284	0.0997	a7a6	1br5/5pkp/p3p1p1/Pp5r/1P1N4/4R1P1/2PP1P2/1R4K1 w - - 0 34
+4023	c depth	better move too low	-0.0019	0.4715	a2d2	6k1/6p1/6p1/1pb1P3/3rq1P1/1P1n1p1P/3R1P2/1N1R1QK1 b - - 4 43
+4043	c depth	ours too high	0.0214	0.0281	f8e7	r1bqk2r/pp2bpp1/4p2p/8/2Bp2n1/5N2/PPPBQPPP/R3K2R w KQkq - 2 12
+4044	c depth	better move too low	0.0873	0.0990	h7h6	R4n2/2pb1r2/1p1p2qk/1P4pp/3P4/4N1PP/1Q3PB1/6K1 w - - 7 43
+4060	c depth	ours too high	0.0575	-0.0334	f1c4	4rbk1/1bpq1pp1/p2p2np/P1p5/2Q1PP2/1PN4P/6P1/2BRR1K1 b - - 1 24
+4067	b not looked at	better move too low	0.0239	-0.0138	f6e8	1q2nrk1/r4ppp/2np4/2b1p1B1/1pP1P3/1P3QPB/2NR1P1P/3R2K1 w - - 3 28
+4069	c depth	ours too high	0.0223	-0.0361	d1f3	2kr2r1/pp1qppbp/n1p1bp2/8/2PP3N/1P3QPP/PB3PB1/R3K2R b KQ - 2 14
+4070	judges take it back	ours too high	0.0017	-0.0133	d1e1	r3k2r/ppp2ppp/2nb3n/6N1/2BP4/8/PP3PPP/RN2R1K1 b kq - 2 12
+4075	c depth	ours too high	-0.0028	0.0185	h7h6	8/5pk1/b6p/3Bp1p1/4P3/p3KPP1/P6P/8 w - - 0 45
+4081	c depth	ours too high	0.0533	-0.0218	e4e5	r1bq1rk1/pp2ppbp/2np1np1/4P3/P1p2P2/2PP1NPP/1P4B1/RNBQ1RK1 b - - 0 11
+4090	b not looked at	better move too low	0.0493	-0.0332	f2f4	1rbq1rk1/p4pp1/3pnn1p/2p1pN2/1P2PP2/P1BP2P1/3Q2BP/1RR3K1 b - - 0 23
+4103	c depth	ours too high	0.0384	0.1176	g4e2	2r2r1k/1q3p2/p3pPpp/b3p1Pn/P7/1P2B3/1P1NQ2P/1K1RR3 b - - 1 27
+4105	c depth	ours too high	0.0130	-0.0313	d4d5	3rr1k1/p3ppb1/1pp1n1qp/3P1b2/2P4P/P1P1QN2/5BP1/3RRBK1 b - - 0 26
+4111	c depth	better move too low	0.0250	-0.0958	e2c3	2r3r1/3nqp1k/1pbpp3/p3b1pp/2PBPn2/PPN1QPNP/2BR2P1/3R2K1 b - - 2 31
+4124	c depth	ours too high	0.0240	0.0402	d7d6	8/rp3pk1/2nqp1pr/1B1p4/P2P2Qp/2P4P/5PP1/1R2R1K1 w - - 4 35
+4127	c depth	ours too high	0.0442	-0.0291	c6e5	3kb2r/1pr2p2/p2pp3/4n1qp/P4RpN/2P1P1P1/1PB2QP1/3R2K1 w - - 6 33
+4139	a value wrong	ours too high	0.0694	0.0909	c2e2	2q2rk1/rn1n2pp/p2Ppp2/2p5/2P2B1P/2PN2P1/P3QPB1/3R2K1 b - - 1 23
+4151	c depth	ours too high	0.0935	-0.0107	f3e5	rn3rk1/pp2qppp/2p2n2/3pN3/3P1Qb1/2NBP3/PP3PPP/R3K2R b KQ - 3 11
+4170	judges take it back	ours too high	-0.0234	0.0178	d4d3	2rqkb1r/1b3ppp/pn2pn2/Bp6/8/1N1pPN2/PP2BPPP/R2QK2R w KQk - 0 14
+4172	c depth	ours too high	0.0123	0.0664	c7c3	3r2k1/pp4p1/5pp1/P3p3/6P1/1PR1RN1P/5K2/3qB3 b - - 9 37
+4184	judges take it back	ours too high	0.0064	0.0376	g6g5	6k1/rp4r1/2p2p2/3p1npp/PR1PnNqP/1R2P1P1/4QP2/4N1K1 w - - 0 68
+4201	a value wrong	better move too low	0.0592	-0.1492	f4e5	5rk1/1ppq1rbp/2npbnp1/4P3/2P3P1/1P1P3P/1B1QNNB1/4RRK1 b - - 0 22
+4206	c depth	ours too high	0.2425	-0.0305	g7g6	r3r1k1/1p2qp2/3pb1pp/1Q1n4/p2PNP2/6P1/PP4BP/2R1R1K1 w - - 0 25
+4207	b not looked at	better move too low	0.1079	-0.0306	d4c5	4r1k1/4b1pp/bpP1pp2/2QnB3/2p5/6P1/P4PBP/R3R1K1 b - - 0 25
+4210	a value wrong	ours too high	0.0168	0.0489	h2h1	k5r1/P7/R3p3/7p/8/1R2KP2/8/7r w - - 2 43
+4217	b not looked at	better move too low	0.0977	0.0237	f7e6	rn3rk1/4b1pp/pq2p3/1p2N3/3p4/1P4P1/P4PKP/R1BQR3 w - - 0 17
+4222	c depth	ours too high	0.2023	-0.0524	c1d2	r2r2k1/5pp1/p1p1pbp1/2Pn4/2qPQ2P/3R1NP1/P2B1PK1/7R b - - 10 26
+4234	judges take it back	ours too high	0.0094	0.0400	d5c3	rnq1k2r/pp2bppp/2p1p3/5b2/3P4/1Qn1PNB1/PP3PPP/R3KB1R w KQkq - 0 10
+4246	c depth	ours too high	0.0256	0.0558	g4g5	r3k2r/ppp2pp1/2npnqb1/4p1Pp/4P3/3PBN1P/PPPQ1PB1/2KR3R b kq - 0 14
+4272	judges take it back	ours too high	-0.0037	-0.0891	d6c4	5r1k/p1rq2p1/1p2p2p/2Pn1p1P/2NP1P2/P5Q1/1PR5/1K2R3 b - - 58 61
+4277	c depth	better move too low	0.0659	-0.1806	a5a6	8/8/K1R5/1B3R2/P2rp3/4kp2/8/1r6 b - - 5 60
+4285	judges take it back	ours too high	-0.0618	0.0099	e7f5	r2qkb1r/pp1n1pp1/2p1p3/3pPn1P/3P4/2NNB3/PPP1QP1P/R3K2R w KQkq - 1 13
+4290	judges take it back	ours too high	-0.0159	-0.0165	h7g8	4rrk1/1pn2qb1/p1p4p/2Pp1pp1/PP6/1N2PNP1/2Q2PKP/1R2R3 w - - 8 28
+4307	c depth	ours too high	0.0349	0.0059	h6h5	2r1k2r/pp2bpp1/8/4N2p/8/3R4/PP3PPP/1K5R w k - 0 20
+4312	c depth	ours too high	0.0135	0.0016	f7g6	8/8/4b1k1/2B2p2/1P1R2nP/6P1/8/1r3BK1 w - - 6 52
+4313	judges take it back	better move too low	0.0047	0.0223	b7b6	r1bq2k1/p1p2p1p/1p1n2p1/3p3r/3Q4/2P1PN2/PP2BPPP/R4RK1 w - - 0 16
+4316	b not looked at	ours too high	0.0276	0.0661	c6e7	r3nr1k/4N2p/1q1p4/p2Pp1pn/P4p2/1P1B1P2/1Q4PP/2RR3K b - - 1 27
+4317	c depth	ours too high	0.0234	0.0160	d8e8	1n2q1k1/1pp2pb1/p3b2p/1P2p1p1/Q3Pn2/2P1NNBP/P4PP1/5BK1 w - - 1 25
+4323	judges take it back	ours too high	-0.1273	0.0611	e6d7	8/3b4/1p4p1/1P1p1k2/p2P1P1p/N1P1K2P/6P1/8 w - - 5 64
+4325	c depth	ours too high	-0.0066	0.0416	a1f1	6k1/2qnbp2/5np1/p3p1B1/N3P3/1P1Q1B1P/P1r3P1/5R1K b - - 3 34
+4331	judges take it back	ours too high	-0.0110	0.0541	f7f5	r2bk2r/1p4pp/p1b1p3/4pp2/N3P2P/1PP1BP2/1P2K1P1/R6R w kq - 0 18
+4332	judges take it back	ours too high	0.0018	-0.0360	c8d8	3rb3/4q1pk/1p1rpn1p/p3Np2/P1B2P2/1P2PP1P/1Q1R2RK/8 w - - 3 45
+4345	c depth	better move too low	0.0296	0.0375	d3e2	rqr3k1/5pp1/1p2pn1p/pP1bN3/8/P3P3/1Q2BPPP/R2R2K1 b - - 4 22
+4358	b not looked at	ours too high	0.0258	0.0137	a6c4	4nb2/3q1pk1/1pn1p1p1/p2p3p/P1bP3P/2NNPPP1/1PQ2K2/4BB2 w - - 7 35
+4363	judges take it back	better move too low	-0.0010	-0.0517	e7f6	2r1r1k1/bp1b1p2/pn3q1p/3p1Bpn/3N4/P1N1PPB1/1P3QPP/R3R2K w - - 4 27
+4370	c depth	ours too high	0.0624	-0.0042	d7c6	r5k1/1p3rp1/2bp3p/8/pP1P1B1P/6P1/1P1K1P2/R1R5 w - - 2 26
+4373	c depth	ours too high	0.0526	0.0330	e1a1	4nr2/2qp1pk1/2r3p1/p3p3/P1B1P3/1P3RPP/3R2K1/Q7 b - - 4 41
+4377	c depth	better move too low	0.0519	0.0688	d3c4	8/7k/5Bp1/1n1B3p/2K1P2P/1P6/8/6r1 b - - 3 58
+4380	a value wrong	better move too low	0.0300	-0.0350	d3a3	2rr1b1k/2qn2np/3ppppB/1p4P1/bPP1PP1P/R4BNK/3Q3N/2R5 b - - 1 40
+4396	c depth	ours too high	0.0128	0.0302	c1c4	2r1r1k1/4qpb1/2p2np1/5b1p/2RN1N1P/p3PPP1/P2Q1K2/B2R4 b - - 0 36
+4399	c depth	ours too high	0.0494	0.1045	a8c8	2rq1rk1/1b3pp1/p6p/1p2p3/P3P3/3PBR1Q/1P4PP/R6K w - - 3 24
+4402	judges take it back	ours too high	0.0014	0.0498	c2b2	rr6/3nk1pp/1pp1bp2/2n1p3/2P1P3/1PN1BP2/1K2B1PP/RR6 b - - 1 21
+4404	b not looked at	ours too high	0.0066	-0.0362	f6e5	3r4/1p1Pr1kp/p7/P1N1qpp1/1P1R4/6PP/3Q4/7K w - - 1 45
+4409	judges take it back	ours too high	0.0068	-0.0276	f7f5	r3r1k1/3b2pn/3p4/ppnP1p1N/4PR1P/8/PPB1N1P1/R5K1 w - - 0 26
+4410	c depth	ours too high	0.0786	-0.0323	c2c3	r1bqk2r/4ppbp/1n1p1np1/p1pP2B1/Pp2P3/2P2N1P/1P1NBPP1/R2QK2R b KQkq - 0 12
+4411	c depth	ours too high	0.0584	0.0044	a1b1	r1bqrbk1/1p1n1p1p/2n3p1/p1p1p3/2Pp4/3PPNP1/PPN2PBP/1RBQR1K1 b - - 1 15
+4418	c depth	ours too high	0.0913	0.0209	g1f2	k7/5p2/2p2Nb1/2Pp3p/3P4/1P6/5KP1/8 b - - 3 34
+4419	a value wrong	ours too high	0.0457	0.0777	c7d6	1r4k1/5p2/2rb1Ppp/4p1Pn/Np1pP2P/1P6/1P6/1KBR2R1 w - - 4 38
+4428	judges take it back	ours too high	-0.0155	-0.0133	e7f5	r1r3k1/pp3pbp/1P1np1p1/3p1nq1/N2P4/4P2P/P3BPP1/R2QBRK1 w - - 1 18
+4431	judges take it back	ours too high	-0.0100	-0.0348	h4g5	2r5/p3k3/1p2pp1p/n3p1P1/b3P1P1/P1P2P2/2P1B2B/2K3R1 b - - 0 34
+4440	c depth	ours too high	0.0188	-0.0135	c6b4	br1q1rk1/3nbppp/4p3/1pp1P3/1nPp3P/1P1P1NP1/4QPBN/R1B1R1K1 w - - 1 18
+4460	c depth	ours too high	0.1695	-0.0436	d2e1	6rk/5p2/4p2p/p2P4/P1R5/1P3QPP/8/4q1K1 w - - 3 55
+4484	c depth	better move too low	0.0487	-0.0394	d3f1	4r3/5pk1/2bq1np1/pp1p2b1/3B2P1/PBP2P1R/1P3KN1/5Q2 b - - 15 42
+4487	c depth	ours too high	0.0708	-0.0246	d5c4	4B3/7p/4p2k/4Pp2/2bP1P1P/2b1B3/8/5K2 w - - 13 119
+4497	c depth	ours too high	0.0702	0.0421	f2f4	rnb2rk1/2q1bppp/p2ppn2/1p4B1/3NPP2/P1N5/BPP3PP/R2Q1RK1 b - - 0 11
+4501	c depth	ours too high	0.0191	0.0113	e7f8	r1bq1bk1/pp1n1r1p/2n1pp1B/3pP2p/3P4/1N1B1N2/PP3PP1/R2QR1K1 w - - 4 15
+4507	c depth	better move too low	0.0145	0.0496	f8d8	3r4/1b2b3/pk6/1Pp1p2p/2P1p1p1/1PK1P1P1/R3BP2/6B1 w - - 4 62
+4519	judges take it back	ours too high	-0.0045	-0.0291	f8e8	r2qr1k1/pbpn1ppp/1p3n2/2b1p3/4P3/6P1/PPP1QPBP/RNBR1NK1 w - - 4 12
+4528	a value wrong	ours too high	0.0225	0.0890	f3f2	8/2p3k1/3p4/3Pp3/4P1p1/4K3/5p2/1R2b3 w - - 0 62
+4530	judges take it back	ours too high	-0.0011	-0.0052	f8e8	r3r1k1/pp3pp1/2n2n1p/2qp4/6b1/2P2NP1/PP3PBP/R2QRNK1 w - - 1 16
+4540	c depth	ours too high	0.0723	0.0093	d4f5	4rrk1/1ppq1nbn/3p2p1/p2P1N1p/2P1p3/1PN1B1PP/P2R1PBK/3Q1R2 b - - 0 20
+4546	judges take it back	better move too low	-0.0136	-0.0148	c2e2	r1b3k1/p3qr1p/1p2pb1P/2np1p2/3B1Pp1/1NPP2P1/PP2Q1B1/R3K2R b KQ - 3 20
+4551	judges take it back	better move too low	-0.0023	0.0436	g7d4	4r1k1/5p2/2p1q1p1/1p1b3p/1P1b4/2P4P/3Q1PP1/2R2BK1 w - - 0 43
+4557	judges take it back	ours too high	-0.0881	-0.0798	b8c6	r3kb1r/1bpq1ppp/p1n1pn2/1p6/2pPPB2/P1N2N2/1PQ2PPP/2KR1B1R w kq - 2 11
+4565	c depth	ours too high	0.0469	-0.0036	e8e3	r4bk1/5p2/1n1p1P1p/2pq2p1/8/1P2r2P/P1Q1NNP1/2R2R1K w - - 3 28
+4570	b not looked at	better move too low	0.0403	0.0367	a1b1	r1bq1r2/pp2npbk/2n1p1pp/2pp4/2P4P/2NP1NP1/PP1BPPB1/1RQ1K2R b K - 3 12
+4581	c depth	ours too high	0.0824	0.0142	d2e4	r3r1k1/p1p2pp1/1pn1b2p/2q1p3/2P1N3/3P2P1/P1P2PBP/R2QR1K1 b - - 1 17
+4597	c depth	better move too low	0.1399	-0.0336	g8h7	8/1p2nqbk/1P4r1/1Np3Pp/2p1Pp2/2N2P2/7P/1R1Q3K w - - 1 33
+4611	c depth	ours too high	0.0645	0.0113	f6h4	8/pp3pk1/8/P7/2N3pb/3KP3/1P4r1/5R2 w - - 0 46
+4613	c depth	ours too high	0.2975	-0.0098	h7f5	1k1r4/ppbr4/1q6/5Q1B/8/8/PP3PPP/R4RK1 b - - 0 23
+4619	judges take it back	ours too high	0.0006	-0.0262	a8d8	3rr1k1/1p2bpp1/2q1b3/p1p5/P1P1pB1p/1P2P2P/2Q1BPP1/1R1R2K1 w - - 1 28
+4620	c depth	ours too high	0.1420	0.0677	d2e1	8/1p6/8/5Kp1/7p/P3BP1n/1P3P1b/2N1k3 w - - 6 40
+4621	b not looked at	ours too high	0.0162	-0.0103	e5d5	8/8/1p4p1/1P1k2P1/1R5P/7r/3K4/8 w - - 1 73
+4630	judges take it back	better move too low	-0.0445	0.1560	h8g8	2r2br1/3k2p1/pq2p3/3p1pPp/Pp3PnP/1P1QPN1B/1B1P2K1/R7 w - - 4 25
+4637	judges take it back	ours too high	-0.0131	0.0574	c8f5	4r1k1/pr2q2p/2pb1pp1/p2p1b2/N2P1P1P/P2QP3/1PP1NP2/2KR3R w - - 1 19
+4641	c depth	ours too high	0.0566	0.0002	g5f3	2bq1rk1/p4p2/1r2pbp1/7p/1nBP1P1P/1N3NP1/PP6/1KQRR3 b - - 4 24
+4648	judges take it back	ours too high	-0.0288	0.0174	b3c2	1k1r3r/pp2n1p1/2pq1p2/2Rp3p/3P2b1/4P3/PPQ1BPPP/2R1N1K1 b - - 3 19
+4655	a value wrong	ours too high	0.0495	0.1386	e5f3	r1b2rk1/pp3pp1/2pq4/2bp1PB1/4P1P1/2NB1n2/PPQ3P1/R6K w - - 0 20
+4663	c depth	ours too high	0.1828	-0.0992	c7e5	r1b2rk1/1p3pp1/2p5/4bPB1/p3N1P1/5P2/PPB2K2/7R w - - 2 29
+4674	c depth	ours too high	0.0259	-0.0160	e1c1	r1b1k2r/p1qp1ppp/1pn1pn2/6B1/4P3/PNP5/2P1QPPP/2KR1B1R b kq - 1 11
+4685	c depth	ours too high	0.0611	0.0682	c1b1	r2q1k1r/pp2bPp1/1np5/4P1pn/3P4/2N2P2/PPQ2P1P/1K1R1B1R b - - 1 14
+4693	c depth	better move too low	0.0338	-0.0698	e1d2	r1r5/3pkppp/1p2pb2/pq6/3P3P/1N3NP1/P2Q1P2/K2R3R b - - 6 21
+4719	c depth	ours too high	0.0848	-0.0848	h6g7	r3r1k1/1q3nP1/3pbb2/p6P/1pp1P3/3BBN2/PPP3Q1/2KR3R b - - 0 26
+4727	judges take it back	ours too high	0.0032	0.1388	f4f2	6r1/1kpn3Q/2ppqp2/p7/4P3/2N3rP/PPP1RRPK/8 b - - 1 26
+4728	c depth	ours too high	0.1075	0.0089	f8b8	1r4k1/4n1bp/1qn1bpp1/1Np1p3/8/2QP2P1/2NBPPBP/1R4K1 w - - 6 21
+4739	c depth	ours too high	0.0523	0.0060	f3e2	6k1/2qrpp2/p4b1p/1p2pPp1/4B3/P5PP/1PP1QP2/1R4K1 b - - 1 27
+4751	c depth	ours too high	0.0154	0.0063	b8g8	6rk/1p1R2p1/7p/pqP5/3Q4/6PK/7P/8 w - - 12 46
+4767	c depth	ours too high	0.1293	-0.0224	g2g4	2r1r3/1kpb1qpp/p2pRp2/p2P1P2/2R3P1/1PN5/1KP2Q2/8 b - - 0 27
+4769	c depth	ours too high	0.0441	-0.0447	g4g5	1k1r1b1r/pppq1b1p/2n2pp1/3p2P1/3P1N1P/2P1B3/PPQ1BP2/2KR3R b - - 0 16
+4784	c depth	ours too high	0.0561	-0.0329	c6e7	r3kb1r/pp1bn2p/1q2pp2/3p4/1P1P4/P3QN2/4BPPP/RN2K2R w KQkq - 1 14
+4788	judges take it back	ours too high	0.0006	0.0163	d5d2	r1b2rk1/1p4bp/p1n3p1/5pN1/4p3/1P2B1P1/P2RPPBP/2R3K1 b - - 2 22
+4798	judges take it back	ours too high	-0.0139	0.0180	f2f4	r4rk1/pbp1qp1p/np3np1/3p2Q1/3P1P1N/2N3P1/PP2P1BP/R4RK1 b - - 0 13
+4805	judges take it back	better move too low	-0.0038	0.0101	h2h3	r2q1rk1/1bpn1ppp/pp1bpn2/8/2PP4/2N2N1P/PP2BPP1/R1BQ1RK1 b - - 0 10
+4820	a value wrong	better move too low	0.0311	-0.0383	e2f3	4r3/1br3p1/2pkpp1p/1pR4P/p2PBPP1/P3PK2/8/2R5 b - - 4 38
+4823	c depth	ours too high	-0.0137	-0.0334	e6c7	3qr1k1/1pn1rp1p/p1pn2p1/P1Np4/1P1P4/1R2P2P/3N1PP1/2RQ2K1 w - - 13 31
+4827	c depth	ours too high	0.0270	-0.0197	c2d4	r7/1R2N3/4p1pk/p2pP2p/P1rn1P2/8/6PP/2R3K1 w - - 0 33
+4836	c depth	ours too high	0.0285	-0.0591	e1d1	1r1qrbk1/1b3p2/p2p1npp/1ppP4/Pn4PB/2N1N2P/1PPQ1PB1/R2R2K1 b - - 5 25
+4854	c depth	ours too high	0.0837	0.0087	g6e4	3r2k1/6p1/2p2q2/4R2p/1pPpQ3/1P5P/1r3PP1/5RK1 b - - 5 30
+4869	c depth	ours too high	0.0527	0.0034	d1e1	4r2k/1p1nq1pb/2p4p/2n5/pNP3P1/2P1B2Q/PP4BP/4R1K1 b - - 4 32
+4873	c depth	better move too low	0.0000	0.0441	g7g5	4r1k1/ppbq1p2/2n2n1p/3p2p1/3Nr3/2P1BN1P/PP3PP1/R2QR1K1 w - - 0 21
+4874	c depth	ours too high	0.0912	-0.0061	f4f6	6k1/1b2b1p1/4prPp/4q3/1p1pP3/p4P2/PPP1B1Q1/1KN4R w - - 4 31
+4880	c depth	ours too high	0.0362	-0.0168	e3e4	1r1q1rk1/1ppbn1pp/p4n2/4pp2/2P1P3/2N3P1/PP3PBP/2RQNRK1 b - - 0 15
+4895	b not looked at	ours too high	0.0351	0.0643	d8d7	r3kbnr/2pq1pp1/p1pp4/7p/3pP3/5Q1P/PPP2PP1/RNB1R1K1 w kq - 2 11
+4904	judges take it back	better move too low	-0.0006	-0.0205	d1a1	3rr1k1/2p1b1p1/Rnn4p/1p2p3/4Np2/1qPP1N1P/1P2QPP1/R3B1K1 b - - 7 31
+4910	judges take it back	ours too high	0.0028	-0.0005	e2c4	4q3/6k1/5n1p/6pP/2B2p2/2P5/3Q1PP1/6K1 b - - 0 53
+4919	c depth	ours too high	0.0192	0.0268	g2e4	r2qk2r/pb1pp3/1pn2pp1/7p/2PbB3/1PN3PP/PB1Q1P2/R3K2R b KQkq - 1 14
+4922	c depth	ours too high	0.0722	0.0391	c1b1	r1r3k1/5ppp/p2pq3/1pp4n/1P2P3/7P/1P1B1PP1/1Q1RR1K1 b - - 2 22
+4927	a value wrong	better move too low	0.0425	-0.0236	d1d2	r2qr1k1/p1p2pp1/b1p4p/2Pp3n/PP2p3/2P1B1P1/3QPPBP/R4RK1 b - - 3 15
+4928	c depth	ours too high	0.0485	0.0468	d7e8	4brk1/p1q1b1pp/2ppp3/2p1pr2/7P/1PBP2P1/P1PNQP2/1K3R1R w - - 3 18
+4931	c depth	ours too high	0.0832	-0.0163	g2h3	r3r1k1/1b2qpnp/3ppnp1/p1pP4/1pP1P2P/PP3NPB/RQ1N1P2/4R1K1 b - - 5 19
+4933	c depth	ours too high	0.0941	-0.0010	b2d4	r2r2k1/1q2nppp/3np3/3pN1P1/1P1B1QP1/8/4PP2/2RR2K1 b - - 2 28
+4934	c depth	ours too high	0.0610	-0.0339	a4b5	1n1k4/5pp1/1P2p2p/pB2P2P/6P1/5P2/8/5K2 b - - 1 49
+4938	c depth	ours too high	0.0139	-0.0127	f2e2	1r1k4/3b4/2n1p1p1/3pPp2/3p1P1P/RP1P1N2/3RK3/1r1B4 b - - 10 43
+4945	judges take it back	better move too low	-0.0190	-0.0147	e1d1	3q4/1p1rrp1k/p1pp2pn/P6p/1PP1PPnP/1NQ2BP1/4R3/3R2K1 b - - 13 44
+4946	c depth	ours too high	0.0196	0.0258	b2d4	r3k2r/b2q2p1/p3pp2/3p1bPp/Pp1B1PnP/1P2PN1B/3PQ3/2R2RK1 b kq - 6 23
+4967	c depth	ours too high	0.0793	-0.0027	c5d4	r4rk1/1b1nq1p1/4p2p/1N1pP3/p1pp4/P3QN2/1PP3PP/R4R1K w - - 0 21
+4976	c depth	ours too high	0.1598	0.0210	d8b6	4k1r1/pB1b1p2/1q1p3p/2r1B3/3n4/2N5/PP5P/R2Q1R1K w - - 1 23
+4979	c depth	better move too low	0.0830	-0.0806	g7g8	6r1/4bk2/5p2/4p2p/1p2P3/5P2/P1Q4K/8 w - - 69 118
+4980	b not looked at	better move too low	0.0678	-0.0526	c8e6	8/1k6/1pb1q1p1/p1p5/P2p1B1P/1P1P2Q1/1KP5/8 w - - 22 73
+4996	a value wrong	better move too low	0.0141	-0.0670	d4b2	2r3k1/1b2pr1p/q2p2p1/pN6/Pp2PbP1/1P3P2/1BP3Q1/1K1R3R b - - 13 38
+5009	judges take it back	ours too high	-0.0397	-0.0329	d2d3	r1bqk2r/ppp3bp/2n2np1/3p1p2/1PP1p3/2NP2P1/P3PPBP/1RBQNRK1 b kq - 0 10
+5011	c depth	ours too high	0.0316	0.0492	g5g3	4r2k/1p4q1/2p4p/p2pNp2/P2Pn2P/1P2PRr1/2Q3P1/4R1K1 w - - 1 38
+5012	c depth	ours too high	0.0228	-0.0089	g8g7	1n1q4/5pk1/1p2p2p/p2p1bp1/P2P4/1PQNPP1P/6P1/4NK2 w - - 2 32
+5029	judges take it back	better move too low	-0.0072	-0.0647	h3h4	6k1/5p1r/p2pb1p1/6B1/1q1pPQPP/1PrP2K1/P4R2/5B2 b - - 0 39
+5036	judges take it back	ours too high	-0.0112	0.0300	h7g8	5bk1/4rb2/pNp3p1/PnPppp1p/7P/3PP1P1/1B3PB1/4RK2 w - - 5 37
+5039	c depth	ours too high	0.0482	0.0188	d8g5	r1q1nrk1/1b4pp/2np4/p1pNppb1/2P5/6P1/PPNQPPBP/R2R2K1 w - - 0 21
+5044	c depth	ours too high	0.0434	-0.0869	b1f1	6r1/1pkbpr1p/nq1p1pp1/p4P2/P1PpP1PP/BP1P3B/2KQ4/5RR1 b - - 8 28
+5047	c depth	ours too high	0.0124	0.0026	d5d7	5k2/p2rn1p1/8/8/1P2B1K1/P1r5/4Q3/8 w - - 3 55
+5053	judges take it back	ours too high	-0.0069	0.1257	f7f8	1k3q2/1p1r2p1/p1p2p1p/PnPrp2P/1R2N1P1/3P1P2/3QP1K1/7R w - - 3 48
+5064	b not looked at	ours too high	0.0397	-0.0504	a8e8	4r1k1/1pb2pp1/2p1q2p/p1Pp1p2/3P2r1/1P2PQ2/P5R1/R3BNK1 w - - 8 26
+5065	a value wrong	ours too high	0.0717	0.0827	h4h5	r3n1k1/1p6/1q1b2p1/p2p2QP/P2P2P1/1P3P2/2R1N3/6K1 b - - 0 37
+5098	a value wrong	better move too low	0.0175	-0.0574	g1h2	3r1r2/1p3qbk/p1p1p1pp/P3Pn2/2QP4/2P4P/4BP1K/1RB2R2 b - - 2 26
+5100	judges take it back	better move too low	-0.0104	0.0337	f2e1	8/p7/1pn4k/2p2p1p/P1P2N1P/3P2P1/8/4K3 b - - 31 59
+5102	judges take it back	ours too high	-0.0086	0.0204	c6b4	r2q1rk1/bpp2ppb/p2p1n1p/4p3/1nP4N/1PNPP1PP/PB3PB1/R2Q1RK1 w - - 3 13
+5108	c depth	ours too high	0.0789	0.1126	a7b7	2r5/1qr1kp2/4p1p1/RBnpPn2/1Q3P1p/7P/5BP1/3R2K1 w - - 1 29
+5113	judges take it back	ours too high	-0.0580	0.3278	c3b1	8/2q1b1k1/5p1n/5P1B/1p1Q3P/5N2/p1P3K1/1n2R3 w - - 1 46
+5114	c depth	ours too high	0.0333	-0.0103	d1f3	r1b1k2r/1pq1bppp/p1nppn2/8/4PP2/1NNBBQ2/PPP3PP/R4RK1 b kq - 3 11
+5115	c depth	ours too high	0.1150	0.0346	g5e6	8/2p3k1/2pqn1pp/p2p1r2/P2P4/4QP1P/1P2N1P1/5RK1 w - - 1 27
+5125	b not looked at	better move too low	0.0186	0.0038	b2d2	2r3k1/p1r5/1p1q1p1b/1P6/2pPPNb1/2R2NP1/3Q2P1/2R3K1 b - - 2 39
+5128	c depth	ours too high	0.0230	-0.0029	c3b3	r5k1/1p1r2pb/2pN1p2/p1P1p2p/P6P/1R2BPP1/1Pn1PK2/6R1 b - - 8 30
+5129	c depth	ours too high	0.2518	-0.0015	h5g3	b3q1k1/3nbp2/3p4/1p2rPp1/1PPRN1Pp/4Q1nP/4N3/1B3RK1 w - - 1 42
+5130	c depth	ours too high	0.0733	-0.0342	a6c5	r3kb2/pp1bnpp1/1q2p3/2npP3/5PP1/1PN1BN2/P1P5/R2QK2B w Qq - 0 17
+5142	c depth	ours too high	0.0279	-0.0029	f1a6	2rr2k1/p3n1b1/Bp3p2/3ppb1p/N2P2pP/2R1P1B1/PP3PP1/R5K1 b - - 3 22
+5152	judges take it back	ours too high	-0.0070	0.0365	f3e2	4rrk1/1p1b2p1/1q1p1p1p/p1pPnP2/P1P1P2P/1P4P1/1BQ1B3/3N1RK1 b - - 2 48
+5165	c depth	ours too high	0.0254	-0.1051	b6c7	r7/P1k5/3p1R2/2p2p2/1n4p1/R7/1P1K4/8 w - - 8 47
+5180	c depth	better move too low	0.0244	0.0216	a7a5	2r5/3rb1pk/2bp2qp/p3p3/2P1N3/3Q1PBP/P3R1PK/3R4 w - - 0 25
+5183	judges take it back	better move too low	-0.0085	0.0198	e3g5	4r2k/1r1n3p/2q2npN/p3p1B1/P1p1P2Q/2Pp1P1P/6PK/2R2R2 b - - 1 30
+5185	judges take it back	ours too high	-0.1985	-0.0298	d3d4	8/q6p/b2R1pk1/4P1p1/1B1R4/P5P1/8/1K6 b - - 1 51
+5188	judges take it back	ours too high	0.0080	0.0351	c5d4	r1b2rk1/pp1nqppp/4p3/3n4/3p4/3BPN2/PP1N1PPP/2RQ1RK1 w - - 0 12
+5193	judges take it back	ours too high	-0.0061	-0.0051	e8e6	r4bk1/1pq2pp1/p3r2p/3R1Q2/2p5/P1PnP1NP/1P3PP1/R3B1K1 w - - 3 23
+5202	judges take it back	ours too high	-0.0030	0.0046	h5f6	8/1R6/4pN2/8/3nk1K1/r5P1/8/8 b - - 1 54
+5220	c depth	ours too high	0.1086	0.0149	f2f4	4r1k1/pp3pb1/2prbq1p/P3N1p1/NPpPPP2/2Q3P1/6P1/R4RK1 b - - 0 24
+5226	judges take it back	better move too low	0.0064	0.0183	b6a7	3bk2r/qp6/3pp3/p1p1p1p1/P1P1P1Pp/3P1R1P/1PQN1PK1/8 w - - 10 42
+5229	c depth	better move too low	0.1758	-0.0146	f8d8	r1br2k1/p3qppp/8/2p5/3nNB2/3P4/PP4PP/R2Q1RK1 w - - 1 16
+5234	a value wrong	better move too low	0.0615	-0.0606	e1e3	2r5/1p3p1p/p1r1k1p1/nb1pPpPP/1b1P1P2/1PN1RN2/1PKB4/7R b - - 1 24
+5245	judges take it back	ours too high	-0.1282	0.0496	h3e6	3qr1k1/pbr2p1p/1ppbB1pB/3p3n/3P3P/1PNQ1NP1/4PP2/R3R1K1 b - - 0 24
+5255	judges take it back	ours too high	-0.0125	0.0454	b7a6	8/4r3/kpp2p1p/p2p4/Pr1P4/5K1P/R1B1N1P1/8 w - - 6 48
+5267	judges take it back	ours too high	-0.0795	0.0520	f3h4	r1qr2k1/pb2b1p1/n4p1p/P1pn4/1pNp2PN/6B1/1PQ1PPBP/R1R3K1 b - - 1 20
+5269	c depth	ours too high	0.0969	-0.0338	d2f3	r1bq1rk1/1p4bp/1np2np1/p2pNpB1/P2P4/5NP1/1PQ1PPBP/R4RK1 b - - 1 15
+5272	a value wrong	ours too high	0.0088	0.0681	e1c3	4n3/3k3p/1b1p1p2/3P1N1P/4K3/2B2P2/8/8 b - - 4 44
+5283	b not looked at	ours too high	0.0448	0.0200	c8g4	rn1q1rk1/pp2ppbp/2p3p1/8/2QPPBb1/2P2N2/P4PPP/R3KB1R w KQ - 1 11
+5286	judges take it back	ours too high	0.0032	-0.0496	g3f5	2kr1n1r/1ppq1ppp/p1pb4/4pN2/4P3/3P1Q1P/PPP2PP1/R1BR2K1 b - - 10 13
+5287	a value wrong	ours too high	0.0646	0.0578	e3g5	r1b1q3/1pn2r1k/1n1p1bp1/1PpPp1Bp/2P1P2P/5P2/3QBNK1/1R1N3R b - - 2 30
+5292	c depth	ours too high	0.0876	-0.0556	d4c4	4k3/4p3/3q2p1/P7/1PK1Q3/8/8/8 b - - 10 70
+5298	c depth	ours too high	0.0227	0.0138	c6a5	r2qr1k1/1ppn1p2/p2p3p/n3p1p1/B3P3/2PP1QBP/P1P2PP1/1R2R1K1 w - - 4 16
+5300	b not looked at	better move too low	0.1133	-0.0713	c5e7	8/p2qBk2/2p1bp1r/1r2p1pp/N1RnQ3/1P1P1PP1/P3P1NP/4R1K1 b - - 0 25
+5324	c depth	ours too high	0.0463	-0.0528	g3g4	r2qr1k1/pb1nbppp/2pp1n2/1p2pN2/3PP1P1/2N5/PPP2PBP/R1BQR1K1 b - - 0 11
+5338	c depth	ours too high	0.1190	-0.0274	a3a4	1r6/p1p2k2/2Bpbnp1/r7/P2B3R/2P5/5PP1/R5K1 b - - 0 26
+5354	b not looked at	better move too low	0.0199	0.0009	d7e6	7r/1pr1kp2/p2nb3/P2p2p1/1R1N3p/2PBPP1P/3K2P1/2R5 w - - 48 62
+5361	judges take it back	ours too high	-0.0063	0.0183	f2e3	2r2r2/p4kpp/1pn2p2/4p3/4PP2/P3K1P1/1P1B3P/2RR4 b - - 2 23
+5362	c depth	ours too high	0.1039	-0.0515	e8h5	3b2rk/r7/2p1p3/p1Pp1p1q/3PnP1p/1PN1P1pP/P2B2R1/1K3QR1 w - - 4 37
+5369	c depth	ours too high	0.0682	0.0415	e6e5	1r3rk1/1b3npp/pp3q2/2p1p3/2P5/1P4P1/PBQ2PBP/R4RK1 w - - 0 20
+5377	judges take it back	ours too high	0.0015	0.0084	d4d5	r4rk1/1p1bqp1p/2pb1np1/p2P1p2/P1B5/1Q2PN2/1P2NPPP/R2R2K1 b - - 0 17
+5387	c depth	ours too high	0.0109	-0.0493	h4h5	3q2k1/r2nbppp/4p3/p1p1P2P/1r1p1BQ1/1P1P2P1/P2N1PK1/R1R5 b - - 0 23
+5394	b not looked at	ours too high	0.0457	0.0299	a2a4	2b1k2r/2qp1pp1/8/1Q2p1bp/P3Pn2/4BP2/1PPR3P/1K1R4 b k - 0 22
+5395	b not looked at	ours too high	0.0277	0.0148	a7a5	r1bq1rk1/1p1nbp1p/2p3p1/p4p2/2NP4/3BPN2/PPQ2PPP/2R2RK1 w - - 0 13
+5404	c depth	ours too high	0.0452	-0.0652	f4e5	2rqr1k1/pp1bbpp1/2np1n1p/4P3/4P3/2N1BN2/PPP3PP/1K1RQB1R b - - 0 13
+5405	judges take it back	ours too high	-0.0332	0.0495	d4c3	2b1r1k1/1p3qp1/7p/p4p2/P1P5/1PBR1N1P/5PP1/3R2K1 b - - 1 32
+5412	c depth	ours too high	0.0662	-0.0737	d7e7	k4r2/1p2r1qp/2b2b2/p1Ppp2B/3P1pP1/P1PQ1P2/3R2P1/4RNK1 w - - 1 30
+5413	b not looked at	better move too low	0.0310	-0.0245	d5d7	r5k1/3R2p1/1p3pPp/2b5/p4BP1/6K1/1P3P2/8 b - - 4 43
+5417	b not looked at	better move too low	0.0524	-0.0310	g3g4	5rk1/p1r2ppp/Bp2p3/2P2n2/1P1p1PP1/P7/2P4P/2KRR3 b - - 0 26
+5428	c depth	ours too high	0.0529	0.0336	g7g6	1rr3k1/2qnbp1p/3p2pP/pB2p1P1/Pp2P3/4BP2/PQP5/1KR4R w - - 0 25
+5429	c depth	ours too high	0.1708	-0.1443	g4d1	r4b2/pp4qk/2pp3p/4pP2/4Pn2/2N1B3/PPP5/1K1Q3R b - - 4 29
+5432	c depth	ours too high	0.1058	-0.0035	f6d7	r1bq1rk1/ppnnppbp/3p2p1/2pP2P1/2P1P3/2N1B3/PP2BP1P/R2QK1NR w KQ - 1 10
+5440	judges take it back	better move too low	-0.0235	0.0616	a2b2	8/2p2R2/np1p3k/p2Pp2p/P1P1P1b1/1P4r1/1KB3P1/6R1 b - - 17 52
+5452	c depth	ours too high	0.1896	0.0683	c2b3	8/kp6/p7/2p3pp/1PP1Pp2/1K1Q4/P6q/5B2 b - - 2 48
+5468	c depth	ours too high	0.0526	-0.0324	f2e2	5k2/5pp1/1N5p/5P2/1n1P2PP/r7/4K3/3R4 b - - 6 40
+5473	judges take it back	ours too high	-0.0145	0.0297	d8f6	r7/r5k1/P1bp1b1p/2pNn1p1/2PpPp2/R4P1P/6P1/R3BBK1 w - - 2 51
+5489	judges take it back	ours too high	0.0007	-0.0112	f1g1	3q1rk1/1ppn1bpp/1r3p2/p1b1pPP1/P1PpP2P/3P1B2/1P2N3/R1BQ2RK b - - 2 23
+5495	c depth	ours too high	0.0340	-0.1336	d4b3	brr3kb/2q1pp1p/p2p2p1/7P/Pp2P1P1/1N2BP2/1PPQR3/1K1R4 b - - 2 23
+5498	a value wrong	ours too high	0.0663	0.3877	a7a6	2r1rnk1/3bnp1p/pp1Bp1pQ/3pP1P1/q2N1P2/2PB2R1/P1PK3P/R7 w - - 0 23
+5501	c depth	better move too low	0.0943	-0.2271	d2c1	6r1/5qBk/1pN1p2P/pP3nR1/P2P4/4nQ2/8/2K5 b - - 18 59
+5503	c depth	ours too high	0.0685	-0.0071	c2c3	4r1k1/1p2rbp1/1qp2p1p/p7/P2RPPPP/2Q2B2/1P1R2K1/8 b - - 6 44
+5514	b not looked at	ours too high	0.0295	-0.0647	d1c2	8/2b5/5pb1/p1pB1p1p/1k3P1P/1PN1P1P1/2K5/8 b - - 4 42
+5540	a value wrong	better move too low	0.0298	-0.1243	f7f5	3q1brk/1p6/2p5/1r3p1P/pP1p1p1P/P2P1P2/1Q1NP3/2R2K1R w - - 0 34
+5569	c depth	ours too high	0.0317	-0.0503	b8d7	k2r4/pbrn4/5pB1/2Ppp2p/6pN/2P1q1P1/PQ4PP/1R3R1K w - - 10 75
+5573	c depth	better move too low	0.4045	-0.0434	c1d2	8/1kpq4/1p3pR1/5r1p/p2PbP1P/1PQ5/P1PB4/1K6 b - - 2 34
+5585	c depth	ours too high	0.0542	-0.0278	f1g3	r1bqk2r/3nbppp/p1n1p3/3pP3/1ppP3P/2P2NN1/PP2BPP1/R1BQR1K1 b kq - 1 15
+5586	c depth	better move too low	0.0838	0.0646	d7f6	r1bqkb1Q/pp3pr1/2p1pn2/3p4/3P3R/P1NB1N2/1PP2PP1/R3K3 w Qq - 1 15
+5587	c depth	ours too high	0.0227	0.0265	f4f5	4n3/3bk1pp/3p1p2/B1p2PP1/4P2P/5B2/4PK2/8 b - - 0 47
+5589	c depth	ours too high	0.2668	0.0403	d5c5	6k1/4qp2/p5p1/1br1b1P1/1R1N4/2Q1P3/1P3KR1/8 w - - 3 40
+5590	c depth	ours too high	0.0185	-0.2670	e5e6	r1b2rk1/pp1n1ppp/2p1P3/3n4/4qBP1/1N4QP/PPP5/2KR1B1R b - - 0 18
+5592	judges take it back	ours too high	0.0011	0.0202	d2e4	4rr2/2nqppbk/1pp1b1pp/p3P3/P3N2Q/2P5/1P3PPP/R1B1RBK1 b - - 10 19
+5602	judges take it back	ours too high	0.0078	0.0289	b2b3	r2q1rk1/2p1n1pp/1p1bbp2/pNp1p3/P1N1P3/1P1PB3/2P2PPP/R2Q1RK1 b - - 0 13
+5607	c depth	ours too high	0.0388	0.0084	g3f3	6r1/6pp/3k1p2/p2p3P/Pp6/5R2/1PPK1PP1/8 b - - 13 35
+5629	c depth	ours too high	0.0247	0.0442	f3d5	4r3/R7/2p2p2/2Bbpk1p/1P4pP/2K3P1/5P2/8 w - - 14 50
+5642	judges take it back	ours too high	0.0088	-0.0241	d5c6	8/1kpr4/1pq3p1/p7/P2p2bP/1P1P4/1KPB1Q2/4R3 w - - 8 38
+5661	c depth	ours too high	0.0771	-0.0817	d3g3	1rb4r/p1b1k1pp/2p2p2/4p3/N1B1P3/6RP/PPP3P1/2K2R2 b - - 1 19
+5671	a value wrong	better move too low	0.1973	-0.2243	g2f2	8/3b4/3b4/3P2k1/1p2RpP1/pP3P2/P4K2/8 b - - 4 51
+5679	judges take it back	ours too high	-0.0197	-0.0592	d5d8	3R2k1/5p1b/1p6/p1b2Ppp/4n1P1/1P3R1P/P7/7K b - - 1 44
+5686	judges take it back	better move too low	-0.0208	-0.0311	b2d4	r2rn1k1/1p2qpp1/2pp1b2/7p/pPPBPN2/3Q1PP1/P6P/2RR2K1 b - - 8 22
+5693	c depth	ours too high	0.0102	-0.0065	a8d8	3r4/5k2/3Pp3/6p1/P7/4K2P/6P1/3B4 w - - 2 56
+5702	c depth	ours too high	0.0284	0.0263	g4h3	8/1p4p1/pNb1p1kp/P1p5/1bPrPP2/5P1K/R7/7R b - - 11 47
+5717	c depth	ours too high	0.1139	-0.0475	h4e7	r1bqk2r/1p1nbp1n/p2p2p1/3Pp2p/N1P1P3/B5N1/P3BPP1/1R1Q1RK1 w kq - 2 16
+5727	c depth	ours too high	0.0727	-0.0970	c6c5	2kr3r/pp1b4/5p2/2p2P2/1q2P1p1/2N3R1/PPQ4P/5K1R w - - 0 29
+5729	c depth	ours too high	0.0153	0.0105	h3h4	r3r1k1/1p3pp1/1np3p1/p1qpP3/5P1P/2P1PB2/P1Q3P1/3RR1K1 b - - 0 27
+5739	c depth	ours too high	0.0150	0.0032	a1c1	2rqkb1r/pb1p1ppp/1p2p3/8/1pPPn3/5NP1/PP1NPP1P/2RQKB1R b Kk - 3 13
+5749	judges take it back	ours too high	-0.0273	-0.0307	c6c5	2r1rbk1/1p3pp1/1q3n1p/p1pp4/P2PnB2/1P1NP2P/2Q1NPP1/R1R3K1 w - - 0 28
+5752	c depth	ours too high	0.0143	-0.0754	h3h4	2r1b1k1/pp4p1/3q1p2/2p2P2/3nPNQP/6p1/PP1R2B1/7K b - - 0 36
+5753	judges take it back	better move too low	-0.0219	-0.1853	a7a6	2k5/6nB/Qpp1r2q/p2pNp1P/P2P4/4P3/1PP3P1/6K1 b - - 8 40
+5754	judges take it back	better move too low	-0.0085	0.0262	g4e5	3r2k1/1qp1bpp1/1r2p2p/pp2N3/3P3P/P1P3P1/1P1RQP2/4R1K1 b - - 19 34
+5757	judges take it back	ours too high	0.0020	0.0140	e3d2	8/p3r3/P1k5/1pp5/2P5/1P5R/3K1P2/8 b - - 4 45
+5764	c depth	ours too high	0.0474	0.0267	h1e1	3r3r/pkpnqpb1/1p2p2p/4P1p1/2N5/2Q2N2/PPP2PPP/2KRR3 b - - 7 17
+5766	b not looked at	ours too high	0.0592	0.0185	c6e7	8/4N1p1/7p/7P/4K1P1/5P1k/8/2b5 b - - 36 96
+5771	c depth	better move too low	0.0179	-0.0252	a4a8	r5r1/5Rpk/4p2p/8/5P2/p5R1/P4PKP/8 w - - 10 39
+5773	c depth	ours too high	0.1518	-0.0238	e2h5	1rb1k3/2qnbp1r/pp1pp1p1/4P2B/3B1P2/1NN3Q1/PPP4P/2KR1R2 b - - 0 20
+5778	judges take it back	better move too low	-0.0090	-0.0321	e1e3	3r1r2/3qppkp/p5p1/1p6/3n2N1/4Q3/PP3P1P/R2B1RK1 b - - 6 25
+5783	judges take it back	better move too low	-0.0162	0.0396	d8d7	r7/1p1r1kp1/1pp1bn1p/5p2/2P1p2P/1PB2PP1/PR2PKB1/R7 w - - 1 26
+5804	judges take it back	better move too low	-0.1731	0.0942	a8b8	1r2r1k1/1R3p2/4b3/p2pn1Bq/5R1P/1P4P1/3Q2B1/6K1 w - - 6 34
+5806	b not looked at	ours too high	0.0201	-0.0547	c2d1	8/2k4p/p5p1/1p6/1PpKPP1P/P5n1/8/3B4 b - - 4 66
+5814	judges take it back	better move too low	-0.0213	0.0160	g7g6	4r1k1/2qr1p2/1p1bp1pp/p7/P1PB2Q1/1P5P/5PP1/R2R2K1 w - - 0 26
+5818	c depth	ours too high	0.0278	-0.0095	a2a3	r3r1k1/pp1bqppp/1bp2n2/2n5/3NP3/P1N2PP1/1PQ3BP/R1BR3K b - - 0 16
+5826	c depth	better move too low	0.0286	-0.0328	f1c1	r4rk1/pp2p1bp/2n2pp1/q2p1b2/3P3B/4PN2/PP1QBPPP/R1R3K1 b - - 7 13
+5833	c depth	ours too high	0.0512	-0.0263	h6h5	r2qr1k1/3n1pb1/6p1/1pBbpn1p/1P2N2P/3P2P1/5PB1/2RQNRK1 w - - 0 26
+5844	c depth	ours too high	0.0806	0.0319	g6f5	3rr1k1/pQ3ppn/2p2q2/3Ppbp1/P1PbP3/5PN1/6RP/2B2R1K w - - 0 38
+5849	judges take it back	ours too high	-0.0061	0.0252	b5b4	r1b2rk1/2qnbppp/p1npp3/6P1/1p2PP2/1NNBB1Q1/PPP4P/R4RK1 w - - 0 15
+5866	c depth	ours too high	0.0660	-0.0451	d4e6	r2qk2r/pp2bppp/1n2Nn2/8/P7/1Q4P1/1P2PPbP/RNBR2K1 b kq - 0 13
+5870	c depth	ours too high	0.0277	0.0281	e7d6	2rr3k/6pp/q1nb1n2/1pp2R2/p7/P1PP2PP/2N1Q1BK/R3B3 w - - 3 31
+5871	judges take it back	ours too high	-0.0286	0.1092	b8b7	8/1r1n1k1p/4ppp1/2pb3P/rp3R2/6Q1/5PP1/4R1K1 w - - 2 36
+5872	c depth	ours too high	0.0701	0.0027	b3a4	r2q1rk1/pp2bpp1/8/3pRb2/BnpP1P1p/8/PPP2NPP/R1BQ2K1 b - - 1 18
+5875	a value wrong	ours too high	0.1075	0.0992	d5d4	3r4/6kp/5p2/1PP5/1P1r2P1/1Q1p1N2/5qP1/3R3K w - - 2 53
+5877	judges take it back	ours too high	-0.0153	0.0189	f7f5	r4rk1/1p1b2pp/1qn1p3/2bpPp2/p4B2/2PB1N2/PP2QPPP/R3R1K1 w - f6 0 15
+5886	c depth	ours too high	0.0743	-0.0733	e2e4	r2r2k1/1bq1bppp/2pNp3/p2nP3/1p1BP3/1Q4P1/P4PBP/2RR2K1 b - - 0 21
+5890	b not looked at	better move too low	0.1268	-0.0159	b6c4	r1br2k1/1p3p2/2p1n1p1/3p3p/p1nPP2q/5P1P/PP2NNP1/2QRRBK1 w - - 11 30
+5893	c depth	ours too high	0.0125	-0.0479	f6g5	r6r/1b1kb1pp/3p4/1Np2pq1/1p3Q2/5PP1/PP2BK1P/R3R3 w - - 3 21
+5895	c depth	ours too high	0.1977	0.0131	e5e4	2r5/1b5R/p2k4/1r6/1q1Pp3/7P/5PP1/Q2R2K1 w - - 0 44
+5901	c depth	ours too high	0.0862	-0.0425	f2f4	r7/2pnk3/2b3p1/pp2p1N1/5P1r/2P1P3/P3B1P1/1R3RK1 b - - 0 24
+5911	b not looked at	ours too high	0.0349	0.0177	h7h5	r3k2r/ppn1ppb1/2p1b1p1/7p/3P4/1P2P1P1/1P1N1PBP/R1B2RK1 w kq - 0 15
+5914	c depth	ours too high	0.0245	-0.0532	a1c1	1brqr1k1/pp3ppp/8/3pn3/3NnN2/1P2P3/PB3PPP/2RQ1RK1 b - - 16 17
+5929	c depth	better move too low	0.0320	0.0144	c8d7	r2q1rk1/pp1b1pbp/5np1/1Nn1p3/8/6NP/PPP2PP1/R1BQRBK1 w - - 4 14
+5932	c depth	ours too high	0.0521	0.0192	d5c6	6k1/pR6/2K1Nb2/2p2Pp1/2P4r/3rP3/8/5R2 b - - 6 38
+5937	b not looked at	better move too low	0.1004	-0.0574	g2g4	2rqrbk1/pb3p1p/1pp1p1p1/2npP3/P1P2PP1/1PN1P2R/1BQ1B3/5RK1 b - - 0 21
+5945	b not looked at	ours too high	0.0302	-0.0510	c3b2	r3q1k1/r5pn/3b1p1p/1ppPpP2/4P1PP/1P6/1B1NQ1K1/1RR5 b - - 10 39
+5946	b not looked at	ours too high	0.0159	0.0615	g1f2	b7/5p1k/5P2/5Pp1/3B2Pp/7P/5K2/8 b - - 19 54
+5947	judges take it back	better move too low	-0.0122	0.0016	d6e7	6k1/1p2qpb1/p1p3p1/P7/1P1P4/1Q4pN/3R2K1/r4B2 w - - 2 38
+5958	c depth	ours too high	0.0703	-0.0260	c2d4	1rb2rk1/4pp2/5qp1/ppPB4/3N1Pn1/1Q4Pp/P2RP2P/3R2K1 b - - 2 23
+5960	judges take it back	ours too high	-0.0521	0.0314	a4a3	2q2rk1/1p1nppbp/r5p1/2p1P3/1PP5/p2P2P1/PB2Q1BP/4RRK1 w - - 0 19
+5963	judges take it back	better move too low	-0.0807	0.0791	b8b7	2b1k2r/1r3pp1/1qn1p3/p1bpP2p/Pp1p1P2/1P1P1NP1/1BP2QBP/R5RK w k - 2 21
+5965	c depth	ours too high	0.0564	0.0889	f3e4	r1bqk2r/ppp3bp/6p1/nP1pp3/P2PP3/2P3P1/4P1BP/R1BQK1NR b KQkq - 0 11
+5970	c depth	ours too high	0.1096	0.0238	g1f3	3rkb1r/pp2p2p/1q3pp1/3Pn3/1PP2Q2/5N2/P1bB1PPP/3RKB1R b Kk - 6 15
+5983	judges take it back	ours too high	-0.0014	0.0468	c5d5	1r6/2p2pkp/p2r2p1/3RR3/1p1n4/1P4P1/PNP2P1P/2K5 b - - 0 26
+5985	judges take it back	ours too high	-0.0180	-0.0277	c3d5	2r2rk1/pp1b2p1/7p/b2N1p2/3P3q/P2BP3/1P2Q1RP/5R1K b - - 1 23
+5990	c depth	ours too high	0.0786	0.0289	f5g6	r2q1rk1/pp3pb1/2npp1bp/6pn/P2P4/2P2NB1/1P2BPPP/R2QRNK1 w - - 4 15
+5999	judges take it back	ours too high	-0.0486	-0.0041	d6b8	1q2r1k1/5p2/1b3np1/p2p4/3Nn2p/3QB1PB/RP3PKP/8 w - - 2 37
+6028	judges take it back	ours too high	-0.0167	0.0724	c4c5	8/rp3pk1/4n2p/2r4P/8/4RBP1/8/1R4K1 w - - 0 46
+6034	c depth	ours too high	0.0249	-0.0172	f3h4	r2q1rk1/pp1nbpp1/2pp1nbp/3Pp3/2P1P1PN/2N4P/PPB1QP2/R1B2RK1 b - - 2 16
+6037	c depth	ours too high	0.0506	0.0552	a5b4	2rb4/1p1q2k1/2bnp2p/2Bp1pp1/Pp1P1P2/2QBP2P/4NKP1/R7 w - - 0 48
+6039	b not looked at	better move too low	0.0401	-0.0441	d1f3	r1b3qk/pp3p1p/1n1p1n2/2pP4/2P1Pp2/2NB1Q2/PP5P/R1B1K3 b Q - 1 17
+6051	c depth	ours too high	0.0988	-0.0550	h4f3	r4r1k/p1q4b/1p5p/1Pp1ppn1/8/2QPPN1P/P3B1P1/3R1RK1 b - - 2 31
+6053	c depth	ours too high	0.1324	-0.0401	g2f3	r1b2rk1/1p3pp1/1q2p2p/p2nN3/P6P/5BP1/4PP2/Q1RR2K1 b - - 3 27
+6074	a value wrong	ours too high	0.0195	0.0459	b6c6	8/8/2q3k1/5pr1/3p4/3Q1P2/P6R/7K w - - 1 55
+6083	c depth	ours too high	0.0639	-0.0383	b2b4	2r2rk1/1pn1npp1/1q2p2p/1bbpP2P/pP3NP1/2PB1N2/P3QP2/R1BR2K1 b - b3 0 18
+6096	c depth	ours too high	0.0177	0.0172	a8d8	3rr1k1/2q2pp1/1bp1nn1p/1p2p3/pP2P2P/P1P2BP1/1B1NQPK1/R2R4 w - - 2 21
+6099	c depth	ours too high	0.0940	0.0153	e3e2	3r1rk1/p4p2/5npQ/1BpP1P2/1p6/6BP/4RP1K/3q4 b - - 2 35
+6101	c depth	ours too high	0.0835	0.0189	d8d2	6k1/1p2qpbp/1Q4p1/2n5/8/2p1P1P1/P2r1PBP/1R3RK1 w - - 3 21
+6167	b not looked at	better move too low	0.0142	0.1000	e4a4	5k2/5p2/8/1P6/R7/p2rP2P/5rP1/R6K b - - 2 58
+6168	judges take it back	ours too high	0.0073	-0.0196	c4d5	8/1B2k2p/4p3/3bPp2/3P1P1P/2b1B3/6K1/8 w - - 3 114
+6172	a value wrong	ours too high	0.0143	0.0115	f2f4	r4r1k/2p3pp/1p1b4/1P6/4bP2/4P2B/1B4P1/3R1R1K b - - 0 26
+6185	judges take it back	ours too high	-0.1029	-0.0155	f6c6	8/p4nk1/2q5/1p2pP1p/1P3pp1/P1N4P/2Q2PPK/8 w - - 1 58
+6187	c depth	ours too high	0.4076	-0.2608	h4h5	2rrnb1k/4qppp/p1b1pN2/2p1B1PP/2p1PQ2/3P1B2/3R1P2/6RK b - - 0 33
+6190	c depth	ours too high	0.0205	0.0039	b7e4	1r5r/p1B1b3/5p2/1kp3pp/3PB2P/5P2/PP3KP1/2R5 b - - 5 27
+6191	judges take it back	ours too high	-0.0047	0.0070	b7b6	2r1rbk1/3q1p2/1pp5/p2p2p1/P2Pn2p/1P1NP2P/2R2PPB/1R2Q1K1 w - - 0 30
+6198	a value wrong	ours too high	0.0228	0.0246	c3d1	1r6/4pk1p/p1p1b1p1/4P2P/2p1PP2/3r4/PPR1K3/3N2R1 b - - 2 25
+6205	c depth	ours too high	0.1648	-0.0391	e8g6	3r3k/3r2pp/b1p1ppq1/p3n3/N3P3/1P2B2P/P1PN1PP1/2QR2K1 w - - 3 24
+6212	judges take it back	better move too low	-0.1150	0.0667	f1f2	2rnr1k1/3nBpbp/2qP2p1/p4P2/1p2NQP1/1Pp3NK/P4R1P/3R4 b - - 1 30
+6213	c depth	ours too high	0.0690	-0.0945	a1e1	5r1k/8/5q2/2pB3p/2P5/1P1P4/7P/4R1RK b - - 1 40
+6223	judges take it back	better move too low	-0.0167	-0.0212	e1b1	8/5pbk/p2Bp3/r2nP1Pp/4N3/5P2/6P1/1R4K1 b - - 2 37
+6232	c depth	ours too high	0.0326	-0.0494	b3c4	r4r1k/p1q1p2b/2p4p/4Ppp1/P1Q1p3/2P5/1P3PPP/R3RBK1 b - - 2 21
+6239	judges take it back	ours too high	0.0041	-0.0443	b2b4	r1nr2k1/1pp1b1pp/p1q1bp2/2P1p3/1P1PN3/P4N1P/5PP1/R1BQR1K1 b - - 0 17
+6254	judges take it back	better move too low	-0.0105	-0.0155	c7c8	1rq1r1k1/5pp1/2p1pn1p/p1Pp4/3P1P2/PP2R2P/3N2P1/4QRK1 w - - 9 28
+6266	c depth	ours too high	0.0338	0.0467	f2f6	8/8/5Rp1/3kp2p/r6P/2R1K1Pb/8/8 b - - 1 75
+6274	judges take it back	ours too high	-0.0445	-0.0445	a7a2	5k2/8/5p2/5Pp1/3K3p/8/R5bP/8 b - - 8 63
+6280	judges take it back	ours too high	-0.2675	0.0131	g5e7	r3qr1k/pb1nBppB/1p2p3/8/3R3P/2P1PN2/P1Q2PP1/2K4R b - - 0 15
+6282	c depth	ours too high	0.0416	0.0023	f2f4	7r/4kpp1/p2pp3/4n2P/1r2PP2/2N3R1/2K3B1/3R4 b - - 0 28
+6290	a value wrong	ours too high	0.0141	0.0749	e1d3	4bk2/1pr1r3/pR2pp1p/P1Pp2pP/3P2P1/2PN1P2/5K2/R7 b - - 4 49
+6316	c depth	ours too high	0.0519	0.0017	f1f2	r2q1rk1/1p1bbpp1/p3p2p/3pP3/3P3P/2NBPQP1/PP3R2/2R3K1 b - - 2 19
+6323	judges take it back	ours too high	0.0000	0.0618	f8e8	2rqr1k1/4bppp/p2p1n2/4pP2/Pp2PP2/3P1Q2/1P3N1P/R1B2R1K w - - 1 18
+6327	b not looked at	ours too high	0.0329	-0.0678	g7d4	6k1/4rp2/2pq3p/N2p4/P2br1p1/6P1/1P3RPP/3Q1R1K w - - 0 29
+6328	c depth	ours too high	0.0485	0.0476	d1e2	2r5/R1nk4/pB2p1bb/8/1PP5/6P1/4K1BP/8 b - - 2 41
+6336	c depth	ours too high	0.0837	-0.0165	c3d5	2r2rk1/5ppp/1n1P2b1/p2N2q1/1pp5/P4B2/1P3PPP/R2QR1K1 b - - 1 23
+6348	b not looked at	better move too low	0.0573	-0.0633	h4h5	4r2k/p1p2r1p/1p1n1p1B/1b1pp2P/2nP2P1/2P2N2/P1P2P2/2K1RBR1 b - - 0 26
+6351	judges take it back	ours too high	-0.0082	0.0159	b5d4	4rrk1/pb1qnpbp/1p1pp1p1/2p5/2PNPN2/PP1P2P1/1B3PBP/1R1QR1K1 b - - 0 17
+6357	b not looked at	ours too high	0.0597	-0.0443	b1c1	2r3k1/5pb1/4p2p/P2pn1p1/2q5/2B4P/1PB2PP1/2RQ2K1 b - - 1 35
+6361	c depth	ours too high	0.0323	-0.0102	e7g6	1r4k1/r5p1/p1pb1pnp/3b4/2B5/1PBN4/1P3PPP/3RR1K1 w - - 2 24
+6369	judges take it back	better move too low	0.0070	-0.0078	e1c1	r1br2k1/pp2bppp/5p2/n7/3N4/1BP1B3/PP3PPP/2KR3R b - - 2 14
+6376	judges take it back	better move too low	-0.0227	0.0230	g1e2	r2qk2r/ppp3bp/2n2pp1/3p1b2/3P3P/2P1B3/PP2NPP1/R2QKB1R b KQkq - 2 10
+6377	a value wrong	ours too high	0.0508	0.0606	g6g5	4rr2/p5k1/1p1p1q1b/1P1Pp1p1/P1Pp1pBP/3P1K2/5P2/1R3Q1R w - - 0 33
+6381	judges take it back	better move too low	0.0027	0.0335	b7b8	1R6/4pk1p/3p2p1/r3rp2/2q1n2P/P2R1BP1/4PPK1/Q7 b - - 4 32
+6382	c depth	better move too low	0.0753	-0.0631	b8f8	5r2/2k2P2/p1pb1n2/3p1B1p/3P3P/q1N5/P2QR3/6K1 w - - 7 36
+6410	judges take it back	ours too high	-0.0054	0.0146	h7h6	q5k1/3n1pp1/1pb1pn1p/3p4/3P4/3BPNP1/PQ3P1P/1N4K1 w - - 0 25
+6413	judges take it back	better move too low	0.0067	0.0208	d8d6	8/2k5/1p1qbp2/pPp1p1p1/P1PnPn1p/4NP1P/6P1/3QBB1K w - - 64 71
+6446	c depth	ours too high	0.0128	0.0193	c8e6	r2q1rk1/pp2ppbp/2npb1p1/2n5/2P1P3/2N2P2/PPNBB1PP/R2Q1RK1 w - - 1 12
+6448	a value wrong	ours too high	0.0969	0.1299	g8h7	r4r2/p2qn1bk/2ppb1pp/2p1p3/4P3/1P1P3P/P1P2NPN/R1BQ1RK1 w - - 3 17
+6452	c depth	ours too high	0.0103	0.0605	f3e5	8/1p2k3/2pn4/2NpN1R1/1K1P1P2/1P6/5r2/3n4 b - - 5 93
+6464	judges take it back	ours too high	-0.0127	0.0378	f6f7	2r3k1/1p2brp1/pPqpp2p/P3p3/R1P1P3/4RNPP/2Q2PK1/8 w - - 3 35
+6473	b not looked at	better move too low	0.0667	-0.1078	g3f2	1qr3k1/3rbppp/ppbppn2/8/Pn1BPP2/2N2B1P/1PPRNQP1/4R2K b - - 16 27
+6513	c depth	ours too high	0.0921	0.0486	a1c1	r2qkb1r/1p5p/p3p2p/4Pp2/1nNPb3/5N2/3QBPPP/2R2RK1 b kq - 4 16
+6514	c depth	better move too low	-0.0229	-0.0303	e5h5	r2q3k/3r2pp/8/7R/2P2P2/4P2P/p1Q3PK/B7 b - - 5 45
+6533	b not looked at	ours too high	0.0361	0.0079	c8h3	r5rk/p3qp1p/1bp2p2/3p4/P7/1N1QPNPb/2P2P1P/R4RK1 w - - 1 19
+6534	c depth	ours too high	0.0700	0.0758	g8g7	2r5/1p3pk1/1n3bpp/p2p4/Pq1Pp1P1/1BN1P3/1PQ2PP1/5RK1 w - - 5 24
+6535	a value wrong	better move too low	0.0727	-0.0616	g7g6	6k1/5p2/4p1p1/R7/Pp5R/2r1PKP1/1r3P1P/8 w - - 0 47
+6536	c depth	ours too high	0.0380	-0.0155	d8c7	r3kb1r/1bqn1ppp/p3pn2/1pp5/3P4/1BN1PN2/PP2QPPP/R1BR2K1 w kq - 2 11
+6538	a value wrong	ours too high	0.0244	0.0287	g8f6	r3kb1r/1bq2ppp/p1p1pn2/1p6/4PP2/2N1BB2/PPP3PP/R2QK2R w KQkq - 3 11
+6550	judges take it back	better move too low	-0.0278	0.0703	g7g6	8/P1R2p2/r3p1k1/4P2p/1K2b1p1/8/8/2R5 w - - 4 51
+6558	a value wrong	ours too high	0.0465	0.0416	c3e2	2r1r1k1/1p3ppp/p1bppbn1/2q5/P1P1PP2/1P4QP/2BBN1PK/2RR4 b - - 4 25
+6561	c depth	ours too high	0.0731	-0.0528	b2b3	4r1k1/1p1qpp2/pQ1p2p1/3Pb3/4NrPp/1PPR3P/P4P2/4R1K1 b - - 0 27
+6566	judges take it back	ours too high	-0.0220	0.0420	d3d4	3q3k/1r6/3p1p2/p3nRpP/3PP1P1/2Q4K/5N2/8 b - - 0 54
+6567	c depth	ours too high	0.0328	-0.0279	f3h1	5k2/3b1p2/5P1p/pp1KP1p1/2p3P1/P1P1N2P/3n4/7B b - - 4 43
+6594	c depth	ours too high	0.1127	-0.0205	f7f5	1rbq1rk1/p5n1/1p1p2p1/4pp1p/2Pb1PP1/1PNQ3P/PB4B1/1K1R3R w - - 0 18
+6605	judges take it back	ours too high	0.0024	0.0643	h8e8	1k1rr3/1bq2p1p/p2pp1p1/1ppPn1Qn/4P2P/P1N2P2/1PP1B1P1/1KNR3R w - - 4 18
+6611	judges take it back	ours too high	-0.0286	0.1769	e2d2	1r6/3b3k/3b2p1/2qPpp1p/p6P/2P3P1/BP1Q1PK1/2B1R3 b - - 18 72
+6612	judges take it back	ours too high	0.0000	-0.0053	f8f5	8/8/8/4kR2/r5Bp/6bK/6P1/8 b - - 40 124
+6636	b not looked at	ours too high	0.0422	-0.0445	b2b4	1r2r1k1/1p1bbp2/p3npp1/7p/PPNP3P/2PB1P2/4N3/R3K2R b KQ - 0 22
+6640	a value wrong	better move too low	0.0129	-0.0144	g4g5	8/1k6/5qp1/1pPp2P1/pPp2P2/P3Q3/3K4/8 b - - 0 58
+6649	c depth	ours too high	0.0605	-0.0413	d6d5	r1bq1rk1/bpp1npp1/p4n1p/3p4/P1PP4/2N2NPP/1P3PB1/R1BQR1K1 w - - 0 13
+6653	c depth	ours too high	0.0224	0.0409	h2h3	2rr4/4kp1p/4p3/2p5/P2qP3/1QR4P/5PP1/5RK1 b - - 0 35
+6657	a value wrong	better move too low	0.0335	-0.0623	f1d1	b1qr2k1/p4pp1/1p3n1p/2p5/2P4N/1P2R1P1/P3Q2P/3R2K1 b - - 5 36
+6659	judges take it back	ours too high	-0.0026	0.0129	c8c6	8/3qkbp1/1prp1p1p/2r1p2P/p1P1P1P1/P1RQ1P2/BP6/K2R4 w - - 74 85
+6661	judges take it back	ours too high	-0.0043	0.0221	e7g5	3r2k1/3r2p1/4p3/pR3bqp/P1P5/1P1p3P/1Q1N1PPK/5B2 w - - 3 47
+6667	judges take it back	better move too low	-0.1125	-0.1045	f3g4	2rr1bk1/1p3p2/2pp1nb1/qP2p3/p1P3BP/B1N1P3/P3Q2K/2RR4 b - - 3 33
+6669	judges take it back	ours too high	-0.0151	0.0163	e5d6	3r2k1/p4pp1/1p1b4/3N4/1P6/q4PP1/6K1/1Q1R4 w - - 0 42
+6683	a value wrong	ours too high	0.0421	0.1907	e3e4	2R5/2P3k1/8/7p/4K1p1/6P1/5P2/2r5 b - - 7 47
+6700	c depth	ours too high	0.0955	-0.0415	e3d4	r1bqk2r/1p1p1p1p/p1n1p1p1/8/3BPP2/3B4/P1PN2PP/1R1Q1RK1 b kq - 0 12
+6703	c depth	ours too high	0.0311	-0.0334	c7c5	r3kb2/1p1b1p2/4p2p/p1qpP3/3Q4/2P2N2/PP3PP1/1K1R1B2 w q - 2 20
+6704	a value wrong	better move too low	0.1049	-0.1271	e1e3	6k1/3q1rp1/3P2Qp/8/1p6/4R2P/6P1/7K b - - 1 51
+6709	a value wrong	ours too high	0.0787	0.0771	a2a3	r2qk2r/pp3pp1/1np2np1/3p4/1b1P2P1/P1N1PP1P/1P1B4/R2QKB1R b KQkq - 0 13
+6710	c depth	ours too high	0.0739	-0.0025	d2f3	1r4nk/4pp1p/2p1b1p1/1p4N1/2P1P3/2bPBN1P/5PP1/3R2K1 b - - 3 22
+6716	judges take it back	better move too low	-0.0484	0.0393	f7g6	8/1R6/3P2B1/2pK4/b7/k7/2r5/8 b - - 13 92
+6717	c depth	ours too high	0.0280	-0.0228	e1e4	R7/1r4k1/2p1p3/8/2Ppr1P1/1P3R2/5K2/8 w - - 4 55
+6723	judges take it back	better move too low	-0.0120	0.0746	a7a6	r2qbrk1/1p1nbpp1/p2p1n2/3Pp2p/1P2P3/2NQB1PP/P3NPB1/R4RK1 w - - 0 15
+6730	judges take it back	ours too high	0.0030	-0.0073	f1e1	2kr3r/1bppqppp/8/1pb1P3/8/1B6/1PPQ1PPP/R1B1R1K1 b - - 1 14
+6737	c depth	ours too high	0.0106	-0.0223	g6g5	r4r2/pb2q2k/1p1p1p1n/4p1pp/PPPpP2P/1N1P2PB/3Q1P2/1R3RK1 w - - 0 27
+6754	judges take it back	ours too high	-0.0099	0.0083	d1c2	rn1qk2r/pp2ppbp/1np3p1/8/4P3/5NPP/PPQ2PB1/R1B2RK1 b kq - 2 12
+6761	judges take it back	ours too high	-0.0219	0.0390	b1c1	4r1k1/3rbqp1/p3pp1p/1bp5/2N1Q2P/1PBP1PP1/4PK2/2R3R1 b - - 11 58
+6768	c depth	ours too high	0.0461	-0.0141	a2a4	2rq1rk1/1p1nbppn/p2p2bp/3Pp3/P3P1P1/2N4P/1PB1QPNK/R1B2R2 b - - 0 20
+6782	judges take it back	better move too low	-0.0234	-0.0248	e6d7	r3rnk1/pp1bq1b1/3p3p/3Ppp2/6pP/3NP1P1/PP1QNPB1/R3R1K1 w - - 1 20
+6795	judges take it back	ours too high	0.0090	0.0099	e8b8	1q4k1/r3r1n1/2p1ppp1/p1Pp3p/3P1P2/PPQR1R1P/6PN/6K1 w - - 4 50
+6803	c depth	better move too low	0.0107	0.0398	b7b6	1r1q1rk1/p1p3b1/1p1pb2p/5pp1/2P2P2/6P1/PPQBP1BP/1R3RK1 w - - 0 19
+6806	c depth	ours too high	0.0519	-0.0316	d7f6	r1bq1rk1/p4p1p/1ppb1np1/3p1p2/P2P4/1P1BPN2/2P1NPPP/R2Q1RK1 w - - 1 12
+6809	c depth	ours too high	0.0259	-0.0300	b4c6	r3rqk1/6p1/2n2p1p/2p1n3/b2pPB1N/3P2PP/2P1Q1B1/2R2RK1 w - - 2 25
+6837	judges take it back	better move too low	-0.0821	0.1339	h2h3	6k1/1bp3rp/8/pPRPp3/8/P5PK/4B3/8 b - - 2 38
+6847	c depth	ours too high	0.0373	-0.0314	c5e4	r1bq1rk1/pp3pbp/4pnp1/3p4/1P2n3/3BPN2/PBPN1PPP/R2Q1RK1 w - - 1 11
+6859	c depth	ours too high	0.0201	-0.0205	d1e2	2rqkb1r/p2n1pp1/1pn1p2p/2ppP2P/3P4/2P2NR1/PP1NQPP1/R1B3K1 b k - 7 15
+6894	judges take it back	better move too low	-0.0063	0.0570	d1d4	r1b1r1k1/pppnqpp1/3p3p/8/2PRB3/4PN1P/PPQ2PP1/R5K1 b - - 0 14
+6900	c depth	better move too low	0.1233	0.0133	f7g7	4r3/6k1/3q1pbp/p3p1p1/P1Pp2PP/3P1P1Q/r1P1RK2/2B1R3 w - - 5 45
+6902	judges take it back	ours too high	-0.0653	-0.1240	e1d2	8/6k1/5p2/p7/1p3P1P/6PK/PP1b4/3B4 w - - 22 49
+6905	judges take it back	ours too high	0.0063	-0.0061	g7g6	8/3r1k1p/p2rp1p1/R7/P7/6P1/2R2P1P/6K1 w - - 0 30
+6917	judges take it back	ours too high	0.0071	-0.0300	d3d4	r3r2k/1p1nqbp1/1p1p1p1p/1P2nP2/P2PPB2/R3N2P/6BK/3Q1R2 b - - 0 35
+6931	c depth	ours too high	0.0211	0.0228	f6h7	r4rk1/pppq1pbn/2npb1p1/3Np2p/2P1P3/P2P2P1/1P2NPBP/R1BQ1RK1 w - - 2 12
+6936	judges take it back	ours too high	0.0043	-0.0035	e2f3	8/6pp/3k4/3P4/r1pR4/4PK1P/8/8 b - - 7 39
+6939	c depth	ours too high	0.1138	0.0192	b6c7	r3k2r/1pq1p1bp/5pp1/p1PPnb2/PP3Q2/8/3B1PPP/R3KBNR w KQkq - 1 16
+6942	c depth	ours too high	0.0507	0.0353	e6e4	1r3k2/p5p1/1q3p2/7p/3PQ2P/6P1/5P2/5RK1 b - - 1 38
+6954	b not looked at	ours too high	0.0194	0.0236	h4d8	3q4/1p3pkn/p2bp2p/P2p4/3P2P1/2B1PP2/1P2KNQ1/8 w - - 11 40
+6963	judges take it back	ours too high	-0.0038	-0.0408	a8c8	2r2r1k/1p1qb2p/p1p1n1p1/P2pPp2/3P1P1P/3QBN2/1P4P1/R3R1K1 w - - 1 21
+6967	c depth	ours too high	0.0564	0.0281	a7a5	1r6/2R2pk1/4p2p/pB2P1p1/P7/6P1/4KP1n/8 w - - 0 38
+6970	judges take it back	ours too high	0.0099	0.0450	d2c4	2rq1rk1/p4p2/1n2p1pp/1P1b4/2NP3P/2PR2B1/B3Q1P1/4R1K1 b - - 0 27
+6999	judges take it back	better move too low	-0.0047	-0.0357	f3f4	5rk1/2Q2p1n/2B1p1pp/8/3q1R1P/6P1/5PK1/8 b - - 15 39
+7001	judges take it back	ours too high	0.0011	0.0672	d6d5	5rk1/p2q2b1/2p1b1np/2ppp1p1/4P1N1/1P1P2PP/P1P1Q2N/R1B3K1 w - - 0 22
+7033	a value wrong	better move too low	0.0422	-0.0437	e3f3	r5r1/1k5p/2bBN3/p3Pp1P/2QP4/2P2qP1/8/5KR1 w - - 1 47
+7041	c depth	ours too high	0.1682	-0.0294	c2c1	r2q3r/1b2bpkp/1np1p1p1/pp6/3PP1P1/2NB1N2/PP3PP1/1KQR3R b - - 5 17
+7051	c depth	ours too high	0.0337	0.0316	b5b4	3rrb1k/1bq5/pN1ppn1p/P4p2/1pPP1p2/3B1P1P/1P1N2P1/R3RQK1 w - - 0 30
+7053	judges take it back	ours too high	-0.0129	0.0808	a7a6	2b2r2/2q2rk1/p2p1npp/2pPp3/R1P1p1P1/1P2Q2P/3N1PB1/R5K1 w - - 0 32
+7061	c depth	better move too low	-0.0062	0.0551	b8c6	r1b2rk1/p1p1qppp/1pn2n2/3p4/3P4/2N2NP1/PP1QPPBP/R4RK1 w - - 2 11
+7075	c depth	better move too low	0.0173	0.0605	e5d4	2r2rkb/pbq4p/5ppP/p2p1n2/N2p4/1P3P2/P1PQ1BP1/1K1RN2R w - - 0 22
+7122	judges take it back	ours too high	-0.0167	0.0306	e1g3	4b3/2q3pk/1p2r2p/n1p1p3/2N1Pp2/5PBP/1QP3PK/3R1B2 b - - 0 42
+7130	a value wrong	ours too high	0.0190	0.0682	b8d8	3r1r2/p1p4k/1pBp1qpp/1P3pnn/P1P4R/4P3/2QPN2P/5R1K w - - 5 31
+7131	judges take it back	better move too low	-0.0018	-0.0313	b8a8	r3rbk1/2qb1p2/1npp1np1/3Pp2p/2P1P2P/B2QN1P1/3N1PB1/R3R1K1 w - - 2 27
+7134	c depth	ours too high	-0.0127	-0.0559	h2h3	r4r2/2p1q1k1/1p1p1ppp/1PnP4/p2BP1Pb/P1N2R1P/1PQ5/1K5R b - - 0 33
+7135	c depth	ours too high	0.0991	-0.0190	h4f3	4r1r1/1p3p1k/5P1p/2Ppq3/1Pp1b3/2P1RN2/5QPP/R5K1 b - - 2 28
+7136	b not looked at	ours too high	0.0292	-0.0648	f8f5	r1bq2k1/pp4bp/2nPp1p1/2p2r2/6n1/2N2N2/PP2B1PP/R1BQ1R1K w - - 5 16
+7145	judges take it back	ours too high	-0.0314	0.0252	d4c5	4k1r1/2q1bp1R/1p2p3/p1PpP3/b7/2PBQ3/1P1N1P2/5K2 b - - 0 28
+7165	judges take it back	better move too low	0.0081	-0.0841	d5c3	2rqk2r/1p2bppp/p1n1p3/7b/1P6/PQn1PN1P/3NBPP1/R1B2RK1 w k - 3 15
+7168	judges take it back	better move too low	-0.0061	0.0876	a5a4	4rrb1/3q2bk/3p2p1/1pp1np1p/p4N1P/2P2PQ1/PPP1B1P1/1KBRR3 w - - 0 30
+7170	c depth	ours too high	0.0303	0.1512	e2d2	8/5p2/R7/P6k/1P3p2/2r5/3K4/8 b - - 1 52
+7174	judges take it back	ours too high	-0.0212	-0.0181	c4f1	1r1q1rk1/pp3pbp/2n3p1/2pN4/P7/1Q2PP1P/1P3P2/R2R1BK1 b - - 2 18
+7176	judges take it back	ours too high	-0.0087	-0.0118	c3d1	8/5p2/7p/1P2k3/1R3p1P/4b3/2r3PK/3N4 b - - 6 43
+7222	judges take it back	better move too low	-0.0068	-0.0542	a4a5	8/p2n1k1p/2Np2p1/P3p3/1P1b4/6P1/5P1P/2B3K1 b - - 0 34
+7235	judges take it back	ours too high	0.0028	0.0654	f2e3	3r2k1/5pp1/1pb1pqn1/p6p/P1P1PP2/1P2Q2P/2R1N1PK/1B6 b - - 6 35
+7238	c depth	ours too high	0.0943	-0.0026	a1d1	r4r1k/pppb1pp1/1q3n1p/5P2/2B5/2B3R1/PPQ3PP/3R3K b - - 2 19
+7250	a value wrong	better move too low	0.0231	-0.0993	d1d6	4rnk1/1q6/2pRbp1B/rp2p3/4P2P/nPP2P2/5QBK/4R3 b - - 0 31
+7254	b not looked at	better move too low	0.0327	-0.1040	f4f5	2n3k1/p4p1p/4p1pb/4PP2/3N2PP/2P5/Pr6/R5BK b - - 0 34
+7262	judges take it back	ours too high	-0.0023	0.0627	b3c4	rn2rbk1/5p1p/pp1q2p1/2pPp3/P1Q1P3/2N1B2P/1P2RPP1/2KR4 b - - 2 19
+7272	a value wrong	ours too high	0.0126	0.0305	f3e5	r7/6pp/3kp3/1P1pNp1P/3K1P2/3B2P1/8/8 b - - 12 48
+7284	c depth	ours too high	0.0290	-0.0183	f2f4	r2qk2r/1pp2ppp/p1bp1b2/4p3/3P1P2/1PN1P3/PBP1Q1P1/2KR3R b kq - 0 13
+7292	c depth	ours too high	0.1291	-0.0736	e6e5	rqr1n1k1/p2n1ppp/1p1p4/3Pp3/4PB2/P4QN1/5PPP/R2R2K1 w - - 0 20
+7303	judges take it back	ours too high	0.0091	-0.0200	d3c4	6k1/5pp1/4p2p/8/1bb5/2N1PP1P/PB4P1/6K1 w - - 1 36
+7306	a value wrong	ours too high	0.0262	0.0911	e3d4	r7/1p1bbp1k/6q1/3pPp1p/3B1Pp1/1PP4P/r1NR2PK/1Q4R1 b - - 5 34
+7313	c depth	ours too high	0.0155	-0.0009	b3b7	8/1r3k1p/6p1/5nP1/4RB2/6P1/1pr2PK1/1R6 w - - 8 59
+7314	c depth	ours too high	0.0672	-0.0662	g7f7	5r2/k4q2/1p6/pPp1p3/2P3r1/P2QR1p1/6K1/4BN2 w - - 4 42
+7322	judges take it back	ours too high	0.0059	-0.0065	h1d1	6r1/3k1p2/1p1pbp1r/p2p3P/5P2/P1P2B2/1P1R1K2/3R4 b - - 17 49
+7324	b not looked at	better move too low	0.0788	-0.0525	f5e4	3qr3/3r2bk/Q2R2p1/2P3Pp/3pbp1P/5N2/PBP2PB1/6K1 w - - 9 36
+7333	c depth	ours too high	0.0359	-0.0288	d1c2	5b1r/p2k4/1p2p1R1/2p1Pp1p/P4P2/1P1P4/2KB3P/8 b - - 3 31
+7338	c depth	ours too high	0.0638	-0.0374	h2h4	r4rk1/pp3p1p/7Q/3P1b2/3pp2P/qB6/P4PP1/R4R1K b - - 0 20
+7346	judges take it back	ours too high	-0.0121	0.0369	g8h7	8/7k/4q3/1Q4p1/3B2P1/2P2r2/2P4K/8 w - - 3 56
+7354	c depth	ours too high	0.2164	0.0644	g4f5	r3k2r/pp2bpp1/1qp1n3/5Q1p/8/2N5/PPPB2PP/2K1RR2 b kq - 1 17
+7372	c depth	better move too low	0.1582	-0.0107	d7b7	3r2k1/1q3ppn/7p/2RP3P/2Q3B1/6P1/5PK1/8 w - - 55 72
+7381	judges take it back	better move too low	-0.0208	-0.0140	h6h5	4q3/1p4k1/p1np1r2/3Q1ppp/2P5/1PN3P1/P2RPK1P/8 w - - 0 44
+7387	c depth	ours too high	0.0241	0.0457	b1d1	2rr1k1q/5p2/ppnpp3/2n4p/P1P1PP2/1P2Q1NP/3R1N2/3R3K b - - 3 53
+7395	b not looked at	better move too low	0.0289	0.0251	d1b3	r2q1rk1/1b1nppbp/5np1/1Ppp4/P7/1Q2PN2/1B2BPPP/RN3RK1 b - - 5 13
+7403	judges take it back	ours too high	-0.0034	0.1646	g5g1	1q3r1k/5rpb/2R5/pB1ppp1P/P3n3/1P2P3/K3N3/2R3Q1 b - - 10 48
+7410	c depth	ours too high	0.0207	0.0266	b2d4	r4rk1/pp2p1b1/n1pqPpp1/3n3p/P2B3P/1P3NP1/4QPB1/2R2RK1 b - - 3 20
+7421	judges take it back	ours too high	-0.0569	-0.0486	h3a3	8/5p2/3N1R2/6n1/2P3k1/r7/3K1P2/8 w - - 1 48
+7424	judges take it back	better move too low	-0.0046	-0.0281	g6g5	8/5p2/2R1b3/6k1/8/r6p/1R3K1P/8 w - - 8 55
+7431	c depth	ours too high	0.0185	-0.0601	c3a4	r2qkbnr/1b1n1ppp/p2pp3/8/N2NP3/4BP2/1PPQ2PP/R3KB1R b KQkq - 0 10
+7432	judges take it back	ours too high	-0.0128	0.0430	h5h6	r3r1k1/3n1pp1/5n1P/ppbp2q1/4p3/3PP1NP/PP1B1PB1/2RQ1RK1 b - - 0 19
+7435	c depth	ours too high	0.0858	0.0451	f8b8	rr4k1/1p1bbpp1/2pp1n1p/3Pp3/2P1P1PP/1P2BPN1/1K2B3/3R3R w - - 1 21
+7437	c depth	ours too high	0.0292	0.0000	d8d5	2r3k1/1p2bpp1/p3q2p/3rp3/4P3/1P2BP1P/PQ4P1/3R2K1 w - - 0 24
+7443	c depth	ours too high	0.0540	0.0488	d8c8	1rr3k1/p3pp2/1p2b2p/2P1n1p1/NP6/P3P2P/2P1B1P1/3RKR2 w - - 2 23
+7444	judges take it back	ours too high	0.0095	0.0647	h8h7	8/1pk4R/p2p4/P2Pp3/1Pr4p/2P4P/4K3/8 b - - 6 47
+7448	c depth	ours too high	0.1221	0.0537	f7f5	1r4k1/7p/1P1p2pP/3Pqpn1/4r1P1/R7/1P3B2/3Q1RK1 w - - 0 37
+7466	c depth	better move too low	0.0150	0.0433	c4f1	2r1rbk1/pp3pp1/1np1p1np/q7/3PP3/P1N2NBP/1P1R1PP1/3R1QK1 b - - 12 23
+7468	c depth	ours too high	0.0465	-0.0523	b8d8	3r4/1br1bpk1/2n1p2q/p1p4p/PpN1N1p1/2PP2P1/1PQ1RPP1/4RBK1 w - - 18 34
+7469	c depth	ours too high	0.0290	-0.0233	e8c8	2r3k1/p2p2p1/1p1Qb2p/8/4N1Pn/P2B1p1P/1P1R1P1K/2q5 w - - 7 36
+7477	c depth	ours too high	0.0834	-0.0220	a4c2	rnr3k1/p3qppp/1pp1p2n/3pP3/3P4/2P2N2/PPB1QPPP/R4RK1 b - - 2 14
+7486	a value wrong	better move too low	0.0682	-0.0929	h2h4	5r1k/1pp1b1np/4p1p1/1bPpN1P1/3P1P1P/qPB5/5RB1/3Q2K1 b - - 0 28
+7506	judges take it back	better move too low	-0.0112	-0.0029	c8c1	3q1rk1/3pb1pp/p3p3/1p1nP3/5P1P/1N2B1PK/PP2Q3/2r4R w - - 0 24
+7524	c depth	better move too low	-0.0013	-0.0473	d7e8	4b3/rpq2p2/3p2nk/r1pPp1pN/P1P1P1Pp/R4P1P/R1B5/Q4K2 w - - 12 47
+7536	a value wrong	ours too high	0.0516	0.0376	b7b4	6k1/B4p1p/8/4p2b/PR6/5pbP/1PPr2P1/R6K b - - 1 28
+7546	judges take it back	better move too low	-0.0290	-0.0270	h4h2	8/2k2r2/3p4/1ppPn3/p3P3/P7/1P2K2Q/8 b - - 1 46
+7548	a value wrong	better move too low	0.0158	-0.0190	f3e5	r1b1r1k1/1p2bppp/1q2pn2/pP2N3/2BP4/P7/1B3PPP/R2QK2R b KQ - 1 14
+7549	c depth	ours too high	-0.0068	-0.0549	a3a2	8/5pk1/4p1p1/1P2p3/P2rPb1p/5P1P/q1B3P1/3RQ2K w - - 3 50
+7553	a value wrong	better move too low	0.0578	-0.0968	f8e7	4r3/1p2kp1p/1rp1b3/2n5/2P2R2/p1P1N1P1/P1KR1PBP/8 w - - 6 24
+7554	judges take it back	ours too high	-0.0430	0.0392	f6g6	8/3n1b2/1pr3kp/p2p1pp1/P2P4/1BPK2PP/2P1R3/4B3 w - - 42 56
+7557	b not looked at	better move too low	0.1398	-0.1194	c2d2	r1n3k1/r1qb1nb1/1p1p2p1/1PpPp1Pp/N1P1Pp1P/R2N1P2/1B1K3Q/R4B2 b - - 43 72
+7581	c depth	ours too high	0.1570	-0.0477	g1f2	5rk1/2q2r1n/p1npp1p1/4p1P1/Pp2P3/3PPN2/1P1N1K1R/3Q1R2 b - - 4 30
+7583	judges take it back	better move too low	-0.0629	-0.0302	c2g2	1r1r3k/2p1q1p1/1nn2p1p/1pp2B1P/p2PPB2/P1PR2P1/1P4Q1/3R2K1 b - - 1 31
+7589	c depth	ours too high	0.0371	0.0014	c4d3	rnbq1rk1/pp3ppp/4pn2/8/3P4/P1PB4/5PPP/R1BQK1NR b KQ - 2 10
+7597	judges take it back	ours too high	-0.0451	-0.0571	e6c6	3R4/1p2rpp1/2r2pk1/2R4p/pPP4P/1b3P2/1P1B1KP1/8 w - - 3 45
+7604	c depth	ours too high	0.0304	0.0038	e1f1	r2qkb1r/pp2pppp/2n5/5P2/8/2Pn1NP1/P4PBP/R1BQ1K1R b kq - 2 11
+7615	c depth	better move too low	0.1078	0.0849	f6e4	1qr1r1k1/1b3pp1/p2bp2p/2ppn3/N1P1n3/1P2P2P/P2QBPP1/B1RR1NK1 w - - 6 20
+7625	c depth	ours too high	0.0705	0.0036	g4f5	r1bq3r/pp2k3/2pbpn1p/3p1Pp1/3P4/2NQP3/PPP1BPP1/2KR2NR b - - 0 14
+7628	judges take it back	ours too high	-0.0348	-0.0421	d2h6	3q2k1/4bpp1/P1p4B/3r4/3pR1QP/8/P4PP1/6K1 b - - 0 33
+7630	c depth	ours too high	0.0887	0.0299	e6e5	3r1nk1/1p3pp1/1n3q1p/2rPp3/p1pNP3/P5PB/1PQ2PKP/3RR3 w - - 0 31
+7631	c depth	ours too high	0.0868	-0.0423	e6e5	q1r3k1/1b1nbppp/1p3n2/rN2p3/2PQ4/P4NP1/1B2PPBP/R4RK1 w - - 0 16
+7637	c depth	ours too high	0.0780	0.0228	d8f6	r1b2rk1/bpp2ppp/p1np1q2/4p2n/B3P3/2PP1N1P/PP1N1PP1/R1BQR1K1 w - - 6 11
+7639	c depth	ours too high	0.0990	-0.0148	f1f3	2r3k1/p4p1p/bppR2p1/2n2P2/8/2N2R1P/P1n1N1P1/6K1 b - - 1 25
+7641	c depth	ours too high	0.0242	-0.0012	c3b5	r1b2rk1/1p3pbp/2n1pnp1/1Np5/p1P5/P3P1P1/1P2NPBP/1RBR2K1 b - - 1 13
+7644	c depth	ours too high	0.0185	-0.0055	b3b4	2k4r/1ppr3p/p4pp1/2b4b/1P1NPP1P/2PP4/P3NKR1/7R b - - 0 30
+7652	c depth	ours too high	0.0112	0.1044	b1e1	8/1b3k2/pPp2p1p/K1P5/5B2/3r4/8/4R3 b - - 1 144
+7655	a value wrong	better move too low	0.0241	-0.0432	d8a8	q7/4rpk1/3rn1p1/7p/PpBpR2P/1P1R4/5QP1/6K1 w - - 31 48
+7670	c depth	better move too low	0.0269	0.0328	d8b6	r3r1k1/p5bp/1qp1pnp1/p2pN3/R2PbPP1/2N1B2P/1PP1Q3/5RK1 w - - 5 22
+7683	judges take it back	ours too high	-0.0195	-0.0326	c1e1	r2q2k1/5p1p/3pb1p1/ppp5/5P2/2P5/P2QPP1P/R3R1K1 b - - 1 21
+7709	judges take it back	ours too high	-0.0203	0.0269	c8b7	3qk2r/rb2bppp/pn2pn2/2p1N3/8/2N3P1/1PQPPPBP/R1B1K2R w KQk - 2 13
+7724	c depth	ours too high	0.0290	0.0185	e5d6	r5k1/5pp1/2pb4/p2b3p/8/1P5P/P1R3P1/3R2BK w - - 4 29
+7729	c depth	ours too high	0.2421	0.0158	e5f4	r6k/pp3p1p/2pp4/5pR1/1bB1Pp1q/2PP3b/PP3P1P/R2Q3K w - - 0 20
+7733	c depth	ours too high	0.0431	-0.0607	f6h4	1rb4r/5pk1/8/p1pPp3/1pP1Nppq/PP1N3P/4QPP1/R5K1 w - - 2 33
+7735	b not looked at	ours too high	0.0485	0.0189	a5a3	r4rk1/pq2ppbp/2b1nnp1/2PpB3/8/RN1N2P1/4PPBP/3Q1RK1 b - - 11 21
+7736	c depth	ours too high	0.0232	-0.0330	a1c1	r2b2k1/p4rp1/4q3/2pNp1B1/P1Q1PppP/3P1nP1/1P3PK1/2R4R b - - 1 23
+7743	b not looked at	ours too high	0.1571	0.1058	d4e5	r1b2nk1/3np1b1/2p3qp/p2pP1p1/1P6/3N1BP1/PPQ2P1P/R1B1R1K1 b - - 0 21
+7745	c depth	ours too high	0.0355	-0.0061	b4b5	r2r2k1/pp2qpp1/2pbbn1p/1P2p3/2P5/P1NPBQ1P/4BPP1/1R1R2K1 b - - 0 18
+7750	c depth	better move too low	0.0373	-0.0372	a3a4	2r2r1k/p1qb2pp/1p2pp2/8/P1nPNP2/8/BP3P1P/R1Q1R1K1 b - - 0 22
+7754	b not looked at	better move too low	0.0272	0.0879	f7f5	2bq1rn1/r5k1/pp1p2pb/2pPpp1p/P3P2P/1PPBNPP1/RK1NQ3/6R1 w - - 0 27
+7766	a value wrong	ours too high	0.0151	0.0316	d1d3	r1bqkb1r/5ppp/p1ppp3/8/4P3/3Q4/PPP2PPP/RNB1R1K1 b kq - 1 10
+7778	judges take it back	ours too high	0.0088	-0.0146	a6b5	5rk1/p4ppp/1p2rn2/1b1n4/2Nq4/Q6P/P1RB1PP1/2R2BK1 w - - 2 26
+7789	judges take it back	ours too high	-0.0526	-0.0605	b8e8	4rr2/2pb2k1/3p1npp/p2Pq3/P1PNpR2/4P1P1/5RBP/Q5K1 w - - 2 37
+7794	a value wrong	ours too high	0.0158	0.0333	c5e3	2rr4/pp1npk1p/2n1b1p1/4b1P1/4B2P/1PN1B3/P3NPK1/3RR3 b - - 4 26
+7822	judges take it back	ours too high	-0.0224	-0.0581	f4f5	r2q1rk1/p3ppbp/2pp1np1/2p2P2/4P3/2NP1R2/PPP3PP/R1B1Q1K1 b - - 0 11
+7829	judges take it back	better move too low	-0.0826	0.1510	h4h3	1k2r3/pp1Q4/3p4/3Pqp2/2P5/P2B1Prp/1P4nR/K2R4 w - - 0 48
+7838	c depth	ours too high	0.0564	-0.0274	h7h5	6k1/3q1pp1/r2p4/1p2rb1p/3Qp3/4P1P1/PP3PBP/R1R3K1 w - - 0 27
+7845	a value wrong	better move too low	0.0234	-0.0435	h5h4	1r2b3/pNb1kp1r/4p3/6P1/P6p/2P1KB2/1P4P1/3R3R w - - 0 26
+7880	b not looked at	ours too high	0.0341	0.0284	f8f7	6k1/1pbb1qp1/p2p2Qp/P2P1p2/1P5P/2B5/2B2PP1/6K1 w - - 1 33
+7882	c depth	ours too high	0.0520	0.0063	d3d4	1r3rk1/3qn3/ppnp2pb/2pNpp1p/P1PP3P/1P2PPPN/1B4K1/1R1Q1R2 b - - 0 23
+7898	judges take it back	ours too high	-0.0055	0.0167	h7h8	7k/6p1/P4r1p/8/8/2K2b2/Q7/8 w - - 3 85
+7912	c depth	ours too high	0.0217	-0.0149	a4a5	r1bqr1k1/1p1nnpb1/2p5/P2pp2p/1P2P1pP/3P2P1/2QN1PBN/R1B1R1K1 b - - 0 16
+7915	judges take it back	better move too low	-0.0305	-0.0128	d1b1	3r1r2/pkpp3p/1pn1p3/6q1/P1PP2pN/2P3P1/4QP1P/1R3RK1 b - - 2 20
+7923	c depth	ours too high	0.0333	0.0100	h2h4	r1bq1rk1/3n1n1p/2p1p3/bp2Ppp1/3P3P/1RN2NB1/2Q1BPP1/R5K1 b - - 0 18
+7927	c depth	ours too high	0.0320	0.0067	f3d2	5r2/n1B1pk1p/5ppb/2PPp3/1RN5/6P1/3N1P2/3b2K1 b - - 11 41
+7928	judges take it back	better move too low	-0.0134	0.0211	b7b6	r1b2br1/p3pk1p/1p4p1/3PB3/2B5/5P2/P4P1P/1R2K2R w K - 0 22
+7934	c depth	ours too high	0.0380	0.0295	c5b6	8/1p1br3/pKp5/P4p1k/2P2Bpp/1P2PP2/7P/5R2 b - - 2 34
+7937	judges take it back	better move too low	0.0046	0.0176	d5c7	1r3r2/2n2pk1/4p1p1/1Bp4p/P2b3P/1Q4P1/2R2P2/6K1 w - - 1 35
+7949	judges take it back	ours too high	-0.0177	-0.0125	a8b8	1r3b1r/3n1kp1/p2pp3/4q3/3Nb3/R3B3/1PP1BP2/3QK1R1 w - - 1 20
+7964	judges take it back	better move too low	0.0031	0.0504	a1b1	4q3/5p2/3r1kpQ/2p5/2P2P2/5PK1/8/1R6 b - - 16 45
+7970	c depth	better move too low	0.0971	0.0435	f2g1	r3b1k1/1p2q1r1/2p1n1pp/p1PpPp2/5P1P/2QBB1P1/PP1R4/3R2K1 b - - 15 35
+7974	c depth	ours too high	0.0736	-0.0081	e6f7	2r5/1p3bkp/5pp1/p3p3/Pr6/QBq1PN1P/3N1PP1/1R4K1 w - - 5 31
+7977	judges take it back	better move too low	-0.0071	0.0244	b3d5	5n2/1r4k1/R6p/3B2pP/3K4/6P1/8/8 b - - 19 66
+7978	c depth	ours too high	0.0831	0.0171	h7c2	3r1k2/1b2rpq1/7p/p1p1P3/8/4R2B/2Q3PK/4R3 b - - 5 37
+7990	judges take it back	better move too low	-0.0631	0.0368	f8g7	r6r/1p3kb1/1Bb2pp1/7p/2P5/4K2P/PP3PP1/R4B1R w - - 3 22
+7998	judges take it back	ours too high	0.0006	0.0761	f2f3	r5k1/6p1/1p4r1/1R1p1q1p/3B4/p1P1PP1P/P2Q2P1/7K b - - 0 27
+8001	c depth	ours too high	0.1095	-0.0821	c8c7	r3r1k1/1pq2pp1/1p1p1n1p/4pP2/pPP1P3/2P2P2/P3Q1BP/R2R2K1 w - - 2 20
+8006	judges take it back	better move too low	-0.0085	0.0429	c4a2	6r1/p4p1k/2p4p/8/3PRPP1/7K/b7/2B5 w - - 0 37
+8010	judges take it back	ours too high	-0.0015	0.0139	a8a6	8/2k1r1p1/R1n5/2p5/1p6/1P4P1/4BKP1/8 b - - 30 49
+8027	c depth	better move too low	0.0487	0.0155	c6e7	r2qr1k1/pppbnpbp/3p1np1/8/2PP4/1PN2NP1/PB3PBP/R2Q1RK1 w - - 3 12
+8051	judges take it back	ours too high	-0.0121	0.0405	f6d7	r2q1rk1/pp1nbppp/2p5/n2p1b2/Q2P1B2/2N1PN2/PP2BPPP/R4RK1 w - - 2 12
+8056	c depth	ours too high	0.1285	-0.0412	h2h4	r2qrk2/4bp1p/2bp1npN/pN6/Bn5P/6R1/1P3PP1/2BQR1K1 b - - 0 23
+8058	c depth	better move too low	0.0152	-0.0934	e6e7	1k2r3/1p2q3/p1pn2p1/2R1p2p/PP1rP2P/3P2P1/1Q2B1K1/1R6 w - - 4 42
+8061	c depth	ours too high	0.0369	-0.0336	e2e4	r3nrk1/2qnpp2/2p1b1pb/ppPp3p/3PP3/1P1N1PPP/PB1N1QB1/3R1RK1 b - - 0 19
+8071	c depth	ours too high	0.0340	-0.0527	c4b3	2bq1rk1/5ppp/1rp1p3/p7/3PQ3/1BR5/PP3PPP/2K4R b - - 1 19
+8072	a value wrong	better move too low	0.0455	-0.0985	c3b2	1R3b1r/5k2/2p1p1p1/2Pq1pP1/3PpP2/4P1K1/rB2Q3/2R5 b - - 3 38
+8073	c depth	ours too high	0.1190	0.0221	c2b3	3r2k1/5p2/rp2nqp1/8/P2pP1Q1/1B1p2P1/5PK1/1R5R b - - 1 40
+8074	judges take it back	ours too high	-0.0557	-0.0187	a5a4	8/2b1k1p1/5p1p/3b1B1P/pPp1p3/P3P1PK/1BR2P2/3r4 w - - 0 61
+8077	c depth	ours too high	0.0845	-0.0232	d5d7	7r/k1prq3/pp3p2/2n1p3/PR4p1/2QPN1Pp/2P2P1P/R4K2 w - - 2 29
+8078	judges take it back	ours too high	-0.0416	-0.0146	c8e6	r2qk2r/pp2bppp/1nppbn2/8/2PPp2N/1PN3P1/P3PPBP/R1BQ1RK1 w kq - 3 10
+8080	c depth	ours too high	0.0647	0.0185	c1d1	r4rk1/p1p2p1p/2p2qp1/5b1n/Q6P/P1N2N2/1P3PP1/3RR1K1 b - - 2 18
+8098	c depth	ours too high	0.0426	0.0034	f6e4	4rrk1/p2q1pb1/4p2p/P2p2pP/1pPPn3/1N1R2P1/1P2QP1N/2R3K1 w - - 4 27
+8101	c depth	ours too high	0.0264	-0.0144	a1d1	r1r5/4ppk1/1q1p2pp/2nP3n/p1BR4/P6P/NP2QPP1/3R2K1 b - - 3 24
+8102	judges take it back	ours too high	0.0070	-0.0743	g7h6	2K5/5n2/p4r1k/1p6/1P3p2/8/8/6Q1 w - - 12 177
+8104	b not looked at	ours too high	0.0526	-0.0346	f1h3	3nr1k1/1p3qpp/2bnpb2/Q1Np4/3P4/1P3PPB/2N2B1P/4R1K1 b - - 6 35
+8107	c depth	ours too high	0.0511	0.0334	g1h1	8/3r3k/p1qrbppb/B1p1p2p/1p2P3/1P1PN2P/2P1QPP1/R3R2K b - - 7 46
+8115	c depth	ours too high	0.1812	-0.0056	a8b8	1r2qrk1/2p2ppp/3pn1n1/pb3N2/4PPP1/P1B1Q3/1P5P/2KR1BR1 w - - 2 21
+8123	c depth	ours too high	0.1254	-0.0275	f4g4	8/3b4/p1pN1kp1/P1P1n2p/1P2P1rP/1B4R1/1K6/8 w - - 3 44
+8131	judges take it back	better move too low	-0.0535	0.0493	f6e8	2r1nrk1/1p1b1pbp/3p2p1/q1nPp2P/2P4R/pPN1B1N1/P2QBPP1/1K1R4 w - - 3 19
+8141	judges take it back	ours too high	-0.0209	0.0398	e6e5	r3k3/pp3p2/2n2q1r/3pp1pp/3P4/2PBQ1PP/PP3P2/R3K2R w KQq - 0 18
+8149	c depth	ours too high	0.0446	0.0256	b4c3	2r3k1/5p2/p4Pp1/1q2p1Pn/N2pQ3/1Pb2R2/1P5P/1KB5 w - - 0 38
+8164	c depth	ours too high	0.0551	0.0659	g7h7	3k4/3n3r/1p3q1r/p1pP1p2/P1P2P2/1R2P1pB/6K1/1Q5R w - - 7 61
+8166	c depth	ours too high	0.0382	-0.0092	f6h7	r4k2/pp3p1N/2pR4/8/2b5/2P3P1/P3rP1P/2KR4 b - - 0 20
+8171	c depth	ours too high	0.0101	0.0377	d8c7	r1b2rk1/1pqpbppp/p1n1p3/2p1P3/4Nn2/1P3N2/PBPPBPPP/R2QR1K1 w - - 9 11
+8180	c depth	ours too high	0.2472	0.0156	e5e4	3r4/k1p3q1/1p1r1n1p/n1p2Pp1/1pQ1p1P1/2PP2B1/R5B1/6KR w - - 0 58
+8186	c depth	ours too high	0.0239	0.0102	b1b4	1r1nr3/1p1n1k1p/p1pP1pp1/N1P1p3/1R2PP1P/3N2P1/6K1/4R3 b - - 3 37
+8193	c depth	ours too high	0.1024	-0.0360	c3e4	r2q1r1k/pp2b1pp/3p1n2/3Pp3/1PP1NpbP/P2Q2P1/3N1PB1/2R2RK1 b - - 5 22
+8202	judges take it back	better move too low	-0.0575	-0.0276	h2h3	3r1rk1/1b3pp1/2n2qnp/p2p4/PbpP4/2B2N1P/1PB1NPP1/2RQR1K1 b - - 0 23
+8206	a value wrong	ours too high	0.0308	0.0465	d8e7	5r2/2ppk2p/b2b4/5p2/1P3N2/P3P1P1/3K2BP/4R3 w - - 1 29
+8209	c depth	ours too high	0.0268	0.0601	h7h6	r4rk1/2pqb1p1/p1nppn1p/1p2p3/P2PP3/2P2N1P/1P3PP1/RNBQR1K1 w - - 0 13
+8216	judges take it back	ours too high	-0.0181	0.1055	a8b8	1rbq1rk1/3nppbp/p2p1np1/2pP4/NpP1PP2/4B3/PP1NB1PP/R2Q1RK1 w - - 1 13
+8217	b not looked at	ours too high	0.1152	-0.0374	c7c8	2r5/r5k1/4qpp1/p3p3/Bp1pP1Pp/3N3P/1P3P2/R2Q2K1 w - - 6 41
+8222	c depth	ours too high	0.2442	-0.0903	f8f4	3r2k1/pp2b1p1/2n1p2p/4P2b/1P2nr1P/P3NN2/1BR1KPPR/5B2 w - - 2 22
+8238	judges take it back	better move too low	-0.0131	0.0169	f7f6	r1bqnrk1/p2pb1pp/1pn1pp2/2p1P3/2P1N2P/1P1B1N2/PB1P1PP1/R2QK2R w KQ - 0 12
+8252	c depth	ours too high	0.0994	-0.0296	h6f6	7k/2p5/1p3r2/p1bPr1p1/4B1R1/6Pp/PP3P1P/4R1K1 w - - 6 40
+8256	judges take it back	ours too high	0.0042	-0.0122	a1b1	rr2b1k1/5pp1/3q3p/2ppN3/p2P4/1nPBP2P/R3QPP1/1R4K1 b - - 3 26
+8291	judges take it back	ours too high	0.0052	0.0074	h3f3	r1bq1rk1/1p3ppp/p1npp1n1/8/P3PP1b/1NN2Q2/1PP3PP/R1BR1BK1 b - - 4 16
+8299	c depth	better move too low	0.0940	-0.0345	e8d8	3k4/8/4r1pb/1p1N4/1P4Pp/P1RK3P/8/8 w - - 12 65
+8307	c depth	ours too high	0.0259	-0.0633	f2f4	3r1rk1/p1np1qpp/1pb1pp2/n1p5/2P1PP1P/P1PP2P1/4R1BN/2BQR1K1 b - - 0 19
+8308	c depth	ours too high	0.0649	0.0419	e8e6	1rb3k1/p2n2p1/2p1rb1p/q1ppp3/2P5/1P1P1N2/PB1NQPPP/R3R1K1 w - - 7 20
+8310	judges take it back	better move too low	-0.0114	-0.0266	h3h4	8/5ppk/2p3p1/4r1P1/7P/4N1K1/5PB1/8 b - - 0 49
+8348	c depth	ours too high	0.0353	0.0000	g6g5	8/1B2k3/8/4b1p1/PP2Pp1r/3K4/8/2R5 w - - 0 37
+8354	judges take it back	better move too low	0.0030	-0.0189	f6e5	4r3/8/2R4p/4k1b1/4BpK1/8/6P1/8 w - - 6 58
+8356	c depth	ours too high	0.0206	0.0020	g6g5	3r4/p4pk1/4p2p/q1bnP1p1/3N3Q/1BP5/Pr3PPP/2R2RK1 w - - 0 26
+8362	judges take it back	better move too low	-0.0016	-0.0292	c2e4	1r1qr1k1/1bp2ppp/p2p4/n7/P2PB3/4QN2/3N1PPP/R4RK1 b - - 0 19
+8393	judges take it back	ours too high	-0.0040	-0.0113	c7f7	5k2/5Rp1/4pnBp/3p4/1p1P1K2/1P4P1/r4P2/8 b - - 2 46
+8394	judges take it back	better move too low	0.0057	0.0084	b3d1	6k1/4bp2/1p2p1p1/1q1p4/1PrP4/4P1P1/5PK1/1R1QN3 b - - 18 36
+8409	a value wrong	ours too high	0.1148	0.2377	a5c6	2b1r1k1/2pnbq2/2N1r2p/1PpQp3/P3PppP/B1P5/3N1PP1/R2R2K1 b - - 2 27
+8412	c depth	better move too low	0.0210	0.0645	f1a1	3r3r/1p3kp1/1bp5/p7/P3PBB1/2P2P1P/1P4K1/R7 b - - 4 40
+8416	judges take it back	ours too high	-0.0098	0.0424	f2d2	2rr4/3nqpkp/p2Rp1p1/2p1P3/2P1PP2/p3Q2P/B2R2P1/6K1 b - - 3 30

@@ -1,0 +1,17 @@
+variance held by 40 axes 0.30
+0 851 npm 46 sq err x1e4 25
+1 393 npm 18 sq err x1e4 9
+2 1622 npm 56 sq err x1e4 13
+3 312 npm 30 sq err x1e4 38
+4 176 npm 33 sq err x1e4 27
+5 222 npm 22 sq err x1e4 10
+6 329 npm 47 sq err x1e4 16
+7 1358 npm 20 sq err x1e4 10
+8 550 npm 39 sq err x1e4 38
+9 155 npm 33 sq err x1e4 8
+10 618 npm 40 sq err x1e4 22
+11 666 npm 50 sq err x1e4 23
+12 999 npm 47 sq err x1e4 13
+13 168 npm 10 sq err x1e4 16
+signed error from 40 axes, out of fold: 2.4%
+squared error from 40 axes, out of fold: 6.0%

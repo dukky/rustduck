@@ -1,0 +1,70 @@
+== bad: 153 positions; any shift changes the error by +0.278; the best piece removes 0.93 of it (median)
+  bishop                                               n  139  +0.16 +-0.47
+  bishop (is the best)                                 n  139  -1.21 +-2.27
+  busy defender                                        n   19  +1.37 +-3.76
+  busy defender (is the best)                          n   19  -2.07 +-9.13
+  hanging piece                                        n   21  +0.70 +-2.29
+  hanging piece (is the best)                          n   21  +3.44 +-11.93
+  king                                                 n  153  -0.01 +-0.52
+  king (is the best)                                   n  153  -2.57 +-2.33
+  knight                                               n  110  -0.11 +-0.59
+  knight (is the best)                                 n  110  -2.04 +-2.23
+  other pawn                                           n  151  -0.05 +-0.26
+  other pawn (is the best)                             n  151  +2.29 +-1.00
+  passed pawn, far                                     n   35  -0.24 +-2.11
+  passed pawn, far (is the best)                       n   35  -3.23 +-6.14
+  passed pawn, not far                                 n   34  +0.92 +-1.73
+  passed pawn, not far (is the best)                   n   34  +5.41 +-9.47
+  pawn                                                 n  152  -0.02 +-0.25
+  pawn (is the best)                                   n  152  +2.21 +-0.96
+  pawn beside its king                                 n  148  +0.05 +-0.39
+  pawn beside its king (is the best)                   n  148  +3.68 +-2.13
+  pawn beside the enemy king                           n   39  -0.04 +-1.57
+  pawn beside the enemy king (is the best)             n   39  +4.34 +-8.10
+  piece hitting the enemy king's squares               n  106  +0.65 +-1.09
+  piece hitting the enemy king's squares (is the best) n  106  +1.94 +-3.84
+  piece near its own king                              n  140  -0.21 +-0.53
+  piece near its own king (is the best)                n  140  -2.30 +-1.53
+  piece near the enemy king                            n   85  +0.53 +-1.21
+  piece near the enemy king (is the best)              n   85  +3.43 +-5.03
+  pinned piece                                         n    7  +1.77 +-3.76
+  pinned piece (is the best)                           n    7  -4.70 +-0.64
+  queen                                                n  111  +0.19 +-0.78
+  queen (is the best)                                  n  111  -0.85 +-2.81
+  rook                                                 n  138  -0.07 +-0.47
+  rook (is the best)                                   n  138  -2.28 +-1.62
+== good: 236 positions; any shift changes the error by -0.004; the best piece removes 0.00 of it (median)
+  bishop                                               n  193  -0.38 +-0.34
+  bishop (is the best)                                 n  193  -1.73 +-1.55
+  busy defender                                        n   33  -0.52 +-1.09
+  busy defender (is the best)                          n   33  -0.54 +-7.92
+  hanging piece                                        n   28  -0.60 +-2.08
+  hanging piece (is the best)                          n   28  +1.16 +-8.99
+  king                                                 n  235  -0.15 +-0.30
+  king (is the best)                                   n  235  -1.93 +-1.75
+  knight                                               n  196  -0.03 +-0.29
+  knight (is the best)                                 n  196  -1.74 +-1.42
+  other pawn                                           n  231  +0.11 +-0.12
+  other pawn (is the best)                             n  231  +1.45 +-0.68
+  passed pawn, far                                     n   38  +0.19 +-2.16
+  passed pawn, far (is the best)                       n   38  +8.18 +-11.22
+  passed pawn, not far                                 n   48  +0.40 +-0.82
+  passed pawn, not far (is the best)                   n   48  +7.80 +-8.18
+  pawn                                                 n  236  +0.12 +-0.13
+  pawn (is the best)                                   n  236  +1.80 +-0.70
+  pawn beside its king                                 n  229  +0.12 +-0.21
+  pawn beside its king (is the best)                   n  229  +1.66 +-1.37
+  pawn beside the enemy king                           n   37  +1.15 +-0.98
+  pawn beside the enemy king (is the best)             n   37  +6.59 +-10.41
+  piece hitting the enemy king's squares               n  137  -0.03 +-0.48
+  piece hitting the enemy king's squares (is the best) n  137  -2.37 +-2.81
+  piece near its own king                              n  219  -0.16 +-0.23
+  piece near its own king (is the best)                n  219  -1.50 +-1.16
+  piece near the enemy king                            n  100  +0.23 +-0.56
+  piece near the enemy king (is the best)              n  100  -1.56 +-3.65
+  pinned piece                                         n   12  +0.32 +-1.90
+  pinned piece (is the best)                           n   12  -4.51 +-0.55
+  queen                                                n  163  -0.23 +-0.36
+  queen (is the best)                                  n  163  -2.56 +-1.70
+  rook                                                 n  220  +0.11 +-0.25
+  rook (is the best)                                   n  220  -0.71 +-1.50
