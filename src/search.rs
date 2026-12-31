@@ -2095,7 +2095,8 @@ fn free_null(board: &mut Board, depth: i32, alpha: i32, ply: usize, search: &mut
     rep_stack.push(child_key);
     let (nodes, null_idx) = (search.nodes, search.null_idx);
     search.null_idx = rep_stack.len() - 1;
-    let limit = std::mem::replace(&mut search.node_limit, u64::MAX);
+    let limit = std::mem::replace(&mut search.node_limit, if replay::rp().var >= 10 { nodes + 20_000 } else { u64::MAX });
+    let halted = search.stop;
     crate::tt::FROZEN.store(true, Ordering::Relaxed);
     replay::rp().mode = 2;
     replay::rp().path[ply] = 1;
@@ -2109,9 +2110,13 @@ fn free_null(board: &mut Board, depth: i32, alpha: i32, ply: usize, search: &mut
     search.nodes = nodes;
     search.node_limit = limit;
     search.null_idx = null_idx;
+    // Too dear: no zone. An input or clock stop shows again at the next check.
+    let over = search.stop && !halted;
+    search.stop = halted;
     rep_stack.pop();
     (board.en_passant, board.halfmove_clock, board.fullmove_number, board.side_to_move) = (ep, clock, full, side);
     let weight = match depth { 3..=4 => 64, 5..=7 => 16, _ => 2 };
+    if over { return None; }
     let sampled = r.var == 9 && r.coin(100) && crate::tt::splitmix64(&mut r.rng) % weight == 0;
     Some(ZInfo { z1: r.r1, zl: r.rl, zt: r.rt, score, se: se.unwrap_or(0), sampled, weight: weight as u32 })
 }

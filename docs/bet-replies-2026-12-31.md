@@ -44,3 +44,6 @@ At least 3,000 games each, and 3,000 of `reduce` directly against `shuffled`.
 - `skip` passes at +40 over main (lower end above +20) and +25 over `rank`. `free` must gain at least +25, or the instrument is blind.
 - `reduce` passes at +25 over main with the lower end above +10, and the direct match above zero.
 - Marginal (coordinator's rule of 20:30 UTC): clear of zero but under the bar. Then next: the null move charged, and a cheap zone. Closed only if the upper end is under +5.
+
+**Repair, 22:10 UTC.** The free null move had no node limit, and in the first series four games hung on one move each (open window, no hash scores). It is now given up after 20,000 nodes, and then the node has no zone. The 394 finished games of arm 13 (+0.9 ±20.6) and 200 of arm 11 (-72 ±28) are set aside and the arms start afresh with new openings.
+Two arms are added before their first game: 16 `reply`, as 13 but with the zone of the last reply that refuted an earlier move at the same node, which costs no search; 17, its shuffled control. Same bars as 13.
