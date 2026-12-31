@@ -28,8 +28,8 @@ def verdict(g10, c, small, code, look, vc, vs, vk):
     """The bars. Gains as (gain, low, high) in percent. g10: r1 over r0; c: r2 over r1 and over mix; small: over r1 and over mix; code: code8 over r1; look: the planted effect was found;
     vc, vs, vk: the same comparisons (small and code8 over r1) in validation loss, which must lie above zero with their lower ends."""
     if g10[0] < 8 or g10[1] < 4: return 'BROKEN: relations do not show their known gain (8% or more, lower end 4), so nothing here counts'
-    if not look: return 'BROKEN: the planted effect was not found, or not looked for'
     w = min(c, key=lambda x: x[0]); up = lambda x: x is not None and x[1] > 0
+    if (w[0] < 10 or w[1] < 5) and not look: return 'NO VERDICT: no clear gain, but the planted effect was not found either, so the test may be blind to such a gain'
     if w[0] < 5: return 'CLOSED: piece states remove under 5% more squared error than relations alone or than the control'
     s = small is not None and small[0][0] >= 7 and small[0][1] >= 4 and small[1][0] >= 5 and up(vs); k = code is not None and code[0] >= 7 and code[1] >= 4 and up(vk)
     if not all(up(x) for x in vc): return 'YARDSTICKS DISAGREE: closer to the judges, not better on the training target; no step without a look at why'

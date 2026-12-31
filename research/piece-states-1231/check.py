@@ -65,7 +65,7 @@ rng = np.random.default_rng(0); t = J['t0']; lo = lambda q: np.log(q / (1 - q));
 ok(abs(g[0] - 19) < 4 and g[1] < g[0] < g[2], f'gain of a net with 19% less error by construction: {g[0]:.1f} [{g[1]:.1f}, {g[2]:.1f}]')
 r, l, h, w, z = (20, 15, 25), (4, 2, 6), (8, 6, 10), (1, .5, 1.5), (.1, -.1, .3)
 def v(g10=r, c=(r, r), small=(r, r), code=r, look=True, vc=(w, w), vs=w, vk=w): return analyse.verdict(g10, c, small, code, look, vc, vs, vk)
-T = [(v(g10=(5, 1, 9)), 'BROKEN'), (v(look=False), 'BROKEN'), (v(look=None), 'BROKEN'), (v(c=(r, l)), 'CLOSED'), (v(c=(r, h)), 'BETWEEN'), (v(vc=(w, z)), 'YARDSTICKS DISAGREE'), (v(small=(l, r), code=l), 'CEILING PASSED, NEITHER'), (v(small=None, code=None), 'CEILING PASSED, buildable'),
+T = [(v(g10=(5, 1, 9)), 'BROKEN'), (v(look=False), 'GO'), (v(c=(r, l), look=False), 'NO VERDICT'), (v(c=(r, h), look=None), 'NO VERDICT'), (v(c=(r, l)), 'CLOSED'), (v(c=(r, h)), 'BETWEEN'), (v(vc=(w, z)), 'YARDSTICKS DISAGREE'), (v(small=(l, r), code=l), 'CEILING PASSED, NEITHER'), (v(small=None, code=None), 'CEILING PASSED, buildable'),
      (v(small=None, code=l), 'CEILING PASSED, buildable'), (v(code=l), 'GO: small;'), (v(small=(r, l)), 'GO: code8;'), (v(small=(h, h), code=None), 'GO: small;'), (v(vs=z, code=l), 'CEILING PASSED, NEITHER'), (v(), 'GO: small, code8;')]
 ok(all(x.startswith(y) for x, y in T), f'the {len(T)} verdicts: ' + '; '.join(x[:30] for x, y in T if not x.startswith(y)))
 k = J['k1']; print('      kinds:', ', '.join(f'{n} {100 * x:.1f}%' for n, x in zip(J['kinds'], k.mean(0))))

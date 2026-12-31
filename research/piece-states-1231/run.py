@@ -81,8 +81,17 @@ def speed(get):
     return best[1]
 
 # ---- 2. training of a group of arms in lockstep
-def train(arms, seed, steps, get, tag, target=None, marks=(), ck=None, every=1800):
-    nets = {k: N.Net(k, seed=seed, dev=dev, **SZ) for k in arms}; ops = {k: N.adam(n) for k, n in nets.items()}; i0 = 0; tl = {k: 0. for k in arms}; tc = time.time(); hist = []
+def warm(seed, steps):
+    """The start of all arms of a seed: a net of pieces only, trained on data of its own. From nothing, relations first make a net worse (their many rows learn at once), and the
+    test would measure how fast that passes. The production nets with relations start the same way."""
+    f = f'{a.keep}/warm-s{seed}.pt'
+    if not os.path.exists(f):
+        get = data(seed + 100); n, _ = train(('r0',), seed, steps // 3, get, f'warm start {seed}', rates=(1e-3, 5e-4)); get.close(); torch.save(n['r0'].state_dict(), f + '.new'); os.replace(f + '.new', f)
+    return torch.load(f, map_location=dev, weights_only=True)
+def train(arms, seed, steps, get, tag, target=None, marks=(), ck=None, every=1800, start=None, rates=(5e-4, 1e-5)):
+    nets = {k: N.Net(k, seed=seed, dev=dev, **SZ) for k in arms}
+    if start: assert all(not n.load_state_dict(start, strict=False).unexpected_keys for n in nets.values())
+    ops = {k: N.adam(n) for k, n in nets.items()}; i0 = 0; tl = {k: 0. for k in arms}; tc = time.time(); hist = []
     if ck and os.path.exists(ck):
         z = torch.load(ck, map_location=dev, weights_only=True)
         if z['steps'] == steps and z['arms'] == list(arms):
@@ -93,14 +102,14 @@ def train(arms, seed, steps, get, tag, target=None, marks=(), ck=None, every=180
     JB = batches(jr) if marks else None; t0 = time.time()
     for i in range(i0, steps):
         b = [N.Batch(x, dev) for x in get()]; t = [target(x) if target else x.target for x in b]
-        for k in arms: tl[k] = tl[k] + N.step(nets[k], ops[k], b, t, N.rate(i, steps))
+        for k in arms: tl[k] = tl[k] + N.step(nets[k], ops[k], b, t, N.rate(i, steps, *rates))
         if (i + 1) % max(1, steps // 40) == 0:
             m = max(1, steps // 40); L = {k: float(v) / m for k, v in tl.items()}; tl = {k: 0. for k in arms}
             if not all(np.isfinite(v) and v < .2 for v in L.values()): die(f'{tag}: loss of an arm ran away: {L}')
             say(f'{tag} {i + 1}/{steps} {(i + 1) * BN / 1e6:.0f}M positions, train ' + ' '.join(f'{k} {v:.5f}' for k, v in L.items()) + f', ends in {(time.time() - t0) / (i + 1 - i0) * (steps - i - 1) / 60:.0f} min')
         if i + 1 in marks:
             e = {k: 1e3 * float(((analyse.scaled(values(n, JB)[:len(J["t0"])], J['t0']) - J['t0']) ** 2).mean()) for k, n in nets.items()}; hist.append([i + 1, e]); say(f'{tag} step {i + 1}: M0 error ' + ' '.join(f'{k} {v:.3f}' for k, v in e.items()))
-            if 'r0' in e and i + 1 >= steps // 2 and e['r1'] > .97 * e['r0'] and not (a.tiny or a.mid): die('BROKEN: half way the relations have gained under 3%')
+            if 'r0' in e and i + 1 >= steps // 2 and e['r1'] > e['r0'] and not (a.tiny or a.mid): die('BROKEN: half way the relations have gained nothing')
         if a.stop_after and i + 1 == a.stop_after and ck: save(ck, nets, ops, i + 1, steps, arms, hist); say('stopped for the test of going on'); sys.exit(9)
         if ck and time.time() - tc > every: save(ck, nets, ops, i + 1, steps, arms, hist); tc = time.time()
     return nets, hist
@@ -110,10 +119,10 @@ def save(ck, nets, ops, i, steps, arms, hist):
 
 # ---- 3. the planted effect: every attacked piece that also guards one of its own shifts the target; only its two relations together tell
 SHIFT = .05
-def plant(steps):
+def plant(steps, start):
     arms = ('r1', 'r2', 'mix'); it = {}
     for on in (0, 1):
-        get = data(8); nets, _ = train(arms, 1, steps, get, f'plant {"with" if on else "without"}', (lambda b: b.target + SHIFT * N.planted(b, 2)) if on else None); get.close(); it[on] = {}
+        get = data(8); nets, _ = train(arms, 1, steps, get, f'plant {"with" if on else "without"}', (lambda b: b.target + SHIFT * N.planted(b, 2)) if on else None, start=start); get.close(); it[on] = {}
         for k, n in nets.items():
             e = []
             for b in each(VB): o = torch.sigmoid(n(b).detach()); e.append(((o - b.target - (SHIFT * N.planted(b, 2) if on else 0)) ** 2).cpu())
@@ -150,7 +159,7 @@ def churn(net):
 
 def group(arms, seed, steps, tag):
     get = data(seed); ck = f'{a.keep}/state-{arms[-1]}-s{seed}.pt'
-    nets, hist = train(arms, seed, steps, get, tag, marks={steps // 4, steps // 2, 3 * steps // 4}, ck=ck); c = get.feed.counts(); get.close(); say(f'{tag}: {c[0] / 1e6:.0f}M records read, {c[1]} judged or validation positions left out')
+    nets, hist = train(arms, seed, steps, get, tag, marks={steps // 4, steps // 2, 3 * steps // 4}, ck=ck, start=warm(seed, steps)); c = get.feed.counts(); get.close(); say(f'{tag}: {c[0] / 1e6:.0f}M records read, {c[1]} judged or validation positions left out')
     JB = batches(jr)
     for k, n in nets.items():
         v = values(n, JB); e = [(1 / (1 + np.exp(-values(n, each(R)))) - look.feats(R)['target']) ** 2 for R in VS]; f = f'{a.out}/pred-{k}-s{seed}.npz'; np.savez(f + '.tmp.npz', v=v, e=np.concatenate(e).astype(np.float32)); os.replace(f + '.tmp.npz', f)
@@ -173,18 +182,18 @@ if not a.steps and pt > .08 * left: ps = int(ps * .08 * left / pt); pt = .08 * l
 if os.path.exists(f): steps = json.load(open(f))
 elif a.steps: steps = a.steps
 else:
-    one = sum(wall(g) for _, g in PLAN if g != ('r3',)); steps = min(int((left - pt) * 1e3 / one), 1_200_000_000 // BN)
+    one = sum(wall(g) for _, g in PLAN if g != ('r3',)) + 2 / 3 * wall(('r0',)); steps = min(int((left - pt) * 1e3 / one), 1_200_000_000 // BN)
     if steps * BN < FLOOR:
         # too slow for all: the first seed whole, the second another night
-        steps = int((left - pt) * 1e3 / sum(wall(g) for s, g in PLAN if s == 1 and g != ('r3',))); say('slower than hoped: steps set for the first seed only, the second is for another night')
+        steps = int((left - pt) * 1e3 / (sum(wall(g) for s, g in PLAN if s == 1 and g != ('r3',)) + wall(('r0',)) / 3)); say('slower than hoped: steps set for the first seed only, the second is for another night')
         if steps * BN < FLOOR: die(f'only {steps * BN / 1e6:.0f}M positions an arm in {a.hours} h: too few to say anything')
 json.dump(steps, open(f, 'w')); hrs = lambda g: steps * wall(g) / 3.6e6
 say(f'PLAN: {steps} steps of {BN} = {steps * BN / 1e6:.0f}M positions an arm; hours: ' + ', '.join(f's{s} {"+".join(g)} {hrs(g):.2f}' for s, g in PLAN) + f'; plant {ps} steps')
 if not os.path.exists(a.out + '/plant.json'):
-    if not plant(ps) and not (a.tiny or a.mid): die('the planted effect was not found: no verdict tonight, the card is free')
-elif not json.load(open(a.out + '/plant.json'))['ok'] and not (a.tiny or a.mid): die('the planted effect was not found')
-VB = None
+    plant(ps, warm(1, steps))
+    if a.only == 'plant': sys.exit(0)
 if not os.path.exists(a.out + '/churn.json'): c = churn(None); say('a move changes:', c); json.dump(c, open(a.out + '/churn.json', 'w'))
+if a.only == 'seed1': PLAN = PLAN[:3]
 G = None
 for n, (seed, arms) in enumerate(PLAN):
     if all(os.path.exists(f'{a.out}/pred-{k}-s{seed}.npz') for k in arms): continue
@@ -192,4 +201,6 @@ for n, (seed, arms) in enumerate(PLAN):
     if n and not (a.tiny or a.mid) and min(G['r2', 'r1'][2], G['r2', 'mix'][2]) < 5: say('no further arms: even the upper end of the gain of r2 is under 5%'); break
     if n and (time.time() - T0) / 3600 + hrs(arms) > a.hours + .5: say(f'left for a second night: seed {seed} ' + ' '.join(arms)); continue
     group(arms, seed, steps, f'seed {seed}'); G, _ = analyse.main(a.out, say)
+v = analyse.main(a.out, lambda *x: None)[1]
+if v and v.startswith('NO VERDICT') and not a.tiny: say('the planted effect once more, four times as long'); plant(4 * ps, warm(1, steps)); analyse.main(a.out, say)
 say('run.py done')

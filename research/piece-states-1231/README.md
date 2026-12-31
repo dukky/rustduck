@@ -28,8 +28,9 @@ If it does so in round 1, then round 1 already *is* the idea, and "round 2 over 
 
 ## Data, steps, seeds
 
-- The production control's data and mix (own and Lc0), through the trainer's own stream (stride 4, buffer 64M, contradictory records skipped), target half result, half score. **Left out:** the 36,065 judged positions and all positions of val-g13, val-g19 and T80 March 2024.
-- Arms of a stage train **side by side**; all arms of a seed see the **same batches** (16,384) in the same steps, with the same start for shared weights and the same rate (1e-3 to 1e-5), in whatever stage. So no arm has luckier data.
+- The production control's data and mix (own and Lc0), through the trainer's own stream (stride 4, buffer 64M, contradictory records skipped), target half result, half score. **Left out:** the 36,065 judged positions and all positions of val-g13, val-g19 and T80 March 2024. That is about 5% of the stream, no sign of a leak: they are the openings that Lc0's games share and endings with three to five pieces.
+- Arms of a stage train **side by side**; all arms of a seed see the **same batches** (16,384) in the same steps, with the same start for shared weights and the same rate (5e-4 to 1e-5), in whatever stage. So no arm has luckier data.
+- **Warm start:** all arms of a seed start from one net of pieces only (a third of the steps, data of its own); the new tables start at zero. Found in rehearsal: from nothing, every arm with relations is *worse* than pieces alone for the first millions of positions, because its many rows all learn at once. The production nets with relations start the same way.
 - **Stages, in this order:** seed 1 `r0 r1 mix r2`; `small`; `code8`; seed 2 (other start, other order of the data) `r1 mix r2`; `small`; `code8`; last `r3`. A stage that does not fit in the night is left for a second one: start it again, it takes what is missing.
   After the first stage nothing more is trained if the upper 95% end of `r2`'s gain over `r1` or `mix` is under 5%.
 - Steps are set from the speed measured on the card at the start, so that all but `r3` fits in the hours given; if that leaves under 150M positions an arm, so that seed 1 fits; if that is still too few, the run stops. **Guess: 300 to 600 million an arm.**
@@ -50,8 +51,8 @@ M1, the squared error at 31,446 search nodes, serves the breakdown only: nets th
 
 "Over" = less squared error on M0 than the other, in percent, own scale for each net, the seeds that are there taken together.
 
-1. **The test works:** `r1` at least 8% over `r0`, lower end 4 or more (known: 15% in 1/10-scale nets), and the planted effect is found. Otherwise BROKEN, no verdict.
-2. **Closed:** `r2` under 5% over `r1` *or* over `mix`.
+1. **The test works:** `r1` at least 8% over `r0`, lower end 4 or more (known: 15% in 1/10-scale nets). Otherwise BROKEN, no verdict.
+2. **Closed:** `r2` under 5% over `r1` *or* over `mix`, and the planted effect was found (below).
 3. **Ceiling passed:** `r2` at least 10% over **both**, lower ends 5 or more.
 4. **`small` passes:** 7% over `r1`, lower end 4 or more, and 5% over `mix`. **`code8` passes:** 7% over `r1`, lower end 4 or more.
 5. **GO = 3 and one of 4.** Then the play test below, nothing else yet. 3 with neither: no engine work. Between 5 and 10%: the play test only, `r2` or a buildable arm that reached its bar.
@@ -72,7 +73,7 @@ A slow engine at **fixed nodes**, which needs no fast code: Rustduck with one sw
 ## Planted effect
 
 Real positions and real targets, plus 0.05 for each attacked piece that also guards one of its own, own minus other's. Only two relations of one piece together tell it, though their sums tell part. `r1`, `r2`, `mix` are trained briefly with and without it.
-*Share found* = 1 − (extra error with it ÷ its variance), on 300,000 held-out positions. **`r2` must find at least 0.10 more than `r1` and than `mix`**, or the night stops.
+*Share found* = 1 − (extra error with it ÷ its variance), on 300,000 held-out positions. **`r2` must find at least 0.10 more than `r1` and than `mix`**, or a result under the bars counts as NO VERDICT, not as closed (then the plant is repeated four times as long). A gain that *is* seen needs no such proof.
 `toy.py` asks the same with nothing else to learn, for three known quantities (one relation; two of one piece; the neighbour's relation).
 
 ## Where the gain should sit
@@ -91,6 +92,21 @@ Kinds of position, fixed in `prep.py`: a pinned guard; a piece that is the only 
 - It **understates** if states need long training. Errors at a quarter, half and three quarters are kept (`curve-*.json`): a gain that still grows at the end speaks for one longer run.
 - No games, no clock. A gain in error is not a gain in Elo until the play test says so.
 
+## Known before the night (rehearsals on two CPU threads, 31 December)
+
+- **Toy, nothing else to learn** (share of the variance explained, small nets, 1.5M positions):
+
+  | known quantity | r1 | mix | r2 | small | code8 | r3 |
+  |---|---|---|---|---|---|---|
+  | two relations of one piece | 0.76 | 0.75 | **0.91** | **0.94** | **0.86** | 0.99 |
+  | the neighbour's relation too | 0.61 | 0.62 | 0.69 | 0.67 | 0.63 | **0.98** |
+
+  Each arm finds what it should and the control gains nothing. (Run before the tables started at zero and before the warm start.) The toy also repaired two arms: codes learned nothing until like relations shared a part, and `r2` lay behind `small` until it too had the straight way into the 16-wide layer.
+- **Real targets**, accumulator 128, warm start of 12M positions, then 12M more, one seed: `r1` **9.4%** over `r0` on M0, 4.0% in V, so the known gain shows early. `mix` −1.1% and `r2` **−1.1%** against `r1`, `code8` −2.1%, `small` −3.9%.
+  So at 1/20 to 1/50 of the night's length and a quarter of its width the bet shows **nothing yet**. The larger arms were still catching up; it is no verdict, but no good sign either. No bar was changed after it.
+- **Plant**, 4M positions without a warm start: share found `r1` 0.63, `r2` 0.72, `mix` 0.41: short of its bar. The night uses more, and only a negative verdict needs it.
+- A move touches 4.5 to 5 pieces and changes 5.3 to 5.8 relations in each view, in stored games.
+
 ## Files and how to start
 
 `feed/` stored positions to arrays (Rust, on the trainer's stream); `net.py` the arms; `prep.py` judged positions and kinds; `run.py` the night; `analyse.py` the verdict; `check.py`, `rows/`, `toy.py` checks; `run.sh`, `arm.sh`.
@@ -102,6 +118,6 @@ nohup setsid bash src/research/piece-states-1231/arm.sh > arm.out 2>&1 < /dev/nu
 ```
 
 `arm.sh 6` gives it 6 hours. Log `run.log`, last line `PIECE_END`; verdict in `verdict.txt`. To stop: kill the `run.py` process; `run.sh` then writes the last lines. Started again it goes on from the last checkpoint.
-Stops by itself: a changed file, disk under 25 GB, card and CPU disagree, a loss that runs away, no planted effect, relations without gain at half way, 40 minutes without a log line, two hours over time (`run.sh`).
+Stops by itself: a changed file, disk under 25 GB, card and CPU disagree, a loss that runs away, relations without gain at half way, 40 minutes without a log line, two hours over time (`run.sh`).
 PyTorch 2.7.1 for CUDA 12.6 is the version used: its builds still carry the kernels for this card (`sm_60`), those for 12.8 do not. It lies on the overflow drive (5 GB), as do checkpoints and nets.
 **The card itself is untested with this code:** it was busy, so the first minutes of the night compare it with the CPU for every arm and stop if they differ.

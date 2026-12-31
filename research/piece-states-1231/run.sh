@@ -23,8 +23,9 @@ if [ -n "$DRY" ]; then
   r --stop-after 25 > "$d"/a.out 2>&1; [ $? = 9 ] || { echo "DRY FAILED: $(tail -1 "$d"/a.out)"; exit 1; }
   r > "$d"/b.out 2>&1 || { echo "DRY FAILED: $(tail -1 "$d"/b.out)"; exit 1; }; grep -q "goes on from step 25" "$d"/b.out || { echo "DRY FAILED: did not go on"; exit 1; }
   mkdir "$d"/x; for f in "$d"/pred-*-s1.npz; do mv "$f" "$d"/x/; done; r > "$d"/c.out 2>&1 || { echo "DRY FAILED: $(tail -1 "$d"/c.out)"; exit 1; }
-  $PY -c 'import sys, glob, numpy as np; F = glob.glob(sys.argv[1] + "/x/pred-*.npz"); m = max(abs(np.load(f)["v"] - np.load(f.replace("/x/", "/"))["v"]).max() for f in F); print("going on after a stop: largest difference of a value", m); sys.exit(len(F) != 6 or m > 1e-4)' "$d" || { echo "DRY FAILED: going on"; exit 1; }
-  echo "rehearsal in $PWD/$d; DRY_OK"; exit 0
+  $PY -c 'import sys, glob, numpy as np; F = glob.glob(sys.argv[1] + "/x/pred-*.npz"); m = max(abs(np.load(f)["v"] - np.load(f.replace("/x/", "/"))["v"]).max() for f in F); print("going on after a stop: largest difference of a value", m); sys.exit(int(len(F) != 7 or m > 1e-4))' "$d" || { echo "DRY FAILED: going on"; exit 1; }
+  cp "$d"/c.out rehearsal.out; case "$d" in dry.??????) rm -r "./$d";; esac
+  echo "last rehearsal: rehearsal.out; DRY_OK"; exit 0
 fi
 [ -e /dev/dxg ] || die "no card"
 exec 9<> "$HOME"/agent-runs/nets-gpu.lock; flock -w 1800 9 || die "nets-gpu.lock"
