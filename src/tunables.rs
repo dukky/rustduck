@@ -85,6 +85,12 @@ tunables! {
     // Double extensions are common in current engines (public forum posts); node type, margin and
     // budget here come from our own counts.
     se_double_margin, "SeDoubleMargin", 44, 0, 100000;
+    // Reverse futility with captures (0 = off): where the static eval is short of reverse futility's
+    // threshold, quiescence is asked whether a capture lifts the node over beta by this margin.
+    // Depths QsCutMinDepth to QsCutMaxDepth.
+    qs_cut_margin, "QsCutMargin", 0, 0, 400;
+    qs_cut_min_depth, "QsCutMinDepth", 1, 1, 7;
+    qs_cut_max_depth, "QsCutMaxDepth", 7, 1, 7;
     // ProbCut margin over beta.
     probcut_margin, "ProbcutMargin", 223, 80, 400;
     // SEE pruning: quiets below -margin * depth^2, captures below -margin * depth.

@@ -2299,6 +2299,23 @@ fn negamax_body(
             if se - margin >= beta {
                 return se;
             }
+            // The static eval does not see the mover's captures: most cuts reverse futility
+            // misses are nodes where one is about to be made. Ask quiescence, if the dearest
+            // enemy piece could lift the eval that far and the table does not say otherwise.
+            let qs_cut = crate::tunables::qs_cut_margin();
+            if qs_cut > 0 && depth >= crate::tunables::qs_cut_min_depth() && depth <= crate::tunables::qs_cut_max_depth() {
+                let bound = beta + qs_cut;
+                let tt_says_no = tt_entry.is_some_and(|e| !matches!(e.bound, Bound::Lower) && score_from_tt(e.score, ply) < bound);
+                if !tt_says_no && se < bound && se + dearest_piece(board, board.side_to_move.opposite()) >= bound {
+                    let score = quiescence(board, bound - 1, bound, search, engine, rep_stack, key, ply, Some(AfterNegamax { in_check }), prev_move);
+                    if search.stop {
+                        return 0;
+                    }
+                    if score >= bound {
+                        return score;
+                    }
+                }
+            }
         }
     }
 
@@ -3029,6 +3046,15 @@ pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
     let mut rep_stack = vec![key];
     let q = quiescence(board, -INF, INF, &mut search, engine, &mut rep_stack, key, 0, None, None);
     (q - eval_for_side(board)).abs()
+}
+
+/// Value of the most valuable piece of `side`, the king apart (0 without one).
+fn dearest_piece(board: &Board, side: Color) -> i32 {
+    let p = &board.bb.pieces[color_index(side)];
+    [PieceType::Queen, PieceType::Rook, PieceType::Bishop, PieceType::Knight, PieceType::Pawn]
+        .into_iter()
+        .find(|&k| p[k as usize] != 0)
+        .map_or(0, piece_value)
 }
 
 /// Only for a same-position handoff. Negamax has tested terminal draws
