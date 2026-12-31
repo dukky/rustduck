@@ -1491,6 +1491,7 @@ fn main() {
 fn uci_options(tune: bool) -> String {
     let mut out = String::from(concat!(
         "option name Hash type spin default 256 min 1 max 2048\n",
+        "option name ZoneArm type spin default 0 min 0 max 20\n",
         "option name Threads type spin default 1 min 1 max 32\n",
         "option name Clear Hash type button\n",
         "option name Move Overhead type spin default 10 min 0 max 5000\n",

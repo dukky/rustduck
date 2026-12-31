@@ -27,3 +27,20 @@ Go on to games only if at the greatest depth a rule's perfect use saves at least
 **Games, if reached.** Equal charged nodes, null search free, off-zone moves skipped; against main and against skipping as many moves by rank. Bar: +40 over main (lower end above +20), and +25 over the rank control.
 
 **Change to part B after a first run of 12 positions to depth 11 (31 Dec, before the measured run).** With the null move searched at a null window the opponent nearly always stood pat above the bound and showed no move at all: 754 of 158,000 moves had a zone. So the free null move is now searched with an open window: he must show his best line. A *threat* means that passing scores at least 50 below the static score as well as below alpha. The rules `threat`, `threat_z1`, `threat_zl`, `threat_zt` (the last also without moves that attack something) are judged by the same bars. The same small run gave `known` 62%, `seq` 60%, `wrong` 24%, `self` 95% of calls; part A's rules stay as they were.
+
+## Games: rules fixed after the counting, before any game (31 Dec, 20:45 UTC)
+
+The counting sent part A away and part B on (numbers below, section "Results"). All games: 20,000 charged nodes a move, one engine against itself without the rule, UHO openings in pairs, 64 MB, the free null move never charged. Quiet moves after the first, at null-window nodes of depth 3 or more where passing fails low, no check:
+
+| arm | rule |
+|---|---|
+| 11 `skip` | moves off `zl` under a threat are not searched (killers and countermove excepted) |
+| 12 `rank` | control: from the ninth move on, quiets are not searched (about as many moves) |
+| 13 `reduce` | off the zone one ply less, on the zone one ply more |
+| 14 `shuffled` | control: the same, the on/off flags dealt at random in the same share for each depth and rank |
+| 15 `free` | planted: off-zone moves that fail are not charged (perfect use) |
+
+At least 3,000 games each, and 3,000 of `reduce` directly against `shuffled`.
+- `skip` passes at +40 over main (lower end above +20) and +25 over `rank`. `free` must gain at least +25, or the instrument is blind.
+- `reduce` passes at +25 over main with the lower end above +10, and the direct match above zero.
+- Marginal (coordinator's rule of 20:30 UTC): clear of zero but under the bar. Then next: the null move charged, and a cheap zone. Closed only if the upper end is under +5.

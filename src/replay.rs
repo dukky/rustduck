@@ -34,6 +34,7 @@ pub(crate) struct Rp {
     pub(crate) r1: u64, pub(crate) rl: u64, pub(crate) rt: u64,
     pub(crate) zcov: [u64; RULES], pub(crate) zn: [u64; RULES], pub(crate) zgood: [u64; RULES], pub(crate) zcut: [u64; RULES],
     pub(crate) rng: u64,
+    pub(crate) share: [[[u32; 2]; 32]; 5],
     pub(crate) rows: Vec<String>,
     pub(crate) log: Vec<String>,
     pub(crate) pos: String,
@@ -67,7 +68,7 @@ impl Rp {
         Rp { var, mode: 0, path: [0; 256], id: [0; 256], next: 0, ring: vec![[0; 64]; 256], ringn: [0; 256], base: 0, sid: 0, tbl: Vec::new(),
             inside: 0, tries: [0; 5], succ: [0; 5], fals: [0; 5], cov: [0; 5], refn: [0; 5], refc: [0; 5], cost: 0,
             r1: 0, rl: 0, rt: 0, zcov: [0; RULES], zn: [0; RULES], zgood: [0; RULES], zcut: [0; RULES],
-            rng: 0x1231, rows: Vec::new(), log: Vec::new(), pos: String::new(), iter: 0 }
+            rng: 0x1231, share: [[[0; 2]; 32]; 5], rows: Vec::new(), log: Vec::new(), pos: String::new(), iter: 0 }
     }
     pub(crate) fn coin(&mut self, pct: u64) -> bool { crate::tt::splitmix64(&mut self.rng) % 100 < pct }
     /// A name for the node at `ply`.
@@ -94,6 +95,7 @@ impl Rp {
     /// The side to move at `ply` cut with `mv`: remember it under every node
     /// above whose mover is the other side.
     pub(crate) fn record(&mut self, ply: usize, mv: u16) {
+        if self.var >= 9 { return; }
         let mut p = ply as i32 - 1;
         while p >= 0 {
             let id = self.id[p as usize];
@@ -183,7 +185,7 @@ pub(crate) fn reach(board: &Board, mv: Move) -> (u64, bool) {
 }
 
 pub(crate) fn iteration(depth: i32, nodes: u64) {
-    if !on() { return; }
+    if !on() || rp().var > 10 && rp().pos.is_empty() { return; }
     let r = rp();
     r.iter = depth + 1;
     let j = |a: &[u64]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
@@ -222,4 +224,14 @@ pub(crate) fn bench(cmd: &str, board: &mut Board, engine: &mut EngineState) {
         f.flush().unwrap();
     }
     unsafe { ON = false; }
+}
+
+/// UCI option ZoneArm: 0 is the engine as it is.
+pub(crate) fn set_arm(v: u8) {
+    unsafe {
+        let mut r = Box::new(Rp::fresh(v));
+        r.tbl = vec![Ent::default(); 1];
+        RP = Some(r);
+        ON = v != 0;
+    }
 }

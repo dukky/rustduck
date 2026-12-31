@@ -84,6 +84,10 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         return;
     }
 
+    if tokens[2] == "ZoneArm" {
+        crate::replay::set_arm(tokens[4].parse().unwrap());
+        return;
+    }
     let mut name = String::new();
     let mut value = String::new();
     let mut i = 1;

@@ -2095,6 +2095,7 @@ fn free_null(board: &mut Board, depth: i32, alpha: i32, ply: usize, search: &mut
     rep_stack.push(child_key);
     let (nodes, null_idx) = (search.nodes, search.null_idx);
     search.null_idx = rep_stack.len() - 1;
+    let limit = std::mem::replace(&mut search.node_limit, u64::MAX);
     crate::tt::FROZEN.store(true, Ordering::Relaxed);
     replay::rp().mode = 2;
     replay::rp().path[ply] = 1;
@@ -2106,11 +2107,12 @@ fn free_null(board: &mut Board, depth: i32, alpha: i32, ply: usize, search: &mut
     crate::tt::FROZEN.store(false, Ordering::Relaxed);
     r.cost += search.nodes - nodes;
     search.nodes = nodes;
+    search.node_limit = limit;
     search.null_idx = null_idx;
     rep_stack.pop();
     (board.en_passant, board.halfmove_clock, board.fullmove_number, board.side_to_move) = (ep, clock, full, side);
     let weight = match depth { 3..=4 => 64, 5..=7 => 16, _ => 2 };
-    let sampled = r.coin(100) && crate::tt::splitmix64(&mut r.rng) % weight == 0;
+    let sampled = r.var == 9 && r.coin(100) && crate::tt::splitmix64(&mut r.rng) % weight == 0;
     Some(ZInfo { z1: r.r1, zl: r.rl, zt: r.rt, score, se: se.unwrap_or(0), sampled, weight: weight as u32 })
 }
 
@@ -2655,7 +2657,7 @@ fn negamax_body(
         .then(|| replay::rp().script(ply, [tt_move, killers[0], killers[1], counter_move]));
     let (mut zline, mut ztree, mut zfirst) = (0u64, 0u64, 0u64);
     let mut zinfo: Option<ZInfo> = None;
-    if my_id != 0 && replay::rp().var == 9 && !in_check && excluded.is_none() && beta - alpha <= 1 && depth >= 3 {
+    if my_id != 0 && replay::rp().var >= 9 && !in_check && excluded.is_none() && beta - alpha <= 1 && depth >= 3 {
         zinfo = free_null(board, depth, alpha, ply, search, engine, rep_stack, key, static_eval);
     }
 
@@ -2690,6 +2692,30 @@ fn negamax_body(
         }
         if script.is_some_and(|s| !s.contains(&mv.raw())) {
             continue;
+        }
+        // Games: 11 skip off-zone moves, 12 skip by rank, 13 reduce by zone, 14 the same with shuffled flags, 15 failures off the zone are free.
+        let mut arm_red = 0;
+        let mut arm_free = false;
+        if let (Some(z), true) = (&zinfo, zinfo.is_some() && idx >= 1 && replay::rp().var >= 11 && matches!(stage, Stage::PriorityQuiet | Stage::Quiet)) {
+            let r = replay::rp();
+            let exempt = Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move;
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            if z.score <= alpha && !ci.gives_check(board, mv) {
+                let off = replay::reach(board, mv).0 & z.zl == 0;
+                let threat = z.se - z.score >= 50;
+                let b = &mut r.share[replay::bucket(depth)][idx.min(31)];
+                b[0] += 1;
+                b[1] += u32::from(!off);
+                let (n, on) = (u64::from(b[0]), u64::from(b[1]));
+                match r.var {
+                    11 if off && threat && !exempt && best > -(MATE_SCORE - 1000) => continue,
+                    12 if idx >= 8 && !exempt && best > -(MATE_SCORE - 1000) => continue,
+                    13 => arm_red = if off { 1 } else { -1 },
+                    14 => arm_red = if crate::tt::splitmix64(&mut r.rng) % n < on { -1 } else { 1 },
+                    15 => arm_free = off,
+                    _ => {}
+                }
+            }
         }
         // Where many loads can be under way, start the child's TT/eval-cache loads
         // before the pruning checks and make_move; elsewhere only once the move
@@ -2931,7 +2957,7 @@ fn negamax_body(
         let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
         let mut zmask = 0u32;
         let mut ztouch = 0u32;
-        let zreach = if zinfo.is_some() && quiet { Some(replay::reach(board, mv)) } else { None };
+        let zreach = if zinfo.is_some() && quiet && replay::rp().var == 9 { Some(replay::reach(board, mv)) } else { None };
         if replay::on() {
             let r = replay::rp();
             r.path[ply] = mv.raw();
@@ -2946,7 +2972,7 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
-        if let (Some(z), Some((reached, forcing)), true) = (&zinfo, zreach, idx >= 1 && !gives_check) {
+        if let (Some(z), Some((reached, forcing)), true) = (zinfo.as_ref().filter(|_| replay::rp().var == 9), zreach, idx >= 1 && !gives_check) {
             (zmask, ztouch) = z.rules(reached, forcing, idx, alpha);
             replay::rp().inside |= zmask;
         }
@@ -3026,6 +3052,7 @@ fn negamax_body(
             } else {
                 0
             };
+            let reduction = if arm_red != 0 { (reduction + arm_red).clamp(0, (depth - 2).max(0)) } else { reduction };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
             rp_red = reduction;
@@ -3091,8 +3118,9 @@ fn negamax_body(
             return 0;
         }
 
+        if arm_free && score <= alpha { search.nodes = rp_n0; }
         if rmode == 2 { ztree |= replay::rp().rt; }
-        if let (Some(z), true) = (&zinfo, zreach.is_some()) {
+        if let (Some(z), true) = (zinfo.as_ref().filter(|_| replay::rp().var == 9), zreach.is_some()) {
             let r = replay::rp();
             r.inside = rp_inside;
             let good = score > alpha;
