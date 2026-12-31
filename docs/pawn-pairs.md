@@ -61,13 +61,15 @@ extra time is new structures, the rest look-ups and the additions. At 76 Elo a d
 One 1/10-scale net, `pairs-s1`: recipe, data, order and seed of the control `ctl-s1` (`~/agent-runs/xray/run/ctl-s1`, val-g13 0.018185) plus `--pawn-pairs near`. 4,000 games at 100k fixed nodes
 against the control. Losses decide nothing, except the usual stop (val-g13 more than 2% above the control's at an epoch end).
 
-| Result | Then |
-|---|---|
-| at least **+8**, lower end above +2 | 4,000 games at 10+0.1, which decide; for more than an arm, the lower end above 0 |
-| +4 to +8, or lower end not above +2 | a second seed, with its control |
-| below +4 | closed at this size |
+The time a node that the rows cost, measured with the engine as it is when the games end, counts as 1.1 Elo a percent (76 a doubling).
 
-**This bar does not pay for the time:** +8 at fixed nodes and 8% more time is about 0 on the clock. It was set for a cost of 2%. For a gain on the clock with today's code the arm needs about +12.
+| Result of the 4,000 games, less the cost in time | Then |
+|---|---|
+| **+4 or more** (so about +12 or more at 8%, +7 or more at 3%), and the lower end of the games above +2 | 4,000 games at 10+0.1, which decide; for more than an arm, the lower end above 0 |
+| 0 to +4 | a second seed, with its control |
+| below 0, or the games themselves below +4 | closed at this size |
+
+(Changed on 31 December after the review and before any training: the first bar, +8 whatever the cost, only broke even at 8%. The coordinator set this one.)
 
 **My expectation (a guess):** +5 at 100k nodes, 80% between -2 and +13. At least +8: about 30%. At least +12: 12%. A gain on the clock without faster code: 15%. Reasons for little: a relation already
 says which pawn defends or attacks which, and 1,024 columns know every pawn's square; the small nets of 22 Dec gained 78% of what the first threat rows did, but the frozen shipped net nothing.
