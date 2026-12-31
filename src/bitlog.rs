@@ -118,8 +118,9 @@ pub(super) fn value(b: &mut Board, depth: i32, alpha: i32, beta: i32, thr: i32, 
         let (t, _, n) = plain(b, e, key_moves, 2000);
         ((q, t), s.nodes + n)
     });
+    let hand = { let mut c = b.clone(); c.attach_nnue(None); crate::eval::eval_for_side(&c) };
     let up = |k: usize| if ply >= k { search.static_evals[ply - k] } else { NO_EVAL };
-    write(b'V', b, prev, &[depth, alpha, beta, thr, se, ce, raw, up(1), up(2), improving as i32, q, t, noisy as i32, tt.map_or(-1, |e| e.depth as i32), ply as i32], &[]);
+    write(b'V', b, prev, &[depth, alpha, beta, thr, se, ce, raw, up(1), up(2), improving as i32, q, t, noisy as i32, tt.map_or(-1, |e| e.depth as i32), ply as i32, hand], &[]);
 }
 
 pub(super) fn noisy(b: &mut Board) -> bool { let mut m = Vec::new(); b.generate_legal_moves(true, &mut m); m.iter().any(|&m| see_ge(b, m, 0)) }

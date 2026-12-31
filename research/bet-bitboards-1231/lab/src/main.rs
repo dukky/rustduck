@@ -75,7 +75,7 @@ fn used(task: &str, x: &Rec) -> bool { (task != "order" && task != "blank") || x
 fn build(task: &str, r: &[Rec]) -> Task {
     let lit: Vec<W> = par(r.len(), |i| W(r[i].p.literals())); let q = partners(r);
     let mut rows: Vec<(usize, usize)> = vec![]; let mut t = vec![]; let mut w = vec![]; let mut c = Cols::new(); let mut loss = Loss::Logit; let mut today: Option<Vec<f32>> = None;
-    let mut lits: Vec<u8> = (0..L as u8).collect(); let (mut rank, mut moves) = (false, true);
+    let ban = std::env::var("LAB_NO").unwrap_or_default(); let mut lits: Vec<u8> = (0..L as u8).filter(|&l| !ban.split(',').any(|b| b == NAMES[l as usize])).collect(); let (mut rank, mut moves) = (false, true);
     const FAR: i32 = 30_000; // a value that does not exist
     match task {
         "order" | "blank" | "late" | "none" | "first" => {
@@ -166,6 +166,7 @@ fn build(task: &str, r: &[Rec]) -> Task {
                     else { for (n, a, b) in [("se-thr", 4, 3), ("se-beta", 4, 2), ("corr", 5, 6), ("bound", 4, 5)] { c.num(n, f(&|x| (x.x[a] - x.x[b]) as f32)) } for (n, k) in [("se", 4), ("improving", 9), ("ttd", 13)] { c.num(n, f(&|x| x.x[k] as f32)) } }
                 }
             }
+            if task == "eval" { today = Some(f(&|x| x.x[15] as f32)) }
             if task == "pawns" { lits = PAWNS.iter().map(|k| NAMES.iter().position(|n| n == k).unwrap() as u8).collect() }
         }
     }
@@ -217,10 +218,16 @@ fn main() {
             let d: Vec<Trip> = t.iter().zip(&base_tries).map(|(a, b)| (a.0, b.2, a.2 - b.2)).collect(); let d = ratio(&by_root(&d).values().cloned().collect::<Vec<_>>());
             print!("  tried before the good one {:.3} ({:+.1}% [{:+.1}, {:+.1}]), first {:.1}%", ratio(&v).0 / 100.0, d.0, d.1, d.2, 100.0 * t.iter().filter(|t| t.2 < 0.6).count() as f64 / t.len() as f64)
         } else if y.loss == Loss::Logit { print!("  droppable at 1% lost {:.1}%, at 5% {:.1}%", dropped(y, s, &w, 0.01), dropped(y, s, &w, 0.05)) }
+        if task == "filter" {
+            // Decisions that can be made without the net (the surest first) while so many of all are wrong.
+            let mut v: Vec<(f32, f32)> = (0..n).filter(|&i| y.part[i] == 2).map(|i| (s[i].abs(), ((s[i] > 0.0) != (y.t[i] > 0.0)) as u8 as f32)).collect(); v.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for lim in [0.0025, 0.005, 0.01, 0.02] { let (mut bad, mut k) = (0.0, 0); for (i, x) in v.iter().enumerate() { bad += x.1; if bad <= lim * v.len() as f32 { k = i + 1 } } print!("  saved at {}% wrong: {:.1}%", lim * 100.0, 100.0 * k as f64 / v.len() as f64) }
+        }
         println!("  ({:.0}s)", clock.elapsed().as_secs_f64());
         if !rank && y.loss == Loss::Logit { show_caught("caught", y, &cs, s, &w) }
     };
-    if let Some(t) = &today { if rank { print!("today     "); report("", &y, t) } else { println!("today's order"); show_caught("", &y, &cs, t, &w) } }
+    if task == "eval" { let mut c = Cols::new(); c.num("hand", today.clone().unwrap()); let h = trees(&y, &c, &zero, 200).0; report("hand-eval", &y, &h); c.num("men", (0..n).map(|i| cheap.c[0][i] as f32).collect()); report("hand+men", &y, &trees(&y, &c, &zero, 200).0); }
+    else if let Some(t) = &today { if rank { print!("today     "); report("", &y, t) } else { println!("today's order"); show_caught("", &y, &cs, t, &w) } }
     report("cheap", &y, &cs);
     let only: Vec<&str> = a.get(3).map_or(vec!["ceil", "circ", "fam", "shuf", "plant"], |v| v.split(',').collect());
     if only.contains(&"ceil") {

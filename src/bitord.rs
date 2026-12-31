@@ -84,6 +84,8 @@ macro_rules! opts { ($($n:ident $u:literal $d:expr;)*) => {
 opts! {
     // Order: share in percent; 1 = only expected cut nodes, 2 = only the others; least depth.
     MUL "bitmul" 100; CUT "bitcut" 0; MIND "bitmindepth" 0;
+    // 1 = order by the circuit written out in bitgen.rs, 2 = work it out and throw it away.
+    FAST "bitfast" 0;
     // Reductions: 1/1024 ply for one unit of log odds above the node's mean.
     LMR "bitlmr" 0;
     // Value: share of the predicted error added at stand pat and at reverse futility, percent.

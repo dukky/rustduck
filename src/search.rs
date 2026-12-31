@@ -6,6 +6,8 @@ use super::*;
 pub(crate) mod bitlog;
 #[path = "bitord.rs"]
 pub(crate) mod bitord;
+#[path = "bitfast.rs"]
+mod bitfast;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1002,6 +1004,20 @@ impl MovePicker {
     /// Out of line: most calls of `next` do not come here.
     #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
+        if self.circuit && bitord::FAST.get() != 0 {
+            if let (3, Some(c)) = (bitord::FAST.get(), bitord::order()) {
+                let (t, m) = (bitfast::tables(board, self.prev_move), bitord::Moves::new(c, board, self.prev_move));
+                let x = if board.side_to_move == Color::Black { 56 } else { 0 };
+                let d: Vec<f32> = self.bufs.unscored_quiets.iter().map(|&q| t.score(mover_kind(board, q), (q.from() ^ x) as usize, (q.to() ^ x) as usize) as f32 / bitfast::UNIT - m.score(mover_kind(board, q), q)).collect();
+                let mean = d.iter().sum::<f32>() / d.len().max(1) as f32;
+                d.iter().for_each(|v| bitfast::check((v - mean).abs()));
+            }
+            if bitord::FAST.get() >= 2 {
+                std::hint::black_box(bitfast::tables(board, self.prev_move)); // the price alone
+            } else {
+                return self.score_quiets_fast(board, engine);
+            }
+        }
         if self.circuit {
             if let Some(c) = bitord::order() {
                 return self.score_quiets_circuit(board, engine, c);
