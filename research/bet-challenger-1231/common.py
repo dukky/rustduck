@@ -8,9 +8,9 @@ class E:
     def __init__(s, k='f', h=8):
         s.p = subprocess.Popen([B[k]], stdin=-1, stdout=-1, text=True); s.w(f'uci\nsetoption name Hash value {h}\nsetoption name Threads value 1\n'); s.n = 0
     def w(s, t): s.p.stdin.write(t); s.p.stdin.flush()
-    def go(s, fen, n, mv=''):
+    def go(s, fen, n, mv='', clear=True):
         """cleared search -> (cp for the side to move in fen, best move, iterations [(depth, seldepth, nodes, cp, move)])"""
-        s.w(f'ucinewgame\nposition fen {fen}' + (f' moves {mv}' if mv else '') + f'\ngo nodes {n}\n'); it = []; last = 0
+        s.w(('ucinewgame\n' if clear else '') + f'position fen {fen}' + (f' moves {mv}' if mv else '') + f'\ngo nodes {n}\n'); it = []; last = 0
         while not (l := s.p.stdout.readline()).startswith('bestmove'):
             if not l: raise SystemExit('engine died')
             t = l.split()
@@ -35,5 +35,5 @@ def check(f, fen, m):
     """the check: {v50, b, d, vm, vb, n}; d = loss of m by F itself"""
     v, b, _ = f.go(fen, 50000)
     if b == m: return {'v': v, 'b': b, 'd': 0.0, 'n': 50000}
-    x, y = f.go(fen, 25000, m)[0], f.go(fen, 25000, b)[0]
-    return {'v': v, 'b': b, 'd': round(es(y) - es(x), 4), 'vm': x, 'vb': y, 'n': 100000}
+    (x, bm, _), (y, bb, _) = f.go(fen, 25000, m), f.go(fen, 25000, b)
+    return {'v': v, 'b': b, 'd': round(es(y) - es(x), 4), 'vm': x, 'vb': y, 'bm': bm, 'bb': bb, 'n': 100000}

@@ -18,7 +18,7 @@ if __name__ == '__main__':
     from sklearn.ensemble import HistGradientBoostingClassifier as H
     from sklearn.metrics import roc_auc_score as auc
     from sklearn.model_selection import GroupKFold
-    R = rows(sys.argv[1:]); S = np.array([r['sig'] for r in R]); y = np.array([r['d'] >= .05 for r in R]); g = np.array([r['g'].split('.')[0] + '.' + r['g'].split('.')[-1] if r['g'][0] in 'RCO' else r['g'] for r in R]); print(len(y), 'candidates', y.sum(), 'flagged')
+    R = rows(sys.argv[2:]); S = np.array([r['sig'] for r in R]); y = np.array([r['d'] >= .05 for r in R]); g = np.array([r['g'].split('.')[0] + '.' + r['g'].split('.')[-1] if r['g'][0] in 'RCO' else r['g'] for r in R]); print(len(y), 'candidates', y.sum(), 'flagged')
     A = X(S); m, s = A.mean(0), A.std(0) + 1e-9; Z = P(np.clip((A - m) / s, -5, 5)); q = {}
     for C in (.0003, .001, .003, .01):
         p = np.zeros(len(y))
