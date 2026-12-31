@@ -16,6 +16,11 @@ Bar: worth a training run of its own if at about equal nanoseconds a circuit has
 
 **Three verdicts (20:35 UTC, still before any result; asked for by the owner for all bets).** PASS: the bar. CLOSED: the upper end below 1% beyond the base, both instrument checks passed. MARGINAL: all between. A readout chosen greedily on a frozen net understates what a net trained with the masks could draw from them, so 1 to 3% that clearly beats `mob` and `broken` is marginal and leads to the design of a training arm at one tenth of the full scale, not to a close. This replaces the line "Closed" below.
 
+**The machine (21:10 UTC; no gain of any arm had been looked at).** From the owner: vectors, not single 64-bit words. So the budget is counted in *boards*, 48 a set (24 combinations, two sides): 6 registers of AVX-512, 12 of AVX2, 24 of NEON, and 288 counts. A second way to spend it:
+- New arm **`wide`**: 6 *families* instead of 24 single questions. A family is one combination with a wild literal that stands for knight, bishop, rook and queen in turn, for both sides: eight boards in one register, the same gates for all. Up to three layers as in `deep`. Its control is `brokenwide`.
+- The bar is judged on whichever of `deep` and `wide` is better on *tune*, against its own broken control.
+- Gates: AND with negations is enough for the choice, because the readout is linear in the counts and count(A or B) = count(A) + count(B) - count(A and B). When compiled, two of them make one three-input instruction (VPTERNLOG) on AVX-512. Gates **and** longest chain are reported for each set; prices are measured in the engine, on AVX-512 only if such a machine is granted.
+
 # Rules fixed beforehand
 
 **The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.

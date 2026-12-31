@@ -8,9 +8,19 @@ pub const BASE: usize = 6;
 const C: usize = 2 * REG;
 impl Combo { fn len(&self) -> usize { self.l.len() + self.sub.is_some() as usize } fn depth(&self) -> usize { 1 + self.sub.as_ref().map_or(0, |s| s.1.depth()) } }
 
+/// Wild literals: `XF`, `YF` stand for the knight's, bishop's, rook's and queen's reach in turn.
+const XF: u8 = 60;
+const YF: u8 = 61;
+fn lname(l: u8) -> &'static str { match l { XF => "XF", YF => "YF", l => NAMES[l as usize] } }
+/// A family's four combinations; others as they are.
+fn expand(cs: &[Combo]) -> Vec<Combo> {
+    fn put(c: &Combo, k: u8) -> Combo { Combo { l: c.l.iter().map(|&l| match l & 63 { XF => l & 64 | k, YF => l & 64 | (9 + k), _ => l }).collect(), sub: c.sub.as_ref().map(|(s, c)| (*s, Box::new(put(c, k)))) } }
+    cs.iter().flat_map(|c| if wild(c) { (1..5).map(|k| put(c, k)).collect() } else { vec![c.clone()] }).collect()
+}
+fn wild(c: &Combo) -> bool { c.l.iter().any(|l| l & 63 >= XF) || c.sub.as_ref().is_some_and(|s| wild(&s.1)) }
 pub fn name(c: &Combo) -> String {
     let no = |l: u8| if l & 64 != 0 { "!" } else { "" };
-    let mut w: Vec<String> = c.l.iter().map(|&l| format!("{}{}", no(l), NAMES[l as usize & 63])).collect();
+    let mut w: Vec<String> = c.l.iter().map(|&l| format!("{}{}", no(l), lname(l & 63))).collect();
     if let Some((s, c)) = &c.sub { w.push(format!("{}{}[ {} ]", no(*s), STEPS[*s as usize & 63], name(c))) }
     w.join(" ")
 }
@@ -119,7 +129,7 @@ fn gram(s: &Set, cs: &[Combo], broken: bool, y: Option<&[f32]>, to: usize) -> Ve
 fn apply(w: &[f32], p: &Pos, v: f32, cs: &[Combo], broken: bool, x: &mut Vec<f32>) -> f32 { x.resize(w.len(), 0.0); design(p, v, 1.0, cs, broken, x); x.iter().zip(w).map(|(a, b)| a * b).sum() }
 
 /// Chooses `n` combinations one after the other by what they take of what is left.
-fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize) -> Vec<Combo> {
+fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize, fam: bool) -> Vec<Combo> {
     let m = s.p.len().min(400_000); let few = 130_000.min(m);
     let l: Vec<Lits> = s.p[..m].iter().map(|p| lits(p, broken)).collect();
     let yg: Vec<(f32, f32)> = (0..m).map(|i| s.yg(i)).collect();
@@ -129,21 +139,22 @@ fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize) -> Vec<Combo>
     let mut round = 0;
     loop {
         { // what is left after all chosen so far
-            let g = gram(s, &out, broken, None, m); let (w, took) = solve(&g, BASE + 2 * C * out.len() + 1, 1e-3); let mut x = vec![];
+            let all_ = expand(&out);
+            let g = gram(s, &all_, broken, None, m); let (w, took) = solve(&g, BASE + 2 * C * all_.len() + 1, 1e-3); let mut x = vec![];
             let all: f64 = yg.iter().map(|x| (x.0 as f64).powi(2)).sum();
-            for i in 0..m { y[i] = yg[i].0 - yg[i].1 * apply(&w, &s.p[i], s.v[i], &out, broken, &mut x) }
+            for i in 0..m { y[i] = yg[i].0 - yg[i].1 * apply(&w, &s.p[i], s.v[i], &all_, broken, &mut x) }
             println!("  {} taken {:.4}% of the label's rest{}", out.len(), 100.0 * took / all, out.last().map_or(String::new(), |c| "  ".to_string() + &name(c)));
         }
         if out.len() >= n { break }
         let gain = |c: &Combo, a: usize, e: usize| -> f64 {
-            const N: usize = BASE + 2 * C + 1; let (mut g, mut tmp) = ([0f64; N * N], [0f32; N * N]); let mut x = vec![0f32; 1024 * N];
+            let e4 = expand(std::slice::from_ref(c)); #[allow(non_snake_case)] let N = BASE + 2 * C * e4.len() + 1; let (mut g, mut tmp) = (vec![0f64; N * N], vec![0f32; N * N]); let mut x = vec![0f32; 1024 * N];
             let mut any = 0u64;
             for i0 in (a..e).step_by(1024) {
                 let i1 = (i0 + 1024).min(e);
                 for (i, r) in (i0..i1).zip(x.chunks_exact_mut(N)) {
-                    let (w, k) = (yg[i].1, counts(c, &l[i]));
+                    let w = yg[i].1;
                     for j in 0..BASE { r[j] = b[i].0[j] * w }
-                    for j in 0..C { let z = k[j] as f32 * 0.25 * w; any += (k[j] > 0) as u64; r[BASE + j] = z; r[BASE + C + j] = z * b[i].1 }
+                    for (c, r) in e4.iter().zip(r[BASE..].chunks_exact_mut(2 * C)) { let k = counts(c, &l[i]); for j in 0..C { let z = k[j] as f32 * 0.25 * w; any += (k[j] > 0) as u64; r[j] = z; r[C + j] = z * b[i].1 } }
                     r[N - 1] = y[i];
                 }
                 syrk(&x[..(i1 - i0) * N], N, &mut g, &mut tmp);
@@ -156,11 +167,11 @@ fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize) -> Vec<Combo>
             r.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1))); r
         };
         let a = (mix(seed ^ round as u64) as usize) % (m - few + 1);
-        let c: Vec<Combo> = (0..1600).map(|_| random(&mut rng, deep)).collect();
+        let c: Vec<Combo> = (0..1600).map(|_| loop { let c = random(&mut rng, deep, fam); if !fam || wild(&c) { break c } }).collect();
         let mut top = many(&c, a, a + few);
         for _ in 0..2 { // changes of the best and of those already chosen
             let from: Vec<Combo> = top.iter().take(24).map(|x| x.1.clone()).chain(out.iter().cloned()).collect();
-            let c: Vec<Combo> = (0..500).map(|i| change(&from[i % from.len()], &mut rng, deep)).collect();
+            let c: Vec<Combo> = (0..500).map(|i| loop { let c = change(&from[i % from.len()], &mut rng, deep, fam); if !fam || wild(&c) { break c } }).collect();
             top.extend(many(&c, a, a + few)); top.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1))); top.dedup_by(|a, b| a.1 == b.1);
         }
         let c: Vec<Combo> = top.into_iter().map(|x| x.1).filter(|c| !out.contains(c)).take(40).collect();
@@ -169,30 +180,30 @@ fn choose(s: &Set, n: usize, broken: bool, seed: u64, deep: usize) -> Vec<Combo>
     }
     out
 }
-fn lit(rng: &mut u64) -> u8 { *rng = mix(*rng); (*rng % LITS as u64) as u8 | if *rng >> 32 & 7 < 3 { 64 } else { 0 } }
+fn lit(rng: &mut u64, fam: bool) -> u8 { *rng = mix(*rng); (if fam && *rng >> 40 & 7 < 2 { if *rng >> 45 & 7 < 5 { XF } else { YF } } else { (*rng % LITS as u64) as u8 }) | if *rng >> 32 & 7 < 3 { 64 } else { 0 } }
 fn tidy(mut c: Combo) -> Combo { c.l.sort_by_key(|l| l & 63); c.l.dedup_by_key(|l| *l & 63); c }
 fn ok(c: &Combo) -> bool { c.len() > 1 && (c.l.iter().any(|l| l & 64 == 0) || c.sub.as_ref().is_some_and(|s| s.0 & 64 == 0)) }
 /// `deep`: the number of layers allowed.
-pub fn random(rng: &mut u64, deep: usize) -> Combo {
+pub fn random(rng: &mut u64, deep: usize, fam: bool) -> Combo {
     loop {
         *rng = mix(*rng); let sub = deep > 1 && *rng >> 50 & 3 > 0; let n = (if sub { 1 } else { 2 }) + (*rng >> 20) % 3;
-        let l = (0..n).map(|_| lit(rng)).collect();
-        let sub = if sub { *rng = mix(*rng); let s = (*rng % 5) as u8 | if *rng >> 9 & 3 == 0 { 64 } else { 0 }; Some((s, Box::new(inner(rng, deep - 1)))) } else { None };
+        let l = (0..n).map(|_| lit(rng, fam)).collect();
+        let sub = if sub { *rng = mix(*rng); let s = (*rng % 5) as u8 | if *rng >> 9 & 3 == 0 { 64 } else { 0 }; Some((s, Box::new(inner(rng, deep - 1, fam)))) } else { None };
         let c = tidy(Combo { l, sub }); if ok(&c) { return c }
     }
 }
 /// A mask to be stepped from may be a single literal.
-fn inner(rng: &mut u64, deep: usize) -> Combo { *rng = mix(*rng); if *rng & 3 == 0 { Combo { l: vec![lit(rng) & 63], sub: None } } else { random(rng, deep) } }
-fn change(c: &Combo, rng: &mut u64, deep: usize) -> Combo {
+fn inner(rng: &mut u64, deep: usize, fam: bool) -> Combo { *rng = mix(*rng); if *rng & 3 == 0 { Combo { l: vec![lit(rng, fam) & 63], sub: None } } else { random(rng, deep, fam) } }
+fn change(c: &Combo, rng: &mut u64, deep: usize, fam: bool) -> Combo {
     loop {
         let mut d = c.clone(); *rng = mix(*rng); let r = *rng >> 8; let at = if d.l.is_empty() { 0 } else { r as usize % d.l.len() };
         match *rng % 8 {
-            0 if d.l.len() < 4 => d.l.push(lit(rng)), 1 if d.l.len() > 1 => { d.l.remove(at); } 2 if !d.l.is_empty() => d.l[at] ^= 64,
+            0 if d.l.len() < 4 => d.l.push(lit(rng, fam)), 1 if d.l.len() > 1 => { d.l.remove(at); } 2 if !d.l.is_empty() => d.l[at] ^= 64,
             3 | 4 if deep > 1 => match &mut d.sub {
-                None => d.sub = Some(((r % 5) as u8, Box::new(inner(rng, deep - 1)))),
-                Some(s) => match r % 5 { 0 => d.sub = None, 1 => s.0 ^= 64, 2 => s.0 = s.0 & 64 | (r >> 9) as u8 % 5, _ => s.1 = Box::new(change(&s.1, rng, deep - 1)) } },
-            5 if deep > 1 && d.depth() < deep => d = Combo { l: vec![lit(rng)], sub: Some(((r % 5) as u8, Box::new(d))) }, // one more layer round it
-            _ if !d.l.is_empty() => d.l[at] = lit(rng), _ => {} }
+                None => d.sub = Some(((r % 5) as u8, Box::new(inner(rng, deep - 1, fam)))),
+                Some(s) => match r % 5 { 0 => d.sub = None, 1 => s.0 ^= 64, 2 => s.0 = s.0 & 64 | (r >> 9) as u8 % 5, _ => s.1 = Box::new(change(&s.1, rng, deep - 1, fam)) } },
+            5 if deep > 1 && d.depth() < deep => d = Combo { l: vec![lit(rng, fam)], sub: Some(((r % 5) as u8, Box::new(d))) }, // one more layer round it
+            _ if !d.l.is_empty() => d.l[at] = lit(rng, fam), _ => {} }
         let d = tidy(d); if ok(&d) && d.depth() <= deep && d != *c { return d }
     }
 }
@@ -297,9 +308,10 @@ pub fn run(a: &[String]) {
         let t0 = std::time::Instant::now(); let (kind, seed) = arm.split_once(':').map_or((arm.as_str(), 1), |(k, s)| (k, s.parse::<u64>().unwrap())); let broken = kind.starts_with("broken");
         let cs: Vec<Combo> = match kind {
             "base" | "pst" => vec![], "prefix" => std::fs::read_to_string(format!("{d}/{pre}deep.combos")).unwrap().lines().take(seed as usize).map(parse).collect(), "mob" => (0..9).filter(|&i| i != 6).map(|i| Combo { l: vec![i], sub: None }).collect(), "fixed" => hand.clone(),
-            "rand" => { let mut r = mix(seed * 1000); let mut o: Vec<Combo> = vec![]; while o.len() < 24 { let c = random(&mut r, 3); let n: u32 = (0..2000).map(|i| counts(&c, &lits(&fitset.p[i], false)).iter().map(|&x| x as u32).sum::<u32>()).sum(); if n > 400 { o.push(c) } } o }
+            "rand" => { let mut r = mix(seed * 1000); let mut o: Vec<Combo> = vec![]; while o.len() < 24 { let c = random(&mut r, 3, false); let n: u32 = (0..2000).map(|i| counts(&c, &lits(&fitset.p[i], false)).iter().map(|&x| x as u32).sum::<u32>()).sum(); if n > 400 { o.push(c) } } o }
             "rel" => { let x = ["XP", "XN", "XB", "XR", "XQ", "XK"]; x.iter().flat_map(|a| ["Ypn", "Yn", "Yb", "Yr", "Yq", "Xp", "Xn", "Xb", "Xr", "Xq"].iter().map(move |b| parse(&format!("{a} {b}")))).collect() }
-            "learn" | "deep" | "broken" => choose(&fitset, env("SIZE").map_or(24, |s| s.parse().unwrap()), broken, seed, if kind == "learn" { 1 } else { 3 }),
+            "learn" | "deep" | "broken" => choose(&fitset, env("SIZE").map_or(24, |s| s.parse().unwrap()), broken, seed, if kind == "learn" { 1 } else { 3 }, false),
+            "wide" | "brokenwide" => expand(&choose(&fitset, env("SIZE").map_or(6, |s| s.parse().unwrap()), broken, seed, 3, true)),
             // The chosen combinations of `deep` read back, with squares scattered: the same masks, only the coincidence gone.
             "brokenread" => std::fs::read_to_string(format!("{d}/{pre}deep:{seed}.combos")).unwrap().lines().map(parse).collect(),
             _ => panic!("{arm}") };
