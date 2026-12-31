@@ -1,0 +1,27 @@
+# Can one reply, or one threat, answer a whole family of moves? (31 December 2026)
+
+Bet 2 of [the search note](search-and-next-leap-2026-12-31.md). Rules below were written before any number was seen.
+
+## Rules fixed beforehand
+
+**Positions.** 400 from our own games, one a game and none sharing an opening line in both halves; fresh hash table and histories for each; every completed iteration to depth 14 (or 3 million nodes) is logged. All nodes count, static cuts included. Intervals: 95%, bootstrap by position. The logging must not change the search (same node count with it off).
+
+**Part A, replay of a known sequence.** At a node N some moves have been tried and refuted. Every reply that cut in their subtrees is remembered under N, by the line that led to it, with the latest replies as a default for a defence not seen before. Before the next move's null-window search the opponent gets a *scripted* search of the same depth: he may only play remembered replies; the defender may play everything; leaves are fresh evaluations. If the script refutes the move and the real search does too, all the real search's nodes are "covered". A covered subtree is counted once. Variants, each alone on the same trees:
+
+| variant | the opponent may play |
+|---|---|
+| `known` | hash move, killers, countermove (the rival: what the engine has already) |
+| `first` | the first reply of the earlier siblings, then as `known` |
+| `seq` | the remembered sequence |
+| `seq+known` | both |
+| `wrong` | the sequence of an unrelated node (control: must be clearly below `seq`) |
+| `self` | the sequence of the very search just made, no hash scores (planted: must cover at least 90% of refuted moves, else the instrument is broken) |
+
+Go on only if at the greatest depth: `seq+known` covers at least 25% of all nodes free of charge (lower end), **and** at least 10 points more than `known`, with under 2% false refutations. "Paid" (covered nodes less those the scripts cost) is reported: it must be above 5% to be an engine idea and not only a bound.
+
+**Part B, a threat and its zone.** At a null-window node of depth 3 or more, out of check, a free null-move search asks what the opponent does if we pass. If passing fails low, the threat's zone is: `z1` the squares of the first reply (from, to, between); `zl` those of the whole main line; `zt` those of every reply in the proof. A quiet move is *off* the zone if it neither starts nor lands on it, attacks no square of it newly (its own or by an opened line), and gives no check. Counted for each rule: nodes under off-zone moves that did fail (perfect use, nested ones once), and good moves (score above alpha) that the rule would have thrown away.
+Rivals with the same share of moves: a coin; the move's rank; the null score alone, without a zone. Planted: a zone that knows the good moves in 9 cases of 10 must show a far lower risk.
+
+Go on to games only if at the greatest depth a rule's perfect use saves at least 25% of nodes (lower end), **and** off-zone moves turn out good at most half as often as on-zone moves of the same depth, rank and null score. A leap further needs the saving to grow with depth: at least 5 points from depth 10 to depth 14.
+
+**Games, if reached.** Equal charged nodes, null search free, off-zone moves skipped; against main and against skipping as many moves by rank. Bar: +40 over main (lower end above +20), and +25 over the rank control.
