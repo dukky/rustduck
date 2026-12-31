@@ -1,0 +1,136 @@
+diff --git a/src/nnue_head.rs b/src/nnue_head.rs
+index 1656f817..10133a90 100644
+--- a/src/nnue_head.rs
++++ b/src/nnue_head.rs
+@@ -47,7 +47,9 @@ pub(crate) const SKIP: bool = true;
+ /// nets; a different file size). Every kernel handles both.
+ pub(crate) const H1: usize = 16;
+ pub(crate) const H2: usize = 32;
+-const _: () = assert!(H1 == 16 || H1 == 32);
++const _: () = assert!(H1 == 8 || H1 == 16 || H1 == 32);
++/// Study only: a second 32 x 32 layer is worked out and thrown away.
++const DEEP: bool = false;
+ /// i32 vectors of 8 L1 sums (x86 kernels).
+ #[allow(dead_code)]
+ const NV: usize = H1 / 8;
+@@ -447,7 +449,7 @@ impl HeadNet {
+                 let c = _mm256_min_ps(_mm256_max_ps(z, zero), one);
+                 *u = _mm256_mul_ps(c, c);
+             }
+-            let z2: [__m256; H2 / 8] = if WIDE {
++            let mut z2: [__m256; H2 / 8] = if WIDE {
+                 // Each lane keeps its original accumulation order. Only the
+                 // output width changes. The caller enables AVX-512F.
+                 let mut accum = [
+@@ -492,6 +494,49 @@ impl HeadNet {
+                 }
+                 z2
+             };
++            if DEEP {
++                let mut v = [0.0f32; H2];
++                for r in 0..H2 / 8 {
++                    let c = _mm256_min_ps(_mm256_max_ps(z2[r], zero), one);
++                    _mm256_storeu_ps(v.as_mut_ptr().add(8 * r), _mm256_mul_ps(c, c));
++                }
++                // 32 rows of 32 weights that are in memory next to one another: those of the second layer of two buckets
++                let (v, weights) = (std::hint::black_box(&v).as_ptr(), self.w2.as_ptr().add(b & 6).cast::<f32>());
++                const { assert!(H1 == 16) };
++                let end = if WIDE {
++                    let mut a = [[_mm512_setzero_ps(); 2]; 2];
++                    let mut k = 0;
++                    while k < H2 {
++                        for (j, a) in a.iter_mut().enumerate() {
++                            let x = _mm512_set1_ps(*v.add(k + j));
++                            for (r, z) in a.iter_mut().enumerate() {
++                                *z = _mm512_add_ps(*z, _mm512_mul_ps(_mm512_loadu_ps(weights.add(H2 * (k + j) + 16 * r)), x));
++                            }
++                        }
++                        k += 2;
++                    }
++                    _mm512_reduce_add_ps(_mm512_add_ps(_mm512_add_ps(a[0][0], a[1][0]), _mm512_add_ps(a[0][1], a[1][1])))
++                } else {
++                    let mut a = [[zero; 4]; 2];
++                    let mut k = 0;
++                    while k < H2 {
++                        for (j, a) in a.iter_mut().enumerate() {
++                            let x = _mm256_set1_ps(*v.add(k + j));
++                            for (r, z) in a.iter_mut().enumerate() {
++                                *z = _mm256_add_ps(*z, _mm256_mul_ps(_mm256_loadu_ps(weights.add(H2 * (k + j) + 8 * r)), x));
++                            }
++                        }
++                        k += 2;
++                    }
++                    let mut s = zero;
++                    for r in 0..4 {
++                        s = _mm256_add_ps(s, _mm256_add_ps(a[0][r], a[1][r]));
++                    }
++                    _mm_cvtss_f32(_mm256_castps256_ps128(s))
++                };
++                // The answer waits for it, as it would for a real layer.
++                z2[0] = _mm256_add_ps(z2[0], _mm256_and_ps(_mm256_set1_ps(std::hint::black_box(end)), zero));
++            }
+             let mut t = [zero; H2 / 8];
+             for r in 0..H2 / 8 {
+                 let c = _mm256_min_ps(_mm256_max_ps(z2[r], zero), one);
+@@ -1217,7 +1262,7 @@ pub(crate) mod kernels {
+         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available;
+         // pw512() == 2 implies AVX512-F, BW and VNNI.
+         unsafe {
+-            if pw512() == 2 {
++            if H1 >= 16 && pw512() == 2 {
+                 return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
+             }
+             match vnni() {
+@@ -1264,7 +1309,7 @@ pub(crate) mod kernels {
+     /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
+     /// 8 sums in all. At one chunk a cycle, which is what two vector loads a
+     /// cycle allow, `vpdpbusd` (4 cycles) keeps 4 sums busy without any slack.
+-    const NZ: usize = NV / 2;
++    const NZ: usize = if NV > 1 { NV / 2 } else { 1 };
+     const F512: usize = 8 / NZ;
+ 
+     /// `l1_avx2` with zmm registers: a chunk's H1 * 4 weight bytes are
+diff --git a/src/rel.rs b/src/rel.rs
+index b8dd2411..d433a72a 100644
+--- a/src/rel.rs
++++ b/src/rel.rs
+@@ -49,7 +49,7 @@ pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6]
+ /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
+ pub(crate) const LANES: usize = if ON { COLS } else { 0 };
+ const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
+-const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
++const _: () = assert!((COLS == 256 || COLS == 512 || COLS == 1024) && COLS <= H, "net/rel.bin: 256 or 512 columns");
+ 
+ const fn reach(kind: usize, s: usize) -> u64 {
+     let (mut m, mut t) = (0u64, 0);
+@@ -418,6 +418,11 @@ unsafe fn sum256(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+             walk256::<0, 6>(w, src, dst, l);
+             walk256::<6, 5>(w, src, dst, l);
+             walk256::<11, 5>(w, src, dst, l);
++        } else if COLS == 1024 {
++            walk256::<0, 6>(w, src, dst, l);
++            walk256::<6, 5>(w, src, dst, l);
++            walk256::<11, 5>(w, src, dst, l);
++            walk1024(w, src, dst, l);
+         } else {
+             walk256::<0, 4>(w, src, dst, l);
+             walk256::<4, 4>(w, src, dst, l);
+@@ -425,6 +430,18 @@ unsafe fn sum256(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+     }
+ }
+ 
++/// The second half of 1,024 columns: a function of its own, as this one has a loop for offsets a narrower row has not.
++#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
++#[inline(always)]
++unsafe fn walk1024(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
++    // SAFETY: per the caller.
++    unsafe {
++        walk256::<16, 6>(w, src, dst, l);
++        walk256::<22, 5>(w, src, dst, l);
++        walk256::<27, 5>(w, src, dst, l);
++    }
++}
++
+ /// Bytes `32 * FROM` to `32 * (FROM + N)` of the rows.
+ #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+ #[inline(always)]
