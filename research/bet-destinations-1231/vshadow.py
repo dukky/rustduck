@@ -51,6 +51,9 @@ _ = '''RUST
 #![allow(unused_variables, unused_assignments, dead_code)]
 use crate::bitboard::{bishop_attacks, knight_attacks, king_attacks, rook_attacks, BoardBB};
 const A: u64 = 0x0101_0101_0101_0101; const H: u64 = A << 7; const G: usize = @G;
+/// 1: only the unions of reach; 2: with masks and regions; 3: with counts; 4: all, with the product.
+const LEVEL: u8 = match option_env!("LEVEL") { Some(x) => x.as_bytes()[0] - 48, None => 4 };
+static NEAR: [u64; 64] = { let mut t = [0; 64]; let mut i = 0; while i < 64 { let mut j = 0; while j < 64 { let (f, r) = ((i % 8) as i32 - (j % 8) as i32, (i / 8) as i32 - (j / 8) as i32); if f.abs() < 3 && r.abs() < 3 { t[i] |= 1 << j } j += 1 } i += 1 } t };
 pub const ON: bool = matches!(option_env!("DEST"), Some(x) if x.as_bytes()[0] == b'1');
 #[derive(Clone, Copy)] #[repr(align(64))] struct V([u64; 8]);
 impl V { #[inline(always)] fn two(x: [u64; 2]) -> V { V([x[0], x[0], x[0], x[0], x[1], x[1], x[1], x[1]]) } #[inline(always)] fn m(self, f: impl Fn(u64) -> u64) -> V { let mut o = self; for x in &mut o.0 { *x = f(*x) } o } }
@@ -82,16 +85,19 @@ static ROWS: Al<[i8; 1024 * G]> = Al([1; 1024 * G]);
 #[inline(never)]
 pub unsafe fn shadow(b: &BoardBB, att: &[u64; 64], codes: &[u8; 64], black: bool) {
     let occ = b.occ[0] | b.occ[1]; let s = attacks(b, att, codes);
+    if LEVEL < 2 { std::hint::black_box(&s); return }
     let k = [0, 1].map(|c| b.pieces[c][5].trailing_zeros() as usize & 63);
     #[inline(always)] fn pp(f: impl Fn(usize) -> u64) -> [u64; 2] { [f(0), f(1).swap_bytes()] }
     let (xm, ym, e_) = (pp(|c| b.pieces[c][0]), pp(|c| b.pieces[c ^ 1][0]), pp(|_| !occ));
 @LITS    let m_: [V; G] = @MASKS;
-    let near = |c: usize| { let k = b.pieces[c][5]; king(king(k) | k) | k };
+    let near = |c: usize| NEAR[k[c]];
     let (zy, zx) = (V::two(pp(|c| near(c ^ 1))), V::two(pp(near))); let zx = zx & !zy; let rest = !(zy | zx);
     let c = V([A << 2 | A << 3 | A << 4 | A << 5; 8]); let far = V([!0u64 << 32; 8]);
     let r = [zy, zx, rest & far & c, rest & far & !c, rest & !far & c, rest & !far & !c];
+    if LEVEL < 3 { std::hint::black_box((&m_, &r)); return }
     let mut n = Al([V([0; 8]); G]);
     for g in 0..G { let mut t = V([0; 8]); for i in 0..6 { let q = (m_[g] & r[i]).m(|x| x.count_ones() as u64); t = t | q.m(|x| x << 8 * i) } n.0[g] = t }
+    if LEVEL < 4 { std::hint::black_box(&n); return }
     let _ = black; // the side to move takes one of two copies of the weights: no cost
     use std::arch::x86_64::*;
     unsafe {
