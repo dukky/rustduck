@@ -1,0 +1,25 @@
+# The library written by hand, before any result: 24 combinations (names in src/board.rs).
+XN !YP E
+XB !YP E
+XR !YP !Ymin E
+XQ !YP !Ymin !YR
+XN Kn !Yall
+XB Kb !Yall
+XR Kr !Yall
+XQ Kb !Yall
+XQ Kr !Yall
+Xall YK !Y2
+X2 YK
+YK !Xall !Yocc
+X2 !Y2 E
+Xall !Yall E
+XP !YP E
+XN !Yspan XP
+Xmin !Yspan E
+Xpass !Yall E
+Xpass Xall !Yocc
+XR XnoPF YnoPF
+XR XnoPF !YP E
+Yocc Xall !Yall
+Yocc XP
+Xocc !Xall !Xp

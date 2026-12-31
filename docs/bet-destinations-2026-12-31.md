@@ -2,6 +2,18 @@
 
 Bet 5, "learn on destinations", from [the note on where search pays](where-search-pays-2026-12-31.md). **The rules below were written before any number was seen.**
 
+# Changes before any result (31 December, 21:00 UTC)
+
+The owner passed on the author's own text. Two questions are kept apart; a "no" to the first does not close the second.
+
+**Question 1 (the main one): learned combinations on top of today's net.** The family must be deep enough for four examples: a knight's future outpost, a protected check, an invasion square held by an overloaded guard, an escape square lost after a small pawn move. ANDs of two to four literals are not. So:
+- New literals: squares that X's (Y's) pawns would attack after one push; squares that Y (X) holds only through an overloaded piece (it alone guards two or more attacked duties: men, or squares by the king).
+- New arm **`deep`**: an AND may also take a *transformed* earlier mask, plain or negated: one step up, down, sideways, one king step, one knight step; the mask inside may hold another one, so up to three layers. (Outpost in two moves: the knight step of [knight reaches it, empty, not attacked], no pawn of theirs can ever attack it, a pawn of ours guards it.)
+- `deep` takes the place of `learn` in the bar, and `broken` is chosen from the same deep family. `mob` (one literal), `learn` (one layer of ANDs) and `deep` stand beside one another at 24 combinations each: that is the gain that comes with depth. Depth counts as useful if `deep` beats `learn` with the lower end above 0.
+
+**Question 2: a bitboard net by itself, as far as time is left.** Circuits chosen in the same way but on top of material alone (piece values by phase), with the layer of 32: 12, 24, 48 and 96 combinations. Beside them, on the same positions with the same number of steps, plain piece-square nets with 16, 64 and 256 columns; today's net; the net before attack inputs; the hand-written evaluation. Losses on T and J; nanoseconds measured, or counted from operations where no code exists.
+Bar: worth a training run of its own if at about equal nanoseconds a circuit has a lower loss on T than the piece-square net of that cost, for at least two sizes, **and** the line of log loss (above today's net) against log cost reaches the old net within today's cost of an evaluation. Otherwise: not supported by this pilot, which is not the same as closed, since greedy choice is weaker than training by gradient.
+
 # Rules fixed beforehand
 
 **The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.

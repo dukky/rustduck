@@ -1,0 +1,8 @@
+[package]
+name = "dest"
+version = "0.1.0"
+edition = "2021"
+[profile.release]
+debug = false
+codegen-units = 1
+[workspace]
