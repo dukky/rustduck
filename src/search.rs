@@ -1216,6 +1216,56 @@ fn fifty_move_score(board: &mut Board, ply: usize) -> i32 {
     0
 }
 
+/// What the side to move can reach when the next quiet move is the hundredth.
+enum LastHalfmove {
+    /// The exact score: every legal move draws, or a quiet one mates.
+    Settled(i32),
+    /// A quiet move draws, a capture or pawn move plays on.
+    CanDraw,
+    /// Only captures, pawn moves or the move left out, if any.
+    PlayOn,
+}
+
+/// The moves at clock 99, without `excluded`. No static rule and no stored
+/// score knows that the quiet ones end the game.
+#[cold]
+#[inline(never)]
+fn last_halfmove(board: &mut Board, ply: usize, excluded: Option<Move>) -> LastHalfmove {
+    let mut moves = Vec::with_capacity(64);
+    let mut replies = Vec::new();
+    board.generate_legal_moves(false, &mut moves);
+    if moves.is_empty() {
+        let mated = board.is_in_check(board.side_to_move);
+        return LastHalfmove::Settled(if mated { -MATE_SCORE + ply as i32 } else { 0 });
+    }
+    let (mut quiet, mut plays_on) = (false, false);
+    for mv in moves {
+        if Some(mv) == excluded {
+            continue;
+        }
+        if is_capture_move(board, mv) || mover_kind(board, mv) == PieceType::Pawn as usize {
+            plays_on = true;
+            continue;
+        }
+        quiet = true;
+        let undo = board.make_move(mv);
+        let mut mates = board.is_in_check(board.side_to_move);
+        if mates {
+            board.generate_legal_moves(false, &mut replies);
+            mates = replies.is_empty();
+        }
+        board.undo_move(mv, undo);
+        if mates {
+            return LastHalfmove::Settled(MATE_SCORE - ply as i32 - 1);
+        }
+    }
+    match (quiet, plays_on) {
+        (true, false) => LastHalfmove::Settled(0),
+        (true, true) => LastHalfmove::CanDraw,
+        _ => LastHalfmove::PlayOn,
+    }
+}
+
 /// Positions with no winning play against any defence: K vs K, KN vs K,
 /// KB vs K, KNN vs K, and kings plus up to four bishops on one square colour.
 /// KNN vs K can still contain a mate on the board: score it with
@@ -2015,7 +2065,7 @@ fn search_root(
     // iteration's best), which the re-search then orders first.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     if !search.restricted_root {
-        engine.tt.store(key, depth, score_to_tt(best_score, 0), None, bound, tt_best, true);
+        engine.tt.store_at(board.halfmove_clock, key, depth, score_to_tt(best_score, 0), None, bound, tt_best, true);
     } else if tt_best.is_some() {
         search.root_best = tt_best;
     }
@@ -2095,13 +2145,22 @@ fn negamax(
     if is_insufficient_material(board) {
         return insufficient_material_score(board, ply);
     }
-    let (mut alpha, mut floor) = (alpha, -INF);
-    if alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
+    let mut can_draw = false;
+    if board.halfmove_clock == 99 {
+        match last_halfmove(board, ply, search.excluded[ply]) {
+            LastHalfmove::Settled(score) => return score,
+            LastHalfmove::CanDraw => can_draw = true,
+            LastHalfmove::PlayOn => {}
+        }
+    }
+    // At clock 99 with a quiet move at hand no report below the draw is true, whatever the window.
+    let (mut alpha, mut floor) = (alpha, if can_draw { 0 } else { -INF });
+    if alpha < 0 && (can_draw || upcoming_repetition(board, rep_stack, key, search, ply)) {
         if beta <= 0 {
             return 0;
         }
-        // The side to move can repeat, so the node is worth at least the
-        // draw score: search with alpha raised to it and never report less.
+        // The side to move can repeat (or make the hundredth quiet halfmove),
+        // so the node is worth at least the draw score: search with alpha raised to it and never report less.
         // A fail-low value below 0 would tell the parent its opponent cannot
         // draw here and could cut it off wrongly. The TT keeps the unclamped
         // bound (the draw is path-dependent, the subtree's bound is not).
@@ -2463,7 +2522,8 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
-                    engine.tt.store(
+                    engine.tt.store_at(
+                        board.halfmove_clock,
                         key,
                         depth - 3,
                         score_to_tt(score, ply),
@@ -2990,7 +3050,8 @@ fn negamax_body(
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
                 }
-                engine.tt.store(
+                engine.tt.store_at(
+                    board.halfmove_clock,
                     key,
                     depth,
                     score_to_tt(alpha, ply),
@@ -3030,7 +3091,7 @@ fn negamax_body(
     let tt_best = if bound == Bound::Upper { None } else { best_move };
     engine
         .tt
-        .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
+        .store_at(board.halfmove_clock, key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
 
     best
 }
@@ -3117,9 +3178,20 @@ fn quiescence(
         if ply > 0 && is_insufficient_material(board) {
             return insufficient_material_score(board, ply);
         }
+        let mut can_draw = false;
+        if board.halfmove_clock == 99 {
+            match last_halfmove(board, ply, None) {
+                LastHalfmove::Settled(score) => return score,
+                LastHalfmove::CanDraw => can_draw = true,
+                LastHalfmove::PlayOn => {}
+            }
+        }
+        if can_draw {
+            floor = 0; // whatever the window: no report below the draw is true
+        }
         // Fail-soft floor: a forced draw is available when the repetition check
-        // raised alpha to 0, so the node never scores below it.
-        if ply > 0 && alpha < 0 && upcoming_repetition(board, rep_stack, key, search, ply) {
+        // (or clock 99) raised alpha to 0, so the node never scores below it.
+        if ply > 0 && alpha < 0 && (can_draw || upcoming_repetition(board, rep_stack, key, search, ply)) {
             alpha = 0;
             floor = 0;
             if alpha >= beta {
@@ -3237,7 +3309,8 @@ fn quiescence(
         if score >= beta {
             engine
                 .tt
-                .store(
+                .store_at(
+                    board.halfmove_clock,
                     key,
                     0,
                     score_to_tt(score, ply),
@@ -3261,7 +3334,7 @@ fn quiescence(
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
     engine
         .tt
-        .store(key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);
+        .store_at(board.halfmove_clock, key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);
     best
 }
 

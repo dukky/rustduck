@@ -43,11 +43,12 @@ impl TTEntry {
     /// precedence.
     /// A tablebase score comes from a table read at clock zero and does not
     /// say how long the win takes: re-search above TB_CLOCK.
+    /// Any other score holds until SCORE_CLOCK.
     #[inline]
     pub(crate) fn fits_clock(self, clock: u32) -> bool {
         let score = self.score.abs();
         if score < TB_FLOOR {
-            return true;
+            return clock < SCORE_CLOCK;
         }
         cold_path();
         if score >= MATE_SCORE - 1000 {
@@ -93,6 +94,11 @@ const TB_FLOOR: i32 = TB_WIN - 1000;
 /// the count is more than most wins need, and refusing them at every clock
 /// would throw away the savings of the tables.
 const TB_CLOCK: u32 = 50;
+
+/// From this clock on an ordinary score is neither reused nor stored: it tells
+/// more about the few halfmoves left than about the position. The lines ahead
+/// are short, since every zeroing move leads back to the table.
+pub(crate) const SCORE_CLOCK: u32 = 98;
 
 const MOVE_BITS: u64 = 0x1ffff;
 const AGE_MASK: u8 = 0x0f;
@@ -263,6 +269,34 @@ impl TransTable {
             }
         }
         None
+    }
+
+    /// `store` for a result found at this fifty-move clock. Close to the draw
+    /// an ordinary score is not kept: an entry the position already has stays as
+    /// it is, for the earlier clocks it was found at; without one, depth, move and
+    /// eval are stored with a bound that says nothing, "at most a mate". Mates and
+    /// tablebase results hold at every earlier clock.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn store_at(
+        &self,
+        clock: u32,
+        key: u64,
+        depth: i32,
+        mut score: i32,
+        static_eval: Option<i32>,
+        mut bound: Bound,
+        best: Option<Move>,
+        pv: bool,
+    ) {
+        if clock >= SCORE_CLOCK && score.abs() < TB_FLOOR {
+            cold_path();
+            if self.probe(key).is_some_and(|e| e.bound != Bound::Upper || e.score != MATE_SCORE) {
+                return;
+            }
+            (score, bound) = (MATE_SCORE, Bound::Upper);
+        }
+        self.store(key, depth, score, static_eval, bound, best, pv);
     }
 
     pub(crate) fn store(
@@ -521,8 +555,69 @@ mod tests {
             assert!(entry.fits_clock(97));
             assert!(!entry.fits_clock(98));
             entry.score = sign * 500;
-            assert!(entry.fits_clock(99));
+            assert!(entry.fits_clock(SCORE_CLOCK - 1) && !entry.fits_clock(SCORE_CLOCK) && !entry.fits_clock(99));
         }
+    }
+
+    /// Near the draw an entry keeps its move, eval and depth but decides no
+    /// window and moves no eval; a mate stays.
+    #[test]
+    fn a_score_found_near_the_draw_is_not_stored() {
+        let tt = TransTable::new(1);
+        let best = Some(Move::from_raw(0x0c1c));
+        for bound in [Bound::Exact, Bound::Lower, Bound::Upper] {
+            for (key, clock, score, kept) in [
+                (1u64 << 40, SCORE_CLOCK - 1, 0, true),
+                (2 << 40, SCORE_CLOCK, 0, false),
+                (3 << 40, 99, -500, false),
+                (4 << 40, 99, MATE_SCORE - 3, true),
+                (5 << 40, 99, -MATE_SCORE + 3, true),
+            ] {
+                tt.store_at(clock, key, 7, score, Some(33), bound, best, true);
+                let e = tt.probe(key).unwrap();
+                assert!(e.best == best && e.static_eval() == Some(33) && e.depth == 7 && e.pv);
+                if kept {
+                    assert!(e.score == score && e.bound == bound);
+                } else {
+                    assert!(e.score == MATE_SCORE && e.bound == Bound::Upper);
+                }
+            }
+        }
+    }
+
+    /// An entry with a bound, found at an earlier clock, outlives any search of
+    /// the position near the draw; an empty one gives way to the next result.
+    #[test]
+    fn a_search_near_the_draw_leaves_a_useful_entry_alone() {
+        let mut tt = TransTable::new(1);
+        let (old, new) = (Some(Move::from_raw(0x0c1c)), Some(Move::from_raw(0x0b1b)));
+        let mut key = 0;
+        for bound in [Bound::Exact, Bound::Lower, Bound::Upper] {
+            for score in [-300, 0, 300, TB_WIN - 9, MATE_SCORE - 9] {
+                for clock in [SCORE_CLOCK, 99] {
+                    // Deeper, as deep and shallower; in this search and a later one.
+                    for (depth, later) in [(20, false), (7, false), (1, false), (20, true)] {
+                        key += 1 << 40;
+                        tt.store_at(40, key, 7, score, Some(33), bound, old, false);
+                        if later {
+                            tt.new_search();
+                        }
+                        tt.store_at(clock, key, depth, 50, Some(44), Bound::Exact, new, true);
+                        let e = tt.probe(key).unwrap();
+                        assert!(e.score == score && e.bound == bound && e.depth == 7 && e.best == old && e.static_eval() == Some(33));
+                    }
+                }
+            }
+        }
+        key += 1 << 40;
+        tt.store_at(98, key, 7, 50, None, Bound::Exact, old, false);
+        tt.store_at(98, key, 8, 60, None, Bound::Exact, new, false);
+        let e = tt.probe(key).unwrap();
+        assert!(e.depth == 8 && e.best == new && e.score == MATE_SCORE, "an empty entry is renewed");
+        tt.store_at(40, key, 9, 60, None, Bound::Lower, old, false);
+        assert!(tt.probe(key).unwrap().score == 60, "and gives way");
+        tt.store_at(99, key, 9, MATE_SCORE - 3, None, Bound::Exact, new, false);
+        assert!(tt.probe(key).unwrap().score == MATE_SCORE - 3, "a mate is stored at every clock");
     }
 
     #[test]
