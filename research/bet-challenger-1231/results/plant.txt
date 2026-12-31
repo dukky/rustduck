@@ -1,0 +1,5 @@
+planted at 5.8% of the test
+T: 18664 positions, planted at 24.8%; test error with the plant falls by 0.17% [-0.53, 0.86]; planted part learned: 0.47 of 6 hundredths where planted, 0.30 elsewhere
+D: 23281 positions, planted at 18.0%; test error with the plant falls by 0.08% [-0.45, 0.53]; planted part learned: 0.40 of 6 hundredths where planted, 0.18 elsewhere
+TA: 148548 positions, planted at 37.6%; test error with the plant falls by -4.77% [-7.79, -2.31]; planted part learned: 1.61 of 6 hundredths where planted, 0.69 elsewhere
+DA: 170495 positions, planted at 24.7%; test error with the plant falls by -1.58% [-2.95, -0.23]; planted part learned: 1.38 of 6 hundredths where planted, 0.61 elsewhere

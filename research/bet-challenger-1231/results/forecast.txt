@@ -1,0 +1,32 @@
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+  warnings.warn(depr_msg, FutureWarning)
+40062 candidates 4360 flagged
+logistic 0.0003 area 0.7314
+logistic 0.001 area 0.7387
+logistic 0.003 area 0.7409
+logistic 0.01 area 0.7406
+trees area 0.7416
+top 50%: flagged 0.178, holds 0.82 of them
+top 30%: flagged 0.225, holds 0.62 of them
+top 20%: flagged 0.260, holds 0.48 of them
+top 10%: flagged 0.318, holds 0.29 of them
+top 5%: flagged 0.381, holds 0.17 of them

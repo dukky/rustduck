@@ -1,0 +1,11 @@
+2026-12-31T19:58:43Z begin pilot1.sh
+pilot1.sh rc 0
+2026-12-31T20:32:12Z end  worker active
+2026-12-31T20:33:21Z begin pilot2.sh
+pilot2.sh rc 1
+2026-12-31T20:33:23Z end pilot2.sh worker active
+2026-12-31T20:34:58Z begin pilot2.sh
+pilot2.sh rc 0
+2026-12-31T21:20:51Z end pilot2.sh worker active
+2026-12-31T21:20:56Z begin measure.sh
+2026-12-31T23:32:12Z end measure.sh worker active

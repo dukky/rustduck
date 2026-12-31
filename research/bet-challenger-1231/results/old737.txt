@@ -1,0 +1,7 @@
+611 old mistakes, by material [0.09 0.17 0.22 0.52]
+G 308 by material [0.11 0.21 0.22 0.46] classifier area 0.491 [0.446, 0.530]
+Gp 333 by material [0.08 0.19 0.23 0.51] classifier area 0.584 [0.543, 0.621]
+R 312 by material [0.13 0.27 0.13 0.46] classifier area 0.763 [0.732, 0.796]
+Rp 350 by material [0.08 0.19 0.19 0.54] classifier area 0.692 [0.657, 0.723]
+C 350 by material [0.03 0.13 0.18 0.66] classifier area 0.763 [0.731, 0.795]
+C0 340 by material [0.03 0.15 0.18 0.64] classifier area 0.723 [0.689, 0.754]
