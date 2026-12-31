@@ -39,7 +39,9 @@ Bar: worth a training run of its own if at about equal nanoseconds a circuit has
 - *It can see* if a planted mask (hidden, 3 hundredths of a logit a square) is found by at least half with `deep` and clearly less with its broken twin.
 - Bars for `head`: PASS at 1.5% off the base's error on T and on J's quiet positions, lower ends above 0.7 and 0, at least 1.5 times `mob`, above `broken`. CLOSED needs both instruments: here the upper end on T under 0.5%, there under 10% of the relation step. Everything else MARGINAL.
 
-*For `head` (22:45 UTC, after seeing `mob` and `fixed` in it, before any learned set, broken set or plant):* the learned sets are chosen on what the shipped net itself, trained on, leaves (`sdeep`, 24 combinations; `swide`, 6 families). A first run of three arms had started from a wrong scale and without the output biases; it was thrown away unread.
+*For `head` (22:40 UTC, after seeing `mob` and `fixed` in it, before any learned set, broken set or plant):* the learned sets are chosen on what the shipped net itself, trained on, leaves (`sdeep`, 24 combinations; `swide`, 6 families). A first run of three arms had started from a wrong scale and without the output biases; it was thrown away unread.
+
+*For the small nets (1 January, 00:00 UTC, no arm with masks seen in them):* they use the same two learned sets as `head` (`sdeep`, `swide`), chosen on what the shipped net leaves. A second choice on the small net's remainder would have cost two more hours.
 
 # Rules fixed beforehand
 
