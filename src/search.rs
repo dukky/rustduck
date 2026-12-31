@@ -2657,7 +2657,10 @@ fn negamax_body(
         .then(|| replay::rp().script(ply, [tt_move, killers[0], killers[1], counter_move]));
     let (mut zline, mut ztree, mut zfirst) = (0u64, 0u64, 0u64);
     let mut zinfo: Option<ZInfo> = None;
-    if my_id != 0 && replay::rp().var >= 9 && !in_check && excluded.is_none() && beta - alpha <= 1 && depth >= 3 {
+    // Arms 16 to 19: the zone is that of the replies that refuted the earlier moves here. It costs no search.
+    let zreply = my_id != 0 && replay::rp().var >= 16 && !in_check && beta - alpha <= 1 && depth >= 3;
+    let (mut zseen, mut zlast) = (0u64, 0u64);
+    if my_id != 0 && (9..=15).contains(&replay::rp().var) && !in_check && excluded.is_none() && beta - alpha <= 1 && depth >= 3 {
         zinfo = free_null(board, depth, alpha, ply, search, engine, rep_stack, key, static_eval);
     }
 
@@ -2696,6 +2699,20 @@ fn negamax_body(
         // Games: 11 skip off-zone moves, 12 skip by rank, 13 reduce by zone, 14 the same with shuffled flags, 15 failures off the zone are free.
         let mut arm_red = 0;
         let mut arm_free = false;
+        if zreply && idx >= 1 && matches!(stage, Stage::PriorityQuiet | Stage::Quiet) {
+            let r = replay::rp();
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            let z = if r.var >= 18 { zseen } else { zlast };
+            if (r.var < 18 || z != 0) && !ci.gives_check(board, mv) {
+                let off = replay::reach(board, mv).0 & z == 0;
+                let b = &mut r.share[replay::bucket(depth)][idx.min(31)];
+                b[0] += 1;
+                b[1] += u32::from(!off);
+                let (n, on) = (u64::from(b[0]), u64::from(b[1]));
+                let off = if r.var % 2 == 0 { off } else { crate::tt::splitmix64(&mut r.rng) % n >= on };
+                arm_red = if off { 1 } else { -1 };
+            }
+        }
         if let (Some(z), true) = (&zinfo, zinfo.is_some() && idx >= 1 && replay::rp().var >= 11 && matches!(stage, Stage::PriorityQuiet | Stage::Quiet)) {
             let r = replay::rp();
             let exempt = Some(mv) == killers[0] || Some(mv) == killers[1] || Some(mv) == counter_move;
@@ -2977,6 +2994,7 @@ fn negamax_body(
             replay::rp().inside |= zmask;
         }
 
+        if zreply { replay::rp().cut[ply + 1] = 0; }
         let mut rp_red = 0;
         let mut score;
         if idx == 0 {
@@ -3118,6 +3136,10 @@ fn negamax_body(
             return 0;
         }
 
+        if zreply {
+            let c = replay::rp().cut[ply + 1];
+            if c != 0 { zlast = c; zseen |= c; }
+        }
         if arm_free && score <= alpha { search.nodes = rp_n0; }
         if rmode == 2 { ztree |= replay::rp().rt; }
         if let (Some(z), true) = (zinfo.as_ref().filter(|_| replay::rp().var == 9), zreach.is_some()) {
@@ -3158,7 +3180,7 @@ fn negamax_body(
                 (r.r1, r.rl, r.rt) = (zfirst, zline, zfirst | r.rt);
                 return alpha;
             }
-            if my_id != 0 { replay::rp().record(ply, mv.raw()); }
+            if my_id != 0 { replay::rp().record(ply, mv.raw()); replay::rp().cut[ply] = replay::squares(mv); }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;

@@ -34,6 +34,8 @@ pub(crate) struct Rp {
     pub(crate) r1: u64, pub(crate) rl: u64, pub(crate) rt: u64,
     pub(crate) zcov: [u64; RULES], pub(crate) zn: [u64; RULES], pub(crate) zgood: [u64; RULES], pub(crate) zcut: [u64; RULES],
     pub(crate) rng: u64,
+    /// Squares of the move that last cut at each ply.
+    pub(crate) cut: [u64; 256],
     pub(crate) share: [[[u32; 2]; 32]; 5],
     pub(crate) rows: Vec<String>,
     pub(crate) log: Vec<String>,
@@ -68,7 +70,7 @@ impl Rp {
         Rp { var, mode: 0, path: [0; 256], id: [0; 256], next: 0, ring: vec![[0; 64]; 256], ringn: [0; 256], base: 0, sid: 0, tbl: Vec::new(),
             inside: 0, tries: [0; 5], succ: [0; 5], fals: [0; 5], cov: [0; 5], refn: [0; 5], refc: [0; 5], cost: 0,
             r1: 0, rl: 0, rt: 0, zcov: [0; RULES], zn: [0; RULES], zgood: [0; RULES], zcut: [0; RULES],
-            rng: 0x1231, share: [[[0; 2]; 32]; 5], rows: Vec::new(), log: Vec::new(), pos: String::new(), iter: 0 }
+            rng: 0x1231, cut: [0; 256], share: [[[0; 2]; 32]; 5], rows: Vec::new(), log: Vec::new(), pos: String::new(), iter: 0 }
     }
     pub(crate) fn coin(&mut self, pct: u64) -> bool { crate::tt::splitmix64(&mut self.rng) % 100 < pct }
     /// A name for the node at `ply`.
