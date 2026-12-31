@@ -1210,6 +1210,8 @@ struct EngineState {
     /// Quiet history per pawn-structure slot (`search::pawn_slot`), piece and destination.
     pawn_history: hugebox::HugeBox<[[[i16; 64]; 12]; search::PAWN_HIST_SLOTS]>,
     corr: hugebox::HugeBox<search::CorrectionHistory>,
+    /// Tables of the rules in `search::switches`, None until one is on.
+    rule_tables: Option<hugebox::HugeBox<search::switches::RuleTables>>,
     search_params: SearchParams,
     lmr_table: [[i32; 64]; 64],
     searches_since_decay: u8,
@@ -1295,6 +1297,7 @@ impl EngineState {
             // SAFETY: all-zero is a valid table of integers.
             pawn_history: unsafe { hugebox::HugeBox::zeroed() },
             corr: search::CorrectionHistory::new_boxed(),
+            rule_tables: search::switches::need_tables().then(search::switches::RuleTables::new_boxed),
             search_params: SearchParams::default(),
             lmr_table: build_lmr_table(),
             searches_since_decay: 0,
@@ -1361,6 +1364,9 @@ impl EngineState {
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
+        if let Some(tables) = &mut self.rule_tables {
+            tables.clear();
+        }
         self.searches_since_decay = 0;
     }
 
@@ -1398,6 +1404,9 @@ impl EngineState {
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
         }
+        if let Some(tables) = &mut self.rule_tables {
+            tables.decay();
+        }
     }
 
     fn prepare_for_search(&mut self) {
@@ -1406,6 +1415,9 @@ impl EngineState {
     }
 
     fn tick_history_decay(&mut self) {
+        if search::switches::need_tables() {
+            self.rule_tables.get_or_insert_with(search::switches::RuleTables::new_boxed).new_search();
+        }
         self.searches_since_decay = self.searches_since_decay.saturating_add(1);
         if self.searches_since_decay >= 4 {
             self.decay_history();
@@ -1426,6 +1438,7 @@ impl EngineState {
             capture_history: self.capture_history,
             pawn_history: self.pawn_history.clone(),
             corr: self.corr.clone(),
+            rule_tables: self.rule_tables.clone(),
             search_params: self.search_params,
             lmr_table: self.lmr_table,
             searches_since_decay: 0,

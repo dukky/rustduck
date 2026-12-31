@@ -3,6 +3,9 @@ use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP
 use crate::picklist::QuietInputs;
 use super::*;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
+#[path = "switches.rs"]
+pub(crate) mod switches;
+use switches::{hit, on, Arrival, Rule, COUNTING};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -43,7 +46,8 @@ const NO_EVAL: i32 = i32::MIN;
 //   - pawn structure (CK_PAWN),
 //   - non-pawn pieces (N, B, R, Q, K) of white, and of black (CK_NONPAWN),
 //   - knights + bishops + kings of both colours (CK_MINOR),
-//   - continuation: the previous move's piece and to-square.
+//   - continuation: the previous move's piece and to-square,
+//   - with OnCorrPair (off): the last two moves together.
 //
 // Keys: hashed from the bitboards at the node (`CorrIdx::new`), not kept in
 // make/undo. Each (colour, kind) bitboard is folded and multiplied by its own
@@ -137,18 +141,25 @@ fn corr_keys(bb: &crate::bitboard::BoardBB) -> [u64; CK_COUNT] {
 pub(crate) struct CorrIdx {
     stm: usize,
     slots: [u16; CK_COUNT],
-    /// piece_index(moved piece) * 64 + to of the move that led here.
+    /// `moved_to` of the move that led here.
     cont: Option<u16>,
+    /// Slot of the last two moves together (OnCorrPair; `Search::corr_idx`).
+    pair: Option<u16>,
+}
+
+/// piece_index(moved piece) * 64 + to of the move that led to `board`.
+#[inline(always)]
+fn moved_to(board: &Board, prev_move: Option<Move>) -> Option<u16> {
+    let mv = prev_move?;
+    let piece = board.squares[mv.to() as usize]?;
+    Some((crate::tt::piece_index(piece) * 64 + mv.to() as usize) as u16)
 }
 
 impl CorrIdx {
     #[inline(always)]
     fn new(board: &Board, prev_move: Option<Move>) -> Self {
         let keys = corr_keys(&board.bb);
-        let cont = prev_move.and_then(|mv| {
-            let piece = board.squares[mv.to() as usize]?;
-            Some((crate::tt::piece_index(piece) * 64 + mv.to() as usize) as u16)
-        });
+        let cont = moved_to(board, prev_move);
         Self {
             stm: color_index(board.side_to_move),
             slots: [
@@ -158,8 +169,22 @@ impl CorrIdx {
                 (keys[3] >> (64 - CORR_BITS)) as u16,
             ],
             cont,
+            pair: None,
         }
     }
+}
+
+#[inline(always)]
+fn corr_bonus(depth: i32, residual: i32) -> i32 {
+    let limit = crate::tunables::corr_limit();
+    (residual * depth / crate::tunables::corr_bonus_depth_div()).clamp(-limit / 4, limit / 4)
+}
+
+#[inline(always)]
+fn corr_gravity(e: &mut i16, bonus: i32) {
+    let limit = crate::tunables::corr_limit();
+    let v = *e as i32;
+    *e = (v + bonus - v * bonus.abs() / limit).clamp(-limit, limit) as i16;
 }
 
 #[derive(Clone, Copy)]
@@ -193,7 +218,7 @@ impl CorrectionHistory {
         if let Some(i) = idx.cont {
             sum += crate::tunables::corr_weight_cont() * self.cont[idx.stm][i as usize] as i32;
         }
-        sum >> CORR_WEIGHT_SHIFT
+        (sum * crate::tunables::corr_scale_pct() / 100) >> CORR_WEIGHT_SHIFT
     }
 
     /// Start loading the entries `correction` will read. A pure hint, given
@@ -214,14 +239,8 @@ impl CorrectionHistory {
 
     /// Pushes every entry used at a node toward `residual` (score - corrected eval).
     fn update(&mut self, idx: &CorrIdx, depth: i32, residual: i32) {
-        let limit = crate::tunables::corr_limit();
-        let bonus = (residual * depth / crate::tunables::corr_bonus_depth_div()).clamp(-limit / 4, limit / 4);
-        #[inline(always)]
-        fn gravity(e: &mut i16, bonus: i32) {
-            let limit = crate::tunables::corr_limit();
-            let v = *e as i32;
-            *e = (v + bonus - v * bonus.abs() / limit).clamp(-limit, limit) as i16;
-        }
+        let bonus = corr_bonus(depth, residual);
+        let gravity = corr_gravity;
         let t = &mut self.tables[idx.stm];
         for k in 0..CK_COUNT {
             gravity(&mut t[k][idx.slots[k] as usize], bonus);
@@ -230,6 +249,19 @@ impl CorrectionHistory {
             gravity(&mut self.cont[idx.stm][i as usize], bonus);
         }
     }
+}
+
+/// `CorrectionHistory::apply` with the term of the last two moves (OnCorrPair).
+#[inline(always)]
+fn corrected_eval(engine: &EngineState, idx: &CorrIdx, raw: i32) -> i32 {
+    let (true, Some(slot), Some(tables)) = (on::corr_pair(), idx.pair, engine.rule_tables.as_ref()) else {
+        return engine.corr.apply(idx, raw);
+    };
+    let term = (tables.pair[slot as usize] as i32 * crate::tunables::corr_weight_pair()) >> CORR_WEIGHT_SHIFT;
+    if term != 0 {
+        hit(Rule::CorrPair);
+    }
+    engine.corr.apply(idx, raw + term)
 }
 
 /// Drawishness scaling of the static eval, applied to the raw net output
@@ -271,6 +303,9 @@ fn update_correction(
         _ => {}
     }
     engine.corr.update(idx, depth, best - corr_eval);
+    if let (true, Some(slot), Some(tables)) = (on::corr_pair(), idx.pair, engine.rule_tables.as_mut()) {
+        corr_gravity(&mut tables.pair[slot as usize], corr_bonus(depth, best - corr_eval));
+    }
 }
 
 // Stop requests from the stdin reader (uci.rs). Each `go` the reader forwards
@@ -401,6 +436,16 @@ pub(crate) struct Search {
     pub(crate) se_ext: [u8; MAX_PLY],
     // Static eval per ply (NO_EVAL when in check), for the improving heuristic.
     static_evals: [i32; MAX_PLY],
+    // For the rules of `switches`, each written only while a rule that reads it is on.
+    /// Corrected static eval per ply, before the table's bound (NO_EVAL in check).
+    corr_evals: [i32; MAX_PLY],
+    arrivals: [Arrival; MAX_PLY],
+    /// `moved_to` of the move that led to each ply (None after a null move).
+    line: [Option<u16>; MAX_PLY],
+    /// Whether the node last searched at each ply was refuted by a second or
+    /// later move. Its parent clears this before each move and reads it after.
+    late_reply: [bool; MAX_PLY],
+    pace: Instant,
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
@@ -448,6 +493,11 @@ impl Search {
             root_best: None,
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
+            corr_evals: [NO_EVAL; MAX_PLY],
+            arrivals: [Arrival::UNKNOWN; MAX_PLY],
+            line: [None; MAX_PLY],
+            late_reply: [false; MAX_PLY],
+            pace: Instant::now(),
             excluded: [None; MAX_PLY],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
@@ -455,6 +505,35 @@ impl Search {
             null_idx: 0,
             smp: None,
             flushed_nodes: 0,
+        }
+    }
+
+    /// Where a node's correction lives, with the slot of the last two moves
+    /// (OnCorrPair); notes the move that led to `ply` for its children.
+    /// Quiescence can pass the ply arrays, where no earlier move is known.
+    #[inline(always)]
+    fn corr_idx(&mut self, board: &Board, prev_move: Option<Move>, ply: usize) -> CorrIdx {
+        let mut idx = CorrIdx::new(board, prev_move);
+        if on::corr_pair() {
+            idx.pair = self.pair_after(ply.wrapping_sub(1), idx.cont);
+        }
+        idx
+    }
+
+    /// Slot for `reply` played at `ply` after the move that led there.
+    #[inline(always)]
+    fn pair_after(&self, ply: usize, reply: Option<u16>) -> Option<u16> {
+        let own = self.line.get(ply).copied().flatten()?;
+        Some(switches::pair_slot(own, reply?))
+    }
+
+    /// Notes the move that led to `ply`, also in check.
+    #[inline(always)]
+    fn enter_line(&mut self, board: &Board, prev_move: Option<Move>, ply: usize) {
+        if on::corr_pair() {
+            if let Some(slot) = self.line.get_mut(ply) {
+                *slot = moved_to(board, prev_move);
+            }
         }
     }
 
@@ -500,6 +579,9 @@ impl Search {
         }
         if self.nodes & 2047 == 0 {
             cold_path();
+            if on::half_speed() {
+                switches::wait_as_long(&mut self.pace);
+            }
             if stop_requested()
                 || (self.stop_on_input_close && INPUT_CLOSED.load(Ordering::Relaxed))
                 || (self.smp.is_some() && self.smp_should_stop())
@@ -746,6 +828,10 @@ struct LateQuiet {
     improving: bool,
     /// The move's static result already reaches (nearly) alpha.
     near_alpha: bool,
+    /// The table move is a capture (OnLmrTtCapture).
+    tt_capture: bool,
+    /// A move before took more than one reply to refute (OnLmrSlowRefute).
+    slow_refute: bool,
 }
 
 impl LateQuiet {
@@ -763,7 +849,7 @@ impl LateQuiet {
         r -= self.history;
         // Node type: expected cut nodes reduce more, PV nodes less.
         r += when(self.cut_node, p.lmr_cut_node_1024);
-        r -= when(self.pv_node, p.lmr_pv_node_1024);
+        r -= when(self.pv_node && on::lmr_pv_node(), p.lmr_pv_node_1024);
         r += when(
             !self.pv_node && !self.cut_node,
             t::lmr_all_node_slope_1024() * (depth - t::lmr_all_node_min_depth()).max(0),
@@ -772,7 +858,31 @@ impl LateQuiet {
         r += when(!self.improving, p.lmr_not_improving * t::LMR_ONE + t::lmr_not_improving_1024());
         // This is where a reduction hides a fail high.
         r -= when(self.near_alpha, t::lmr_child_eval_1024());
+        r += switches::tt_capture_term(self.tt_capture);
+        r -= when(self.slow_refute && on::lmr_slow_refute(), t::lmr_slow_refute_1024());
         r
+    }
+}
+
+impl LateQuiet {
+    /// Counts the late quiets that a rule reduces by another number of plies
+    /// (`switches::hit`). `raw_near_alpha`: the near-alpha test of today.
+    fn count(&self, base: i32, depth: i32, p: &SearchParams, raw_near_alpha: bool) {
+        let r = self.reduction(base, depth, p);
+        let moved = |rule: Rule, on: bool, term: i32| {
+            if on && whole_plies(r - term, depth) != whole_plies(r, depth) {
+                hit(rule);
+            }
+        };
+        use crate::tunables as t;
+        moved(Rule::LmrTtCapture, on::lmr_tt_capture(), switches::tt_capture_term(self.tt_capture));
+        moved(Rule::LmrSlowRefute, on::lmr_slow_refute() && self.slow_refute, -t::lmr_slow_refute_1024());
+        moved(Rule::LmrPvNode, on::lmr_pv_node() && self.pv_node, -p.lmr_pv_node_1024);
+        moved(Rule::LmrChildCorr, on::lmr_child_corr(), (raw_near_alpha as i32 - self.near_alpha as i32) * t::lmr_child_eval_1024());
+        let plain = whole_plies(r - switches::tt_capture_term(self.tt_capture), depth);
+        switches::add(Rule::TtCaptureShift, (whole_plies(r, depth) - plain) as i64);
+        hit(Rule::LateQuiets);
+        switches::add(Rule::LateTtCapture, self.tt_capture as i64);
     }
 }
 
@@ -892,6 +1002,10 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    /// For the rules that rank quiets (`switches`), set by the move loop: the
+    /// row of the side's own previous move, and the node's ply (0 = not known).
+    own_row: Option<usize>,
+    ply: usize,
 }
 
 impl Drop for MovePicker {
@@ -944,6 +1058,8 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            own_row: None,
+            ply: 0,
         };
 
         let b = &mut **picker.bufs;
@@ -981,10 +1097,24 @@ impl MovePicker {
             let history = if captures_only { 0 } else { capture_history_score(engine, side, board, mv) };
             let mut score = capture_stage_score_from_see(board, mv, see_score) + history / crate::tunables::capture_history_div();
             if see_score >= 0 {
-                score += history * crate::tunables::capture_history_win_mul();
+                if on::capture_win() {
+                    score += history * crate::tunables::capture_history_win_mul();
+                }
             }
             let e = Scored::new(mv, score);
             push_either(&mut b.good_captures, &mut b.bad_captures, see_score >= 0, e, e);
+        }
+        if COUNTING && on::capture_win() && !captures_only {
+            // Would the first good capture be another without the extra weight?
+            let first = |weight: i32| (0..b.good_captures.len()).max_by_key(|&i| {
+                let mv = b.good_captures[i].mv();
+                let plain = capture_stage_score_from_see(board, mv, see(board, mv));
+                let history = capture_history_score(engine, side, board, mv);
+                (plain + history / crate::tunables::capture_history_div() + history * weight, Reverse(i))
+            });
+            if first(0) != first(crate::tunables::capture_history_win_mul()) {
+                hit(Rule::CaptureWin);
+            }
         }
 
         picker
@@ -997,6 +1127,53 @@ impl MovePicker {
     #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
         self.score_quiets_with(board, engine, Kernel::best());
+        if COUNTING {
+            self.count_reordered(board, engine);
+        }
+    }
+
+    /// The terms of the rules that rank quiets, if one of them is on.
+    #[inline(always)]
+    fn more<'a>(&self, engine: &'a EngineState) -> Option<crate::picklist::MoreQuiet<'a>> {
+        if !(on::followup() || on::low_ply() || on::quiet_sum()) {
+            return None;
+        }
+        Some(match &engine.rule_tables {
+            Some(tables) => tables.more(self.own_row, self.ply),
+            None => switches::sum_only(),
+        })
+    }
+
+    /// Counts a quiet stage whose order the rules change (`switches::hit`).
+    fn count_reordered(&mut self, board: &Board, engine: &EngineState) {
+        hit(Rule::QuietStages);
+        let Some(more) = self.more(engine) else { return };
+        let order = |list: &QuietList, change: &dyn Fn(Move, i32) -> i32| {
+            let mut v: Vec<_> = (0..list.len()).map(|i| (-change(list.mv(i), list.score(i)), i)).collect();
+            v.sort();
+            v.into_iter().map(|e| e.1).collect::<Vec<_>>()
+        };
+        let maps = &self.maps;
+        let main = |mv: Move| history_score(&engine.history, board.side_to_move, self.threats, mv);
+        let escape = |mv| threat_escape_bonus(board, maps, self.threatened, mv, engine.search_params.threat_escape_bonus);
+        let lists = [&self.bufs.priority_quiets, &self.bufs.quiets];
+        for (list, second) in lists.into_iter().zip([false, true]) {
+            let now = order(list, &|_, s| s);
+            // The score without the terms, from the parts it was made of.
+            let before = order(list, &|mv, s| {
+                let plain = continuation_history_score(engine, board, self.prev_move, mv) + main(mv) - piece_value(PieceType::Pawn);
+                if second && mv.raw() & 0x7000 == 0 {
+                    plain.max(main(mv)) + escape(mv)
+                } else {
+                    s - more.score(mover_kind(board, mv), mv.from() as usize, mv.to() as usize)
+                }
+            });
+            if now != before {
+                [(on::followup(), Rule::Followup), (on::low_ply(), Rule::LowPly), (on::quiet_sum(), Rule::QuietSum)]
+                    .into_iter().filter(|r| r.0).for_each(|r| hit(r.1));
+                return;
+            }
+        }
     }
 
     /// `score_quiets` with the given kernel (a scalar one for pawn history).
@@ -1004,6 +1181,10 @@ impl MovePicker {
     fn score_quiets_with(&mut self, board: &Board, engine: &EngineState, kernel: Kernel) {
         #[cfg(not(target_arch = "x86_64"))]
         let _ = kernel;
+        let more = self.more(engine);
+        // The AVX-512 kernel does not know the terms of the rules.
+        #[cfg(target_arch = "x86_64")]
+        let kernel = if more.is_some() && kernel == Kernel::Avx512 { Kernel::below_avx512() } else { kernel };
         let side = board.side_to_move;
         let (threats, maps, threatened) = (self.threats, &self.maps, self.threatened);
         let escape = engine.search_params.threat_escape_bonus;
@@ -1030,13 +1211,16 @@ impl MovePicker {
                 escape,
                 refutations: [(raw(killers[0]), 30_000), (raw(counter_move), 20_000), (raw(killers[1]), 10_000)],
                 kind_bonus: [plain, value(PieceType::Knight), value(PieceType::Bishop), value(PieceType::Rook), value(PieceType::Queen), plain, plain + 10, plain],
+                more,
             };
             // SAFETY: `vector_lists` covers the features, and quiets are moves
             // of the side to move's pieces.
             match kernel {
                 Kernel::Avx512 => unsafe { crate::picklist::avx512::score(&inputs, unscored_quiets, priority_quiets, quiets) },
                 #[cfg(target_feature = "avx2")]
-                Kernel::Avx2 => crate::picklist::avx2::score(&inputs, unscored_quiets, priority_quiets, quiets),
+                Kernel::Avx2 if more.is_some() => crate::picklist::avx2::score::<true>(&inputs, unscored_quiets, priority_quiets, quiets),
+                #[cfg(target_feature = "avx2")]
+                Kernel::Avx2 => crate::picklist::avx2::score::<false>(&inputs, unscored_quiets, priority_quiets, quiets),
                 Kernel::Scalar => unreachable!(),
             }
             unscored_quiets.clear();
@@ -1061,6 +1245,9 @@ impl MovePicker {
             if pawn_history {
                 score += pawn_history_score(engine, board, pawn_slot, mv) * crate::tunables::pawn_hist_order_pct() / 100;
             }
+            if let Some(more) = more {
+                score += more.score(kind, from, to);
+            }
             let refutation = is_k0 | is_k1 | is_counter;
             // One rarely taken branch for everything that is not an ordinary move.
             if refutation | (mv.raw() & 0x7000 != 0) {
@@ -1083,7 +1270,8 @@ impl MovePicker {
             let priority = refutation | (h > 0) | (ch > 0);
             // The list is an index, not a branch.
             let list = !priority as usize;
-            lists[list].put(n[list], mv, if priority { score } else { score.max(h) } + esc);
+            let floor = if priority || more.is_some_and(|m| m.plain_sum) { score } else { h };
+            lists[list].put(n[list], mv, score.max(floor) + esc);
             n[list] += 1;
         }
         lists[0].set_len(n[0]);
@@ -2183,7 +2371,11 @@ fn negamax_body(
     // path's singular count; the move loop sets it per move.
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
+        if switches::need_arrivals() {
+            search.arrivals[ply + 1] = Arrival::UNKNOWN;
+        }
     }
+    search.enter_line(board, prev_move, ply);
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
         cold_path();
@@ -2229,6 +2421,11 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
+            if on::tt_cut_credit() && tt_score >= beta && entry.bound != Bound::Upper && entry.fits_clock(board.halfmove_clock) {
+                if let Some(mv) = entry.best {
+                    switches::credit_table_cutoff(engine, board, prev_move, mv, depth);
+                }
+            }
             match entry.bound {
                 Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score,
                 Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score,
@@ -2260,7 +2457,7 @@ fn negamax_body(
     // raw_static_eval: the net's eval (TT field or eval cache); the TT stores this.
     // corr_eval: raw + correction history. static_eval: corr_eval tightened by
     // the TT bound; drives every pruning decision below.
-    let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    let corr_idx = (!in_check).then(|| search.corr_idx(board, prev_move, ply));
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
@@ -2269,9 +2466,24 @@ fn negamax_body(
     });
     let corr_eval = raw_static_eval
         .zip(corr_idx)
-        .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
+        .map(|(raw, ci)| corrected_eval(engine, &ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    // OnEvalHist: the opponent's quiet move that led here is credited with what
+    // it did to his corrected static eval.
+    if on::eval_hist() {
+        search.corr_evals[ply] = corr_eval.unwrap_or(NO_EVAL);
+        let arrival = search.arrivals[ply];
+        if let (true, None, Some(ce), Some(prev)) = (arrival.quiet, excluded, corr_eval, prev_move) {
+            let before = search.corr_evals[ply - 1];
+            if before != NO_EVAL && !prev.is_castle() {
+                let gain = -ce - before;
+                hit(Rule::EvalHist);
+                switches::add(Rule::EvalUpdate, switches::eval_change_update(gain) as i64);
+                apply_history_delta(engine, board.side_to_move.opposite(), arrival.threats, prev, switches::eval_change_update(gain));
+            }
+        }
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2298,15 +2510,19 @@ fn negamax_body(
             && depth <= RFP_MAX_DEPTH
             && beta.abs() < MATE_SCORE - 1000
         {
-            let mut margin = match depth {
-                1 => engine.search_params.reverse_futility_margin_d1,
-                2 => engine.search_params.reverse_futility_margin_d2,
-                d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
-            };
-            if improving {
-                margin -= margin / 4;
+            let opp_worse = on::rfp_opp_worse() && ply > 0 && prev_move.is_some() && switches::opponent_worse(se, search.static_evals[ply - 1]);
+            let history = if on::rfp_hist() { search.arrivals[ply].history } else { None };
+            let margin = switches::rfp_margin(&engine.search_params, depth, improving, full, opp_worse, history);
+            if COUNTING {
+                hit(Rule::RfpAsked);
+                switches::add(Rule::RfpHistKnown, history.is_some() as i64);
+                switches::add(Rule::OppWorseTrue, opp_worse as i64);
+                switches::add(Rule::RfpHistSum, history.map_or(0, |h| h.clamp(-HIST_UNIT, HIST_UNIT)) as i64);
+                let without = switches::rfp_margin(&engine.search_params, depth, improving, full, false, None);
+                if (se - without >= beta) != (se - margin >= beta) {
+                    [(on::rfp_hist(), Rule::RfpHist), (on::rfp_opp_worse(), Rule::RfpOppWorse)].into_iter().filter(|r| r.0).for_each(|r| hit(r.1));
+                }
             }
-            margin = by_fullness(margin, full);
             if se - margin >= beta {
                 return se;
             }
@@ -2351,7 +2567,12 @@ fn negamax_body(
             let null_idx_before = search.null_idx;
             search.null_idx = rep_stack.len() - 1;
             let p = &engine.search_params;
-            let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE;
+            let gap_plies = switches::null_gap_plies(static_eval.map_or(0, |se| se - beta));
+            if COUNTING {
+                hit(Rule::NullMoves);
+                switches::add(Rule::NmpGap, (gap_plies > 0) as i64);
+            }
+            let reduction = (p.null_reduction_base_1024 + depth * p.null_reduction_depth_1024) / crate::tunables::LMR_ONE + gap_plies;
             let score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2506,6 +2727,14 @@ fn negamax_body(
 
     prefetch_captures(key, board, &picker, engine);
 
+    let own_row = if on::followup() { search.arrivals[ply].own } else { None };
+    if switches::need_tables() {
+        (picker.own_row, picker.ply) = (own_row, ply);
+    }
+    let node_row = if on::followup() { cont_row(board, prev_move) } else { None };
+    let tt_capture = on::lmr_tt_capture() && tt_move.is_some_and(|mv| is_capture_move(board, mv));
+    // Whether a move of this node took more than one reply to refute.
+    let mut slow_refute = false;
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2529,6 +2758,7 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
+    let move_limit = switches::lmp_limit(&engine.search_params, depth, improving);
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
@@ -2541,13 +2771,7 @@ fn negamax_body(
                 picker.bufs.unscored_quiets.clear();
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
-                let lmp_limit = match depth {
-                    1 => engine.search_params.lmp_limit_d1,
-                    2 => engine.search_params.lmp_limit_d2,
-                    3 => engine.search_params.lmp_limit_d3,
-                    _ => usize::MAX,
-                };
-                if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                if best <= -(MATE_SCORE - 1000) || idx < move_limit.max(1) {
                     best = best.max(node_futility);
                 }
             }
@@ -2662,6 +2886,12 @@ fn negamax_body(
                 0
             };
 
+        // What the child may want to know of this move. After any singular
+        // verification of it, which re-enters this ply.
+        if switches::need_arrivals() && ply + 1 < MAX_PLY {
+            let history = (quiet && !in_check).then_some(coupled_history);
+            search.arrivals[ply + 1] = Arrival { quiet, threats, own: node_row, history };
+        }
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2669,14 +2899,21 @@ fn negamax_body(
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
-            && depth <= 3
+            && depth <= switches::lmp_max_depth()
             && best > -(MATE_SCORE - 1000)
         {
-            let mut limit = match depth {
-                1 => engine.search_params.lmp_limit_d1,
-                2 => engine.search_params.lmp_limit_d2,
-                _ => engine.search_params.lmp_limit_d3,
-            };
+            let mut limit = move_limit;
+            if COUNTING {
+                let p = &engine.search_params;
+                let plain = [p.lmp_limit_d1, p.lmp_limit_d2, p.lmp_limit_d3].get((depth - 1).max(0) as usize).copied().unwrap_or(usize::MAX);
+                hit(Rule::LmpAsked);
+                switches::add(Rule::LmpAskedImproving, improving as i64);
+                if depth > 3 && idx >= limit.max(1) {
+                    hit(Rule::LmpDeep);
+                } else if (idx >= limit.max(1)) != (idx >= plain.max(1)) {
+                    hit(Rule::LmpImproving);
+                }
+            }
             // Good history lets a quiet through the move-count gate later, bad
             // history closes it sooner: LmpHistMul16 / 16 moves per HIST_UNIT.
             if crate::tunables::lmp_hist_mul_16() != 0 {
@@ -2797,6 +3034,9 @@ fn negamax_body(
             }
         }
         let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
+        if on::lmr_slow_refute() && ply + 1 < MAX_PLY {
+            search.late_reply[ply + 1] = false;
+        }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
@@ -2854,10 +3094,33 @@ fn negamax_body(
                     was_pv: tt_pv && !pv_node,
                     improving,
                     // The child evaluates itself from the same cache entry anyway.
-                    near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    near_alpha: !gives_check && {
+                        let mut child = engine.eval_cache.eval(board, child_key);
+                        // As the child will correct it, and as alpha was.
+                        if on::lmr_child_corr() {
+                            let mut idx = CorrIdx::new(board, Some(mv));
+                            if on::corr_pair() {
+                                idx.pair = search.pair_after(ply, idx.cont);
+                            }
+                            child = corrected_eval(engine, &idx, scale_static_eval(board, child, &engine.search_params));
+                        }
+                        -child > alpha - crate::tunables::lmr_child_eval_margin()
+                    },
+                    tt_capture,
+                    slow_refute,
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let base = engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN;
+                if COUNTING {
+                    let raw = -engine.eval_cache.eval(board, child_key);
+                    late.count(base, depth, &engine.search_params, !gives_check && raw > alpha - crate::tunables::lmr_child_eval_margin());
+                }
+                whole_plies(late.reduction(base, depth, &engine.search_params), depth)
+            } else if quiet && in_check && !prune_exempt {
+                let r = switches::evasion_reduction(depth, idx, &engine.search_params);
+                if r > 0 {
+                    hit(Rule::LmrEvasion);
+                }
+                r
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
@@ -2943,6 +3206,9 @@ fn negamax_body(
             return 0;
         }
 
+        if on::lmr_slow_refute() && ply + 1 < MAX_PLY {
+            slow_refute |= search.late_reply[ply + 1];
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -2951,6 +3217,9 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if on::lmr_slow_refute() && excluded.is_none() {
+                search.late_reply[ply] = idx > 0;
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -2978,6 +3247,14 @@ fn negamax_body(
                 apply_history_delta(engine, side, threats, mv, bonus);
                 apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);
                 apply_pawn_history_delta(engine, board, pawn_slot, mv, bonus);
+                if switches::need_tables() {
+                    if let Some(tables) = &mut engine.rule_tables {
+                        tables.learn(board, own_row, ply, mv, bonus, cont_bonus);
+                        for tried in picker.bufs.quiets_tried.iter().copied().filter(|&tried| tried != mv) {
+                            tables.learn(board, own_row, ply, tried, -malus, -cont_malus);
+                        }
+                    }
+                }
                 for tried in picker.bufs.quiets_tried.iter().copied() {
                     if tried != mv {
                         apply_history_delta(engine, side, threats, tried, -malus);
@@ -3147,8 +3424,9 @@ fn quiescence(
     }
 
     let in_check = handoff.map_or_else(|| board.is_in_check(board.side_to_move), |h| h.in_check);
+    search.enter_line(board, prev_move, ply);
     let mut best_move = None;
-    let corr_idx = (!in_check).then(|| CorrIdx::new(board, prev_move));
+    let corr_idx = (!in_check).then(|| search.corr_idx(board, prev_move, ply));
     let raw_static_eval = corr_idx.map(|ci| {
         engine.corr.prefetch(&ci);
         tt_entry
@@ -3159,7 +3437,7 @@ fn quiescence(
     let static_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
-        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+        .map(|(raw, ci)| tt_refine_eval(tt_entry, corrected_eval(engine, &ci, raw), ply, board.halfmove_clock));
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3864,6 +4142,7 @@ mod tests {
     const PLAIN: LateQuiet = LateQuiet {
         extra: false, gives_check: false, history: 0, cut_node: false,
         pv_node: false, was_pv: false, improving: true, near_alpha: false,
+        tt_capture: false, slow_refute: false,
     };
 
     #[test]

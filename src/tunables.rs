@@ -6,6 +6,11 @@
 //! sets, and the `uci` command lists them as spin options, so
 //! `.github/workflows/spsa.yml` can tune them like the regular options.
 //!
+//! In test builds the values can be set as well, for the calling thread only,
+//! and an environment variable of an option's name sets its starting value, so
+//! any search test can be run with a rule on:
+//! `OnLmpDeep=1000 cargo test --release search::rules`.
+//!
 //! LMR adjustments are in 1/1024 ply (LMR_ONE = one ply): SPSA can move them by
 //! fractions of a ply, and the reduction is rounded once at the end.
 
@@ -14,10 +19,11 @@ pub(crate) const LMR_ONE: i32 = 1024;
 
 macro_rules! tunables {
     ($($name:ident, $uci:literal, $default:expr, $min:expr, $max:expr;)*) => {
-        #[cfg(not(feature = "tune"))]
+        #[cfg(not(any(test, feature = "tune")))]
         mod imp {
             $(
                 #[inline(always)]
+                #[allow(dead_code)] // OnNothing
                 pub(crate) fn $name() -> i32 {
                     $default
                 }
@@ -30,24 +36,44 @@ macro_rules! tunables {
             }
         }
 
-        #[cfg(feature = "tune")]
+        #[cfg(any(test, feature = "tune"))]
         mod imp {
+            #[cfg(not(test))]
             #[allow(non_upper_case_globals)]
             mod cell {
-                use std::sync::atomic::AtomicI32;
-                $(pub(crate) static $name: AtomicI32 = AtomicI32::new($default);)*
+                use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+                pub(super) struct Setting(AtomicI32);
+                impl Setting {
+                    #[inline(always)]
+                    pub(super) fn get(&self) -> i32 {
+                        self.0.load(Relaxed)
+                    }
+                    pub(super) fn set(&self, value: i32) {
+                        self.0.store(value, Relaxed)
+                    }
+                }
+                $(pub(super) static $name: Setting = Setting(AtomicI32::new($default));)*
+            }
+            #[cfg(test)]
+            #[allow(non_upper_case_globals)]
+            mod cell {
+                thread_local! {
+                    $(pub(super) static $name: std::cell::Cell<i32> = std::cell::Cell::new(
+                        std::env::var($uci).map_or($default, |v| v.parse().unwrap()));)*
+                }
             }
             $(
                 #[inline(always)]
+                #[allow(dead_code)] // OnNothing
                 pub(crate) fn $name() -> i32 {
-                    cell::$name.load(std::sync::atomic::Ordering::Relaxed)
+                    cell::$name.get()
                 }
             )*
             /// `name` is the UCI name in lower case; returns whether it was ours.
             pub(crate) fn set(name: &str, value: i32) -> bool {
                 $(
                     if name == $uci.to_ascii_lowercase() {
-                        cell::$name.store(value.clamp($min, $max), std::sync::atomic::Ordering::Relaxed);
+                        cell::$name.set(value.clamp($min, $max));
                         return true;
                     }
                 )*
@@ -175,6 +201,8 @@ tunables! {
     corr_weight_nonpawn, "CorrWeightNonPawn", 50, 0, 256;
     corr_weight_minor, "CorrWeightMinor", 47, 0, 256;
     corr_weight_cont, "CorrWeightCont", 42, 0, 256;
+    // All of these weights together, in percent.
+    corr_scale_pct, "CorrScalePct", 100, 0, 200;
     // Capture history: ordering divisor (vs 16 * SEE) and the capture SEE prune's shift divisor.
     capture_history_div, "CaptureHistoryDiv", 8, 2, 32;
     // Extra weight of capture history among captures that do not lose material (0 = as before). One unit of history times
@@ -203,6 +231,62 @@ tunables! {
     lmr_hist_continuous, "LmrHistContinuous", 0, 0, 1;
     lmr_hist_mul_1024, "LmrHistMul1024", 1024, -512, 3072;
     lmr_hist_offset_1024, "LmrHistOffset1024", 288, -1024, 2048;
+
+    // ---- The package of small rules (31 Dec; src/switches.rs says what each does and in which
+    // order they apply). A rule is on from 500 up, so that a match can play its two ends, 0 and
+    // 1000, whatever the tuner adds in between; its size is a number of its own.
+    on_lmp_deep, "OnLmpDeep", 0, 0, 1000;
+    // Moves per ply beyond depth 3 on top of LmpLimitD3.
+    lmp_deep_step, "LmpDeepStep", 5, 3, 31;
+    on_lmr_evasion, "OnLmrEvasion", 0, 0, 1000;
+    // Plies taken off a late quiet evasion; one gives back the check extension.
+    lmr_evasion, "LmrEvasion", 1, 0, 3;
+    on_followup, "OnFollowup", 0, 0, 1000;
+    // Weight in the order of quiets, in % of the table's value; size of its updates, in % of the
+    // continuation history's.
+    followup_order_pct, "FollowupOrderPct", 100, 0, 200;
+    followup_update_pct, "FollowupUpdatePct", 100, 0, 300;
+    on_eval_hist, "OnEvalHist", 0, 0, 1000;
+    // Update of the last quiet move = gain in cp * Mul16 / 16 + Offset, within +-Max. The offset
+    // makes the mean update nil (31 Dec: the mean gain is about -140 cp, a move costs its side the turn).
+    eval_hist_mul_16, "EvalHistMul16", 32, 0, 64;
+    eval_hist_offset, "EvalHistOffset", 275, -512, 512;
+    eval_hist_max, "EvalHistMax", 768, 0, 2048;
+    on_nmp_gap, "OnNmpGap", 0, 0, 1000;
+    // Points over beta for each further ply of null-move reduction.
+    nmp_gap_div, "NmpGapDiv", 200, 100, 400;
+    on_lmr_tt_capture, "OnLmrTtCapture", 0, 0, 1000;
+    // Reduction between nodes with and without a capturing table move, 1/1024 ply.
+    lmr_tt_capture_1024, "LmrTtCapture1024", 1024, -512, 1536;
+    on_lmp_improving, "OnLmpImproving", 0, 0, 1000;
+    // Move-count limits this many % lower when not improving, twice as much higher when improving.
+    lmp_improving_pct, "LmpImprovingPct", 16, -25, 60;
+    on_lmr_slow_refute, "OnLmrSlowRefute", 0, 0, 1000;
+    lmr_slow_refute_1024, "LmrSlowRefute1024", 512, 0, 1024;
+    on_tt_cut_credit, "OnTtCutCredit", 0, 0, 1000;
+    // In % of the bonus of a searched cutoff.
+    tt_cut_credit_pct, "TtCutCreditPct", 50, 0, 100;
+    on_corr_pair, "OnCorrPair", 0, 0, 1000;
+    corr_weight_pair, "CorrWeightPair", 64, 0, 128;
+    on_rfp_hist, "OnRfpHist", 0, 0, 1000;
+    // Margin += (h - Centre) * Mul / 16384 cp; Centre is the mean of h over the nodes that ask.
+    rfp_hist_mul, "RfpHistMul", 75, 0, 150;
+    rfp_hist_centre, "RfpHistCentre", -540, -4096, 4096;
+    on_lmr_child_corr, "OnLmrChildCorr", 0, 0, 1000;
+    on_quiet_sum, "OnQuietSum", 0, 0, 1000;
+    on_rfp_opp_worse, "OnRfpOppWorse", 0, 0, 1000;
+    // In % of the reverse futility margin.
+    rfp_opp_worse_pct, "RfpOppWorsePct", 25, 0, 50;
+    // The drop in cp that is usual (median of the moves that lead to these nodes).
+    rfp_opp_worse_drop, "RfpOppWorseDrop", 100, 0, 400;
+    on_low_ply, "OnLowPly", 0, 0, 1000;
+    low_ply_pct, "LowPlyPct", 100, 0, 200;
+    // Two rules of today's search, for the re-check: on, unlike the rest.
+    on_lmr_pv_node, "OnLmrPvNode", 1000, 0, 1000;
+    on_capture_win, "OnCaptureWin", 1000, 0, 1000;
+    // Checks of the method, not rules: a switch that does nothing, and one that halves the speed.
+    on_nothing, "OnNothing", 0, 0, 1000;
+    on_half_speed, "OnHalfSpeed", 0, 0, 1000;
 }
 
 #[cfg(test)]

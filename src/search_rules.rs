@@ -31,6 +31,10 @@ use std::sync::OnceLock;
 #[path = "search_rules_today.rs"]
 mod today;
 
+/// The rules that are off by default, one by one.
+#[path = "switches_tests.rs"]
+mod package;
+
 // ---- The recorder ----------------------------------------------------------
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
