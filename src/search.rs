@@ -2,6 +2,8 @@ use crate::picklist::{take_best, Kernel, QuietList, Scored, PICK_CAP, SCORED_CAP
 #[cfg(target_arch = "x86_64")]
 use crate::picklist::QuietInputs;
 use super::*;
+#[path = "hsum.rs"]
+pub(crate) mod hsum;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -892,6 +894,7 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    ply: usize,
 }
 
 impl Drop for MovePicker {
@@ -944,6 +947,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            ply: 0,
         };
 
         let b = &mut **picker.bufs;
@@ -993,6 +997,11 @@ impl MovePicker {
     /// Out of line: most calls of `next` do not come here.
     #[inline(never)]
     fn score_quiets(&mut self, board: &Board, engine: &EngineState) {
+        let node = hsum::Node { killers: self.killers, counter: self.counter_move, maps: &self.maps, threatened: self.threatened, escape: engine.search_params.threat_escape_bonus };
+        let b = &mut **self.bufs;
+        if hsum::score_lists(board, self.threats, self.prev_move, self.ply, &node, &mut b.unscored_quiets, &mut b.priority_quiets, &mut b.quiets) {
+            return;
+        }
         self.score_quiets_with(board, engine, Kernel::best());
     }
 
@@ -2173,6 +2182,7 @@ fn negamax_body(
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
     }
+    hsum::enter(board, ply, prev_move);
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
         cold_path();
@@ -2490,6 +2500,8 @@ fn negamax_body(
         &mut search.move_buf,
     );
 
+    picker.ply = ply;
+    let mut hs_id = None;
     prefetch_captures(key, board, &picker, engine);
 
     let threats = picker.threats;
@@ -2541,6 +2553,10 @@ fn negamax_body(
         let Some((mv, stage)) = picker.next(board, engine) else {
             break;
         };
+        if hsum::fresh() && excluded.is_none() && beta - alpha == 1 && matches!(stage, Stage::PriorityQuiet | Stage::Quiet) {
+            let node = hsum::Node { killers, counter: counter_move, maps: &picker.maps, threatened: picker.threatened, escape: engine.search_params.threat_escape_bonus };
+            hs_id = hsum::sample(board, depth, beta, ply, search, engine, rep_stack, key, cut_node, threats, &node, mv);
+        }
         if Some(mv) == excluded {
             cold_path();
             continue;
@@ -2783,6 +2799,11 @@ fn negamax_body(
             }
         }
         let early = if soon { early } else { prefetch_child(key, board, mv, engine) };
+        let today = quiet_history > 0 || quiet_continuation > 0;
+        let hs_good = quiet && hsum::good_history(board, threats, ply, mv, today);
+        if quiet && !prune_exempt && !in_check && depth >= engine.search_params.lmr_min_depth && idx >= engine.search_params.lmr_min_move_index {
+            hsum::late(board, threats, ply, mv, today);
+        }
         let undo = board.make_move(mv);
         let child_key = prefetched_child_key(early, key, board, mv, undo, engine);
         if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
@@ -2826,7 +2847,7 @@ fn negamax_body(
                 } else if crate::tunables::lmr_hist_continuous() != 0 {
                     crate::tunables::lmr_hist_offset_1024()
                         + coupled_history * crate::tunables::lmr_hist_mul_1024() / HIST_UNIT
-                } else if quiet_history > 0 || quiet_continuation > 0 {
+                } else if hs_good {
                     crate::tunables::lmr_priority_1024()
                 } else {
                     0
@@ -2960,6 +2981,10 @@ fn negamax_body(
                 if search.killers[ply][0] != Some(mv) {
                     search.killers[ply][1] = search.killers[ply][0];
                     search.killers[ply][0] = Some(mv);
+                }
+                hsum::learn(board, threats, ply, mv, &picker.bufs.quiets_tried, bonus);
+                if let Some(id) = hs_id {
+                    hsum::outcome(id, picker.bufs.quiets_tried.len());
                 }
                 apply_history_delta(engine, side, threats, mv, bonus);
                 apply_continuation_history_delta(engine, board, prev_move, mv, cont_bonus);

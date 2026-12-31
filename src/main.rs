@@ -1362,6 +1362,7 @@ impl EngineState {
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
         self.searches_since_decay = 0;
+        search::hsum::each_table(|e| *e = 0);
     }
 
     fn set_book_style(&mut self, style: BookStyle) {
@@ -1395,6 +1396,7 @@ impl EngineState {
         for e in cont.iter_mut() {
             *e /= 2;
         }
+        search::hsum::each_table(|e| *e /= 2);
         for e in self.capture_history.as_flattened_mut().as_flattened_mut().as_flattened_mut() {
             *e /= 2;
         }
@@ -1573,6 +1575,10 @@ fn uci_main() {
             }
             println!("readyok");
             flush_stdout();
+            continue;
+        }
+        if cmd.starts_with("hist ") {
+            search::hsum::command(cmd);
             continue;
         }
         if cmd == "ucinewgame" {
