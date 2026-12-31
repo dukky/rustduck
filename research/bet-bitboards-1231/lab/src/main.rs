@@ -177,6 +177,8 @@ fn build(task: &str, r: &[Rec]) -> Task {
     Task { y, cheap: c, src: mk(None), shuf: mk(Some(&q)), lits, steps: !moves, w, rank, today, cost }
 }
 
+fn shuf_copy(s: &Src) -> Src { match s { Src::Moves { t, f, k } => Src::Moves { t: t.clone(), f: f.clone(), k: k.clone() }, Src::Boards { m, reg } => Src::Boards { m: m.clone(), reg: reg.clone() } } }
+
 fn lit_cols(s: &Src, lits: &[u8], c: &mut Cols) {
     match s {
         Src::Moves { t, f, .. } => for &l in lits { c.bits(&format!("to:{}", NAMES[l as usize]), t[l as usize].clone()); c.bits(&format!("from:{}", NAMES[l as usize]), f[l as usize].clone()) },
@@ -236,7 +238,7 @@ fn main() {
     }
     let pool = |s: Src| Pool { src: s, lits: lits.clone(), steps, apart };
     let trunc = |p: &mut Pool| match &mut p.src { Src::Moves { t, .. } => t.truncate(L), Src::Boards { m, .. } => m.truncate(L) };
-    let many = std::env::var("LAB_N").map_or(64, |v| v.parse().unwrap()); let mut p = pool(src); p.apart = apart;
+    let many = std::env::var("LAB_N").map_or(64, |v| v.parse().unwrap()); let mut p = pool(if std::env::var("LAB_SHUF").is_ok() { println!("CIRCUITS FROM OTHER POSITIONS (control)"); shuf_copy(&shuf) } else { src }); p.apart = apart;
     if only.contains(&"cost") {
         // Order by chance of a cut for its price: gates for the log of the price too.
         let mut m = cost.clone(); let mut i = 0; while i < n { let mut j = i + 1; while j < n && y.grp[j] == y.grp[i] { j += 1 } let a = cost[i..j].iter().sum::<f32>() / (j - i) as f32; for k in i..j { m[k] -= a } i = j }
@@ -258,7 +260,12 @@ fn main() {
     }
     if only.contains(&"soft") { if let Src::Moves { t, f, k } = &p.src { let c: Vec<&Vec<u8>> = lits.iter().map(|&l| &t[l as usize]).chain(lits.iter().map(|&l| &f[l as usize])).chain(k).collect(); soft::run(&y, &cs, &c, 4) } }
     if only.contains(&"circ") {
-        let (g, wt) = p.grow(&y, &cs, many, false, &[8, 24, 64], 1, |k, s| report(&format!("circ-{k}"), &y, s));
+        let mut last = cs.clone(); let (g, wt) = p.grow(&y, &cs, many, false, &[8, 24, 64, many], 1, |k, s| { report(&format!("circ-{k}"), &y, s); last = s.to_vec() });
+        if apart && y.loss == Loss::Logit {
+            let mut v: Vec<(f32, f32)> = (0..n).filter(|&i| y.part[i] == 2).map(|i| (last[i], w[i])).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); let all: f32 = v.iter().map(|x| x.1).sum(); let mut c = 0.0; let mut j = 0;
+            for lim in [0.002, 0.005, 0.01, 0.02, 0.05] { while j < v.len() && c + v[j].1 <= lim * all { c += v[j].1; j += 1 } println!("threshold {:.0} loses {}% of the good, drops {:.1}% of all", 100.0 * v[j.min(v.len() - 1)].0, lim * 100.0, 100.0 * j as f64 / v.len() as f64) }
+            for q in [0.5, 0.7, 0.8, 0.9, 0.95, 0.98] { println!("quantile {q}: {:.0}", 100.0 * v[(q * v.len() as f64) as usize].0) }
+        }
         for (i, g) in g.iter().enumerate() { println!("  g{i} {:+.3} {}", wt[i], g.show()) } println!("  const {:+.3}", wt[g.len()]);
         if let Ok(o) = std::env::var("LAB_OUT") { let mut t = format!("B{}\nC {:.5}\n", base_w.iter().map(|w| format!(" {w:.5}")).collect::<String>(), wt[g.len()] + base_w.last().unwrap_or(&0.0)); for (i, g) in g.iter().enumerate() { t += &format!("G {:.5} {} {} {}{}\n", wt[i], g.tab, g.view, g.region, g.i.iter().map(|i| format!(" {} {} {}", i.lit, i.step, i.place)).collect::<String>()) } std::fs::write(o, t).unwrap() }
  trunc(&mut p);
