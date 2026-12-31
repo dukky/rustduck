@@ -582,8 +582,9 @@ fn a_stored_move_is_a_legal_move() {
 fn a_stored_bound_says_truthfully_what_the_node_found() {
     every_node(|t, id, n| {
         let Some(e) = n.left.filter(|e| !same_entry(n.entry, Some(*e))) else { return false };
-        // A draw by repetition belongs to the path, not to the position.
-        if n.score == 0 || n.excluded.is_some() || t.nodes[id].children.iter().any(|&c| t.nodes[c].ply == n.ply && t.nodes[c].score == 0) {
+        // A draw by repetition belongs to the path, not to the position, and
+        // close to move fifty no ordinary score is kept.
+        if n.score == 0 || n.position.clock >= crate::tt::SCORE_CLOCK && n.score.abs() < MATE_NEAR || n.excluded.is_some() || t.nodes[id].children.iter().any(|&c| t.nodes[c].ply == n.ply && t.nodes[c].score == 0) {
             return false;
         }
         assert_eq!(score_from_tt(e.score, n.ply), n.score, "{}", t.at(id));
@@ -860,6 +861,124 @@ fn the_hundredth_quiet_halfmove_draws_unless_it_mates() {
         assert_eq!(rig.negamax(1, -INF, INF, 2), 0, "nothing resets the clock");
         rig.set("6k1/5pp1/7p/8/8/8/7P/Q5K1 w - - 99 80");
         assert!(rig.negamax(4, -INF, INF, 2) > 200, "a pawn move does");
+    });
+}
+
+/// Lost and won side with no capture, pawn move or mate: at clock 99 the game
+/// is over, whatever the eval and the table say.
+const ONLY_QUIET: [&str; 2] = ["k7/8/8/8/8/8/7Q/7K b - -", "k7/8/8/8/8/8/7Q/7K w - -"];
+
+#[test]
+fn nothing_hides_that_every_move_is_the_hundredth_halfmove() {
+    big_stack(|| {
+        let mut rig = Rig::new(QUIET);
+        for fen in ONLY_QUIET {
+            for (alpha, beta) in [(-100, -99), (99, 100), (-1, 0), (0, 1), (-INF, INF)] {
+                // 0 is quiescence, called directly.
+                for depth in 0..=9 {
+                    let mut search = |rig: &mut Rig, clock| {
+                        rig.board.halfmove_clock = clock;
+                        rig.search = Search::new(None);
+                        if depth == 0 { rig.quiescence(alpha, beta, 1) } else { rig.negamax(depth, alpha, beta, 1) }
+                    };
+                    let what = format!("{fen} depth {depth} window ({alpha}, {beta})");
+                    rig.set(&format!("{fen} 0 80"));
+                    assert_eq!(search(&mut rig, 99), 0, "cold: {what}");
+                    let fresh = search(&mut rig, 0);
+                    assert!(fresh.abs() > 200, "a draw at 99 reached clock 0: {what}: {fresh}");
+                    assert_eq!(search(&mut rig, 99), 0, "warm: {what}");
+                    // Planted: any bound, of either sign, from a deep search.
+                    for bound in [Bound::Exact, Bound::Lower, Bound::Upper] {
+                        for told in [-TOLD, TOLD] {
+                            rig.store(30, told, 1, bound, None, false);
+                            assert_eq!(search(&mut rig, 99), 0, "planted {told}: {what}");
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// One halfmove earlier the search itself sees the draw, once it looks past
+/// the static rules, and may not leave it behind for an earlier clock.
+#[test]
+fn a_draw_two_halfmoves_away_is_found_and_stays_there() {
+    big_stack(|| {
+        let mut kept = 0;
+        let mut rig = Rig::new(QUIET);
+        for fen in ONLY_QUIET {
+            for warm in [false, true] {
+                rig.set(&format!("{fen} 0 80"));
+                let depth = RFP_MAX_DEPTH + 2;
+                if warm {
+                    rig.negamax(depth, -INF, INF, 1);
+                }
+                rig.board.halfmove_clock = 98;
+                for (alpha, beta) in [(-100, -99), (99, 100)] {
+                    let score = rig.negamax(depth, alpha, beta, 1);
+                    assert!(score.abs() < 99, "{fen} warm {warm}: {score}");
+                    if let (false, Some(left)) = (warm, rig.engine.tt.probe(rig.key())) {
+                        assert!(left.bound == Bound::Upper && left.score == MATE_SCORE);
+                        assert!(left.static_eval().is_some(), "the eval is kept");
+                        kept += 1;
+                    }
+                }
+                rig.board.halfmove_clock = 0;
+                for (alpha, beta) in [(-100, -99), (99, 100)] {
+                    assert!(rig.negamax(depth, alpha, beta, 1).abs() > 200, "{fen} warm {warm}");
+                }
+            }
+        }
+        assert!(kept > 0);
+    });
+}
+
+#[test]
+fn the_last_halfmove_keeps_mates_stalemates_captures_and_pawn_moves() {
+    big_stack(|| {
+        let mut rig = Rig::new(QUIET);
+        let mut scores = |fen: &str, alpha: i32, beta: i32| {
+            let mut got = Vec::new();
+            for depth in 0..=6 {
+                for told in [None, Some(-TOLD), Some(TOLD)] {
+                    rig.set(fen);
+                    if let Some(told) = told {
+                        rig.store(30, told, 1, Bound::Exact, None, false);
+                    }
+                    got.push(if depth == 0 { rig.quiescence(alpha, beta, 1) } else { rig.negamax(depth, alpha, beta, 1) });
+                }
+            }
+            got
+        };
+        let lost = "k7/8/8/8/8/p7/7Q/7K b - - 99 80";
+        for (alpha, beta) in [(-100, -99), (99, 100), (-INF, INF)] {
+            for (fen, exact) in [
+                // A quiet mate on the hundredth halfmove; also beside a pawn move.
+                ("6k1/5ppp/8/8/8/8/8/Q5K1 w - - 99 80", -mated(2)),
+                ("6k1/5ppp/8/8/8/8/5PPP/Q5K1 w - - 99 80", -mated(2)),
+                // Stalemate and mate on the board already.
+                ("k7/2Q5/2K5/8/8/8/8/8 b - - 99 80", 0),
+                ("k7/1Q6/2K5/8/8/8/8/8 b - - 99 80", mated(1)),
+            ] {
+                assert!(scores(fen, alpha, beta).iter().all(|&s| s == exact), "{fen} ({alpha}, {beta})");
+            }
+            // The lost side can draw by a king move, though it has a pawn too.
+            assert!(scores(lost, alpha, beta).iter().all(|&s| s >= 0 || s <= alpha && alpha >= 0), "{lost} ({alpha}, {beta})");
+            // The won side plays on by a pawn move, or by taking the queen.
+            for won in ["6k1/5pp1/7p/8/8/8/7P/Q5K1 w - - 99 80", "3q2k1/5ppp/8/8/8/8/8/3Q2K1 w - - 99 80"] {
+                assert!(scores(won, alpha, beta).iter().skip(6).all(|&s| s > 99 || s >= beta), "{won} ({alpha}, {beta})");
+            }
+        }
+        // The move left out of a singular test does not count.
+        let mut with = |fen: &str, out: &str| {
+            rig.set(fen);
+            rig.search.excluded[1] = parse_uci_move(&mut rig.board, out);
+            assert!(rig.search.excluded[1].is_some());
+            rig.negamax(3, -INF, INF, 1)
+        };
+        assert_eq!(with(lost, "a3a2"), 0);
+        assert_eq!(with("6k1/5ppp/8/8/8/8/8/Q5K1 w - - 99 80", "a1a8"), 0);
     });
 }
 
