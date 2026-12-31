@@ -54,4 +54,7 @@ If it passes: the equal-time test, games with one clock and one of 8 threads as 
 - *Planted:* in 5% of the decisions the `full` effect is replaced by a real one, the same position's move at 200,000 nodes against that at 50,000; reading 2 must rise clear of its old value.
 - It is set beside: perfect reductions +94 Elo, none of it captured; the fitted pruning rule that saved 37.8% of the nodes and played worse.
 
-Machine: one small server, at most 8 hours.
+Machine: one small server, at most 14 hours (8 at first).
+
+**Added 20:35 UTC, before any result of the searches was looked at (owner: tests should be fair and not stop an idea for being marginal):** three verdicts. *Pass*: the bar. *Closed*: the upper end is below what would be useful (10% of the loss for A) and the planted effect was found and the control quiet.
+*Marginal*: anything between, or a real effect under the bar; it goes on to the next cheap step or names the sample that would settle it. The bars stay.
