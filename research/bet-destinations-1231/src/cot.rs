@@ -58,6 +58,11 @@ impl Net {
         let s = n.small(); let first: Vec<f32> = { let mut v = vec![0.0; s]; for k in 0..H1 { for i in 0..h { v[k * (h + nc) + i] = u() * 0.3 } } let o = H1 * (h + nc); for b in &mut v[o..o + 15] { *b = 0.4 } for w in &mut v[o + H1..o + H1 + H2 * 15] { *w = u() * 0.3 } let o = o + H1 + H2 * 15; for w in &mut v[o..o + H2] { *w = 0.3 } for w in &mut v[o + H2..o + 2 * H2] { *w = u() * 0.2 } v };
         for b in 0..B8 { n.w[(ROWS + 1) * h + b * s..][..s].copy_from_slice(&first) } n
     }
+    /// Starts from another net of the same width; what it has not (its counts) starts at zero.
+    fn from(&mut self, o: &Net) {
+        assert_eq!(self.h, o.h); let h = self.h; let ft = (ROWS + 1) * h; self.w[..ft].copy_from_slice(&o.w[..ft]); let (a, b, n, m) = (self.small(), o.small(), h + self.nc, h + o.nc);
+        for q in 0..B8 { let (d, s) = (&mut self.w[ft + q * a..][..a], &o.w[ft + q * b..][..b]); for k in 0..H1 { d[k * n..][..n].fill(0.0); let c = h + self.nc.min(o.nc); d[k * n..][..c].copy_from_slice(&s[k * m..][..c]) } d[H1 * n..].copy_from_slice(&s[H1 * m..]) }
+    }
     /// Output in logits; with `g`, adds the gradient of (sigmoid(out) - t)^2 to it.
     fn pass(&self, p: &Pos, c: &[f32], t: f32, k: &mut Work, g: Option<&mut [f32]>) -> f32 {
         let (h, half, n) = (self.h, self.h / 2, self.h + self.nc);
@@ -117,7 +122,9 @@ pub fn run(a: &[String]) {
         let t0 = std::time::Instant::now(); let mut arm = Arm { rel: false, cs: vec![], broken: vec![] }; let file = |n: &str| std::fs::read_to_string(format!("{dir}/{n}.combos")).unwrap().lines().map(parse).collect::<Vec<_>>();
         for w in spec.split('+') { match w { "pst" => (), "rel" => arm.rel = true, "mob" => arm.cs.extend((0..9).filter(|&i| i != 6).map(single)), "fixed" => arm.cs.extend(std::fs::read_to_string("fixed.txt").unwrap().lines().filter(|l| !l.starts_with('#')).map(parse)),
             w => match w.split_once('=') { Some(("file", n)) => arm.cs.extend(file(n)), Some(("broken", n)) => arm.broken.extend(file(n)), _ => panic!("{w}") } } }
-        let nc = arm.nc(); let mut net = Net::new(h, nc, seed); let len = net.w.len(); let (mut m1, mut m2) = (vec![0f32; len], vec![0f32; len]); let mut gs: Vec<Vec<f32>> = (0..th).map(|_| vec![0f32; len]).collect();
+        let nc = arm.nc(); let mut net = Net::new(h, nc, seed); let warm = std::env::var("WARM").ok();
+        if let Some(f) = &warm { let b = std::fs::read(format!("{dir}/{f}.net")).unwrap(); let w: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(); let mut o = Net { h, nc: 0, w: vec![] }; while (ROWS + 1) * h + B8 * o.small() < w.len() { o.nc += 12 } assert_eq!((ROWS + 1) * h + B8 * o.small(), w.len()); o.w = w; net.from(&o) }
+        let len = net.w.len(); let (mut m1, mut m2) = (vec![0f32; len], vec![0f32; len]); let mut gs: Vec<Vec<f32>> = (0..th).map(|_| vec![0f32; len]).collect();
         let steps = fit.len() / B * ep; let used = if arm.rel { len } else { 0 };
         let test_loss = |net: &Net| -> f64 { let mut k = net.work(); let mut c = vec![0f32; nc]; test.iter().step_by(8).map(|(r, _)| { let p = to_pos(r); rows(&p, &t, arm.rel, &mut k.f); arm.extra(&p, &mut c); ((sg(net.pass(&p, &c, 0.0, &mut k, None)) - sg(score(r) / SCALE)) as f64).powi(2) }).sum::<f64>() / test.len().div_ceil(8) as f64 };
         for step in 0..steps {
@@ -126,7 +133,7 @@ pub fn run(a: &[String]) {
                 let mut k = net.work(); let mut c = vec![0f32; nc];
                 for &i in &ix[b0 + B * q / th..b0 + B * (q + 1) / th] { let r = &fit[i as usize]; let p = to_pos(r); rows(&p, t, arm.rel, &mut k.f); arm.extra(&p, &mut c); net.pass(&p, &c, sg(score(r) / SCALE), &mut k, Some(g)); }
             }); });
-            let x = step as f32 / steps as f32; let lr = 1.5e-3 * (0.5 + 0.5 * (std::f32::consts::PI * x).cos()).max(0.01) * (step as f32 / 100.0).min(1.0); let (c1, c2) = (1.0 / (1.0 - 0.9f32.powi(step as i32 + 1)), 1.0 / (1.0 - 0.999f32.powi(step as i32 + 1)));
+            let x = step as f32 / steps as f32; let lr = env("LR", 1500) as f32 * 1e-6 * (0.5 + 0.5 * (std::f32::consts::PI * x).cos()).max(0.01) * (step as f32 / 100.0).min(1.0); let (c1, c2) = (1.0 / (1.0 - 0.9f32.powi(step as i32 + 1)), 1.0 / (1.0 - 0.999f32.powi(step as i32 + 1)));
             // Rows of relations stay zero in nets without them: skipped.
             let skip = PIECE * h..ROWS * h; let (g0, more) = gs.split_first_mut().unwrap();
             for r in if used == 0 { vec![0..skip.start, skip.end..len] } else { vec![0..len] } {
@@ -135,7 +142,8 @@ pub fn run(a: &[String]) {
             }
             if (step + 1) % (steps / 4) == 0 { println!("  {spec} {}/4: test x1e4 {:.4}, {} s", (step + 1) / (steps / 4), 1e4 * test_loss(&net), t0.elapsed().as_secs()); let _ = std::io::stdout().flush(); }
         }
-        let name_ = format!("{spec}.h{h}.s{seed}");
+        let name_ = format!("{spec}.h{h}.s{seed}{}", std::env::var("TAG").unwrap_or_default());
+        if std::env::var("SAVE").is_ok() { std::fs::write(format!("{dir}/{name_}.net"), net.w.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap() }
         let out = |n: &str, it: &mut dyn Iterator<Item = Pos>| { let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{name_}.{n}")).unwrap()); let mut k = net.work(); let mut c = vec![0f32; nc]; for p in it { rows(&p, &t, arm.rel, &mut k.f); arm.extra(&p, &mut c); writeln!(f, "{:.2}", net.pass(&p, &c, 0.0, &mut k, None) * SCALE).unwrap() } };
         out("J", &mut jj.iter().map(|x| x.1)); out("N", &mut nn.iter().map(|x| x.1)); out("T", &mut test.iter().map(|x| to_pos(&x.0)));
         if std::env::var("CHOOSE").is_ok() {

@@ -33,6 +33,8 @@ Bar: worth a training run of its own if at about equal nanoseconds a circuit has
 - *It can see* if `rel` beats `pst` by at least 8% on J (lower end 4) and 3% on T. The yardstick is this **relation step** on T, which was worth 56 to 80 Elo at fixed nodes in real nets.
 - **PASS:** the better learned arm over `rel` gains at least 20% of the relation step on T (lower end above 10%), at least 1.5 times what `mob` gains, more than `broken` with the lower end above 0, and is not worse on J. **CLOSED:** the upper end on T below 10% of the step (about 6 to 8 Elo before the cost in time) and J's estimate under 2%. **MARGINAL:** between.
 
+**How the small nets are trained (21:50 UTC; only `pst` and half of a `rel` had been seen: at half way `rel` was 2.3% ahead on T, after lying behind at a quarter).** Many new rows learning at once throw a young net back, so arms are not trained from nothing. Each seed trains one `rel` and one `pst` net from nothing (two passes); then **all arms go on from that `rel` net**, their counts starting at weight zero, for one more pass of 20 million positions in another order, half the learning rate, everything trainable. `rel` going on alone is the base. The relation step is `pst` against `rel`, both gone on. This is also how an input would be added to the shipped net.
+
 # Rules fixed beforehand
 
 **The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.

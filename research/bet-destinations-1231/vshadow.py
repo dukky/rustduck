@@ -41,7 +41,7 @@ for u in sorted(used):
     if u == 'XF': o += '    let xf = V([1, 2, 3, 4, 9, 10, 11, 12].map(|i| if i < 8 { s[0].f[i] } else { s[1].f[i - 8].swap_bytes() }));\n'
     elif u == 'YF': o += '    let yf = V([1, 2, 3, 4, 9, 10, 11, 12].map(|i| if i < 8 { s[1].f[i] } else { s[0].f[i - 8].swap_bytes() }));\n'
     else: o += f'    let {n} = V::two({P[u]});\n'
-each = 'each[s][n[s] & 15] = a; n[s] += 1;' if used & {'Xover', 'Yover'} else ''
+each = 's.each[s.n & 15] = a; s.n += 1;' if used & {'Xover', 'Yover'} else ''
 code = open(__file__).read().split("'''RUST\n")[1].split("\nRUST'''")[0].replace('@G', str(G)).replace('@EACH', each).replace('@LITS', o).replace('@MASKS', '[' + ', '.join(x[0] for x in X) + ']')
 open(R + '/src/dest.rs', 'w').write(code)
 import subprocess, os
@@ -70,21 +70,21 @@ impl std::ops::Not for V { type Output = V; #[inline(always)] fn not(self) -> V 
 #[inline(always)] fn step_k(v: V) -> V { v.m(king) }
 #[inline(always)] fn step_n(v: V) -> V { v.m(|b| { let h1 = side1(b); let h2 = (b & !(A | A << 1)) >> 2 | (b & !(H | H >> 1)) << 2; h1 << 16 | h1 >> 16 | h2 << 8 | h2 >> 8 }) }
 #[inline(always)] fn m(x: [u64; 2], f: impl Fn(u64) -> u64) -> [u64; 2] { [f(x[0]), f(x[1])] }
-#[derive(Clone, Copy)] struct S { f: [u64; 6], all: u64, two: u64, each: [u64; 16], n: usize }
-/// Both sides' reach by kind, in one loop over all men but the pawns: one branch to guess, not ten.
-#[inline(always)] fn attacks(b: &BoardBB, att: &[u64; 64], codes: &[u8; 64]) -> [S; 2] {
-    let pawn = |u: u64| ((u & !A) >> 1, (u & !H) << 1); let (w, k) = (pawn(b.pieces[0][0] << 8), pawn(b.pieces[1][0] >> 8));
-    let mut f = [0u64; 16]; let mut all = [w.0 | w.1, k.0 | k.1]; let mut two = [w.0 & w.1, k.0 & k.1]; f[0] = all[0]; f[8] = all[1]; let (mut each, mut n) = ([[0u64; 16]; 2], [0usize; 2]);
-    let mut x = (b.occ[0] | b.occ[1]) & !(b.pieces[0][0] | b.pieces[1][0]);
-    while x != 0 { let q = x.trailing_zeros() as usize & 63; x &= x - 1; let (a, c) = (att[q], codes[q] as usize & 15); let s = c >> 3; f[c] |= a; two[s] |= all[s] & a; all[s] |= a; @EACH }
-    [0, 1].map(|s| S { f: std::array::from_fn(|i| f[8 * s + i]), all: all[s], two: two[s], each: each[s], n: n[s] })
+#[derive(Clone, Copy)] struct S { f: [u64; 8], all: u64, two: u64, each: [u64; 16], n: usize }
+/// A side's reach by kind, in one loop over its men but the pawns; what every man needs stays in registers.
+#[inline(always)] fn attacks(b: &BoardBB, att: &[u64; 64], codes: &[u8; 64], c: usize) -> S {
+    let p = &b.pieces[c]; let u = if c == 0 { p[0] << 8 } else { p[0] >> 8 }; let (l, r) = ((u & !A) >> 1, (u & !H) << 1);
+    let mut s = S { f: [0; 8], all: l | r, two: l & r, each: [0; 16], n: 0 }; let (mut all, mut two) = (s.all, s.two);
+    let mut x = b.occ[c] & !p[0];
+    while x != 0 { let q = x.trailing_zeros() as usize & 63; x &= x - 1; let a = att[q]; s.f[codes[q] as usize & 7] |= a; two |= all & a; all |= a; @EACH }
+    s.f[0] = l | r; s.all = all; s.two = two; s
 }
 #[inline(always)] fn over(s: &S, o: &S, occ: u64, k: u64) -> u64 { let once = s.all & !s.two; let duty = once & o.all & (occ & !k | king(k)); s.each[..s.n & 15].iter().fold(0, |m, a| { let d = a & duty; m | a & once & ((d & d.wrapping_sub(1) != 0) as u64).wrapping_neg() }) }
 #[repr(align(64))] struct Al<T>(T);
 static ROWS: Al<[i8; 1024 * G]> = Al([1; 1024 * G]);
 #[inline(never)]
 pub unsafe fn shadow(b: &BoardBB, att: &[u64; 64], codes: &[u8; 64], black: bool) {
-    let occ = b.occ[0] | b.occ[1]; let s = attacks(b, att, codes);
+    let occ = b.occ[0] | b.occ[1]; let s = [attacks(b, att, codes, 0), attacks(b, att, codes, 1)];
     if LEVEL < 2 { std::hint::black_box(&s); return }
     let k = [0, 1].map(|c| b.pieces[c][5].trailing_zeros() as usize & 63);
     #[inline(always)] fn pp(f: impl Fn(usize) -> u64) -> [u64; 2] { [f(0), f(1).swap_bytes()] }
