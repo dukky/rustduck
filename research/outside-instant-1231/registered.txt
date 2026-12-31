@@ -1,0 +1,13 @@
+Written before the first run, 31 December 2026.
+Toy: a tree of B moves a node, T plies, every move adds a random amount for its mover; the static value is the sum so far, the true value the minimax sum at ply T.
+Search: fail-soft null-window alpha-beta to depth d, children ordered by static value, a table inside one root search. All arms start from the same trees.
+Arms: plain (depths d and d+1, d+2: the line "more depth"); audit: whenever a node with at least K plies left has a verdict, the leaf whose static value was handed up
+is searched A plies deeper, its value replaced, and the node searched again until the verdict rests on a searched leaf (at most R times); random: the same number of
+leaf searches, on a leaf drawn from the ones the subtree visited, then the same re-search. Audit and re-search nodes are counted (charged) and also shown free.
+Measure: loss of the chosen root move in true value, against nodes. Paired over trees.
+Reading: the idea has a mechanism if, CHARGED, audit loses less than the plain line at the same number of nodes (interpolated in log nodes) with the 95% interval clear of zero,
+and less than random. If audit is on or above the plain line, the toy speaks against it and the document says so. The toy cannot give Elo.
+
+Second look, written after the first four runs (audit on or above the plain line in all; checks one ply deeper do harm) and before this one:
+the static value had no term for the side to move, so values from odd and even depths differ by a constant; our net has no such fault. Repeat with +0.71 for the mover
+(half the mean of the best of eight gains), new trees (seed 2), A 1 and 2, K 2 and 3. Same reading. This is the last run; no further variants.

@@ -1,0 +1,101 @@
+First look, no term for the side to move, seed 1 (d = 4; A = depth of the leaf check, K = least plies left)
+== d-A-K 4-1-2
+2500 trees
+d        loss 0.0848 nodes       404 audit share 0.00
+d+1      loss 0.0648 nodes      1333 audit share 0.00
+d+2      loss 0.0536 nodes      4470 audit share 0.00
+audit    loss 0.0964 nodes      1533 audit share 0.34
+random   loss 0.0914 nodes       793 audit share 0.49
+audit  minus plain line at equal nodes +0.0329 [+0.0251, +0.0411]
+random minus plain line at equal nodes +0.0179 [+0.0119, +0.0234]
+leaf searches free: nodes 1012 / 400, audit +0.0270, random +0.0066
+audit minus random, not at equal nodes +0.0050 [-0.0047, +0.0156]
+== d-A-K 4-2-2
+2500 trees
+d        loss 0.0848 nodes       404 audit share 0.00
+d+1      loss 0.0648 nodes      1333 audit share 0.00
+d+2      loss 0.0536 nodes      4470 audit share 0.00
+audit    loss 0.0693 nodes      1585 audit share 0.52
+random   loss 0.0869 nodes      1606 audit share 0.75
+audit  minus plain line at equal nodes +0.0062 [-0.0015, +0.0137]
+random minus plain line at equal nodes +0.0238 [+0.0152, +0.0322]
+leaf searches free: nodes 764 / 405, audit -0.0048, random +0.0021
+audit minus random, not at equal nodes -0.0175 [-0.0267, -0.0079]
+== d-A-K 4-2-3
+2500 trees
+d        loss 0.0848 nodes       404 audit share 0.00
+d+1      loss 0.0648 nodes      1333 audit share 0.00
+d+2      loss 0.0536 nodes      4470 audit share 0.00
+audit    loss 0.0755 nodes      1276 audit share 0.30
+random   loss 0.0881 nodes       721 audit share 0.42
+audit  minus plain line at equal nodes +0.0100 [+0.0009, +0.0185]
+random minus plain line at equal nodes +0.0130 [+0.0079, +0.0173]
+leaf searches free: nodes 881 / 402, audit +0.0038, random +0.0033
+audit minus random, not at equal nodes -0.0126 [-0.0221, -0.0031]
+== d-A-K 4-1-4
+2500 trees
+d        loss 0.0848 nodes       404 audit share 0.00
+d+1      loss 0.0648 nodes      1333 audit share 0.00
+d+2      loss 0.0536 nodes      4470 audit share 0.00
+audit    loss 0.0848 nodes       404 audit share 0.00
+random   loss 0.0848 nodes       404 audit share 0.00
+audit  minus plain line at equal nodes +0.0000 [+0.0000, +0.0000]
+random minus plain line at equal nodes +0.0000 [+0.0000, +0.0000]
+leaf searches free: nodes 404 / 404, audit +0.0000, random +0.0000
+audit minus random, not at equal nodes +0.0000 [+0.0000, +0.0000]
+
+Second look, +0.71 for the side to move, seed 2
+== A-K 1-2
+2500 trees
+d        loss 0.0850 nodes       409 audit share 0.00
+d+1      loss 0.0656 nodes      1321 audit share 0.00
+d+2      loss 0.0519 nodes      4487 audit share 0.00
+audit    loss 0.0805 nodes      1003 audit share 0.25
+random   loss 0.0858 nodes       815 audit share 0.49
+audit  minus plain line at equal nodes +0.0104 [+0.0049, +0.0167]
+random minus plain line at equal nodes +0.0123 [+0.0060, +0.0187]
+leaf searches free: nodes 750 / 411, audit +0.0056, random +0.0010
+audit minus random, not at equal nodes -0.0053 [-0.0138, +0.0042]
+== A-K 2-2
+2500 trees
+d        loss 0.0850 nodes       409 audit share 0.00
+d+1      loss 0.0656 nodes      1321 audit share 0.00
+d+2      loss 0.0519 nodes      4487 audit share 0.00
+audit    loss 0.0698 nodes      1591 audit share 0.52
+random   loss 0.0875 nodes      1639 audit share 0.75
+audit  minus plain line at equal nodes +0.0063 [-0.0009, +0.0139]
+random minus plain line at equal nodes +0.0244 [+0.0156, +0.0333]
+leaf searches free: nodes 768 / 413, audit -0.0047, random +0.0027
+audit minus random, not at equal nodes -0.0177 [-0.0272, -0.0085]
+== A-K 1-3
+2500 trees
+d        loss 0.0850 nodes       409 audit share 0.00
+d+1      loss 0.0656 nodes      1321 audit share 0.00
+d+2      loss 0.0519 nodes      4487 audit share 0.00
+audit    loss 0.0841 nodes       999 audit share 0.12
+random   loss 0.0847 nodes       517 audit share 0.19
+audit  minus plain line at equal nodes +0.0139 [+0.0074, +0.0214]
+random minus plain line at equal nodes +0.0036 [+0.0010, +0.0061]
+leaf searches free: nodes 870 / 409, audit +0.0116, random -0.0003
+audit minus random, not at equal nodes -0.0006 [-0.0094, +0.0085]
+== A-K 2-3
+2500 trees
+d        loss 0.0850 nodes       409 audit share 0.00
+d+1      loss 0.0656 nodes      1321 audit share 0.00
+d+2      loss 0.0519 nodes      4487 audit share 0.00
+audit    loss 0.0740 nodes      1303 audit share 0.29
+random   loss 0.0858 nodes       733 audit share 0.42
+audit  minus plain line at equal nodes +0.0082 [-0.0004, +0.0161]
+random minus plain line at equal nodes +0.0105 [+0.0059, +0.0152]
+leaf searches free: nodes 905 / 409, audit +0.0022, random +0.0008
+audit minus random, not at equal nodes -0.0118 [-0.0209, -0.0026]
+
+join.py
+4 and 4 facts,  64 products: error of the count 0.50
+4 and 4 facts, 128 products: error of the count 0.36
+4 and 4 facts, 256 products: error of the count 0.24
+4 and 4 facts, 512 products: error of the count 0.18
+8 and 10 facts,  64 products: error of the count 1.11
+8 and 10 facts, 128 products: error of the count 0.78
+8 and 10 facts, 256 products: error of the count 0.56
+8 and 10 facts, 512 products: error of the count 0.40
