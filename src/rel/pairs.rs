@@ -232,7 +232,8 @@ impl Clone for Cache {
 impl Cache {
     pub(crate) fn new(used: bool) -> Self {
         // SAFETY: all-zero is a valid `Entry`.
-        Cache { entries: unsafe { HugeBuf::zeroed(if used { 2 * KEPT } else { 0 }) }, last: [0, KEPT] }
+        let entries = unsafe { if used { crate::nnue::head::hot_table(2 * KEPT) } else { HugeBuf::zeroed(0) } };
+        Cache { entries, last: [0, KEPT] }
     }
 
     /// The sums of `p`, by perspective, whose squares are mirrored by `flips` (0 or 7). They stay as they are until the
@@ -248,7 +249,11 @@ impl Cache {
                 self.work_out(rows, p, persp, flips[persp], at);
             }
             self.last[persp] = at;
-            &self.entries[at].sum as *const Extra
+            let sum = &self.entries[at].sum as *const Extra;
+            // Finding the relations comes first, long enough to hide these loads.
+            prefetch(sum as *const u8);
+            prefetch((sum as *const u8).wrapping_add(COLS));
+            sum
         })
     }
 
