@@ -1935,6 +1935,24 @@ impl<L: Layout> NnueState<L> {
         s
     }
 
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+    pub(crate) fn rows(&self) -> Option<&crate::rel::Rows> {
+        self.net.rel.as_ref()
+    }
+    pub(crate) fn mirrors(&self) -> [bool; 2] {
+        let m = &self.stack.borrow()[self.top];
+        [0, 1].map(|p| m.ctx[p].flip != 0)
+    }
+    pub(crate) fn sums_now(&self) -> [crate::rel::Extra; 2] {
+        *self.rel.borrow().sums(self.top)
+    }
+    /// The value with these relation sums (by colour) in place of the position's.
+    pub(crate) fn with_sums(&self, board: &Board, r: &[crate::rel::Extra; 2]) -> i32 {
+        self.evaluate_with(board.side_to_move, board.bb.occ_all().count_ones(), Some(r))
+    }
+
     /// Whether this state evaluates with `net`.
     pub(crate) fn uses(&self, net: &Arc<Network>) -> bool {
         Arc::ptr_eq(&self.net, net)
@@ -1952,6 +1970,9 @@ impl<L: Layout> NnueState<L> {
         let stack = self.stack.get_mut();
         stack[0].valid.set(BOTH);
         stack[0].related.set(false);
+        if crate::bounded::on() {
+            crate::bounded::reset();
+        }
         self.accs.get_mut()[0] = Accumulator::refresh_with::<L>(&self.net, board);
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
@@ -1981,6 +2002,11 @@ impl<L: Layout> NnueState<L> {
     /// Called by `make_move` before the board changes.
     #[inline]
     pub(crate) fn push_move(&mut self, board: &Board, mv: Move) {
+        if crate::bounded::on() {
+            if let Some(rows) = self.rows() {
+                crate::bounded::push(rows, self.mirrors(), board, self.top);
+            }
+        }
         if crate::rel::ON && self.stack.get_mut()[self.top].strangers.get() >= 2 {
             self.relate_for_more(board);
         }

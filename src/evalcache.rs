@@ -99,6 +99,9 @@ impl EvalCache {
             Some(st) => nnue_for_side(board, st),
             None => eval_for_side_cached(board, &mut self.pawns),
         };
+        if crate::bounded::on() {
+            crate::bounded::missed(board, key, eval);
+        }
         if let Ok(e) = i16::try_from(eval) {
             *self.entries.at_mut(key) = Entry(Entry::tag(key) | e as u16 as u64);
         }

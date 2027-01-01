@@ -1875,6 +1875,9 @@ fn search_root(
         let raw = root_entry
             .and_then(|e| e.static_eval())
             .unwrap_or_else(|| engine.eval_cache.eval(board, key));
+        if crate::bounded::on() {
+            crate::bounded::wanted(board, key, 4, 0, 0, |_| false);
+        }
         let corr = engine.corr.apply(&CorrIdx::new(board, None), scale_static_eval(board, raw, &engine.search_params));
         tt_refine_eval(root_entry, corr, 0, board.halfmove_clock)
     };
@@ -2272,6 +2275,26 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    if let (true, Some(raw), Some(ci)) = (crate::bounded::on() && tt_entry.and_then(|e| e.static_eval()).is_none(), raw_static_eval, corr_idx) {
+        let eligible = excluded.is_none() && beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && beta.abs() < MATE_SCORE - 1000;
+        let (eng, before) = (&*engine, if ply >= 2 { search.static_evals[ply - 2] } else { NO_EVAL });
+        let full = if crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
+        let b = &*board;
+        let slack = move |r: i32| {
+            let se = tt_refine_eval(tt_entry, eng.corr.apply(&ci, scale_static_eval(b, raw - r, &eng.search_params)), ply, b.halfmove_clock);
+            let p = &eng.search_params;
+            let mut margin = match depth {
+                1 => p.reverse_futility_margin_d1,
+                2 => p.reverse_futility_margin_d2,
+                d => p.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+            };
+            if before != NO_EVAL && se > before {
+                margin -= margin / 4;
+            }
+            se - by_fullness(margin, full) - beta
+        };
+        crate::bounded::wanted(b, key, if eligible { 2 } else { 3 }, if eligible { crate::bounded::RFP } else { 0 }, slack(0), |r| slack(r) >= 0);
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2854,8 +2877,13 @@ fn negamax_body(
                     was_pv: tt_pv && !pv_node,
                     improving,
                     // The child evaluates itself from the same cache entry anyway.
-                    near_alpha: !gives_check
-                        && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    near_alpha: !gives_check && {
+                        let (v, bar) = (-engine.eval_cache.eval(board, child_key), alpha - crate::tunables::lmr_child_eval_margin());
+                        if crate::bounded::on() {
+                            crate::bounded::wanted(board, child_key, 0, crate::bounded::LOOK, v - bar, |r| (v - r > bar) == (v + r > bar));
+                        }
+                        v > bar
+                    },
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
@@ -3160,6 +3188,12 @@ fn quiescence(
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+
+    if let (true, Some(raw), Some(ci)) = (crate::bounded::on() && tt_entry.and_then(|e| e.static_eval()).is_none(), raw_static_eval, corr_idx) {
+        let (eng, b) = (&*engine, &*board);
+        let slack = move |r: i32| tt_refine_eval(tt_entry, eng.corr.apply(&ci, scale_static_eval(b, raw - r, &eng.search_params)), ply, b.halfmove_clock) - beta;
+        crate::bounded::wanted(b, key, 1, crate::bounded::SP, slack(0), |r| slack(r) >= 0);
+    }
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.

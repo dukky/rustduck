@@ -625,11 +625,16 @@ pub(crate) struct State {
     /// `[perspective][king on files e-h]`: the last position the side was rebuilt for, and its sums.
     entries: Box<[[(Extra, Seen); 2]; 2]>,
     lists: Box<Lists>,
+    /// `bounded`: updates, rows changed, sides rebuilt; and whether only to count, not to add.
+    pub(crate) count: [u64; 3],
+    only: bool,
 }
+/// `bounded`: the same counts of the real sums.
+pub(crate) static mut REAL: [u64; 3] = [0; 3];
 
 impl Clone for State {
     fn clone(&self) -> Self {
-        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new() }
+        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new(), count: self.count, only: self.only }
     }
 }
 
@@ -641,11 +646,17 @@ impl State {
             plies: unsafe { HugeBuf::zeroed(0) },
             entries: Box::new([[(Extra::ZERO, Seen::EMPTY); 2]; 2]),
             lists: Lists::new(),
+            count: [0; 3],
+            only: false,
         };
         if used {
             s.grow(8);
         }
         s
+    }
+
+    pub(crate) fn counting() -> Self {
+        State { only: true, ..Self::new(true) }
     }
 
     #[cold]
@@ -713,7 +724,12 @@ impl State {
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
-        if same != [false; 2] {
+        let counting = crate::bounded::on();
+        if counting {
+            self.count[0] += 1;
+            self.count[1] += same.iter().filter(|&&s| s).count() as u64 * l.n as u64;
+        }
+        if same != [false; 2] && !self.only {
             for p in 0..2 {
                 if same[p] {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
@@ -725,14 +741,23 @@ impl State {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l, rows);
-                unsafe {
+                if counting {
+                    self.count[1] += l.n as u64;
+                    self.count[2] += 1;
+                }
+                if !self.only {
+                    unsafe {
                     l.apply(rows, p, sum, sum);
                     (*ply).sum[p] = *sum;
+                    }
                 }
                 *seen = *new;
             }
         }
         unsafe { (*ply).last ^= 1 };
+        if counting && !self.only {
+            unsafe { REAL = self.count };
+        }
     }
 }
 

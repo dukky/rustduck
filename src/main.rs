@@ -1,5 +1,6 @@
 mod bitboard;
 mod book;
+mod bounded;
 mod cycle;
 mod datagen;
 mod emit;
@@ -1632,6 +1633,10 @@ fn uci_main() {
         }
         if cmd == "tbprobe" {
             syzygy::handle_tbprobe(&mut board, &engine);
+            continue;
+        }
+        if cmd.starts_with("bounded ") {
+            bounded::run(cmd, &mut board, &mut engine);
             continue;
         }
         if cmd.starts_with("bench") {
