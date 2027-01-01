@@ -14,16 +14,17 @@ Server with AVX2 (Broadwell), worker stopped. 60 positions from whole games, 30,
 
 | | run 1, build A | run 1, build B | run 2, build A | run 2, build B |
 |---|---|---|---|---|
-| a copy of main | -0.6 ± 0.4 | 0.0 ± 0.3 | +0.1 ± 0.4 | running |
-| **pairs on 64 columns** | +3.7 ± 0.5 | +4.0 ± 0.2 | +4.4 ± 0.3 | running |
-| pairs on 256 | +7.8 ± 0.6 | +7.3 ± 0.2 | +7.9 ± 0.3 | running |
-| **pairs on 64 and facts of files** | | | +7.3 ± 0.3 | running |
+| a copy of main | -0.6 ± 0.4 | 0.0 ± 0.3 | +0.1 ± 0.4 | -0.4 ± 0.4 |
+| **pairs on 64 columns** | +3.7 ± 0.5 | +4.0 ± 0.2 | +4.4 ± 0.3 | +3.6 ± 0.4 |
+| pairs on 256 | +7.8 ± 0.6 | +7.3 ± 0.2 | +7.9 ± 0.3 | +6.8 ± 0.4 |
+| **pairs on 64 and facts of files** | | | +7.3 ± 0.3 | +7.1 ± 0.4 |
 | triples through a blocker alone | +11.9 ± 0.6 | +11.9 ± 0.3 | | |
-| pairs on 64 and triples | +14.9 ± 0.6 | +15.4 ± 0.4 | +15.5 ± 0.3 | running |
+| pairs on 64 and triples | +14.9 ± 0.6 | +15.4 ± 0.4 | +15.5 ± 0.3 | +15.3 ± 0.4 |
 | the same, triples on 64 columns | +13.0 ± 0.5 | +13.7 ± 0.3 | | |
 
 - **Facts of files bring the net to the price of wide pairs,** not to 3% over narrow ones: the sums of 512 lanes have to be read at each evaluation, as for wide pairs. They still need no pass and no list of their own.
-- The cheap-inputs study measured +5.9% [+4.3, +7.1] for narrow pairs, in the bench positions at depth 12. I trust the figures above more for play: positions from whole games change fewer rows than the bench's, four figures here agree within 0.7, and the spread is far smaller.
+- The cheap-inputs study measured +5.9% [+4.3, +7.1] for narrow pairs, in the bench positions at depth 12. I trust the figures above more for play: positions from whole games change fewer rows than the bench's, four figures here agree within 0.8, and the spread is far smaller.
+- **In the bench everything is dearer** (depth 13, least times of 6 rounds on two cores, noisy; medians in brackets): narrow pairs +3.5% (+7.8), wide +6.9 (+7.6), narrow with facts +8.4 (+11.1), narrow with triples +23 (+24.5). So the choice of positions matters, most of all for the triples; the clock decides.
 
 ## The facts of files in the engine
 
@@ -89,7 +90,7 @@ The usual stop holds: more than 2% above the control at an epoch's end.
 ## Submitting the games
 
 1. On the desktop, `grep DONE run.log`, and read `run/ARM/agree.txt` and `bound.txt` ("no lane can go beyond N of 32767"; if N is larger, no games before that is settled).
-2. Nets: `~/agent-runs/pairs-files/run/pf-s2/joined.bin`, `.../p64-s2/joined.bin` and `~/agent-runs/pawn-pairs/run/pairs-s2/joined.bin`. They are packed already; `net_pack.py` is not needed (made from `net.bin` it wants `--pair-cols 64`, and for `pf-s2` also `--files-side right`).
+2. Nets: `~/agent-runs/pairs-files/run/pf-s2/joined.bin`, `.../p64-s2/joined.bin` and `~/agent-runs/pawn-pairs/run/pairs-s2/joined.bin`. They are in the form the engine takes; `net_pack.py` is not needed (made from `net.bin` it wants `--pair-cols 64`, and for `pf-s2` also `--files-side right`).
    Upload each to OpenBench as a network for Rustduck. `pairs-s2` is there as `1231-pawn-pairs-s2`; compare its checksum.
 3. Source, both sides: `pairs-files-0101` at 96468494. The width of the rows is fixed by the net a binary is built with, so each side is built with its own net (the worker does that, `make EVALFILE=`); never load one of these nets by the option `EvalFile` into another's build.
 4. Bench numbers: for each net, in a clean clone at that commit, `make EVALFILE=/path/joined.bin EXE=/tmp/x && echo bench | /tmp/x | tail -1`. They differ by net, and `pairs-s2` needs a new one: its 132815 belongs to an older source.

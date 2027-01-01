@@ -122,3 +122,41 @@ under 1 h; if it passes, 4,000 at 10+0.1 about 1 h and at 60+0.6 about 6 h.
 - Review: the 16-bit bound of the accumulator with up to some 22 more rows of +-127 per perspective; the list capacity
   (`2 * LIST`, asserted); the unsafe writes in `xray::diff`; `rel::MAX` went 128 -> 192 in the trainer, and the CUDA
   buffers assume an average of at most 64 entries a perspective (about 26 expected).
+
+## Times on AVX2, a second form, and where the time goes (1 January 2027, branch `pairs-xray-0101`)
+
+Broadwell server, worker stopped, 60 positions from whole games, 30,000 nodes each, rows of zeros, identical play checked. This judges today's code, not the idea: the work on its speed goes on in `xray-speed-0101`.
+
+**In all:** triples alone +11.9% time a node against main (two builds, ± 0.3 and 0.6). Beside pawn pairs on 64 columns +15 in all, of which the triples 11 to 12. With the triples on 64 of the relations' 256 columns of each half 1.7 to 1.8 less.
+In the bench (depth 13) the two together cost about +23%, as its positions change more sliders. At 1.1 Elo a percent, +9.2 at equal nodes pays for 8.4%.
+
+**The split,** beside narrow pairs, one build, 56 passes, parts left out while the tree stays the same (an identical copy +0.3 ± 0.5):
+
+| Part | Points |
+|---|---|
+| Which sliders saw a changed square, their reach without first blockers, targets that went and came; also 512 bytes more kept for each position | 4.8 ± 0.5 |
+| The square in between and the numbers of the rows | 2.0 |
+| Requesting, waiting for and adding the rows | 4.4 |
+| **All** | **11.2 ± 0.4** |
+
+**What was tried here** (the first form is the one of 30 December, a slider at a time with a branch each):
+
+| Step | Result |
+|---|---|
+| The 64 kept sets copied and tested with the vector code of the attack sets; only sliders that saw a change looked at | nothing visible on ARM, not timed alone on AVX2 |
+| No branch on what changed: targets collected, then one loop over all of them | the same |
+| The square in between worked out, not looked up in 32 KB | 0.0 and -0.6 points in two builds: at most half a point |
+| Rows on 64 columns, in a table of 7 MB instead of 28 and with a pass of their own | -1.7 to -1.8 points; what that costs in strength is unknown |
+
+**Ideas, none built.** My guess at a floor is 5 to 7 points, so at best 2 to 4 Elo left; a guess from the split, not a measurement.
+
+1. **One slider pass for both inputs.** The relations already work out the new attack set of each slider touched. Its reach without the first blockers needs the same lines with other blockers: two in one vector pass, or eight sliders at a time with AVX-512 as in `fast::find`. Aims at the 4.8.
+2. **Not keeping the reach.** 512 bytes are copied for each position. The old reach can be worked out again for the three or so sliders touched, if "saw a changed square" can be told without it: the attack sets and a line test on the changed squares. Trades copying for two vector passes; unclear.
+3. **Rows that are near.** The rows are spread thinner than the relations' over 55,296. Count how the traffic is spread: if a few thousand carry most of it, train only those (the others zero and skipped while numbering), which saves waiting and adding together.
+4. **Fewer triples.** Own piece behind own piece is 48% of them. Dropping it takes off about half of all three parts. First a free check with the trained `xray-s1`: those rows set to zero, loss on val-g13 and val-g19.
+5. **Only triples with worth:** target worth more than the blocker, or a king, or an own slider behind (batteries). The same free check says which classes carry the gain.
+6. **Rows of 4 bits** (`docs/attack-inputs-cheaper-2027-01-01.md`) would halve the lines here too; needs training with the rounding.
+
+4 and 5 change the net and so need an arm; but their check costs only minutes and says more about the floor than any faster code.
+
+Patches for the split and all raw times: `~/pairs-xray` on the server used (`f0.patch`, `f1.patch`, `meas*.out`, `g-*`, `h-*`, `k-*.json`).
