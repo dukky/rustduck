@@ -11,6 +11,10 @@
 //! king is on the other half of the board there, its side starts instead from the last position that side rebuilt with
 //! its king on this half (`State::entries`).
 //!
+//! Two men that attack each other are two relations that come and go together, so they have one row here, the sum of the
+//! file's two, and count once (`mutual`). Such a sum can leave 8 bits: so all rows are kept in units of 2, rounded, and
+//! doubled on the way into the sums.
+//!
 //! The rows have a file of their own, `net/rel.bin` (empty for a net without relations; `scripts/net_pack.py` writes
 //! it), all integers little-endian:
 //!
@@ -251,6 +255,11 @@ fn row(code: usize, a: usize, victim: usize, v: usize) -> usize {
     file_row(code, a, victim, v)
 }
 
+/// Whether the victim attacks the attacker too, the two as one perspective sees them: a king is attacked by nobody here.
+fn mutual(code: usize, a: usize, victim: usize, v: usize) -> bool {
+    code & 7 != 5 && FROM[victim & 15][v & 63].reach >> (a & 63) & 1 == 1
+}
+
 impl Rows {
     /// From a file of rows, which must belong to `net`. `slot(q)`: the place of the file's pair `q` in the engine's order.
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
@@ -295,10 +304,14 @@ impl Rows {
                         let (r, file) = (row(code, a, victim, v), file_row(code, a, victim, v));
                         let to: &mut [u8; COLS] = (&mut bytes[r * COLS..][..COLS]).try_into().unwrap();
                         let src: &[u8; COLS] = b[file * COLS..][..COLS].try_into().unwrap();
+                        let back: Option<&[u8; COLS]> =
+                            mutual(code, a, victim, v).then(|| b[file_row(victim, v, code, a) * COLS..][..COLS].try_into().unwrap());
                         for (p, (to, &j)) in to.iter_mut().zip(&from).enumerate() {
-                            let x = src[j];
-                            least = least.min(x as i8);
-                            *to = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+                            let x = src[j] as i8;
+                            least = least.min(x);
+                            // In units of 2, halves to even numbers.
+                            let x = x as i32 + back.map_or(0, |b| b[j] as i8 as i32);
+                            *to = (x + (x >> 1 & 1) >> 1) as u8 ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
                         }
                     }
                 }
@@ -310,7 +323,7 @@ impl Rows {
         Ok(Rows { w })
     }
 
-    /// `dst = src - Σ subs + Σ adds` (wrapping).
+    /// `dst = src - 2 * Σ subs + 2 * Σ adds` (wrapping).
     ///
     /// # Safety
     /// Both must be valid; they may be the same.
@@ -341,7 +354,7 @@ impl Rows {
     }
 }
 
-/// `Rows::sum`, portable (tests: the reference).
+/// `dst = src - 2 * Σ subs + 2 * Σ adds`, as all kernels; portable (tests: the reference).
 #[allow(dead_code)]
 unsafe fn sum_plain(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     // SAFETY: per the caller.
@@ -355,7 +368,7 @@ unsafe fn sum_plain(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) 
             let r = unsafe { std::slice::from_raw_parts(w.add(r as usize), COLS) };
             for (c, d) in dst.0.iter_mut().enumerate() {
                 let p = place(c);
-                *d = d.wrapping_add(sign * (r[p] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 }) as i8 as i16);
+                *d = d.wrapping_add(2 * sign * (r[p] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 }) as i8 as i16);
             }
         }
     }
@@ -417,7 +430,7 @@ unsafe fn sum512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
                 let lo = _mm512_sub_epi16(_mm512_sub_epi16(all[q], _mm512_slli_epi16::<8>(hi[q])), bias);
                 for (k, v) in [lo, hi[q]].into_iter().enumerate() {
                     let at = o + 64 * q + 32 * k;
-                    let v = _mm512_add_epi16(v, _mm512_load_si512((src as *const i16).add(at) as *const __m512i));
+                    let v = _mm512_add_epi16(_mm512_add_epi16(v, v), _mm512_load_si512((src as *const i16).add(at) as *const __m512i));
                     _mm512_store_si512((dst as *mut i16).add(at) as *mut __m512i, v);
                 }
             }
@@ -474,7 +487,7 @@ unsafe fn walk256<const FROM: usize, const N: usize, const STEPS: bool>(w: *cons
             let lo = _mm256_sub_epi16(_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), bias);
             for (k, v) in [lo, hi[q]].into_iter().enumerate() {
                 let at = (FROM + q) / 2 * 64 + (FROM + q) % 2 * 16 + 32 * k;
-                let v = _mm256_add_epi16(v, _mm256_load_si256((src as *const i16).add(at) as *const __m256i));
+                let v = _mm256_add_epi16(_mm256_add_epi16(v, v), _mm256_load_si256((src as *const i16).add(at) as *const __m256i));
                 _mm256_store_si256((dst as *mut i16).add(at) as *mut __m256i, v);
             }
         }
@@ -488,7 +501,7 @@ unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     // SAFETY: NEON is baseline; offsets stay below `COLS`.
     unsafe {
         for o in (0..COLS).step_by(128) {
-            let mut v: [int16x8_t; 16] = std::array::from_fn(|q| vld1q_s16((src as *const i16).add(o + 8 * q)));
+            let mut v = [vdupq_n_s16(0); 16];
             for &r in l.adds {
                 let r = w.add(r as usize);
                 for q in 0..8 {
@@ -506,7 +519,8 @@ unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
                 }
             }
             for (q, v) in v.into_iter().enumerate() {
-                vst1q_s16((dst as *mut i16).add(o + 8 * q), v);
+                let old = vld1q_s16((src as *const i16).add(o + 8 * q));
+                vst1q_s16((dst as *mut i16).add(o + 8 * q), vaddq_s16(old, vshlq_n_s16::<1>(v)));
             }
         }
     }
@@ -607,6 +621,8 @@ impl Ply {
 struct Lists {
     /// Per perspective: `gone` rows to subtract, then up to `n` those to add.
     row: [[u32; 2 * LIST + 32]; 2],
+    /// The first of those to subtract.
+    first: usize,
     gone: usize,
     n: usize,
 }
@@ -614,7 +630,7 @@ const LIST: usize = 8 * 64;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; 2 * LIST + 32]; 2], gone: 0, n: 0 })
+        Box::new(Lists { row: [[0; 2 * LIST + 32]; 2], first: 0, gone: 0, n: 0 })
     }
 }
 
@@ -740,7 +756,7 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
-        let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let (subs, adds) = self.row[p][self.first..self.n].split_at(self.gone - self.first);
         // SAFETY: per the caller.
         unsafe { rows.sum(from, to, Found { subs, adds }) }
     }
@@ -902,8 +918,9 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         came.add(is ^ stays, new.codes[s], s);
     }
     // What came first: its rows load while the numbers of the others are worked out.
-    l.n = if in_steps() { came.rows::<STEP>(&new.codes, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }>(&new.codes, flip, l, lost, rows) };
-    gone.rows::<0>(&old.codes, flip, l, 0, rows);
+    l.n = if in_steps() { came.rows::<STEP, false>(new, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }, false>(new, flip, l, lost, rows) };
+    // Fewer than counted, so from there downwards.
+    l.first = gone.rows::<0, true>(old, flip, l, lost, rows);
     l.gone = lost;
 }
 
@@ -975,14 +992,16 @@ impl Changes {
         self.n += (victims != 0) as usize;
     }
 
-    /// The rows (`file_row`) of all of them, from place `n` of the lists on; returns the place after them. `LOAD`: starts
+    /// The rows (`file_row`) of all of them, from place `n` of the lists on, or `DOWN` from the one before it; returns the
+    /// place after them, or the last one. `LOAD`: starts
     /// loading so many lines of each (elsewhere than on x86 whole rows, if any). A number at a time: vectors would have to
     /// wait for what is written here piece by piece.
     #[inline(always)]
-    fn rows<const LOAD: usize>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
+    fn rows<const LOAD: usize, const DOWN: bool>(&mut self, seen: &Seen, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
         assert!(n <= LIST);
+        let codes = &seen.codes;
         // Black sees the other colour, and the board turned.
-        let seen = [flip[0], flip[1] | 8 << 6];
+        let sides = [flip[0], flip[1] | 8 << 6];
         let w = rows.w.as_ptr() as *const u8;
         // SAFETY: the first `self.n` entries were written, and entry `self.n` is written here, `self.n` being at most 64. A
         // set in them is not empty, and has at most 8 squares, so there is room in the lists.
@@ -993,16 +1012,21 @@ impl Changes {
             while left != 0 {
                 let v = left.trailing_zeros() as usize;
                 let victim = &BY_VICTIM[codes[v] as usize & 15];
+                // Downwards: this relation is one of the `n` counted.
+                let to = if DOWN { n - 1 } else { n };
                 for p in 0..2 {
-                    let f = &FROM_BYTE[((*e).from as usize ^ seen[p]) & (16 * 64 - 1)];
+                    let f = &FROM_BYTE[((*e).from as usize ^ sides[p]) & (16 * 64 - 1)];
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
-                    *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
+                    *l.row.get_unchecked_mut(p).get_unchecked_mut(to) = at;
                     if LOAD != 0 {
                         prefetch::<0, LOAD>(w.wrapping_add(at as usize));
                     }
                 }
-                n += 1;
+                // Two that attack each other count once, from the lower square. A king is attacked by nobody here.
+                let (a, kind) = ((*e).from as usize & 63, (*e).from >> 6 & 7);
+                let once = !((v < a) & (seen.att[v] >> a & 1 == 1) & (kind != 5)) as usize;
+                n = if DOWN { n - once } else { n + once };
                 left &= left - 1;
                 // On to the next attacker, without a branch.
                 e = e.add((left == 0) as usize);
@@ -1264,11 +1288,12 @@ mod fast {
     }
 
     /// The rows of `n` relations of attackers on the squares `a` with victims on `v` (their first 64), the first `gone` of
-    /// them on the old board; to entry `to` on of the lists.
+    /// them on the old board; to entry `to` on of the lists. Two that attack each other count once, from the lower square:
+    /// returns how many there are then, and how many of those were on the old board.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512vbmi,bmi1,bmi2,popcnt,lzcnt")]
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    unsafe fn numbers(a: __m512i, v: __m512i, n: usize, gone: usize, old: &Codes, new: &Codes, flip: [usize; 2], l: &mut Lists, to: usize) {
+    unsafe fn numbers(a: __m512i, v: __m512i, n: usize, gone: usize, old: &Codes, new: &Codes, flip: [usize; 2], l: &mut Lists, to: usize) -> (usize, usize) {
         assert!(n <= 64 && to + n <= 2 * LIST);
         let halves = [(_mm512_castsi512_si256(a), _mm512_castsi512_si256(v)), (_mm512_extracti64x4_epi64::<1>(a), _mm512_extracti64x4_epi64::<1>(v))];
         // SAFETY: the features are enabled; the lists have room for `n` entries rounded up to 32.
@@ -1412,8 +1437,9 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                     }
                     let v = (8 * r + f) as usize;
                     if let Some((cv, kv)) = at(v) {
-                        if kv != 5 {
-                            let own = |c: usize, k: usize| (c != p) as usize * 8 + k;
+                        let own = |c: usize, k: usize| (c != p) as usize * 8 + k;
+                        // Of two that attack each other the lower one.
+                        if kv != 5 && !(v < a && mutual(own(c, k), a ^ flip, own(cv, kv), v ^ flip)) {
                             let row = row(own(c, k), a ^ flip, own(cv, kv), v ^ flip);
                             let src = *out;
                             let one = Found { subs: &[], adds: &[(row * COLS) as u32] };
@@ -1510,9 +1536,11 @@ mod tests {
                     // SAFETY: two valid sums, a row of the net.
                     unsafe { sum_plain(rows.w.as_ptr() as *const u8, &Extra::ZERO, &mut got, one) };
                     let r = file_row(code, a, victim, v);
+                    let back = mutual(code, a, victim, v).then(|| file_row(victim, v, code, a));
                     for c in 0..COLS {
                         let to = Extra::at(lane(c / (COLS / 2) * (H / 2) + c % (COLS / 2))).unwrap();
-                        assert_eq!(got.0[to], value(r, c, 127) as i16);
+                        let sum = value(r, c, 127) as i32 + back.map_or(0, |b| value(b, c, 127) as i32);
+                        assert_eq!(got.0[to] as i32, 2 * (sum as f64 / 2.0).round_ties_even() as i32);
                     }
                 }
             }
