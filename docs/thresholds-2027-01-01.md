@@ -1,6 +1,57 @@
 # Training the net at the thresholds the search faced, 1 January 2027
 
-Work in progress. Section 1 was written and committed before the related branches (value-ceiling-1230, net-gain-1229, self-taught-net-1229, bet-clusters-1231) were read.
+## Answer
+**Closed without games. Telling the net which thresholds the search faced adds nothing to teaching it the same positions' values, and a shuffled threshold does as well.** The test sees a planted effect of 3.7%.
+
+Cost of wrong decisions at stand pat and reverse futility (quiet nodes of other games, number of cuts held, judged by our own search of 8,000 nodes, 95% by game; positive = better):
+
+| 0.7M positions from our trees, two seeds | less cost |
+|---|---|
+| **real thresholds (T) against value alone (V)** | **-0.1% [-0.4, +0.1]** |
+| real (T) against shuffled (S) | -0.1% [-0.3, +0.1] |
+| control: a planted threshold that the position shows, against V | **+3.7% [+2.6, +4.9]**; against T +3.2% [+2.2, +4.1] |
+| weaker plant (15% of thresholds near; real 22%), one seed | +1.5% [+0.6, +2.4] |
+| V against the shipped net | +2.2% [+1.5, +2.9] |
+
+| 3.5M positions, five times as many, one seed | less cost |
+|---|---|
+| real (T) against value alone (V) | +0.6% [-0.3, +1.5] |
+| **shuffled (S) against V** | **+0.5% [-0.2, +1.3]** |
+| **real (T) against shuffled (S)** | **+0.1% [-0.6, +0.7]**; outside judges +0.5% [-1.3, +2.0] |
+| V against the shipped net | +6.9% [+5.1, +8.6] |
+
+With more positions both threshold arms may gain a little on V, but the shuffled one as much as the real one: it is a little more weight on tree positions, paid for on ordinary ones (validation loss 0.018697 and 0.018701 against V's 0.018664). Nothing of it comes from knowing the thresholds.
+
+- **Stronger or other doses do not help:** strength 0.1, 0.4, 3: +0.1, 0.0, -0.2% against V (one seed); the value loss weighted by nearness 0.0%. Thresholds of reverse futility moved by 40 units either way, as another tune would: 0.0%.
+- **Two outside engines as judges** (16,431 quiet tree places with their real bounds), small run: T against V 0.0% [-0.8, +0.9].
+- At 3.7 Elo for 1% (a figure for size only) the upper end of real over shuffled is worth +0.4 Elo in the small run and +2.6 in the large one; of real over value alone +0.4 and +5.6.
+- **Why:** near a threshold this loss is the value loss with a weight, and weighting gains only where a position shows that a threshold is near. The planted case has that, the real one hardly: a real threshold is the value of some other line.
+
+## What is left: V, ordinary teaching from quiet tree positions. Not free either
+| V against the shipped net (positive = better) | 0.7M positions, two seeds | 3.5M, one seed |
+|---|---|---|
+| wrong side at quiet tree places, outside judges | +2.4% [+0.8, +4.3] | **+10.6% [+6.4, +14.8]** |
+| squared error there, outside judges | +1.4% [+1.2, +1.7] | +6.0% [+5.0, +6.9] |
+| squared error at quiet **game** positions, outside judges | -0.9% [-1.1, -0.6] | **-4.5% [-5.8, -3.5]** |
+| validation loss val-g19 (shipped 0.018481) | 0.018524, 0.018523: 0.23% worse | **0.018664: 1.0% worse** |
+| the same rate and length on ordinary data only | 0.018484, level; game positions +0.1% [0.0, +0.3] | not run |
+
+So V does not just agree with our own search: outsiders see the gain too. But its ordinary loss does **not** stay level, and the cause is the tree positions, not the fine-tuning. That is the trade `pos-pilot-1222` and `captures-s1` made on a larger scale. With a fifth of the rate the loss is level (0.018487) and the gain nearly gone (+0.6% by our judge, +0.3% [-0.6, +1.3] by outsiders).
+Which side wins in games is open. `captures-s1` had the same signature (wrong side 22% better, ordinary positions worse) and lost 64 Elo, but it taught captures; these are quiet places only. By the condition set for it (ordinary loss level) V gets no games. If anybody wants the sign: 2,000 games at 25,000 nodes of each dose against the shipped net, about an hour and a half on a 4-core server, would show 10 Elo either way. The nets were not kept; `arms.sh` makes them again in 2 and 9 minutes.
+
+## Deviations
+- The rule in section 5 would have played games whatever the offline test said. The coordinator changed that at 14:30 UTC: control first, closed if the control is seen and T adds nothing. T's first figure was known then, the control's was not. So "closed" rests on offline grading, by a measure that has failed at choosing between nets. Here it is asked less: whether two nets that differ only in this term differ at all in what the term is for.
+- The weak plant, the second seeds, the ordinary-only arm, the outside judges and the larger run were added after the first arms had been graded.
+- The weaker plant is seen at +1.5%, under the toy's 2.5%; T itself, never taught it, already has +0.8% [-0.1, +1.6] there, so half of that may not be specific. An effect of a real threshold as weak as that could not be told from nothing by the plants alone; the narrow interval on T against V is what excludes it.
+- The first fine-tunes were broken by a wrong clip on the piece rows (`--ft-clip`) and thrown away.
+- Two tests of the trainer fail on this branch: they use the padding bytes that carry the thresholds here.
+- The large run uses labels that were collected by mistake after I had reported the collection as stopped (until 15:01 UTC, at times over the two threads allowed on the Mac).
+- Not tested: a net trained from the start on such labels, and games.
+
+---
+# Design, toy and bars, as written beforehand
+
+Section 1 was written and committed before the related branches (value-ceiling-1230, net-gain-1229, self-taught-net-1229, bet-clusters-1231) were read.
 
 ## 1. First design, written blind
 

@@ -1,0 +1,56 @@
+
+quiet, both: 119768 positions, 95 games
+  ship         scale 1.025 shift   +68  value as is  121.1 less  +0.0 [ +0.0,  +0.0]%  fitted  111.7 less  +0.0 [ +0.0,  +0.0]%  cuts 49.9%  wrong as is 0.625 less  +0.0 [ +0.0,  +0.0]%  equal cuts 0.625 less  +0.0 [ +0.0,  +0.0]%
+  V2           scale 1.018 shift   +69  value as is  119.2 less  +1.6 [ +1.3,  +1.8]%  fitted  109.7 less  +1.7 [ +1.5,  +2.0]%  cuts 50.4%  wrong as is 0.601 less  +3.8 [ +2.6,  +5.0]%  equal cuts 0.607 less  +2.8 [ +1.6,  +4.1]%
+  Vb           scale 1.015 shift   +69  value as is  119.4 less  +1.4 [ +1.2,  +1.6]%  fitted  109.9 less  +1.6 [ +1.3,  +1.8]%  cuts 50.4%  wrong as is 0.606 less  +3.1 [ +2.0,  +4.2]%  equal cuts 0.609 less  +2.6 [ +1.4,  +3.8]%
+  T3           scale 1.019 shift   +68  value as is  119.2 less  +1.6 [ +1.4,  +1.8]%  fitted  109.9 less  +1.6 [ +1.4,  +1.9]%  cuts 50.3%  wrong as is 0.598 less  +4.4 [ +3.2,  +5.6]%  equal cuts 0.601 less  +3.8 [ +2.6,  +4.9]%
+  Tb           scale 1.016 shift   +68  value as is  119.3 less  +1.5 [ +1.3,  +1.7]%  fitted  110.0 less  +1.5 [ +1.3,  +1.7]%  cuts 50.5%  wrong as is 0.601 less  +3.8 [ +2.6,  +5.0]%  equal cuts 0.605 less  +3.1 [ +2.0,  +4.3]%
+  K3           scale 1.023 shift   +67  value as is  118.7 less  +2.0 [ +1.7,  +2.2]%  fitted  109.6 less  +1.8 [ +1.6,  +2.1]%  cuts 50.4%  wrong as is 0.595 less  +4.8 [ +3.4,  +6.2]%  equal cuts 0.599 less  +4.2 [ +3.0,  +5.4]%
+  Vb against V2: value fitted less  -0.2 [ -0.2,  -0.1]%; equal cuts less  -0.2 [ -1.1,  +0.7]%; as is less  -0.7 [ -1.6,  +0.0]%
+  T3 against V2: value fitted less  -0.1 [ -0.2,  -0.0]%; equal cuts less  +1.0 [ -0.0,  +1.9]%; as is less  +0.6 [ -0.3,  +1.6]%
+  Tb against V2: value fitted less  -0.3 [ -0.4,  -0.2]%; equal cuts less  +0.3 [ -0.6,  +1.3]%; as is less  +0.0 [ -0.9,  +1.0]%
+  K3 against V2: value fitted less  +0.1 [ +0.1,  +0.1]%; equal cuts less  +1.4 [ +0.6,  +2.3]%; as is less  +1.1 [ +0.1,  +2.1]%
+  pooled K3/V2+Vb: value fitted less  +0.2 [ +0.2,  +0.2]%; equal cuts less  +1.5 [ +0.6,  +2.4]%; as is less  +1.4 [ +0.3,  +2.5]%
+  pooled K3/T3+Tb: value fitted less  +0.3 [ +0.2,  +0.4]%; equal cuts less  +0.8 [ +0.1,  +1.6]%; as is less  +0.8 [ -0.0,  +1.5]%
+
+quiet stand pat: 66904 positions, 95 games
+  ship         scale 1.036 shift   +57  value as is  116.6 less  +0.0 [ +0.0,  +0.0]%  fitted  109.3 less  +0.0 [ +0.0,  +0.0]%  cuts 50.0%  wrong as is 0.595 less  +0.0 [ +0.0,  +0.0]%  equal cuts 0.595 less  +0.0 [ +0.0,  +0.0]%
+  V2           scale 1.027 shift   +58  value as is  114.9 less  +1.5 [ +1.3,  +1.7]%  fitted  107.5 less  +1.7 [ +1.5,  +2.0]%  cuts 50.4%  wrong as is 0.576 less  +3.1 [ +1.5,  +4.8]%  equal cuts 0.582 less  +2.2 [ +0.3,  +4.1]%
+  Vb           scale 1.025 shift   +58  value as is  115.0 less  +1.4 [ +1.1,  +1.6]%  fitted  107.6 less  +1.6 [ +1.3,  +1.8]%  cuts 50.4%  wrong as is 0.581 less  +2.4 [ +1.0,  +3.8]%  equal cuts 0.582 less  +2.2 [ +0.7,  +3.7]%
+  T3           scale 1.028 shift   +58  value as is  114.9 less  +1.5 [ +1.3,  +1.8]%  fitted  107.6 less  +1.6 [ +1.4,  +1.9]%  cuts 50.4%  wrong as is 0.569 less  +4.3 [ +2.5,  +6.2]%  equal cuts 0.574 less  +3.6 [ +1.9,  +5.3]%
+  Tb           scale 1.026 shift   +58  value as is  115.0 less  +1.4 [ +1.2,  +1.7]%  fitted  107.7 less  +1.5 [ +1.3,  +1.7]%  cuts 50.5%  wrong as is 0.575 less  +3.4 [ +1.7,  +5.1]%  equal cuts 0.575 less  +3.4 [ +1.8,  +5.1]%
+  K3           scale 1.033 shift   +56  value as is  114.4 less  +2.0 [ +1.7,  +2.2]%  fitted  107.3 less  +1.8 [ +1.6,  +2.1]%  cuts 50.5%  wrong as is 0.567 less  +4.7 [ +2.8,  +6.5]%  equal cuts 0.571 less  +4.1 [ +2.4,  +5.8]%
+  Vb against V2: value fitted less  -0.2 [ -0.2,  -0.1]%; equal cuts less  -0.0 [ -1.3,  +1.2]%; as is less  -0.8 [ -1.8,  +0.3]%
+  T3 against V2: value fitted less  -0.1 [ -0.2,  -0.0]%; equal cuts less  +1.4 [ +0.1,  +2.7]%; as is less  +1.2 [ -0.1,  +2.7]%
+  Tb against V2: value fitted less  -0.3 [ -0.4,  -0.2]%; equal cuts less  +1.2 [ -0.1,  +2.7]%; as is less  +0.2 [ -1.0,  +1.5]%
+  K3 against V2: value fitted less  +0.1 [ +0.1,  +0.2]%; equal cuts less  +1.9 [ +0.7,  +3.3]%; as is less  +1.6 [ +0.3,  +3.0]%
+  pooled K3/V2+Vb: value fitted less  +0.2 [ +0.1,  +0.2]%; equal cuts less  +1.9 [ +0.8,  +3.2]%; as is less  +2.0 [ +0.7,  +3.3]%
+  pooled K3/T3+Tb: value fitted less  +0.3 [ +0.2,  +0.5]%; equal cuts less  +0.6 [ -0.4,  +1.7]%; as is less  +0.9 [ -0.0,  +1.7]%
+
+quiet reverse futility: 52864 positions, 95 games
+  ship         scale 1.010 shift   +85  value as is  126.8 less  +0.0 [ +0.0,  +0.0]%  fitted  113.9 less  +0.0 [ +0.0,  +0.0]%  cuts 49.7%  wrong as is 0.663 less  +0.0 [ +0.0,  +0.0]%  equal cuts 0.663 less  +0.0 [ +0.0,  +0.0]%
+  V2           scale 1.004 shift   +85  value as is  124.7 less  +1.6 [ +1.4,  +1.9]%  fitted  111.9 less  +1.8 [ +1.5,  +2.0]%  cuts 50.3%  wrong as is 0.633 less  +4.5 [ +3.2,  +5.8]%  equal cuts 0.640 less  +3.5 [ +2.1,  +5.0]%
+  Vb           scale 1.001 shift   +85  value as is  125.0 less  +1.5 [ +1.2,  +1.7]%  fitted  112.1 less  +1.5 [ +1.3,  +1.8]%  cuts 50.3%  wrong as is 0.637 less  +3.9 [ +2.4,  +5.1]%  equal cuts 0.643 less  +3.1 [ +1.4,  +4.8]%
+  T3           scale 1.005 shift   +84  value as is  124.7 less  +1.6 [ +1.4,  +1.8]%  fitted  112.0 less  +1.7 [ +1.4,  +1.9]%  cuts 50.3%  wrong as is 0.634 less  +4.4 [ +3.1,  +5.7]%  equal cuts 0.637 less  +4.0 [ +2.7,  +5.2]%
+  Tb           scale 1.002 shift   +84  value as is  124.9 less  +1.5 [ +1.3,  +1.7]%  fitted  112.2 less  +1.5 [ +1.3,  +1.7]%  cuts 50.5%  wrong as is 0.634 less  +4.3 [ +3.0,  +5.7]%  equal cuts 0.645 less  +2.8 [ +1.2,  +4.4]%
+  K3           scale 1.010 shift   +83  value as is  124.2 less  +2.0 [ +1.8,  +2.3]%  fitted  111.7 less  +1.9 [ +1.6,  +2.1]%  cuts 50.3%  wrong as is 0.630 less  +5.0 [ +3.4,  +6.5]%  equal cuts 0.634 less  +4.3 [ +2.9,  +5.6]%
+  Vb against V2: value fitted less  -0.2 [ -0.3,  -0.2]%; equal cuts less  -0.5 [ -1.6,  +0.7]%; as is less  -0.7 [ -1.8,  +0.3]%
+  T3 against V2: value fitted less  -0.1 [ -0.2,  -0.0]%; equal cuts less  +0.5 [ -0.6,  +1.6]%; as is less  -0.1 [ -1.0,  +0.8]%
+  Tb against V2: value fitted less  -0.3 [ -0.4,  -0.2]%; equal cuts less  -0.8 [ -2.1,  +0.5]%; as is less  -0.2 [ -1.2,  +0.8]%
+  K3 against V2: value fitted less  +0.1 [ +0.1,  +0.2]%; equal cuts less  +0.8 [ -0.4,  +2.0]%; as is less  +0.5 [ -1.0,  +1.9]%
+  pooled K3/V2+Vb: value fitted less  +0.2 [ +0.2,  +0.3]%; equal cuts less  +1.0 [ -0.3,  +2.4]%; as is less  +0.8 [ -0.7,  +2.5]%
+  pooled K3/T3+Tb: value fitted less  +0.3 [ +0.2,  +0.4]%; equal cuts less  +1.0 [ -0.1,  +2.2]%; as is less  +0.6 [ -0.8,  +2.2]%
+
+with a sound capture: 27213 positions, 95 games
+  ship         scale 0.792 shift  +384  value as is  656.5 less  +0.0 [ +0.0,  +0.0]%  fitted  366.2 less  +0.0 [ +0.0,  +0.0]%  cuts 50.0%  wrong as is 2.512 less  +0.0 [ +0.0,  +0.0]%  equal cuts 2.512 less  +0.0 [ +0.0,  +0.0]%
+  V2           scale 0.786 shift  +383  value as is  651.4 less  +0.8 [ +0.6,  +0.9]%  fitted  363.5 less  +0.7 [ +0.6,  +0.9]%  cuts 51.1%  wrong as is 2.480 less  +1.3 [ -0.3,  +2.8]%  equal cuts 2.481 less  +1.2 [ -0.4,  +2.8]%
+  Vb           scale 0.784 shift  +383  value as is  652.4 less  +0.6 [ +0.5,  +0.8]%  fitted  364.0 less  +0.6 [ +0.5,  +0.7]%  cuts 51.2%  wrong as is 2.477 less  +1.4 [ -0.1,  +2.8]%  equal cuts 2.500 less  +0.5 [ -1.0,  +2.0]%
+  T3           scale 0.789 shift  +383  value as is  650.2 less  +1.0 [ +0.8,  +1.1]%  fitted  363.4 less  +0.8 [ +0.7,  +0.9]%  cuts 51.3%  wrong as is 2.474 less  +1.5 [ -0.1,  +3.0]%  equal cuts 2.489 less  +0.9 [ -0.6,  +2.3]%
+  Tb           scale 0.786 shift  +383  value as is  650.8 less  +0.9 [ +0.7,  +1.0]%  fitted  363.7 less  +0.7 [ +0.6,  +0.8]%  cuts 51.5%  wrong as is 2.451 less  +2.4 [ +0.8,  +3.9]%  equal cuts 2.487 less  +1.0 [ -0.5,  +2.4]%
+  K3           scale 0.792 shift  +382  value as is  648.6 less  +1.2 [ +1.1,  +1.4]%  fitted  363.0 less  +0.9 [ +0.8,  +1.0]%  cuts 51.1%  wrong as is 2.464 less  +1.9 [ +0.6,  +3.2]%  equal cuts 2.487 less  +1.0 [ -0.5,  +2.4]%
+  Vb against V2: value fitted less  -0.1 [ -0.2,  -0.1]%; equal cuts less  -0.7 [ -1.5,  +0.0]%; as is less  +0.1 [ -0.7,  +1.0]%
+  T3 against V2: value fitted less  +0.0 [ -0.0,  +0.1]%; equal cuts less  -0.3 [ -1.1,  +0.4]%; as is less  +0.2 [ -0.6,  +1.2]%
+  Tb against V2: value fitted less  -0.0 [ -0.1,  -0.0]%; equal cuts less  -0.2 [ -1.1,  +0.7]%; as is less  +1.1 [ +0.3,  +2.0]%
+  K3 against V2: value fitted less  +0.1 [ +0.1,  +0.2]%; equal cuts less  -0.3 [ -1.1,  +0.6]%; as is less  +0.6 [ -0.3,  +1.7]%
+  pooled K3/V2+Vb: value fitted less  +0.2 [ +0.2,  +0.2]%; equal cuts less  +0.1 [ -0.8,  +1.0]%; as is less  +0.6 [ -0.4,  +1.5]%
+  pooled K3/T3+Tb: value fitted less  +0.1 [ +0.1,  +0.2]%; equal cuts less  +0.0 [ -0.9,  +0.9]%; as is less  -0.1 [ -0.9,  +0.9]%

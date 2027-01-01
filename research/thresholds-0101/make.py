@@ -3,7 +3,8 @@ OUT.real.bin, OUT.swap.bin, OUT.plant.bin. All three have the same positions, or
 Labels are recentred: the mean of (deep value - static value), in expected score, within each group of static value (40) and pieces (8) is taken out. The search is tuned to that mean (moving all
 its margins has lost games before), so the nets are taught only what differs between positions. What a cut is worth is counted the same way, from the corrected value.
 swap: each position gets the distance to the threshold (after its own correction) of another one of like static value, pieces and kind (stand pat, reverse futility depth 1, deeper).
-plant: made-up thresholds, close to the value where a queen is on the board for the side to move only, far elsewhere: a case where the threshold term must help."""
+plant: made-up thresholds, close to the value where a queen is on the board for the side to move only, far elsewhere: a case where the threshold term must help.
+weak: the same with as many near thresholds as the real ones have (added after the first arms had been graded)."""
 import sys; from rd import *
 out, seed = sys.argv[1], int(sys.argv[2]); a, v, n = rd(*sys.argv[3:]); w = a['noisy'] == 0; a, v, n = a[w], v[w], n[w]; r = np.random.default_rng(seed)
 f = a['raw'].astype(float); co = a['corr'].astype(float); d = a['thr'] - co - f
@@ -22,7 +23,9 @@ order = r.permutation(len(a)); g0_ = write(out + '.real.bin', d, co, order)
 g = g0 * 3 + np.minimum(a['kind'], 2); i = np.lexsort((r.random(len(a)), g)); j = np.arange(len(a)); s = np.sort(g); cut = np.r_[0, np.flatnonzero(np.diff(s)) + 1, len(a)]
 for x, z in zip(cut, cut[1:]): j[i[x:z]] = i[x:z][np.roll(np.arange(z - x), 1)]     # i is in random order within a group: each takes its neighbour's
 g1 = write(out + '.swap.bin', d[j], co, order)
-if len(a) < 5e6: write(out + '.plant.bin', plant(a, f, r), 0 * co, order, y)
+if len(a) < 5e6:
+    dp = plant(a, f, r); write(out + '.plant.bin', dp, 0 * co, order, y)
+    weak = np.where((abs(dp) < 300) & (r.random(len(a)) < .55), 600. * r.choice([-1, 1], len(a)), dp); print('weak plant: within 50 units %.3f' % (abs(weak) < 50).mean()); write(out + '.weak.bin', weak, 0 * co, order, y)
 print(len(a), 'records;', len(cut) - 1, 'groups; own threshold kept', (j == np.arange(len(a))).sum(), '; within 50 units', (abs(d) < 50).mean(), (abs(d[j]) < 50).mean(), '; gain sd', g0_.std() / 20000, g1.std() / 20000)
 # is a threshold's nearness, or the truth's side, foretold by more than value and phase? Mean |gain| weighted pulls, real against swapped
 b = np.exp(-.5 * (d / 50) ** 2); b1 = np.exp(-.5 * (d[j] / 50) ** 2); print('pull at the start: real %.5f, swapped %.5f (mean bell x gain), absolute %.5f %.5f' % ((b * g0_).mean() / 2e4, (b1 * g1).mean() / 2e4, (b * abs(g0_)).mean() / 2e4, (b1 * abs(g1)).mean() / 2e4))

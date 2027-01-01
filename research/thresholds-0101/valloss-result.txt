@@ -1,0 +1,18 @@
+V1 15052 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018487 mean|eval| 534.0cp best scale x0.9763: loss 0.018476 mean|eval| 521.3cp
+V2 13274 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018524 mean|eval| 539.7cp best scale x0.9671: loss 0.018503 mean|eval| 521.9cp
+T2 13915 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018524 mean|eval| 539.3cp best scale x0.9672: loss 0.018503 mean|eval| 521.6cp
+T3 14137 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018522 mean|eval| 538.2cp best scale x0.9681: loss 0.018502 mean|eval| 521.0cp
+S3 16111 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018524 mean|eval| 538.3cp best scale x0.9671: loss 0.018503 mean|eval| 520.6cp
+W3 18376 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018527 mean|eval| 538.6cp best scale x0.9693: loss 0.018509 mean|eval| 522.0cp
+P3 17198 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018528 mean|eval| 535.6cp best scale x0.9732: loss 0.018514 mean|eval| 521.3cp
+T4 16771 pos/s H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018515 mean|eval| 535.7cp best scale x0.9706: loss 0.018498 mean|eval| 520.0cp
+S4 H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018521 mean|eval| 536.9cp best scale x0.9679: loss 0.018500 mean|eval| 519.7cp 
+P4 H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018535 mean|eval| 531.7cp best scale x0.9801: loss 0.018528 mean|eval| 521.2cp 
+K3 H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018525 mean|eval| 536.8cp best scale x0.9710: loss 0.018508 mean|eval| 521.2cp 
+Vb H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018523 mean|eval| 540.2cp best scale x0.9653: loss 0.018500 mean|eval| 521.5cp 
+Tb H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018523 mean|eval| 538.7cp best scale x0.9657: loss 0.018500 mean|eval| 520.2cp 
+Sb H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018524 mean|eval| 539.0cp best scale x0.9659: loss 0.018501 mean|eval| 520.7cp 
+O2 H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018484 mean|eval| 541.1cp best scale x0.9643: loss 0.018459 mean|eval| 521.8cp 
+Vbig H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018664 mean|eval| 543.5cp best scale x0.9651: loss 0.018641 mean|eval| 524.5cp 
+Tbig H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018697 mean|eval| 542.1cp best scale x0.9616: loss 0.018668 mean|eval| 521.3cp 
+Sbig H=1024 buckets=8 king-buckets=kb64-a val positions 1051838 loss 0.018701 mean|eval| 541.6cp best scale x0.9634: loss 0.018674 mean|eval| 521.8cp 
