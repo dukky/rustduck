@@ -6,7 +6,7 @@ Branch `attack-cheap-0101`. Measuring engine and scripts: `attack-cheap-measure-
 
 1. **Saved, with identical evaluations: 1.1 to 1.4% of the time per node on AVX2 servers** (Broadwell, three builds). Nothing on ARM; AVX-512 code is unchanged. New rows are now requested in three steps instead of all at once.
 2. **The relations take 37% of the time per node on AVX2, and 14 points of that are waiting for rows.** No other exact change we tried helps.
-3. **The next real step is smaller rows.** With 4 bits a value instead of 8, an evaluation would take 7.2% less time a node on AVX2. Rounding today's rows that far costs about what halving the columns cost, so it needs training with the rounding.
+3. **The next real step is smaller rows.** With 4 bits a value instead of 8, the search takes 4.7% less time a node on AVX2 in game positions, but only 1.3 to 1.5% on Zen 5. Rounding today's rows that far costs about what halving the columns cost, so it needs training with the rounding. **Put aside on 1 January** (section 5).
 
 ## 1. Where the time goes
 
@@ -48,7 +48,7 @@ Bars, fixed then. Exact: at least 1% on AVX2, range above 0, in two builds. Chan
 | Sums straight into the activation, not stored | yes | 1% | 25% | closed the night before: the most it could give was -0.2 ± 1.2 |
 | Less copied for each ply | yes | 1% | 35% | not tried: copying the sets is part of the 4.6 points above |
 | No sums for positions whose value is not needed | yes | 0-1% | 15% | they are worked out only on demand already |
-| **Rows of 4 bits** | no | 2-5% | 35% | **-7.2%; section 4** |
+| **Rows of 4 bits** | no | 2-5% | 35% | -7.3% on bench positions, **-4.7% in game positions, 1.3 to 1.5% on Zen 5**; put aside, section 5 |
 | Drop kinds of relations | no | 2-6% | 40% | dear for what it saves; section 4 |
 | 256 columns | no | 5-7% | 30% | closed 30 December: -7 Elo in long games |
 | Rows as a sum of two smaller ones | no | 0 | 10% | not tried: twice as many rows to add |
@@ -102,12 +102,33 @@ Together 10% of the traffic and, added up, 0.00009 of loss. By the split that is
 
 ### Proposals
 
+As first written; the odds of the first one are withdrawn (section 5).
+
 1. **Rows of 4 bits, trained with the rounding** (`--rel-step 16`, as `--ft-step 4` does for the piece rows). Needs the switch in the CUDA trainer, a loader, and a kernel for ARM; then one fine-tune of the shipped net, about an hour or two of card time.
-   First gate, free: val-g19 and val-g13 each within 0.00004 of the shipped net. Then games at 100,000 nodes, then on the clock. Expected +8 from time, -2 to -4 from loss. **Odds of +3 or more on the clock: 45%.** It also halves the table, 19 MB less in the binary.
+   First gate, free: val-g19 and val-g13 each within 0.00004 of the shipped net. Then games at 100,000 nodes, then on the clock. Expected +8 from time, -2 to -4 from loss. ~~Odds of +3 or more on the clock: 45%.~~ Withdrawn: that allowed neither for game positions nor for Zen. It also halves the table, 19 MB less in the binary.
 2. **The seven cheap kinds dropped**, only as a switch in a net trained anyway. Expected +1 to +2. **Odds of a measurable gain: 15%.** Not worth a run of its own.
+
+## 5. Rows of 4 bits: the saving in game positions, the bar, and why it stops here
+
+60 positions from whole games, 60,000 nodes each, replayed on the same tree, rows of zeros, against the stepped fetch of section 3 where it is on:
+
+| | Saving | Elo at 1.1 a percent |
+|---|---|---|
+| Broadwell, AVX2 (20 rounds) | **4.7 ± 0.2%** | +5 |
+| Zen 5, AVX-512 (30 rounds) | **1.3 ± 0.7%** | +1.5 |
+| Zen 5, 256-bit kernels (30 rounds) | **1.5 ± 1.2%** | +1.5 |
+| ARM | not measured | |
+
+**The bar, fixed before any training.** The excess of loss is counted against a control trained the same way without the rounding, on val-g19 and val-g13 (shipped net: 0.018481 and 0.017958). 0.000001 of loss is taken as 0.075 to 0.12 Elo at equal nodes, from 256 against 512 columns and from the pawn pairs.
+
+- PASS: at most 0.000020 on each set and 0.000012 on their mean, which Zen's saving still covers. CLOSED: a mean above 0.000030. Between: a gain on our servers only.
+- Time, with the real net and final kernels, in game positions: at least 4% on Broadwell, and the lower end above 0 on Zen 5.
+
+Rounding without training costs 0.000109 on the mean, so training would have to win back nine tenths. Odds (guesses): PASS 10%, between 25%, closed 65%; +3 Elo on Zen about 5%. The rating lists and GitHub's machines mostly run Zen. **Not trained, and no loader or final kernels built** (coordinator, 1 January). Nothing here shows that the training would fail.
+
+**Take it up again** when a net changes clearly more rows an evaluation (pawn pairs and through-blocker rows together, for example), or for a test machine where waiting for rows dominates.
 
 ## Limits
 
-- The 7.3% is for rows of zeros on bench positions, which change more rows than positions from whole games do. There it may be nearer 5%.
 - The adaptive rounding was fitted on val-g12, apart from both test sets, all our own games. T80 positions were not tested.
 - The order by use comes from 13 bench positions; the 4,096 and 16,384 rows of section 4 from val-g12.
