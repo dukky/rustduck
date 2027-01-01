@@ -385,3 +385,20 @@ Counters on the desktop (bench 13, Zen 5), AVX2 path: 22% more instructions, 20%
 **What follows for the second version (not built; tomorrow, after the arm's loss):** fewer columns. On 64 neurons of each half a row is two lines; then all of the about 23 active rows can be added afresh at each evaluation, without sums a ply, without finding what changed.
 
 **Queued for the night, 256 columns unless said, seed 1:** the three on 16 of the 48 free columns of each half (`F+three/16`, at full width 64 of 192) and on 8; the three at 512 columns; the sets two by two; the three on the relations' columns. To be read as the other small nets: gain over `pairs4+files-R`, H first. A narrower form is worth building if it keeps at least two thirds of the gain.
+
+### What each of the three sets costs in the first engine form (19:31 UTC)
+
+Eight builds (branch `piece-price-0101`, `MEN_SETS`), same tree (1,039,898 nodes), desktop, user-mode counters of `bench 13`, least of three runs, percent over the build that works out none of the three. That build still keeps and adds their sums, so what all sets share is **not** in the table: about a further 6% of instructions.
+
+| Worked out | Gain H, seed 1 | AVX2 path: instructions | mispredicted branches | first-level misses | AVX-512: instructions |
+|---|---|---|---|---|---|
+| loose pieces | 0.56 | **+2.9** | +2.0 | +0.9 | +2.8 |
+| king zone | 0.45 | +5.9 | +6.7 | +5.6 | +5.9 |
+| mobility | 0.82 | +7.7 | +16.1 | +10.6 | +6.3 |
+| king zone, loose | | +8.9 | +9.5 | +7.1 | +8.8 |
+| mobility, loose | | +11.4 | +19.0 | +13.6 | +10.2 |
+| king zone, mobility | | +13.5 | +18.1 | +16.6 | +12.1 |
+| all | 2.03 | +16.2 | +39.5 | +20.9 | +14.7 |
+
+**Cycles are not given:** the machine plays and trains beside this, and runs of one build differ by up to 20%.
+**Read:** loose pieces are the cheapest by far for what they gain; mobility gains most and costs most, above all in branches; the king zone is the dearest for its gain. If one set has to go, it is the king zone: the other two hold 1.38 of the 1.83 that the three sum to singly. The nets of two sets train tonight.
