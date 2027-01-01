@@ -413,3 +413,17 @@ Eight builds (branch `piece-price-0101`, `MEN_SETS`), same tree (1,039,898 nodes
 | shuffled twin, seed 1 | -0.14 | -0.19 |
 
 The bar of 0.45% for the three together is met more than four times over, and the coordinator's condition (twin near zero, second seed above half of the first on both sets: 1.02 and 1.10) in full. On the scale of pawn pairs (1.26% = 16.1 Elo) the mean is +27 on H and +23 on V at equal nodes; an upper figure, as wide nets know part of it.
+
+### The three do not shrink with width, and most of the gain fits on a third of the columns (21:58 UTC)
+
+Over `pairs4+files-R` of the same width, H / V:
+
+| Columns | all three | pawn pairs over base | shuffled twin |
+|---|---|---|---|
+| 256, seeds 1, 2 | 2.03 / 2.20, 2.15 / 2.22 | 1.26 / 1.54 | -0.14 / -0.19, -0.19 / -0.34 |
+| **512, seed 1** | **2.09 / 2.25** | 1.33 / 1.56 | |
+| 256, on 16 of the 48 free columns of each half (64 of 192 at full width), seed 1 | **1.67 / 1.87** | | |
+
+- The ladder's rule (the share of the pawn pairs' gain may not fall by more than a third) is met: 162% at 256, 157% at 512 on H.
+- On a third of the free columns 82% (H) and 85% (V) of the gain is left, above the two thirds I asked for: this is the form to build. A row is then two lines instead of eight.
+- The base at 512 was trained on `madrid`, this net on `plumstead`. The trainer gives the same bytes on both (one small net each, with other numbers of threads), so they may be compared, which the earlier rule excluded as a precaution.
