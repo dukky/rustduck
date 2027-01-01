@@ -587,6 +587,9 @@ struct Seen {
     hot: hot::Facts,
 }
 
+// The facts of files fit where there was padding.
+const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == 640);
+
 impl Seen {
     const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY };
 }

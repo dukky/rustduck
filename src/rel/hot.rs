@@ -28,17 +28,19 @@ const LOOSE: usize = 60;
 pub(crate) const ROWS: usize = FILES + KING + MOB + LOOSE + 320;
 /// Words of facts: two of files, two of kings, one of loose pieces, five of squares.
 const WORDS_OF: [usize; 10] = [1, 1, 2, 2, 8, 16, 16, 16, 16, 16];
-const N: usize = if ON { 10 } else { 0 };
+/// Words that are kept: the facts of files alone take two, which fit where `Seen` has room anyway.
+const N: usize = if !ON { 0 } else if SETS == 1 { 2 } else { 10 };
+const MOB_N: usize = if ON && SETS & 4 != 0 { 64 } else { 0 };
 
 /// What holds in a position, as white sees it; `mob` by square, 255 for none.
-#[repr(C, align(32))]
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Facts {
-    mob: [u8; if ON { 64 } else { 0 }],
+    mob: [u8; MOB_N],
     bits: [u64; N],
 }
 impl Facts {
-    pub(crate) const EMPTY: Facts = Facts { mob: [255; if ON { 64 } else { 0 }], bits: [0; N] };
+    pub(crate) const EMPTY: Facts = Facts { mob: [255; MOB_N], bits: [0; N] };
 }
 
 /// Row of each bit, by perspective and mirroring.
@@ -112,7 +114,7 @@ pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
     let occ = b.occ[0] | b.occ[1];
     let mut hit = [[0u64; 6]; 2];
     if SETS & 4 != 0 {
-        f.mob = [255; if ON { 64 } else { 0 }];
+        f.mob = [255; MOB_N];
     }
     for c in 0..2 {
         hit[c][0] = pawn[c];
@@ -186,6 +188,10 @@ pub(super) fn zero(w: &mut [Line]) {
 /// the lists stay equally long.
 #[inline(always)]
 pub(super) fn join(old: &Seen, new: &Seen, l: &mut super::Lists) {
+    // Three evaluations in four change no fact.
+    if new.hot.bits == old.hot.bits {
+        return;
+    }
     let base = super::first_hot() as u32;
     let map = [0, 1].map(|p| &ROW[p][new.mirror[p] as usize]);
     assert!(l.gone <= l.n && l.n <= super::LIST);
