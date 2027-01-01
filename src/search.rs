@@ -2543,8 +2543,23 @@ fn negamax_body(
         0
     };
     let mut ply_given = false;
+    // The quiets left hold only those the gate lets ask.
+    let mut sifted = keep_left == 0 || survive::get(&survive::GATE) >= 10000;
 
     loop {
+        if futile_node && idx > 0 && keep_left > 0 && !sifted && picker.quiets_next() {
+            // As below, but the moves that may ask for the captures stay.
+            sifted = true;
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            let before = picker.bufs.unscored_quiets.len();
+            picker.bufs.unscored_quiets.retain(|&mv| {
+                let m = Some(mv);
+                m == killers[0] || m == killers[1] || m == counter_move || survive::gate(board, engine, mv, static_eval, alpha) || ci.gives_check(board, mv)
+            });
+            if picker.bufs.unscored_quiets.len() < before {
+                best = best.max(node_futility);
+            }
+        }
         if futile_node && idx > 0 && keep_left == 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
@@ -2703,6 +2718,10 @@ fn negamax_body(
             // -INF to its parent.
             if idx >= limit.max(1) {
                 if keep_left > 0 {
+                    if !sifted {
+                        sifted = true;
+                        picker.bufs.quiets.sift(|mv| survive::gate(board, engine, mv, static_eval, alpha));
+                    }
                     if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval) {
                         if search.stop {
                             return 0;
