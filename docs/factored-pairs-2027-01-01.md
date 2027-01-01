@@ -138,3 +138,11 @@ The big net's piece rows have already gone further than `fast3`'s, so slow learn
 1. No card: control and `fast3` on `madrid`, four times as long (400 million positions, `train8`'s data for it), about 3.5 hours for both. If the gain halves or worse, leave the big recipe alone.
 2. Only if it lasts: one arm at 1/10 scale on the card, the shared piece rows at three times the step on all columns, everything else and the seed as `pf-s2`, which is its control: about 2.8 hours and a small switch in the CUDA trainer. Final loss decides; a lead after the first epoch does not count, as faster learning always leads early.
 3. Separate, for the byte's limit: no-training check first, the share of evaluations in which a queen's row at the limit feeds an unclipped lane. Wider queen rows would cost the engine something only when a queen moves, is taken or the king changes its block.
+
+## 3. Does it last? (fixed at 23:35 UTC, before any of it ran)
+
+`long.sh` on `nuremberg`, in the night, after the MCTS run there: the control and `fast3` on **400 million positions**, seed 1, 256 columns, `train8` (one position in eight a pass, four passes, none twice; the 950 million positions of net-pairs' `s8`). Recipe and rates as before, the schedule stretched over the whole length.
+Scored on H, H3, V and H8 (H without the positions that are in `train8`). If both are in by 05:00 UTC: seed 2 at 100 million, the pair on `train3`, and `fast3` on `train8` beside the finished control of that seed and data, so that the shorter length is known on the longer run's data too.
+
+**Rule:** `fast3` gained +0.61% on H at 100 million. At 400 million: +0.30% or less on H8, or no gain on V: it does not last, stop, leave the big recipe alone. More: prepare the switch in the CUDA trainer and the arm at 1/10 scale (shared piece rows at three times the step on all columns, against `pf-s2`) for a review; nothing runs on the card before that.
+Should seed 2 at 100 million give another size than +0.61%, half of the mean of the 100 million runs takes the place of 0.30.
