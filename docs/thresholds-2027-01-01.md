@@ -34,10 +34,10 @@ With more positions both threshold arms may gain a little on V, but the shuffled
 | squared error there, outside judges | +1.4% [+1.2, +1.7] | +6.0% [+5.0, +6.9] |
 | squared error at quiet **game** positions, outside judges | -0.9% [-1.1, -0.6] | **-4.5% [-5.8, -3.5]** |
 | validation loss val-g19 (shipped 0.018481) | 0.018524, 0.018523: 0.23% worse | **0.018664: 1.0% worse** |
-| the same rate and length on ordinary data only | 0.018484, level; game positions +0.1% [0.0, +0.3] | not run |
+| the same rate and length on ordinary data only | 0.018484, level; game positions +0.1% [0.0, +0.3] | **0.018581: 0.54% worse; game positions -2.3% [-3.0, -1.6]** |
 
-So V does not just agree with our own search: outsiders see the gain too. But its ordinary loss does **not** stay level, and the cause is the tree positions, not the fine-tuning. That is the trade `pos-pilot-1222` and `captures-s1` made on a larger scale. With a fifth of the rate the loss is level (0.018487) and the gain nearly gone (+0.6% by our judge, +0.3% [-0.6, +1.3] by outsiders).
-Which side wins in games is open. `captures-s1` had the same signature (wrong side 22% better, ordinary positions worse) and lost 64 Elo, but it taught captures; these are quiet places only. By the condition set for it (ordinary loss level) V gets no games. If anybody wants the sign: 2,000 games at 25,000 nodes of each dose against the shipped net, about an hour and a half on a 4-core server, would show 10 Elo either way. The nets were not kept; `arms.sh` makes them again in 2 and 9 minutes.
+So V does not just agree with our own search: outsiders see the gain too. But its ordinary loss does **not** stay level, and in the small run the cause is the tree positions, not the fine-tuning. **In the large run about half of the harm is the fine-tuning itself** (ordinary data alone at that rate and length, run afterwards, last line of the table). That is the trade `pos-pilot-1222` and `captures-s1` made on a larger scale. With a fifth of the rate the loss is level (0.018487) and the gain nearly gone (+0.6% by our judge, +0.3% [-0.6, +1.3] by outsiders).
+Which side wins in games is open. `captures-s1` had the same signature (wrong side 22% better, ordinary positions worse) and lost 64 Elo, but it taught captures; these are quiet places only. By the condition set for it (ordinary loss level) V gets no games. If anybody wants the sign: 2,000 games at 25,000 nodes of each dose against the shipped net, about an hour and a half on a 4-core server, would show 10 Elo either way. They are kept now, see the next section.
 
 ## Games for V: rule, written before the nets are made again and before any game
 Coordinator's word, 1 January, on the owner's wish to see the small part of each bet through. Three nets, value only, no thresholds, each 2,000 games at 25,000 nodes a move against the shipped net:
@@ -47,6 +47,21 @@ Coordinator's word, 1 January, on the owner's wish to see the small part of each
 | `v-small` | 0.7M, half of each batch (V of the small run) | 1.4M |
 | `v-large` | 3.5M, half of each batch (V of the large run) | 7.0M |
 | `v-mixed` | drawn from the same 3.5M, a tenth of each batch, ordinary data the rest | 7.0M |
+
+**What the nets are, before any game** (bench on main 32ecbc5d; positive = better, by the two outside engines):
+
+| net | val-g19 | game positions, error | quiet tree, wrong side | bench |
+|---|---|---|---|---|
+| shipped | 0.018481 | | | 134095 |
+| `v-small` | 0.018524 | -0.9% | +2.4% [+0.5, +4.4] | 144495 |
+| `v-large` | 0.018664 | -4.5% | +10.6% [+6.4, +14.8] | 126688 |
+| `v-mixed` (9.3% tree positions) | 0.018571 | -2.3% | +4.0% [+0.7, +6.9] | 142670 |
+| `v-none`, the control: ordinary data only, same length as the last two | 0.018581 | -2.3% | -1.0% [-4.1, +2.0] | 138373 |
+| `v-mixed` against `v-none` | 0.05% better | 0.0% [-0.9, +0.8] | **+4.9% [+1.6, +8.4]** | |
+| `v-large` against `v-none` | 0.45% worse | -2.2% [-3.5, -1.0] | +11.5% [+7.6, +15.6] | |
+
+**The mixed net did not stay level with the shipped one, but the reason is the recipe and not the tree positions:** seven million samples at a rate of 1e-4 disturb a finished net whatever is in them. Against the shipped net the two long nets therefore start with a handicap that says nothing about the idea.
+So `v-none` was kept too, and the fair question for the long nets is `v-mixed` and `v-large` **against `v-none`**. Proposed addition to the rule, before any game, for the coordinator to accept or not: V is closed only if these are under +5 at their upper ends as well.
 
 - **Over +5 with the lower end above zero:** that dose goes on to a proper test on the clock, and into the last stage of the next full net as an idea.
 - **Upper end under +5 for all three: V is closed as well.**

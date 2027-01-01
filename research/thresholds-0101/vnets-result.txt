@@ -1,0 +1,44 @@
+
+quiet, both: 119768 positions, 95 games
+  ship         scale 1.025 shift   +68  value as is  121.1 less  +0.0 [ +0.0,  +0.0]%  fitted  111.7 less  +0.0 [ +0.0,  +0.0]%  cuts 60.7%  wrong as is 0.975 less  +0.0 [ +0.0,  +0.0]%  equal cuts 0.975 less  +0.0 [ +0.0,  +0.0]%
+  v-small      scale 1.018 shift   +69  value as is  119.2 less  +1.6 [ +1.3,  +1.8]%  fitted  109.7 less  +1.7 [ +1.5,  +2.0]%  cuts 60.9%  wrong as is 0.953 less  +2.3 [ +1.5,  +3.1]%  equal cuts 0.955 less  +2.1 [ +1.3,  +2.9]%
+  v-large      scale 1.025 shift   +67  value as is  114.0 less  +5.9 [ +5.1,  +6.6]%  fitted  104.8 less  +6.2 [ +5.4,  +7.0]%  cuts 58.9%  wrong as is 0.895 less  +8.2 [ +6.4, +10.1]%  equal cuts 0.908 less  +6.9 [ +5.1,  +8.6]%
+  v-mixed      scale 0.998 shift   +68  value as is  120.3 less  +0.7 [ +0.4,  +1.0]%  fitted  111.0 less  +0.6 [ +0.3,  +0.9]%  cuts 60.0%  wrong as is 0.966 less  +0.9 [ -0.3,  +2.1]%  equal cuts 0.972 less  +0.4 [ -0.8,  +1.5]%
+  v-large against v-small: value fitted less  +4.5 [ +3.8,  +5.2]%; equal cuts less  +4.9 [ +3.3,  +6.5]%; as is less  +6.1 [ +4.4,  +7.8]%
+  v-mixed against v-small: value fitted less  -1.1 [ -1.5,  -0.7]%; equal cuts less  -1.8 [ -3.1,  -0.4]%; as is less  -1.4 [ -2.7,  -0.1]%
+  pooled v-small/ship: value fitted less  +1.7 [ +1.5,  +2.0]%; equal cuts less  +2.1 [ +1.3,  +2.9]%; as is less  +2.3 [ +1.5,  +3.1]%
+  pooled v-large/ship: value fitted less  +6.2 [ +5.4,  +7.0]%; equal cuts less  +6.9 [ +5.1,  +8.6]%; as is less  +8.2 [ +6.4, +10.1]%
+  pooled v-mixed/ship: value fitted less  +0.6 [ +0.3,  +0.9]%; equal cuts less  +0.4 [ -0.8,  +1.5]%; as is less  +0.9 [ -0.3,  +2.1]%
+
+quiet stand pat: 66904 positions, 95 games
+  ship         scale 1.036 shift   +57  value as is  116.6 less  +0.0 [ +0.0,  +0.0]%  fitted  109.3 less  +0.0 [ +0.0,  +0.0]%  cuts 63.5%  wrong as is 1.014 less  +0.0 [ +0.0,  +0.0]%  equal cuts 1.014 less  +0.0 [ +0.0,  +0.0]%
+  v-small      scale 1.027 shift   +58  value as is  114.9 less  +1.5 [ +1.3,  +1.7]%  fitted  107.5 less  +1.7 [ +1.5,  +2.0]%  cuts 63.3%  wrong as is 0.990 less  +2.3 [ +1.2,  +3.6]%  equal cuts 0.991 less  +2.3 [ +1.1,  +3.5]%
+  v-large      scale 1.036 shift   +58  value as is  110.2 less  +5.5 [ +4.6,  +6.3]%  fitted  102.8 less  +6.0 [ +5.2,  +6.9]%  cuts 60.6%  wrong as is 0.919 less  +9.4 [ +7.1, +11.9]%  equal cuts 0.942 less  +7.1 [ +4.9,  +9.4]%
+  v-mixed      scale 1.008 shift   +58  value as is  115.9 less  +0.7 [ +0.4,  +1.0]%  fitted  108.6 less  +0.7 [ +0.3,  +1.0]%  cuts 62.2%  wrong as is 0.998 less  +1.6 [ -0.1,  +3.2]%  equal cuts 1.009 less  +0.5 [ -1.1,  +2.1]%
+  v-large against v-small: value fitted less  +4.4 [ +3.6,  +5.1]%; equal cuts less  +5.0 [ +2.9,  +7.1]%; as is less  +7.2 [ +5.1,  +9.7]%
+  v-mixed against v-small: value fitted less  -1.1 [ -1.5,  -0.7]%; equal cuts less  -1.8 [ -3.7,  -0.0]%; as is less  -0.8 [ -2.7,  +1.0]%
+  pooled v-small/ship: value fitted less  +1.7 [ +1.5,  +2.0]%; equal cuts less  +2.3 [ +1.1,  +3.5]%; as is less  +2.3 [ +1.2,  +3.6]%
+  pooled v-large/ship: value fitted less  +6.0 [ +5.2,  +6.9]%; equal cuts less  +7.1 [ +4.9,  +9.4]%; as is less  +9.4 [ +7.1, +11.9]%
+  pooled v-mixed/ship: value fitted less  +0.7 [ +0.3,  +1.0]%; equal cuts less  +0.5 [ -1.1,  +2.1]%; as is less  +1.6 [ -0.1,  +3.2]%
+
+quiet reverse futility: 52864 positions, 95 games
+  ship         scale 1.010 shift   +85  value as is  126.8 less  +0.0 [ +0.0,  +0.0]%  fitted  113.9 less  +0.0 [ +0.0,  +0.0]%  cuts 57.2%  wrong as is 0.927 less  +0.0 [ +0.0,  +0.0]%  equal cuts 0.927 less  +0.0 [ +0.0,  +0.0]%
+  v-small      scale 1.004 shift   +85  value as is  124.7 less  +1.6 [ +1.4,  +1.9]%  fitted  111.9 less  +1.8 [ +1.5,  +2.0]%  cuts 57.8%  wrong as is 0.906 less  +2.2 [ +1.2,  +3.2]%  equal cuts 0.909 less  +1.9 [ +0.9,  +2.9]%
+  v-large      scale 1.010 shift   +81  value as is  118.8 less  +6.3 [ +5.5,  +7.2]%  fitted  106.8 less  +6.2 [ +5.3,  +7.1]%  cuts 56.8%  wrong as is 0.865 less  +6.6 [ +4.5,  +8.7]%  equal cuts 0.866 less  +6.6 [ +4.3,  +8.6]%
+  v-mixed      scale 0.983 shift   +85  value as is  125.9 less  +0.7 [ +0.4,  +1.0]%  fitted  113.2 less  +0.6 [ +0.3,  +0.9]%  cuts 57.2%  wrong as is 0.926 less  +0.1 [ -1.4,  +1.5]%  equal cuts 0.925 less  +0.2 [ -1.3,  +1.7]%
+  v-large against v-small: value fitted less  +4.5 [ +3.8,  +5.3]%; equal cuts less  +4.8 [ +2.8,  +6.6]%; as is less  +4.5 [ +2.6,  +6.3]%
+  v-mixed against v-small: value fitted less  -1.2 [ -1.6,  -0.8]%; equal cuts less  -1.7 [ -3.5,  -0.1]%; as is less  -2.2 [ -3.6,  -0.8]%
+  pooled v-small/ship: value fitted less  +1.8 [ +1.5,  +2.0]%; equal cuts less  +1.9 [ +0.9,  +2.9]%; as is less  +2.2 [ +1.2,  +3.2]%
+  pooled v-large/ship: value fitted less  +6.2 [ +5.3,  +7.1]%; equal cuts less  +6.6 [ +4.3,  +8.6]%; as is less  +6.6 [ +4.5,  +8.7]%
+  pooled v-mixed/ship: value fitted less  +0.6 [ +0.3,  +0.9]%; equal cuts less  +0.2 [ -1.3,  +1.7]%; as is less  +0.1 [ -1.4,  +1.5]%
+
+with a sound capture: 27213 positions, 95 games
+  ship         scale 0.792 shift  +384  value as is  656.5 less  +0.0 [ +0.0,  +0.0]%  fitted  366.2 less  +0.0 [ +0.0,  +0.0]%  cuts 66.4%  wrong as is 3.328 less  +0.0 [ +0.0,  +0.0]%  equal cuts 3.328 less  +0.0 [ +0.0,  +0.0]%
+  v-small      scale 0.786 shift  +383  value as is  651.4 less  +0.8 [ +0.6,  +0.9]%  fitted  363.5 less  +0.7 [ +0.6,  +0.9]%  cuts 66.6%  wrong as is 3.297 less  +0.9 [ +0.0,  +1.8]%  equal cuts 3.306 less  +0.7 [ -0.1,  +1.4]%
+  v-large      scale 0.781 shift  +376  value as is  629.6 less  +4.1 [ +3.7,  +4.5]%  fitted  356.4 less  +2.7 [ +2.2,  +3.1]%  cuts 66.8%  wrong as is 3.188 less  +4.2 [ +2.8,  +5.6]%  equal cuts 3.191 less  +4.1 [ +2.7,  +5.5]%
+  v-mixed      scale 0.767 shift  +384  value as is  655.7 less  +0.1 [ -0.1,  +0.3]%  fitted  365.3 less  +0.3 [ +0.1,  +0.4]%  cuts 66.3%  wrong as is 3.274 less  +1.6 [ +0.5,  +2.7]%  equal cuts 3.271 less  +1.7 [ +0.6,  +2.8]%
+  v-large against v-small: value fitted less  +2.0 [ +1.6,  +2.3]%; equal cuts less  +3.5 [ +2.3,  +4.7]%; as is less  +3.3 [ +2.1,  +4.5]%
+  v-mixed against v-small: value fitted less  -0.5 [ -0.6,  -0.3]%; equal cuts less  +1.1 [ +0.0,  +2.1]%; as is less  +0.7 [ -0.4,  +1.8]%
+  pooled v-small/ship: value fitted less  +0.7 [ +0.6,  +0.9]%; equal cuts less  +0.7 [ -0.1,  +1.4]%; as is less  +0.9 [ +0.0,  +1.8]%
+  pooled v-large/ship: value fitted less  +2.7 [ +2.2,  +3.1]%; equal cuts less  +4.1 [ +2.7,  +5.5]%; as is less  +4.2 [ +2.8,  +5.6]%
+  pooled v-mixed/ship: value fitted less  +0.3 [ +0.1,  +0.4]%; equal cuts less  +1.7 [ +0.6,  +2.8]%; as is less  +1.6 [ +0.5,  +2.7]%
