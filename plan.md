@@ -59,6 +59,8 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Now (31 December, 11:35 UTC; replaces older "running" notes below)
 
+[Value after excluding the failed move, 1 January](docs/excluded-value-2027-01-01.md) — proposed ceiling test. Can one parent prediction save work on the remaining moves? The archive signal weakens at fixed alpha. Measure live opportunity before training. No jobs started.
+
 [Quiet moves after tactical replies, 1 January](docs/quiet-survivors-2027-01-01.md) — proposed follow-up to the limit study. Test whether the real quiescence signal saves moves the live picker misses, then charge for it. The combined oracle harness still uses privileged answers with LtSrc set. No jobs added.
 
 [Learned pairs, 1 January](docs/learned-pairs-2027-01-01.md) — after the registered input-discovery comparison, consider selecting by actual row changes and cost. A reference updater matched full rebuilding on 6,000 archived moves. No timed or strength result, no jobs added.
