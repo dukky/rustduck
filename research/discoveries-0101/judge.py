@@ -1,7 +1,7 @@
 """judge.py: value of every move that any arm chose (two outside engines, 1M nodes after the move; they only judge). Resumes.
-judged.txt: root|move TAB first TAB second, centipawns for the opponent. Usage: judge.py KINDS(comma)"""
+judged.txt: root|move TAB first TAB second, centipawns for the opponent. Usage: judge.py KINDS(comma) [ARMS(regex)]"""
 import glob, multiprocessing as mp, os, re, subprocess, sys
-H = os.path.expanduser('~/disc/'); B = [H + 'judges/p/plenty', H + 'judges/o/obsidian']
+H0 = os.path.expanduser('~/disc/'); H = os.environ.get('DISC_DIR', H0) + '/'; B = [H0 + 'judges/p/plenty', H0 + 'judges/o/obsidian']
 def start(b):
     p = subprocess.Popen([b], stdin=-1, stdout=-1, stderr=subprocess.DEVNULL, text=True, errors='replace')
     p.stdin.write('setoption name Threads value 1\nsetoption name Hash value 64\nisready\n'); p.stdin.flush()
@@ -31,7 +31,7 @@ if __name__ == '__main__':
             if kind not in kinds: continue
             for w in r.split():
                 n, v = w.split('=')
-                if n in ('A', 'B') or re.match(r'(zero|P\d|H\d|N\d|S\d|T\d|R\d|HR|NR|L|I|.plant|.fix|.rnd|.push|iI|iR)', n): 
+                if re.fullmatch(sys.argv[2], n) if len(sys.argv) > 2 else n in ('A', 'B') or re.match(r'(zero|P\d|H\d|N\d|S\d|T\d|R\d|HR|NR|L|I|.plant|.fix|.rnd|.push|iI|iR)', n): 
                     m = v.split(':')[0]
                     if m != '-' and (k, m) not in seen and f'{k}|{m}' not in have: seen.add((k, m)); todo.append((k, pos[k], m))
     print(len(todo), 'to judge', flush=True); q = mp.Queue(); N = 2

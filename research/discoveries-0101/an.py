@@ -23,7 +23,9 @@ def boot(rows, fn, n=1000):
     return v[int(.025 * len(v))], v[int(.975 * len(v)) - 1]
 def show(name, rows, fn, pct=1): x = fn(rows); lo, hi = boot(rows, fn); print(f'  {name:34s} {x*pct:7.2f} [{lo*pct:.2f}, {hi*pct:.2f}]'); return x
 def mean(v): v = [x for x in v if x is not None]; return sum(v) / len(v) if v else 0
-def G1(ns): return lambda rows: mean([mean([gain(d, n) for n in ns]) for d in rows])
+def gains(d, ns):
+    v = [x for x in (gain(d, n) for n in ns) if x is not None]; return sum(v) / len(v) if v else None
+def G1(ns): return lambda rows: mean([gains(d, ns) for d in rows])
 def B1(ns): return lambda rows: mean([mean([float(mv(d, n) == d['B']) for n in ns]) for d in rows])
 R4 = [f'R100.{j}' for j in range(4)]; H4 = [f'HR100.{j}' for j in range(4)]; N2 = ['NR100.0', 'NR100.1']
 for kind, rows in [('rise', G['rise']), ('fall', G['fall']), ('flat', G['flat'])]:
@@ -32,6 +34,7 @@ for kind, rows in [('rise', G['rise']), ('fall', G['fall']), ('flat', G['flat'])
     x = [d[n].split(':') for d in rows for n in ('ra', 'rb') if d.get(n, 'fail') != 'fail']
     print('  replays done', len(x) / 2 / len(rows), 'leaf is an evaluation', mean([int(r[1]) for r in x]), 'source value = score among them', mean([int(r[2]) for r in x if r[1] == '1']))
     both = [d for d in rows if all(d.get(n, 'fail') != 'fail' and d[n].split(':')[1] == '1' for n in ('ra', 'rb'))]
+    print('  choices without a judge', sum(gain(d, n) is None for d in rows for n in ['B', 'T100', 'P100', 'S100', 'H100'] + R4 + H4))
     print('  both leaves', len(both) / len(rows), '; replay already has B at least level', mean([int(d['rb'].split(':')[0]) >= int(d['ra'].split(':')[0]) for d in both]))
     show('value of B over A', rows, G1(['B']))
     for nm, ns in [('P50', ['P50']), ('P100', ['P100']), ('P200', ['P200']), ('P400', ['P400']), ('R50', ['R50.0']), ('R100', R4), ('R200', ['R200.0']), ('R400', ['R400.0']), ('S100 (leaves in the search)', ['S100']),

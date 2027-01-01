@@ -64,7 +64,7 @@ mod on {
         /// Change of the last layer per output bucket, bounded.
         Head(Vec<Phi>, f32),
         /// Around given boards, fading with the number of squares that differ.
-        Near(Vec<([Option<Piece>; 64], i32)>, Color),
+        Near(Vec<([Option<Piece>; 64], i32)>, Color, i32),
     }
 
     pub struct Seen { pub key: u64, pub fen: String }
@@ -86,10 +86,16 @@ mod on {
         phi: Phi,
         seen: Vec<[Cell; 2]>,
         rng: u64,
+        /// Collect only under this root move, and keep the last finished iteration's.
+        target: Option<Move>,
+        under: Option<Move>,
+        last: Vec<[Cell; 2]>,
+        watch: Vec<(u64, String)>,
     }
     struct Tc(UnsafeCell<Option<Box<T>>>);
     thread_local! { static TL: Tc = const { Tc(UnsafeCell::new(None)) }; }
 
+    fn fresh() -> Vec<[Cell; 2]> { (0..64).map(|_| Default::default()).collect() }
     #[inline(always)]
     fn t() -> Option<&'static mut T> {
         // SAFETY: one thread, no reference is held across another call into this module.
@@ -99,7 +105,7 @@ mod on {
         TL.with(|c| unsafe {
             *c.0.get() = Some(Box::new(T {
                 on: false, collect: false, cur: ret(OTHER, 0, 0), arena: Vec::new(), table: HashMap::new(), root: Vec::new(), iters: Vec::new(),
-                shifts: Vec::new(), push: Vec::new(), phi: Phi { b: 0, f: [0.0; PHI] }, seen: (0..64).map(|_| Default::default()).collect(), rng: 1,
+                shifts: Vec::new(), push: Vec::new(), phi: Phi { b: 0, f: [0.0; PHI] }, seen: fresh(), rng: 1, target: None, under: None, last: Vec::new(), watch: Vec::new(),
             }))
         });
     }
@@ -141,6 +147,8 @@ mod on {
     /// A position that was evaluated: kept by reservoir per ply while a replay is collecting.
     pub(crate) fn visit(board: &Board, key: u64, ply: usize) {
         let Some(t) = t().filter(|t| t.collect && ply > 0 && ply < 64) else { return };
+        for w in t.watch.iter_mut().filter(|w| w.0 == key && w.1.is_empty()) { w.1 = crate::tune::board_to_fen(board) }
+        if t.target.is_some() && t.target != t.under { return }
         let c = &mut t.seen[ply][board.side_to_move as usize];
         c.n += 1;
         let n = c.n;
@@ -156,10 +164,11 @@ mod on {
         match t.root.iter_mut().find(|x| x.0 == mv) { Some(x) => *x = (mv, score, r), None => t.root.push((mv, score, r)) }
     }
     pub(crate) fn iteration(d: i32, score: i32, mv: Option<Move>, nodes: u64) {
+        if let Some(t) = t().filter(|t| t.collect && t.target.is_some()) { t.last = std::mem::replace(&mut t.seen, fresh()) }
         if let (Some(t), Some(mv)) = (t(), mv) { t.iters.push(Iter { d, score, mv, nodes, moves: t.root.clone() }) }
     }
     #[inline(always)]
-    pub(crate) fn push(mv: Move) -> i32 { t().map_or(0, |t| t.push.iter().filter(|x| x.0 == mv).map(|x| x.1).sum()) }
+    pub(crate) fn push(mv: Move) -> i32 { t().map_or(0, |t| { t.under = Some(mv); t.push.iter().filter(|x| x.0 == mv).map(|x| x.1).sum() }) }
     /// The last hidden layer of the evaluation just made.
     #[inline(always)]
     pub(crate) fn hidden(b: usize, z2: &[f32; 32], skip: f32) {
@@ -174,8 +183,8 @@ mod on {
         match s {
             Shift::Keys(v) => v.iter().filter(|x| x.0 == key).map(|x| x.1).sum(),
             Shift::Head(w, cap) => w.iter().filter(|w| w.b == phi.b).map(|w| dot(&w.f, &phi.f)).sum::<f32>().clamp(-cap, *cap).round() as i32,
-            Shift::Near(v, root) => {
-                let s: i32 = v.iter().map(|(q, a)| { let d = q.iter().zip(&board.squares).filter(|(x, y)| x != y).count() as i32; a * (8 - d).max(0) / 8 }).sum();
+            Shift::Near(v, root, rad) => {
+                let s: i32 = v.iter().map(|(q, a)| { let d = q.iter().zip(&board.squares).filter(|(x, y)| x != y).count() as i32; a * (rad - d).max(0) / rad }).sum();
                 if board.side_to_move == *root { s } else { -s }
             }
         }
@@ -202,7 +211,7 @@ mod on {
     /// What a replay of one root move found.
     struct Replay { score: i32, line: Vec<Move>, leaf: Option<Leaf>, exact: bool, seen: Vec<[Cell; 2]>, ply: usize }
     #[derive(Clone)]
-    struct Leaf { key: u64, phi: Phi, sq: [Option<Piece>; 64], same: bool, raw: i32, val: i32 }
+    struct Leaf { key: u64, phi: Phi, sq: [Option<Piece>; 64], same: bool, raw: i32, val: i32, fen: String }
 
     impl Lab {
         fn new() -> Self {
@@ -240,7 +249,7 @@ mod on {
             b.attach_nnue(self.e.active_net());
             let key = crate::tt::board_hash(&b, &self.e.zobrist);
             let raw = crate::eval::nnue_for_side(&b, b.nnue.as_ref().unwrap());
-            Leaf { key, phi: t().unwrap().phi, sq: b.squares, same: b.side_to_move == root, raw, val: 0 }
+            Leaf { key, phi: t().unwrap().phi, sq: b.squares, same: b.side_to_move == root, raw, val: 0, fen: crate::tune::board_to_fen(&b) }
         }
         fn replay(&mut self, mv: Move, d: i32, base: &[Shift], cap: u64, collect: bool) -> Option<Replay> {
             set_shift(base, &[]);
@@ -325,8 +334,8 @@ mod on {
         // Parts in one bucket are summed in `one`, then bounded.
         Shift::Head(w, d.abs() as f32)
     }
-    fn near(a: Option<&Leaf>, b: Option<&Leaf>, d: i32, root: Color) -> Shift {
-        Shift::Near([(a, -d), (b, d)].iter().filter_map(|(l, x)| l.map(|l| (l.sq, *x))).collect(), root)
+    fn near(a: Option<&Leaf>, b: Option<&Leaf>, d: i32, root: Color, rad: i32) -> Shift {
+        Shift::Near([(a, -d), (b, d)].iter().filter_map(|(l, x)| l.map(|l| (l.sq, *x))).collect(), root, rad)
     }
 
     fn mix(mut x: u64) -> u64 { crate::tt::splitmix64(&mut x) }
@@ -388,8 +397,8 @@ mod on {
     const SHORT: u64 = 25_000;
     const LONG: u64 = 100_000;
 
-    /// `disc arms FILE OUT PART PARTS SWITCH_PCT NONE_PCT`
-    fn arms(a: &[&str]) {
+    /// `disc arms FILE OUT PART PARTS SWITCH_PER_1000 NONE_PER_1000`; `disc arms2` runs the second experiment.
+    fn arms(a: &[&str], two: bool) {
         let n = |i: usize| a[i].parse::<u64>().unwrap();
         let (part, parts, psw, pno) = (n(2), n(3), n(4), n(5));
         let mut out = std::fs::OpenOptions::new().create(true).append(true).open(a[1]).unwrap();
@@ -409,7 +418,7 @@ mod on {
             let (ma, mb) = (parse_uci_move(&mut b, s.2).unwrap(), parse_uci_move(&mut b, l.2).unwrap());
             let mut o = format!("{}\t{kind}\tA={} B={} ds={} dl={} ss={} sl={}", f[0], s.2, l.2, s.0, l.0, s.1, l.1);
             let mut rng = mix(i as u64 ^ 0x1234);
-            if kind == "none" { planted(&mut lab, ma, s.0, &mut rng, &mut o) } else { switch(&mut lab, ma, mb, s.0, l.0, kind == "rise", &mut rng, &mut o) }
+            if two { second(&mut lab, ma, mb, &mut rng, &mut o) } else if kind == "none" { planted(&mut lab, ma, s.0, &mut rng, &mut o) } else { switch(&mut lab, ma, mb, s.0, l.0, kind == "rise", &mut rng, &mut o) }
             writeln!(out, "{o}").unwrap();
         }
     }
@@ -451,7 +460,7 @@ mod on {
         let root = lab.root.unwrap();
         for d in [50, 100, 200, 400] { let x = lab.short(&[keys(la.as_ref(), lb.as_ref(), d)], &[], SHORT); put(o, &format!("P{d}"), x); }
         for d in [100, 200] { let x = lab.short(&[head(la.as_ref(), lb.as_ref(), d)], &[], SHORT); put(o, &format!("H{d}"), x); }
-        let x = lab.short(&[near(la.as_ref(), lb.as_ref(), 100, root)], &[], SHORT); put(o, "N100", x);
+        let x = lab.short(&[near(la.as_ref(), lb.as_ref(), 100, root, 8)], &[], SHORT); put(o, "N100", x);
         let x = lab.short(&[Shift::Keys(ka)], &[], SHORT); put(o, "S100", x);
         for d in [50, 100, 200, 400] { let x = lab.short(&[], &[(a, -d), (b, d)], SHORT); put(o, &format!("T{d}"), x); }
         let mut first = None;
@@ -460,7 +469,7 @@ mod on {
             let (xa, xb) = (xa.as_ref(), xb.as_ref());
             for d in if j == 0 { &[100, 50, 200, 400][..] } else { &[100][..] } { let x = lab.short(&[keys(xa, xb, *d)], &[], SHORT); put(o, &format!("R{d}.{j}"), x); }
             for d in if j == 0 { &[100, 200][..] } else { &[100][..] } { let x = lab.short(&[head(xa, xb, *d)], &[], SHORT); put(o, &format!("HR{d}.{j}"), x); }
-            if j < 2 { let x = lab.short(&[near(xa, xb, 100, root)], &[], SHORT); put(o, &format!("NR100.{j}"), x); }
+            if j < 2 { let x = lab.short(&[near(xa, xb, 100, root, 8)], &[], SHORT); put(o, &format!("NR100.{j}"), x); }
             if j == 0 { first = Some((keys(xa, xb, 100), head(xa, xb, 100))) }
         }
         // Were the leaves misjudged? Scores for the root's side.
@@ -479,6 +488,91 @@ mod on {
         // Again and again at the leaves that now hold the scores.
         for (nm, random) in [("I", false), ("IR", true)] { again(lab, nm, random, a, b, &[], rng, o) }
     }
+
+    /// A leaf from a stored board; `val` = what the search read there, for the side to move.
+    fn stored_leaf(lab: &mut Lab, key: u64, fen: &str) -> Leaf {
+        let root = lab.root.unwrap();
+        let mut l = lab.leaf_at(&format!("position fen {fen}"), root);
+        l.key = key;
+        l
+    }
+    /// The leaves the normal search itself used, against random evaluated positions of its last iteration under the same root move.
+    fn second(lab: &mut Lab, a: Move, b: Move, rng: &mut u64, o: &mut String) {
+        set_shift(&[], &[]);
+        let it = lab.go(&format!("go nodes {SHORT}"), true, false).upto(SHORT).cloned();
+        let Some(it) = it else { return };
+        put(o, "zero", Some(it.clone()));
+        let mut leaf: [Option<Leaf>; 2] = [None, None];
+        let mut seen: [Vec<[Cell; 2]>; 2] = [Vec::new(), Vec::new()];
+        let mut plies = [0usize; 2];
+        for (j, m) in [a, b].into_iter().enumerate() {
+            let Some(x) = it.moves.iter().find(|x| x.0 == m).copied() else { o.push_str(&format!(" k{j}=none")); continue };
+            o.push_str(&format!(" k{j}={}:{}:{}", x.2.kind, x.1, x.2.len));
+            plies[j] = x.2.len as usize;
+            let t0 = t().unwrap();
+            (t0.target, t0.watch) = (Some(m), vec![(x.2.key, String::new())]);
+            t0.last = Vec::new();
+            lab.go(&format!("go nodes {SHORT}"), true, true);
+            let t0 = t().unwrap();
+            t0.target = None;
+            seen[j] = std::mem::take(&mut t0.last);
+            let w = std::mem::take(&mut t0.watch);
+            if (x.2.kind == EVAL || x.2.kind == FUTILE) && !w[0].1.is_empty() {
+                let mut l = stored_leaf(lab, x.2.key, &w[0].1);
+                l.val = l.raw;
+                leaf[j] = Some(l);
+            }
+        }
+        let root = lab.root.unwrap();
+        let mut sets: Vec<(String, [Option<Leaf>; 2])> = vec![("S".into(), leaf.clone())];
+        for k in 0..4 {
+            let mut x: [Option<Leaf>; 2] = [None, None];
+            for j in 0..2 {
+                let Some(l) = &leaf[j] else { continue };
+                let stm = if l.same { root } else { root.opposite() } as usize;
+                for d in [0i32, 2, -2, 4, -4, 6, -6] {
+                    let p = plies[j] as i32 + d;
+                    if !(1..64).contains(&p) || seen[j].is_empty() { continue }
+                    let v: Vec<&Seen> = seen[j][p as usize][stm].v.iter().filter(|s| s.key != l.key).collect();
+                    if v.is_empty() { continue }
+                    let s = v[(crate::tt::splitmix64(rng) % v.len() as u64) as usize];
+                    let (key, fen) = (s.key, s.fen.clone());
+                    x[j] = Some(stored_leaf(lab, key, &fen));
+                    break;
+                }
+            }
+            sets.push((format!("R{k}"), x));
+        }
+        for (n, [x, y]) in &sets {
+            let (x, y) = (x.as_ref(), y.as_ref());
+            o.push_str(&format!(" {n}n={}", x.is_some() as u8 + y.is_some() as u8));
+            for (m, s) in [("key", keys(x, y, 100)), ("key25", keys(x, y, 25)), ("key300", keys(x, y, 300)), ("d4", near(x, y, 100, root, 4)), ("d8", near(x, y, 100, root, 8)), ("head", head(x, y, 100))] {
+                if n != "S" && n != "R0" && (m == "key25" || m == "key300") { continue }
+                let r = lab.short(&[s], &[], SHORT); put(o, &format!("{n}{m}"), r);
+            }
+        }
+        let r = lab.short(&[], &[(a, -100), (b, 100)], SHORT); put(o, "T", r);
+        // The same boards with the value of an own 50k search in place of the net's (absolute label), at most 200 away.
+        for (n, set) in sets.iter().take(2) {
+            let mut v = Vec::new();
+            for (j, l) in set.iter().enumerate() {
+                let Some(l) = l else { continue };
+                let fen = fen_of(l);
+                let keep = std::mem::replace(&mut lab.pos, format!("position fen {fen}"));
+                let keep_root = lab.root;
+                set_shift(&[], &[]);
+                let r = lab.go("go nodes 50000", false, false);
+                lab.pos = keep;
+                lab.root = keep_root;
+                let Some(i) = r.upto(50_000) else { continue };
+                let e = i.score - l.raw;
+                o.push_str(&format!(" {n}err{j}={}", if l.same { e } else { -e }));
+                v.push((l.key, e.clamp(-200, 200)));
+            }
+            let r = lab.short(&[Shift::Keys(v)], &[], SHORT); put(o, &format!("{n}label"), r);
+        }
+    }
+    fn fen_of(l: &Leaf) -> String { l.fen.clone() }
 
     /// Up to 8 rounds: where the short search (under `base`) does not play `b`, move the leaf of what it plays down and that of `b` up.
     fn again(lab: &mut Lab, nm: &str, random: bool, a: Move, b: Move, base: &[Shift], rng: &mut u64, o: &mut String) {
@@ -547,6 +641,6 @@ mod on {
 
     pub(crate) fn command(cmd: &str) {
         let a: Vec<&str> = cmd.split_whitespace().skip(1).collect();
-        match a.first() { Some(&"games") => games(&a[1..]), Some(&"arms") => arms(&a[1..]), _ => println!("disc games|arms") }
+        match a.first() { Some(&"games") => games(&a[1..]), Some(&"arms") => arms(&a[1..], false), Some(&"arms2") => arms(&a[1..], true), _ => println!("disc games|arms") }
     }
 }

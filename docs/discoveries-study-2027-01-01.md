@@ -68,9 +68,18 @@ Share E = (gain of arm − gain of its random control) / gain of T.
 
 "All switches" is reported with the same arms and the gain times how often they occur.
 
-**Added 14:40 UTC, after a smoke test of the code on four games (24 switches, 1 selected, no judges) and before any result.** There 0 of 17 single-board plants of −200 at the good move's leaf made
+**Added 14:29 UTC, after a smoke test of the code on four games (24 switches, 1 selected, no judges) and before any result.** There 0 of 17 single-board plants of −200 at the good move's leaf made
 the search go wrong: one leaf seldom carries a choice, so that plant may give too few cases to grade the instrument. A *thick* plant is added: lower the good move's current leaf again and again (up to 12 times) until the move is dropped, then run the repeated
 repair (I, 8 rounds) blind. The instrument's fourth condition may be met by either plant: at least half of the wrong choices repaired, and more than with random leaves.
+
+**Added 16:25 UTC, after the answer of the registered test (P 5%, H 0.5% of the root push: failed) and before the second one.** Side arm S, the leaves that held the scores in the *normal* search, gave 31% [23, 39]. But its control
+came from the replay, whose positions the normal search may never visit, and S was one of several arms. Second test, on fresh games (seed 20270102):
+- leaves of A and B in the last finished iteration of the normal search; control: four draws from positions evaluated in that same iteration under the same root move, same side to move, like ply;
+- the same 100 each way, from the most local to the most general lesson: single board; boards within 4 squares' difference, fading; within 8; last layer;
+- the boards' own truth: both leaves (and both random ones) set to the value of an own 50k search there, at most 200 away (absolute labels in place of the preference).
+
+Reading: *single board* confirmed if its lower end is above 20%. But a net cannot move a single board, so the idea **lives only if a spreading form does** (last layer: lower end above 20%: PASS; within 4 squares only: MARGINAL, next step is to measure how far a real training step
+spreads). If the upper end is below 20% for 4 squares, 8 squares and last layer alike: **PARKED**, whatever the single board says.
 
 ## 4. If it lives
 
