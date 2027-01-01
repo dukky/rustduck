@@ -2579,7 +2579,11 @@ fn negamax_body(
     };
     let mut ply_given = false;
     // The quiets left hold only those the gate lets ask.
-    let mut sifted = keep_left == 0 || survive::get(&survive::GATE) >= 10000;
+    let light = (keep_left > 0 && survive::get(&survive::LIGHT) != 0).then(|| survive::Light::new(board, &picker.maps, depth_asked, static_eval.unwrap_or(0) - alpha, cut_node, improving));
+    if light.as_ref().is_some_and(|l| l.shut) {
+        keep_left = 0;
+    }
+    let mut sifted = keep_left == 0 || light.is_none() && survive::get(&survive::GATE) >= 10000;
 
     // The guide replaces the move-count, futility and SEE prunes of this loop.
     let guide_mode = guide::GUIDE.load(Ordering::Relaxed);
@@ -2603,7 +2607,7 @@ fn negamax_body(
             let before = picker.bufs.unscored_quiets.len();
             picker.bufs.unscored_quiets.retain(|&mv| {
                 let m = Some(mv);
-                m == killers[0] || m == killers[1] || m == counter_move || survive::gate(board, engine, mv, static_eval, alpha) || ci.gives_check(board, mv)
+                m == killers[0] || m == killers[1] || m == counter_move || survive::gate(board, engine, mv, static_eval, alpha, &light) || ci.gives_check(board, mv)
             });
             let lmp_limit = match depth {
                 1 => engine.search_params.lmp_limit_d1,
@@ -2858,7 +2862,7 @@ fn negamax_body(
             if guiding && part == 3 {
                 pass = Some(!low);
             }
-            if low && part == 0 && quiet && !m.check && keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, None) {
+            if low && part == 0 && quiet && !m.check && keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, None, &light) {
                 keep_left -= 1;
                 kept = true;
                 guided = true;
@@ -2909,9 +2913,14 @@ fn negamax_body(
                 if keep_left > 0 {
                     if !sifted && crate::tunables::lmp_hist_mul_16() == 0 {
                         sifted = true;
-                        picker.bufs.quiets.sift(|mv| survive::gate(board, engine, mv, static_eval, alpha));
+                        picker.bufs.quiets.sift(|mv| survive::gate(board, engine, mv, static_eval, alpha, &light));
                     }
-                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, pass) {
+                    let yes = survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, pass, &light);
+                    #[cfg(feature = "limit")]
+                    if lab.as_ref().is_some_and(|x| x.log()) {
+                        limit::verdict(engine, survive::LAST.load(Ordering::Relaxed) as i16, 0, ply, None);
+                    }
+                    if !yes {
                         if search.stop {
                             return 0;
                         }
@@ -2962,7 +2971,13 @@ if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 1, 0, ply, Non
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
-                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, pass) {
+                    let asked = keep_left > 0;
+                    let yes = asked && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, pass, &light);
+                    #[cfg(feature = "limit")]
+                    if asked && lab.as_ref().is_some_and(|x| x.log()) {
+                        limit::verdict(engine, survive::LAST.load(Ordering::Relaxed) as i16, 0, ply, None);
+                    }
+                    if yes {
                         keep_left -= 1;
                         kept = survive::get(&survive::SIGN) != 2;
                     }

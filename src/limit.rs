@@ -381,7 +381,9 @@ pub(crate) fn list(board: &mut Board, search: &Search, e: &mut EngineState, lab:
             r.extend_from_slice(&(x as i16).to_le_bytes());
         }
         r.extend(board.squares.iter().map(|p| p.map_or(0, |p| 1 + color_index(p.color) as u8 * 6 + p.kind as u8)));
-        crate::nnue::head::with_scratch(|s| r.extend_from_slice(&s.x.0));
+        if crate::env_var("LTNOX").is_err() {
+            crate::nnue::head::with_scratch(|s| r.extend_from_slice(&s.x.0));
+        }
         l.nodes_out.as_mut().unwrap().write_all(&r).unwrap();
         e.lim = Some(l);
     }
@@ -458,7 +460,7 @@ pub(crate) fn word(board: &mut Board, search: &Search, e: &mut EngineState, lab:
             tt.map_or(-1, |t| t.depth), tt.map_or(0, |t| c(-t.score - alpha)), tt.map_or(-1, |t| t.bound as i16), tt.and_then(|t| t.static_eval()).or(ec).map_or(-32000, |x| c(-x)), first];
         note(&mut o);
         o.extend_from_slice(&f[..10]);
-        o.extend_from_slice(&[0, 0]); // the last refutation was here: worth nothing, dropped
+        o.extend_from_slice(&[e.gains[survive::slot(board, mv)], 0]); // what the piece lately gained on that square (learnt only with SurvKeep on)
         o.extend_from_slice(&f[10..]);
         o.push(i16::MIN);
         l.pend[ply] = o;

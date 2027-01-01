@@ -25,9 +25,66 @@ opts! {
     SIGN "SurvSign" 0 0 3;            // 0 captures, 1 value of the child alone (control), 2 captures asked but ignored (control), 3 chance (control)
     MARGIN "SurvMargin" 0 -500 2000;  // sign 1: the value must clear alpha by this; sign 3: so many in 1024 moves
     STAT "SurvStat" 0 0 1;
+    LIGHT "SurvLight" 0 0 2000;       // K asks only for moves the fitted gate marks at -this or more (1/64 nat); 0 = SurvGate decides
     GATE "SurvGate" 10000 -500 10000; // K asks only where static value + lately gained by the piece on that square + this clears alpha
 }
+#[rustfmt::skip]
+#[path = "survive_light.rs"]
+mod light;
+
+/// A gate fitted on the engine's own searches: of the quiets that the rules drop, which does a search of their own confirm,
+/// and rightly so? Three numbers a move: static value + lately gained, the piece on its new square, what attacks it before and after.
+pub(crate) struct Light {
+    base: i32,
+    near: &'static [i16; 107],
+    value: i32,
+    flip: usize,
+    lesser: [u64; 8],
+    all: u64,
+    /// Nothing passes, whatever it gains.
+    pub(crate) shut: bool,
+    least: i32,
+}
+impl Light {
+    pub(crate) fn new(board: &Board, maps: &ThreatMaps, depth: i32, value: i32, cut: bool, improving: bool) -> Self {
+        let d = depth.clamp(0, 8) as usize;
+        let m = [-400, -250, -180, -140, -110, -85, -65, -50, -37, -25, -15, -6, 3, 12, 25, 45, 80].iter().map(|&e| (value >= e) as usize).sum::<usize>();
+        let base = light::BIAS + light::MARGIN[d][m] as i32 + light::NODE[cut as usize + 2 * improving as usize] as i32 + get(&LIGHT);
+        let near = &light::NEAR[d];
+        // What static value + gain must reach for a move with the best of everything else. One comparison settles most moves.
+        let first = light::FIRST[d][((-base - light::REST + 512).clamp(0, 1023) / 8) as usize] as i32;
+        let (shut, least) = (first == 107, first * 5 - 305 - value);
+        Self {
+            base,
+            near,
+            value,
+            flip: if board.side_to_move == Color::White { 0 } else { 56 },
+            lesser: [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0],
+            all: maps.all,
+            shut,
+            least: if first == 0 { i32::MIN } else { least },
+        }
+    }
+    #[inline(always)]
+    fn step(x: i32) -> usize {
+        ((x.clamp(-305, 225) + 305) / 5) as usize
+    }
+    #[inline(always)]
+    fn passes(&self, board: &Board, engine: &EngineState, mv: Move) -> bool {
+        let Some(p) = board.squares[mv.from() as usize] else { return false };
+        let (from, to, k) = (mv.from() as usize, mv.to() as usize, p.kind as usize);
+        let gain = engine.gains[(color_index(p.color) * 6 + k) * 64 + to] as i32;
+        if gain < self.least {
+            return false;
+        }
+        let state = |s: usize| if self.lesser[k & 7] >> s & 1 != 0 { 3 } else { (self.all >> s & 1) as usize };
+        self.base + self.near[Self::step(self.value + gain)] as i32 + light::TO[k][to ^ self.flip] as i32 + light::STATE[k][state(from)][state(to)] as i32 >= 0
+    }
+}
+
 /// asked after the value, captures asked, survivors: for R, K, W.
+#[cfg(feature = "limit")]
+pub(crate) static LAST: AtomicI32 = AtomicI32::new(0); // the last answer, for the logs: 6 not asked or low, 7 refuted, 8 survives
 static N: [[AtomicU64; 3]; 3] = [const { [const { AtomicU64::new(0) }; 3] }; 3];
 
 #[inline(always)]
@@ -98,7 +155,10 @@ pub(crate) fn arrived(board: &Board, engine: &mut EngineState, mv: Option<Move>,
     }
 }
 #[inline(always)]
-pub(crate) fn gate(board: &Board, engine: &EngineState, mv: Move, value: Option<i32>, alpha: i32) -> bool {
+pub(crate) fn gate(board: &Board, engine: &EngineState, mv: Move, value: Option<i32>, alpha: i32, light: &Option<Light>) -> bool {
+    if let Some(l) = light {
+        return !l.shut && l.passes(board, engine, mv);
+    }
     let g = get(&GATE);
     g >= 10000 || value.is_some_and(|v| v + engine.gains[slot(board, mv)] as i32 + g > alpha)
 }
@@ -106,8 +166,8 @@ pub(crate) fn gate(board: &Board, engine: &EngineState, mv: Move, value: Option<
 /// For a move that is about to be pruned, not made yet. Checks are left to the rules of today.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize, value: Option<i32>, pass: Option<bool>) -> bool {
-    if !pass.unwrap_or_else(|| gate(board, engine, mv, value, alpha)) {
+pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize, value: Option<i32>, pass: Option<bool>, light: &Option<Light>) -> bool {
+    if !pass.unwrap_or_else(|| gate(board, engine, mv, value, alpha, light)) {
         return false;
     }
     let slot = slot(board, mv);
@@ -115,12 +175,14 @@ pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineSt
     let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
     rep_stack.push(child_key);
     let quiet_child = !board.is_in_check(board.side_to_move);
-    if quiet_child && get(&GATE) < 10000 {
+    if quiet_child && (light.is_some() || get(&GATE) < 10000) {
         let v = ceiling(board, engine, child_key, mv, ply);
         learn(engine, slot, v - value.unwrap_or(v));
     }
-    let yes = quiet_child
-        && ask(board, search, engine, rep_stack, child_key, mv, alpha, ply, 1) == Word::Survives;
+    let word = if quiet_child { ask(board, search, engine, rep_stack, child_key, mv, alpha, ply, 1) } else { Word::Low };
+    let yes = word == Word::Survives;
+    #[cfg(feature = "limit")]
+    LAST.store(6 + word as i32, Relaxed);
     rep_stack.pop();
     board.undo_move(mv, undo);
     if yes {
