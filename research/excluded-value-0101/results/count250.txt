@@ -1,0 +1,48 @@
+games 20 searches 347 nodes 86750000 parents 6406591, depth 3+ 2521050
+every depth, live failures                81.6% [80.4, 82.8]
+depth 3+, live failures                   75.9% [74.3, 77.4]
+depth 3+, excluded search +0              68.1% [66.0, 70.4]
+depth 3+, VERIFIED (S)                    68.0% [66.1, 70.2]
+depth 3+, verified, also +0 and live      63.1% [60.7, 65.7]
+sum without removing nesting 116.8% [110.8, 124.3]
+depth 3+                           parents  2521050  another wins: live  15.5%  +0  21.5%  +2  21.8%  live missed   41% of those, false cut  2.7% | verified hopeless rest, alone:  68.0% [66.1, 70.2]  live  75.9% [74.3, 77.4]
+depth 3                            parents  1275293  another wins: live  18.8%  +0  23.4%  +2  24.1%  live missed   34% of those, false cut  2.9% | verified hopeless rest, alone:  16.2% [15.2, 17.4]  live  18.7% [17.4, 20.1]
+depth 4                            parents   428297  another wins: live  14.6%  +0  20.6%  +2  20.1%  live missed   42% of those, false cut  3.0% | verified hopeless rest, alone:  12.2% [11.5, 12.9]  live  13.6% [12.8, 14.3]
+depth 5                            parents   246622  another wins: live  14.1%  +0  21.3%  +2  21.3%  live missed   46% of those, false cut  2.7% | verified hopeless rest, alone:   8.7% [8.3, 9.2]  live  10.1% [9.5, 10.7]
+depth 6                            parents   146649  another wins: live  14.5%  +0  22.1%  +2  22.4%  live missed   47% of those, false cut  2.6% | verified hopeless rest, alone:   7.8% [7.4, 8.2]  live   8.9% [8.5, 9.4]
+depth 7                            parents   135902  another wins: live  10.9%  +0  18.2%  +2  18.2%  live missed   53% of those, false cut  2.3% | verified hopeless rest, alone:  10.3% [9.9, 10.8]  live  11.8% [11.5, 12.2]
+depth 8                            parents    94030  another wins: live   7.3%  +0  15.5%  +2  15.5%  live missed   63% of those, false cut  1.6% | verified hopeless rest, alone:   9.6% [9.2, 10.0]  live  11.2% [10.7, 11.6]
+depth 9-10                         parents   108537  another wins: live   6.1%  +0  15.7%  +2  15.5%  live missed   71% of those, false cut  1.5% | verified hopeless rest, alone:  16.8% [15.9, 17.6]  live  20.1% [19.0, 21.1]
+depth 11+                          parents    85720  another wins: live   3.7%  +0  16.2%  +2  15.9%  live missed   83% of those, false cut  1.1% | verified hopeless rest, alone:  24.6% [21.6, 28.4]  live  30.6% [27.0, 34.5]
+depth 3-8                          parents  2326793  another wins: live  16.4%  +0  21.9%  +2  22.3%  live missed   39% of those, false cut  2.8% | verified hopeless rest, alone:  50.5% [48.8, 52.3]  live  56.7% [55.1, 58.5]
+expected cut                       parents   609196  another wins: live  39.7%  +0  42.0%  +2  42.1%  live missed   19% of those, false cut  5.7% | verified hopeless rest, alone:  16.8% [16.1, 17.6]  live  17.2% [16.3, 18.1]
+  expected cut, depth 3-4          parents   444652  another wins: live  41.9%  +0  43.9%  +2  44.0%  live missed   18% of those, false cut  5.6% | verified hopeless rest, alone:   6.1% [5.8, 6.4]  live   6.5% [6.2, 6.9]
+  expected cut, depth 5-6          parents    96759  another wins: live  37.3%  +0  40.4%  +2  40.3%  live missed   22% of those, false cut  6.1% | verified hopeless rest, alone:   3.9% [3.7, 4.2]  live   4.1% [3.9, 4.4]
+  expected cut, depth 7-8          parents    44344  another wins: live  30.6%  +0  33.7%  +2  33.7%  live missed   26% of those, false cut  5.8% | verified hopeless rest, alone:   4.0% [3.8, 4.3]  live   4.1% [3.9, 4.4]
+  expected cut, depth 9-99         parents    23441  another wins: live  25.6%  +0  28.6%  +2  28.8%  live missed   32% of those, false cut  6.1% | verified hopeless rest, alone:   6.1% [5.6, 6.7]  live   6.3% [5.7, 6.9]
+expected all                       parents  1911854  another wins: live   7.8%  +0  14.9%  +2  15.3%  live missed   60% of those, false cut  1.7% | verified hopeless rest, alone:  56.7% [54.3, 59.3]  live  64.4% [62.2, 66.4]
+  expected all, depth 3-4          parents  1258938  another wins: live   9.3%  +0  15.2%  +2  15.7%  live missed   53% of those, false cut  1.9% | verified hopeless rest, alone:  21.4% [19.9, 22.8]  live  24.6% [22.9, 26.3]
+  expected all, depth 5-6          parents   296512  another wins: live   6.7%  +0  15.5%  +2  15.6%  live missed   67% of those, false cut  1.6% | verified hopeless rest, alone:  12.5% [11.7, 13.2]  live  14.7% [13.9, 15.6]
+  expected all, depth 7-8          parents   185588  another wins: live   4.4%  +0  13.1%  +2  13.1%  live missed   75% of those, false cut  1.2% | verified hopeless rest, alone:  15.4% [14.7, 16.1]  live  18.1% [17.4, 18.9]
+  expected all, depth 9-99         parents   170816  another wins: live   2.2%  +0  14.2%  +2  13.9%  live missed   89% of those, false cut  0.7% | verified hopeless rest, alone:  31.0% [28.1, 34.4]  live  37.9% [34.5, 41.4]
+table move                         parents   568861  another wins: live  20.0%  +0  32.6%  +2  32.4%  live missed   55% of those, false cut  5.3% | verified hopeless rest, alone:  43.3% [41.4, 45.5]  live  52.3% [50.0, 54.7]
+no table move first                parents  1952189  another wins: live  14.2%  +0  18.2%  +2  18.7%  live missed   34% of those, false cut  1.9% | verified hopeless rest, alone:  44.2% [41.8, 46.9]  live  48.4% [46.4, 50.6]
+first: table move                  parents   568861  another wins: live  20.0%  +0  32.6%  +2  32.4%  live missed   55% of those, false cut  5.3% | verified hopeless rest, alone:  43.3% [41.4, 45.5]  live  52.3% [50.0, 54.7]
+first: good capture                parents   814325  another wins: live  16.1%  +0  17.9%  +2  18.4%  live missed   21% of those, false cut  1.6% | verified hopeless rest, alone:  19.3% [17.1, 22.3]  live  20.4% [18.1, 23.4]
+first: killer or counter           parents  1131625  another wins: live  12.9%  +0  18.6%  +2  19.0%  live missed   43% of those, false cut  2.1% | verified hopeless rest, alone:  28.2% [26.4, 29.9]  live  31.6% [29.8, 33.5]
+first: quiet                       parents     6239  another wins: live   0.6%  +0   2.9%  +2   2.8%  live missed   82% of those, false cut  0.1% | verified hopeless rest, alone:   0.0% [0.0, 0.0]  live   0.0% [0.0, 0.0]
+inside a singular verification     parents   315186  another wins: live  14.7%  +0  21.1%  +2  21.5%  live missed   44% of those, false cut  2.7% | verified hopeless rest, alone:   5.9% [5.0, 7.1]  live   6.7% [5.7, 7.9]
+after a null move                  parents   100753  another wins: live   7.1%  +0  18.7%  +2  19.1%  live missed   70% of those, false cut  1.3% | verified hopeless rest, alone:   2.0% [1.3, 3.0]  live   2.5% [1.7, 3.6]
+
+sample searched move by move: 12307 parents
++0 excluded says none: single moves agree 97.1%; excluded says some: agree 94.1%; some wins by single moves 22.5%
++2 excluded says none: single moves agree 98.5%; excluded says some: agree 100.0%; some wins by single moves 23.2%
+first move itself wins: +0 8.9%  +2 9.6%
+winners at +2 (others): 0 76.8%  1 9.5%  2-3 6.8%  4-9 5.4%  10+ 1.6%
+  0    winners:   9451 parents, live cuts 3%, winner is searched move 2: 42%, 3: 22%, 4-6: 22%, later 15%; nodes wasted before it / its own 27 / 87; first move's nodes 26; cut nodes expected 17%; median eval-alpha -90
+  1    winners:   1168 parents, live cuts 47%, winner is searched move 2: 46%, 3: 21%, 4-6: 21%, later 12%; nodes wasted before it / its own 19 / 57; first move's nodes 41; cut nodes expected 38%; median eval-alpha -4
+  2-3  winners:    831 parents, live cuts 66%, winner is searched move 2: 51%, 3: 21%, 4-6: 18%, later 11%; nodes wasted before it / its own 19 / 37; first move's nodes 31; cut nodes expected 49%; median eval-alpha 16
+  4-9  winners:    659 parents, live cuts 70%, winner is searched move 2: 58%, 3: 20%, 4-6: 16%, later 6%; nodes wasted before it / its own 10 / 36; first move's nodes 32; cut nodes expected 58%; median eval-alpha 47
+  10+  winners:    198 parents, live cuts 55%, winner is searched move 2: 67%, 3: 15%, 4-6: 11%, later 7%; nodes wasted before it / its own 19 / 52; first move's nodes 26; cut nodes expected 46%; median eval-alpha 13
+nodes spent between the first failure and the winner, where a later move wins:   8.7% [8.1, 9.3] (nested counted more than once)
+  nested once:   7.9% [7.4, 8.4]

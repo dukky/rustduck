@@ -57,9 +57,17 @@ The kill rule (upper end under 15%) does not fire, as predicted above; it says l
 - **The first failure tells almost nothing.** Without its score, its history and its singular evidence the forecast gets 14.0%. How far the first move failed, alone: 1.1%, as much as chance
   (1.9% for a random choice, 2.5% [1.8, 3.4] for shuffled answers). Depth, kind and margin alone: 8.8%. The new part of the proposal, asking again because a failure was observed, is the part that is empty.
 - **Even the excluded search itself, free, two plies deeper**, gets only 22.5% at 2% of the live winners: the live search also cuts on moves that the deeper one refutes (3.5% of parents).
-- **The other side.** Of the parents where others win, 40% have exactly one winner, 30% two or three, 30% four and more. The live search cuts at 43% of the first kind and about 65% of the others. Where it cuts, the winner is move 2 or 3
-  in 64 to 80% of cases and only 5.8% of all nodes [5.5, 6.0] went into losers before it. So the engine does not waste work there, it misses: the
+- **The other side.** Of the parents where others win, 40% have exactly one winner, 30% two or three, 30% four and more. The live search cuts at 43% of the first kind and 55 to 65% of the others. Where it cuts, the winner is move 2 or 3
+  in 63 to 80% of cases and only 5.8% of all nodes [5.5, 6.0] went into losers before it. So the engine does not waste work there, it misses: the
   winner is reduced or pruned and looks bad. The misses grow with depth (35% at depth 3, 69% at depth 8) and sit at expected all-nodes (61%, against 21% at expected cut nodes).
 - **Judge.** Where the excluded search +2 says none, single unreduced searches agree in 97.5%; 95.8% at +0. Where it says some they agree in 100%, but they
   then read the same table entries, so that figure proves nothing. The +0 column is not clean either: the second engine keeps what it learned from the +2 searches. In step 2 `ExDeep` 0 is clean.
 - The forecast is worth about d' 0.6 on top of a table of depth, kind, margin and table entry (results/prior25.txt).
+
+### The same at 250,000 nodes (20 games, 347 searches, 87 million nodes)
+- S is 68.0% [66.1, 70.2]: it grows with the budget, as it must when the tree gets deeper. Parents of depth 9 and more at expected all-nodes cover 31.0% on their own.
+- **F is 31.9% [29.0, 34.9]** at 2% of the later winners lost (1%: 22.5%), **over the 15% bar**: by the rule there is a patch without a net. Chance gives 3.5%, shuffled answers 8.9% [5.6, 12.7].
+  22.4 of the 31.9 come from depth 9 and more, nearly all at expected all-nodes. Two warnings: a loss at depth 10 counts here like one at depth 3, and these are the very nodes
+  (expected all, depth 6 and more) where the blanket reductions of 18 December lost 16 Elo.
+- The first failure adds little here too: 30.3% without it. Depth, kind and margin alone reach 29.0%.
+- Another move wins at 21.8% of the parents, the live search finds 59% of those, at depth 11 and more only 17%.

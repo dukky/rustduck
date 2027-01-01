@@ -1,0 +1,18 @@
+all the node knows, aim: live winner         auc 0.918 loss 0.2584 of 0.4679 | lose 1%: skip 33% of parents,   9.3% [8.3, 10.4] lose 2%: skip 40% of parents,  14.3% [13.1, 15.6] (verified winners lost 6.9%) lose 5%: skip 53% of parents,  24.6% [23.0, 26.1] lose 10%: skip 64% of parents,  34.8% [33.2, 36.4]
+same forecast read on verified winners       auc 0.850 loss 0.4257 of 0.5520 | lose 1%: skip 33% of parents,   9.3% [8.3, 10.4] lose 2%: skip 40% of parents,  14.3% [13.1, 15.6] (verified winners lost 6.9%) lose 5%: skip 53% of parents,  24.6% [23.0, 26.1] lose 10%: skip 64% of parents,  34.8% [33.2, 36.4]
+all the node knows, aim: verified winner     auc 0.871 loss 0.3664 of 0.5520 | lose 1%: skip 28% of parents,   5.6% [5.0, 6.4] lose 2%: skip 35% of parents,   9.8% [8.8, 10.8] (verified winners lost 2.9%) lose 5%: skip 47% of parents,  18.7% [17.3, 20.1] lose 10%: skip 58% of parents,  28.8% [27.2, 30.3]
+without the first failure                    auc 0.916 loss 0.2612 of 0.4679 | lose 1%: skip 32% of parents,   9.0% [8.0, 10.1] lose 2%: skip 40% of parents,  14.0% [12.8, 15.2] (verified winners lost 6.9%) lose 5%: skip 52% of parents,  23.9% [22.5, 25.4] lose 10%: skip 63% of parents,  34.3% [32.8, 35.9]
+depth, kind and margin only                  auc 0.892 loss 0.2904 of 0.4679 | lose 1%: skip 23% of parents,   6.4% [5.6, 7.4] lose 2%: skip 31% of parents,   8.8% [7.8, 9.9] (verified winners lost 3.1%) lose 5%: skip 44% of parents,  19.9% [18.4, 21.5] lose 10%: skip 56% of parents,  30.9% [29.3, 32.4]
+only how far the first move failed           auc 0.608 loss 0.4558 of 0.4679 | lose 1%: skip 4% of parents,   0.6% [0.5, 0.8] lose 2%: skip 6% of parents,   1.1% [0.9, 1.4] (verified winners lost 1.5%) lose 5%: skip 12% of parents,   2.8% [2.5, 3.3] lose 10%: skip 19% of parents,   5.5% [4.9, 6.1]
++ free: excluded search +0 (score)           auc 0.955 loss 0.1957 of 0.4679 | lose 1%: skip 45% of parents,  15.3% [14.1, 16.5] lose 2%: skip 53% of parents,  22.2% [20.8, 23.5] (verified winners lost 3.9%) lose 5%: skip 64% of parents,  33.9% [32.5, 35.3] lose 10%: skip 73% of parents,  43.2% [41.8, 44.5]
++ free: excluded search +2 (score)           auc 0.953 loss 0.2001 of 0.4679 | lose 1%: skip 45% of parents,  15.3% [14.1, 16.5] lose 2%: skip 53% of parents,  22.5% [21.1, 23.8] (verified winners lost 1.1%) lose 5%: skip 64% of parents,  34.2% [32.8, 35.6] lose 10%: skip 73% of parents,  43.1% [41.7, 44.4]
+controls
+fitted to shuffled answers                   auc 0.459 loss 0.4684 of 0.4679 | lose 1%: skip 1% of parents,   1.6% [1.0, 2.2] lose 2%: skip 1% of parents,   2.5% [1.8, 3.4] (verified winners lost 1.8%) lose 5%: skip 4% of parents,   5.5% [4.0, 7.0] lose 10%: skip 11% of parents,   9.8% [7.3, 12.2]
+random choice                                auc 0.501 loss 0.9981 of 0.4679 | lose 1%: skip 1% of parents,   0.9% [0.9, 1.0] lose 2%: skip 2% of parents,   1.9% [1.8, 2.0] (verified winners lost 2.0%) lose 5%: skip 5% of parents,   4.7% [4.6, 4.8] lose 10%: skip 10% of parents,   9.1% [8.9, 9.3]
+where the saving of the forecast at 2% sits
+  depth 3-4      skipped 38% alone   5.0% [4.6, 5.4]
+  depth 5-6      skipped 37% alone   3.0% [2.7, 3.2]
+  depth 7-8      skipped 51% alone   4.2% [3.8, 4.6]
+  depth 9-99     skipped 72% alone   4.1% [3.3, 5.2]
+  expected cut   skipped 12% alone   0.7% [0.7, 0.8]
+  expected all   skipped 50% alone  13.6% [12.5, 14.9]
