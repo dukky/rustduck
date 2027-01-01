@@ -18,18 +18,18 @@ One pair can move a lane by 126 of 255, as much as a row of the table could. Eve
 |---|---|---|
 | `base` | the control again; must give the finished net's numbers | |
 | `fac1`, `fac2` | one, two products a lane | 98,304; 196,608 |
-| `w272`, `w288` | 16, 32 more ordinary columns, which are free columns of the same kind | 98,304; 196,608 (and the head's) |
+| `w288` | 32 more ordinary columns (16 in each half), which are free columns of the same kind | 196,608 (and the head's) |
 | `lin1` | the numbers of `fac1` in the same place without the product, P = A + B | 98,304 |
 
-`lin1` can say nothing that the net's own rows cannot say (the factoriser's rows are the same inputs), so it should gain about nothing. It shows that no gain comes from the plumbing. `w272` and `w288` are the real rivals: the same number of weights as ordinary lanes.
-They are not rivals at equal time: `fac1` changes 192 sums for each man that moves, `w272` 16. That belongs to step 2.
+`lin1` can say nothing that the net's own rows cannot say (the factoriser's rows are the same inputs), so it should gain about nothing. It shows that no gain comes from the plumbing. `w288` is the real rival: ordinary lanes with as many weights as `fac2` and twice as many as `fac1` (16 more columns do not fit the trainer's tiles), so it is strict towards `fac1`.
+It is no rival at equal time: `fac1` changes 192 sums for each man that moves, `fac2` 320, `w288` 32. That belongs to step 2.
 
 **Recipe:** 256 columns, 100 million positions, one in three of `train3`, seed 1, all as the finished nets. Judged on H, H3 (H without the 1.1% of positions that are in the training data) and V, at the best scale. H and V against the published numbers; H3 for the gain by men.
 
 **Gain to keep** (H / V): control 0.025902 / 0.021743, all pairs without classes 0.025479 / 0.021394: +1.63% / +1.61%.
 
 **Rule.**
-- **PASS:** `fac1` or `fac2` keeps at least 70% of that on both H and V (+1.14% / +1.13%), **and** clearly beats the plain control of its size: more gain than `w272` (`w288`) and than `lin1` on both sets, with the 95% interval of the difference on H above zero. Then a second seed of that arm, the control and its plain rival.
+- **PASS:** `fac1` or `fac2` keeps at least 70% of that on both H and V (+1.14% / +1.13%), **and** clearly beats the plain control of its size: more gain than `w288` and than `lin1` on both sets, with the 95% interval of the difference on H above zero. Then a second seed of that arm, the control and its plain rival.
 - **CLOSED:** both keep under 35% on both sets (+0.57% / +0.56%).
 - **Between** (also: 70% kept but no clear win over the plain control): one change of my choice, more lanes or factors on king-relative squares, then decided by the same bars.
 

@@ -1281,7 +1281,7 @@ impl Shape {
     }
     /// `--rel` (pairwise heads only): the relation rows (`rel.rs`), after the threat rows.
     pub fn rel_len(&self) -> usize {
-        assert!(!self.pw() || !pairs::on() || 2 * rel::width(self.h) == self.h, "--pawn-pairs needs --rel-width of half the columns");
+        assert!(!self.pw() || !pairs::on() || 2 * rel::width(self.h) <= self.h, "--pawn-pairs needs --rel-width of at most half the columns");
         if self.pw() { rel::rows() * rel::width(self.h) } else { 0 }
     }
     pub fn rel_off(&self) -> usize {
@@ -3895,9 +3895,10 @@ pub(crate) mod tests {
         }).collect();
         rel::tests::plan_matches_a_sort(&rels);
         // Gradient against finite differences, and the batch trainer against the reference.
-        for (h, buckets, kl, factorise) in [(64, 8, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb4"), true)] {
+        for (h, buckets, kl, factorise) in [(64, 8, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb4"), true), (96, 2, KingLayout::by_name("kb4"), true)] {
             if pairs::on() {
-                rel::set(v[0], h / 2);
+                // 96: columns that no row feeds, behind those of the relations and the pairs.
+                rel::set(v[0], if h == 96 { 32 } else { h / 2 });
             }
             let sh = Shape { h, buckets, kb: kl.kb(), hd: 2 };
             let fac = Fac::new(sh, factorise);

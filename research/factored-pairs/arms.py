@@ -2,13 +2,13 @@
 recipe, seed), 256 columns. Trains each arm for each seed on data/train3, one position in three, then the losses at the best scale
 on H (as the finished nets), H3 (H without the positions that are in the training data) and V, and by men on H3. A line a net in results.tsv:
 arm, seed, millions, training loss, H, H3, V, H3 by men (3-12, 13-24, 25-32), seconds. What is there is not done again.
-Arms: base; fac1, fac2 (products a lane); lin1 (the numbers of fac1 without the product); w272, w288 (16, 32 more ordinary columns: as many
-weights as fac1, fac2); flat (only `old`: the finished net with all pairs, judged by this build). `old:ARM` judges old/ARM.e1.bin, trains nothing."""
+Arms: base; fac1, fac2 (products a lane); lin1 (the numbers of fac1 without the product); w288 (32 more ordinary columns: as many
+weights as fac2, twice those of fac1); flat (only `old`: the finished net with all pairs, judged by this build). `old:ARM` judges old/ARM.e1.bin, trains nothing."""
 import os, re, subprocess, sys, time
 T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4')
 VAL = (('H', L + '/H.bin'), ('H3', L + '/H3.bin'), ('V', L + '/val-g13.bin'))
 R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right']
-A = {'base': (256, []), 'fac1': (256, ['--fac', '1']), 'fac2': (256, ['--fac', '2']), 'lin1': (256, ['--fac', '1', '--fac-plain']), 'w272': (272, []), 'w288': (288, []),
+A = {'base': (256, []), 'fac1': (256, ['--fac', '1']), 'fac2': (256, ['--fac', '2']), 'lin1': (256, ['--fac', '1', '--fac-plain']), 'w288': (288, []),
      'flat': (256, ['--ap', '32', '--ap-shared', '--ap-flat'])}
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N]
 seeds, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), sys.argv[3:]
