@@ -1289,6 +1289,15 @@ fn several_threads_share_one_node_limit_and_play_a_legal_move() {
             // Another thread may still hold a few when the main one runs out.
             assert!(nodes <= limit && nodes + 2000 >= limit, "{nodes} of {limit}");
         }
+        // A small limit is all the main thread's: the same search as alone.
+        let alone = [threads, 1].map(|n| {
+            rig.set(QUIET);
+            rig.engine.set_threads(n);
+            let mv = handle_go("go nodes 2000", &mut rig.board, &mut rig.engine);
+            (mv, LAST_SEARCH_DEPTH.get(), LAST_SEARCH_SCORE.get(), rig.engine.last_search_nodes)
+        });
+        assert!(alone[0] == alone[1] && alone[0].1 > 0, "{alone:?}");
+        rig.engine.set_threads(threads);
         // A finished main thread ends the others, however deep they are.
         rig.set("k7/8/3K4/8/8/8/8/7Q w - - 0 1");
         handle_go("go depth 8", &mut rig.board, &mut rig.engine);

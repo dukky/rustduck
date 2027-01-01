@@ -144,14 +144,15 @@ FAULTS = [
     ("eval-grows-with-clock", S, "raw * (p.rule50_div - clock) / p.rule50_div", "raw * (p.rule50_div + clock) / p.rule50_div"),
     ("new-game-keeps-correction", M, "        self.corr.clear();\n", ""),
     # Limits, stopping, threads
-    ("stop-node-limit-off-by-one", S, "        if self.nodes >= self.node_limit {", "        if self.nodes > self.node_limit {"),
+    ("stop-node-limit-off-by-one", S, "        if self.nodes >= self.node_limit && ", "        if self.nodes > self.node_limit && "),
     ("stop-deadline-ignored", S, "                if Instant::now() >= dl {", "                if Instant::now() < dl {"),
     ("stop-soft-limit-ignored", S, "                if elapsed >= target {", "                if false && elapsed >= target {"),
     ("stop-placeholder-stored", S, "        if search.stop {\n            cold_path();\n            return 0;\n        }\n\n        if score > best {", "        if score > best {"),
     ("stop-placeholder-stored-qs", S, "        if search.stop {\n            cold_path();\n            return 0;\n        }\n\n        if score >= beta {", "        if score >= beta {"),
     ("stop-unfinished-iteration-used", S, "            if !completed {\n                break;\n            }\n\n            let prev_score", "            let prev_score"),
-    ("smp-helpers-not-stopped", S, "        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit", "        total >= smp.node_limit"),
-    ("smp-node-limit-per-thread", S, "        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit", "        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit.saturating_mul(8)"),
+    ("smp-helpers-not-stopped", S, "        self.smp.as_ref().unwrap().stop.load(Ordering::Relaxed)\n", "        false\n"),
+    ("smp-node-limit-per-thread", S, "        search.node_limit = 0; // every", "        search.node_limit = u64::MAX; // every"),
+    ("smp-main-thread-gets-no-share", S, "            search.node_limit = smp.reserve_main();", "            search.node_limit = 0;"),
     ("smp-restricted-root-lost", S, "    search.restricted_root = restricted_root;\n", ""),
 ]
 
