@@ -62,14 +62,14 @@ for w, t, ins in G:
     ks = [j for j, i in enumerate(ins) if i[2] == 2]
     names = ["l" + N[i[0]] if i[2] != 2 else None for i in ins]
     if not ks: add(7 if ins[0][2] == 1 else 6, w, table(t, names)); continue
-    j = ks[0]; assert len(ks) == 1; oth = [x for i, x in enumerate(names) if i != j]
-    t0 = t1 = 0
-    for c in range(4):
-        i = (c & 1) | (c >> 1 & 1) << 1; bits = [i & 1, i >> 1]; full = 0; k = 0
-        for p in range(3):
-            if p != j: full |= bits[k] << p; k += 1
-        t0 |= (t >> full & 1) << c; t1 |= (t >> (full | 1 << j) & 1) << c
-    add(6, w, table(t0, oth)); add(ins[j][0], w, table(t1 & ~t0, oth)); add(ins[j][0], -w, table(t0 & ~t1, oth))
+    free = [p for p in range(3) if p not in ks]; oth = [names[p] for p in free]
+    def cof(on):  # the table of the free inputs while the mover is of kind input `on` (None: of none of them)
+        r = 0
+        for c in range(1 << len(free)):
+            full = sum((c >> n & 1) << p for n, p in enumerate(free)) | (0 if on is None else 1 << on); r |= (t >> full & 1) << c
+        return r
+    t0 = cof(None); add(6, w, table(t0, oth))
+    for j in ks: t1 = cof(j); add(ins[j][0], w, table(t1 & ~t0, oth)); add(ins[j][0], -w, table(t0 & ~t1, oth))
 out = ["// Written by research/bet-bitboards-1231/gen.py from %s: %d gates, %d additions." % (sys.argv[1].split('/')[-1], len(G), n[0]),
  "use super::*;", "pub(in crate::search) const BASE: [f32; 7] = %s;" % [round(x, 5) for x in base[:7]], "pub(in crate::search) const UNIT: f32 = %.1f;" % U,
  "#[allow(non_snake_case, unused_variables, unused_mut)]\n#[inline(never)]\npub(super) fn fill(p: &[[u64; 6]; 2], us: usize, prev: Option<Move>, t: &mut Tables) {",
