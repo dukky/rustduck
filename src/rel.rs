@@ -31,6 +31,8 @@ use crate::nnue::head::lane;
 use crate::nnue::H;
 use crate::Piece;
 
+pub(crate) mod hot;
+
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
     let own = include_bytes!("../net/rel.bin");
@@ -234,6 +236,7 @@ struct Found<'a> {
 pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
+    hot: Option<Box<hot::Table>>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -307,7 +310,7 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        Ok(Rows { w })
+        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())) })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -555,10 +558,11 @@ struct Seen {
     victims: u64,
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
+    hot: hot::Facts,
 }
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2] };
+    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -675,6 +679,7 @@ impl State {
         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
         codes(b, squares, &mut new.codes);
         new.mirror = mirror;
+        let mut new_hot = hot::Facts::EMPTY;
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
         let mut at = changed(old, new);
@@ -688,11 +693,18 @@ impl State {
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
+        if hot::ON {
+            hot::facts(b, new, &mut new_hot);
+            new.hot = new_hot;
+        }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             for p in 0..2 {
                 if same[p] {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
+                    if let (true, Some(h)) = (hot::ON, &rows.hot) {
+                        unsafe { h.step(old, new, p, &raw mut (*ply).sum[p]) };
+                    }
                 }
             }
         }
@@ -703,6 +715,9 @@ impl State {
                 differences(seen, new, flip, l, rows);
                 unsafe {
                     l.apply(rows, p, sum, sum);
+                    if let (true, Some(h)) = (hot::ON, &rows.hot) {
+                        h.step(seen, new, p, sum);
+                    }
                     (*ply).sum[p] = *sum;
                 }
                 *seen = *new;
