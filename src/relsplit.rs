@@ -52,6 +52,10 @@ fn cpu_ns() -> u64 {
 }
 
 pub(crate) fn run(cmd: &str, board: &mut Board, engine: &mut EngineState) {
+    #[cfg(target_arch = "x86_64")]
+    if cmd.contains("check4") {
+        return crate::rel::check4();
+    }
     let arg = |i: usize, d: usize| cmd.split_whitespace().nth(i).and_then(|x| x.parse().ok()).unwrap_or(d);
     let (depth, rounds) = (arg(1, 12), arg(2, 20));
     let which: Vec<u32> = cmd.split_whitespace().nth(3).unwrap_or("0,0,1,2,3,4,5").split(',').map(|x| x.parse().unwrap()).collect();

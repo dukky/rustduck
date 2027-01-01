@@ -2201,7 +2201,7 @@ impl<L: Layout> NnueState<L> {
             }
         }
         let sums = rel.sums(self.top);
-        debug_assert!(crate::relsplit::v() == 0 || sums.iter().all(|s| s.0 == [0; crate::rel::COLS]));
+        debug_assert!(matches!(crate::relsplit::v(), 0 | 8 | 10..) || sums.iter().all(|s| s.0 == [0; crate::rel::COLS]));
         crate::relsplit::tape(self.evaluate_with(stm, pieces, Some(sums)))
     }
 

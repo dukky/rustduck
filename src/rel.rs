@@ -235,6 +235,8 @@ pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
     zero: HugeBuf<Line>,
+    /// Variant 9: rows of 4 bits a value, all zero (8 in each half of a byte).
+    four: HugeBuf<Line>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -312,7 +314,10 @@ impl Rows {
         let mut zero = unsafe { crate::nnue::head::hot_table::<Line>(rows * COLS / 64) };
         let z = unsafe { std::slice::from_raw_parts_mut(zero.as_mut_ptr() as *mut u8, rows * COLS) };
         z.iter_mut().enumerate().for_each(|(p, z)| *z = if WORDS && p % 2 == 0 { 0x80 } else { 0 });
-        Ok(Rows { w, zero })
+        // SAFETY: as above.
+        let mut four = unsafe { crate::nnue::head::hot_table::<Line>(rows * COLS / 128) };
+        four.iter_mut().for_each(|l| l.0 = [0x88; 64]);
+        Ok(Rows { w, zero, four })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -325,6 +330,9 @@ impl Rows {
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
         // SAFETY: the rows are `COLS` bytes each (`Lists`), and the CPU features are checked or the build's.
         unsafe {
+            if crate::relsplit::v() == 9 {
+                return if crate::nnue::head::kernels::pw512() != 0 { sum4_512(self.four.as_ptr() as *const u8, src, dst, l) } else { sum4(self.four.as_ptr() as *const u8, src, dst, l) };
+            }
             if crate::nnue::head::kernels::pw512() != 0 {
                 sum512(w, src, dst, l)
             } else {
@@ -450,8 +458,55 @@ unsafe fn walk256<const FROM: usize, const N: usize>(w: *const u8, src: *const E
                 }
             };
         }
-        each!(w, l.adds, r, { row!(r, _mm256_add_epi16) });
-        each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+        if crate::relsplit::v() == 15 && FROM == 0 {
+            each!(w, l.adds, r, {
+                _mm_prefetch::<_MM_HINT_T0>(r.add(256) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(320) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(384) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(448) as *const i8);
+                row!(r, _mm256_add_epi16)
+            });
+            each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+        } else if crate::relsplit::v() == 20 && FROM < 11 {
+            each!(w, l.adds, r, {
+                if FROM == 0 {
+                    _mm_prefetch::<_MM_HINT_T0>(r.add(192) as *const i8);
+                    _mm_prefetch::<_MM_HINT_T0>(r.add(256) as *const i8);
+                    _mm_prefetch::<_MM_HINT_T0>(r.add(320) as *const i8);
+                } else {
+                    _mm_prefetch::<_MM_HINT_T0>(r.add(384) as *const i8);
+                    _mm_prefetch::<_MM_HINT_T0>(r.add(448) as *const i8);
+                }
+                row!(r, _mm256_add_epi16)
+            });
+            each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+        } else if crate::relsplit::v() == 21 && FROM == 0 {
+            each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+            each!(w, l.adds, r, {
+                _mm_prefetch::<_MM_HINT_T0>(r.add(192) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(256) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(320) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(384) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(448) as *const i8);
+                row!(r, _mm256_add_epi16)
+            });
+        } else if crate::relsplit::v() == 18 && FROM == 0 {
+            each!(w, l.adds, r, {
+                _mm_prefetch::<_MM_HINT_T0>(r.add(192) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(256) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(320) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(384) as *const i8);
+                _mm_prefetch::<_MM_HINT_T0>(r.add(448) as *const i8);
+                row!(r, _mm256_add_epi16)
+            });
+            each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+        } else if crate::relsplit::v() == 10 {
+            each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+            each!(w, l.adds, r, { row!(r, _mm256_add_epi16) });
+        } else {
+            each!(w, l.adds, r, { row!(r, _mm256_add_epi16) });
+            each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
+        }
         for q in 0..N {
             let lo = _mm256_sub_epi16(_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), bias);
             for (k, v) in [lo, hi[q]].into_iter().enumerate() {
@@ -492,6 +547,179 @@ unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
             }
         }
     }
+}
+
+/// Rows of 4 bits: lane `o + j` of 64 is the low half of byte `2 * j` ... as the unpacking below has it, each plus 8, in steps of 16.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline(never)]
+pub(crate) unsafe fn sum4(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let (mut a, mut s, mut src) = (l.adds, l.subs, src);
+        loop {
+            // At most 15 a turn: then the sums fit a byte.
+            let na = a.len().min(15);
+            let ns = s.len().min(15 - na);
+            let (a0, a1) = a.split_at(na);
+            let (s0, s1) = s.split_at(ns);
+            let low = _mm256_set1_epi8(15);
+            let bias = _mm256_set1_epi8((8 * (na as i32 - ns as i32)) as i8);
+            for o in [0usize, 128] {
+                let mut lo = [_mm256_setzero_si256(); 4];
+                let mut hi = lo;
+                macro_rules! row {
+                    ($r:expr, $op:ident) => {
+                        for q in 0..4 {
+                            let v = _mm256_load_si256($r.add(o + 32 * q) as *const __m256i);
+                            lo[q] = $op(lo[q], _mm256_and_si256(v, low));
+                            hi[q] = $op(hi[q], _mm256_and_si256(_mm256_srli_epi16::<4>(v), low));
+                        }
+                    };
+                }
+                for (list, add) in [(a0, true), (s0, false)] {
+                    let (mut p, end) = (list.as_ptr(), list.as_ptr().add(list.len()));
+                    while p != end {
+                        let r = w.add((*p & crate::relsplit::MASK) as usize / 2);
+                        if add { row!(r, _mm256_add_epi8) } else { row!(r, _mm256_sub_epi8) }
+                        p = p.add(1);
+                        std::arch::asm!("/* {0} */", inout(reg) p, options(pure, nomem, nostack, preserves_flags));
+                    }
+                }
+                for q in 0..4 {
+                    for (k, v) in [lo[q], hi[q]].into_iter().enumerate() {
+                        let v = _mm256_sub_epi8(v, bias);
+                        let even = _mm256_srai_epi16::<4>(_mm256_slli_epi16::<8>(v));
+                        let odd = _mm256_srai_epi16::<4>(_mm256_and_si256(v, _mm256_set1_epi16(!255)));
+                        for (j, v) in [even, odd].into_iter().enumerate() {
+                            let at = 2 * o + 64 * q + 32 * k + 16 * j;
+                            _mm256_store_si256((dst as *mut i16).add(at) as *mut __m256i, _mm256_add_epi16(v, _mm256_load_si256((src as *const i16).add(at) as *const __m256i)));
+                        }
+                    }
+                }
+            }
+            if a1.is_empty() && s1.is_empty() {
+                return;
+            }
+            (a, s, src) = (a1, s1, dst);
+        }
+    }
+}
+
+/// The same with 64-byte vectors, all columns in one walk.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[target_feature(enable = "avx512f,avx512bw")]
+pub(crate) unsafe fn sum4_512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let (mut a, mut s, mut src) = (l.adds, l.subs, src);
+        loop {
+            let na = a.len().min(15);
+            let ns = s.len().min(15 - na);
+            let (a0, a1) = a.split_at(na);
+            let (s0, s1) = s.split_at(ns);
+            let low = _mm512_set1_epi8(15);
+            let bias = _mm512_set1_epi8((8 * (na as i32 - ns as i32)) as i8);
+            let mut lo = [_mm512_setzero_si512(); 4];
+            let mut hi = lo;
+            macro_rules! row {
+                ($r:expr, $op:ident) => {
+                    for q in 0..4 {
+                        let v = _mm512_load_si512($r.add(64 * q) as *const __m512i);
+                        lo[q] = $op(lo[q], _mm512_and_si512(v, low));
+                        hi[q] = $op(hi[q], _mm512_and_si512(_mm512_srli_epi16::<4>(v), low));
+                    }
+                };
+            }
+            for (list, add) in [(a0, true), (s0, false)] {
+                let (mut p, end) = (list.as_ptr(), list.as_ptr().add(list.len()));
+                while p != end {
+                    let r = w.add((*p & crate::relsplit::MASK) as usize / 2);
+                    if add { row!(r, _mm512_add_epi8) } else { row!(r, _mm512_sub_epi8) }
+                    p = p.add(1);
+                    std::arch::asm!("/* {0} */", inout(reg) p, options(pure, nomem, nostack, preserves_flags));
+                }
+            }
+            for q in 0..4 {
+                for (k, v) in [lo[q], hi[q]].into_iter().enumerate() {
+                    let v = _mm512_sub_epi8(v, bias);
+                    let even = _mm512_srai_epi16::<4>(_mm512_slli_epi16::<8>(v));
+                    let odd = _mm512_srai_epi16::<4>(_mm512_and_si512(v, _mm512_set1_epi16(!255)));
+                    for (j, v) in [even, odd].into_iter().enumerate() {
+                        let at = 128 * q + 64 * k + 32 * j;
+                        _mm512_store_si512((dst as *mut i16).add(at) as *mut __m512i, _mm512_add_epi16(v, _mm512_load_si512((src as *const i16).add(at) as *const __m512i)));
+                    }
+                }
+            }
+            if a1.is_empty() && s1.is_empty() {
+                return;
+            }
+            (a, s, src) = (a1, s1, dst);
+        }
+    }
+}
+
+/// Measurement: the kernels against the definition (`lanes`), random rows, 0 to 40 of them.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+pub(crate) fn check4() {
+    let mut x = 88172645463325252u64;
+    let mut r = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    let mut w = vec![Line([0; 64]); 64 * 4];
+    w.iter_mut().for_each(|l| l.0.iter_mut().for_each(|b| *b = (r() >> 20) as u8));
+    for zmm in [false, true] {
+        if zmm && crate::nnue::head::kernels::pw512() == 0 { continue }
+        for t in 0..4000 {
+            let mut pick = |n: u64| (0..r() % n).map(|_| (r() % 64) as u32 * 512).collect::<Vec<_>>();
+            let (adds, subs) = (pick(21), pick(21));
+            let src = Extra(std::array::from_fn(|_| (r() % 4000) as i16 - 2000));
+            let mut want = src;
+            let mut got = Extra::ZERO;
+            let bytes = unsafe { std::slice::from_raw_parts(w.as_ptr() as *const u8, 64 * 256) };
+            let width = if zmm { 64 } else { 32 };
+            for (rows, sign) in [(&adds, 1i32), (&subs, -1)] {
+                for &a in rows.iter() {
+                    for c in 0..COLS {
+                        // Block of 4 halves of `width` bytes: low nibbles even, odd bytes, then high ones.
+                        let (b, h, j, i) = (c / (2 * width), c / width % 2, c / (width / 2) % 2, c % (width / 2));
+                        let v = bytes[a as usize / 2 + b * width + 2 * i + j] >> (4 * h) & 15;
+                        want.0[c] = want.0[c].wrapping_add((sign * 16 * (v as i32 - 8)) as i16);
+                    }
+                }
+            }
+            let l = Found { subs: &subs, adds: &adds };
+            unsafe { if zmm { sum4_512(w.as_ptr() as *const u8, &src, &mut got, l) } else { sum4(w.as_ptr() as *const u8, &src, &mut got, l) } };
+            assert!(got.0 == want.0, "zmm {zmm} turn {t}");
+        }
+    }
+    eprintln!("check4 ok");
+}
+
+/// Variant 9's hint: the four lines of a row of 4 bits; else all eight.
+#[inline(always)]
+fn hint(w: *const u8, four: *const u8, at: usize) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::relsplit::v() == 9 {
+        for i in 0..4 {
+            // SAFETY: a hint.
+            unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(four.wrapping_add(at / 2 + 64 * i) as *const i8) };
+        }
+        return;
+    }
+    let _ = four;
+    #[cfg(target_arch = "x86_64")]
+    if matches!(crate::relsplit::v(), 12 | 14 | 15 | 18..) {
+        for i in 0..8 {
+            // SAFETY: a hint.
+            unsafe {
+                if crate::relsplit::v() == 14 {
+                    std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>(w.wrapping_add(at + 64 * i) as *const i8)
+                } else if i < if matches!(crate::relsplit::v(), 18 | 20 | 21) { 3 } else { 4 } {
+                    std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(w.wrapping_add(at + 64 * i) as *const i8)
+                }
+            };
+        }
+        return;
+    }
+    prefetch(w.wrapping_add(at));
 }
 
 /// Start loading a row. A hint.
@@ -683,7 +911,8 @@ impl State {
         new.mirror = mirror;
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
-        let mut at = changed(old, new);
+        let near = crate::relsplit::v() == 13 && known.is_some_and(|k| k + 1 == top);
+        let mut at = if near { !0 } else { changed(old, new) };
         if let Some(k) = known {
             let below = &self.plies[k];
             let than = changed(below.last(), new);
@@ -764,7 +993,7 @@ impl Lists {
         let w = if matches!(crate::relsplit::v(), 1..=3) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
         let mask = unsafe { crate::relsplit::MASK };
         for row in &self.row {
-            row[self.gone..self.n].iter().for_each(|&at| prefetch(w.wrapping_add((at & mask) as usize)));
+            row[self.gone..self.n].iter().for_each(|&at| hint(w, rows.four.as_ptr() as *const u8, (at & mask) as usize));
         }
     }
 }
@@ -890,6 +1119,9 @@ fn changed(old: &Seen, new: &Seen) -> u64 {
 fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
     // What went and what came, by attacker. Branches on whether something did, or on the kind of a piece, are hard to
     // predict: appended always and counted if so, and one way for all kinds.
+    if matches!(crate::relsplit::v(), 16 | 17) {
+        return if crate::relsplit::v() == 16 { differences_flat::<SETS, false>(old, new, at, look, flip, l, rows) } else { differences_flat::<SETS, true>(old, new, at, look, flip, l, rows) };
+    }
     let (mut gone, mut came, mut lost) = (Changes::new(), Changes::new(), 0);
     let mut x = look;
     while x != 0 {
@@ -919,7 +1151,107 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
     // What came first: its rows load while the numbers of the others are worked out.
     l.n = came.rows::<true>(&new.codes, flip, l, lost, rows);
     gone.rows::<false>(&old.codes, flip, l, 0, rows);
+    #[cfg(target_arch = "x86_64")]
+    if crate::relsplit::v() == 12 {
+        let w = rows.w.as_ptr() as *const u8;
+        for p in 0..2 {
+            for &at in &l.row[p][lost..l.n] {
+                for i in 4..8 {
+                    // SAFETY: a hint.
+                    unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(w.wrapping_add(at as usize + 64 * i) as *const i8) };
+                }
+            }
+        }
+    }
     l.gone = lost;
+}
+
+/// The same with the pairs listed one by one at once: numbering them then needs no walk from attacker to attacker.
+#[inline(never)]
+fn differences_flat<const SETS: bool, const THREE: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
+    let (mut gone, mut came) = (Pairs::new(), Pairs::new());
+    let mut x = look;
+    while x != 0 {
+        let s = x.trailing_zeros() as usize;
+        x &= x - 1;
+        let on = |board: u64| (board >> s & 1).wrapping_neg();
+        if SETS {
+            let code = new.codes[s] as usize & 15;
+            let slides = SLIDES[code] as usize;
+            #[cfg(target_feature = "avx2")]
+            let far = crate::bitboard::slider_attacks(s, slides, new.occ);
+            #[cfg(not(target_feature = "avx2"))]
+            let far = if slides & 1 != 0 { bishop_attacks(s, new.occ) } else { 0 } | if slides & 2 != 0 { rook_attacks(s, new.occ) } else { 0 };
+            new.att[s] = far | STEPS[code][s];
+        }
+        let was = old.att[s] & old.victims & on(old.occ);
+        let is = new.att[s] & new.victims & on(new.occ);
+        let stays = was & is & !at & on(!at);
+        gone.add::<THREE>(was ^ stays, old.codes[s], s);
+        came.add::<THREE>(is ^ stays, new.codes[s], s);
+    }
+    l.gone = gone.n;
+    l.n = gone.n + came.n;
+    came.rows::<true>(&new.codes, flip, l, gone.n, rows);
+    gone.rows::<false>(&old.codes, flip, l, 0, rows);
+}
+
+/// Attacker (its place in `FROM_BYTE`) << 6 | victim's square.
+struct Pairs {
+    of: [std::mem::MaybeUninit<u32>; LIST + 8],
+    n: usize,
+}
+
+impl Pairs {
+    #[inline(always)]
+    fn new() -> Self {
+        Pairs { of: [const { std::mem::MaybeUninit::uninit() }; LIST + 8], n: 0 }
+    }
+
+    #[inline(always)]
+    fn add<const THREE: bool>(&mut self, mut victims: u64, code: u8, s: usize) {
+        let from = ((code as u32 & 15) << 6 | s as u32) << 6;
+        let (n, m) = (self.n, victims.count_ones() as usize);
+        let most = if THREE { 3 } else { 2 };
+        // Written whether there are so many or not: no branch to guess.
+        for i in 0..most {
+            // SAFETY: at most 8 victims for each of 64 squares, and three places more.
+            unsafe { self.of.get_unchecked_mut(n + i) }.write(from | victims.trailing_zeros());
+            victims &= victims.wrapping_sub(1);
+        }
+        if m > most {
+            for i in most..m {
+                // SAFETY: as above.
+                unsafe { self.of.get_unchecked_mut(n + i) }.write(from | victims.trailing_zeros());
+                victims &= victims - 1;
+            }
+        }
+        self.n = n + m;
+    }
+
+    #[inline(always)]
+    fn rows<const LOAD: bool>(&self, codes: &Codes, flip: [usize; 2], l: &mut Lists, to: usize, rows: &Rows) {
+        assert!(to + self.n <= 2 * LIST);
+        let seen = [flip[0], flip[1] | 8 << 6];
+        let w = rows.w.as_ptr() as *const u8;
+        for i in 0..self.n {
+            // SAFETY: the first `n` were written; the lists have room (asserted).
+            unsafe {
+                let x = self.of.get_unchecked(i).assume_init() as usize;
+                let (from, v) = (x >> 6, x & 63);
+                let victim = &BY_VICTIM[codes[v] as usize & 15];
+                for p in 0..2 {
+                    let f = &FROM_BYTE[(from ^ seen[p]) & (16 * 64 - 1)];
+                    let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
+                    let at = f.row + nth * 10 * COLS as u32 + victim[p];
+                    *l.row.get_unchecked_mut(p).get_unchecked_mut(to + i) = at;
+                    if LOAD {
+                        prefetch(w.wrapping_add(at as usize));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Attack sets of pawns, knights and kings by code and square, none for the others.
@@ -1015,7 +1347,7 @@ impl Changes {
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
                     *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
                     if LOAD && !no {
-                        prefetch(w.wrapping_add((at & mask) as usize));
+                        hint(w, rows.four.as_ptr() as *const u8, (at & mask) as usize);
                     }
                 }
                 n += 1;
