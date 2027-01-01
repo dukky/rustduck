@@ -1,0 +1,12 @@
+material change by ply 2: not 0 in 25%, correlation with (deep value - quiescence) -0.010; of pairs, with the difference -0.038
+material change by ply 4: not 0 in 33%, correlation with (deep value - quiescence) +0.031; of pairs, with the difference -0.004
+base | 1.632 | +0.0 [+0.0, +0.0]
+material along the line | 1.629 | +0.2 [-2.0, +2.3]
+few true | 1.622 | +0.6 [-1.9, +3.1]
+few shuffled | 1.647 | -0.9 [-2.9, +1.2]
+few true, no base | 2.433 | -49.0 [-55.9, -42.5]
+s4 | 0.157 | +90.4 [+88.5, +92.4]
+s4+few true | 0.165 | +89.9 [+88.0, +91.8]
+end of line, quiescence | 0.928 | +43.2 [+39.8, +46.2]
+few true over few shuffled: +1.5 [-1.1, +4.2]
+s4+few true over s4: -0.5 [-1.2, +0.2]
