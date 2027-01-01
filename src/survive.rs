@@ -25,6 +25,7 @@ opts! {
     SIGN "SurvSign" 0 0 3;            // 0 captures, 1 value of the child alone (control), 2 captures asked but ignored (control), 3 chance (control)
     MARGIN "SurvMargin" 0 -500 2000;  // sign 1: the value must clear alpha by this; sign 3: so many in 1024 moves
     STAT "SurvStat" 0 0 1;
+    GATE "SurvGate" 10000 -500 10000; // K asks only where static value + lately gained by the piece on that square + this clears alpha
 }
 /// asked after the value, captures asked, survivors: for R, K, W.
 static N: [[AtomicU64; 3]; 3] = [const { [const { AtomicU64::new(0) }; 3] }; 3];
@@ -75,14 +76,50 @@ pub(crate) fn ask(board: &mut Board, search: &mut Search, engine: &mut EngineSta
     if v > alpha && !search.stop { Word::Survives } else { Word::Refuted }
 }
 
+/// The slot of a piece and the square it goes to, before the move.
+#[inline(always)]
+pub(crate) fn slot(board: &Board, mv: Move) -> usize {
+    board.squares[mv.from() as usize].map_or(0, |p| (color_index(p.color) * 6 + crate::bitboard::kind_index(p.kind)) * 64 + mv.to() as usize)
+}
+/// Learns from a child's value: up at once, down slowly.
+#[inline(always)]
+pub(crate) fn learn(engine: &mut EngineState, slot: usize, gain: i32) {
+    let g = &mut engine.gains[slot];
+    let (x, old) = (gain.clamp(-2000, 2000), *g as i32);
+    *g = if x > old { x } else { old - ((old - x) / 8).max(1).min(old - x) } as i16;
+}
+/// The node just valued was reached by `mv` from a parent of value `before` (its mover's view).
+#[inline(always)]
+pub(crate) fn arrived(board: &Board, engine: &mut EngineState, mv: Option<Move>, before: i32, value: i32) {
+    if get(&KEEP) != 0 && before != NO_EVAL {
+        if let Some((mv, p)) = mv.and_then(|m| board.squares[m.to() as usize].map(|p| (m, p))) {
+            learn(engine, (color_index(p.color) * 6 + crate::bitboard::kind_index(p.kind)) * 64 + mv.to() as usize, -value - before);
+        }
+    }
+}
+#[inline(always)]
+pub(crate) fn gate(board: &Board, engine: &EngineState, mv: Move, value: Option<i32>, alpha: i32) -> bool {
+    let g = get(&GATE);
+    g >= 10000 || value.is_some_and(|v| v + engine.gains[slot(board, mv)] as i32 + g > alpha)
+}
+
 /// For a move that is about to be pruned, not made yet. Checks are left to the rules of today.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize) -> bool {
+pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize, value: Option<i32>) -> bool {
+    if !gate(board, engine, mv, value, alpha) {
+        return false;
+    }
+    let slot = slot(board, mv);
     let undo = board.make_move(mv);
     let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
     rep_stack.push(child_key);
-    let yes = !board.is_in_check(board.side_to_move)
+    let quiet_child = !board.is_in_check(board.side_to_move);
+    if quiet_child && get(&GATE) < 10000 {
+        let v = ceiling(board, engine, child_key, mv, ply);
+        learn(engine, slot, v - value.unwrap_or(v));
+    }
+    let yes = quiet_child
         && ask(board, search, engine, rep_stack, child_key, mv, alpha, ply, 1) == Word::Survives;
     rep_stack.pop();
     board.undo_move(mv, undo);

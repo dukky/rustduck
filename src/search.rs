@@ -2276,6 +2276,9 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    if let (Some(v), true) = (corr_eval, ply > 0 && excluded.is_none()) {
+        survive::arrived(board, engine, prev_move, search.static_evals[ply - 1], v);
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2700,7 +2703,7 @@ fn negamax_body(
             // -INF to its parent.
             if idx >= limit.max(1) {
                 if keep_left > 0 {
-                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) {
+                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval) {
                         if search.stop {
                             return 0;
                         }
@@ -2748,7 +2751,7 @@ fn negamax_body(
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
-                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) {
+                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval) {
                         keep_left -= 1;
                         kept = survive::get(&survive::SIGN) != 2;
                     }
