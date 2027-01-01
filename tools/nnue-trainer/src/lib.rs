@@ -76,6 +76,7 @@ pub mod batch;
 pub mod packed;
 pub mod allpairs;
 pub mod attacks;
+pub mod factored;
 pub mod hot;
 mod outfit;
 pub mod pairs;
@@ -1391,6 +1392,9 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
         if allpairs::on() {
             allpairs::value(&s.rec, h, acc);
         }
+        if factored::on() {
+            factored::value(&s.rec, h, acc);
+        }
     }
     let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
     let mut out = p[sh.out_b() + s.bucket];
@@ -1602,6 +1606,7 @@ fn cmd_fen_eval(args: &[String]) {
     let net = net.expect("--net");
     let (p, sh) = load_net(&net, buckets, kl.kb());
     allpairs::load(&net, false);
+    factored::load(&net, false);
     let text = std::fs::read_to_string(fens.expect("--fens")).unwrap();
     let mut acc = vec![0.0f32; 2 * sh.h];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -2592,6 +2597,7 @@ fn cmd_eval(args: &[String]) {
     let net = net.expect("--net");
     let (p, sh) = load_net(&net, buckets, kl.kb());
     allpairs::load(&net, false);
+    factored::load(&net, false);
     let val = read_recs(&val.expect("--val"));
     if let Some(f) = dump {
         let chunk = val.len().div_ceil(threads.max(1));
@@ -2664,6 +2670,14 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
         }
     }
     let f = (a + b) / 2.0;
+    // By men on the board, at this one scale.
+    let mut by = [(0u64, 0.0f64); 3];
+    for (r, &(o, t)) in val.iter().zip(&ot) {
+        let n = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
+        let b = &mut by[if n > 24 { 2 } else { (n > 12) as usize }];
+        *b = (b.0 + 1, b.1 + ((sigmoid((o as f64 * f) as f32) - t) as f64).powi(2));
+    }
+    println!("men 3-12: {} {:.6}, 13-24: {} {:.6}, 25-32: {} {:.6}", by[0].0, by[0].1 / by[0].0 as f64, by[1].0, by[1].1 / by[1].0 as f64, by[2].0, by[2].1 / by[2].0 as f64);
     if let Some(path) = blocks {
         let sums = ot.chunks(512).map(|c| c.iter().map(|&(o, t)| ((sigmoid((o as f64 * f) as f32) - t) as f64).powi(2)).sum::<f64>());
         std::fs::write(path, sums.flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
@@ -3235,8 +3249,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     );
     if let Some(i) = &init {
         allpairs::load(i, true);
+        factored::load(i, true);
     }
-    assert!(!allpairs::on() || resume.is_none(), "--ap keeps no checkpoint");
+    assert!(!allpairs::on() && !factored::on() || resume.is_none(), "--ap and --fac keep no checkpoint");
     let pm0 = if fac.on() { &merged[..] } else { &p[..] };
     let (vl, ve) = validate(pm0, sh, kl, &val, lambda, threads);
     let q0 = quantize(pm0, sh);
@@ -3368,6 +3383,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 }
                 let pm = if fac.on() { &merged[..] } else { &p[..] };
                 allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
+                factored::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);
@@ -3710,6 +3726,8 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     pairs::set(set);
     allpairs::take(&mut rest, if width > 0 { width / 2 } else { 0 });
     assert!(!allpairs::on() || mode == 2, "--ap needs --rel full");
+    factored::take(&mut rest, if width > 0 { width / 2 } else { 0 });
+    assert!(!factored::on() || mode == 2, "--fac needs --rel full");
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
     let small = (hot::opt().sets != 0 && hot::opt().small) as u8;
     assert!(small == 0 || on.is_empty(), "--hot-into s goes without other rows into the first layer");

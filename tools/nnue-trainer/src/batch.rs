@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{allpairs, decode, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{allpairs, decode, factored, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -405,9 +405,15 @@ impl BatchTrainer {
         if allpairs::on() {
             allpairs::begin(pool, recs);
         }
+        if factored::on() {
+            factored::begin(pool, recs);
+        }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         if allpairs::on() {
             allpairs::finish(pool, recs.len(), lr, &self.loss);
+        }
+        if factored::on() {
+            factored::finish(pool, recs.len(), lr);
         }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
@@ -943,6 +949,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             if allpairs::on() {
                 allpairs::add(a.at + j, h, std::slice::from_raw_parts_mut(acc, 2 * h));
             }
+            if factored::on() {
+                factored::add(a.at + j, h, std::slice::from_raw_parts_mut(acc, 2 * h));
+            }
         }
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
         let sum = if EXACT {
@@ -1013,6 +1022,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             }
             if allpairs::on() {
                 allpairs::keep(a.at + j, h, std::slice::from_raw_parts(d, 2 * h));
+            }
+            if factored::on() {
+                factored::keep(a.at + j, h, std::slice::from_raw_parts(d, 2 * h));
             }
         }
     }

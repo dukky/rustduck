@@ -372,17 +372,17 @@ unsafe fn state() -> &'static mut State {
 }
 
 #[derive(Clone, Copy)]
-struct P<T>(*mut T);
+pub(crate) struct P<T>(pub(crate) *mut T);
 unsafe impl<T> Send for P<T> {}
 unsafe impl<T> Sync for P<T> {}
 impl<T> P<T> {
     #[inline(always)]
-    fn at(&self, i: usize) -> *mut T {
+    pub(crate) fn at(&self, i: usize) -> *mut T {
         self.0.wrapping_add(i)
     }
     #[allow(clippy::mut_from_ref)]
     #[inline(always)]
-    unsafe fn s(&self, i: usize, n: usize) -> &mut [T] {
+    pub(crate) unsafe fn s(&self, i: usize, n: usize) -> &mut [T] {
         std::slice::from_raw_parts_mut(self.0.add(i), n)
     }
 }
@@ -555,15 +555,15 @@ fn shorten(w: &mut [f32], vs: f32, wd: usize, n: u32, bill: f32) {
     w.iter_mut().for_each(|x| *x *= f);
 }
 
-struct Hyper {
-    lr: f32,
-    pull: f32,
-    step: u32,
+pub(crate) struct Hyper {
+    pub(crate) lr: f32,
+    pub(crate) pull: f32,
+    pub(crate) step: u32,
 }
 /// One Adam step of row `r`, with slope `g` of the mean loss; `charge`: lambda times price. `with`: the group row that is
 /// added to it (the sum stays in the box).
 #[inline(always)]
-unsafe fn adam(h: &Hyper, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, last: &mut u32, g: &[f32], charge: f32, with: Option<&[f32]>) {
+pub(crate) unsafe fn adam(h: &Hyper, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, last: &mut u32, g: &[f32], charge: f32, with: Option<&[f32]>) {
     *n += 1;
     let (c1, c2) = (1.0 - 0.9f32.powi((*n).min(1 << 20) as i32), 1.0 - 0.999f32.powi((*n).min(1 << 20) as i32));
     let (ic1, ic2) = (1.0 / c1, 1.0 / c2);
