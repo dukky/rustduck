@@ -8,13 +8,13 @@
 //! that stayed are as they were.
 //!
 //! The twin of a pair has the colours swapped and the board turned upside down: what the other side sees of the same two
-//! men, if both kings are on the same half. Lists hold both or neither (a missing one is added here, its row zero), so
-//! one look finds a pair for both sides: the tables are by the men as white sees them, one for each half a king can be on.
+//! men, if both kings are on the same half. So one look finds a pair for both sides: the tables are by the men as white sees
+//! them, one for each half a king can be on. A list should hold twins together; a side without one has a row of zeros.
 //!
-//! A row has no number in any table. Each pair belongs to its man of the lower kind, as pawn to queen, and his rows lie in
-//! the order of their other men; so a row's place is where his begin, plus the bits before the other man's in his block. His
-//! block is near: either he is the man that moved, or he stands on the board and was read not long ago. A pair of one kind
-//! belongs to both and has two copies of its rows. Each twin's row follows its pair's.
+//! A row has no number in any table. Of a pair one man is the owner, and the rows of his pairs lie in the order of their
+//! other men; so a row's place is where his begin, plus the bits before the other man's in his block. His block is near:
+//! either he is the man that moved, or he stands on the board and was read not long ago. White's row and black's lie side by
+//! side. This needs four copies of each row, for both colours and both halves, of which a search mostly uses two.
 
 use super::{prefetch, Extra, Found, Line, Lists, Seen, COLS, MORE, WORDS};
 use crate::bitboard::BoardBB;
@@ -29,29 +29,27 @@ pub(crate) const MEN: usize = 768;
 #[allow(dead_code)]
 pub(crate) const PAIRS: usize = MEN * (MEN - 1) / 2;
 
-/// A man as white sees him: who he is in pairs with, and where his rows are. Two cache lines.
+/// A man as white sees him: who he is in pairs with, and where the rows are that he owns. Two cache lines.
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Man {
     /// By colour and kind of the other man.
     with: [u64; 12],
-    /// Twice his pairs with the kinds before, in the order of his own side: first his own colour, then the other.
+    /// His pairs with the kinds before.
     before: [u16; 12],
-    /// His first row, 1 more for a black man: white's row of a pair of his; black's is the other one of two.
+    /// Number of his first pair.
     first: u32,
 }
 const _: () = assert!(std::mem::size_of::<Man>() == 128);
 
-/// All that an update reads, in one huge page.
+/// A man's place: his code (`Codes`) * 64 + square. Of two men the lower one owns the pair.
+const PLACES: usize = 16 * 64;
+/// All that an update reads, in one huge page: for perspectives whose king is on files a-d, then for the others, the men by
+/// place.
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct Tables {
-    /// For perspectives whose king is on files a-d, then for the others: by code without its gaps, and square.
-    men: [Man; 2 * MEN],
-    /// By half, the owner's colour and the other man's square: the squares before his, in the order of the owner's side.
-    before: [[[u64; 64]; 2]; 2],
-    /// By code (`Codes`): colour * 6 + kind.
-    twelve: [u8; 16],
+    men: [[Man; PLACES]; 2],
 }
 
 #[derive(Clone)]
@@ -119,9 +117,12 @@ fn partners(m: &Man, b: &BoardBB) -> u64 {
 const ITEMS: usize = 4 * super::MORE;
 /// What an update adds and takes, found before the relations are.
 pub(super) struct Work {
-    /// The byte where white's row starts; black's is the other row of two. Then the signs for white and black, -1, 0 or 1,
-    /// 16 bits each.
+    /// The byte where white's row starts; black's is the next one. Then the signs for white and black, -1, 0 or 1, 16 bits
+    /// each.
     items: [u64; ITEMS],
+    /// While they are found: men that left or came, their partners among those that stayed, as squares; and his place, and
+    /// the signs.
+    men: [[u64; 2]; 4 * 64 + 1],
     n: usize,
     /// Whether an item is for one perspective only.
     apart: bool,
@@ -129,6 +130,15 @@ pub(super) struct Work {
 
 /// By whether it comes and the perspectives (bits): the signs of an item.
 const SIGNS: [[u64; 4]; 2] = [[0, 0xFFFF, 0xFFFF_0000, 0xFFFF_FFFF], [0, 1, 1 << 16, 1 << 16 | 1]];
+
+/// The squares of men of colour and kind `k` with whom the man at place `a` owns the pair.
+fn owned(a: usize, k: usize) -> u64 {
+    match (a / 64).cmp(&(k / 6 * 8 + k % 6)) {
+        std::cmp::Ordering::Less => !0,
+        std::cmp::Ordering::Equal => !0 << (a % 64) << 1,
+        std::cmp::Ordering::Greater => 0,
+    }
+}
 
 impl Chosen {
     /// `ids` in rising order; `first`: the byte of the first row in the relations' table, if the rows are there.
@@ -139,58 +149,50 @@ impl Chosen {
         if !ids.windows(2).all(|w| w[0] < w[1]) || ids.iter().any(|&x| x % 3 != 0 || x as usize / 3 >= PAIRS) {
             return Err("chosen pairs: numbers that are no pairs, or not in rising order".into());
         }
-        // With twins. By the owner, one of our own, and the other man, both as his side sees them, its king on files a-d.
-        let twin = |m: usize| (m ^ 56) + 384 - m / 384 * 768;
-        let mut pairs: Vec<(u16, u16)> = Vec::with_capacity(2 * ids.len());
-        for &id in ids {
+        // A man by number as white or black sees him, its king on files a-d or not, and his place; either way round.
+        let place = |m: usize, half: usize, black: bool| {
+            let (c, s) = (m / 64, m % 64 ^ 7 * half);
+            let (c, s) = if black { ((c + 6) % 12, s ^ 56) } else { (c, s) };
+            (c / 6 * 8 + c % 6) * 64 + s
+        };
+        // (half, owner, other), and the rows of the file for white and black.
+        let mut pairs: Vec<(u32, [u32; 2])> = Vec::with_capacity(4 * ids.len());
+        for (i, &id) in ids.iter().enumerate() {
             let (a, b) = unpair(id as usize / 3);
-            for (a, b) in [(a, b), (b, a)] {
-                if a / 64 % 6 <= b / 64 % 6 {
-                    let (a, b) = if a < 384 { (a, b) } else { (twin(a), twin(b)) };
-                    pairs.push((a as u16, b as u16));
-                }
+            for (half, black) in [(0, false), (0, true), (1, false), (1, true)] {
+                let (a, b) = (place(a, half, black), place(b, half, black));
+                let mut rows = [u32::MAX; 2];
+                rows[black as usize] = i as u32;
+                pairs.push(((half * PLACES * PLACES + a.min(b) * PLACES + a.max(b)) as u32, rows));
             }
         }
         pairs.sort_unstable();
-        pairs.dedup();
+        pairs.dedup_by(|b, a| {
+            let same = a.0 == b.0;
+            if same {
+                a.1 = [a.1[0].min(b.1[0]), a.1[1].min(b.1[1])];
+            }
+            same
+        });
         let n = 2 * pairs.len();
         if (n + 2) * width + first as usize > u32::MAX as usize {
             return Err("chosen pairs: too many".into());
         }
-        let row = |a: usize, b: usize| ids.binary_search(&(3 * pair_id(a, b) as u32)).ok().map(|i| i as u32);
-        let from = pairs.iter().flat_map(|&(a, b)| [row(a as usize, b as usize), row(twin(a as usize), twin(b as usize))]).collect();
+        let from = pairs.iter().flat_map(|p| p.1.map(|r| (r != u32::MAX).then_some(r))).collect();
         // SAFETY: all-zero is valid.
         let mut tables = unsafe { crate::nnue::head::hot_table::<Tables>(1) };
-        let t = &mut tables[0];
-        t.twelve = std::array::from_fn(|c| if c % 8 < 6 { (c / 8 * 6 + c % 8) as u8 } else { 0 });
-        for half in 0..2 {
-            // A man as white sees him from one as his colour's side with its king on files a-d does, and the reverse.
-            let white = |m: usize, black: bool| if black { twin(m ^ 7 * half) } else { m ^ 7 * half };
-            for black in [false, true] {
-                for s in 0..64 {
-                    let order = |s: usize| white(s, black) % 64;
-                    t.before[half][black as usize][s] = (0..64).filter(|&u| order(u) < order(s)).fold(0, |m, u| m | 1 << u);
-                }
+        for (i, &(x, _)) in pairs.iter().enumerate() {
+            let x = x as usize;
+            let (a, b) = (x / PLACES % PLACES, x % PLACES);
+            let men = &mut tables[0].men[x / PLACES / PLACES];
+            let twelve = |place: usize| place / 512 * 6 + place / 64 % 8;
+            let man = &mut men[a];
+            if man.with.iter().enumerate().all(|(k, w)| w & owned(a, k) == 0) {
+                man.first = i as u32;
             }
-            for &(a, b) in &pairs {
-                for black in [false, true] {
-                    let (x, y) = (white(a as usize, black), white(b as usize, black));
-                    t.men[half * MEN + x].with[y / 64] |= 1 << (y % 64);
-                    t.men[half * MEN + y].with[x / 64] |= 1 << (x % 64);
-                }
-            }
-            for a in 0..384 {
-                let start = pairs.partition_point(|p| (p.0 as usize) < a);
-                for black in [false, true] {
-                    let man = &mut t.men[half * MEN + white(a, black)];
-                    man.first = (2 * start + black as usize) as u32;
-                    for k in 0..12 {
-                        // Kinds below his own are not his, and none asks for their places.
-                        let at = pairs.partition_point(|p| (p.0 as usize, p.1 as usize) < (a, k * 64)) - start;
-                        man.before[if black { (k + 6) % 12 } else { k }] = 2 * at as u16;
-                    }
-                }
-            }
+            (twelve(b) + 1..12).for_each(|k| man.before[k] += 1);
+            man.with[twelve(b)] |= 1 << (b % 64);
+            men[b].with[twelve(a)] |= 1 << (a % 64);
         }
         // SAFETY: all-zero is valid.
         let rows = unsafe { if width == COLS { HugeBuf::<Line>::zeroed(0) } else { crate::nnue::head::hot_table::<Line>(n * width / 64) } };
@@ -216,20 +218,19 @@ impl Chosen {
         &self.tables[0]
     }
 
-    /// White's row of the pair of a man `m`, one of the `half` (0 or 768) a king is on, and another one, `n`, both as white
-    /// sees them (colour * 6 + kind, square). Black's is the other one of two.
+    /// The number of the pair of the men at places `a` and `b`, which they have. `men`: those of the half a king is on.
+    ///
+    /// # Safety
+    /// Both are places of men.
     #[inline(always)]
-    fn row(t: &Tables, half: usize, m: (usize, usize), n: (usize, usize)) -> u32 {
-        // `k % 6` without a division.
-        let kind = |k: usize| if k >= 6 { k - 6 } else { k };
-        let (owner, other) = if kind(n.0) < kind(m.0) { (n, m) } else { (m, n) };
-        debug_assert!(owner.0 < 12 && other.0 < 12);
-        // SAFETY: kinds are below 12 and squares below 64.
+    unsafe fn number(men: *const Man, a: usize, b: usize) -> u32 {
+        let (owner, other) = (a.min(b), a.max(b));
+        // SAFETY: per the caller.
         unsafe {
-            let man = t.men.get_unchecked(half + owner.0 * 64 + owner.1);
-            let first = t.before.get_unchecked((half != 0) as usize).get_unchecked((owner.0 >= 6) as usize).get_unchecked(other.1);
-            let nth = (man.with.get_unchecked(other.0) & first).count_ones();
-            man.first + *man.before.get_unchecked(other.0) as u32 + 2 * nth
+            let man = &*men.add(owner);
+            let k = (other >> 6) - 2 * (other >> 9);
+            let with = *man.with.get_unchecked(k);
+            man.first + *man.before.get_unchecked(k) as u32 + (with & !(!0 << (other & 63))).count_ones()
         }
     }
 
@@ -238,72 +239,89 @@ impl Chosen {
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(&self, w: *const u8, b: &BoardBB, old: &Seen, new: &Seen, at: u64, want: [bool; 2], mirror: [bool; 2], work: &mut Work) {
-        let w = if self.joined() { w } else { self.rows.as_ptr() as *const u8 };
+        work.n = 0;
         if MEASURE && self.stop == 1 {
-            work.n = 0;
             return;
         }
-        if self.width == 64 {
-            self.find::<1>(w, b, old, new, at, want, mirror, work)
-        } else {
-            self.find::<2>(w, b, old, new, at, want, mirror, work)
-        }
-    }
-
-    /// `LOAD`: lines of each row to request.
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn find<const LOAD: usize>(&self, w: *const u8, b: &BoardBB, old: &Seen, new: &Seen, at: u64, want: [bool; 2], mirror: [bool; 2], work: &mut Work) {
-        let t = self.tables();
-        let shift = self.width.trailing_zeros();
+        let w = if self.joined() { w.wrapping_add(self.first as usize) } else { self.rows.as_ptr() as *const u8 };
         let all = want[0] as usize | (want[1] as usize) << 1;
         // One look for both sides if their kings are on the same half, else one for each.
         let apart = (mirror[0] != mirror[1]) & (all == 3);
         work.apart = apart || all != 3;
-        let items = work.items.as_mut_ptr();
+        let men = [0, 1].map(|p| self.tables().men[mirror[p] as usize].as_ptr());
+        let load = if self.width == 64 { Self::find::<1> } else { Self::find::<2> };
+        let pair = self.width.trailing_zeros() + 1;
+        if !apart {
+            load(men[(all == 2) as usize], w, pair, b, [old, new], at, all, work);
+        } else {
+            crate::cold_path();
+            load(men[0], w, pair, b, [old, new], at, 1, work);
+            load(men[1], w, pair, b, [old, new], at, 2, work);
+        }
+    }
+
+    /// `prepare` for the perspectives `sides` (bits), behind what `work` holds. `LOAD`: lines of each row to request. `pair`:
+    /// the logarithm of the bytes of two rows.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn find<const LOAD: usize>(men: *const Man, w: *const u8, pair: u32, b: &BoardBB, seen: [&Seen; 2], at: u64, sides: usize, work: &mut Work) {
+        let stay = (b.occ[0] | b.occ[1]) & !at;
+        let place = |codes: &super::Codes, s: usize| (codes[s & 63] as usize & 15) << 6 | s & 63;
         let mut n = 0;
-        // Notes the row of a pair.
-        // SAFETY: one for each pair of 64 men on either board, for either perspective.
-        let mut put = |row: u32, signs: u64| unsafe {
-            let byte = self.first.wrapping_add(row << shift);
-            *items.add(n) = byte as u64 | signs << 32;
-            n += 1;
-            let row = w.wrapping_add((byte & !(1 << shift)) as usize);
-            prefetch::<0, LOAD>(row);
-            prefetch::<0, LOAD>(row.wrapping_add(64 * LOAD));
-        };
-        let man = |codes: &super::Codes, s: usize| (t.twelve[codes[s & 63] as usize & 15] as usize, s & 63);
-        let (left, came) = (old.occ & at, new.occ & at);
-        for i in 0..1 + apart as usize {
-            let (half, sides) = (if mirror[if apart { i } else { (all == 2) as usize }] { MEN } else { 0 }, if apart { 1 << i } else { all });
-            // The men that stayed and, for each that came, those that came before him: so a pair of two counts once.
-            let mut with_new = b.occ[0] | b.occ[1];
-            with_new &= !at;
-            for (codes, mut men, signs) in [(&old.codes, left, SIGNS[0][sides]), (&new.codes, came, SIGNS[1][sides])] {
-                while men != 0 {
-                    let m = man(codes, men.trailing_zeros() as usize);
-                    men &= men - 1;
-                    // SAFETY: a kind below 12 and a square.
-                    let block = unsafe { t.men.get_unchecked(half + m.0 * 64 + m.1) };
-                    let mut with = partners(block, b) & with_new;
-                    while with != 0 {
-                        let s = with.trailing_zeros() as usize;
-                        with &= with - 1;
-                        put(Self::row(t, half, m, man(&new.codes, s)), signs);
-                    }
-                    // Of the men that left or came with him, those still to come: seldom any, and not on both boards.
-                    let mut others = men;
-                    while others != 0 {
-                        let o = man(codes, others.trailing_zeros() as usize);
-                        others &= others - 1;
-                        if block.with[o.0] >> o.1 & 1 == 1 {
-                            put(Self::row(t, half, m, o), signs);
+        let mut m = work.n;
+        // SAFETY (all): two entries for each of at most 64 men on either board and one behind them; an item for each pair of
+        // theirs, for either perspective; codes of men are below 14.
+        unsafe {
+            let (found, items) = (work.men.as_mut_ptr(), work.items.as_mut_ptr());
+            let mut put = |number: u32, signs: u64| {
+                let byte = (number as u64) << pair;
+                *items.add(m) = byte | signs << 32;
+                m += 1;
+                prefetch::<0, LOAD>(w.wrapping_add(byte as usize));
+                prefetch::<0, LOAD>(w.wrapping_add(byte as usize + 64 * LOAD));
+            };
+            for (came, seen) in seen.into_iter().enumerate() {
+                let mut left = seen.occ & at;
+                let signs = SIGNS[came][sides];
+                // Pairs of two men that both left, or both came: seldom any men but one.
+                if left & left.wrapping_sub(1) != 0 {
+                    let mut x = left;
+                    while x != 0 {
+                        let a = place(&seen.codes, x.trailing_zeros() as usize);
+                        x &= x - 1;
+                        let mut y = x;
+                        while y != 0 {
+                            let b = place(&seen.codes, y.trailing_zeros() as usize);
+                            y &= y - 1;
+                            if (*men.add(a)).with[(b >> 6) - 2 * (b >> 9)] >> (b & 63) & 1 == 1 {
+                                put(Self::number(men, a, b), signs);
+                            }
                         }
                     }
                 }
+                // And those with men that stayed.
+                while left != 0 {
+                    let a = place(&seen.codes, left.trailing_zeros() as usize);
+                    left &= left - 1;
+                    let with = partners(&*men.add(a), b) & stay;
+                    *found.add(n) = [with, a as u64 | signs << 32];
+                    n += (with != 0) as usize;
+                }
+            }
+            (*found.add(n))[0] = 0;
+            let mut e = found as *const [u64; 2];
+            let mut with = (*e)[0];
+            while with != 0 {
+                let who = (*e)[1];
+                let s = with.trailing_zeros() as usize;
+                put(Self::number(men, who as u32 as usize, place(&seen[1].codes, s)), who >> 32);
+                with &= with - 1;
+                // On to the next man, without a branch.
+                e = e.add((with == 0) as usize);
+                with |= (*e)[0] & ((with == 0) as u64).wrapping_neg();
             }
         }
-        work.n = n;
+        work.n = m;
     }
 
     /// Whether the rows go through the relations' pass.
@@ -332,7 +350,7 @@ impl Chosen {
             let mut n = [0, 0];
             for &x in &l.work.items[..l.work.n] {
                 let sign = (x >> (32 + 16 * p)) as i16;
-                let byte = x as u32 ^ (p * COLS) as u32;
+                let byte = (self.first + x as u32) ^ (p * COLS) as u32;
                 // SAFETY: the lists have room for all pairs of 64 men on either side (`MORE`).
                 unsafe {
                     *row.add(gone.wrapping_sub(1 + n[0])) = byte;
@@ -399,15 +417,13 @@ impl Chosen {
             let (a, c) = unpair(id / 3);
             // As white sees them.
             let white = |m: usize| (if p == 1 { (m ^ 56) + 384 } else { m }) % MEN ^ 7 * half;
+            let place = |m: usize| (m / 384 * 8 + m / 64 % 6) * 64 + m % 64;
             let (a, c) = (white(a), white(c));
-            let two = [(a, c), (c, a)];
-            let on = two.map(|(a, c)| t.men[half * MEN + a].with[c / 64] >> (c % 64) & 1 == 1);
+            let on = [(a, c), (c, a)].map(|(a, c)| t.men[half][place(a)].with[c / 64] >> (c % 64) & 1 == 1);
             assert_eq!(on[0], on[1]);
             if on[0] {
-                let rows = two.map(|(a, c)| Self::row(t, half * MEN, (a / 64, a % 64), (c / 64, c % 64)) as usize ^ p);
-                // Two copies for a pair of one kind.
-                assert!(rows[0] == rows[1] || self.from[rows[0]] == self.from[rows[1]] && a / 64 % 6 == c / 64 % 6);
-                out.push(rows[0]);
+                // SAFETY: places of men.
+                out.push(2 * unsafe { Self::number(t.men[half].as_ptr(), place(a), place(c)) } as usize + p);
             }
         }
         out

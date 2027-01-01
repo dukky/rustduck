@@ -435,7 +435,7 @@ impl Rows {
         // Even: black's row of a pair is the other one of two.
         let first_chosen = (rows + more + if first_xray.is_some() { xray::ROWS } else { 0 }).next_multiple_of(2);
         let lists = chosen::measured();
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((first_chosen + lists.iter().map(|l| if l.width == COLS { 4 * l.ids.len() } else { 0 }).sum::<usize>()) * COLS / 64) };
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((first_chosen + lists.iter().map(|l| if l.width == COLS { 8 * l.ids.len() } else { 0 }).sum::<usize>()) * COLS / 64) };
         // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
         if hot::JOINED {
