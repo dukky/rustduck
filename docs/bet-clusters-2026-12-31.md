@@ -43,7 +43,7 @@
 
 ### Doubts
 1. A correction on a frozen net is not training. After the scale, ordinary rows improve mistakes by +0.6% [-6.0, +7.3]: what is left there may be out of reach of any static value.
-2. 198 mistakes carry the main test; an effect under about 3% cannot be seen.
+2. 396 quiet boards from 248 mistakes carry the main test; an effect under about 3% cannot be seen.
 3. The mistakes taught are 5,000-node ones confirmed by our own deeper search; most of them vanish in a normal search (the challenger found 3 to 5% left at 250,000 nodes). Those tested are 250,000-node ones.
 4. Only quiet boards were taught. On noisy ones the outcome is not known, and teaching those cost 64 Elo in `captures-s1`.
 5. "The same position again" repeats the mistake in half the cases only (other move counters and hash size, judged afresh), so single labels are noisy in all arms.
