@@ -38,3 +38,6 @@ It is no rival at equal time: `fac1` changes 192 sums for each man that moves, `
 **Doubts known beforehand.** One seed: the intervals speak for the positions, not for the luck of a training. Small nets flatter inputs: the pairs lost a quarter to a third of their gain from 128 to 256 columns.
 
 ## 2. Log
+
+- 20:15 UTC, before any net: with the switch off this build and the trainer of `net-pairs-0101` (095d5e01), both built on `madrid`, write the same bytes after 2 million positions of `train3`. The sixteen data files equal those on `nuremberg` by checksum. So the control is the finished net itself (`old:base`), and `base` is not trained again.
+- Order set by the coordinator: `fac2`, `fac1`, `w288`. `lin1` is left out: batch loss, slopes and files of the plumbing are covered by the tests. The rule's second half is then the win over `w288` alone.
