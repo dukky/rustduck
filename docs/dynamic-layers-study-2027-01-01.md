@@ -70,8 +70,8 @@ First numbers, 4 million positions, rate x3 (missed share / matched pairs in ord
 
 Server `madrid`, 4 threads, 256 columns, data `train3`, one position in three, seed 1, recipe of the finished nets. Base: the finished control, judged again by this build. Results in a folder named by commit and data.
 
-1. **Short runs, 12 million positions:** `base`; `d2`, `q2`, `n2` each at x1, x3, x10 (`d2`, `q2` with Z = 4); `d2` at x3 with Z = 1. Eleven nets. Each form keeps its own best rate by the mean gain on H3 and V. If x3 and x10 are within 0.3 points, x3: short runs flatter high rates.
-2. **100 million positions:** `d2`, `q2`, `n2`, `d1` (at the rate of `d2`), `d0`, in this order.
+1. **Short runs, 12 million positions:** `base`; `d2`, `q2`, `n2` each at x1, x3, x10 (`d2`, `q2` with Z = 4); `d2` at x3 with Z = 1. Eleven nets, those at x3 first. Each form keeps its own best rate by the mean gain on H3 and V. If x3 and x10 are within 0.3 points, x3: short runs flatter high rates.
+2. **100 million positions:** `d2`, `q2`, `n2`, `d1` (at the rate of `d2`), `d0`, in this order. `choose.py` picks the rates by this rule, so that the server goes on by itself (`run.sh`).
 
 Judged on H3 (H without the positions that are in the training data) and V; H beside them.
 
@@ -86,6 +86,11 @@ Judged on H3 (H without the positions that are in the training data) and V; H be
 | `d2` still gaining on the controls from 12 to 100 million | length: 400 million, or a card arm |
 
 **Before any closure** (owner's conditions and the audit): plants learned; rate, start and range swept; width 32, several questions a side, own table, two and four reads; the learned-mixing control; the free columns as the way in; a longer run if the gain grows with length.
+
+**The heart of it: a question from the men, or a fixed one?** With a fixed question c the first read, c + W1 c, is a plain sum of 16 numbers a relation: ordinary lanes. Only the second read is a product: relations times relations.
+So `q2` joins two linked relations, and `d2` can in addition carry a fact about the men (where the king is, which files have pawns) through both links. Expected: on a plant of two links alone a tie (so it was on `signed` at 4 million);
+on `open`, which needs a third fact, `d2` ahead; on chess `d2` ahead by a few tenths of a percent at most, because the relations already name both men and both squares, and the head can still multiply the lanes of q0 with what comes out. 55% that the interval of `d2` over `q2` holds zero.
+A tie is still a result: the board decides the connections through the matrices alone. And it is cheaper: W1 folds into 16 numbers a relation, so a relation's row has 272 numbers instead of 512, a changed relation moves 272 sums, and one of the two products a side (256 multiplications) goes away.
 
 **Expected** (guesses): `d2` +1.0%, `q2` +0.7%, `n2` +0.8%, `d0` +0.2%; 30% that `d2` is promising by the rule. Against it: 16 numbers cannot keep apart the men of a full board; larger heads have not paid here.
 
