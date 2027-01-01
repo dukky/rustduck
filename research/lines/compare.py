@@ -1,20 +1,37 @@
-"""compare.py BASE ARM... (names in err/ without .H): less error than BASE in %, 95% by resampling blocks of 2,000 positions (games lie together),
-on both sets; then on H by how common the rarest pattern of a position is (data/H.rank from `lines-rank`)."""
-import os, sys
-import numpy as np
+"""compare.py BASE ARM... (names as in err/, without .H; base and arms as NAME or, for two seeds, with {} in place of the seed's number): less error than BASE
+in %, 95% by resampling blocks of 8,192 neighbouring positions; then on H by how common the rarest pattern of a position is (data/H.rank from `lines-rank`);
+then the gap: gain in training loss less gain on H."""
+import array, os, random, sys
 base, arms = sys.argv[1], sys.argv[2:]
-rng = np.random.default_rng(1)
-def gain(b, a, m=None):
-    n = len(b) // 2000 * 2000; w = np.ones(n) if m is None else m[:n].astype(float)
-    s = lambda x: (x[:n].astype(float) * w).reshape(-1, 2000).sum(1)
-    sb, sa = s(b), s(a); k = rng.integers(0, len(sb), (2000, len(sb)))
-    r = 100 * (1 - sa[k].sum(1) / sb[k].sum(1)); lo, hi = np.percentile(r, [2.5, 97.5])
-    return f'{100 * (1 - sa.sum() / sb.sum()):+.2f} [{lo:+.2f}, {hi:+.2f}]'
-rank = np.fromfile('data/H.rank', dtype='<u4') if os.path.exists('data/H.rank') else None
+B = 8192
+def read(t, f):
+    v = array.array(t); b = open(f, 'rb').read(); v.frombytes(b); return v
+rank = read('I', 'data/H.rank') if os.path.exists('data/H.rank') else None
 parts = [('top 4096', 0, 4096), ('to 8192', 4096, 8192), ('to 16384', 8192, 16384), ('to 32768', 16384, 32768), ('unknown', 32768, 2 ** 32)]
-for v in ('H', 'val-g13'):
-    b = np.fromfile(f'err/{base}.{v}', dtype='<f4')
-    for a in arms:
-        x = np.fromfile(f'err/{a}.{v}', dtype='<f4'); print(v, a, gain(b, x))
+def seeds(n): return [n.replace('{}', str(s)) for s in (1, 2, 3) if os.path.exists(f'err/{n.replace("{}", str(s))}.H')] if '{}' in n else [n]
+def sums(n, v):
+    out = None
+    for x in seeds(n):
+        e = read('f', f'err/{x}.{v}')
+        rows = [sum(e[i:i + B]) for i in range(0, len(e), B)]
         if v == 'H' and rank is not None:
-            print('   ', ' | '.join(f'{n} ({100 * np.mean((rank >= lo) & (rank < hi)):.0f}%) {gain(b, x, (rank >= lo) & (rank < hi))}' for n, lo, hi in parts))
+            rows = [[t] + [0.0] * 5 for t in rows]
+            for i, (r, q) in enumerate(zip(rank, e)):
+                rows[i // B][1 + (r >= 4096) + (r >= 8192) + (r >= 16384) + (r >= 32768)] += q
+        else: rows = [[t] for t in rows]
+        out = rows if out is None else [[a + b for a, b in zip(x, y)] for x, y in zip(out, rows)]
+    k = len(seeds(n)); return [[x / k for x in r] for r in out]
+def gain(b, a, c):
+    n = len(b); R = random.Random(1); z = []
+    for _ in range(1000):
+        i = [R.randrange(n) for _ in range(n)]; p = sum(b[j][c] for j in i); z.append(100 * (1 - sum(a[j][c] for j in i) / p) if p else 0)
+    z.sort(); return f'{100 * (1 - sum(x[c] for x in a) / sum(x[c] for x in b)):+.2f} [{z[25]:+.2f}, {z[974]:+.2f}]'
+res = {(f'{l[0]}-s{l[1]}-h{l[2]}-{l[3]}'): [float(x) for x in l[4:7]] for l in (x.rstrip().split('\t') for x in open('results.tsv'))}
+mean = lambda n, i: sum(res[x][i] for x in seeds(n)) / len(seeds(n))
+for v in ('H', 'val-g13'):
+    b = sums(base, v)
+    for a in arms:
+        x = sums(a, v); print(v, a, len(seeds(a)), gain(b, x, 0))
+        if v == 'H' and rank is not None: print('   ', ' | '.join(f'{n} {gain(b, x, i + 1)}' for i, (n, _, _) in enumerate(parts)))
+for a in arms:
+    t, h = (100 * (1 - mean(a, i) / mean(base, i)) for i in (0, 1)); print(f'{a}: training {t:+.2f}, H {h:+.2f}, gap {t - h:.2f}')

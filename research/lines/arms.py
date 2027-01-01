@@ -1,5 +1,6 @@
 """arms.py SEEDS H EPOCHM ARM...: trains each arm for each seed (4 threads), then the losses at the best scale on both held-out sets, with each position's error
-in err/ (float32). results.tsv gets a line a net. What is there is not done again. Recipe of research/cheap-inputs/arms.py."""
+in err/ (float32). results.tsv gets a line a net: arm, seed, columns,
+millions, training loss, loss on H, on V, seconds. Data: 400 million positions, one in three read (net-pairs-0101's `s3`). What is there is not done again. Recipe of research/cheap-inputs/arms.py."""
 import os, re, subprocess, sys, time
 T, D = './nnue-trainer', 'data'
 seeds, h, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:]
@@ -22,16 +23,16 @@ for s in seeds:
         if (a, str(s), str(h), str(em)) in done: continue
         name = f'{a}-s{s}-h{h}-{em}'; net = f'nets/{name}.bin'; t0 = time.time()
         shape = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', '4']
-        cmd = [T, 'train', '--data', D + '/train', '--out', net, '--hidden', str(h)] + shape + ['--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
-               '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', str(s), '--shuffle-buffer', '8388608', '--ft-clip', '0.498039'] + A[a]
+        cmd = [T, 'train', '--data', D + '/train3', '--stream-stride', '3', '--out', net, '--hidden', str(h)] + shape + ['--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
+               '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', str(s), '--shuffle-buffer', '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null'] + A[a]
         with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
         if r.returncode: print('FAILED', a, s, open(net + '.log').read()[-500:], flush=True); continue
-        out = []
+        out = [re.search(r'^epoch 1 .* train ([0-9.]+)', open(net + '.log').read(), re.M).group(1)]
         for v in ('H', 'val-g13'):
             o = subprocess.run([T, 'eval', '--net', net[:-4] + '.e1.bin', '--val', f'{D}/{v}.bin', '--best-scale', '--dump', f'err/{name}.{v}'] + shape + A[a], capture_output=True, text=True)
             m = re.search(r'best scale x[0-9.]+: loss ([0-9.]+)', o.stdout)
             out.append(m.group(1) if m else 'ERR ' + (o.stdout + o.stderr)[-300:].replace('\n', ' '))
-        for x in (net, net[:-4] + '.ckpt'):
+        for x in (net, net + '.rel', net + '.thr'):
             if os.path.exists(x): os.remove(x)
         with open('results.tsv', 'a') as f: f.write('\t'.join([a, str(s), str(h), str(em)] + out + [str(int(time.time() - t0))]) + '\n')
         print(a, s, *out, int(time.time() - t0), 's', flush=True)
