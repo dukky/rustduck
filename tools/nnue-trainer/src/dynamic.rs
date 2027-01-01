@@ -102,29 +102,29 @@ pub fn take(rest: &mut Vec<String>) {
 
 /// Rows of weights with their Adam moments; `n` steps of each row.
 #[derive(Default)]
-struct Table {
-    w: Vec<f32>,
-    m: Vec<f32>,
-    v: Vec<f32>,
+pub(super) struct Table {
+    pub(super) w: Vec<f32>,
+    pub(super) m: Vec<f32>,
+    pub(super) v: Vec<f32>,
     n: Vec<u32>,
-    wid: usize,
+    pub(super) wid: usize,
     clip: f32,
 }
 impl Table {
-    fn new(rows: usize, wid: usize, clip: f32) -> Self {
+    pub(super) fn new(rows: usize, wid: usize, clip: f32) -> Self {
         let n = rows * wid;
         Table { w: vec![0.0; n], m: vec![0.0; n], v: vec![0.0; n], n: vec![0; rows], wid, clip }
     }
-    fn random(mut self, rng: &mut Rng, a: f32) -> Self {
+    pub(super) fn random(mut self, rng: &mut Rng, a: f32) -> Self {
         self.w.iter_mut().for_each(|x| *x = rng.uniform(a));
         self
     }
     /// Pointers to the rows, for steps of different rows at once.
-    fn open(&mut self) -> Open {
+    pub(super) fn open(&mut self) -> Open {
         Open { w: P(self.w.as_mut_ptr()), m: P(self.m.as_mut_ptr()), v: P(self.v.as_mut_ptr()), n: P(self.n.as_mut_ptr()), wid: self.wid, clip: self.clip }
     }
 }
-struct Open {
+pub(super) struct Open {
     w: P<f32>,
     m: P<f32>,
     v: P<f32>,
@@ -135,7 +135,7 @@ struct Open {
 impl Open {
     /// An Adam step of row `f` with the slope `g`.
     /// SAFETY: the table is borrowed for as long, and no two threads have one row.
-    unsafe fn step(&self, f: usize, g: &[f32], lr: f32) {
+    pub(super) unsafe fn step(&self, f: usize, g: &[f32], lr: f32) {
         let (w, m, v, n) = (self.w.s(f * self.wid, self.wid), self.m.s(f * self.wid, self.wid), self.v.s(f * self.wid, self.wid), &mut *self.n.at(f));
         *n += 1;
         let k = (*n).min(1 << 20) as i32;
@@ -677,7 +677,7 @@ fn finish_w<const W: usize>(pool: &Pool, n: usize, lr: f32) {
         }
     }
 }
-fn rms(v: &mut dyn Iterator<Item = f32>) -> f64 {
+pub(super) fn rms(v: &mut dyn Iterator<Item = f32>) -> f64 {
     let (s, n) = v.fold((0.0f64, 0u64), |a, x| (a.0 + (x * x) as f64, a.1 + 1));
     (s / n.max(1) as f64).sqrt()
 }

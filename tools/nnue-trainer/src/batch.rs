@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{allpairs, decode, dynamic, factored, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{allpairs, decode, dynamic, tree, factored, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -411,6 +411,9 @@ impl BatchTrainer {
         if dynamic::on() {
             dynamic::begin(pool, recs);
         }
+        if tree::on() {
+            tree::begin(pool, recs);
+        }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         if allpairs::on() {
             allpairs::finish(pool, recs.len(), lr, &self.loss);
@@ -420,6 +423,9 @@ impl BatchTrainer {
         }
         if dynamic::on() {
             dynamic::finish(pool, recs.len(), lr);
+        }
+        if tree::on() {
+            tree::finish(pool, recs.len(), lr);
         }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
@@ -959,6 +965,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                 factored::add(a.at + j, h, std::slice::from_raw_parts_mut(acc, 2 * h));
             }
         }
+        if tree::on() {
+            tree::add(a.at + j, h, std::slice::from_raw_parts_mut(acc, 2 * h));
+        }
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
         let sum = if EXACT {
             // `forward`'s sequential sum.
@@ -996,7 +1005,10 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
-            let more = dynamic::on().then(|| dynamic::add(a.at + j, s.bucket));
+            let mut more = dynamic::on().then(|| dynamic::add(a.at + j, s.bucket));
+            if tree::on() {
+                more = Some(tree::add_head(a.at + j, s.bucket, more));
+            }
             out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt], more.as_ref());
         }
         let pred = sigmoid(out);
@@ -1035,6 +1047,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             }
             if factored::on() {
                 factored::keep(a.at + j, h, std::slice::from_raw_parts(d, 2 * h));
+            }
+            if tree::on() {
+                tree::keep(a.at + j, h, dz, std::slice::from_raw_parts(d, 2 * h));
             }
         }
     }

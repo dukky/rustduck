@@ -87,6 +87,7 @@ pub mod rel;
 mod remap;
 mod simd;
 pub mod stream;
+pub mod tree;
 pub mod wide;
 pub mod teacher;
 
@@ -1402,6 +1403,7 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
             factored::value(&s.rec, h, acc);
         }
     }
+    let tree = tree::on().then(|| tree::value(&s.rec, h, acc));
     let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
     let mut out = p[sh.out_b() + s.bucket];
     let mut sum = 0.0f32;
@@ -1412,7 +1414,10 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
     out += sum;
     if sh.hd > 0 {
         let mut scr = [0.0f32; HS];
-        let more = dynamic::on().then(|| dynamic::value(&s.rec, s.bucket));
+        let mut more = dynamic::on().then(|| dynamic::value(&s.rec, s.bucket));
+        if let Some(t) = tree {
+            more = Some(std::array::from_fn(|k| more.map_or(0.0, |m| m[k]) + t[k]));
+        }
         out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt], more.as_ref());
     }
     out
@@ -1615,6 +1620,7 @@ fn cmd_fen_eval(args: &[String]) {
     allpairs::load(&net, false);
     factored::load(&net, false);
     dynamic::load(&net, false);
+    tree::load(&net, false);
     let text = std::fs::read_to_string(fens.expect("--fens")).unwrap();
     let mut acc = vec![0.0f32; 2 * sh.h];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -2611,6 +2617,7 @@ fn cmd_eval(args: &[String]) {
     allpairs::load(&net, false);
     factored::load(&net, false);
     dynamic::load(&net, false);
+    tree::load(&net, false);
     let val = read_recs(&val.expect("--val"));
     if let Some(f) = dump {
         let chunk = val.len().div_ceil(threads.max(1));
@@ -3273,8 +3280,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         allpairs::load(i, true);
         factored::load(i, true);
         dynamic::load(i, true);
+        tree::load(i, true);
     }
-    assert!(!allpairs::on() && !factored::on() && !dynamic::on() || resume.is_none(), "--ap, --fac and --dyn keep no checkpoint");
+    assert!(!allpairs::on() && !factored::on() && !dynamic::on() && !tree::on() || resume.is_none(), "--ap, --fac, --dyn and --tree keep no checkpoint");
     let pm0 = if fac.on() { &merged[..] } else { &p[..] };
     let (vl, ve) = validate(pm0, sh, kl, &val, lambda, threads);
     let q0 = quantize(pm0, sh);
@@ -3408,6 +3416,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 factored::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 dynamic::export(Some(&out.with_extension(format!("e{ep}.bin"))));
+                tree::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);
@@ -3754,6 +3763,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     assert!(!factored::on() || mode == 2, "--fac needs --rel full");
     dynamic::take(&mut rest);
     assert!(!dynamic::on() || mode == 2, "--dyn needs --rel full");
+    tree::take(&mut rest, if width > 0 { width / 2 } else { 0 });
     links::take(&mut rest);
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
     let small = (hot::opt().sets != 0 && hot::opt().small) as u8;
