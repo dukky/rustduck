@@ -2203,6 +2203,9 @@ impl<L: Layout> NnueState<L> {
                     self.prefetch_pending();
                 }
                 rel.update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
+                if crate::rel::slow::COUNT {
+                    crate::rel::slow::count(&board.bb, [0, 1].map(|p| m.ctx[p].flip), self.top, m.known);
+                }
                 m.related.set(true);
                 if self.top > 0 && m.known != Some(self.top - 1) {
                     let below = &stack[self.top - 1].strangers;

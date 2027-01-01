@@ -140,3 +140,74 @@ pub(crate) fn add(b: &BoardBB, flips: [u8; 2], more: [*const Part; 2]) -> [*cons
         [&out[0] as *const Part, &out[1]]
     })
 }
+
+/// Builds with `AP_COUNT` set: how often each pair of men (whatever stands between them, pawn with pawn left out) is active,
+/// comes and goes in the evaluations of a search. A side starts from the last position known below or the last one on this
+/// ply, whichever has fewer changes, if its king stands on the same half there; else it is a rebuild. Every 200,000
+/// evaluations the file named in the variable `AP_COUNT_FILE` gets: evaluations and rebuilds (u64), then for each pair its
+/// changes and its active cases (u32 each).
+pub(crate) const COUNT: bool = option_env!("AP_COUNT").is_some();
+pub(crate) struct Counted {
+    plies: Vec<[(bool, u8, Vec<u32>); 2]>,
+    changed: Vec<u32>,
+    active: Vec<u32>,
+    evals: u64,
+    rebuilt: u64,
+}
+pub(crate) fn count(b: &BoardBB, flips: [u8; 2], top: usize, known: Option<usize>) {
+    static C: std::sync::Mutex<Option<Counted>> = std::sync::Mutex::new(None);
+    let mut c = C.lock().unwrap();
+    let c = c.get_or_insert_with(|| Counted { plies: Vec::new(), changed: vec![0; IDS / 3], active: vec![0; IDS / 3], evals: 0, rebuilt: 0 });
+    while c.plies.len() <= top {
+        c.plies.push(Default::default());
+    }
+    for p in 0..2 {
+        let turn = if p == 1 { 56 } else { 0 } ^ if flips[p] != 0 { 7 } else { 0 };
+        let mut men = Vec::with_capacity(32);
+        for k in 0..12 {
+            let mut x = b.pieces[k / 6 ^ p][k % 6];
+            while x != 0 {
+                men.push(k * 64 + (x.trailing_zeros() as usize ^ turn));
+                x &= x - 1;
+            }
+        }
+        men.sort_unstable();
+        let mut now = Vec::with_capacity(496);
+        for i in 0..men.len() {
+            for j in i + 1..men.len() {
+                let (a, e) = (men[i], men[j]);
+                if a % 384 >= 64 || e % 384 >= 64 {
+                    now.push((a * (2 * MEN - 1 - a) / 2 + e - a - 1) as u32);
+                }
+            }
+        }
+        // In rising order already: the first man decides, then the second.
+        let diff = |old: &[u32]| {
+            let (mut i, mut j, mut d) = (0, 0, Vec::new());
+            while i < old.len() || j < now.len() {
+                match (old.get(i), now.get(j)) {
+                    (Some(x), Some(y)) if x == y => (i, j) = (i + 1, j + 1),
+                    (Some(x), y) if y.is_none_or(|y| x < y) => { d.push(*x); i += 1 }
+                    (_, Some(y)) => { d.push(*y); j += 1 }
+                    _ => unreachable!(),
+                }
+            }
+            d
+        };
+        let from = [known, Some(top)].into_iter().flatten().filter(|&k| c.plies[k][p].0 && c.plies[k][p].1 == flips[p]).map(|k| diff(&c.plies[k][p].2)).min_by_key(|d| d.len());
+        match from {
+            Some(d) => d.iter().for_each(|&x| c.changed[x as usize] += 1),
+            None => c.rebuilt += 1,
+        }
+        now.iter().for_each(|&x| c.active[x as usize] += 1);
+        c.plies[top][p] = (true, flips[p], now);
+    }
+    c.evals += 1;
+    if c.evals % 200_000 == 0 {
+        if let Ok(f) = std::env::var("AP_COUNT_FILE") {
+            let mut o: Vec<u8> = [c.evals, c.rebuilt].iter().flat_map(|x| x.to_le_bytes()).collect();
+            o.extend(c.changed.iter().zip(&c.active).flat_map(|(a, b)| [*a, *b]).flat_map(|x| x.to_le_bytes()));
+            std::fs::write(f, o).unwrap();
+        }
+    }
+}
