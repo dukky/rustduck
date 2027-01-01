@@ -106,3 +106,13 @@ AVX-512 makes finding the facts faster (rotates, VPTERNLOG, VPOPCNTQ), not the l
   first count how often the board hides a lost right (king and rook at home, right gone), over all positions and by men on the board; **under about 1% of positions: dropped.**
 - **Beside pawn pairs (03:10 UTC, before any result; the coordinator's question).** Pawn pairs on a quarter of the free columns keep about 71% of their gain at 3.5% of time (`pawn-speed-0101`), which leaves 384 columns (192 of each half) without inputs beyond the pieces.
   Arms: `pairs4` (that form), `pairs4+files-R` and `pairs4+bundle-R` (file facts, or all five sets, on the columns left), judged against `pairs4`; `files-R` alone. There the 16-bit room is no concern.
+
+### Width ladder (1 January, 03:45 UTC; before any net with an input of this study was trained)
+
+Reason, from `bet-destinations-1231`: at 128 columns 24 masks take 7.4% off the error and the relations only 2.5%; on the full net the same masks recover 3% [3, 4] of what the relations bring. A wide net works such facts out for itself, so narrow nets overrate them.
+
+1. **Order check.** At 128 columns the calibration arms must come out as relations > pawn pairs > through-blocker rows, as in games (+79.9, +16.1, +9.2). If they do not, no gain at 128 columns is turned into Elo; such nets can then only rule inputs out.
+2. **Stage 1, 128 columns, one seed:** every arm, to choose at most three, on H. An arm that gains nothing here is unlikely to gain in a wider net; a gain here is only a ticket to stage 2. The second seeds planned above go to the ladder instead.
+3. **Stage 2, 128, 256 and 512 columns** (512 as the hours allow): base, pawn pairs, the chosen arms. Reported: the gain in percent at each width and its share of the pawn pairs' gain at the same width.
+4. **Bar, tighter than before:** PASS needs the bars of section 4 at the widest net trained, and a share of the pawn pairs' gain that does not fall by more than a third from 128 to the widest. An input whose own gain in percent falls faster than the pawn pairs' is **not recommended**; at most it is MARGINAL.
+5. Judging on the full net with its small layers trained on is possible for form S and the heads only; done if one of them is among the best.
