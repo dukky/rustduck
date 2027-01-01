@@ -544,6 +544,9 @@ impl Search {
         }
     }
 
+    /// Asked at every node: always inlined, since the compiler may otherwise make
+    /// it a call once the rare parts are calls themselves.
+    #[inline(always)]
     pub(crate) fn should_stop(&mut self) -> bool {
         if self.stop {
             cold_path();
