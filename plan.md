@@ -59,6 +59,8 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Now (31 December, 11:35 UTC; replaces older "running" notes below)
 
+[Learned pairs, 1 January](docs/learned-pairs-2027-01-01.md) — after the registered input-discovery comparison, consider selecting by actual row changes and cost. A reference updater matched full rebuilding on 6,000 archived moves. No timed or strength result, no jobs added.
+
 [Three new research candidates, 1 January](docs/compiled-lines-2027-01-01.md) — first choice is a learned table of whole ranks, files and diagonals. Price incremental updates before training. Alternatives are training on actual cutoff thresholds and caching pawn features by wing. **Taken up 1 Jan (owner):** the first two have an agent and a server each. The third passed its price test the same afternoon (a table for each wing's pawns hits 98.6 to 99.2% with 4,096 entries, 0.9 to 1.4% of a node) and has an agent too (`wings-0101`).
 
 [Six bets revisited, 1 January](docs/bets-audit-2027-01-01.md) — [Third opinion](docs/settling-disagreements-2026-12-31.md) replay complete. At 100k per observer agreement picks the better move on average, but ordinary search wins at the same estimated cost. Keep paid voting closed. Charging for the 30k gap search leaves the time-allocation decision unchanged.
