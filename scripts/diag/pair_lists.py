@@ -2,8 +2,9 @@
 """Lists of pairs for the engine's chosen pairs (docs/pair-engine-2027-01-01.md), as the trainer writes them: ids as
 little-endian u32, rising. Id: 3 * pair_id(a, b) + class; a < b of 768 men (own or enemy * 384 + kind * 64 + square).
 
-  pair_lists.py DIR    writes rand1k rand20k rand100k rand200k one pawns (906) rel (attack relations, each pair once)
+  pair_lists.py DIR    writes rand1k rand20k rand100k rand200k, the same as pairs with their twins (twin1k ...), one pawns (906) rel (attack relations, each pair once)
 """
+import bisect
 import random
 import struct
 import sys
@@ -57,6 +58,17 @@ def pawns():
     return ids
 
 
+STARTS = [a * (1535 - a) // 2 for a in range(769)]
+
+
+def twin(x):
+    """The same pair as the other side sees it: colours swapped, the board upside down."""
+    q, a = x // 3, bisect.bisect_right(STARTS, x // 3) - 1
+    b = a + 1 + q - STARTS[a]
+    a, b = ((a ^ 56) + 384) % 768, ((b ^ 56) + 384) % 768
+    return 3 * pair_id(min(a, b), max(a, b)) + x % 3
+
+
 def write(name, ids):
     with open(f"{sys.argv[1]}/{name}.ids", "wb") as f:
         f.write(b"".join(struct.pack("<I", x) for x in sorted(ids)))
@@ -66,6 +78,8 @@ def write(name, ids):
 if __name__ == "__main__":
     for name, n in (("rand1k", 1000), ("rand20k", 20000), ("rand100k", 100000), ("rand200k", 200000)):
         write(name, random.Random(1).sample(range(3 * PAIRS), n))
+        some = random.Random(1).sample(range(3 * PAIRS), n // 2)
+        write(name.replace("rand", "twin"), {*some, *map(twin, some)})
     write("one", [0])
     near = pawns()
     write("pawns", {i + c for i in near for c in range(3)})

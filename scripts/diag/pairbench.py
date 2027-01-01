@@ -30,7 +30,7 @@ if a.c:
         v = l.split("\t")
         for j in range(4):
             c[int(v[2])][j] += int(v[7 + j])
-    count = {k: (v[1] / max(v[0], 1), v[2] / max(v[0], 1)) for k, v in c.items()}
+    count = {k: [x / max(v[0], 1) for x in v[1:]] for k, v in c.items()}
 
 
 def trimmed(v):
@@ -55,4 +55,4 @@ print(f"{len(pos)} positions, {len(full[pos[0]])} rounds, evaluations a node {ev
 for j, k in enumerate(lists):
     b = sorted(x[j] for x in boot)
     c = count.get(k)
-    print(f"{names[j] if j < len(names) else k:>16} {mid[j]:+6.2f} [{b[5]:+.2f}, {b[194]:+.2f}]" + (f"  rows changed {c[0]:.2f}, blocker candidates {c[1]:.2f}" if c else ""))
+    print(f"{names[j] if j < len(names) else k:>16} {mid[j]:+6.2f} [{b[5]:+.2f}, {b[194]:+.2f}]" + (f"  rows changed {c[0]:.2f}, men looked up {c[1]:.2f}, blocked pairs looked up {c[2]:.2f}" if c else ""))
