@@ -222,6 +222,7 @@ fn mul(m: &[f32], x: &[f32], y: &mut [f32]) {
     assert!(n % 8 == 0 && m.len() == n * x.len());
     while i < n {
         match n - i {
+            64.. => { block::<64>(m, x, y, n, i); i += 64 }
             32.. => { block::<32>(m, x, y, n, i); i += 32 }
             16.. => { block::<16>(m, x, y, n, i); i += 16 }
             _ => { block::<8>(m, x, y, n, i); i += 8 }
@@ -258,20 +259,26 @@ fn mul_t(m: &[f32], d: &[f32], x: &mut [f32]) {
 fn outer(g: &mut [f32], d: &[f32], x: &[f32], c: usize) {
     let n = g.len() / c;
     assert!(d.len() / n == x.len() / c);
+    // All samples while a piece of a row stays in registers.
+    #[inline(always)]
+    fn piece<const B: usize>(g: &mut [f32], d: &[f32], x: &[f32], n: usize, c: usize, j: usize, i: usize) {
+        let mut a: [f32; B] = g[i..i + B].try_into().unwrap();
+        for (d, x) in d.chunks_exact(n).zip(x.chunks_exact(c)) {
+            let (d, x): (&[f32; B], f32) = (d[i..i + B].try_into().unwrap(), x[j]);
+            for k in 0..B {
+                a[k] = fma(d[k], x, a[k]);
+            }
+        }
+        g[i..i + B].copy_from_slice(&a);
+    }
+    assert!(n % 8 == 0);
     for (j, g) in g.chunks_exact_mut(n).enumerate() {
-        for (d, x) in d.chunks(4 * n).zip(x.chunks(4 * c)) {
-            if d.len() == 4 * n {
-                let (x0, x1, x2, x3) = (x[j], x[c + j], x[2 * c + j], x[3 * c + j]);
-                let (d0, d) = d.split_at(n);
-                let (d1, d) = d.split_at(n);
-                let (d2, d3) = d.split_at(n);
-                for ((((g, d0), d1), d2), d3) in g.iter_mut().zip(d0).zip(d1).zip(d2).zip(d3) {
-                    *g = fma(*d0, x0, fma(*d1, x1, fma(*d2, x2, fma(*d3, x3, *g))));
-                }
-            } else {
-                for (d, x) in d.chunks_exact(n).zip(x.chunks_exact(c)) {
-                    g.iter_mut().zip(d).for_each(|(g, d)| *g = fma(*d, x[j], *g));
-                }
+        let mut i = 0;
+        while i < n {
+            match n - i {
+                32.. => { piece::<32>(g, d, x, n, c, j, i); i += 32 }
+                16.. => { piece::<16>(g, d, x, n, c, j, i); i += 16 }
+                _ => { piece::<8>(g, d, x, n, c, j, i); i += 8 }
             }
         }
     }
@@ -729,6 +736,28 @@ mod tests {
             }
         }
         z.map(|z| z as f32)
+    }
+
+    #[test]
+    #[ignore = "speed of the three loops"]
+    fn speed() {
+        for (c, n) in [(16, 32), (16, 128), (64, 128)] {
+            let (mut m, mut x, mut y) = (vec![0.01f32; c * n], vec![0.5f32; 32 * c], vec![0.0f32; 32 * n]);
+            let reps = 200_000_000 / (32 * c * n);
+            for k in 0..3 {
+                let t = std::time::Instant::now();
+                for _ in 0..reps {
+                    match k {
+                        0 => y.chunks_exact_mut(n).zip(x.chunks_exact(c)).for_each(|(y, x)| mul(&m, x, y)),
+                        1 => x.chunks_exact_mut(c).zip(y.chunks_exact(n)).for_each(|(x, y)| mul_t(&m, y, x)),
+                        _ => outer(&mut m, &y, &x, c),
+                    }
+                    std::hint::black_box((&mut m, &mut x, &mut y));
+                }
+                print!("{c} x {n} {} {:.1} G/s; ", ["mul", "mul_t", "outer"][k], (reps * 32 * c * n) as f64 / t.elapsed().as_secs_f64() / 1e9);
+            }
+            println!();
+        }
     }
 
     #[test]
