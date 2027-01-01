@@ -128,3 +128,11 @@ And a test that frequency cannot pass, on a net I have not looked at with the si
 
 **Zero lines.** Every family gets a twin: the same facts from a position of another game with the same material and king blocks (then the same material, then as many men; positions that share most squares are refused). A gain counts only beyond its twin.
 **Code:** the output bias was missing in the slopes (0.018 to 0.048 of a logit); the head of `discover.rs` described `pick` wrongly.
+
+### Log of the repair
+
+- **15:07 UTC: predictions committed** (`research/discover-inputs/results/predictions.tsv`), all 18 arms, before any comparison. Column to judge by: `B_raw_H` for rows; for the three arms with other heads `B_less_head_H`, as section 3 said. Ten single families are marked 1.
+  Rivals in the same file: `active`, `rows`, `rows_x_columns`. The other columns (V, less the head's own retraining, less the twin) are second views, not choices to be made afterwards. Relations start from the pieces-only net, all others from the net with relations.
+- Twins mostly sit at zero or just below it (-0.07 to +0.02%), those of the many-row families lower: relations -0.70%, through-blocker rows -0.16%. So thousands of useless rows cost loss in a fit of 30 million positions, and the raw gain of such families is understated, not flattered.
+  `files-S` is not above its twin by more than 0.05%; square control 0.08%, mobility 0.07%: nearly nothing.
+- The second opinion (B2, all weights training) was not run, for time. The plants were drawn with at most one step for each two men, which section 6 did not say.
