@@ -4,7 +4,13 @@ Asked by the owner. Branch `input-buckets-0101`. Nothing is merged, queued or tr
 
 ## 1. Answer
 
-@@ANSWER@@
+**Keep `kb64-a` for the next full net. No arm on the card before it.**
+
+- **Nobody had checked since the attack inputs came. They did not replace the buckets:** squeezing finished nets into fewer blocks hurts a net with attack inputs 0.9 times as much as the same net without them. They took over about a quarter of what the king's square says, nothing of what the material says.
+- **All buckets together cost about 10% of a node's time and, by estimate, a fifth of the card's.** Half as many blocks would give back only 2.4 ±2.7%, about 2 Elo.
+- **Fewer blocks would most likely lose more than that, but this is a judgement, not a proof.** No net without king blocks, or with fewer than 64 blocks, has been trained at 1/10 scale with attack inputs. My small nets prefer five blocks by material alone, at every amount of data I could give them; they also get a comparison wrong whose answer we know, so by the rule fixed beforehand they do not count.
+- **More blocks:** others went from 64 to 96 with attack inputs in and report +2 to +3. Ours are already split by queen and material. The card's trainer stops at 64, so it is nothing for this net.
+- **"Small first, split later" is what we do:** every run starts from a one-block net, and a shared row under all blocks is trained along.
 
 ## 2. What we have
 
@@ -86,15 +92,55 @@ I estimate **about a fifth of the card's time, 5 to 6 of 28 hours for 68 billion
 
 128 columns, `H` and val-g13 at the net's own best scale, loss against `kb64-a`:
 
-@@SMALL@@
+| inputs | data | read | 32 | 16, king only | 5, material only | one |
+|---|---|---|---|---|---|---|
+| pieces only | 250 million related positions | 100 million | -0.50 / -0.90% | -0.35 / -0.72 | **-1.05 / -1.47** | +0.20 / +0.03 |
+| attacks, pawn pairs | the same | 100 million | -0.63 / -0.51 | -0.71 / -0.66 | **-1.41 / -1.56** | -1.08 / -1.12 |
+| attacks, pawn pairs | 400 million, one in three read | 100 million | -0.26 / -0.44 | | **-0.49 / -0.87** | |
+| attacks, pawn pairs | 400 million, all read | 400 million | | | **-0.60 / -0.40** | |
+
+(Minus = better than 64 blocks. One seed. The held-out set `H` of the lower two rows leaves out the added games.)
+
+- **They fail the test set for them.** Without attack inputs 64 blocks beat 16 at 1/10 scale by about 0.9% of loss and in games; here they lose by 0.35 to 0.72%. So the ranking is not used, neither for fewer nor for more blocks.
+- **Why they probably mislead: rare rows.** On less related data the lead of the five blocks falls from 1.4 / 1.6% to 0.5 / 0.9%, with four times as many positions to 0.6 / 0.4%. At 400 million the net with 64 blocks is 1.0% *better* on the positions it trains on and worse on others: it learns the rare rows by heart.
+  The full run has 16.4 billion different positions, 41 times as many, for 8 times the columns. **More and less related data helped the 64 blocks in three of four readings, and has not turned the ranking.** The turn is an extrapolation, backed by the 1/10-scale results without attack inputs.
+- **A warning in it all the same:** the full run reads each position 5.8 times and learns some 2.5 to 3% by heart (`net-gap-1231`). More different positions should help our layout more than a leaner one.
+- **Splitting a trained net:** the 1/10 net in 64 blocks, each doubled by the wing on which the enemy king stands, trained on for 20 million positions: 0.07 to 0.13% *worse* than 64 trained on alike. No sign of a gain, but far too short to close it.
+- Not reached in the time: the coin layout, ten bands, own queen, finer king squares, a second seed.
 
 ## 6. The options
 
-@@OPTIONS@@
+Elo at 60+0.6 for a full net against today's layout, G unless marked. 1% of loss = 25 Elo, 1% of time = 0.8.
+
+| option | time (M) | guess [range] | odds of +3 or more | verdict |
+|---|---|---|---|---|
+| no buckets | -10% | -20 [-45, 0] | 3% | no |
+| five blocks by material, no king squares | -7.6% | -8 [-25, +5] | 10% | the one cheap surprise left; an arm *after* the full net, 2 to 2.5 h |
+| 16 king blocks, no material | -4.6% | -12 [-22, -3] | 2% | no: bands won 12 Elo and count for no less now |
+| 32 blocks | -2.4% | -3 [-9, +3] | 6% | no |
+| **64, today** | 0 | 0 | | **keep** |
+| 96 to 128 (finer bands, own queen, enemy king) | +1 to +3% | +1 [-3, +5] | 20% | after the full net; the CUDA trainer needs more than 64 blocks and 32-bit row numbers, and the net file of 100 MB as 16-bit numbers comes to 150 MB |
+| buckets on part of the columns | about half the price, not measured | -3 [-10, +3] | 7% | no: new kernels for 4 Elo of time at most |
+| rows shared between blocks of a kind | 0 | 0 | 5% | tried on 22 December: 0.3% worse |
+| start with 32, split for the last third | 0 | 0; saves perhaps 5% of the card's time | 3% | no |
+| more output heads (8 to 32) | about 0 | +2 [-1, +5] | 30% | better than more input blocks; its own arm |
+| attack rows by block | many times the memory | | | no: waiting for rows is their largest cost already |
+
+**An arm before the full net?** No. Both candidates have a tenth of a chance or less to change the choice. If the card is free for 2 to 2.5 hours later: `b5` at 1/10 scale with pawn pairs, against an existing control of the same seed. Bar: its loss on val-g13 and val-g19 at most 0.2% above the control's, then 4,000 games at 10+0.1, at least +3.
+It needs the layout in the trainers and the engine as a constant (the table is in `scripts/diag/buckets/layouts.py`) and a review.
 
 ## 7. Unsure
 
-@@UNSURE@@
+- **The decisive comparison is missing:** fewer blocks with attack inputs, trained at 1/10 scale. Merging says how much a net *relies* on its blocks, not what a net without them would reach. That both nets rely on them alike is the best evidence we have, and it is indirect.
+- One pair of nets carries the ratio of 0.9, one seed each, and the other pairs agree only roughly (0.5 to 1.1 by layout).
+- Elo from loss: 25 per 1% comes from four older cases, at equal nodes, and holds within perhaps a factor of 1.5.
+- Time on one Broadwell server; a machine with little shared cache may pay more for large tables, AVX-512 is not measured.
+- The card's share of time is scaled from older trainers and another width.
+- Public pages were read through a summarising tool; no code was opened.
+- **Deviation from the rules:** the coin layout, the second seed and three of the larger layouts were dropped for the less related data, on the coordinator's word and for lack of time. The rules were committed at 12:47 UTC; their heading said 13:00 by mistake.
+
+Tools: `scripts/diag/buckets/`; layouts from files: `--king-buckets file:PATH` in the CPU trainer (`table.rs`, tested against `kb64-a`; its row numbers are 32 bits wide now). Its `lib.rs` is shared with the CUDA trainer, which was not built or checked with this change: **do not train on the card from this branch.**
+
 
 ## Rules, written at 12:47 UTC on 1 January before any result of this study
 
