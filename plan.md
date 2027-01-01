@@ -59,6 +59,8 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Now (31 December, 11:35 UTC; replaces older "running" notes below)
 
+[Three new research candidates, 1 January](docs/compiled-lines-2027-01-01.md) — first choice is a learned table of whole ranks, files and diagonals. Price incremental updates before training. Alternatives are training on actual cutoff thresholds and caching pawn features by wing. Proposals only, no change to the queue.
+
 [Six bets revisited, 1 January](docs/bets-audit-2027-01-01.md) — [Third opinion](docs/settling-disagreements-2026-12-31.md) replay complete. At 100k per observer agreement picks the better move on average, but ordinary search wins at the same estimated cost. Keep paid voting closed. Charging for the 30k gap search leaves the time-allocation decision unchanged.
 
 [Where search pays, 31 December](docs/where-search-pays-2026-12-31.md) — On 5,998 archived roots, 38% where Stockfish and Gaia differed at 25k held 78% and 73% of their respective improvement to 500k. **Proposed next free CPU research slot** — measure independent disagreement between Rustduck nets against current clock management at equal cost, including the second search. The longer-term architecture proposal is learned bitboard operations on empty destinations. Existing experiments stay as registered. [Replay script](scripts/diag/peer_choices.py).
