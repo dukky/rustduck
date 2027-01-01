@@ -58,3 +58,14 @@ For heads: the base's heads copied twice, `--only head`, less the same for the u
 A proposal must show a gain in B on the wide net above its shuffled twin with the lower end above zero, and is given with rows, changes a move and cost; at most three.
 
 I have not read stage 1 of `cheap-inputs` (its table stands in the file of my branch; I stopped at the line above it), nor the results of its order check.
+
+## 4. Log
+
+- **08:51 UTC, changes while the tool was tried out** on two files (4.6 million positions) on the laptop; the bars stay. What was seen: the sieve's best groups on the pieces-only net (pawn and minor piece a pawn's
+  capture apart, rammed pawns, chains, phalanxes), its shuffled control, and that the net with relations has 4.2% less loss on H than the pieces-only one (needed to check the fit; so this one gain is no longer blind).
+  1. **The shuffled control failed: 23% of the real sum, bar 5%.** All of it lay in facts that hold very often: the net's mean slope on this data (by number of men and side) was credited to any common fact. That mean is now
+     taken off every fact, for each half by itself. Shuffled then 2.9%, and its best groups hold no more attacks than chance. The ranking hardly moved.
+  2. **The set fit (B) went backwards with 3 million positions** (relations +1.4% loss, pawn pairs +0.2%): rare rows are mostly noise then. 30 million instead of 12, fixed before any fit with more than 3 million.
+  3. The planted step gained five times its own real value (rank 26 to 8 of 79 steps of these two men) but did not reach the first three: knight and bishop that attack each other are worth four times more. 0.05 of a logit in 0.7% of cases is a small plant. The bar stays;
+     a plant of 0.15 is run beside it, to tell a blind method from a small plant.
+- All of this was development. The verdict comes from runs on all fourteen files on the server.

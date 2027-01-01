@@ -340,7 +340,11 @@ pub fn cmd_sieve(args: &[String]) {
     let lo = if o.space & 1 != 0 { 0 } else if o.space & 2 != 0 { CTRL } else { TRI };
     let hi = if o.space & 4 != 0 { TRI + parents.len() * found::THIRD } else if o.space & 2 != 0 { TRI } else { CTRL };
     let (mut sum, mut cnt, mut men) = (vec![0.0f32; (hi - lo) * 2 * k], vec![0u32; hi - lo], vec![0u32; found::MEN]);
-    let (sp, cp) = (SendPtr(sum.as_mut_ptr()), SendPtr(cnt.as_mut_ptr()));
+    // Offsets: the mean of g u by half, number of men and side is no fact's merit and is taken off every fact in the end.
+    let mut by = vec![0u32; (hi - lo) * CLASSES];
+    let (mut off, mut offn) = (vec![0.0f64; CLASSES * k], vec![0.0f64; CLASSES]);
+    let (mut mg, mut mby) = (vec![0.0f64; found::MEN * 2 * k], vec![0u32; found::MEN * CLASSES]);
+    let (sp, cp, bp) = (SendPtr(sum.as_mut_ptr()), SendPtr(cnt.as_mut_ptr()), SendPtr(by.as_mut_ptr()));
     let t0 = Instant::now();
     let (mut seen, mut told) = (0, 0);
     let (used, _) = walk(&o, &net, &proj, |rs| {
@@ -353,11 +357,13 @@ pub fn cmd_sieve(args: &[String]) {
                         for (i, bb) in r.bb.iter().enumerate() {
                             for side in 0..2 {
                                 let u = &r.u[(2 * i + side) * k..(2 * i + side + 1) * k];
+                                let class = class_of(&bb[side], r.half, side);
                                 let mut ids = [0u32; 8192];
                                 let mut n = 0;
                                 found::each(&bb[side], o.space, par, o.threads, t, |id| unsafe {
                                     let x = id - lo;
                                     *cp.at(x) += 1;
+                                    *bp.at(x * CLASSES + class) += 1;
                                     #[cfg(target_arch = "x86_64")]
                                     std::arch::x86_64::_mm_prefetch(sp.at((x * 2 + r.half) * k) as *const i8, std::arch::x86_64::_MM_HINT_T0);
                                     if n < ids.len() {
@@ -377,11 +383,19 @@ pub fn cmd_sieve(args: &[String]) {
             }
         });
         for r in rs {
-            for bb in &r.bb {
-                for b in bb {
+            for (i, bb) in r.bb.iter().enumerate() {
+                for (side, b) in bb.iter().enumerate() {
                     let mut m = [0u16; 32];
                     let n = found::men(b, &mut m);
-                    m[..n].iter().for_each(|&x| men[x as usize] += 1);
+                    let u = &r.u[(2 * i + side) * k..(2 * i + side + 1) * k];
+                    let c = class_of(b, r.half, side);
+                    offn[c] += 1.0;
+                    off[c * k..(c + 1) * k].iter_mut().zip(u).for_each(|(a, b)| *a += *b as f64);
+                    for &x in &m[..n] {
+                        men[x as usize] += 1;
+                        mby[x as usize * CLASSES + c] += 1;
+                        mg[(x as usize * 2 + r.half) * k..][..k].iter_mut().zip(u).for_each(|(a, b)| *a += *b as f64);
+                    }
                 }
             }
             seen += r.bb.len();
@@ -392,6 +406,29 @@ pub fn cmd_sieve(args: &[String]) {
         }
     });
     let cases = 2.0 * used as f64;
+    off.chunks_mut(k).zip(&offn).for_each(|(v, n)| v.iter_mut().for_each(|x| *x /= n.max(1.0)));
+    for x in 0..hi - lo {
+        if cnt[x] >= o.least || lo == TRI {
+            for (c, &n) in by[x * CLASSES..(x + 1) * CLASSES].iter().enumerate().filter(|c| *c.1 > 0) {
+                let h = c & 1;
+                sum[(x * 2 + h) * k..(x * 2 + h + 1) * k].iter_mut().zip(&off[c * k..]).for_each(|(a, b)| *a -= (n as f64 * b) as f32);
+            }
+        }
+    }
+    // The net's own rows: what they still could gain should be little.
+    let mut own = 0.0;
+    for x in 0..found::MEN {
+        for c in 0..CLASSES {
+            let n = mby[x * CLASSES + c] as f64;
+            mg[(x * 2 + (c & 1)) * k..][..k].iter_mut().zip(&off[c * k..]).for_each(|(a, b)| *a -= n * b);
+        }
+        let (a, b) = mg[x * 2 * k..(x + 1) * 2 * k].split_at(k);
+        let n = men[x] as f64;
+        if n >= o.least as f64 {
+            own += 2.0 * a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>() / (n * (1.0 - n / cases).max(0.02)) / cases;
+        }
+    }
+    println!("own rows of the net (men, no king blocks): sum of single gains {own:.3e} a case");
     let mut out = Vec::new();
     let mut total = [0.0f64; 2];
     for x in 0..hi - lo {
@@ -449,6 +486,13 @@ pub fn cmd_sieve(args: &[String]) {
     }
     std::fs::write(&o.out, &out).unwrap();
     println!("sieve: {used} positions in {:.0} s, {} facts of {}, sum of single gains {:.3e} a case, {:.1}% above zero -> {}", t0.elapsed().as_secs_f64(), out.len() / 32, hi - lo, total[0], 100.0 * total[1] / (out.len() / 32) as f64, o.out);
+}
+
+/// Half (lowest bit), side, and number of men in pairs.
+const CLASSES: usize = 64;
+fn class_of(bb: &[[u64; 6]; 2], half: usize, side: usize) -> usize {
+    let n = bb.iter().flatten().map(|b| b.count_ones() as usize).sum::<usize>();
+    (n.clamp(1, 32) - 1) / 2 * 4 + side * 2 + half
 }
 
 /// How often a parent holds, and its sums: from its triples with the own king, who is always on some square.
