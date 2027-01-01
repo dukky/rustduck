@@ -384,6 +384,7 @@ thread_local! {
 }
 
 pub(crate) struct Search {
+    deal: guide::Deal,
     pub(crate) nodes: u64,
     // `go nodes N`: stop once this many nodes are searched (u64::MAX = no limit).
     node_limit: u64,
@@ -439,6 +440,7 @@ impl SmpShared {
 impl Search {
     pub(crate) fn new(deadline: Option<Instant>) -> Self {
         Self {
+            deal: Default::default(),
             nodes: 0,
             node_limit: u64::MAX,
             deadline,
@@ -1199,6 +1201,12 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
     }
 }
 
+#[cfg(feature = "limit")]
+#[path = "limit.rs"]
+pub(crate) mod limit;
+#[path = "guide.rs"]
+pub(crate) mod guide;
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -1431,6 +1439,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     };
 
     engine.prepare_for_search();
+    #[cfg(feature = "limit")]
+    limit::start(engine);
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
@@ -1634,6 +1644,8 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    #[cfg(feature = "limit")]
+    limit::finish(engine);
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -1889,6 +1901,9 @@ fn search_root(
         &engine.history,
     );
 
+    #[cfg(feature = "limit")]
+    limit::root_order(board, search, engine, root_moves, rep_stack, key, depth, alpha, beta);
+
     let mut best_move = None;
     let mut best_score = -INF;
     if search.root_nodes.is_empty() {
@@ -1901,6 +1916,8 @@ fn search_root(
         }
 
         let nodes_before = search.nodes;
+        #[cfg(feature = "limit")]
+        let word = if idx > 0 { limit::root_word(board, search, engine, mv, rep_stack, key, depth, alpha, idx) } else { limit::Word::default() };
         let undo = board.make_move(mv);
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
@@ -1928,6 +1945,8 @@ fn search_root(
             } else {
                 0
             };
+            #[cfg(feature = "limit")]
+            let reduction = limit::plies(reduction, &word, depth, limit::ROOT);
             score = -negamax(
                 board,
                 depth - 1 - reduction,
@@ -2313,6 +2332,19 @@ fn negamax_body(
         }
     }
 
+    #[cfg(feature = "limit")]
+    let lab = if excluded.is_none() && engine.lim.is_some() {
+        limit::node(board, search, engine, rep_stack, key, depth, alpha, beta, ply, prev_move, allow_null, in_check, cut_node)
+    } else {
+        None
+    };
+    #[cfg(feature = "limit")]
+    let try_null = limit::try_null(&lab, engine);
+    #[cfg(not(feature = "limit"))]
+    let try_null = true;
+
+    // The depth asked for, before the ply that the next rules may take off: what the guide was fitted with.
+    let depth_asked = depth;
     // IIR: with no TT move the node is likely poorly ordered and unexplored, so
     // search it one ply shallower instead of paying for an IID pre-search. It sits
     // after futility/RFP so those prunes are decided on the node's true depth
@@ -2325,7 +2357,7 @@ fn negamax_body(
         depth -= 1;
     }
 
-    if allow_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
+    if allow_null && try_null && excluded.is_none() && depth >= 3 && !in_check && beta - alpha <= 1 {
         let side_c = color_index(board.side_to_move);
         let side_pcs = &board.bb.pieces[side_c];
         let has_non_pawn = (side_pcs[1] | side_pcs[2] | side_pcs[3] | side_pcs[4]) != 0;
@@ -2393,6 +2425,7 @@ fn negamax_body(
     // verification search: it would search the excluded move (its picker
     // does not skip it) and store a bound for the full node.
     if !in_check
+        && try_null
         && excluded.is_none()
         && beta - alpha <= 1
         && depth >= crate::tunables::probcut_min_depth()
@@ -2506,6 +2539,9 @@ fn negamax_body(
 
     prefetch_captures(key, board, &picker, engine);
 
+    #[cfg(feature = "limit")]
+    let mut drained = lab.as_ref().map(|x| limit::list(board, search, engine, x, &mut picker, rep_stack, key, alpha, ply, cut_node).into_iter());
+
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
@@ -2530,6 +2566,18 @@ fn negamax_body(
     });
     futile_node &= node_futility <= alpha;
 
+    // The guide replaces the move-count, futility and SEE prunes of this loop.
+    let guide_mode = guide::GUIDE.load(Ordering::Relaxed);
+    let guiding = guide_mode != 0 && !in_check && beta - alpha <= 1 && depth <= guide::MAXD.load(Ordering::Relaxed);
+    futile_node &= !guiding;
+    #[cfg(feature = "limit")]
+    let marking = guiding || lab.as_ref().is_some_and(|x| x.log());
+    #[cfg(not(feature = "limit"))]
+    let marking = guiding;
+    let mut guide_facts: Option<(guide::NodeFacts, guide::NodeIn)> = None;
+    let mut reply: Option<Move> = None;
+    let mut pos = 0usize;
+
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
@@ -2552,7 +2600,20 @@ fn negamax_body(
                 }
             }
         }
-        let Some((mv, stage)) = picker.next(board, engine) else {
+        #[cfg(not(feature = "limit"))]
+        let picked = picker.next(board, engine);
+        #[cfg(feature = "limit")]
+        let (mut truth, mut picked) = (None, None);
+        #[cfg(feature = "limit")]
+        if let Some(it) = &mut drained {
+            if let Some(i) = it.next() {
+                truth = i.truth();
+                picked = Some((i.mv, i.stage));
+            }
+        } else {
+            picked = picker.next(board, engine);
+        }
+        let Some((mv, stage)) = picked else {
             break;
         };
         if Some(mv) == excluded {
@@ -2588,11 +2649,15 @@ fn negamax_body(
                     && tt_score.abs() < MATE_SCORE - MAX_PLY as i32
                 {
                     let singular_beta = tt_score - crate::tunables::se_margin_per_depth_16() * depth / 16;
+                    #[cfg(feature = "limit")]
+                    let free = limit::singular(board, search, engine, rep_stack, key, (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32, singular_beta, ply, mv, prev_move, in_check, cut_node);
+                    #[cfg(not(feature = "limit"))]
+                    let free: Option<i32> = None;
                     search.excluded[ply] = Some(mv);
                     // `depth` already carries this node's check extension and
                     // the verification search re-enters this node, which adds
                     // it again: take it off here so it counts once.
-                    let s = negamax(
+                    let s = if let Some(s) = free { s } else { negamax(
                         board,
                         (depth - crate::tunables::se_verify_depth_offset()) / 2 - in_check as i32,
                         singular_beta - 1,
@@ -2606,7 +2671,7 @@ fn negamax_body(
                         false,
                         Some(in_check),
                         cut_node,
-                    );
+                    ) };
                     search.excluded[ply] = None;
                     if search.stop {
                         return 0;
@@ -2662,10 +2727,99 @@ fn negamax_body(
                 0
             };
 
+        #[cfg(feature = "limit")]
+        let word = match &lab {
+            Some(x) => {
+                let class = match stage {
+                    Stage::Tt => 0,
+                    Stage::GoodCapture => 1,
+                    Stage::BadCapture => 2,
+                    _ if prune_exempt => 3,
+                    _ if coupled_history > 0 => 4,
+                    _ => 5,
+                };
+                let kind = if pv_node { 2 } else { cut_node as usize };
+                let b = limit::bucket(depth, idx, class, static_eval.map(|se| se - alpha), kind);
+                let cap = if quiet { 0 } else { capture_history_score(engine, side, board, mv) };
+                let (se, chk, men) = (static_eval.unwrap_or(0) - alpha, CheckInfo::new(board).gives_check(board, mv), board.bb.occ_all().count_ones());
+                let see_mv = see(board, mv);
+                let note = |o: &mut Vec<i16>| {
+                    for v in [class as i32, kind as i32, se, quiet_history, quiet_continuation, cap, see_mv, improving as i32, tt_pv as i32, in_check as i32, tt_entry.map_or(-1, |t| t.depth as i32), chk as i32, men as i32, best.max(-20000) - alpha] {
+                        o.push(v.clamp(-32000, 32000) as i16);
+                    }
+                };
+                limit::word(board, search, engine, x, truth, mv, rep_stack, key, alpha, ply, cut_node, b, idx, &note)
+            }
+            None => limit::Word::default(),
+        };
+        #[cfg(feature = "limit")]
+        if !in_check && beta - alpha <= 1 && idx > 0 && best > -(MATE_SCORE - 1000) && limit::skip(&word, depth, engine) {
+            continue;
+        }
+        #[cfg(feature = "limit")]
+        let rescued = limit::rescued(&word, engine);
+        #[cfg(not(feature = "limit"))]
+        let rescued = false;
+
+        let class = match stage {
+            Stage::Tt => 0,
+            Stage::GoodCapture => 1,
+            Stage::BadCapture => 2,
+            _ if prune_exempt => 3,
+            _ if coupled_history > 0 => 4,
+            _ => 5,
+        };
+        if marking && idx > 0 && class > 0 && best > -(MATE_SCORE - 1000) {
+            let (facts, node) = guide_facts.get_or_insert_with(|| {
+                (
+                    guide::NodeFacts::new(board, &picker.maps),
+                    guide::NodeIn {
+                        depth: depth_asked,
+                        kind: cut_node as usize,
+                        se: static_eval.unwrap_or(0) - alpha,
+                        improving,
+                        tt_pv,
+                        tt: tt_entry.map(|t| (t.depth as i32, t.score - alpha)),
+                        men: board.bb.occ_all().count_ones(),
+                    },
+                )
+            });
+            let m = guide::MoveIn {
+                class,
+                pos,
+                hist: quiet_history,
+                cont: quiet_continuation,
+                cap: if quiet { 0 } else { capture_history_score(engine, side, board, mv) },
+                see: see(board, mv),
+                check: check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv),
+                best: best.max(-20000) - alpha,
+            };
+            let f = facts.of(board, mv, reply);
+            let tab = if guide_mode == 2 { guide::Tables::plain() } else { guide::Tables::full() };
+            let mut z = tab.mark(node, &m, &f, facts.hanging).1;
+            if guide_mode == 3 {
+                z = search.deal.swap(depth, z);
+            }
+            #[cfg(feature = "limit")]
+            if lab.as_ref().is_some_and(|x| x.log()) {
+                limit::mark(engine, ply, z);
+            }
+            if guiding && z < -guide::SKIP.load(Ordering::Relaxed) - guide::SLOPE.load(Ordering::Relaxed) * depth {
+                if quiet && node_futility <= alpha {
+                    best = best.max(node_futility);
+                }
+                pos += 1;
+                continue;
+            }
+        }
+        let guided = guiding;
+        pos += 1;
+
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
         if quiet
+            && !(rescued || guided)
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2693,6 +2847,8 @@ fn negamax_body(
                 if crate::tunables::lmp_hist_mul_16() == 0 {
                     picker.bufs.quiets.clear();
                 }
+                #[cfg(feature = "limit")]
+if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 1, 0, ply, None); }
                 continue;
             }
         }
@@ -2702,6 +2858,7 @@ fn negamax_body(
         // Fail-soft: the pruned move is assumed to score up to the futility
         // value, so the node's upper bound (`best`) must not claim less.
         if quiet
+            && !(rescued || guided)
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2729,6 +2886,8 @@ fn negamax_body(
                             m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
                         });
                     }
+                    #[cfg(feature = "limit")]
+if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 2, 0, ply, None); }
                     continue;
                 }
             }
@@ -2739,6 +2898,7 @@ fn negamax_body(
         // more material before it is pruned, bad history less (SeeQuietHistMul
         // cp per HIST_UNIT).
         if quiet
+            && !(rescued || guided)
             && !prune_exempt
             && !in_check
             && beta - alpha <= 1
@@ -2760,6 +2920,8 @@ fn negamax_body(
             let safe = threshold <= 0 && attacked != 0 && attacked & (1 << mv.from() | 1 << mv.to()) == 0;
             debug_assert!(!safe || see_ge(board, mv, threshold));
             if !safe && !see_ge(board, mv, threshold) {
+                #[cfg(feature = "limit")]
+if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 3, 0, ply, None); }
                 continue;
             }
         }
@@ -2768,6 +2930,7 @@ fn negamax_body(
         // at depth 1: there it proves right more often than other losing
         // captures the SEE prune would drop.
         if stage == Stage::BadCapture
+            && !(rescued || guided)
             && !in_check
             && !(depth == 1
                 && board.squares[mv.from() as usize].is_some_and(|p| p.kind == PieceType::Rook)
@@ -2783,6 +2946,8 @@ fn negamax_body(
                 -crate::tunables::see_capture_margin() * depth - capture_history_score(engine, side, board, mv) / crate::tunables::capture_history_see_div(),
             )
         {
+            #[cfg(feature = "limit")]
+if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 4, 0, ply, None); }
             continue;
         }
 
@@ -2805,8 +2970,24 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        #[cfg(feature = "limit")]
+        let nodes_before = search.nodes;
         let mut score;
-        if idx == 0 {
+        #[cfg(feature = "limit")]
+        let first_cut = {
+            let r = limit::plies(0, &word, depth, limit::FIRST);
+            if idx == 0 && r > 0 && !pv_node && !in_check {
+                score = -negamax(board, depth - 1 - r, -beta, -alpha, ply + 1, search, engine, rep_stack, child_key, Some(mv), true, Some(gives_check), !cut_node);
+                (score <= alpha || search.stop).then_some(score)
+            } else {
+                None
+            }
+        };
+        #[cfg(not(feature = "limit"))]
+        let first_cut: Option<i32> = None;
+        if let Some(s) = first_cut {
+            score = s;
+        } else if idx == 0 {
             score = -negamax(
                 board,
                 depth - 1 + extension,
@@ -2879,6 +3060,10 @@ fn negamax_body(
             } else {
                 0
             };
+            #[cfg(feature = "limit")]
+            let reduction = if in_check { reduction } else { limit::plies(reduction, &word, depth, limit::REDUCE) };
+            #[cfg(feature = "limit")]
+            let reduction = if limit::waste(key, mv) { (reduction - 2).max(0) } else { reduction };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -2898,6 +3083,10 @@ fn negamax_body(
                 reduced || !cut_node,
             );
 
+            #[cfg(feature = "limit")]
+            if reduced && score > alpha && !search.stop && limit::false_alarm(&word) {
+                score = alpha;
+            }
             if reduced && score > alpha && !search.stop {
                 score = -negamax(
                     board,
@@ -2937,12 +3126,17 @@ fn negamax_body(
 
         rep_stack.pop();
         board.undo_move(mv, undo);
+        #[cfg(feature = "limit")]
+        if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 0, search.nodes - nodes_before, ply, Some((child_key, idx))); }
 
         if search.stop {
             cold_path();
             return 0;
         }
 
+        if marking {
+            reply = engine.tt.probe(child_key).and_then(|t| t.best);
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -3212,7 +3406,19 @@ fn quiescence(
         prefetch_captures(key, board, &picker, engine);
     }
 
-    while let Some((mv, stage)) = picker.next(board, engine) {
+    #[cfg(feature = "limit")]
+    let mut drained = engine.lim.is_some().then(|| {
+        limit::qlist(board, search, engine, &mut picker, rep_stack, key, alpha, beta - alpha > 1, ply, in_check, static_eval.map(|se| se - alpha)).into_iter()
+    });
+    loop {
+        #[cfg(feature = "limit")]
+        let picked = match &mut drained {
+            Some(it) => it.next(),
+            None => picker.next(board, engine),
+        };
+        #[cfg(not(feature = "limit"))]
+        let picked = picker.next(board, engine);
+        let Some((mv, stage)) = picked else { break };
         // In check we need every evasion, even a losing capture.
         if !in_check && stage == Stage::Tt && !see_ge(board, mv, 0) {
             continue;

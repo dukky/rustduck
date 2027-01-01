@@ -1241,6 +1241,8 @@ struct EngineState {
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
+    #[cfg(feature = "limit")]
+    lim: Option<Box<search::limit::Lim>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1316,6 +1318,8 @@ impl EngineState {
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
             net_state: None,
+            #[cfg(feature = "limit")]
+            lim: None,
         }
     }
 
@@ -1344,6 +1348,8 @@ impl EngineState {
     }
 
     fn clear_for_new_game(&mut self) {
+        #[cfg(feature = "limit")]
+        search::limit::new_game(self);
         self.tt.clear();
         self.clear_thread_tables();
         for h in self.helpers.iter_mut() {
@@ -1445,6 +1451,8 @@ impl EngineState {
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
             net_state: None,
+            #[cfg(feature = "limit")]
+            lim: None,
         }
     }
 
@@ -1563,6 +1571,9 @@ fn uci_main() {
             println!("id name Rustduck {version}");
             println!("id author dukky");
             print!("{}", uci_options(cfg!(feature = "tune")));
+            #[cfg(feature = "limit")]
+            print!("{}", search::limit::options());
+            print!("{}", search::guide::options());
             println!("uciok");
             flush_stdout();
             continue;

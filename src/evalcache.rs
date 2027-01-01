@@ -87,6 +87,11 @@ impl EvalCache {
         }
     }
 
+    #[cfg(feature = "limit")]
+    pub(crate) fn peek(&self, key: u64) -> Option<i32> {
+        self.entries.at(key).get(key)
+    }
+
     /// Evaluate and store. Out of line, so a hit runs without the
     /// evaluator's stack frame and register saves.
     #[inline(never)]

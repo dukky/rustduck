@@ -15,3 +15,11 @@ Price: node-times for each node with a move loop, all moves together (limit test
 8. **Bound of what one can know**: boosted trees over everything in 1 to 4, to see what the cheap forms leave on the table.
 
 Use: one threshold in log odds that may move with depth replaces move count, futility and the two SEE prunes: a move under it is skipped, any other searched.
+
+## Bars, written 14:45 UTC, before the first game
+Form in play: a sum of 22 small tables (4,668 numbers, full guide) or 10 (plain formula: only what main's rules read today), fitted on 5,000 searches of our own games at 25,000 nodes; the mark adds the log of what an error costs at that depth over what the move costs. One threshold (`GuideSkip`) with a slope by depth (`GuideSlope`) replaces move count, futility and both SEE prunes up to depth 8.
+- **Threshold**: chosen at 10,000 nodes a move on one set of openings (seed 11), at most eight settings, 600 games each. The chosen one is then judged on others.
+- **Free, 25,000 nodes, 4,000 games against main**: PASS = lower end above 0 and at least +15; CLOSED = upper end under +10; else marginal. The shuffled guide must lose at least 100; the full guide must beat the plain formula (lower end above 0 in the difference), else the new facts carry nothing.
+- **Cost paid**: speed work first, then the same with nodes scaled by the measured time a node; worth going on if the free gain minus 60 Elo a doubling of the slowdown is above +5.
+- **100,000 nodes** (4,000 games): at least half of the gain at 25,000. Then the clock.
+- **Instrument**: with the guide off the bench is main's 134095; the marks of the engine equal those of the fit in all of 41,078 logged decisions.
