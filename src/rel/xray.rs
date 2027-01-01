@@ -13,7 +13,7 @@
 //! second piece, and nothing is looked up.
 
 use super::{copy_untouched, in_steps, place, prefetch, sum, Extra, Found, Line, Lists, Rows, Seen, COLS, EMBEDDED_NARROW, HAS, ROOM, STEP, WORDS};
-use crate::bitboard::{BoardBB, BETWEEN};
+use crate::bitboard::BoardBB;
 use crate::hugemem::HugeBuf;
 use crate::nnue::head::lane;
 use crate::nnue::H;
@@ -246,10 +246,24 @@ pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &mut Seen, at: u64
     }
 }
 
+/// The squares strictly between two on a common rank, file or diagonal. Worked out: a table of 32 KB read at random is dear
+/// on a virtual server.
+#[inline(always)]
+fn between(a: usize, b: usize) -> u64 {
+    // By 1 for a common file, 2 for a common rank, and 3 for the diagonal with files and ranks falling together: the step,
+    // and the squares of such steps from a1 on.
+    const LINES: [(u32, u64); 4] = [(7, 0x0102_0408_1020_4081 | 1), (8, 0x0101_0101_0101_0101), (1, !0), (9, 0x8040_2010_0804_0201)];
+    let (low, high) = (a.min(b) as u32 & 63, a.max(b) as u32 & 63);
+    let (file, rank) = ((low ^ high) & 7 == 0, (low ^ high) < 8);
+    let (step, line) = LINES[if file { 1 } else if rank { 2 } else { (((low & 7) < (high & 7)) as usize) * 3 }];
+    // The step that would leave the board is none: the squares below `high` are none then.
+    (line << step).wrapping_shl(low) & !(!0 << high)
+}
+
 /// Where the rows start, for both sides, of the triple of the slider on `s` and the target on `t`.
 #[inline(always)]
 fn numbers(first: u32, seen: &Seen, s: usize, t: usize, flip: [usize; 2]) -> [u32; 2] {
-    let b = (BETWEEN[s & 63][t & 63] & seen.occ).trailing_zeros() as usize & 63;
+    let b = (between(s, t) & seen.occ).trailing_zeros() as usize & 63;
     let part = |k: usize, s: usize| &PARTS[k][seen.codes[s & 63] as usize & 15];
     let (slider, blocker, target) = (part(0, s), part(1, b), part(2, t));
     [0, 1].map(|p| first + slider[p] + blocker[p] + target[p] + ((b ^ flip[p]) * WIDTH) as u32)
@@ -346,6 +360,18 @@ mod tests {
                 got.sort();
                 let want: Vec<usize> = want.split_whitespace().map(|x| x.parse().unwrap()).collect();
                 assert_eq!(got, want, "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn between_is_that_of_the_table() {
+        for a in 0..64usize {
+            for b in (0..64usize).filter(|&b| b != a) {
+                let (f, r) = ((a % 8).abs_diff(b % 8), (a / 8).abs_diff(b / 8));
+                if f == 0 || r == 0 || f == r {
+                    assert_eq!(between(a, b), crate::bitboard::BETWEEN[a][b], "{a} {b}");
+                }
             }
         }
     }
