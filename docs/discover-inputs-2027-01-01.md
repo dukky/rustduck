@@ -1,6 +1,6 @@
 # A method that finds useful net inputs by itself (1 January 2027)
 
-## Answer (19:00 UTC)
+## Answer (18:45 UTC)
 
 **Not passed, and by my own last rule closed as a method that decides.** It missed five of its bars, among them the new test of sensitivity (6 and 7 of 12 plants, bar 9), and its blind predictions are "can't tell" (+0.75 on ten families, +0.25 on the seven that were blind).
 **One part is worth keeping: the sieve.** In ten minutes on four threads it puts a price on some 250,000 facts at once; without being told any chess it puts attacks first on a pieces-only net and pawn pairs first once attacks are in. It can suggest and sort; it cannot promise a gain.
@@ -143,7 +143,7 @@ And a test that frequency cannot pass, on a net I have not looked at with the si
   `files-S` is not above its twin by more than 0.05%; square control 0.08%, mobility 0.07%: nearly nothing.
 - The second opinion (B2, all weights training) was not run, for time. The plants were drawn with at most one step for each two men, which section 6 did not say.
 
-## 7. Closing (1 January, 19:00 UTC)
+## 7. Closing (1 January, 18:45 UTC)
 
 ### Results against the bars
 
