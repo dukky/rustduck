@@ -13,6 +13,7 @@ A = {'base': (256, []), 'fac1': (256, ['--fac', '1']), 'fac2': (256, ['--fac', '
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N]
 for a in ('fac1', 'fac2', 'lin1'):
     for r in (3, 10): A[f'{a}r{r}'] = (256, A[a][1] + ['--fac-rate', str(r)])
+A['fast3'] = (256, ['--fast-rows', '3'])  # the shared piece rows step as far as with lin1r3's parts together, inside the ordinary clip
 seeds, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), sys.argv[3:]
 done = {tuple(l.split('\t')[:3]) for l in open('results.tsv')} if os.path.exists('results.tsv') else set()
 for d in ('nets', 'blocks'): os.makedirs(d, exist_ok=True)

@@ -43,8 +43,23 @@ pub fn opt() -> &'static Opt {
 pub fn on() -> bool {
     opt().k > 0
 }
+/// `--fast-rows R`: no numbers of its own; the shared piece rows F of `--factorise` move R + R times further on the lanes that `--fac 1
+/// --fac-plain --fac-rate R` would feed (pawns R), on top of their own step: as far as F and the two parts of that control together, whose
+/// slopes are the same. But in F, so under the ordinary clip, and with a step in every batch.
+static FAST: OnceLock<(f32, usize)> = OnceLock::new();
+/// The step of F's row of man `f` on the 16 columns from `col` of `h`, in units of the net's.
+#[inline(always)]
+pub fn fast(f: usize, col: usize, h: usize) -> f32 {
+    let Some(&(r, at)) = FAST.get() else { return 1.0 };
+    let c = col % (h / 2);
+    if c < at || c >= at + 32 { 1.0 } else if pawn(f) { 1.0 + r } else { 1.0 + 2.0 * r }
+}
 /// Takes the switches out of the command line. `free`: first column of a half that relations do not feed.
 pub fn take(rest: &mut Vec<String>, free: usize) {
+    if let Some(i) = rest.iter().position(|a| a == "--fast-rows") {
+        assert!(free % 16 == 0 && rest.iter().any(|a| a == "--factorise"), "--fast-rows needs --factorise and --rel-width");
+        let _ = FAST.set((rest.drain(i..i + 2).nth(1).unwrap().parse().expect("--fast-rows R"), free));
+    }
     let rate = rest.iter().position(|a| a == "--fac-rate").map(|i| rest.drain(i..i + 2).nth(1).unwrap().parse::<f32>().expect("--fac-rate"));
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap().parse::<usize>().expect(name));
     let (k, c) = (val("--fac").unwrap_or(0), val("--fac-cols"));
@@ -92,6 +107,19 @@ struct State {
     /// Slopes of the numbers, a table for each part of the batch.
     g: Vec<Vec<f32>>,
 }
+/// What the workers between `begin` and `finish` use: plain pointers, taken once while `begin` runs alone. They never touch `State` itself.
+#[derive(Clone, Copy)]
+struct View {
+    w: *const f32,
+    men: *const [u16; 32],
+    cnt: *const u8,
+    sum: *mut f32,
+    d: *mut f32,
+}
+struct ViewCell(UnsafeCell<View>);
+// SAFETY: written by `begin` alone, only read until `finish`.
+unsafe impl Sync for ViewCell {}
+static VIEW: ViewCell = ViewCell(UnsafeCell::new(View { w: std::ptr::null(), men: std::ptr::null(), cnt: std::ptr::null(), sum: std::ptr::null_mut(), d: std::ptr::null_mut() }));
 struct Cell(UnsafeCell<Option<State>>);
 // SAFETY: see `state`.
 unsafe impl Sync for Cell {}
@@ -103,8 +131,8 @@ static TABLE: std::sync::RwLock<(Vec<i32>, Vec<i32>)> = std::sync::RwLock::new((
 fn width() -> usize {
     4 * opt().k * opt().c
 }
-/// SAFETY of all uses, as in `allpairs.rs`: one trainer a process; `begin` and `finish` run alone on it; between them `add` and
-/// `keep` touch places of their own sample only.
+/// SAFETY of all uses: one trainer a process; only `begin`, `finish` and the file functions call this, alone on it. Between them `add`
+/// and `keep` go through `VIEW`, and write places of their own sample only.
 #[allow(clippy::mut_from_ref)]
 unsafe fn state() -> &'static mut State {
     (*STATE.0.get()).get_or_insert_with(|| {
@@ -147,6 +175,8 @@ pub fn begin(pool: &Pool, recs: &[Rec]) {
             }
         }
     });
+    // SAFETY: no worker runs.
+    unsafe { *VIEW.0.get() = View { w: st.w.as_ptr(), men: st.men.as_ptr(), cnt: st.cnt.as_ptr(), sum: st.sum.as_mut_ptr(), d: st.d.as_mut_ptr() } };
 }
 
 /// P of every lane, from the sums and the sum of products.
@@ -174,16 +204,17 @@ fn product(sum: &[f32], dd: &[f32], out: &mut [f32]) {
 pub fn add(i: usize, h: usize, acc: &mut [f32]) {
     let (wd, wid) = (2 * opt().c, width());
     // SAFETY: see `state`.
-    let st = unsafe { &*(state() as *const State) };
+    let st = unsafe { *VIEW.0.get() };
     for side in 0..2 {
         let q = 2 * i + side;
         // SAFETY: this sample's own places, `begin` made room.
-        let sum = unsafe { std::slice::from_raw_parts_mut((st.sum.as_ptr() as *mut f32).add(q * wid), wid) };
+        let sum = unsafe { std::slice::from_raw_parts_mut(st.sum.add(q * wid), wid) };
         let (mut dd, mut out) = ([0.0f32; MAX], [0.0f32; MAX]);
         let (dd, out) = (&mut dd[..wd], &mut out[..wd]);
         sum.fill(0.0);
-        for &f in &st.men[q][..st.cnt[q] as usize] {
-            let row = &st.w[f as usize * wid..(f as usize + 1) * wid];
+        // SAFETY: inside the lists and the numbers, which nobody writes now.
+        for &f in unsafe { &(&*st.men.add(q))[..*st.cnt.add(q) as usize] } {
+            let row = unsafe { std::slice::from_raw_parts(st.w.add(f as usize * wid), wid) };
             sum.iter_mut().zip(row).for_each(|(s, w)| *s += *w);
             for r in row.chunks_exact(2 * wd) {
                 let (a, b) = r.split_at(wd);
@@ -208,7 +239,7 @@ fn spread(s: &[f32], h: usize, acc: &mut [f32]) {
 pub fn keep(i: usize, h: usize, dacc: &[f32]) {
     let (c, at) = (opt().c, opt().at);
     // SAFETY: see `state`.
-    let d = P(unsafe { state() }.d.as_mut_ptr());
+    let d = P(unsafe { *VIEW.0.get() }.d);
     for side in 0..2 {
         for half in 0..2 {
             // SAFETY: this sample's own places, `begin` made room.

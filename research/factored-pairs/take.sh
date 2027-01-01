@@ -13,9 +13,9 @@ if kill -0 "$W" 2>/dev/null; then
   say "TERM to $W, its results: $(wc -l < ~/lines/results.tsv) nets"; kill -TERM "$W"
   for i in $(seq 1 30); do kill -0 "$W" 2>/dev/null || break; sleep 1; done
 fi
+pgrep -x nnue-trainer > /dev/null && { say "FAILED: a trainer still runs, nothing touched"; exit 1; }
 back() { sudo systemctl start ob-worker; say "worker $(systemctl is-active ob-worker)"; }
 trap back EXIT; trap 'kill -- -$P 2>/dev/null; exit 130' INT TERM HUP
 sudo systemctl stop ob-worker; sleep 2
-pgrep -x nnue-trainer > /dev/null && { say "FAILED: a trainer still runs"; exit 1; }
 say "worker $(systemctl is-active ob-worker), arms $*"
 setsid python3 arms.py 1 100 "$@" > arms.log 2>&1 9>&- & P=$!; wait $P; say "ENDED $?"

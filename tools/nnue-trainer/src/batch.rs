@@ -647,6 +647,7 @@ impl BatchTrainer {
                         g: gft.get().add(t * rows * TB),
                         wt: wt.get(),
                         tf,
+                        h: sh.h,
                         rows,
                         c: t,
                         r0: ft_lines * part / ADAM_SPLIT,
@@ -1331,6 +1332,7 @@ struct TileAdamArgs {
     g: *mut f32,
     wt: *mut f32,
     tf: usize,
+    h: usize,
     rows: usize,
     c: usize,
     /// Rows (features with the factoriser) `r0..r1` of the tile.
@@ -1366,7 +1368,13 @@ unsafe fn tile_adam<V: Simd>(c: &AdamC, a: &TileAdamArgs) {
                     *x += *g.add(k);
                 }
             }
-            let fp = line(a.rows + f, c.decay, gf.as_mut_ptr(), c.ftc);
+            let fast = factored::fast(f, col, a.h);
+            let fp = if fast == 1.0 {
+                line(a.rows + f, c.decay, gf.as_mut_ptr(), c.ftc)
+            } else {
+                let (c, r) = (AdamC { lr: c.lr * fast, ..*c }, a.rows + f);
+                adam_line::<V>(&c, c.decay, c.ftc, a.p.add(r * TB), a.m.add(r * TB), a.v.add(r * TB), gf.as_mut_ptr())
+            };
             for b in 0..a.kb {
                 let r = b * INPUTS + f;
                 let wp = line(r, decay(r), a.g.add(r * TB), CLIP);
