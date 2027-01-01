@@ -152,7 +152,9 @@ pub fn run(a: &[String]) {
             let x = step as f32 / steps as f32; let lr = env("LR", 1500) as f32 * 1e-6 * (0.5 + 0.5 * (std::f32::consts::PI * x).cos()).max(0.01) * (step as f32 / 100.0).min(1.0); let (c1, c2) = (1.0 / (1.0 - 0.9f32.powi(step as i32 + 1)), 1.0 / (1.0 - 0.999f32.powi(step as i32 + 1)));
             // Rows of relations stay zero in nets without them: skipped.
             let skip = PIECE * h..ROWS * h; let (g0, more) = gs.split_first_mut().unwrap();
-            for r in if used == 0 { vec![0..skip.start, skip.end..len] } else { vec![0..len] } {
+            // FREEZE: only the small layers learn; the rows' gradients are thrown away.
+            let frozen = env("FREEZE", 0) > 0; if frozen { g0[..(ROWS + 1) * h].fill(0.0); for o in more.iter_mut() { o[..(ROWS + 1) * h].fill(0.0) } }
+            for r in if frozen { vec![(ROWS + 1) * h..len] } else if used == 0 { vec![0..skip.start, skip.end..len] } else { vec![0..len] } {
                 for o in more.iter_mut() { for (a, b) in g0[r.clone()].iter_mut().zip(&mut o[r.clone()]) { *a += *b; *b = 0.0 } }
                 for (((w, g), m), v) in net.w[r.clone()].iter_mut().zip(&mut g0[r.clone()]).zip(&mut m1[r.clone()]).zip(&mut m2[r.clone()]) { let d = *g / B as f32; *g = 0.0; *m = 0.9 * *m + 0.1 * d; *v = 0.999 * *v + 0.001 * d * d; *w -= lr * *m * c1 / ((*v * c2).sqrt() + 1e-8) }
             }
