@@ -39,6 +39,20 @@ With more positions both threshold arms may gain a little on V, but the shuffled
 So V does not just agree with our own search: outsiders see the gain too. But its ordinary loss does **not** stay level, and the cause is the tree positions, not the fine-tuning. That is the trade `pos-pilot-1222` and `captures-s1` made on a larger scale. With a fifth of the rate the loss is level (0.018487) and the gain nearly gone (+0.6% by our judge, +0.3% [-0.6, +1.3] by outsiders).
 Which side wins in games is open. `captures-s1` had the same signature (wrong side 22% better, ordinary positions worse) and lost 64 Elo, but it taught captures; these are quiet places only. By the condition set for it (ordinary loss level) V gets no games. If anybody wants the sign: 2,000 games at 25,000 nodes of each dose against the shipped net, about an hour and a half on a 4-core server, would show 10 Elo either way. The nets were not kept; `arms.sh` makes them again in 2 and 9 minutes.
 
+## Games for V: rule, written before the nets are made again and before any game
+Coordinator's word, 1 January, on the owner's wish to see the small part of each bet through. Three nets, value only, no thresholds, each 2,000 games at 25,000 nodes a move against the shipped net:
+
+| net | tree positions | samples |
+|---|---|---|
+| `v-small` | 0.7M, half of each batch (V of the small run) | 1.4M |
+| `v-large` | 3.5M, half of each batch (V of the large run) | 7.0M |
+| `v-mixed` | drawn from the same 3.5M, a tenth of each batch, ordinary data the rest | 7.0M |
+
+- **Over +5 with the lower end above zero:** that dose goes on to a proper test on the clock, and into the last stage of the next full net as an idea.
+- **Upper end under +5 for all three: V is closed as well.**
+- Anything between: reported as open, with its interval. Three nets are three chances: one that just passes is a candidate for the clock test, not a result.
+- The warning stays `captures-s1`: better at tree places, worse on ordinary ones, -64 Elo.
+
 ## Deviations
 - The rule in section 5 would have played games whatever the offline test said. The coordinator changed that at 14:30 UTC: control first, closed if the control is seen and T adds nothing. T's first figure was known then, the control's was not. So "closed" rests on offline grading, by a measure that has failed at choosing between nets. Here it is asked less: whether two nets that differ only in this term differ at all in what the term is for.
 - The weak plant, the second seeds, the ordinary-only arm, the outside judges and the larger run were added after the first arms had been graded.
