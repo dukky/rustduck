@@ -23,7 +23,7 @@ for s in seeds:
     for a in arms:
         if (a, str(s), str(em)) in done: continue
         k = a.split(':')[-1]; h, more = A[k.split('+')[0]]; d = '8' if k.endswith('+s8') else '3'  # +s8: train8, one in eight
-         name = f"{a.replace(':', '-')}-s{s}-{em}"; net = f'nets/{name}.bin'; last = f'nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
+        name = f"{a.replace(':', '-')}-s{s}-{em}"; net = f'nets/{name}.bin'; last = f'nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
         if a.startswith('old:'): last = f'old/{k}.e1.bin'
         else:
             cmd = [T, 'train', '--data', L + '/train' + d, '--stream-stride', d, '--out', net, '--hidden', str(h), '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
