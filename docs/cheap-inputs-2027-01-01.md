@@ -116,3 +116,37 @@ Reason, from `bet-destinations-1231`: at 128 columns 24 masks take 7.4% off the 
 3. **Stage 2, 128, 256 and 512 columns** (512 as the hours allow): base, pawn pairs, the chosen arms. Reported: the gain in percent at each width and its share of the pawn pairs' gain at the same width.
 4. **Bar, tighter than before:** PASS needs the bars of section 4 at the widest net trained, and a share of the pawn pairs' gain that does not fall by more than a third from 128 to the widest. An input whose own gain in percent falls faster than the pawn pairs' is **not recommended**; at most it is MARGINAL.
 5. Judging on the full net with its small layers trained on is possible for form S and the heads only; done if one of them is among the best.
+
+## 5. Results
+
+### Castling rights: dropped (03:45 UTC)
+
+The board hides a lost right in 0.44% of positions of Lc0 games (two months, 54 million positions). In our own files 3.7 to 4.1%, but 3.2 to 3.3 points of that (two files split) come from games whose random opening moves had already moved king or rook before the first record. Without them 0.7 to 0.8%. Under the 1% of the rule.
+
+### Prices, measured (AVX2, Broadwell, rows of zeros, same tree, 44 rounds at depth 12; a copy of the base: +0.7% [-1.8, +1.6])
+
+| | Estimate | Measured |
+|---|---|---|
+| file facts alone, not used | | +1.6% [-0.9, +3.5] |
+| `files-L` | 1.0 | **+2.1%** [+1.2, +2.8] |
+| `files-S` | 0.6 | +2.6% [+0.6, +3.6] |
+| `files-M` | 1.0 | +4.7% [+1.6, +6.4] |
+| `loose-L` | | +4.4% [+2.9, +5.8] |
+| `king-L` | | +6.5% [+4.8, +8.0] |
+| `mob-L` | 1.2 | +6.8% [+5.1, +8.2] |
+| `ctrl-L` | 2 | +9.0% [+7.2, +10.4] |
+| all five sets' facts alone, not used | | +5.2% [+4.1, +7.2] |
+| `all-S` | 2 | +10.4% [+9.0, +13.5] |
+| `bundle-L` | | +21.7% [+19.6, +23.4] |
+
+The first version of this code cost far more (+10% for `files-L`), because it cleared 4.8 KB of lists at each evaluation. **My estimates were 2 to 6 times too low:** I priced lines and left out finding what changed: loops of unpredictable length over a few bits, for both sides.
+Rows on 64 columns hardly load anything, and still cost 2 to 7% beyond the facts. So "no missed line" is not "cheap"; few changes an evaluation is.
+
+### Order check at 128 columns, one seed: passed
+
+| | H | gain | V (val-g13) | gain | in games |
+|---|---|---|---|---|---|
+| no relations | 0.028397 | | 0.024049 | | |
+| base (relations) | 0.027210 | 4.2% | 0.022919 | 4.7% | +79.9 |
+| base + pawn pairs | 0.026798 | 1.5% | 0.022557 | 1.6% | +16.1 |
+| base + through-blocker rows | 0.027143 | 0.25% | 0.022804 | 0.5% | +9.2 |
