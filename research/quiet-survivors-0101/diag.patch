@@ -1,0 +1,185 @@
+diff --git a/src/main.rs b/src/main.rs
+index 1cb28c70..7e4f22f1 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1241,6 +1241,7 @@ struct EngineState {
+     helpers: Vec<hugebox::HugeBox<EngineState>>,
+     /// A helper's net state between searches (see `clone_with_net_state`).
+     net_state: Option<Box<nnue::NnueState>>,
++    diag: Option<Box<search::survdiag::Diag>>,
+ }
+ 
+ /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
+@@ -1316,6 +1317,7 @@ impl EngineState {
+             syzygy_probe_limit: 5,
+             helpers: Vec::new(),
+             net_state: None,
++            diag: None,
+         }
+     }
+ 
+@@ -1445,6 +1447,7 @@ impl EngineState {
+             syzygy_probe_limit: self.syzygy_probe_limit,
+             helpers: Vec::new(),
+             net_state: None,
++            diag: None,
+         }
+     }
+ 
+diff --git a/src/search.rs b/src/search.rs
+index 1804fe42..68abecec 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -1199,6 +1199,8 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
+     }
+ }
+ 
++#[path = "survdiag.rs"]
++pub(crate) mod survdiag;
+ #[path = "survive.rs"]
+ pub(crate) mod survive;
+ 
+@@ -1434,6 +1436,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState)
+     };
+ 
+     engine.prepare_for_search();
++    survdiag::start(engine);
+ 
+     let start = Instant::now();
+     let mut search = Search::new(deadline);
+@@ -1638,6 +1641,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState)
+         wait_for_infinite_stop();
+     }
+     survive::report();
++    survdiag::finish(engine);
+     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
+     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
+     best_move.map(move_to_uci)
+@@ -2540,6 +2544,10 @@ fn negamax_body(
+         0
+     };
+     let mut ply_given = false;
++    let logged = beta - alpha <= 1 && !in_check && excluded.is_none() && engine.diag.is_some() && survdiag::sampled(engine, key, depth);
++    if logged {
++        keep_left = 99;
++    }
+ 
+     loop {
+         if futile_node && idx > 0 && keep_left == 0 && picker.quiets_next() {
+@@ -2700,7 +2708,7 @@ fn negamax_body(
+             // -INF to its parent.
+             if idx >= limit.max(1) {
+                 if keep_left > 0 {
+-                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) {
++                    if !(if logged { let l = survdiag::look(board, search, engine, rep_stack, key, mv, depth, alpha, ply, false, cut_node); survdiag::done(engine, 'L', l, &format!("{idx} {coupled_history} 0 0 {}", cut_node as u8)); false } else { survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) }) {
+                         if search.stop {
+                             return 0;
+                         }
+@@ -2748,7 +2756,7 @@ fn negamax_body(
+             if futility_value <= alpha {
+                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+                 if !ci.gives_check(board, mv) {
+-                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) {
++                    if keep_left > 0 && (if logged { let l = survdiag::look(board, search, engine, rep_stack, key, mv, depth, alpha, ply, false, cut_node); survdiag::done(engine, 'F', l, &format!("{idx} {coupled_history} 0 0 {}", cut_node as u8)); false } else { survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) }) {
+                         keep_left -= 1;
+                         kept = survive::get(&survive::SIGN) != 2;
+                     }
+@@ -2940,6 +2948,8 @@ fn negamax_body(
+                 0
+             };
+             let reduced = reduction > 0;
++            let look = if logged && reduced && quiet && !gives_check { survdiag::look(board, search, engine, rep_stack, key, mv, depth, alpha, ply, true, cut_node) } else { None };
++            let mut first = 0;
+             let reduced_depth = (depth - 1 - reduction).max(0);
+ 
+             score = -negamax(
+@@ -2958,6 +2968,9 @@ fn negamax_body(
+                 reduced || !cut_node,
+             );
+ 
++            if look.is_some() {
++                first = score;
++            }
+             if reduced && score > alpha && !search.stop {
+                 score = -negamax(
+                     board,
+@@ -2976,6 +2989,9 @@ fn negamax_body(
+                 );
+             }
+ 
++            if look.is_some() && !search.stop {
++                survdiag::done(engine, 'R', look, &format!("{idx} {coupled_history} {reduction} {} {}", (first > alpha) as u8 + (score > alpha) as u8, cut_node as u8));
++            }
+             if score > alpha && score < beta && !search.stop {
+                 score = -negamax(
+                     board,
+diff --git a/src/survdiag.rs b/src/survdiag.rs
+new file mode 100644
+index 00000000..77e57489
+--- /dev/null
++++ b/src/survdiag.rs
+@@ -0,0 +1,51 @@
++//! Diagnosis only (kept as a patch): logs the late quiets of sampled nodes with the signs at hand and the truth.
++use super::*;
++use crate::hugebox::HugeBox;
++use std::io::Write;
++pub(crate) struct Diag { truth: HugeBox<EngineState>, small: HugeBox<EngineState>, s: Search, out: std::io::BufWriter<std::fs::File>, pub(crate) node: u64, pub(crate) root: u64, rate: u64 }
++pub(crate) fn start(e: &mut EngineState) {
++    let Ok(p) = crate::env_var("SDUMP") else { return };
++    if e.diag.is_none() {
++        let mk = |mb| { let mut h = HugeBox::new(e.helper_clone()); h.tt = crate::tt::TransTable::new(mb); h.clear_thread_tables(); h };
++        let f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
++        e.diag = Some(Box::new(Diag { truth: mk(64), small: mk(1), s: Search::new(None), out: std::io::BufWriter::new(f), node: 0, root: 0, rate: crate::env_var("SRATE").unwrap().parse().unwrap() }));
++    }
++    let d = e.diag.as_mut().unwrap();
++    d.truth.tt.clear(); d.truth.clear_thread_tables(); d.small.tt.clear(); d.small.clear_thread_tables(); d.root += 1;
++}
++pub(crate) fn finish(e: &mut EngineState) { if let Some(d) = e.diag.as_mut() { d.out.flush().unwrap() } }
++pub(crate) fn sampled(e: &mut EngineState, key: u64, depth: i32) -> bool {
++    match e.diag.as_mut() { Some(d) => { let x = (key ^ depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32; d.node += 1; x % d.rate == 0 } None => false }
++}
++/// kind R: about to be reduced (made already: `made`), K: about to be pruned. Returns the line; the engine's own verdict is added by `done`.
++#[allow(clippy::too_many_arguments)]
++#[inline(never)]
++pub(crate) fn look(board: &mut Board, search: &Search, e: &mut EngineState, rep: &mut Vec<u64>, key: u64, mv: Move, depth: i32, alpha: i32, ply: usize, made: bool, cut: bool) -> Option<String> {
++    let mut undo = None;
++    if !made { undo = Some(board.make_move(mv)); }
++    let ck = board_hash(board, &e.zobrist);
++    if !made { rep.push(ck); }
++    let mut r = None;
++    if !board.is_in_check(board.side_to_move) && ply + 2 < MAX_PLY {
++        let top = survive::ceiling(board, e, ck, mv, ply);
++        let raw = -e.eval_cache.eval(board, ck);
++        let mut d = e.diag.take().unwrap();
++        let mut s = Search::new(None);
++        let q = -quiescence(board, -INF, INF, &mut s, &mut d.small, &mut vec![ck], ck, 0, None, None);
++        d.s.null_idx = search.null_idx;
++        d.s.static_evals[..=ply].copy_from_slice(&search.static_evals[..=ply]);
++        d.s.se_ext[ply + 1] = search.se_ext[ply];
++        let mut t = [0; 2];
++        for (i, x) in t.iter_mut().enumerate() {
++            let v = -negamax(board, depth - 1 + 2 * i as i32, -alpha - 1, -alpha, ply + 1, &mut d.s, &mut d.truth, rep, ck, Some(mv), true, Some(false), !cut);
++            *x = (v > alpha) as i32;
++        }
++        r = Some(format!("{} {} {depth} {} {} {} {} {} {}", d.root, d.node, top - alpha, raw - alpha, q - alpha, s.nodes, t[0], t[1]));
++        e.diag = Some(d);
++    }
++    if !made { rep.pop(); board.undo_move(mv, undo.unwrap()); }
++    r
++}
++pub(crate) fn done(e: &mut EngineState, kind: char, look: Option<String>, tail: &str) {
++    if let (Some(l), Some(d)) = (look, e.diag.as_mut()) { let _ = writeln!(d.out, "{kind} {l} {tail}"); }
++}
+diff --git a/src/survive.rs b/src/survive.rs
+index 26da85eb..c242b724 100644
+--- a/src/survive.rs
++++ b/src/survive.rs
+@@ -42,7 +42,7 @@ pub(crate) enum Word {
+ }
+ 
+ /// What the child's side to move would stand pat on, seen from the mover: quiescence after the move cannot give the mover more.
+-fn ceiling(board: &Board, engine: &mut EngineState, child_key: u64, mv: Move, ply: usize) -> i32 {
++pub(crate) fn ceiling(board: &Board, engine: &mut EngineState, child_key: u64, mv: Move, ply: usize) -> i32 {
+     let ci = CorrIdx::new(board, Some(mv));
+     let tt = engine.tt.probe(child_key);
+     let raw = tt.and_then(|e| e.static_eval()).unwrap_or_else(|| engine.eval_cache.eval(board, child_key));
