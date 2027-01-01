@@ -4,10 +4,12 @@ import sys
 R = sys.argv[1]; p = R + '/src/main.rs'; t = open(p).read(); i = t.index('        if cmd.starts_with("selftest") {')
 t = t[:i] + '''        if let Some(f) = cmd.strip_prefix("acts ") { let (a, b) = f.trim().split_once(' ').unwrap(); nnue::acts(a, b, &mut board, &mut engine); continue; }
 ''' + t[i:]; open(p, 'w').write(t)
-p = R + '/src/rel.rs'; t = open(p).read(); k = "#[cfg(test)]\n/// Both perspectives' sums of a board, from nothing"; assert t.count(k) == 1; t = t.replace(k, k[13:])
-open(p, 'w').write(t)
+import os
+OLD = not os.path.exists(R + '/src/rel.rs')  # a net without relations (6294d947)
+p = R + '/src/rel.rs'; t = '' if OLD else open(p).read(); k = "#[cfg(test)]\n/// Both perspectives' sums of a board, from nothing"
+if not OLD: assert t.count(k) == 1; open(p, 'w').write(t.replace(k, k[13:]))
 p = R + '/src/nnue.rs'; t = open(p).read()
-for k in ('    #[cfg(test)]\n    pub(crate) fn refresh_with_relations', '    #[cfg(test)]\n    pub(crate) fn refresh(net'): assert t.count(k) == 1, k; t = t.replace(k, k.replace('    #[cfg(test)]\n', '', 1))
+for k in ('    #[cfg(test)]\n    pub(crate) fn refresh_with_relations', '    #[cfg(test)]\n    pub(crate) fn refresh(net')[OLD:]: assert t.count(k) == 1, k; t = t.replace(k, k.replace('    #[cfg(test)]\n', '', 1))
 t += '''
 pub(crate) fn acts(path: &str, to: &str, board: &mut Board, engine: &mut crate::EngineState) {
     use std::io::Write;
@@ -24,4 +26,4 @@ pub(crate) fn acts(path: &str, to: &str, board: &mut Board, engine: &mut crate::
     }
 }
 '''
-open(p, 'w').write(t)
+open(p, 'w').write(t.replace('net.refresh_with_relations(board)', 'Accumulator::refresh(&net, board)') if OLD else t)

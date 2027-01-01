@@ -2,7 +2,7 @@
 //! `headfens DIR LC0.bin N`: DIR/h.fen (N shuffled fitting positions, then test, J, N) and h.lab. Then `acts` of the patched engine (acts.py) makes h.act, h.head. `head DIR ARM...` with arms as in cot.rs (`base` for none).
 use crate::{board::*, cot::*, fit::*};
 use std::io::{BufReader, Read, Write};
-const X: usize = 1024; const K: f32 = 200.0 / 183.0; // the net's output (engine value = 200 a unit) to the labels' logits (scale of its values on Lc0's labels)
+const K: f32 = 200.0 / 183.0; // the net's output (engine value = 200 a unit) to the labels' logits (scale of its values on Lc0's labels)
 pub fn fens(a: &[String]) {
     let d = load(&a[0], &a[1], std::env::var("KEEP").map_or(8, |k| k.parse().unwrap()), 7); let n: usize = a[2].parse().unwrap(); assert!(d.fit.len() >= n, "{}", d.fit.len());
     let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{}/h.fen", a[0])).unwrap()); let mut l = std::io::BufWriter::new(std::fs::File::create(format!("{}/h.lab", a[0])).unwrap());
@@ -12,8 +12,11 @@ pub fn fens(a: &[String]) {
 }
 struct Item { b: u8, x: Vec<(u16, f32)> }
 fn next(f: &mut impl Read) -> Option<Item> { let mut h = [0u8; 3]; f.read_exact(&mut h).ok()?; let n = u16::from_le_bytes([h[1], h[2]]) as usize; let mut e = vec![0u8; 3 * n]; f.read_exact(&mut e).unwrap(); Some(Item { b: h[0], x: e.chunks_exact(3).map(|c| (u16::from_le_bytes([c[0], c[1]]), c[2] as f32 * 512.0 / 65025.0)).collect() }) }
+/// Width of the accumulator: 1,024 in today's net, 1,536 in the one before attack inputs (env X).
+#[allow(non_snake_case)] fn width() -> usize { static W: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *W.get_or_init(|| std::env::var("X").map_or(1024, |x| x.parse().unwrap())) }
 /// Per bucket: W1 [16][X], b1 [16], W2 [32][16], b2, W3, b3 as in the net's file, then the counts' weights [16][nc].
 fn pass(w: &[f32], nc: usize, i: &Item, c: &[f32], t: f32, g: Option<&mut [f32]>) -> f32 {
+    #[allow(non_snake_case)] let X = width();
     let s = 16 * X + 16 + 512 + 32 + 32 + 1 + 16 * nc; let o = i.b as usize * s; let w = &w[o..o + s]; let (w1, r) = w.split_at(16 * X); let (b1, r) = r.split_at(16); let (w2, r) = r.split_at(512); let (b2, r) = r.split_at(32); let (w3, r) = r.split_at(32); let (b3, wc) = r.split_at(1);
     let mut z = [0f32; 16]; for k in 0..16 { let row = &w1[k * X..][..X]; z[k] = b1[k] + i.x.iter().map(|&(j, x)| row[j as usize] * x).sum::<f32>() + dot(&wc[k * nc..][..nc], c) }
     let mut u = [0f32; 16]; for k in 0..15 { let c = z[k].clamp(0.0, 1.0); u[k] = c * c }
