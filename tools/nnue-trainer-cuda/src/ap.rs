@@ -280,7 +280,7 @@ impl Ap {
             let far = a.iter().zip(b).filter(|(x, y)| (**x - **y).abs() > 0.02 * lr).count();
             (w, b.iter().fold(0.0f32, |m, x| m.max(x.abs())), far)
         };
-        for (name, a, b) in [("m", &self.m, &b.m), ("v", &self.v, &b.v), ("p", &self.p, &b.p), ("group m", &self.gm, &b.gm), ("group p", &self.gp, &b.gp)] {
+        for (name, a, b) in [("m", &self.m, &b.m), ("v", &self.v, &b.v), ("p", &self.p, &b.p), ("group m", &self.gm, &b.gm), ("group v", &self.gv, &b.gv), ("group p", &self.gp, &b.gp)] {
             let (w, t, far) = diff(a, b);
             eprintln!("ap-check step {}: {} rows, {name} differs by {w:.2e} of {t:.2e}; {far} beyond 2% of a step", self.step, g.len());
         }
