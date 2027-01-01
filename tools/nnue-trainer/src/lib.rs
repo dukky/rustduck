@@ -3639,7 +3639,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // `--pair-cols N`: on N columns of each half only.
     if let Some(n) = val("--pair-cols") {
         let n = n.parse().expect("--pair-cols");
-        assert!(set > 0 && n > 0 && n % 4 == 0, "--pair-cols goes with --pawn-pairs (the engine, 1,024 wide, takes 32, 64 and 128)");
+        assert!(set > 0 && n > 0 && n % 4 == 0, "--pair-cols goes with --pawn-pairs (the engine, 1,024 wide, takes 64 and 128)");
         pairs::set_cols(n);
     }
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.

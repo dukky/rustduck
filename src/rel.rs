@@ -225,7 +225,7 @@ impl Adds {
         pairs::Part::at(o).map(|r| (self.pairs as *const i16).wrapping_add(r))
     }
 
-    /// For the x86 kernels, which go through the lanes 64 or 128 at a time: `p` such that what is added to each lane `l`
+    /// For the x86 kernels, which go through the lanes 64 or 128 at a time (so no part has fewer than 128): `p` such that what is added to each lane `l`
     /// of the step that starts at `o` is at `p.add(l)`, or null for nothing. So a step chooses once, not every vector.
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]

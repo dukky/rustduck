@@ -26,7 +26,8 @@ pub(super) const RIGHT: usize = if cfg!(target_arch = "x86_64") { COLS } else { 
 /// Neurons of a half of the accumulator that pawn pairs feed: all that relations do not, or only the first of them (nets
 /// trained with `--pair-cols`).
 pub(crate) const NEURONS: usize = if super::EMBEDDED_NARROW == 0 { COLS / 2 } else { 32 * super::EMBEDDED_NARROW as usize };
-const _: () = assert!(NEURONS == 32 || NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
+// Not fewer: some kernels ask once for 128 lanes (`Adds::step`).
+const _: () = assert!(NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
 /// Lanes of a sum, and bytes of a row as kept here.
 const WIDTH: usize = 2 * NEURONS;
 

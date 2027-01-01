@@ -68,7 +68,7 @@ def rows_to_engine(raw, net, direct=b"", pair_cols=256):
     if count in (REL_ROWS + n for n in PAIR_ROWS.values()) and pair_cols != 256:
         # The engine then keeps these columns only; the others must be empty.
         half, pairs = cols // 2, v[REL_ROWS * cols :]
-        if pair_cols not in (32, 64, 128) or any(any(pairs[i + pair_cols : i + half]) for i in range(0, len(pairs), half)):
+        if pair_cols not in (64, 128) or any(any(pairs[i + pair_cols : i + half]) for i in range(0, len(pairs), half)):
             raise ValueError(f"pawn pairs on more than {pair_cols} columns")
         narrow = pair_cols // 32
     return REL_HEADER.pack(REL_MAGIC, 1, narrow, cols, count, zlib.adler32(body, zlib.adler32(net))) + body
@@ -78,7 +78,7 @@ def rows_to_trainer(rows, net):
     """The reverse; checks that they belong to `net`."""
     magic, version, narrow, cols, n, check = REL_HEADER.unpack_from(rows)
     body = rows[REL_HEADER.size:]
-    if (magic, version) != (REL_MAGIC, 1) or narrow not in (0, 1, 2, 4) or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
+    if (magic, version) != (REL_MAGIC, 1) or narrow not in (0, 2, 4) or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
         raise ValueError("not a file of relation rows")
     if zlib.adler32(body, zlib.adler32(net)) != check:
         raise ValueError("these relation rows belong to another net")
