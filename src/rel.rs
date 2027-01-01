@@ -367,10 +367,11 @@ const STEP: usize = if COLS == 512 { 3 } else { 2 };
 /// Whether only the lines of the first walk over the new rows are requested while the relations are numbered, and each
 /// walk requests those of the next (`sum256`). Whole rows are more lines than a Broadwell core can wait for at once, and
 /// held up the numbers that follow: time a node -1.1 to -1.4%. On Zen 5 whole rows are better (+1.9% in steps).
+/// Not with the AVX-512 lists: they request whole rows themselves.
 #[inline(always)]
 fn in_steps() -> bool {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    return crate::nnue::head::kernels::fewer_lines();
+    return crate::nnue::head::kernels::fewer_lines() && !fast::enabled();
     #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
     false
 }
