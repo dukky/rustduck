@@ -374,7 +374,7 @@ const W2: usize = (IN + 1) * E1;
 const OUT: usize = W2 + (E1 + 1) * E2;
 const LEAK: f32 = 0.05;
 /// Parts of the work, always as many, so that sums do not depend on the threads.
-const PARTS: usize = 64;
+const PARTS: usize = 16;
 
 #[derive(Clone, Copy)]
 struct Ptr(*mut f32);

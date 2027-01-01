@@ -3656,6 +3656,9 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     if let Some(c) = val("--rel-clip") {
         rel::set_clip(c.parse().expect("--rel-clip"));
     }
+    if let Some(w) = val("--rel-drop") {
+        rel::set_drop(&w);
+    }
     // `--pawn-pairs near|files`: rows for pairs of pawns (`pairs.rs`), behind the relation rows.
     let set = val("--pawn-pairs").map_or(0, |v| 1 + ["near", "files"].iter().position(|m| *m == v).expect("--pawn-pairs near|files") as u32);
     // `--pair-cols N`: on N columns of each half only.
@@ -3716,6 +3719,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
+        "rel-traffic" => rel::cmd_traffic(rest),
         "lines-count" => lines::cmd_count(rest),
         "lines-rank" => lines::cmd_rank(rest),
         "buckets" => cmd_buckets(rest),

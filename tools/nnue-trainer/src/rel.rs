@@ -46,6 +46,39 @@ static WIDTH: AtomicU32 = AtomicU32::new(0);
 /// `--rel-clip c` in weight units (`c / QA`), as f32 bits; `CLIP` = off.
 static BOX: AtomicU32 = AtomicU32::new(CLIP.to_bits());
 
+/// `--rel-drop sliders`: no relations of bishops, rooks and queens as attackers (`--rel-drop leapers`: only those). The rows
+/// stay in the file, zero.
+static DROP: AtomicU32 = AtomicU32::new(0);
+pub fn set_drop(what: &str) {
+    DROP.store(1 + ["sliders", "leapers"].iter().position(|x| *x == what).expect("--rel-drop sliders|leapers") as u32, Relaxed);
+}
+/// `rel-traffic FILE`: rows of a side that go or come with a move, by the kind of the attacker.
+pub(crate) fn cmd_traffic(a: &[String]) {
+    let (mut by, mut on, mut moves, mut n) = ([0u64; 6], [0u64; 6], 0u64, 0u64);
+    let kind = |f: u32| (0..6).rev().find(|&k| BASE.0[k][0] as usize <= f as usize / 10 % PAIRS).unwrap();
+    let mut was: Option<(Vec<u32>, u64)> = None;
+    super::packed::for_each_record(&a[0], |r| {
+        let mut x = Rels::NONE;
+        fill(&super::decode(r, 0.5, 8, false, super::KingLayout::by_name("kb8m")), &mut x);
+        // White's view.
+        let mut v = x.f[(r[27] == 1) as usize][..x.n].to_vec();
+        v.sort_unstable();
+        let occ = u64::from_le_bytes(r[..8].try_into().unwrap());
+        v.iter().for_each(|&f| on[kind(f)] += 1);
+        n += 1;
+        if let Some((o, before)) = &was {
+            if (before ^ occ).count_ones() <= 4 && occ.count_ones() <= before.count_ones() && before.count_ones() - occ.count_ones() <= 1 {
+                moves += 1;
+                let mut c = std::collections::HashMap::new();
+                o.iter().for_each(|&f| *c.entry(f).or_insert(0i32) -= 1);
+                v.iter().for_each(|&f| *c.entry(f).or_insert(0i32) += 1);
+                c.into_iter().for_each(|(f, d)| by[kind(f)] += d.unsigned_abs() as u64);
+            }
+        }
+        was = Some((v, occ));
+    });
+    println!("{moves} moves; pawn, knight, bishop, rook, queen, king: changed a move {:.2?}, in a position {:.2?}", by.map(|x| x as f64 / moves as f64), on.map(|x| x as f64 / n as f64));
+}
 pub fn mode() -> u32 {
     MODE.load(Relaxed)
 }
@@ -302,8 +335,12 @@ fn relations(s: &Sample, out: &mut Rels) {
     }
     let flip = flips(s);
     let victims = occ & !(bb[0][5] | bb[1][5]);
+    let drop = DROP.load(Relaxed);
     for c in 0..2 {
         for k in 0..6 {
+            if drop > 0 && (2..5).contains(&k) == (drop == 1) {
+                continue;
+            }
             let mut x = bb[c][k];
             while x != 0 {
                 let a = x.trailing_zeros() as usize;

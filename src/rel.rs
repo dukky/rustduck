@@ -816,13 +816,14 @@ struct Lists {
     n: usize,
     /// Those of triples that feed fewer columns, as the bytes in their own table.
     through: xray::Narrow,
+    lines: lines::List,
 }
 const LIST: usize = 8 * 64;
 const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY })
+        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY, lines: lines::List::EMPTY })
     }
 }
 
@@ -931,7 +932,7 @@ impl State {
             }
         }
         if let (true, Some(x)) = (lines::ON, &rows.lines) {
-            x.find(b, old, at, new);
+            x.find(b, old, at, new, &mut l.lines);
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
@@ -942,7 +943,7 @@ impl State {
                         unsafe { h.step(old, new, p, &raw mut (*ply).sum[p]) };
                     }
                     if let (true, Some(x)) = (lines::ON, &rows.lines) {
-                        unsafe { x.step(old, new, p, &raw mut (*ply).sum[p]) };
+                        unsafe { x.step(&mut l.lines, p, &raw mut (*ply).sum[p]) };
                     }
                 }
             }
@@ -964,7 +965,7 @@ impl State {
                         h.step(seen, new, p, sum);
                     }
                     if let (true, Some(x)) = (lines::ON, &rows.lines) {
-                        x.step(seen, new, p, sum);
+                        x.from(seen, new, p, sum);
                     }
                     (*ply).sum[p] = *sum;
                 }
