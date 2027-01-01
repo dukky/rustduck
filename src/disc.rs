@@ -164,7 +164,11 @@ mod on {
         match t.root.iter_mut().find(|x| x.0 == mv) { Some(x) => *x = (mv, score, r), None => t.root.push((mv, score, r)) }
     }
     pub(crate) fn iteration(d: i32, score: i32, mv: Option<Move>, nodes: u64) {
-        if let Some(t) = t().filter(|t| t.collect && t.target.is_some()) { t.last = std::mem::replace(&mut t.seen, fresh()) }
+        if let Some(t) = t().filter(|t| t.collect && t.target.is_some()) {
+            // The last iteration that evaluated something new under this move for either side (a later one may live off stored scores).
+            let new = std::mem::replace(&mut t.seen, fresh());
+            if t.last.is_empty() || (0..2).all(|c| new.iter().any(|p| p[c].v.len() > 1)) { t.last = new }
+        }
         if let (Some(t), Some(mv)) = (t(), mv) { t.iters.push(Iter { d, score, mv, nodes, moves: t.root.clone() }) }
     }
     #[inline(always)]
