@@ -3,10 +3,10 @@ import subprocess,sys,os
 from threading import Thread as Process
 a,b,n,rate=map(int,sys.argv[1:5]); P=[l.rstrip('\n').split(';') for l in open('pos.txt')][a:b]; W=4
 def run(w):
-    p=subprocess.Popen(['./lt'],stdin=-1,stdout=-1,text=True,env={**os.environ,'RUSTDUCK_LTDUMP':f'log.{w}'})
+    p=subprocess.Popen(['./lt'],stdin=-1,stdout=-1,text=True,env={**os.environ,'RUSTDUCK_LTDUMP':f'dec.{w}'})
     s=lambda x:(p.stdin.write(x+'\n'),p.stdin.flush())
     s('setoption name Hash value 16'); s(f'setoption name LtDump value {rate}')
-    with open(f'log.{w}.roots','w') as r:
+    with open(f'dec.{w}.roots','w') as r:
         for i in range(w,len(P),W):
             s(f'ucinewgame\nposition fen {P[i][4]}\ngo nodes {n}')
             while not (l:=p.stdout.readline()).startswith('bestmove'):

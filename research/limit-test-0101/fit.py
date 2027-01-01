@@ -4,8 +4,8 @@ from sklearn.ensemble import HistGradientBoostingClassifier as G
 from sklearn.metrics import roc_auc_score as auc, log_loss as ll
 R=[];Q=[]
 for w in range(4):
-    games=open(f'log.{w}.roots').read().split(); cur=None
-    for l in open(f'log.{w}'):
+    games=open(f'dec.{w}.roots').read().split(); cur=None
+    for l in open(f'dec.{w}'):
         t=l.split()
         if t[0]=='+': R.append(cur+[float(x) for x in t[1:]])
         else:
