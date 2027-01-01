@@ -37,13 +37,14 @@ struct Entry {
 #[derive(Clone)]
 pub(crate) struct Direct {
     /// `[own half is the other king's or not]`, by `place_of`.
-    rows: Box<[[Sum; PLACES]; 2]>,
+    rows: crate::hugemem::HugeBuf<[Sum; PLACES]>,
 }
 
 impl Direct {
     pub(super) fn from_bytes(b: &[u8]) -> Self {
         assert_eq!(b.len(), BYTES);
-        let mut d = Direct { rows: vec![[[0; H1]; PLACES]; 2].try_into().unwrap() };
+        // SAFETY: all-zero is valid.
+        let mut d = Direct { rows: unsafe { crate::nnue::head::hot_table(2) } };
         let pairs = numbered(false);
         for (i, x) in b.chunks_exact(2).enumerate() {
             let x = i16::from_le_bytes([x[0], x[1]]) as f32 / HEAD_Q * 64.0;
@@ -86,8 +87,8 @@ impl Direct {
     }
 }
 
-/// Entries: 1 MB.
-const KEPT: usize = 16384;
+/// Entries: 2 MB, one huge page.
+const KEPT: usize = 32768;
 
 /// The sums of the pawn structures seen lately.
 pub(crate) struct Cache {

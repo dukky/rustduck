@@ -312,8 +312,9 @@ const GONE: usize = usize::MAX;
 
 /// The sums of the pawn structures seen lately.
 pub(crate) struct Cache {
-    /// By entry, its structure: apart from the sums, so that looking for one reads a few lines that stay near.
-    keys: Box<[Key]>,
+    /// By entry, its structure: apart from the sums, so that looking for one reads a few lines that stay near. In a huge page,
+    /// like all tables that are read at random: on virtual servers the small ones cost time.
+    keys: HugeBuf<Key>,
     /// The sums of its pairs, by side. Both are empty for a net without pawn pairs.
     sums: HugeBuf<[Part; 2]>,
     /// The structures used last, each change in the place of the oldest, and their entries (`GONE` once they hold others).
@@ -337,7 +338,7 @@ impl Cache {
     pub(crate) fn new(used: bool) -> Self {
         let (n, none) = (if used { KEPT } else { 0 }, Key { pawns: [0; 2], flips: [0; 2] });
         // SAFETY: all-zero is valid, and right for a structure without pawns.
-        Cache { keys: vec![none; n].into(), sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0, lists: Box::new(Lists::EMPTY), from: None, open: false }
+        Cache { keys: unsafe { if used { crate::nnue::head::hot_table(n) } else { HugeBuf::zeroed(0) } }, sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0, lists: Box::new(Lists::EMPTY), from: None, open: false }
     }
 
     /// Starts to load both sides' sums for the pawns `p`, the squares of each side mirrored by its `flips` (0 or 7), or
