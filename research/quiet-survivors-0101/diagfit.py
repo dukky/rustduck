@@ -14,7 +14,7 @@ def study(name,pick,miss):
     M=sum(len(v) for _,v in S); b=sum(miss(m) for _,v in S for m in v)
     print(f'\n== {name}: {len(S)} nodes, {M} moves, missed today {b} ({100*b/max(M,1):.2f}%); nodes holding one {100*sum(any(map(miss,v)) for _,v in S)/max(len(S),1):.1f}%')
     def first(sign): return [(g,miss(m),m) for g,v in S for m in [next((m for m in v if sign(m)),None)] if m]
-    q=first(lambda m:m[4]>0); n=len(q)
+    q=first(lambda m:m[2]>0 and m[4]>0); n=len(q)
     if n<30: print('too few',n); return
     def level(f): # threshold giving as many rescues as the captures sign
         X=sorted((max(f(m) for m in v) for _,v in S),reverse=True); return X[min(n,len(X))-1]
@@ -39,7 +39,8 @@ def study(name,pick,miss):
 study('reduced quiets, depth 5+',lambda m:m[0]=='R' and m[1]>=5,lambda m:m[6]==1 and m[11]==0)
 study('reduced quiets, depth 5+, truth 2 plies deeper',lambda m:m[0]=='R' and m[1]>=5,lambda m:m[7]==1 and m[11]==0)
 study('reduced quiets, depth 3-4',lambda m:m[0]=='R' and m[1]<5,lambda m:m[6]==1 and m[11]==0)
-study('pruned by count',lambda m:m[0]=='L',lambda m:m[6]==1)
-study('pruned by futility, depth 1-3',lambda m:m[0]=='F' and m[1]<=3,lambda m:m[6]==1)
-study('pruned by futility, depth 4+',lambda m:m[0]=='F' and m[1]>3,lambda m:m[6]==1)
-study('pruned, either, truth 2 plies deeper',lambda m:m[0] in 'LF',lambda m:m[7]==1)
+study('pruned by count, depth 1 (the truth is the sign itself)',lambda m:m[0]=='L' and m[1]==1,lambda m:m[6]==1)
+study('pruned by count, depth 2-3',lambda m:m[0]=='L' and m[1]>1,lambda m:m[6]==1)
+study('pruned by futility, depth 2+',lambda m:m[0]=='F' and m[1]>1,lambda m:m[6]==1)
+study('pruned, either, depth 1, truth 2 plies deeper',lambda m:m[0] in 'LF' and m[1]==1,lambda m:m[7]==1)
+study('pruned, either, depth 2+, truth 2 plies deeper',lambda m:m[0] in 'LF' and m[1]>1,lambda m:m[7]==1)

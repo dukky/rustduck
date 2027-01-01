@@ -115,10 +115,10 @@ index 1804fe42..68abecec 100644
                      board,
 diff --git a/src/survdiag.rs b/src/survdiag.rs
 new file mode 100644
-index 00000000..77e57489
+index 00000000..841a3a25
 --- /dev/null
 +++ b/src/survdiag.rs
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,54 @@
 +//! Diagnosis only (kept as a patch): logs the late quiets of sampled nodes with the signs at hand and the truth.
 +use super::*;
 +use crate::hugebox::HugeBox;
@@ -141,7 +141,7 @@ index 00000000..77e57489
 +/// kind R: about to be reduced (made already: `made`), K: about to be pruned. Returns the line; the engine's own verdict is added by `done`.
 +#[allow(clippy::too_many_arguments)]
 +#[inline(never)]
-+pub(crate) fn look(board: &mut Board, search: &Search, e: &mut EngineState, rep: &mut Vec<u64>, key: u64, mv: Move, depth: i32, alpha: i32, ply: usize, made: bool, cut: bool) -> Option<String> {
++pub(crate) fn look(board: &mut Board, search: &mut Search, e: &mut EngineState, rep: &mut Vec<u64>, key: u64, mv: Move, depth: i32, alpha: i32, ply: usize, made: bool, cut: bool) -> Option<String> {
 +    let mut undo = None;
 +    if !made { undo = Some(board.make_move(mv)); }
 +    let ck = board_hash(board, &e.zobrist);
@@ -150,6 +150,8 @@ index 00000000..77e57489
 +    if !board.is_in_check(board.side_to_move) && ply + 2 < MAX_PLY {
 +        let top = survive::ceiling(board, e, ck, mv, ply);
 +        let raw = -e.eval_cache.eval(board, ck);
++        survive::FREE.store(1, std::sync::atomic::Ordering::Relaxed);
++        let word = survive::ask(board, search, e, rep, ck, mv, alpha, ply, 0);
 +        let mut d = e.diag.take().unwrap();
 +        let mut s = Search::new(None);
 +        let q = -quiescence(board, -INF, INF, &mut s, &mut d.small, &mut vec![ck], ck, 0, None, None);
@@ -161,6 +163,7 @@ index 00000000..77e57489
 +            let v = -negamax(board, depth - 1 + 2 * i as i32, -alpha - 1, -alpha, ply + 1, &mut d.s, &mut d.truth, rep, ck, Some(mv), true, Some(false), !cut);
 +            *x = (v > alpha) as i32;
 +        }
++        let q = if word == survive::Word::Survives { q.max(alpha + 1) } else if word == survive::Word::Refuted { q.min(alpha) } else { (top).min(alpha) };
 +        r = Some(format!("{} {} {depth} {} {} {} {} {} {}", d.root, d.node, top - alpha, raw - alpha, q - alpha, s.nodes, t[0], t[1]));
 +        e.diag = Some(d);
 +    }
