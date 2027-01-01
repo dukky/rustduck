@@ -25,7 +25,7 @@ opts! {
     SIGN "SurvSign" 0 0 3;            // 0 captures, 1 value of the child alone (control), 2 captures asked but ignored (control), 3 chance (control)
     MARGIN "SurvMargin" 0 -500 2000;  // sign 1: the value must clear alpha by this; sign 3: so many in 1024 moves
     STAT "SurvStat" 0 0 1;
-    GATE "SurvGate" 10000 -500 10000; // K asks only where static value + lately gained by the piece on that square + this clears alpha
+    GATE "SurvGate" 10000 -100000 10000; // K asks only where static value + lately gained by the piece on that square + this clears alpha
 }
 /// asked after the value, captures asked, survivors: for R, K, W.
 static N: [[AtomicU64; 3]; 3] = [const { [const { AtomicU64::new(0) }; 3] }; 3];
