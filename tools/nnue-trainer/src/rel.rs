@@ -158,7 +158,7 @@ pub fn hot_base() -> usize {
 /// Whether row `f` lies on the right columns.
 #[inline(always)]
 pub fn right(f: usize) -> bool {
-    pairs::on() && f >= FULL && f < hot_base()
+    pairs::on() && f >= FULL && f < hot_base() || hot::opt().right && f >= hot_base()
 }
 
 /// The triple's row among those behind the relation rows: slider, blocker and
@@ -189,11 +189,12 @@ pub struct Rels {
     pub f: [[u32; MAX]; 2],
     pub n: usize,
     pub cut: usize,
-    /// The first hot row, before `cut`.
+    /// The first hot row: on the left columns (before `cut`), and on the right ones (`--hot-side right`, at the end).
     pub hot: usize,
+    pub hot2: usize,
 }
 impl Rels {
-    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, cut: 0, hot: 0 };
+    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, cut: 0, hot: 0, hot2: 0 };
 }
 
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
@@ -203,7 +204,7 @@ pub fn fill(s: &Sample, out: &mut Rels) {
         relations(s, out);
     }
     out.hot = out.n;
-    if hot::rows() > 0 {
+    if hot::rows() > 0 && !hot::opt().right {
         let at = out.n;
         let [a, b] = &mut out.f;
         out.n += hot::fill(&s.rec, hot_base(), &mut [&mut a[at..], &mut b[at..]]);
@@ -216,6 +217,12 @@ pub fn fill(s: &Sample, out: &mut Rels) {
                 out.f[p][at + k] = (FULL + r[p]) as u32;
             }
         });
+    }
+    out.hot2 = out.n;
+    if hot::rows() > 0 && hot::opt().right {
+        let at = out.n;
+        let [a, b] = &mut out.f;
+        out.n += hot::fill(&s.rec, hot_base(), &mut [&mut a[at..], &mut b[at..]]);
     }
 }
 
@@ -335,12 +342,14 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let wd = width(h);
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
-    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, 0, hot::cols(wd / 2)), (r.cut..r.n, wd / 2, pairs::cols(wd / 2))] {
+    // The hot rows on the right start behind the columns of the pairs, if there are pairs.
+    let past = if pairs::on() { pairs::cols(wd / 2) % (wd / 2) } else { 0 };
+    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, 0, hot::cols(wd / 2)), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + past, hot::cols(wd / 2 - past))] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;
         }
-        let at = a - first + if c0 >= h / 2 { wd / 2 } else { 0 };
+        let at = a - if first >= wd / 2 { wd / 2 } else { 0 } + if c0 >= h / 2 { wd / 2 } else { 0 };
         for side in 0..2 {
             let d = std::slice::from_raw_parts(dacc.add(side * h + c0 + a - q), e - a);
             for &f in &r.f[side][of.clone()] {

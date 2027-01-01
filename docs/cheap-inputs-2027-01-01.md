@@ -104,3 +104,5 @@ AVX-512 makes finding the facts faster (rotates, VPTERNLOG, VPOPCNTQ), not the l
 
 - **Castling rights, corrected (01:30 UTC).** "Cannot be trained" in section 2 is wrong: the files are in game order, so a right is gone once king or rook was seen away from home earlier in the game. Rule, fixed by the coordinator before the count:
   first count how often the board hides a lost right (king and rook at home, right gone), over all positions and by men on the board; **under about 1% of positions: dropped.**
+- **Beside pawn pairs (03:10 UTC, before any result; the coordinator's question).** Pawn pairs on a quarter of the free columns keep about 71% of their gain at 3.5% of time (`pawn-speed-0101`), which leaves 384 columns (192 of each half) without inputs beyond the pieces.
+  Arms: `pairs4` (that form), `pairs4+files-R` and `pairs4+bundle-R` (file facts, or all five sets, on the columns left), judged against `pairs4`; `files-R` alone. There the 16-bit room is no concern.

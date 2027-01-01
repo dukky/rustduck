@@ -3648,7 +3648,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // `--pair-cols N`: on N columns of each half only.
     if let Some(n) = val("--pair-cols") {
         let n = n.parse().expect("--pair-cols");
-        assert!(set > 0 && [32, 64, 128].contains(&n), "--pair-cols 32|64|128 goes with --pawn-pairs");
+        assert!(set > 0 && n > 0 && n % 4 == 0, "--pair-cols 32|64|128 goes with --pawn-pairs");
         pairs::set_cols(n);
     }
     // `--hot ...` (`hot.rs`).
@@ -3718,7 +3718,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3736,12 +3736,16 @@ mod tests {
         let (m, hot) = m.split_once(":h").map_or((&m[..], None), |(m, n)| (m, Some(n.to_string())));
         hot::take(|name| match (name, &hot) {
             ("--hot", Some(_)) => Some("files,king,mob,loose,ctrl".into()),
-            ("--hot-cols", Some(n)) => Some(n.clone()),
+            ("--hot-cols", Some(n)) => Some(n.trim_end_matches('r').into()),
+            ("--hot-side", Some(n)) if n.ends_with('r') => Some("right".into()),
             _ => None,
         });
         // p1 near, p2 files.
         let (m, kind) = m.split_once(":p").map_or((m, 0), |(m, k)| (m, k.parse::<u32>().unwrap()));
         pairs::set(kind);
+        if hot::opt().right {
+            pairs::set_cols(8);
+        }
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
         rel::set_xray(v.len() > 3);
