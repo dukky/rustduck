@@ -2556,7 +2556,13 @@ fn negamax_body(
                 let m = Some(mv);
                 m == killers[0] || m == killers[1] || m == counter_move || survive::gate(board, engine, mv, static_eval, alpha) || ci.gives_check(board, mv)
             });
-            if picker.bufs.unscored_quiets.len() < before {
+            let lmp_limit = match depth {
+                1 => engine.search_params.lmp_limit_d1,
+                2 => engine.search_params.lmp_limit_d2,
+                3 => engine.search_params.lmp_limit_d3,
+                _ => usize::MAX,
+            };
+            if picker.bufs.unscored_quiets.len() < before && (best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1)) {
                 best = best.max(node_futility);
             }
         }
@@ -2718,7 +2724,7 @@ fn negamax_body(
             // -INF to its parent.
             if idx >= limit.max(1) {
                 if keep_left > 0 {
-                    if !sifted {
+                    if !sifted && crate::tunables::lmp_hist_mul_16() == 0 {
                         sifted = true;
                         picker.bufs.quiets.sift(|mv| survive::gate(board, engine, mv, static_eval, alpha));
                     }
