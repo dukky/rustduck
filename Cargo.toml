@@ -11,6 +11,8 @@ tune = []
 scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
 simd-pawns-only = []
+# Research only (limit-test-0101): a free oracle inside the search.
+limit = []
 
 [profile.release]
 lto = true
