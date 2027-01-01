@@ -14,8 +14,8 @@
 //! Start: the rows and B zero, so that the net starts as one with W more plain lanes; q0's rows and U random, so that both the
 //! matrices and U have slopes from the first batch. (For `--dyn-fixed` B is random: a product of two zeros has no slope.)
 //!
-//! In whole numbers, what an engine would hold and `value` computes: q in 1/1016, 16 bits; q0's rows and sums 16 bits in 1/508, like the piece
-//! sums; the matrices' rows signed bytes in 1/256, sums in 16 bits; (sum_j W_ij q_j + 128) >> 8 in 32 bits. U and A in 1/4096, 16 bits. Training does not round.
+//! In whole numbers, what an engine would hold and `value` computes: q in 1/2032, 16 bits; q0's rows and sums 16 bits in 1/8128 (the
+//! sum fits while it is within 4 of the clip's 1; `export` prints the largest seen); the matrices' rows signed bytes in 1/256, sums in 16 bits; (sum_j W_ij q_j + 128) >> 8 in 32 bits. U and A in 1/4096, 16 bits. Training does not round.
 //! File `<net>.dyn`: the rows of the relations (matrix, column j, row i), then 16-bit numbers: B, men's rows, b and c, U, A.
 //!
 //! How it trains: nothing here depends on the rest of the net but the slopes that come back from the head, so `begin` does all reads of
@@ -34,8 +34,8 @@ const MEN: usize = 768;
 const BUCKETS: usize = 8;
 const PARTS: usize = 8;
 /// Units of q, of q0's rows, of the matrices, of U and A.
-const QQ: f32 = 1016.0;
-const QL: f32 = 508.0;
+const QQ: f32 = 2032.0;
+const QL: f32 = 8128.0;
 const QM: f32 = 256.0;
 const QU: f32 = 4096.0;
 const WIDE: f32 = 32767.0 / QU;
@@ -744,7 +744,15 @@ pub fn export(net: Option<&Path>) {
                 (a, b) = (a + (x * x) as f64, b + ((x - y) * (x - y)) as f64);
             }
         }
-        println!("dynamic: into the head {:.4}, rounding {:.5}", (a / (recs.len() * H1) as f64).sqrt(), (b / (recs.len() * H1) as f64).sqrt());
+        let (mut men, mut most) = ([[0u16; 32]; 2], 0.0f32);
+        let mut x = Box::new(rel::Rels::NONE);
+        for r in &recs {
+            let n = facts(r, &mut x, &mut men);
+            for m in &men {
+                (0..opt().w).for_each(|i| most = most.max((st.t[BIAS].w[i] + m[..n].iter().map(|&f| st.t[MENS].w[f as usize * opt().w + i]).sum::<f32>()).abs()));
+            }
+        }
+        println!("dynamic: largest sum for q0 {most:.2}; into the head {:.4}, rounding {:.5}", (a / (recs.len() * H1) as f64).sqrt(), (b / (recs.len() * H1) as f64).sqrt());
     }
 }
 /// Reads `<net>.dyn`, for `value` and, with `start`, as the start of a training.
@@ -798,31 +806,31 @@ pub fn value(r: &Rec, bucket: usize) -> [f32; H1] {
             lane.iter_mut().zip(&rows[f as usize * w..]).for_each(|(l, w)| *l += *w as i32);
         }
         debug_assert!(lane.iter().all(|l| l.abs() <= 32767));
-        let twice = |l: i32| (2 * l).clamp(-1016, 1016);
-        lane.iter_mut().for_each(|l| *l = twice(*l));
+        let quarter = |l: i32| ((l + 2) >> 2).clamp(-2032, 2032);
+        lane.iter_mut().for_each(|l| *l = quarter(*l));
         let mut sum: Vec<i16> = base.clone();
         for &f in &x.f[p][..x.tri] {
             // Within 16 bits: 192 rows of 127 and B within 8 x 256.
             sum.iter_mut().zip(&t.rows[f as usize * s..]).for_each(|(s, w)| *s += *w as i16);
         }
-        let mut q = if o.kind == Kind::FixedQuery { bias[w..].iter().map(|&b| twice(b as i32)).collect() } else { lane.clone() };
+        let mut q = if o.kind == Kind::FixedQuery { bias[w..].iter().map(|&b| quarter(b as i32)).collect() } else { lane.clone() };
         if o.kind == Kind::FixedNet {
             q = (0..w).map(|i| {
                 let y: i32 = (0..w).map(|j| (sum[j * w + i] as i32).clamp(-256, 256) * (sum[w * w + j * w + i] as i32).clamp(-256, 256) / 256 * a[j * w + i] as i32).sum();
-                // In 1/256 x 1/4096, to 1/1016.
-                ((y as i64 * 1016 + (1 << 19)) >> 20) as i32
+                // In 1/256 x 1/4096, to 1/2032.
+                ((y as i64 * 2032 + (1 << 19)) >> 20) as i32
             }).collect();
         } else {
             for r in 0..o.r {
                 let m = &sum[r % o.m * w * w..][..w * w];
                 q = (0..w).map(|i| {
                     let y: i32 = (0..w).map(|j| m[j * w + i] as i32 * q[j]).sum();
-                    (q[i] + ((y + 128) >> 8)).clamp(-1016, 1016)
+                    (q[i] + ((y + 128) >> 8)).clamp(-2032, 2032)
                 }).collect();
             }
         }
         if o.kind != Kind::Dyn {
-            q.iter_mut().zip(&lane).for_each(|(q, l)| *q = (*q + *l).clamp(-1016, 1016));
+            q.iter_mut().zip(&lane).for_each(|(q, l)| *q = (*q + *l).clamp(-2032, 2032));
         }
         for (u, q) in u[(bucket * 2 + p) * w * H1..].chunks_exact(H1).zip(&q) {
             z.iter_mut().zip(u).for_each(|(z, u)| *z += *u as f32 / QU * (*q as f32 / QQ));

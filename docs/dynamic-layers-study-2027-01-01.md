@@ -4,7 +4,8 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 
 ## State
 
-- 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server. Waiting for the review, then `madrid`.
+- 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server.
+- 1 Jan, 23:55 UTC: plants at 12 million in. The review's first point (rounding of q0) mended; its full report awaited, then `madrid`.
 
 ## A. The part (`tools/nnue-trainer/src/dynamic.rs`, switch `--dyn R`)
 
@@ -21,8 +22,8 @@ the rows' slope is (slope at the head) x q, and neither is zero. The tests print
 
 **Two knobs.** `--dyn-rate`: step size of the matrices over the net's. `--dyn-range Z`: the clip Z times as far away. At Z = 1 half of q2 stood at the clip in the first plants; at Z = 4 none, and it learned a little better.
 
-**In whole numbers, as an engine would hold it:** rows one signed byte a number (1/256), their sums 16 bits, q 16 bits (1/1016), products in 32 bits. Every loss reported is that of this rounded form. Each log gives the size of the rounding error beside the signal
-(about 3% of it, root mean square, in the trained plants so far), the share at the clip, by how much each read changes q, and the slopes of every part and read.
+**In whole numbers, as an engine would hold it:** rows one signed byte a number (1/256), their sums 16 bits; q0's rows and sums 16 bits (1/8128), q 16 bits (1/2032); products in 32 bits. (q0's rows were first kept in 1/508; the reviewer found that this is far too coarse for a net trained on chess at Z = 4: an error of 12% in what goes into the head. The plants' numbers below are from before that change.) Every loss reported is that of this rounded form. Each log gives the size of the rounding error beside the signal
+(about 3% of it, root mean square, in the first plants), the share at the clip, by how much each read changes q, and the slopes of every part and read.
 
 **Controls**, all with the same 16 lanes q0 and the same way into the head:
 
@@ -63,6 +64,11 @@ First numbers, 4 million positions, rate x3 (missed share / matched pairs in ord
 | `kchain` | 51.5% | 43.6% | 38.8% | 42.3% | 46.5% |
 | `signed` | 65.2% / 72.0% | 56.7% / 77.1% | 48.0% / 80.2% | 47.7% / 80.0% | 57.4% / 76.3% |
 | `kchain`, 12 million | 30.3% / 89.3% | | 20.9% / 94.1% | | |
+| `signed`, 12 million | 42.1% / 82.7% | 37.6% / 85.7% | **26.4% / 90.9%** | 29.7% / 89.3% | 30.5% / 88.4% |
+| `open`, 12 million | 54.5% / 80.0% | 48.7% / 83.7% | **41.0% / 87.4%** | 42.4% / 87.2% | 43.2% / 86.2% |
+
+**Reading (12 million, one seed):** two reads learn linked facts that the ordinary net learns badly, and clearly better than one read: the training works. They lead the fixed network and the fixed question by 1 to 4 points only,
+and on `open`, where the question should matter most, by 1.4 points. So the plants do not yet show that a question from the men is worth much; all nets were still learning at this length.
 
 (`kchain` at 4 million: `d1`, `q2`, `n2` with Z = 1; an earlier build with another start.) Rates for `d2` on `kchain`, 4 million: x1 41.9%, x3 38.8%, x10 45.6% at Z = 4; x1 41.6%, x3 40.0%, x10 46.9% at Z = 1. On `signed`: x3 48.0%, x1 52.3% at Z = 4; x3 52.8% at Z = 1. Width 32 is no better so far (39.3%): at this length it is learning time that lacks, not room.
 
