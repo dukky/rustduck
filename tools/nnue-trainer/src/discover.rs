@@ -676,6 +676,20 @@ pub fn cmd_donors(a: &[String]) {
     println!("donors: {} of {n}", out.len() / 32);
 }
 
+/// `active FILE KING-BUCKETS` with the rows' flags: mean number of active facts a side, by kind.
+pub fn cmd_active(a: &[String]) {
+    let (kl, mut n, mut t) = (KingLayout::by_name(&a[1]), 0u64, [0usize; 5]);
+    for r in read_recs(Path::new(&a[0])).iter().step_by(37) {
+        let s = decode(r, 0.5, 8, false, kl);
+        let mut l = rel::Rels::NONE;
+        rel::fill(&s, &mut l);
+        n += 1;
+        t.iter_mut().zip([l.hot, l.cut - l.hot, l.hot2 - l.cut, l.n - l.hot2, s.nt]).for_each(|(a, b)| *a += b);
+    }
+    let m = t.map(|x| x as f64 / n as f64);
+    println!("relations (and through one man) {:.2}, hot or found left {:.2}, pairs {:.2}, hot or found right {:.2}, into the first layer {:.2}", m[0], m[1], m[2], m[3], m[4]);
+}
+
 /// `heads IN OUT KING-BUCKETS count|twice`: a net of 8 heads as one of 16 that plays the same: split further by number of men, or
 /// all eight twice (`--heads wings|rams`).
 pub fn cmd_heads(a: &[String]) {

@@ -3756,6 +3756,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "pick" => discover::cmd_pick(rest),
         "heads" => discover::cmd_heads(rest),
         "donors" => discover::cmd_donors(rest),
+        "active" => discover::cmd_active(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
