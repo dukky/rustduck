@@ -124,14 +124,22 @@ d' is measured over the table of depth, kind, margin and table entry. All but th
 - **At equal nodes, 25,000:** d' 0 gives -29 and d' 1.6 gives +23.5; a straight line between them puts zero at 0.9 and +10 at **1.2**. The line rests on two points and one cutoff.
 - **On the clock: about 1.4 to 2.0, if the forecast is free.** 1.4 if 60% of a gain at 25,000 nodes is left (assumed in the survivors study); 2.0 if every forecast loses as much from 25,000 to 100,000 nodes as the table did (26 Elo, give or take 23).
 - **Price:** 0.024 questions for each counted node at 25,000, 0.029 at 250,000. At 8.5 Elo for 10% of time (assumed there too) a question that costs one node-time takes 2 to 2.5 Elo, which is bearable.
-- **Best known: d' 0.6** (boosted trees on everything the node knows, held-out games). That is half of what +10 needs at equal nodes, and a third to under a half of what the clock needs.
+- **Best known: d' 0.6** from what the node knows (boosted trees, held-out games), **0.9** with the captures test of every move (below). Equal nodes need 1.2, the clock 1.4 to 2.0.
 
 ## Is there a cheap one left?
 - **The skip guide's tables**: they judge single moves from depth, history, exchange value and attacks. Most of that, in coarser form, is already in the 0.6. Not tested as an input here.
 - **The net's ready activations**: in the skip guide study a head on them added nothing to the ranking of moves (92.6% of pairs against 92.3 to 92.5%). It was not tried on this question.
-- **The captures test** is the best sign known, but it looks at each sibling. About 30 other moves at 0.024 parents a node are about 0.7 net calls for each counted node, before any captures: of the order of 35 Elo of time.
-  Asked of a few moves only, it becomes the survivors rule, which already plays and uses it in the safer direction, to keep a move instead of dropping the rest.
-  **Its d' here is not measured.** Logger and fit are ready (log-captures.patch, capfit.py; about 15 minutes of one core); they were not run for want of a machine.
+- **The captures test, measured** (24 fresh games, 521,117 parents, results/capfit.txt; quiescence after every other move, with an empty table of its own):
+
+| forecast, held-out games | d' over the table, 95% by game |
+|---|---|
+| all the node knows (here from fewer games than the 0.6 above) | 0.42 [0.22, 0.55] |
+| + the net's value after every other move | 0.60 [0.45, 0.71] |
+| **+ the captures test of every other move** | **0.93 [0.83, 1.00]** |
+| control: the test's answers shuffled | 0.46 [0.32, 0.56] |
+
+  The best sign so far, and still under the 1.2 of equal nodes even if it were free: about zero Elo by the line above. It is not cheap either: 0.57 net calls and 0.2 quiescence nodes for each
+  counted node. Where no move survives the captures, another move still wins at 11% of the parents. Used on single moves, to keep one instead of dropping the rest, the same sign already plays as the survivors rule.
 
 **Verdict: closed as a forecast to be built now.** The prize is real, but nothing cheap comes near the accuracy. This is a judgement from the numbers above, not a bar that was failed: 240 passed its bar.
 It opens again if a sign with d' 1.4 or more over the table is found at no more than about one node-time a parent.

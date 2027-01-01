@@ -1,0 +1,11 @@
+games 24 nodes 20801024 parents 521117 = 0.0251 a node; another wins 24.4%
+price a parent: net calls 22.7, asked 3.33, quiescence nodes 8.2; a counted node: 0.57 net calls, 0.205 quiescence nodes
+table                                                loss 0.4086 d' 0.00 [0.00, 0.00] auc 0.831 says none under 4.7%: 22% of parents, 1.6% of the winners lost 
+all the node knows                                   loss 0.3967 d' 0.42 [0.22, 0.55] auc 0.847 says none under 4.7%: 28% of parents, 2.3% of the winners lost 
++ best value of the net after another move           loss 0.3851 d' 0.60 [0.45, 0.71] auc 0.856 says none under 4.7%: 31% of parents, 1.9% of the winners lost 
++ captures test of every move                        loss 0.3553 d' 0.93 [0.83, 1.00] auc 0.880 says none under 4.7%: 33% of parents, 1.9% of the winners lost 
+captures test alone: does any survive, with the table's facts loss 0.3648 d' 0.84 [0.76, 0.91] auc 0.872 says none under 4.7%: 30% of parents, 1.8% of the winners lost 
+some move survives at 26.3% of parents; another wins there 61.9%, elsewhere 11.1%
+  all: survives 18.7%, wins there 51.1%, elsewhere 9.6%
+  cut: survives 49.1%, wins there 74.4%, elsewhere 18.2%
+control: survivors shuffled                          loss 0.3944 d' 0.46 [0.32, 0.56] auc 0.849 says none under 4.7%: 28% of parents, 2.2% of the winners lost 
