@@ -1,0 +1,83 @@
+//! Planted targets that need linked relations (`--plant SET:SIZE[,SET:SIZE]`, docs/dynamic-layers-study-2027-01-01.md): SIZE times
+//! f(own men) - f(enemy men), as the side to move sees it, is added to the target's logit; with `--plant-only` it is the whole target.
+//! - `chain`: for every man but the king that an enemy attacks, how many other men but the king it defends. Two relations that share a man.
+//! - `kchain`: the same, counting only defended men at most two squares from their own king: two relations and a third man.
+
+use super::{attacks::*, Rec, KING_ATT};
+use std::sync::OnceLock;
+
+static OPT: OnceLock<([f32; 2], bool)> = OnceLock::new();
+fn opt() -> ([f32; 2], bool) {
+    *OPT.get().unwrap_or(&([0.0; 2], false))
+}
+pub fn take(rest: &mut Vec<String>) {
+    let plant = rest.iter().position(|a| a == "--plant").map(|i| rest.drain(i..i + 2).nth(1).unwrap());
+    let only = rest.iter().position(|a| a == "--plant-only").map(|i| rest.remove(i)).is_some();
+    assert!(plant.is_some() || !only, "--plant-only goes with --plant");
+    let mut s = [0.0; 2];
+    for x in plant.iter().flat_map(|p| p.split(',')) {
+        let (n, z) = x.split_once(':').expect("--plant SET:SIZE");
+        s[["chain", "kchain"].iter().position(|k| *k == n).expect("--plant chain|kchain")] = z.parse().expect("--plant");
+    }
+    let _ = OPT.set((s, only));
+}
+pub fn on() -> bool {
+    opt().0 != [0.0; 2]
+}
+pub fn only() -> bool {
+    opt().1
+}
+/// f(own) - f(enemy) of both sets.
+pub fn count(r: &Rec) -> [i32; 2] {
+    let bb = super::hot::seen(r, 0);
+    let side = [0, 1].map(|c: usize| bb[c].iter().fold(0u64, |a, b| a | b));
+    let occ = side[0] | side[1];
+    let each = |mut x: u64, f: &mut dyn FnMut(usize)| {
+        while x != 0 {
+            f(x.trailing_zeros() as usize);
+            x &= x - 1;
+        }
+    };
+    let hits = |c: usize, k: usize, s: usize| if k == 0 { pawn_attacks(1 << s, c == 1) } else { attacks(k, s, occ) };
+    let mut out = [0; 2];
+    for c in 0..2 {
+        let mut hit = 0;
+        for k in 0..6 {
+            each(bb[1 - c][k], &mut |s| hit |= hits(1 - c, k, s));
+        }
+        let mut near = bb[c][5];
+        for _ in 0..2 {
+            each(near, &mut |s| near |= KING_ATT[s]);
+        }
+        for k in 0..5 {
+            each(bb[c][k] & hit, &mut |s| {
+                let v = hits(c, k, s) & side[c] & !bb[c][5];
+                for (o, v) in out.iter_mut().zip([v, v & near]) {
+                    *o += v.count_ones() as i32 * if c == 0 { 1 } else { -1 };
+                }
+            });
+        }
+    }
+    out
+}
+/// What is added to the target's logit, from the side to move.
+pub fn planted(r: &Rec) -> f32 {
+    let (s, n) = (opt().0, count(r));
+    s[0] * n[0] as f32 + s[1] * n[1] as f32
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn counts() {
+        let n = |f: &str| super::count(&crate::encode(&format!("{f} | 0 | 0.5")).unwrap());
+        // The knight on d4, attacked by the rook, defends b5 and f5; the king on g1 is near neither.
+        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/8/6K1 w - - 0 1"), [2, 0]);
+        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/8/6K1 b - - 0 1"), [-2, 0]);
+        // The king on g4: f5 is near it. Without the rook nothing is attacked.
+        assert_eq!(n("3r3k/8/8/1P3P2/3N2K1/8/8/8 w - - 0 1"), [2, 1]);
+        assert_eq!(n("7k/8/8/1P3P2/3N2K1/8/8/8 w - - 0 1"), [0, 0]);
+        // Black's pawn e6, attacked by the rook, defends d5; White's rook defends nothing.
+        assert_eq!(n("7k/8/4p3/3p4/8/8/8/K3R3 w - - 0 1"), [-1, 0]);
+    }
+}

@@ -76,8 +76,10 @@ pub mod batch;
 pub mod packed;
 pub mod allpairs;
 pub mod attacks;
+pub mod dynamic;
 pub mod factored;
 pub mod hot;
+pub mod links;
 mod outfit;
 pub mod pairs;
 pub mod pawns;
@@ -1022,6 +1024,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         let add = if allpairs::plants() { allpairs::planted(r) } else { hot::planted(r) };
         s.target = sigmoid((t / (1.0 - t)).ln() + add);
     }
+    if links::on() {
+        let t = s.target.clamp(1e-4, 1.0 - 1e-4);
+        s.target = sigmoid(if links::only() { 0.0 } else { (t / (1.0 - t)).ln() } + links::planted(r));
+    }
     s
 }
 
@@ -1406,19 +1412,20 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
     out += sum;
     if sh.hd > 0 {
         let mut scr = [0.0f32; HS];
-        out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt]);
+        let more = dynamic::on().then(|| dynamic::value(&s.rec, s.bucket));
+        out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt], more.as_ref());
     }
     out
 }
 
 /// `head_forward` on accumulators `acc` (2H): SCReLU or pairwise inputs.
 #[inline(always)]
-pub(crate) fn head_fwd_acc(p: &[f32], sh: Shape, b: usize, acc: &[f32], w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16]) -> f32 {
+pub(crate) fn head_fwd_acc(p: &[f32], sh: Shape, b: usize, acc: &[f32], w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16], more: Option<&[f32; H1]>) -> f32 {
     if sh.pw() {
         let h = sh.h;
-        head_forward(p, sh, b, |i| pw_at(acc, h, i), w1t, scr, thr)
+        head_forward(p, sh, b, |i| pw_at(acc, h, i), w1t, scr, thr, more)
     } else {
-        head_forward(p, sh, b, |i| sq01(acc[i]), w1t, scr, thr)
+        head_forward(p, sh, b, |i| sq01(acc[i]), w1t, scr, thr, more)
     }
 }
 
@@ -1438,7 +1445,7 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
     g[sh.out_b() + s.bucket] += grad;
     let mut scr = [0.0f32; HS];
     if sh.hd > 0 {
-        head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt]);
+        head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt], None);
         head_backward(p, sh, s.bucket, grad, &mut scr);
         head_small_grads(sh, s.bucket, grad, &scr, g, 0, 0, 1, &s.t[..s.nt]);
     }
@@ -1607,6 +1614,7 @@ fn cmd_fen_eval(args: &[String]) {
     let (p, sh) = load_net(&net, buckets, kl.kb());
     allpairs::load(&net, false);
     factored::load(&net, false);
+    dynamic::load(&net, false);
     let text = std::fs::read_to_string(fens.expect("--fens")).unwrap();
     let mut acc = vec![0.0f32; 2 * sh.h];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -1887,7 +1895,7 @@ pub(crate) fn head_offs(sh: Shape, b: usize) -> [usize; 6] {
 /// `inp(i)` is head input `i` (`head_fwd_acc`). Pairwise heads use W1 as
 /// `q_w1(W1)` (a `w1t` holds it already quantised) and, for
 /// pairwise-skip, add z1[15] to the output instead of feeding it to L2.
-pub(crate) fn head_forward(p: &[f32], sh: Shape, b: usize, inp: impl Fn(usize) -> f32, w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16]) -> f32 {
+pub(crate) fn head_forward(p: &[f32], sh: Shape, b: usize, inp: impl Fn(usize) -> f32, w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16], more: Option<&[f32; H1]>) -> f32 {
     let n = sh.head_in();
     let [w1, b1, w2, b2, w3, b3] = head_offs(sh, b);
     let mut z = [0.0f32; H1];
@@ -1922,6 +1930,10 @@ pub(crate) fn head_forward(p: &[f32], sh: Shape, b: usize, inp: impl Fn(usize) -
                 z[k] += q_w1(row[k]);
             }
         }
+    }
+    // `--dyn`: what the position-dependent layers add.
+    if let Some(m) = more {
+        z.iter_mut().zip(m).for_each(|(z, m)| *z += *m);
     }
     scr[..H1].copy_from_slice(&z);
     let ka = sh.h1_act();
@@ -2598,6 +2610,7 @@ fn cmd_eval(args: &[String]) {
     let (p, sh) = load_net(&net, buckets, kl.kb());
     allpairs::load(&net, false);
     factored::load(&net, false);
+    dynamic::load(&net, false);
     let val = read_recs(&val.expect("--val"));
     if let Some(f) = dump {
         let chunk = val.len().div_ceil(threads.max(1));
@@ -2676,6 +2689,10 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
         let n = u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones() as usize;
         let b = &mut by[if n > 24 { 2 } else { (n > 12) as usize }];
         *b = (b.0 + 1, b.1 + ((sigmoid((o as f64 * f) as f32) - t) as f64).powi(2));
+    }
+    if links::on() {
+        let m = ot.iter().map(|x| x.1 as f64).sum::<f64>() / ot.len() as f64;
+        println!("plant variance {:.6}", ot.iter().map(|x| (x.1 as f64 - m).powi(2)).sum::<f64>() / ot.len() as f64);
     }
     println!("men 3-12: {} {:.6}, 13-24: {} {:.6}, 25-32: {} {:.6}", by[0].0, by[0].1 / by[0].0 as f64, by[1].0, by[1].1 / by[1].0 as f64, by[2].0, by[2].1 / by[2].0 as f64);
     if let Some(path) = blocks {
@@ -3250,8 +3267,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     if let Some(i) = &init {
         allpairs::load(i, true);
         factored::load(i, true);
+        dynamic::load(i, true);
     }
-    assert!(!allpairs::on() && !factored::on() || resume.is_none(), "--ap and --fac keep no checkpoint");
+    assert!(!allpairs::on() && !factored::on() && !dynamic::on() || resume.is_none(), "--ap, --fac and --dyn keep no checkpoint");
     let pm0 = if fac.on() { &merged[..] } else { &p[..] };
     let (vl, ve) = validate(pm0, sh, kl, &val, lambda, threads);
     let q0 = quantize(pm0, sh);
@@ -3384,6 +3402,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 let pm = if fac.on() { &merged[..] } else { &p[..] };
                 allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 factored::export(Some(&out.with_extension(format!("e{ep}.bin"))));
+                dynamic::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);
@@ -3728,6 +3747,9 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     assert!(!allpairs::on() || mode == 2, "--ap needs --rel full");
     factored::take(&mut rest, if width > 0 { width / 2 } else { 0 });
     assert!(!factored::on() || mode == 2, "--fac needs --rel full");
+    dynamic::take(&mut rest);
+    assert!(!dynamic::on() || mode == 2, "--dyn needs --rel full");
+    links::take(&mut rest);
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
     let small = (hot::opt().sets != 0 && hot::opt().small) as u8;
     assert!(small == 0 || on.is_empty(), "--hot-into s goes without other rows into the first layer");

@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{allpairs, decode, factored, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{allpairs, decode, dynamic, factored, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -408,12 +408,18 @@ impl BatchTrainer {
         if factored::on() {
             factored::begin(pool, recs);
         }
+        if dynamic::on() {
+            dynamic::begin(pool, recs);
+        }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         if allpairs::on() {
             allpairs::finish(pool, recs.len(), lr, &self.loss);
         }
         if factored::on() {
             factored::finish(pool, recs.len(), lr);
+        }
+        if dynamic::on() {
+            dynamic::finish(pool, recs.len(), lr);
         }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
@@ -990,7 +996,8 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
-            out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt]);
+            let more = dynamic::on().then(|| dynamic::add(a.at + j, s.bucket));
+            out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt], more.as_ref());
         }
         let pred = sigmoid(out);
         let err = pred - s.target;
@@ -999,6 +1006,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         *a.loss.add(j) = err * err;
         if sh.hd > 0 {
             head_backward(a.p, sh, s.bucket, g, &mut scr);
+            if dynamic::on() {
+                dynamic::keep(a.at + j, s.bucket, &scr[H1 + H2..2 * H1 + H2]);
+            }
             std::ptr::copy_nonoverlapping(scr.as_ptr(), a.hs.add(j * HS), HS);
         }
         if sh.pw() {

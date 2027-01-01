@@ -268,7 +268,7 @@ pub(crate) fn flips(s: &Sample) -> [usize; 2] {
     [0, 1].map(|p| (if stm ^ p == 1 { 56 } else { 0 }) ^ files ^ s.kflip[p] as usize)
 }
 
-fn relations(s: &Sample, out: &mut Rels) {
+pub(crate) fn relations(s: &Sample, out: &mut Rels) {
     let r = &s.rec;
     let full = mode() == 2;
     let bb = boards(r);

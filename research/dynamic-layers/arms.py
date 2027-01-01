@@ -1,0 +1,49 @@
+"""arms.py SEEDS MILLIONS ARM...: as research/factored-pairs/arms.py (same data, recipe, seed, 256 columns): trains each arm for each seed on data/train3, one position in
+three, then the losses at the best scale on H, H3 (H without the positions that are in the training data) and V, and by men on H3. A line a net in results.tsv:
+arm, seed, millions, training loss, H, H3, V, H3 by men (3-12, 13-24, 25-32), seconds. What is there is not done again. T = threads.
+Arms, [x = 1, 3, 10: rate of the new part, default 1]: base; d0 (16 more plain lanes a side, no read); d1, d2, d4 (reads; d4 uses the two matrices twice); q2 (two reads from
+a learned constant); n2 (fixed network on the same sums); w2 (two reads, width 32). d2x3 etc. `old:base`, `old:flat`: judges old/ARM.e1.bin, trains nothing.
+PLANT=chain:0.5 etc.: target = the plant alone (`links.rs`), judged on V only, results in plants.tsv: loss, and the share of the plant's variance that the net misses."""
+import os, re, subprocess, sys, time
+T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4'); PLANT = os.environ.get('PLANT')
+VAL = (('H', L + '/H.bin'), ('H3', L + '/H3.bin'), ('V', L + '/val-g13.bin'))
+R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right']
+A = {'base': [], 'd0': ['--dyn', '0'], 'd1': ['--dyn', '1'], 'd2': ['--dyn', '2'], 'd4': ['--dyn', '4'], 'q2': ['--dyn', '2', '--dyn-query', 'fixed'], 'n2': ['--dyn', '2', '--dyn-fixed'],
+     'w2': ['--dyn', '2', '--dyn-width', '32'], 'flat': ['--ap', '32', '--ap-shared', '--ap-flat']}
+S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N] + (['--plant', PLANT, '--plant-only'] if PLANT else [])
+def args(a):
+    k, _, x = a.split(':')[-1].partition('x'); return A[k] + (['--dyn-rate', x] if x else [])
+TSV = 'plants.tsv' if PLANT else 'results.tsv'; P = PLANT.replace(':', '-') + '-' if PLANT else ''
+seeds, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), sys.argv[3:]
+done = {tuple(l.split('\t')[:3]) for l in open(TSV)} if os.path.exists(TSV) else set()
+for d in ('nets', 'blocks'): os.makedirs(d, exist_ok=True)
+bad = 0
+for s in seeds:
+    for a in arms:
+        if (P + a, str(s), str(em)) in done: continue
+        more = args(a); name = f"{P}{a.replace(':', '-')}-s{s}-{em}"; net = f'nets/{name}.bin'; last = f'nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
+        if a.startswith('old:'): last = f'old/{a[4:]}.e1.bin'
+        else:
+            cmd = [T, 'train', '--data', L + ('/train' if PLANT else '/train3'), '--stream-stride', '3', '--out', net, '--hidden', '256', '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
+                   '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', str(s), '--shuffle-buffer', '1000000' if PLANT else '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null'] + S + R + more
+            with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
+            t = open(net + '.log').read(); m = re.search(r'^epoch 1 .* train ([0-9.]+)', t, re.M)
+            if r.returncode or not m: print('FAILED', a, s, t[-500:], flush=True); bad = 1; continue
+            loss = m.group(1)
+            for x in (net, net + '.rel'):  # the same as `last`
+                if os.path.exists(x): os.remove(x)
+        out, men = [], []
+        for v, f in ((('V', L + '/V.bin'),) if PLANT else VAL):
+            o = subprocess.run([T, 'eval', '--net', last, '--val', f, '--best-scale', '--blocks', f'blocks/{name}.{v}'] + S + R + more, capture_output=True, text=True)
+            m = re.search(r'best scale x[0-9.]+: loss ([0-9.]+)', o.stdout); b = re.findall(r'\d+-\d+: \d+ ([0-9.]+)', o.stdout)
+            if o.returncode or not m or len(b) != 3: break
+            out.append(m.group(1))
+            if v in ('H3', 'V')[:1 + bool(PLANT)]: men = b
+        if len(out) != (1 if PLANT else 3): print('FAILED eval', a, s, (o.stdout + o.stderr)[-500:], flush=True); bad = 1; continue
+        if PLANT:
+            out.append(f"{100 * float(out[0]) / float(re.search(r'plant variance ([0-9.]+)', o.stdout).group(1)):.2f}")
+            for x in (last, last + '.rel', last + '.dyn'):  # 60 MB a net
+                if os.path.exists(x): os.remove(x)
+        with open(TSV, 'a') as f: f.write('\t'.join([P + a, str(s), str(em), loss] + out + men + [str(int(time.time() - t0))]) + '\n')
+        print(P + a, s, loss, *out, *men, int(time.time() - t0), 's', flush=True)
+sys.exit(bad)
