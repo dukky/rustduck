@@ -10,14 +10,14 @@ def view(name):
     a=np.arange(len(i)); o=np.argsort(i,kind='stable'); io=i[o]; pos=np.empty(len(i),int); pos[o]=a-np.maximum.accumulate(np.where(np.r_[True,io[1:]!=io[:-1]],a,0)) # rows of inner nodes lie between
     s=(h[i,N['pv']]==0)&(m[:,M['chk_in']]==0)&(m[:,M['idx']]>0)&(m[:,M['cls']]>0)&(m[:,M['best']]>-20000)
     m=m[s]; i=i[s]; D={k:m[:,M[k]].astype(np.float32) for k in MC[2:] if k not in('mv','ctb','nodes','v1' if LIGHT else '')}
-    D.update({'n_'+k:h[i,N[k]].astype(np.float32) for k in NC if k in('depth','tts','ttb','se2','n','hang','hmc')}); D['pos']=pos[s].astype(np.float32); D['game']=g[h[i,N['root']]-1].astype(np.int16); D['node']=i.astype(np.int32)
+    D.update({'n_'+k:h[i,N[k]].astype(np.float32) for k in NC if k in('high','depth','tts','ttb','se2','n','hang','hmc')}); D['pos']=pos[s].astype(np.float32); D['game']=g[h[i,N['root']]-1].astype(np.int16); D['node']=i.astype(np.int32)
     raw=(h[i,N['raw']].astype(np.float32)-h[i,N['alpha']]); se=np.where(h[i,N['se']]<=-32000,raw,D['se']); D['dv']=D['v0']-raw; D['cv']=se+D['dv']
     if 'v1' in D: D['cq']=se+D['v1']-raw
     return D,W
 import os; LIGHT=bool(os.environ.get('LIGHT'))
 T=['n_depth','idx','cls','se','kind']
 A=T+['qh','qc','cap','imp','ttpv','ttd','chk','men']
-F=A+['see','pos','r','best','pk','fl','tl','vic','zone','dto','dd','pawn','left','oth','ans','first','rk','to','frm','n_tts','n_ttb','n_se2','n_n','n_hang','n_hmc']
+F=A+['see','pos','r','best','pk','fl','tl','vic','zone','dto','dd','pawn','left','oth','to','frm','n_tts','n_ttb','n_se2','n_n','n_hang','n_hmc']
 C=F+['ctd','cts','cse']
 V=F+['v0','dv','cv']; Q=V+['v1','cq']
 FORMS=dict(T=T,A=A,F=F,C=C,V=V,Q=Q)
@@ -35,6 +35,19 @@ def curve(D,z,W,cost):
     k=np.searchsorted(-hz,-cz,'right'); return cc,hw[-1]-np.r_[0,hw][k]
 def main_point(D,W,cost):
     z=(D['code']==0).astype(float); hz,hw=node_harm(D,z,W); return cost[z>0].sum(),hw[hz==0].sum()
+def errors(D,z,W,cost):
+    # nodes judged wrongly by a search that skips what is under the mark: a good node whose every move that the engine's own search would confirm was skipped, or a bad node where a false confirmation was let through
+    w=W[np.minimum(D['n_depth'],14).astype(int)]; n=D['node']; r=[]
+    for t in ((D['first']>0)&(D['truth']>0),(D['first']>0)&(D['n_high']==0)):
+        o=np.lexsort((-z[t],n[t])); m=n[t][o]; f=np.r_[True,m[1:]!=m[:-1]][:len(m)]; r.append((z[t][o][f],w[t][o][f]))
+    return r
+def report2(D,z,W):
+    # wrong nodes (by subtree) at main's cost, cost at main's wrong nodes, and the best sum of both when a wrong node costs its subtree
+    cost=D['cost'].clip(1,3000); k=D['code']==0; (ga,gw),(ba,bw)=errors(D,np.where(k,1.,0.),W,cost); m=(gw[ga==0].sum(),bw[ba==1].sum(),cost[k].sum())
+    (ga,gw),(ba,bw)=errors(D,z,W,cost); q=np.quantile(z,np.linspace(0,1,401)); o=np.argsort(z); cs=np.r_[0,np.cumsum(cost[o])]; C=cs[-1]-cs[np.searchsorted(z[o],q)]
+    def cum(a,w): o=np.argsort(a); c=np.r_[0,np.cumsum(w[o])]; return c[np.searchsorted(a[o],q)]
+    lost=cum(ga,gw); false=bw.sum()-cum(ba,bw); e=lost+false; M=m[0]+m[1]; i=np.argmin(abs(C-m[2])); ok=e<=M; j=np.argmin(np.where(ok,C,1e99)); t=e+C; b=np.argmin(t)
+    print(f'main: lost {m[0]/m[2]:.3f} false {m[1]/m[2]:.3f} of its cost | at its cost: errors x{e[i]/M:.3f} (lost x{lost[i]/m[0]:.2f} false x{false[i]/m[1]:.2f}) | at its errors: cost x{C[j]/m[2]:.3f} | best errors+cost x{t[b]/(M+m[2]):.3f} at mark {q[b]*64:.0f} (cost x{C[b]/m[2]:.2f}), skip nothing x{t[0]/(M+m[2]):.3f}',flush=True)
 def report(name,D,z,chat,W,rows=None):
     z=z+(rows if rows is not None else np.log(W[np.minimum(D['n_depth'],14).astype(int)])-np.log(chat)); cost=D['cost'].clip(1,3000)
     c0,h0=main_point(D,W,cost); tot=cost.sum(); cc,hh=curve(D,z,W,cost)

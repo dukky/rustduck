@@ -446,18 +446,20 @@ pub(crate) fn word(board: &mut Board, search: &Search, e: &mut EngineState, lab:
         let mut s = Search::new(None);
         s.null_idx = search.null_idx;
         s.static_evals[..=ply].copy_from_slice(&search.static_evals[..=ply]);
-        negamax(board, (lab.depth - 1 - r).max(0), -alpha - 1, -alpha, ply + 1, &mut s, &mut l.small, rep, ck, Some(mv), true, None, true);
+        let found = -negamax(board, (lab.depth - 1 - r).max(0), -alpha - 1, -alpha, ply + 1, &mut s, &mut l.small, rep, ck, Some(mv), true, None, true);
         rep.pop();
         board.undo_move(mv, undo);
         let (tt, ec) = (e.tt.probe(ck), e.eval_cache.peek(ck));
         let c = |x: i32| x.clamp(-32000, 32000) as i16;
         let facts = l.facts[ply].as_ref().unwrap();
-        let f = facts.of(board, mv, l.reply[ply][0]);
-        let first = facts.of(board, mv, l.reply[ply][1])[10];
+        let f = facts.of(board, mv);
+        let first = (found > alpha) as i16; // would the engine's own, reduced search of the move say so?
         let mut o = vec![lab.id.get() as i16 & 0x7fff, (lab.id.get() >> 15) as i16, idx as i16, mv.raw() as i16, t as i16, c(v[0]), c(v[1]), c(s.nodes as i32), r as i16,
             tt.map_or(-1, |t| t.depth), tt.map_or(0, |t| c(-t.score - alpha)), tt.map_or(-1, |t| t.bound as i16), tt.and_then(|t| t.static_eval()).or(ec).map_or(-32000, |x| c(-x)), first];
         note(&mut o);
-        o.extend_from_slice(&f);
+        o.extend_from_slice(&f[..10]);
+        o.extend_from_slice(&[0, 0]); // the last refutation was here: worth nothing, dropped
+        o.extend_from_slice(&f[10..]);
         o.push(i16::MIN);
         l.pend[ply] = o;
     }

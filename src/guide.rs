@@ -18,7 +18,7 @@ pub(crate) struct NodeFacts {
     pub(crate) hanging: u64,
 }
 
-pub(crate) const NF: usize = 14;
+pub(crate) const NF: usize = 12;
 
 fn attacks(kind: usize, sq: usize, white: bool, occ: u64) -> u64 {
     match kind {
@@ -54,8 +54,8 @@ impl NodeFacts {
         Self { occ, own, them, them_occ: board.bb.occ[1 - us], once, twice, maps, king, zone: bb::king_attacks(king) | 1 << king, white, hanging }
     }
 
-    /// Small whole numbers, one for each fact. `reply` = the move that beat the last move searched here.
-    pub(crate) fn of(&self, board: &Board, mv: Move, reply: Option<Move>) -> [i16; NF] {
+    /// Small whole numbers, one for each fact.
+    pub(crate) fn of(&self, board: &Board, mv: Move) -> [i16; NF] {
         let (from, to, k) = (mv.from() as usize, mv.to() as usize, mover_kind(board, mv));
         let (f, t) = (1u64 << from, 1u64 << to);
         let lesser = match k { 1 | 2 => self.maps.pawn, 3 => self.maps.minor, 4 => self.maps.rook, _ => 0 };
@@ -91,29 +91,7 @@ impl NodeFacts {
         let left = (left & !self.twice != 0) as i16 + (left != 0) as i16;
         // Another piece hangs and stays so?
         let others = (self.hanging & !f).count_ones().min(3) as i16;
-        let (mut answers, mut kind) = (0, 0);
-        if let Some(r) = reply {
-            let (a, b) = (r.from() as usize, r.to() as usize);
-            let took = self.own.iter().any(|p| p & (1 << b) != 0);
-            kind = 1 + took as i16;
-            answers = if to == a {
-                5
-            } else if from == b {
-                4
-            } else if bb::BETWEEN[a][b] & t != 0 {
-                3
-            } else if now & (1 << b) != 0 && before & (1 << b) == 0 {
-                2
-            } else if before & (1 << b) != 0 && now & (1 << b) == 0 {
-                -1
-            } else {
-                0
-            };
-            if bb::BETWEEN[a][b] & f != 0 && answers == 0 {
-                answers = 1;
-            }
-        }
-        [k as i16, level(f, guarded_from), level(t, guarded_to), victim, zone, dist(to), dist(to) - dist(from), pawn, left, others, answers, kind, if self.white { to } else { to ^ 56 } as i16, if self.white { from } else { from ^ 56 } as i16]
+        [k as i16, level(f, guarded_from), level(t, guarded_to), victim, zone, dist(to), dist(to) - dist(from), pawn, left, others, if self.white { to } else { to ^ 56 } as i16, if self.white { from } else { from ^ 56 } as i16]
     }
 }
 
@@ -131,10 +109,15 @@ macro_rules! opts {
     };
 }
 opts! {
-    GUIDE "Guide" 0;            // 0 today's rules, 1 the full guide, 2 the plain formula, 3 the full guide with marks dealt out at random
+    GUIDE "Guide" 0;            // 0 today's rules, 1 the full guide, 2 the plain formula, 3 the full guide with marks dealt out at random among moves of the same depth, kind and number
     SKIP "GuideSkip" 150;       // a move is skipped when its worth is under -this / 64
     SLOPE "GuideSlope" 0;       // ... plus this for each ply of depth
     MAXD "GuideMaxDepth" 8;
+    BAND "GuideBand" 25;        // where even static value + the futility margin + this stays under alpha today's rules hold
+    PART "GuidePart" 0;         // 0 the guide decides alone, 1 it only rescues what today's rules drop, 2 it only skips more
+    MIND "GuideMinDepth" 1;
+    CHECKS "GuideChecks" 0;     // 0: a checking move is never skipped
+    VERIFY "GuideVerify" 0;     // 0: singular verification keeps today's rules (the fit never saw it)
 }
 
 /// What the marks of all moves of a node share.
@@ -158,102 +141,134 @@ pub(crate) struct MoveIn {
     pub(crate) best: i32,
 }
 
-pub(crate) struct Tables {
-    bias: i32,
-    terms: Vec<(Vec<u8>, Vec<i16>)>,
-    worth: Vec<i16>,
+#[rustfmt::skip]
+#[path = "guide_full.rs"]
+mod full;
+#[rustfmt::skip]
+#[path = "guide_plain.rs"]
+mod plain;
+
+/// The steps of a node's numbers, and where its rows begin in the tables.
+#[derive(Default)]
+pub(crate) struct NodeBins {
+    depth: u8,
+    margin: u8,
+    margin4: u8,
+    cut: u8,
+    improving: u8,
+    tt_pv: u8,
+    tt_depth: u8,
+    tt_score: u8,
+    few: u8,
+    hanging: u8,
+    base: [u16; 32],
+    fixed: i32,
+}
+const _: () = assert!(full::TERMS <= 32 && plain::TERMS <= 32);
+#[derive(Default)]
+pub(crate) struct MoveBins {
+    pos: u8,
+    class: u8,
+    see: u8,
+    hist: u8,
+    cont: u8,
+    cap: u8,
+    check: u8,
+    best: u8,
+    kind: u8,
+    from_state: u8,
+    to_state: u8,
+    victim: u8,
+    zone: u8,
+    left: u8,
+    others: u8,
+    pawn: u8,
+    dist: u8,
+    to: u8,
+    fr: u8,
 }
 
-const SIZES: [(&str, usize); 31] = [
-    ("d", 9), ("p", 12), ("c", 5), ("s", 13), ("e", 11), ("h", 14), ("q", 14), ("k", 6), ("K", 2), ("f", 4), ("t", 4), ("v", 6), ("z", 6), ("a", 7), ("x", 3), ("l", 3),
-    ("o", 4), ("w", 16), ("i", 2), ("y", 2), ("g", 2), ("T", 4), ("S", 8), ("D", 8), ("B", 8), ("m", 2), ("to", 64), ("fr", 64), ("u", 9), ("n", 3), ("E", 4),
-];
-
-fn bin(x: i32, e: &[i32]) -> u8 {
-    e.iter().filter(|&&a| x >= a).count() as u8
+#[inline(always)]
+fn bin<const N: usize>(x: i32, e: &[i32; N]) -> u8 {
+    e.iter().map(|&a| (x >= a) as i32).sum::<i32>() as u8
 }
+const PLACES: [i32; 11] = [1, 2, 3, 4, 6, 8, 10, 13, 17, 22, 30];
+const HIST: [i32; 13] = [-8000, -4000, -2000, -1000, -400, -100, 0, 1, 300, 1000, 2500, 5000, 9000];
 
-impl Tables {
-    fn parse(text: &str) -> Self {
-        let mut t = Tables { bias: 0, terms: Vec::new(), worth: Vec::new() };
-        for line in text.lines() {
-            let w: Vec<&str> = line.split_whitespace().collect();
-            if w.len() == 1 {
-                t.bias = w[0].parse().unwrap();
-                continue;
-            }
-            let v: Vec<i16> = w[1..].iter().map(|x| x.parse().unwrap()).collect();
-            if w[0] == "worth" {
-                t.worth = v;
-                continue;
-            }
-            let id: Vec<u8> = w[0].split_terminator(',').map(|n| SIZES.iter().position(|s| s.0 == n).unwrap() as u8).collect();
-            assert_eq!(v.len(), id.iter().map(|&i| SIZES[i as usize].1).product::<usize>());
-            t.terms.push((id, v));
-        }
-        t
-    }
-
-    pub(crate) fn full() -> &'static Self {
-        static T: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
-        T.get_or_init(|| Self::parse(include_str!("guide_full.txt")))
-    }
-    pub(crate) fn plain() -> &'static Self {
-        static T: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
-        T.get_or_init(|| Self::parse(include_str!("guide_plain.txt")))
-    }
-
-    /// (log odds that the move matters, the same plus the log of what it protects over what it costs), 1/64 nat.
-    pub(crate) fn mark(&self, n: &NodeIn, m: &MoveIn, f: &[i16; NF], hanging: u64) -> (i32, i32) {
-        let d = bin(n.depth, &[1, 2, 3, 4, 5, 6, 8, 11]);
-        let p = bin(m.pos as i32, &[1, 2, 3, 4, 6, 8, 10, 13, 17, 22, 30]);
-        const H: [i32; 13] = [-8000, -4000, -2000, -1000, -400, -100, 0, 1, 300, 1000, 2500, 5000, 9000];
-        let c = m.class as u8 - 1;
+impl NodeBins {
+    pub(crate) fn new(n: &NodeIn, hanging: u64, plain: bool) -> Self {
         let (ttd, tts) = n.tt.unwrap_or((-1, 0));
-        let b: [u8; 31] = [
-            d, p, c,
-            bin(n.se, &[-700, -400, -250, -160, -100, -60, -30, 0, 30, 70, 130, 250]),
-            bin(m.see, &[-800, -450, -300, -200, -90, -1, 0, 1, 100, 300]),
-            bin(m.hist, &H), bin(m.cont, &H),
-            f[0] as u8, n.kind as u8, f[1] as u8, f[2] as u8, f[3] as u8, (f[4] + 2) as u8, (f[10] + 1) as u8, f[11] as u8, f[8] as u8, f[9] as u8, f[7] as u8,
-            n.improving as u8, n.tt_pv as u8, m.check as u8,
-            if ttd >= 0 { bin(ttd - n.depth, &[-90, -3, 0]) } else { 0 },
-            bin(if ttd >= 0 { tts } else { 0 }, &[-150, -60, -20, 0, 20, 60, 150]),
-            f[5] as u8,
-            bin(m.best, &[-600, -350, -200, -120, -60, -25, -8]),
-            (n.men < 16) as u8, f[12] as u8, f[13] as u8,
-            bin(m.cap, &[-8000, -3000, -800, 0, 1, 800, 3000, 8000]),
-            hanging.count_ones().min(2) as u8,
-            bin(n.se, &[-250, -60, 30]),
-        ];
-        let mut z = self.bias;
-        for (id, v) in &self.terms {
-            let mut i = 0;
-            for &k in id {
-                i = i * SIZES[k as usize].1 + b[k as usize] as usize;
-            }
-            z += v[i] as i32;
+        let known = ttd >= 0;
+        let mut b = Self {
+            depth: bin(n.depth, &[1, 2, 3, 4, 5, 6, 8, 11]),
+            margin: bin(n.se, &[-700, -400, -250, -160, -100, -60, -30, 0, 30, 70, 130, 250]),
+            margin4: bin(n.se, &[-250, -60, 30]),
+            cut: n.kind as u8,
+            improving: n.improving as u8,
+            tt_pv: n.tt_pv as u8,
+            tt_depth: if known { bin(ttd - n.depth, &[-90, -3, 0]) } else { 0 },
+            tt_score: bin(if known { tts } else { 0 }, &[-150, -60, -20, 0, 20, 60, 150]),
+            few: (n.men < 16) as u8,
+            hanging: hanging.count_ones().min(2) as u8,
+            ..Self::default()
+        };
+        if plain {
+            plain::prepare(&mut b)
+        } else {
+            full::prepare(&mut b)
         }
-        (z, z + self.worth[((d as usize * 12 + p as usize) * 5 + c as usize) * 4 + b[30] as usize] as i32)
+        b
+    }
+
+    /// Log odds that the move matters, plus the log of what it protects over what it costs, 1/64 nat.
+    #[inline(always)]
+    pub(crate) fn mark(&self, m: &MoveIn, f: &[i16; NF], plain: bool) -> i32 {
+        let b = MoveBins {
+            pos: bin(m.pos as i32, &PLACES),
+            class: m.class as u8 - 1,
+            see: bin(m.see, &[-800, -450, -300, -200, -90, -1, 0, 1, 100, 300]),
+            hist: bin(m.hist, &HIST),
+            cont: bin(m.cont, &HIST),
+            cap: bin(m.cap, &[-8000, -3000, -800, 0, 1, 800, 3000, 8000]),
+            check: m.check as u8,
+            best: bin(m.best, &[-600, -350, -200, -120, -60, -25, -8]),
+            kind: f[0] as u8,
+            from_state: f[1] as u8,
+            to_state: f[2] as u8,
+            victim: f[3] as u8,
+            zone: (f[4] + 2) as u8,
+            dist: f[5] as u8,
+            pawn: f[7] as u8,
+            left: f[8] as u8,
+            others: f[9] as u8,
+            to: f[10] as u8,
+            fr: f[11] as u8,
+        };
+        if plain {
+            plain::sum(self, &b) + plain::worth(self, &b)
+        } else {
+            full::sum(self, &b) + full::worth(self, &b)
+        }
     }
 }
 
-/// For the control: marks dealt out at random among the moves of one depth.
+/// For the control: marks dealt out at random among the moves of one depth, kind and place in the list.
 #[derive(Default)]
 pub(crate) struct Deal {
     ring: Vec<Vec<i32>>,
     rng: u64,
 }
 impl Deal {
-    pub(crate) fn swap(&mut self, depth: i32, z: i32) -> i32 {
+    pub(crate) fn swap(&mut self, depth: i32, class: usize, pos: usize, z: i32) -> i32 {
         self.rng = (self.rng ^ 0x9E37_79B9_7F4A_7C15).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         self.rng ^= self.rng >> 29;
-        self.ring.resize(16, Vec::new());
-        let r = &mut self.ring[depth.clamp(0, 15) as usize];
-        if r.len() < 1024 {
+        self.ring.resize(16 * 6 * 12, Vec::new());
+        let p = bin(pos as i32, &PLACES) as usize;
+        let r = &mut self.ring[(depth.clamp(0, 15) as usize * 6 + class) * 12 + p];
+        if r.len() < 256 {
             r.push(z);
             return r[self.rng as usize % r.len()];
         }
-        std::mem::replace(&mut r[self.rng as usize % 1024], z)
+        std::mem::replace(&mut r[self.rng as usize % 256], z)
     }
 }

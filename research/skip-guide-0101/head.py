@@ -2,13 +2,9 @@
 import sys,torch,time; from forms import *; import add
 torch.set_num_threads(int(os.environ.get('TH','1'))); torch.manual_seed(1)
 Rk=int(sys.argv[1]); mode=sys.argv[2]; EP=int(os.environ.get('EP','3')); AC=os.environ.get('ACT','relu')
-def marks(D):
-    Z=add.bins(D); L=[l.split() for l in open('full.txt')]; z=np.int32(int(L[0][0]))
-    for l in L[1:-1]: z=z+np.array(l[1:],np.int32)[add.idx(Z,l[0].split(',')[:-1])]
-    return z/64, np.array(L[-1][1:],int)[((Z['d'].astype(int)*12+Z['p'])*5+Z['c'])*4+Z['E']]/64
+from head_marks import marks
 def prep(name,keep=1.0):
     D,W=view(name); n=load(name)[4]; z,wo=marks(D); h=np.array(n['h']); brd=n['b']
-    w=h[D['node'],N['n']-0*1]*0+h[D['node'],N['white']]
     # own king's side of the board, as the net mirrors it
     kf=np.zeros(len(h),np.int8)
     for a in range(0,len(h),200000):
@@ -51,7 +47,7 @@ if mode=='matter': show('tables',D,z,wo,W,te); show('+ head',D,z+o,wo,W,te)
 else:
     # value after the move as told by the head, joined to the tables by trees on three numbers (the same done with the true value)
     R=np.random.RandomState(1); tr=~te&(R.rand(len(te))<.25); base=target(D,h)
-    raw=((h[D['node'],N['raw']]-h[D['node'],N['alpha']])/100).astype(np.float32)
+    raw=((D['cv']-D['dv'])/100).astype(np.float32)
     for nm,a in(('tables + head value',o),('tables + true value',base)):
         cols=lambda s: np.stack([z[s],a[s],a[s]+raw[s],D['n_depth'][s]],1)
         g=G(max_leaf_nodes=31,max_iter=150,learning_rate=.08,min_samples_leaf=300).fit(cols(tr),D['truth'][tr]); p=g.predict_proba(cols(te))[:,1].clip(1e-7,1-1e-7); z2=np.zeros(len(te)); z2[te]=np.log(p/(1-p)); show(nm,D,z2,wo,W,te)

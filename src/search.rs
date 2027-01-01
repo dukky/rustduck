@@ -2568,14 +2568,15 @@ fn negamax_body(
 
     // The guide replaces the move-count, futility and SEE prunes of this loop.
     let guide_mode = guide::GUIDE.load(Ordering::Relaxed);
-    let guiding = guide_mode != 0 && !in_check && beta - alpha <= 1 && depth <= guide::MAXD.load(Ordering::Relaxed);
+    let guiding = guide_mode != 0 && !in_check && beta - alpha <= 1 && (guide::MIND.load(Ordering::Relaxed)..=guide::MAXD.load(Ordering::Relaxed)).contains(&depth)
+        && (excluded.is_none() || guide::VERIFY.load(Ordering::Relaxed) != 0)
+        && !(futile_node && node_futility + guide::BAND.load(Ordering::Relaxed) <= alpha);
     futile_node &= !guiding;
     #[cfg(feature = "limit")]
     let marking = guiding || lab.as_ref().is_some_and(|x| x.log());
     #[cfg(not(feature = "limit"))]
     let marking = guiding;
-    let mut guide_facts: Option<(guide::NodeFacts, guide::NodeIn)> = None;
-    let mut reply: Option<Move> = None;
+    let mut guide_facts: Option<(guide::NodeFacts, guide::NodeBins)> = None;
     let mut pos = 0usize;
 
     loop {
@@ -2769,20 +2770,22 @@ fn negamax_body(
             _ if coupled_history > 0 => 4,
             _ => 5,
         };
+        let part = guide::PART.load(Ordering::Relaxed);
+        let mut guided = guiding && part == 0;
         if marking && idx > 0 && class > 0 && best > -(MATE_SCORE - 1000) {
             let (facts, node) = guide_facts.get_or_insert_with(|| {
-                (
-                    guide::NodeFacts::new(board, &picker.maps),
-                    guide::NodeIn {
-                        depth: depth_asked,
-                        kind: cut_node as usize,
-                        se: static_eval.unwrap_or(0) - alpha,
-                        improving,
-                        tt_pv,
-                        tt: tt_entry.map(|t| (t.depth as i32, t.score - alpha)),
-                        men: board.bb.occ_all().count_ones(),
-                    },
-                )
+                let facts = guide::NodeFacts::new(board, &picker.maps);
+                let n = guide::NodeIn {
+                    depth: depth_asked,
+                    kind: cut_node as usize,
+                    se: static_eval.unwrap_or(0) - alpha,
+                    improving,
+                    tt_pv,
+                    tt: tt_entry.map(|t| (t.depth as i32, t.score - alpha)),
+                    men: board.bb.occ_all().count_ones(),
+                };
+                let bins = guide::NodeBins::new(&n, facts.hanging, guide_mode == 2);
+                (facts, bins)
             });
             let m = guide::MoveIn {
                 class,
@@ -2790,29 +2793,41 @@ fn negamax_body(
                 hist: quiet_history,
                 cont: quiet_continuation,
                 cap: if quiet { 0 } else { capture_history_score(engine, side, board, mv) },
-                see: see(board, mv),
+                // An ordinary quiet between two squares they do not attack loses nothing and wins nothing.
+                see: if quiet && mv.promotion().is_none() && picker.maps.all != 0 && picker.maps.all & (1 << mv.from() | 1 << mv.to()) == 0 { 0 } else { see(board, mv) },
                 check: check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv),
                 best: best.max(-20000) - alpha,
             };
-            let f = facts.of(board, mv, reply);
-            let tab = if guide_mode == 2 { guide::Tables::plain() } else { guide::Tables::full() };
-            let mut z = tab.mark(node, &m, &f, facts.hanging).1;
+            debug_assert_eq!(m.see, see(board, mv));
+            let f = facts.of(board, mv);
+            let mut z = node.mark(&m, &f, guide_mode == 2);
             if guide_mode == 3 {
-                z = search.deal.swap(depth, z);
+                z = search.deal.swap(depth, class, pos, z);
             }
             #[cfg(feature = "limit")]
             if lab.as_ref().is_some_and(|x| x.log()) {
                 limit::mark(engine, ply, z);
             }
-            if guiding && z < -guide::SKIP.load(Ordering::Relaxed) - guide::SLOPE.load(Ordering::Relaxed) * depth {
+            let mut low = false;
+            if guiding
+                && z < -guide::SKIP.load(Ordering::Relaxed) - guide::SLOPE.load(Ordering::Relaxed) * depth
+                && (!m.check || guide::CHECKS.load(Ordering::Relaxed) != 0)
+            {
+                low = true;
+            }
+            guided |= guiding && part == 1 && !low;
+            if low && part != 1 {
                 if quiet && node_futility <= alpha {
                     best = best.max(node_futility);
+                }
+                #[cfg(feature = "limit")]
+                if lab.as_ref().is_some_and(|x| x.log()) {
+                    limit::verdict(engine, 5, 0, ply, None);
                 }
                 pos += 1;
                 continue;
             }
         }
-        let guided = guiding;
         pos += 1;
 
         // Not while every move searched so far is mated (as for the SEE
@@ -2844,7 +2859,7 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
+                if crate::tunables::lmp_hist_mul_16() == 0 && !guiding {
                     picker.bufs.quiets.clear();
                 }
                 #[cfg(feature = "limit")]
@@ -3134,9 +3149,6 @@ if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 4, 0, ply, Non
             return 0;
         }
 
-        if marking {
-            reply = engine.tt.probe(child_key).and_then(|t| t.best);
-        }
         if score > best {
             best = score;
             best_move = Some(mv);
