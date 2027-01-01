@@ -128,7 +128,7 @@ pub fn forward_acc(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32], w1t: &[f32
         sum += a * a * *w;
     }
     let mut scr = [0.0f32; HS];
-    p[sh.out_b() + s.bucket] + sum + head_fwd_acc(p, sh, s.bucket, acc, Some(w1t), &mut scr, &s.t[..s.nt])
+    p[sh.out_b() + s.bucket] + sum + head_fwd_acc(p, sh, s.bucket, acc, Some(w1t), &mut scr, &s.t[..s.nt], &mut [])
 }
 
 pub fn all_w1t(p: &[f32], sh: Shape) -> Vec<Vec<f32>> {

@@ -1,0 +1,3 @@
+python3 arms.py 1 256 F whole-gate1 whole-col
+python3 arms.py 1 128 plant-F plant-gate plant-col plant-twin-gate
+python3 arms.py 1 256 gate col sum add whole-all rams

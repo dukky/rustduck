@@ -84,6 +84,7 @@ mod remap;
 mod simd;
 pub mod stream;
 pub mod wide;
+pub mod wings;
 pub mod teacher;
 
 use std::fs::File;
@@ -1019,6 +1020,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         let t = s.target.clamp(1e-4, 1.0 - 1e-4);
         s.target = sigmoid((t / (1.0 - t)).ln() + hot::planted(r));
     }
+    if wings::plant() {
+        let t = s.target.clamp(1e-4, 1.0 - 1e-4);
+        s.target = sigmoid((t / (1.0 - t)).ln() + wings::planted(r));
+    }
     s
 }
 
@@ -1282,6 +1287,13 @@ impl Shape {
         if self.pw() { rel::rows() * rel::width(self.h) } else { 0 }
     }
     pub fn rel_off(&self) -> usize {
+        self.win_off() + self.win_len()
+    }
+    /// `--wings` (pairwise-skip heads only): its weights (`wings.rs`), between the threat rows and the relation rows.
+    pub fn win_len(&self) -> usize {
+        if wings::on() && self.pw() { wings::plan(self.h).len() } else { 0 }
+    }
+    pub fn win_off(&self) -> usize {
         self.file_len() + self.threat_len()
     }
     /// Training params: the net file's, the threat rows, the relation rows.
@@ -1369,6 +1381,11 @@ fn factor_vector(p: Vec<f32>, sh: Shape, rows: Option<&[f32]>) -> Vec<f32> {
 /// Forward pass. `acc` (len 2h) receives the pre-activation accumulators.
 #[inline]
 fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
+    forward_with(p, sh, s, acc, &mut Vec::new())
+}
+/// `forward`, and the scratch of `--wings` into `ws_out`.
+#[inline]
+fn forward_with(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32], ws_out: &mut Vec<f32>) -> f32 {
     let h = sh.h;
     let fw = &p[..sh.ft_b()];
     let fb = &p[sh.ft_b()..sh.ft_b() + h];
@@ -1387,6 +1404,12 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
         rel::fill(s, &mut r);
         rel::add(&p[sh.rel_off()..sh.len()], h, &r, acc);
     }
+    let mut ws = Vec::new();
+    if sh.win_len() > 0 {
+        let l = wings::plan(h);
+        ws = vec![0.0f32; l.scratch()];
+        wings::forward(&l, &wings::quantised(&p[sh.win_off()..sh.rel_off()]), s, acc, &mut ws);
+    }
     let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
     let mut out = p[sh.out_b() + s.bucket];
     let mut sum = 0.0f32;
@@ -1397,19 +1420,23 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
     out += sum;
     if sh.hd > 0 {
         let mut scr = [0.0f32; HS];
-        out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt]);
+        out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt], &mut ws);
+        *ws_out = ws;
     }
     out
 }
 
 /// `head_forward` on accumulators `acc` (2H): SCReLU or pairwise inputs.
 #[inline(always)]
-pub(crate) fn head_fwd_acc(p: &[f32], sh: Shape, b: usize, acc: &[f32], w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16]) -> f32 {
-    if sh.pw() {
+pub(crate) fn head_fwd_acc(p: &[f32], sh: Shape, b: usize, acc: &[f32], w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16], ws: &mut [f32]) -> f32 {
+    if sh.pw() && !ws.is_empty() {
+        let x = ws[..sh.h].to_vec();
+        head_forward(p, sh, b, |i| x[i], w1t, scr, thr, ws)
+    } else if sh.pw() {
         let h = sh.h;
-        head_forward(p, sh, b, |i| pw_at(acc, h, i), w1t, scr, thr)
+        head_forward(p, sh, b, |i| pw_at(acc, h, i), w1t, scr, thr, ws)
     } else {
-        head_forward(p, sh, b, |i| sq01(acc[i]), w1t, scr, thr)
+        head_forward(p, sh, b, |i| sq01(acc[i]), w1t, scr, thr, ws)
     }
 }
 
@@ -1420,7 +1447,8 @@ pub(crate) fn head_fwd_acc(p: &[f32], sh: Shape, b: usize, acc: &[f32], w1t: Opt
 #[inline]
 fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32], dacc: &mut [f32]) -> f32 {
     let h = sh.h;
-    let out = forward(p, sh, s, acc);
+    let mut ws = Vec::new();
+    let out = forward_with(p, sh, s, acc, &mut ws);
     let pred = sigmoid(out);
     let err = pred - s.target;
     let grad = 2.0 * err * pred * (1.0 - pred);
@@ -1429,16 +1457,21 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
     g[sh.out_b() + s.bucket] += grad;
     let mut scr = [0.0f32; HS];
     if sh.hd > 0 {
-        head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt]);
+        head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt], &mut ws);
         head_backward(p, sh, s.bucket, grad, &mut scr);
         head_small_grads(sh, s.bucket, grad, &scr, g, 0, 0, 1, &s.t[..s.nt]);
     }
     let w1 = head_offs(sh, s.bucket)[0];
     if sh.pw() {
         let ow = &p[ow0..ow0 + 2 * h];
+        let l = (!ws.is_empty()).then(|| wings::plan(h));
         let dz: &[f32] = &scr[H1 + H2..2 * H1 + H2];
+        let before = l.map(|l| wings::before(&l, &ws, dz));
+        let dz_all = dz;
+        let dz = before.as_ref().map_or(dz, |d| &d[..]);
+        let mut ex = vec![0.0f32; h];
         for i in 0..h {
-            let x = pw_at(acc, h, i);
+            let x = if l.is_some() { ws[i] } else { pw_at(acc, h, i) };
             for k in 0..H1 {
                 g[w1 + k * h + i] += dz[k] * x;
             }
@@ -1455,7 +1488,16 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
             for k in 0..H1 {
                 e += dz[k] * q_w1(p[w1 + k * h + pi]);
             }
+            if let Some(l) = &l {
+                ex[pi] = e;
+                e = wings::through(l, &ws, pi, e);
+            }
             dacc[i] = pw_dacc(x, grad * ow[i] * 2.0 * a, e + l1, acc[partner].clamp(0.0, 1.0));
+        }
+        if let Some(l) = &l {
+            let r = sh.win_off()..sh.rel_off();
+            wings::backward(l, &wings::quantised(&p[r.clone()]), &mut ws, dz_all, |i| ex[i], dacc);
+            wings::grads(l, &ws, &mut g[r], 0, 1);
         }
     } else {
         let ow = &p[ow0..ow0 + 2 * h];
@@ -1536,6 +1578,9 @@ fn init_params(sh: Shape, rng: &mut Rng) -> Vec<f32> {
             p[b1..b1 + H1].fill(env_f32("NNUE_PW_B1", PW_B1_INIT));
             p[b2..b2 + H2].fill(env_f32("NNUE_PW_B2", PW_B2_INIT));
         }
+    }
+    if sh.win_len() > 0 {
+        wings::init(sh.h, &mut p[sh.win_off()..sh.rel_off()], rng);
     }
     if sh.skip() {
         // No linear output (see `add_head`).
@@ -1875,7 +1920,7 @@ pub(crate) fn head_offs(sh: Shape, b: usize) -> [usize; 6] {
 /// `inp(i)` is head input `i` (`head_fwd_acc`). Pairwise heads use W1 as
 /// `q_w1(W1)` (a `w1t` holds it already quantised) and, for
 /// pairwise-skip, add z1[15] to the output instead of feeding it to L2.
-pub(crate) fn head_forward(p: &[f32], sh: Shape, b: usize, inp: impl Fn(usize) -> f32, w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16]) -> f32 {
+pub(crate) fn head_forward(p: &[f32], sh: Shape, b: usize, inp: impl Fn(usize) -> f32, w1t: Option<&[f32]>, scr: &mut [f32; HS], thr: &[u16], ws: &mut [f32]) -> f32 {
     let n = sh.head_in();
     let [w1, b1, w2, b2, w3, b3] = head_offs(sh, b);
     let mut z = [0.0f32; H1];
@@ -1910,6 +1955,9 @@ pub(crate) fn head_forward(p: &[f32], sh: Shape, b: usize, inp: impl Fn(usize) -
                 z[k] += q_w1(row[k]);
             }
         }
+    }
+    if !ws.is_empty() {
+        wings::mix(&wings::plan(sh.h), ws, &p[b1..b1 + H1], &mut z);
     }
     scr[..H1].copy_from_slice(&z);
     let ka = sh.h1_act();
@@ -2030,7 +2078,8 @@ fn write_net(path: &Path, q: &[u8], sh: Shape) {
     File::create(path).unwrap().write_all(&q[..sh.file_bytes().min(q.len())]).unwrap();
     if q.len() > sh.file_bytes() {
         let (t, r) = q[sh.file_bytes()..].split_at(2 * sh.threat_len());
-        for (part, end) in [(t, "thr"), (r, "rel")] {
+        let (w, r) = r.split_at(2 * sh.win_len());
+        for (part, end) in [(t, "thr"), (w, "win"), (r, "rel")] {
             if !part.is_empty() {
                 std::fs::write(side_path(path, end), part).unwrap();
             }
@@ -2088,8 +2137,13 @@ fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
                 eprintln!("threats: rows from {}", thr_path(path).display());
                 p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / HEAD_Q));
             }
-            _ => p.resize(sh.rel_off(), 0.0),
+            _ => p.resize(sh.win_off(), 0.0),
         }
+    }
+    if sh.win_len() > 0 {
+        let t = std::fs::read(side_path(path, "win")).expect("<net>.win");
+        assert_eq!(t.len(), 2 * sh.win_len(), "{}: not the --wings of this net", side_path(path, "win").display());
+        p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / HEAD_Q));
     }
     if sh.rel_len() > 0 {
         // Relation rows: likewise, zero without a file.
@@ -3634,6 +3688,7 @@ fn head_args(args: Vec<String>) -> Vec<String> {
 fn threat_args(args: Vec<String>) -> Vec<String> {
     const FLAGS: [&str; 5] = ["--threats", "--pawns", "--pawn-control", "--wide", "--pawns-direct"];
     let (on, mut rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
+    let whole = rest.iter().position(|a| a == "--wings-whole").map(|i| rest.remove(i)).is_some();
     // `--rel kinds|full`, `--rel-width W` and `--rel-clip C` (`rel.rs`).
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
     let mode = val("--rel").map_or(0, |v| 1 + ["kinds", "full"].iter().position(|m| *m == v).expect("--rel kinds|full") as u32);
@@ -3654,7 +3709,9 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // `--xray-cols N`: the triples on N columns of each half only.
     let narrow = val("--xray-cols").map(|n| n.parse().expect("--xray-cols"));
     // `--hot ...` (`hot.rs`).
-    hot::take(val);
+    hot::take(&mut val);
+    // `--wings ...` (`wings.rs`).
+    wings::take(&mut val, whole);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
@@ -3671,6 +3728,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // Bit 5: no more than that such rows exist.
     set_rows(on.iter().fold(small << 5, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
+    assert!(!wings::on() || rows_mode() == 0 && mode != 0, "--wings needs --rel, and no other rows into the first layer");
     assert!(rows_mode() & 24 != 24, "--pawns-direct and --wide exclude each other");
     rest
 }
@@ -3930,6 +3988,129 @@ mod tests {
                     assert!(q.iter().zip(&p2[ro..]).all(|(w, x)| *w as f32 == (x * QA).round()));
                     assert!(p2[..ro].iter().any(|x| x.abs() > 0.6), "only the relation rows have this box");
                 }
+            }
+        }
+    }
+
+    /// `--wings` is process-wide too.
+    #[test]
+    fn wings_gradients_and_files() {
+        for mode in ["gate", "gate:g4", "gate:g0:w", "col", "col:w", "sum", "add", "sum,add", "gate,col,sum,add", "gate,col,sum,add:g0:w"] {
+            let o = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::wings_child", "--ignored", "--test-threads", "1"])
+                .env("NNUE_WINGS_CHILD", mode)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        }
+    }
+
+    #[test]
+    #[ignore = "run by wings_gradients_and_files in a child process"]
+    fn wings_child() {
+        let Ok(m) = std::env::var("NNUE_WINGS_CHILD") else { return };
+        let parts: Vec<&str> = m.split(':').collect();
+        let gates = parts.iter().find_map(|x| x.strip_prefix('g').filter(|n| n.parse::<usize>().is_ok()));
+        wings::take(|name| match name {
+            "--wings" => Some(parts[0].into()),
+            "--wings-gates" => gates.map(|g| g.into()),
+            "--wings-size" => Some("32,16".into()),
+            _ => None,
+        }, parts.contains(&"w"));
+        pairs::set(1);
+        pairs::set_cols(8);
+        for (h, buckets, kl, factorise) in [(64, 2, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb8m"), true)] {
+            rel::set(2, h / 2);
+            let sh = Shape { h, buckets, kb: kl.kb(), hd: 3 };
+            let fac = Fac::new(sh, factorise);
+            let mut rng = Rng::new(13);
+            let mut p = if factorise { init_factor(sh, &mut rng) } else { init_params(sh, &mut rng) };
+            for x in &mut p[sh.ft_b()..sh.out_w()] {
+                *x = 0.3;
+            }
+            let (wo, ro) = (sh.win_off(), sh.rel_off());
+            // The output layers start at zero and would pass nothing back.
+            for x in &mut p[wo..ro] {
+                if *x == 0.0 {
+                    *x = rng.uniform(0.15);
+                }
+            }
+            for x in &mut p[ro..sh.len()] {
+                *x = rng.uniform(0.05);
+            }
+            let n = p.len();
+            let (recs, mirror) = test_recs(301);
+            let fen = "r1bqkb1r/p1pp1ppp/2n2n2/1p2p3/2B1P3/P4N2/1PPP1PP1/RNBQK2R w KQkq - 4 4 | 35 | 1.0";
+            let s = decode(&encode(fen).unwrap(), 0.5, buckets, false, kl);
+            // The same position with colours swapped, and mirrored where the layout mirrors.
+            let t = decode(&encode("rnbqk2r/1ppp1pp1/p4n2/2b1p3/1P2P3/2N2N2/P1PP1PPP/R1BQKB1R b KQkq - 4 4 | -35 | 0.0").unwrap(), 0.5, buckets, false, kl);
+            let val = |p: &[f32], s: &Sample| forward(p, sh, s, &mut vec![0.0; 2 * h]);
+            let full = if factorise { let mut m = vec![0.0; sh.len()]; merge_factor(&p, sh, fac, &mut m); m } else { p.clone() };
+            let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4 && a != 0.0, "{a} {b}");
+            near(val(&full, &s), val(&full, &t));
+            if kl.mirror {
+                near(val(&full, &s), val(&full, &decode(&encode(fen).unwrap(), 0.5, buckets, true, kl)));
+            }
+            if !factorise {
+                NO_QAT.with(|c| c.set(true));
+                let mut g = vec![0.0f32; n];
+                let (mut acc, mut dacc) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
+                train_sample(&p, sh, &s, &mut g, &mut acc, &mut dacc);
+                let loss = |p: &[f32]| (sigmoid(val(p, &s)) as f64 - s.target as f64).powi(2);
+                let l = wings::plan(h);
+                let blocks = l.blocks();
+                let mut some = Vec::new();
+                for (k, r) in blocks.iter().enumerate() {
+                    let mut on: Vec<usize> = r.clone().map(|i| wo + i).filter(|&i| g[i].abs() > 1e-6).collect();
+                    on.sort_by(|a, b| g[*b].abs().total_cmp(&g[*a].abs()));
+                    assert!(r.is_empty() || on.len() > 8, "block {k}: {}", on.len());
+                    some.extend(on.into_iter().take(12));
+                }
+                // And the layers around: the first layer, pieces' rows, relation rows.
+                for r in [0..sh.ft_b(), head_offs(sh, s.bucket)[0]..head_offs(sh, s.bucket)[1], ro..n] {
+                    let mut on: Vec<usize> = r.filter(|&i| g[i].abs() > 1e-6).collect();
+                    on.sort_by(|a, b| g[*b].abs().total_cmp(&g[*a].abs()));
+                    some.extend(on.into_iter().take(12));
+                }
+                let mut bad = 0;
+                for &i in &some {
+                    let num = |d: f32| {
+                        let (mut a, mut b) = (p.clone(), p.clone());
+                        a[i] += d;
+                        b[i] -= d;
+                        (loss(&a) - loss(&b)) / (2.0 * d as f64)
+                    };
+                    // A step may cross the end of a clip: a second, smaller one counts too.
+                    let off = [4e-3, 1e-3].map(|d| { let x = num(d); (x - g[i] as f64).abs() - 3e-2 * x.abs() });
+                    bad += (off[0].min(off[1]) > 1e-4) as usize;
+                }
+                assert!(bad == 0, "{bad} of {} differ", some.len());
+                NO_QAT.with(|c| c.set(false));
+                let path = std::env::temp_dir().join(format!("wings-test-{}.bin", std::process::id()));
+                write_net(&path, &quantize(&p, sh), sh);
+                HEAD_SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
+                let (back, _) = load_net(&path, sh.buckets, sh.kb);
+                assert_eq!(back, dequantize(&quantize(&p, sh), sh));
+                assert_eq!(back[wo..ro], wings::quantised(&p[wo..ro])[..]);
+                for q in [path.clone(), side_path(&path, "rel"), side_path(&path, "win")] {
+                    std::fs::remove_file(q).unwrap();
+                }
+            }
+            let mut ropt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+            let (gref, lref, pref) = reference_step(&p, sh, kl, fac, false, &recs, &mirror, &mut ropt);
+            for (isa, threads) in isas().into_iter().flat_map(|i| [(i, 1), (i, 3)]) {
+                let mut bt = batch::BatchTrainer::new(sh, 64, true, fac.fl, false);
+                bt.isa = isa;
+                let mut p2 = p.clone();
+                let mut opt = Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+                batch::Pool::with(threads, |pool| {
+                    assert_eq!(bt.batch(pool, &p2, &recs, &mirror, 0.5, kl), lref, "{isa:?} loss");
+                    let g = bt.gradient();
+                    let bad = (0..sh.len()).find(|&i| g[i].to_bits() != gref[i].to_bits());
+                    assert!(bad.is_none(), "{isa:?} {threads}: gradient {bad:?}, wings {wo}, relations {ro}");
+                    bt.adam(pool, &mut p2, &mut opt, 1e-3, 0.01, 1.0 / recs.len() as f32);
+                });
+                assert!(p2.iter().zip(&pref).all(|(a, b)| a.to_bits() == b.to_bits()), "{isa:?} {threads}: Adam step");
             }
         }
     }

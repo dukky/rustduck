@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, rel, wings, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -303,6 +303,9 @@ pub struct BatchTrainer {
     /// `--head`: W1 of every output bucket transposed to `[2H][H1]` (rebuilt
     /// from `p` each batch; layout only, see `head_forward`).
     w1t: Vec<f32>,
+    /// `--wings`: per accumulator slot, each sample's scratch; and its weights as the forward pass reads them.
+    wsc: [ABuf; NACC],
+    wq: Vec<f32>,
     /// The batch's decoded samples, and (`--rel`) their relations.
     samples: Vec<Sample>,
     rels: Vec<rel::Rels>,
@@ -362,6 +365,8 @@ impl BatchTrainer {
             hsc: std::array::from_fn(|_| ABuf::new(if sh.hd > 0 { sb * HS } else { 0 })),
             dac: std::array::from_fn(|_| ABuf::new(if sh.pw() { sb * 2 * sh.h } else { 0 })),
             w1t: vec![0.0; sh.buckets * if sh.hd > 0 { sh.head_in() * H1 } else { 0 }],
+            wsc: std::array::from_fn(|_| ABuf::new(if sh.win_len() > 0 { sb * wings::plan(sh.h).scratch() } else { 0 })),
+            wq: Vec::new(),
             samples: vec![blank; sb],
             rels: Vec::new(),
             pairs: Vec::new(),
@@ -528,6 +533,14 @@ impl BatchTrainer {
             }
         }
         let w1t = &self.w1t[..];
+        let wscs: [Ptr; NACC] = std::array::from_fn(|i| self.wsc[i].ptr());
+        let win = (sh.win_len() > 0).then(|| wings::plan(sh.h));
+        let wsn = win.map_or(0, |l| l.scratch());
+        if win.is_some() {
+            assert!(ft_l1() == 0.0 && sh.skip(), "--wings needs --head pairwise-skip and no --ft-l1");
+            self.wq = wings::quantised(&p[sh.win_off()..sh.rel_off()]);
+        }
+        let wq = &self.wq[..];
         let samples = SPtr(self.samples.as_mut_ptr());
         let rels = RPtr(if self.rels.is_empty() { std::ptr::null_mut() } else { self.rels.as_mut_ptr() });
         let pairs = UPtr(self.pairs.as_mut_ptr());
@@ -654,7 +667,7 @@ impl BatchTrainer {
                     let len = sb_len(k);
                     let ss = std::slice::from_raw_parts(samples.get().add(k * sb), len);
                     let gr = std::slice::from_raw_parts(grad.get().add(k * sb), len);
-                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), rels: rels.at(k * sb), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
+                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), rels: rels.at(k * sb), grad: gr, gft: gft.get(), grest: grest.get(), c: u, win, ws: wscs[k % NACC].get() };
                     bwd_dispatch(isa, &a);
                     tile_k[u].store(k + 1, Ordering::Release);
                     bwd_done[k].fetch_add(1, Ordering::AcqRel);
@@ -701,6 +714,9 @@ impl BatchTrainer {
                         hs: hscs[k % NACC].get().add(s0 * HS),
                         dacc: if sh.pw() { dacs[k % NACC].get().add(s0 * 2 * sh.h) } else { std::ptr::null_mut() },
                         w1t,
+                        win,
+                        wq,
+                        ws: if wsn > 0 { wscs[k % NACC].get().add(s0 * wsn) } else { std::ptr::null_mut() },
                     };
                     out_dispatch(isa, exact, &a);
                     out_done[k].fetch_add(1, Ordering::AcqRel);
@@ -824,6 +840,10 @@ struct OutArgs<'a> {
     /// Pairwise heads: the block's dLoss/dacc out (`ss.len() * 2H`).
     dacc: *mut f32,
     w1t: &'a [f32],
+    /// `--wings`: its plan, weights and the block's scratch out.
+    win: Option<wings::Plan>,
+    wq: &'a [f32],
+    ws: *mut f32,
 }
 
 struct BwdArgs<'a> {
@@ -843,6 +863,9 @@ struct BwdArgs<'a> {
     grest: *mut f32,
     /// Column tile.
     c: usize,
+    /// `--wings`: its plan and the sub-batch's scratch.
+    win: Option<wings::Plan>,
+    ws: *const f32,
 }
 
 /// Bias + active rows for one `TW`-column tile, in registers. `tile` is
@@ -932,6 +955,13 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             rel::fill(s, r);
             rel::add(&a.p[sh.rel_off()..sh.len()], h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
         }
+        let ws: &mut [f32] = match &a.win {
+            Some(l) => std::slice::from_raw_parts_mut(a.ws.add(j * l.scratch()), l.scratch()),
+            None => &mut [],
+        };
+        if let Some(l) = &a.win {
+            wings::forward(l, a.wq, s, std::slice::from_raw_parts_mut(acc, 2 * h), ws);
+        }
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
         let sum = if EXACT {
             // `forward`'s sequential sum.
@@ -969,7 +999,7 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
-            out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt]);
+            out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt], ws);
         }
         let pred = sigmoid(out);
         let err = pred - s.target;
@@ -986,7 +1016,10 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             let acc = std::slice::from_raw_parts(acc, 2 * h);
             let ow = std::slice::from_raw_parts(ow, 2 * h);
             let t = &a.w1t[s.bucket * h * H1..(s.bucket + 1) * h * H1];
-            let dz = &scr[H1 + H2..2 * H1 + H2];
+            let dz_all = &scr[H1 + H2..2 * H1 + H2];
+            let before = a.win.map(|l| wings::before(&l, ws, dz_all));
+            let dz = before.as_ref().map_or(dz_all, |d| &d[..]);
+            let mut ex = vec![0.0f32; if a.win.is_some() { h } else { 0 }];
             let l1 = ft_l1();
             let d = a.dacc.add(j * 2 * h);
             for i in 0..2 * h {
@@ -997,7 +1030,14 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                 for k in 0..H1 {
                     e += dz[k] * t[pi * H1 + k];
                 }
+                if let Some(l) = &a.win {
+                    ex[pi] = e;
+                    e = wings::through(l, ws, pi, e);
+                }
                 *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e + l1, acc[partner].clamp(0.0, 1.0));
+            }
+            if let Some(l) = &a.win {
+                wings::backward(l, a.wq, ws, dz_all, |i| ex[i], std::slice::from_raw_parts(d, 2 * h));
             }
         }
     }
@@ -1081,15 +1121,21 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
         let scr = &*(a.hs.add(j * HS) as *const [f32; HS]);
         head_small_grads(sh, s.bucket, g, scr, std::slice::from_raw_parts_mut(a.grest, sh.len() - sh.ft_b()), sh.ft_b(), a.c, sh.h / TB, &s.t[..s.nt]);
         let acc = std::slice::from_raw_parts(a.acc.add(j * 2 * h), 2 * h);
+        let ws: &[f32] = a.win.map_or(&[], |l| std::slice::from_raw_parts(a.ws.add(j * l.scratch()), l.scratch()));
+        let mut dz: [f32; H1] = scr[H1 + H2..2 * H1 + H2].try_into().unwrap();
+        if let Some(l) = &a.win {
+            dz = wings::before(l, ws, &dz);
+            wings::grads(l, ws, std::slice::from_raw_parts_mut(a.grest.add(sh.win_off() - sh.ft_b()), sh.win_len()), a.c, sh.h / TB);
+        }
         if w1_tile {
             let w1 = head_offs(sh, s.bucket)[0];
             for side in 0..2 {
                 for q in 0..TB {
                     let i = side * half + col + q;
-                    let x = pw_at(acc, h, i);
+                    let x = if a.win.is_some() { ws[i] } else { pw_at(acc, h, i) };
                     for k in 0..H1 {
                         let gq = a.grest.add(w1 + k * h + i - sh.ft_b());
-                        *gq += scr[H1 + H2 + k] * x;
+                        *gq += dz[k] * x;
                     }
                 }
             }
