@@ -59,8 +59,14 @@ pub(crate) struct Chosen {
     rows: HugeBuf<Line>,
     /// The byte of the first.
     first: u32,
+    /// The pairs across a square that was filled or emptied which the list can tell apart (bits as `near`'s).
+    across: u64,
+    /// A great part of the pairs on a board are in the list.
+    dense: bool,
     /// The list stands for the relations too (measuring).
     pub(crate) alone: bool,
+    /// Measuring: 1 only the views, 2 and the men, 3 and their partners' rows, 0 all.
+    stop: u8,
     pub(crate) n: usize,
 }
 
@@ -215,6 +221,11 @@ static ALONG: [u8; 128] = {
 /// The squares one, two, ... steps along such a line from a1.
 static STEPS: [u64; 8] = [0, !1, 0x0101_0101_0101_0100, 0x8040_2010_0804_0200, 0x0002_0408_1020_4080, 0, 0, 0];
 
+fn aligned(a: usize, b: usize) -> bool {
+    let (df, dr) = ((a % 8).abs_diff(b % 8), (a / 8).abs_diff(b / 8));
+    df == 0 || dr == 0 || df == dr
+}
+
 /// The squares between two on a common line; none for others. `a < b`.
 #[inline(always)]
 fn between(a: usize, b: usize) -> u64 {
@@ -253,8 +264,9 @@ fn near(s: usize, on: u64, out: &mut Near) -> u64 {
         let down = _mm256_shuffle_epi8(down, turn);
         let (u0, d0) = (least(up), least(down));
         let (u1, d1) = (least(_mm256_xor_si256(up, u0)), least(_mm256_xor_si256(down, d0)));
-        for (to, v) in [(&mut out.up[0], u0), (&mut out.up[1], u1), (&mut out.down[0], d0), (&mut out.down[1], d1)] {
-            _mm256_store_si256(to.as_mut_ptr() as *mut __m256i, v);
+        let to = out as *mut Near as *mut __m256i;
+        for (i, v) in [u0, u1, d0, d1].into_iter().enumerate() {
+            _mm256_store_si256(to.add(i), v);
         }
         let (nu, nd) = (none(u0), none(d0));
         !(nu | nd | (nu | none(d1)) << 4 | (none(u1) | nd) << 8) & 0xFFF
@@ -292,15 +304,41 @@ impl Near {
     }
 }
 
-/// A man that left or came, and his partners there, as squares.
+/// A man that left or came, for one perspective.
 #[derive(Clone, Copy)]
 struct Hits {
+    /// At first the men not to count him with, then his partners, as squares.
     with: u64,
     man: *const Man,
     /// His square, the perspective, 1 if he came.
     s: u8,
     p: u8,
     came: u8,
+}
+
+/// Two men that stayed, whose class changed: for one perspective the number of their place in the tables, and the classes.
+#[derive(Clone, Copy)]
+struct Moved {
+    /// The half of the first man's block, and the other man there.
+    half: *const Half,
+    kind: u8,
+    t: u8,
+    p: u8,
+    was: u8,
+    is: u8,
+}
+
+/// What an update looks at: worked out first, so that it is on its way from memory while the relations are found.
+pub(super) struct Work {
+    men: [std::mem::MaybeUninit<Hits>; 4 * 64 + 1],
+    n: usize,
+    moved: [std::mem::MaybeUninit<Moved>; 2 * 12 * 64 + 2],
+    m: usize,
+}
+// SAFETY: the pointers are written and used within one update.
+unsafe impl Send for Work {}
+impl Work {
+    pub(super) const EMPTY: Work = Work { men: [const { std::mem::MaybeUninit::uninit() }; 257], n: 0, moved: [const { std::mem::MaybeUninit::uninit() }; 1538], m: 0 };
 }
 
 /// Where rows are written, by perspective and whether they come. What goes grows downwards, to lower places.
@@ -349,7 +387,7 @@ impl Chosen {
         }
         // (man, partner, number)
         let mut v: Vec<(u16, u16, u32)> = Vec::with_capacity(2 * ids.len());
-        let (mut a, mut start) = (0, 0);
+        let (mut a, mut start, mut across) = (0, 0, 0);
         let mut i = 0;
         while i < ids.len() {
             let q = ids[i] as usize / 3;
@@ -363,6 +401,12 @@ impl Chosen {
                 a += 1;
             }
             let b = a + 1 + q - start;
+            // Nothing between tells from one: a toggle between the nearest two. One from two: also one more man between.
+            if classes & 6 != 0 {
+                across |= 0xFFF;
+            } else if aligned(a % 64, b % 64) {
+                across |= 0xF;
+            }
             v.push((a as u16, b as u16, row | classes << CLASSES));
             v.push((b as u16, a as u16, row | classes << CLASSES));
         }
@@ -385,7 +429,7 @@ impl Chosen {
             n += before as u32;
         }
         let rows = unsafe { if width == COLS { HugeBuf::<Line>::zeroed(0) } else { crate::nnue::head::hot_table::<Line>(ids.len() * width / 64) } };
-        let mut c = Chosen { men, number, width, rows, first, alone: false, n: ids.len() };
+        let mut c = Chosen { men, number, width, rows, first, across, dense: ids.len() > 40_000, alone: false, stop: 0, n: ids.len() };
         if width != COLS {
             c.fill(|_, _| 0);
         }
@@ -399,11 +443,10 @@ impl Chosen {
         }
     }
 
-    /// The number of the pair of `m` and a man of colour and kind `code` on `t`, both as the perspective sees them, and
-    /// whether the pair has any rows.
+    /// The number of the pair of a man, `half` of whose block it is, and another of kind `k` on `t` as the perspective sees
+    /// him, and whether the pair has any rows.
     #[inline(always)]
-    fn of(&self, m: &Man, code: usize, t: usize) -> (u32, bool) {
-        let (half, k) = (&m[code >> 3 & 1], code & 7);
+    fn of(&self, half: &Half, k: usize, t: usize) -> (u32, bool) {
         debug_assert!(k < 6);
         // SAFETY: a man's code ends in his kind, below 6. No half has more partners than numbers from its first on, and
         // there is one more number at the end.
@@ -415,80 +458,34 @@ impl Chosen {
         }
     }
 
-    /// Writes to the lists of `l` the rows that went and came from `old` to `new`, whose views are known, for the
-    /// perspectives `want`; `at`: where the boards differ. After the relations' (`Side`).
+    /// What `diff` needs to know of the two boards, into `work`, its lines of the tables on their way from memory. `at`: where
+    /// the boards differ.
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn diff(&self, w: *const u8, old: &Seen, new: &Seen, at: u64, want: [bool; 2], flip: [usize; 2], l: &mut Lists) {
-        match self.width {
-            64 => self.find::<1>(w, old, new, at, want, flip, l),
-            128 => self.find::<2>(w, old, new, at, want, flip, l),
-            256 => self.find::<4>(w, old, new, at, want, flip, l),
-            _ => self.find::<8>(w, old, new, at, want, flip, l),
-        }
-    }
-
-    /// `LOAD`: lines of a row.
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn find<const LOAD: usize>(&self, w: *const u8, old: &Seen, new: &Seen, at: u64, want: [bool; 2], flip: [usize; 2], l: &mut Lists) {
-        let joined = LOAD * 64 == COLS;
-        // Both lists grow away from the relations': what goes downwards from the first, what comes upwards from the last.
-        let (gone, n) = if joined { (MORE, MORE + l.n) } else { (OWN, OWN) };
-        let start = [0, 1].map(|p| {
-            let row = &raw mut l.row[p] as *mut u32;
-            // SAFETY: the lists have room for all pairs of 64 men on either side (`MORE`).
-            unsafe { [row.add(gone).sub(1), row.add(n)] }
-        });
-        let w = if joined { w } else { self.rows.as_ptr() as *const u8 };
-        let mut out = Out { to: start, w, first: self.first, shift: (64 * LOAD as u32).trailing_zeros() };
-        let boards = [old, new];
-        // Men that left and came.
-        let mut hits = [const { std::mem::MaybeUninit::<Hits>::uninit() }; 4 * 64 + 1];
+    pub(super) fn prepare(&self, old: &Seen, new: &Seen, at: u64, flip: [usize; 2], work: &mut Work) {
+        let men = self.men.as_ptr();
+        let man = |code: usize, s: usize, p: usize| men.wrapping_add(MAN[(code ^ 8 * p) & 15] as usize + ((s ^ flip[p]) & 63));
         let mut n = 0;
-        for (came, board) in boards.into_iter().enumerate() {
-            let mut done = want.map(|w| if w { 0 } else { !0 });
+        for (came, board) in [old, new].into_iter().enumerate() {
+            let mut done = [0u64; 2];
             let mut x = board.occ & at;
             while x != 0 {
                 let s = x.trailing_zeros() as usize;
                 x &= x - 1;
-                let code = board.codes[s] as usize & 15;
                 for p in 0..2 {
-                    let t = (s ^ flip[p]) & 63;
-                    let m = &self.men[MAN[code ^ 8 * p] as usize + t];
+                    let m = man(board.codes[s] as usize, s, p);
+                    prefetch::<0, 2>(m as *const u8);
                     // Without the men dealt with before: a pair of two counts once.
-                    let with = partners(m, view(&board.views, p)) & !done[p];
-                    done[p] |= 1 << t;
+                    done[p] |= 1 << ((s ^ flip[p]) & 63);
                     // SAFETY: two for each of at most 64 men on either board.
-                    unsafe { hits.get_unchecked_mut(n) }.write(Hits { with, man: m, s: s as u8, p: p as u8, came: came as u8 });
-                    n += (with != 0) as usize;
+                    unsafe { work.men.get_unchecked_mut(n) }.write(Hits { with: done[p], man: m, s: s as u8, p: p as u8, came: came as u8 });
+                    n += 1;
                 }
             }
         }
-        // SAFETY: entries before the last, which is empty, were written, and `man` points into the table. There is room in the
-        // lists.
-        unsafe {
-            hits.get_unchecked_mut(n).write(Hits { with: 0, man: &self.men[0], s: 0, p: 0, came: 0 });
-            let mut e = hits.as_ptr() as *const Hits;
-            let mut left = (*e).with;
-            while left != 0 {
-                let h = *e;
-                let (p, came, s) = (h.p as usize & 1, h.came as usize & 1, h.s as usize);
-                let board = *boards.get_unchecked(came);
-                let t = left.trailing_zeros() as usize;
-                let u = (t ^ flip[p]) & 63;
-                let class = (between(s.min(u), s.max(u)) & board.occ).count_ones().min(2);
-                let (x, _) = self.of(&*h.man, board.codes[u] as usize & 15 ^ 8 * p, t);
-                out.put::<LOAD>(p, came, x, class, true);
-                left &= left - 1;
-                // On to the next man, without a branch.
-                e = e.add((left == 0) as usize);
-                left |= (*e).with & ((left == 0) as u64).wrapping_neg();
-            }
-        }
+        work.n = n;
         // Pairs of men that stayed, with a square between them that was filled or emptied.
         let (toggled, stay) = (old.occ ^ new.occ, old.occ & new.occ & !at);
-        let mut x = toggled;
+        let (mut x, mut n) = (if MEASURE && self.stop != 0 { 0 } else { toggled }, 0);
         while x != 0 {
             let mut around = [const { std::mem::MaybeUninit::<Near>::uninit() }; 4];
             let (mut pairs, mut squares) = (0u64, [0u8; 4]);
@@ -497,7 +494,7 @@ impl Chosen {
                 x &= x - 1;
                 squares[i] = s as u8;
                 // SAFETY: `near` only writes, and all of it.
-                pairs |= near(s, stay, unsafe { &mut *around[i].as_mut_ptr() }) << (16 * i);
+                pairs |= (near(s, stay, unsafe { &mut *around[i].as_mut_ptr() }) & self.across) << (16 * i);
                 if x == 0 {
                     break;
                 }
@@ -509,21 +506,100 @@ impl Chosen {
                 // SAFETY: written above, as it has a pair.
                 let (a, b) = unsafe { around[e >> 4 & 3].assume_init_ref() }.pair(s, e & 15);
                 let between = between(a, b);
-                let class = |board: &Seen| (between & board.occ).count_ones().min(2);
+                let class = |board: &Seen| (between & board.occ).count_ones().min(2) as u8;
                 let (was, is) = (class(old), class(new));
                 // At the first such square only.
                 let on = (was != is) & ((between & toggled).trailing_zeros() as usize == s);
-                let (ka, kb) = (new.codes[a & 63] as usize & 15, new.codes[b & 63] as usize & 15);
+                let (ka, kb) = (new.codes[a & 63] as usize, new.codes[b & 63] as usize ^ 8);
                 for p in 0..2 {
-                    let m = &self.men[MAN[ka ^ 8 * p] as usize + ((a ^ flip[p]) & 63)];
-                    let (x, has) = self.of(m, kb ^ 8 * p, b ^ flip[p]);
-                    let on = on & has & want[p];
-                    // SAFETY: as above.
-                    unsafe {
-                        out.put::<0>(p, 0, x, was, on);
-                        out.put::<LOAD>(p, 1, x, is, on);
-                    }
+                    let half = (man(ka, a, p) as *const Half).wrapping_add((kb >> 3 ^ p ^ 1) & 1);
+                    prefetch::<0, 1>(half as *const u8);
+                    let it = Moved { half, kind: kb as u8 & 7, t: ((b ^ flip[p]) & 63) as u8, p: p as u8, was, is };
+                    // SAFETY: twelve pairs at each of at most 64 squares.
+                    unsafe { work.moved.get_unchecked_mut(n + p) }.write(it);
                 }
+                n += 2 * on as usize;
+            }
+        }
+        work.m = n;
+    }
+
+    /// Writes to the lists of `l` the rows that went and came from `old` to `new`, whose views are known, for the
+    /// perspectives `want`, after `prepare` for these two. After the relations' (`Side`).
+    #[inline(always)]
+    pub(super) fn diff(&self, w: *const u8, old: &Seen, new: &Seen, want: [bool; 2], flip: [usize; 2], l: &mut Lists) {
+        if MEASURE && self.stop == 1 {
+            l.more = [[0; 2]; 2];
+            return;
+        }
+        match (self.width, self.dense) {
+            (64, false) => self.find::<1, false>(w, old, new, want, flip, l),
+            (64, true) => self.find::<1, true>(w, old, new, want, flip, l),
+            (128, false) => self.find::<2, false>(w, old, new, want, flip, l),
+            (128, true) => self.find::<2, true>(w, old, new, want, flip, l),
+            (256, false) => self.find::<4, false>(w, old, new, want, flip, l),
+            (256, true) => self.find::<4, true>(w, old, new, want, flip, l),
+            (_, false) => self.find::<8, false>(w, old, new, want, flip, l),
+            (_, true) => self.find::<8, true>(w, old, new, want, flip, l),
+        }
+    }
+
+    /// `LOAD`: lines of a row. `DENSE`: many of the pairs on the board are in the list, so whether one is is hard to predict.
+    #[inline(never)]
+    fn find<const LOAD: usize, const DENSE: bool>(&self, w: *const u8, old: &Seen, new: &Seen, want: [bool; 2], flip: [usize; 2], l: &mut Lists) {
+        let joined = LOAD * 64 == COLS;
+        // Both lists grow away from the relations': what goes downwards from the first, what comes upwards from the last.
+        let (gone, n) = if joined { (MORE, MORE + l.n) } else { (OWN, OWN) };
+        let start = [0, 1].map(|p| {
+            let row = &raw mut l.row[p] as *mut u32;
+            // SAFETY: the lists have room for all pairs of 64 men on either side (`MORE`).
+            unsafe { [row.add(gone).sub(1), row.add(n)] }
+        });
+        let w = if joined { w } else { self.rows.as_ptr() as *const u8 };
+        let mut out = Out { to: start, w, first: self.first, shift: (64 * LOAD as u32).trailing_zeros() };
+        let (boards, work) = ([old, new], &mut l.work);
+        // SAFETY: `prepare` wrote the first `n` men and `m` pairs, whose pointers point into the table; the entry behind the
+        // men with partners is written here. There is room in the lists.
+        unsafe {
+            let men = work.men.as_mut_ptr() as *mut Hits;
+            let mut n = 0;
+            for i in 0..work.n {
+                let mut h = *men.add(i);
+                let p = h.p as usize & 1;
+                h.with = partners(&*h.man, view(&boards.get_unchecked(h.came as usize & 1).views, p)) & !h.with & (want[p] as u64).wrapping_neg();
+                *men.add(n) = h;
+                n += (h.with != 0) as usize;
+            }
+            if MEASURE && self.stop == 2 {
+                n = 0;
+            }
+            (*men.add(n)).with = 0;
+            let mut e = men as *const Hits;
+            let mut left = (*e).with;
+            while left != 0 {
+                let h = *e;
+                let (p, came, s) = (h.p as usize & 1, h.came as usize & 1, h.s as usize);
+                let board = *boards.get_unchecked(came);
+                let t = left.trailing_zeros() as usize;
+                let u = (t ^ flip[p]) & 63;
+                let class = (between(s.min(u), s.max(u)) & board.occ).count_ones().min(2);
+                let code = board.codes[u] as usize ^ 8 * p;
+                let (x, _) = self.of(&(*h.man)[code >> 3 & 1], code & 7, t);
+                out.put::<LOAD>(p, came, x, class, true);
+                left &= left - 1;
+                // On to the next man, without a branch.
+                e = e.add((left == 0) as usize);
+                left |= (*e).with & ((left == 0) as u64).wrapping_neg();
+            }
+            for i in 0..work.m {
+                let m = work.moved.get_unchecked(i).assume_init();
+                let (x, has) = self.of(&*m.half, m.kind as usize, m.t as usize);
+                let on = has & want[m.p as usize & 1];
+                if !DENSE && !on {
+                    continue;
+                }
+                out.put::<0>(m.p as usize, 0, x, m.was as u32, on);
+                out.put::<LOAD>(m.p as usize, 1, x, m.is as u32, on);
             }
         }
         if crate::pairbench::COUNTING {
@@ -577,7 +653,7 @@ impl Chosen {
         for id in ids(b, p) {
             let (a, c) = unpair(id / 3);
             let m = &self.men[a];
-            let (x, on) = self.of(m, c / 384 * 8 + c / 64 % 6, c % 64);
+            let (x, on) = self.of(&m[c / 384], c / 64 % 6, c % 64);
             if on && x >> CLASSES >> (id % 3) & 1 == 1 {
                 let row = (x & !(!0 << CLASSES)) + (x >> CLASSES & !(!0 << (id % 3))).count_ones();
                 out.push(self.first as usize + row as usize * self.width);
@@ -640,6 +716,7 @@ pub(super) struct Listed {
     pub(super) ids: Vec<u32>,
     pub(super) width: usize,
     alone: bool,
+    stop: u8,
     /// Rows by a rule in place of zeros (tests): the most a value can be.
     most: i64,
 }
@@ -659,7 +736,7 @@ pub(super) fn measured() -> Vec<Listed> {
             let width = part.next().and_then(|w| w.parse().ok()).unwrap_or(COLS);
             let more: Vec<&str> = part.collect();
             let ids = file.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
-            Listed { ids, width, alone: more.contains(&"alone"), most: if more.contains(&"random") { 9 } else { 0 } }
+            Listed { ids, width, alone: more.contains(&"alone"), stop: (1..4).find(|i| more.contains(&&*format!("stop{i}"))).unwrap_or(0), most: if more.contains(&"random") { 9 } else { 0 } }
         })
         .collect()
 }
@@ -670,7 +747,7 @@ pub(super) fn compile(lists: Vec<Listed>, w: &mut [Line], mut first: usize) -> R
     for l in lists {
         let joined = l.width == COLS;
         let mut c = Chosen::new(&l.ids, l.width, if joined { (first * COLS) as u32 } else { 0 })?;
-        c.alone = l.alone;
+        (c.alone, c.stop) = (l.alone, l.stop);
         if joined {
             for (r, to) in w[first * COLS / 64..].chunks_exact_mut(COLS / 64).take(c.n).enumerate() {
                 write_row(to, |i| example(r, i, l.most));
@@ -741,11 +818,37 @@ pub(super) mod tests {
     /// Updates from any board to any board give the sums of the definition, with lists of all sizes and widths.
     #[test]
     fn updates_match_the_definition() {
-        for (n, width) in [(1_000, 64), (20_000, 128), (200_000, 256), (200_000, COLS), (20_000, COLS), (IDS, 64), (1, 64)] {
-            let (ids, most) = (if n == IDS { (0..IDS as u32).collect() } else { some(n, n as u64) }, if n == IDS { 3 } else { 100 });
-            LISTED.set(Some(Listed { ids, width, alone: false, most }));
+        for (n, width) in [(1_000, 64), (20_000, 128), (200_000, 256), (200_000, COLS), (20_000, COLS), (IDS, 64), (1, 64), (20_001, 64), (200_001, 256)] {
+            let (ids, most) = (if n == IDS { (0..IDS as u32).collect() } else if n % 1000 == 1 && n > 1 { some(n, n as u64).into_iter().filter(|x| x % 3 == 0).collect() } else { some(n, n as u64) }, if n == IDS { 3 } else { 100 });
+            LISTED.set(Some(Listed { ids, width, alone: false, stop: 0, most }));
             super::super::tests::updates(super::super::ROWS + super::super::hot::TAIL);
             assert!(LISTED.take().is_none());
+        }
+    }
+
+    /// For comparing with the trainer (research/pair-engine/rows.rs): positions of random games and their rows.
+    #[test]
+    #[ignore = "a tool: PAIR_IDS names the list"]
+    fn agreement() {
+        let ids: Vec<u32> = std::fs::read(std::env::var("PAIR_IDS").unwrap()).unwrap().chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        let c = Chosen::new(&ids, 64, 0).unwrap();
+        let (mut seed, mut moves) = (5, Vec::new());
+        for fen in crate::uci::BENCH_FENS.iter().cycle().take(2000) {
+            let mut b = crate::Board::new();
+            b.set_fen(fen);
+            for _ in 0..splitmix64(&mut seed) % 30 {
+                b.generate_legal_moves(false, &mut moves);
+                if moves.is_empty() {
+                    break;
+                }
+                b.make_move(moves[(splitmix64(&mut seed) >> 1) as usize % moves.len()]);
+            }
+            let rows = [0, 1].map(|p| {
+                let mut v: Vec<usize> = c.by_walking(&b, p).iter().map(|x| x / 64).collect();
+                v.sort_unstable();
+                v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ")
+            });
+            println!("ROWS {} | {} | {}", crate::tune::board_to_fen(&b), rows[0], rows[1]);
         }
     }
 

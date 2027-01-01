@@ -831,6 +831,7 @@ struct Lists {
     n: usize,
     /// How many of chosen pairs go before them and come after them, per perspective.
     more: [[usize; 2]; 2],
+    work: chosen::Work,
     /// Those of triples that feed fewer columns, as the bytes in their own table.
     through: xray::Narrow,
 }
@@ -864,7 +865,7 @@ const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, more: [[0; 2]; 2], through: xray::Narrow::EMPTY })
+        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, more: [[0; 2]; 2], work: chosen::Work::EMPTY, through: xray::Narrow::EMPTY })
     }
 }
 
@@ -963,14 +964,15 @@ impl State {
         let l = &mut *self.lists;
         let pairs = if chosen::ON { rows.chosen() } else { None };
         let alone = pairs.is_some_and(|c| c.alone);
+        if let Some(c) = pairs {
+            chosen::views(b, mirror, &mut new.views);
+            c.prepare(old, new, at, flip, &mut l.work);
+        }
         if alone {
             find::<false>(b, old, at, new, flip, l, rows);
             (l.gone, l.n) = (0, 0);
         } else {
             find::<true>(b, old, at, new, flip, l, rows);
-        }
-        if pairs.is_some() {
-            chosen::views(b, mirror, &mut new.views);
         }
         if let (true, Some(x)) = (xray::ON, &rows.xray) {
             xray::sliders(b, new);
@@ -985,7 +987,7 @@ impl State {
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             if let Some(c) = pairs {
-                c.diff(rows.w.as_ptr() as *const u8, old, new, at, same, flip, l);
+                c.diff(rows.w.as_ptr() as *const u8, old, new, same, flip, l);
             }
             for p in 0..2 {
                 if same[p] {
@@ -1006,7 +1008,8 @@ impl State {
                     differences(seen, new, flip, l, rows);
                 }
                 if let Some(c) = pairs {
-                    c.diff(rows.w.as_ptr() as *const u8, seen, new, changed(seen, new), [p == 0, p == 1], flip, l);
+                    c.prepare(seen, new, changed(seen, new), flip, &mut l.work);
+                    c.diff(rows.w.as_ptr() as *const u8, seen, new, [p == 0, p == 1], flip, l);
                 }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
                     xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
