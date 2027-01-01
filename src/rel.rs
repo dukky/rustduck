@@ -321,7 +321,7 @@ impl Rows {
     /// Both must be valid; they may be the same.
     #[inline(always)]
     unsafe fn sum(&self, src: *const Extra, dst: *mut Extra, l: Found) {
-        let w = if matches!(crate::relsplit::v(), 1 | 2) { self.zero.as_ptr() } else { self.w.as_ptr() } as *const u8;
+        let w = if matches!(crate::relsplit::v(), 1..=3) { self.zero.as_ptr() } else { self.w.as_ptr() } as *const u8;
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
         // SAFETY: the rows are `COLS` bytes each (`Lists`), and the CPU features are checked or the build's.
         unsafe {
@@ -693,7 +693,12 @@ impl State {
         }
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
-        find(b, old, at, new, flip, l, rows);
+        if crate::relsplit::v() == 7 {
+            std::hint::black_box((old as *const Seen, at, flip));
+            (l.n, l.gone) = (0, 0);
+        } else {
+            find(b, old, at, new, flip, l, rows);
+        }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if let Some(t) = unsafe { &mut *(&raw mut crate::relsplit::TRACE) } {
             crate::cold_path();
@@ -714,7 +719,11 @@ impl State {
             if !same[p] {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
-                differences(seen, new, flip, l, rows);
+                if crate::relsplit::v() == 7 {
+                    (l.n, l.gone) = (0, 0);
+                } else {
+                    differences(seen, new, flip, l, rows);
+                }
                 if let Some(t) = unsafe { &mut *(&raw mut crate::relsplit::TRACE) } {
                     t.extend([0xFFFF_FFFD, p as u32, mirror[p] as u32, l.gone as u32, l.n as u32]);
                     t.extend(l.row[p][..l.n].iter().map(|x| x / COLS as u32));
@@ -734,6 +743,9 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
+        if matches!(crate::relsplit::v(), 6 | 7) {
+            return;
+        }
         let (n, gone) = if crate::relsplit::v() == 3 { (0, 0) } else { (self.n, self.gone) };
         let (subs, adds) = self.row[p][..n].split_at(gone);
         // SAFETY: per the caller.
@@ -745,8 +757,11 @@ impl Lists {
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     fn listed(&mut self, rows: &Rows) {
+        if crate::relsplit::v() == 8 {
+            return;
+        }
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
-        let w = if matches!(crate::relsplit::v(), 1 | 2) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
+        let w = if matches!(crate::relsplit::v(), 1..=3) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
         let mask = unsafe { crate::relsplit::MASK };
         for row in &self.row {
             row[self.gone..self.n].iter().for_each(|&at| prefetch(w.wrapping_add((at & mask) as usize)));
@@ -897,7 +912,7 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         lost += (was ^ stays).count_ones() as usize;
         came.add(is ^ stays, new.codes[s], s);
     }
-    if crate::relsplit::v() == 4 {
+    if matches!(crate::relsplit::v(), 4 | 6) {
         (l.n, l.gone) = (0, 0);
         return;
     }
@@ -982,8 +997,9 @@ impl Changes {
         assert!(n <= LIST);
         // Black sees the other colour, and the board turned.
         let seen = [flip[0], flip[1] | 8 << 6];
-        let w = if matches!(crate::relsplit::v(), 1 | 2) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
+        let w = if matches!(crate::relsplit::v(), 1..=3) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
         let mask = unsafe { crate::relsplit::MASK };
+        let no = crate::relsplit::v() == 8;
         // SAFETY: the first `self.n` entries were written, and entry `self.n` is written here, `self.n` being at most 64. A
         // set in them is not empty, and has at most 8 squares, so there is room in the lists.
         unsafe {
@@ -998,7 +1014,7 @@ impl Changes {
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
                     *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
-                    if LOAD {
+                    if LOAD && !no {
                         prefetch(w.wrapping_add((at & mask) as usize));
                     }
                 }
@@ -1171,7 +1187,7 @@ mod fast {
                 crate::cold_path();
                 squares = _mm512_alignr_epi64::<1>(squares, squares);
             }
-            if crate::relsplit::v() == 4 {
+            if matches!(crate::relsplit::v(), 4 | 6) {
                 (l.n, l.gone) = (0, 0);
                 return;
             }

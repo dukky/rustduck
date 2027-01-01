@@ -6,7 +6,8 @@
 use crate::{Board, EngineState};
 
 /// 0 as shipped; 1 rows of zeros, same places; 2 rows of zeros, all in one place; 3 lists worked out, nothing added;
-/// 4 attack sets only; 5 nothing.
+/// 4 attack sets only; 6 those, and the sums not copied; 7 only what changed on the board (the search works out its maps);
+/// 5 nothing (likewise); 8 as shipped but no row requested ahead.
 pub(crate) static mut V: u32 = 0;
 /// Anded to the places of rows (variant 2: 0).
 pub(crate) static mut MASK: u32 = !0;
@@ -97,7 +98,7 @@ pub(crate) fn run(cmd: &str, board: &mut Board, engine: &mut EngineState) {
                 for k in o {
                     AT = 0;
                     V = which[k];
-                    MASK = if V == 2 { 0 } else { !0 };
+                    MASK = if matches!(V, 2 | 3) { 0 } else { !0 };
                     let (ns, n) = go(fen, board, engine);
                     assert!(n == nodes && AT == evals, "variant {V}: {n} nodes not {nodes}, {AT} evals not {evals}");
                     out += &format!("{i}\t{r}\t{k}\t{V}\t{ns}\t{nodes}\t{evals}\n");
