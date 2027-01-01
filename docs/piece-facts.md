@@ -22,7 +22,7 @@ Set by the coordinator, in the small nets at 256 columns: **the shuffled twin of
 6. Card against CPU trainer after 24 steps at a high rate: all rows, and pairs, files, pieces by themselves; **and among the values that are not zero, at least 90% of the same sign** (the review of `pairs-files` found the old figure weak, as most values there are zero).
 7. Speed, with and without.
 
-## Bars (fixed 19:25 UTC, before the twin, the second seed or anything of this arm was seen)
+## Bars (fixed 19:09 UTC, before the twin, the second seed or anything of this arm was seen)
 
 **Loss** only flags: the usual stop, more than 2% above the control at an epoch's end. Expected on val-g13 at the end: 0.01785 to 0.01795 (0.8 to 1.4% lower; half of the small nets' gain is a guess, as wide nets know part of it: pawn pairs took 0.53 to 0.74% here against 1.26% there).
 
