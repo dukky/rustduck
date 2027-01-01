@@ -1,0 +1,88 @@
+
+== reduced quiets, depth 5+: 12165 nodes, 251702 moves, missed today 2263 (0.90%); nodes holding one 9.4%
+  captures, null window    rescues    667 right   8.1% [6.0, 10.0]  captures sign is 1.00 times as good [1.00, 1.00]  finds 2% of the missed
+  value of the child       rescues    668 right   2.5% [1.3, 3.8]  captures sign is 3.18 times as good [2.18, 5.30]  finds 1% of the missed
+  raw value                rescues    669 right   3.0% [1.8, 4.4]  captures sign is 2.71 times as good [1.71, 4.69]  finds 1% of the missed
+  history                  rescues    667 right   2.7% [1.6, 4.1]  captures sign is 3.00 times as good [1.88, 5.56]  finds 1% of the missed
+  captures, best of node   rescues    667 right   7.0% [5.4, 8.9]  captures sign is 1.15 times as good [0.97, 1.38]  finds 2% of the missed
+  chance                   rescues    669 right   1.0% [0.4, 1.8]  captures sign is 7.74 times as good [4.10, 20.69]  finds 0% of the missed
+  value under alpha         248915 moves (98.9%)  missed 0.87%  beat alpha 0.98%  2 plies deeper 1.07%  probe nodes 3.9
+  over, captures refute       1900 moves (0.8%)  missed 1.32%  beat alpha 1.68%  2 plies deeper 2.05%  probe nodes 5.9
+  over, survives               887 moves (0.4%)  missed 7.55%  beat alpha 37.09%  2 plies deeper 35.96%  probe nodes 3.1
+
+== reduced quiets, depth 5+, truth 2 plies deeper: 12165 nodes, 251702 moves, missed today 2509 (1.00%); nodes holding one 9.9%
+  captures, null window    rescues    667 right   7.9% [6.0, 9.8]  captures sign is 1.00 times as good [1.00, 1.00]  finds 2% of the missed
+  value of the child       rescues    668 right   3.1% [1.7, 4.4]  captures sign is 2.53 times as good [1.74, 3.87]  finds 1% of the missed
+  raw value                rescues    669 right   3.6% [2.2, 5.0]  captures sign is 2.21 times as good [1.41, 3.76]  finds 1% of the missed
+  history                  rescues    667 right   3.7% [2.5, 5.6]  captures sign is 2.12 times as good [1.21, 3.36]  finds 1% of the missed
+  captures, best of node   rescues    667 right   7.0% [5.2, 8.9]  captures sign is 1.13 times as good [1.00, 1.36]  finds 2% of the missed
+  chance                   rescues    692 right   2.5% [1.3, 3.8]  captures sign is 3.23 times as good [1.94, 6.50]  finds 1% of the missed
+  value under alpha         248915 moves (98.9%)  missed 0.97%  beat alpha 0.98%  2 plies deeper 1.07%  probe nodes 3.9
+  over, captures refute       1900 moves (0.8%)  missed 1.68%  beat alpha 1.68%  2 plies deeper 2.05%  probe nodes 5.9
+  over, survives               887 moves (0.4%)  missed 7.44%  beat alpha 37.09%  2 plies deeper 35.96%  probe nodes 3.1
+
+== reduced quiets, depth 3-4: 32723 nodes, 360151 moves, missed today 4308 (1.20%); nodes holding one 7.9%
+  captures, null window    rescues   2598 right   8.3% [7.3, 9.5]  captures sign is 1.00 times as good [1.00, 1.00]  finds 5% of the missed
+  value of the child       rescues   2626 right   3.7% [3.0, 4.3]  captures sign is 2.23 times as good [1.92, 2.69]  finds 2% of the missed
+  raw value                rescues   2608 right   5.3% [4.3, 6.3]  captures sign is 1.56 times as good [1.32, 1.84]  finds 3% of the missed
+  history                  rescues   2599 right   4.2% [3.4, 5.1]  captures sign is 1.96 times as good [1.58, 2.55]  finds 3% of the missed
+  captures, best of node   rescues   2598 right   7.2% [6.1, 8.2]  captures sign is 1.16 times as good [1.09, 1.25]  finds 4% of the missed
+  chance                   rescues   2610 right   1.6% [1.1, 2.1]  captures sign is 5.29 times as good [3.93, 7.75]  finds 1% of the missed
+  value under alpha         353301 moves (98.1%)  missed 1.12%  beat alpha 1.33%  2 plies deeper 1.43%  probe nodes 3.5
+  over, captures refute       3553 moves (1.0%)  missed 1.55%  beat alpha 1.60%  2 plies deeper 3.24%  probe nodes 7.4
+  over, survives              3297 moves (0.9%)  missed 8.49%  beat alpha 50.93%  2 plies deeper 47.41%  probe nodes 2.9
+
+== pruned by count, depth 1 (the truth is the sign itself): 61723 nodes, 1070820 moves, missed today 25225 (2.36%); nodes holding one 19.2%
+  captures, null window    rescues   8502 right  81.3% [80.1, 82.6]  captures sign is 1.00 times as good [1.00, 1.00]  finds 27% of the missed
+  value of the child       rescues   8603 right  30.3% [28.4, 32.0]  captures sign is 2.69 times as good [2.54, 2.85]  finds 10% of the missed
+  raw value                rescues   8629 right  29.3% [27.8, 31.0]  captures sign is 2.77 times as good [2.63, 2.92]  finds 10% of the missed
+  history                  rescues  42895 right   3.1% [2.8, 3.5]  captures sign is 26.13 times as good [23.29, 29.29]  finds 5% of the missed
+  captures, best of node   rescues   8502 right  82.6% [81.5, 84.0]  captures sign is 0.98 times as good [0.98, 0.99]  finds 28% of the missed
+  chance                   rescues   8473 right   3.1% [2.6, 3.6]  captures sign is 25.90 times as good [22.37, 31.33]  finds 1% of the missed
+  value under alpha        1037970 moves (96.9%)  missed 1.44%  beat alpha 1.44%  2 plies deeper 2.40%  probe nodes 3.9
+  over, captures refute      20336 moves (1.9%)  missed 0.67%  beat alpha 0.67%  2 plies deeper 1.01%  probe nodes 6.5
+  over, survives             12514 moves (1.2%)  missed 80.65%  beat alpha 80.65%  2 plies deeper 49.27%  probe nodes 2.3
+
+== pruned by count, depth 2-3: 53265 nodes, 788991 moves, missed today 10160 (1.29%); nodes holding one 11.4%
+  captures, null window    rescues   4497 right  50.7% [49.3, 52.4]  captures sign is 1.00 times as good [1.00, 1.00]  finds 22% of the missed
+  value of the child       rescues   4517 right  19.3% [17.7, 20.7]  captures sign is 2.62 times as good [2.47, 2.84]  finds 9% of the missed
+  raw value                rescues   4557 right  17.4% [16.2, 19.0]  captures sign is 2.91 times as good [2.70, 3.11]  finds 8% of the missed
+  history                  rescues  16369 right   2.0% [1.6, 2.4]  captures sign is 25.79 times as good [21.35, 31.68]  finds 3% of the missed
+  captures, best of node   rescues   4497 right  52.6% [51.1, 54.0]  captures sign is 0.96 times as good [0.95, 0.97]  finds 23% of the missed
+  chance                   rescues   4566 right   1.9% [1.5, 2.5]  captures sign is 26.32 times as good [19.93, 34.35]  finds 1% of the missed
+  value under alpha         769576 moves (97.5%)  missed 0.90%  beat alpha 0.90%  2 plies deeper 1.17%  probe nodes 4.6
+  over, captures refute      12828 moves (1.6%)  missed 0.55%  beat alpha 0.55%  2 plies deeper 1.60%  probe nodes 7.3
+  over, survives              6587 moves (0.8%)  missed 47.96%  beat alpha 47.96%  2 plies deeper 38.41%  probe nodes 2.6
+
+== pruned by futility, depth 2+: 50963 nodes, 1230996 moves, missed today 1266 (0.10%); nodes holding one 2.2%
+  captures, null window    rescues    725 right  64.1% [60.9, 68.0]  captures sign is 1.00 times as good [1.00, 1.00]  finds 37% of the missed
+  value of the child       rescues    725 right  21.7% [18.5, 25.3]  captures sign is 2.96 times as good [2.54, 3.41]  finds 12% of the missed
+  raw value                rescues    730 right  19.6% [16.9, 22.8]  captures sign is 3.27 times as good [2.82, 3.82]  finds 11% of the missed
+  history                  rescues    725 right   1.1% [0.4, 1.9]  captures sign is 58.12 times as good [33.62, 156.82]  finds 1% of the missed
+  captures, best of node   rescues    725 right  64.6% [61.1, 68.0]  captures sign is 0.99 times as good [0.98, 1.01]  finds 37% of the missed
+  chance                   rescues    700 right   0.3% [0.0, 0.8]  captures sign is 224.48 times as good [78.70, 658640226.63]  finds 0% of the missed
+  value under alpha        1227867 moves (99.7%)  missed 0.06%  beat alpha 0.06%  2 plies deeper 0.14%  probe nodes 5.6
+  over, captures refute       2299 moves (0.2%)  missed 0.17%  beat alpha 0.17%  2 plies deeper 0.74%  probe nodes 7.5
+  over, survives               830 moves (0.1%)  missed 63.37%  beat alpha 63.37%  2 plies deeper 53.25%  probe nodes 3.3
+
+== pruned, either, depth 1, truth 2 plies deeper: 92420 nodes, 1898898 moves, missed today 36226 (1.91%); nodes holding one 18.3%
+  captures, null window    rescues  10707 right  51.0% [49.7, 52.2]  captures sign is 1.00 times as good [1.00, 1.00]  finds 15% of the missed
+  value of the child       rescues  10800 right  21.7% [20.6, 22.8]  captures sign is 2.35 times as good [2.24, 2.50]  finds 6% of the missed
+  raw value                rescues  10895 right  21.1% [20.0, 22.2]  captures sign is 2.41 times as good [2.29, 2.55]  finds 6% of the missed
+  history                  rescues  10708 right   3.6% [3.2, 4.0]  captures sign is 14.03 times as good [12.71, 15.97]  finds 1% of the missed
+  captures, best of node   rescues  10707 right  53.0% [51.7, 54.0]  captures sign is 0.96 times as good [0.95, 0.97]  finds 16% of the missed
+  chance                   rescues  10799 right   2.3% [1.9, 2.7]  captures sign is 21.85 times as good [18.33, 26.28]  finds 1% of the missed
+  value under alpha        1857505 moves (97.8%)  missed 1.52%  beat alpha 0.86%  2 plies deeper 1.52%  probe nodes 4.3
+  over, captures refute      26141 moves (1.4%)  missed 0.90%  beat alpha 0.58%  2 plies deeper 0.90%  probe nodes 6.7
+  over, survives             15252 moves (0.8%)  missed 50.66%  beat alpha 81.94%  2 plies deeper 50.66%  probe nodes 2.4
+
+== pruned, either, depth 2+, truth 2 plies deeper: 102793 nodes, 2019987 moves, missed today 13903 (0.69%); nodes holding one 8.0%
+  captures, null window    rescues   5205 right  41.8% [40.6, 43.1]  captures sign is 1.00 times as good [1.00, 1.00]  finds 16% of the missed
+  value of the child       rescues   5275 right  16.0% [14.7, 17.4]  captures sign is 2.61 times as good [2.41, 2.79]  finds 6% of the missed
+  raw value                rescues   5261 right  14.8% [13.8, 16.0]  captures sign is 2.82 times as good [2.65, 3.00]  finds 6% of the missed
+  history                  rescues   5206 right   1.1% [0.8, 1.5]  captures sign is 36.87 times as good [28.84, 49.65]  finds 0% of the missed
+  captures, best of node   rescues   5205 right  43.5% [42.0, 45.0]  captures sign is 0.96 times as good [0.95, 0.97]  finds 16% of the missed
+  chance                   rescues   5174 right   1.1% [0.7, 1.4]  captures sign is 39.31 times as good [29.02, 57.50]  finds 0% of the missed
+  value under alpha        1997443 moves (98.9%)  missed 0.54%  beat alpha 0.38%  2 plies deeper 0.54%  probe nodes 5.3
+  over, captures refute      15127 moves (0.7%)  missed 1.47%  beat alpha 0.50%  2 plies deeper 1.47%  probe nodes 7.4
+  over, survives              7417 moves (0.4%)  missed 40.07%  beat alpha 49.68%  2 plies deeper 40.07%  probe nodes 2.7
