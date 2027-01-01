@@ -33,6 +33,8 @@ const _: () = assert!(!ON || pairs::FACTS, "net/rel.bin: facts of pieces go with
 /// side and kind, says in the first four that at least one such piece reaches `n` squares, then at least two, three.
 const N: usize = 15;
 const PLANES: usize = 3;
+/// For prices only: which sets are worked out (`MEN_SETS`: 1 kings, 2 mobility, 4 loose pieces, added up; all without it); the values are right only with rows of zeros.
+const SETS: u8 = match option_env!("MEN_SETS") { Some(s) => s.as_bytes()[0] - b'0', None => 7 };
 pub(super) type Bits = [u64; if ON { N } else { 0 }];
 pub(super) const NONE: Bits = [0; if ON { N } else { 0 }];
 /// The sums of a ply.
@@ -84,6 +86,9 @@ pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
                 let a = s.att[x.trailing_zeros() as usize];
                 x &= x - 1;
                 all |= a;
+                if SETS & 2 == 0 {
+                    continue;
+                }
                 let n = 1u32 << (a & free).count_ones();
                 planes[2] |= planes[1] & n;
                 planes[1] |= planes[0] & n;
@@ -97,6 +102,7 @@ pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
     let mut loose = 0u64;
     for c in 0..2 {
         let (k, foe) = (king[c], &hit[1 - c]);
+        if SETS & 1 != 0 {
         let ring = hit[c][5] & all[1 - c];
         let weak = ring & !men[c] & !hit[c][0];
         let open = (bishop_attacks(k, pawns) | rook_attacks(k, pawns)).count_ones() / 2;
@@ -106,6 +112,10 @@ pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
         let checks = [knight_attacks(k) & foe[1], d & foe[2], r & foe[3], (d | r) & foe[4]];
         let checks = checks.iter().enumerate().fold(0, |w, (i, m)| w | ((m & safe != 0) as u64) << i);
         s.men[c] = 1 << ring.count_ones() | 1 << (9 + weak.count_ones()) | 1 << (18 + open.min(15)) | checks << 34;
+        }
+        if SETS & 4 == 0 {
+            continue;
+        }
         let (bare, minor) = (all[1 - c] & !all[c], foe[0] | foe[1] | foe[2]);
         for (k, lesser) in [0, foe[0], foe[0], minor, minor | foe[3]].into_iter().enumerate() {
             for (i, m) in [bare, lesser].into_iter().enumerate() {
