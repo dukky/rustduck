@@ -2,6 +2,28 @@
 
 Tests the proposal of `quiet-survivors-2027-01-01.md`. Branch `quiet-survivors-0101`; the rule is in `src/survive.rs`, off by default (bench 134095), without any oracle code. Tools in `research/quiet-survivors-0101/`.
 
+## Answer so far (1 January, 19:30 UTC)
+**Keeping one pruned quiet that survives the captures (K) is worth about 25 Elo at fixed nodes, and this does not shrink with depth. On the clock the first gated form gives nothing yet: it kept about half of the gain and cost 5 to 6% of the time.** The bet stands or falls with the gate.
+
+| arm | nodes a move | games | Elo, 95% by pair | where |
+|---|---|---|---|---|
+| **K, all nodes counted** | 25,000 | 4,000 | **+25.4 [19.2, 31.6]** | OpenBench 235 |
+| **K, all nodes counted** | 100,000 | 1,264, still playing | **+24.8 [14.9, 34.7]** | 242 |
+| control S: as many kept, chosen by the child's value | 25,000 | 4,000 | +12.6 [6.4, 18.8] | 236 |
+| control T: captures asked, answer ignored | 25,000 | 2,000 | -7.3 [-16.0, 1.4] | 237 |
+| K, probes free | 25,000 | 800 | +33.1 [19.5, 46.8] | madrid |
+| R (one ply back) / W (bonus taken away) | 25,000 | 600 each | +3.5 [-12.9, 19.9] / +4.6 [-12.1, 21.4] | madrid |
+| gated K, margin 30, all counted | 25,000 | 3,000 in three sets | +14.6, +8.7, +14.6, each about +-12.5 | madrid |
+| margin 15 | 25,000 | 3,000 | +3.1, +21.2, +9.4 | madrid |
+| margin 0 | 25,000 | 2,180 | +10.8, +16.3, +19.3 (180 games) | madrid |
+| margin 15 on the clock, 10+0.1 | - | 884, still playing | -4.7 [-16.3, 6.9] | 241 |
+
+- K beats both controls: half of it is the captures' answer (K minus S +13, interval about +-9), not just keeping more moves. The bar of "no leap" (upper end under +15) is not met; what it is worth in play depends on the price.
+- The three margins cannot be told apart (all near +12); margin 0 is the cheapest. So margin 15 on the clock was not the best choice.
+- **Where the time went**, instructions a node over 60 positions of 300,000 nodes against main (steady to 0.1%): the switches 0.7%, sorting out refused moves and the table 1.3%, the questions 2.1% (margin 0), 5.1% (15), 8% (30). One question is about 5,000 instructions: the net.
+- **Better gate, offline** (2.0M pruned quiets, 6,590 worth keeping, half to fit, half to read). Found at 3% and 5% asked: static value + gain 27 and 37%; without losing exchanges 33 and 40%; with escape and new attack 34 and 47%; boosted trees on all signs 40 and 51%. A gain by from-to or by the previous move adds nothing. At depth 4 and more: 12 of 119,000 worth keeping, so the rule ends at depth 3.
+- **Next form:** `keep-survivor-0101`, constants instead of switches, the better gate: 4.0% more instructions than main in all, 42% of the good ones found against 37% at margin 0. Its bar is in docs/keep-survivor.md there.
+
 # Rules, written before any result (1 January, 14:15 UTC)
 
 ## Criticism of the proposal
