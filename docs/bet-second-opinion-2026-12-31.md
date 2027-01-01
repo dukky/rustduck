@@ -69,5 +69,8 @@ From `settling-disagreements-2026-12-31.md` (54252d81). Own verdict; A and B are
 - Controls: tie-breaker shuffled within phase and score bands; `noise` as scout, tie-breaker or both; main at 25,000 as scout. Reported: repairs and spoiled moves of 5 points or more that both judges see. Planted: Stockfish and Gaia as the pair.
 - Other pairs of own programs are exploratory.
 
-**Added to B, 1 January 00:00 UTC, after the first 2,600 decisions' moves were counted (0.3 to 1.3% of them change the final move, the ±1 disturbance changes 4 to 9%), before any was judged:** the disturbance touches thousands of evaluations and is no fair floor for one decision. A third run gives a neutral touch of *one* decision:
+**Added to B, 31 December 23:47 UTC, after the first 2,600 decisions' moves were counted (0.3 to 1.3% of them change the final move, the ±1 disturbance changes 4 to 9%), before any was judged:** the disturbance touches thousands of evaluations and is no fair floor for one decision. A third run gives a neutral touch of *one* decision:
 its default search done twice (tables and histories are touched, nothing is decided). The registered floor is still reported.
+
+**Second stage of B, fixed 1 January 00:20 UTC, after the first 11,792 decisions were judged** (reproducible part not clear of zero, too few events to say): every decision of the two passes whose arms changed the final move, and 900 of the others at random, are run again with ten fresh seeds, weighted back to all decisions.
+Readings 2, 3 and 5 are then taken from the fresh seeds only (choose by five, score by the other five). Reading 5 against the loss of 1.585: if even the plain sum over all decisions of a search, its upper end, is under 10% of that loss, single decisions of this kind are not worth a learner.
