@@ -2592,6 +2592,8 @@ fn cmd_eval(args: &[String]) {
     let mut kl = NO_BUCKETS;
     let mut threads = threads_default();
     let mut best_scale = false;
+    // `--blocks F`: the summed loss at the best scale of each 512 positions in a row (f64), for paired intervals.
+    let mut blocks = None::<PathBuf>;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -2602,6 +2604,8 @@ fn cmd_eval(args: &[String]) {
             "--lambda" => lambda = it.next().unwrap().parse().unwrap(),
             "--threads" => threads = it.next().unwrap().parse().unwrap(),
             "--best-scale" => best_scale = true,
+            "--blocks" => blocks = Some(PathBuf::from(it.next().unwrap())),
+            "--oracle" => ORACLE.store(true, std::sync::atomic::Ordering::Relaxed),
             other => panic!("unknown option {other}"),
         }
     }
@@ -2614,7 +2618,7 @@ fn cmd_eval(args: &[String]) {
     }
     println!("val positions {} loss {:.6} mean|eval| {:.1}cp", val.len(), l, e);
     if best_scale {
-        let (f, lf) = best_scale_loss(&p, sh, kl, &val, lambda, threads);
+        let (f, lf) = best_scale_blocks(&p, sh, kl, &val, lambda, threads, blocks.as_deref());
         println!("best scale x{f:.4}: loss {lf:.6} mean|eval| {:.1}cp", e * f);
     }
 }
@@ -2623,6 +2627,13 @@ fn cmd_eval(args: &[String]) {
 /// as `rescale --factor f` does up to rounding), and that loss. Comparing
 /// nets at their own best scale measures quality with scale profiled out.
 fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize) -> (f64, f64) {
+    best_scale_blocks(p, sh, kl, val, lambda, threads, None)
+}
+/// `eval --oracle`: what `--plant-at` adds to the target is added to the net's output too.
+static ORACLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn best_scale_blocks(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize, blocks: Option<&Path>) -> (f64, f64) {
+    let oracle = if ORACLE.load(std::sync::atomic::Ordering::Relaxed) { discover::PLANT.get() } else { None };
     let chunk = val.len().div_ceil(threads.max(1));
     let ot: Vec<(f32, f32)> = std::thread::scope(|sc| {
         let hs: Vec<_> = val
@@ -2633,7 +2644,7 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
                     part.iter()
                         .map(|r| {
                             let s = decode(r, lambda, sh.buckets, false, kl);
-                            (forward(p, sh, &s, &mut acc), s.target)
+                            (forward(p, sh, &s, &mut acc) + oracle.map_or(0.0, |&q| discover::planted(r, q)), s.target)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -2661,6 +2672,10 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
         }
     }
     let f = (a + b) / 2.0;
+    if let Some(path) = blocks {
+        let sums = ot.chunks(512).map(|c| c.iter().map(|&(o, t)| ((sigmoid((o as f64 * f) as f32) - t) as f64).powi(2)).sum::<f64>());
+        std::fs::write(path, sums.flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    }
     (f, loss(f))
 }
 
@@ -3735,6 +3750,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "rights" => hot::cmd_rights(rest),
         "sieve" => discover::cmd_sieve(rest),
         "pick" => discover::cmd_pick(rest),
+        "heads" => discover::cmd_heads(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }

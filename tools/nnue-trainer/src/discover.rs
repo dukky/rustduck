@@ -630,6 +630,22 @@ pub fn cmd_pick(args: &[String]) {
     println!("chosen: {} facts, {:.4e} a case -> {}", taken.iter().filter(|&&x| x).count(), total[0], o.out);
 }
 
+/// `heads IN OUT KING-BUCKETS count|twice`: a net of 8 heads as one of 16 that plays the same: split further by number of men, or
+/// all eight twice (`--heads wings|rams`).
+pub fn cmd_heads(a: &[String]) {
+    let (p, sh) = load_net(Path::new(&a[0]), 8, KingLayout::by_name(&a[2]).kb());
+    let of = |b: usize| if a[3] == "count" { b / 2 } else { b % 8 };
+    let mut q = p[..sh.out_w()].to_vec();
+    (0..16).for_each(|b| q.extend(&p[sh.out_w() + of(b) * 2 * sh.h..][..2 * sh.h]));
+    (0..16).for_each(|b| q.push(p[sh.out_b() + of(b)]));
+    (0..16).for_each(|b| q.extend(&p[sh.head_off() + of(b) * sh.head_len()..][..sh.head_len()]));
+    let s16 = Shape { buckets: 16, ..sh };
+    assert_eq!(q.len(), s16.file_len());
+    let mut all = quantize(&[q, vec![0.0; s16.len() - s16.file_len()]].concat(), s16);
+    all.truncate(s16.file_bytes());
+    std::fs::write(&a[1], all).unwrap();
+}
+
 const _: () = assert!(PAIRS * 3 == CTRL);
 
 #[cfg(test)]
