@@ -153,3 +153,24 @@ The first 14 hours on one small server are cheap and the remaining jobs answer r
 If the single families come out no better than the rivals, stop. Against known alternatives (pawn pairs, already passed at +6.2 on the clock, and through-blocker rows), this is a side bet and should cost no card time yet.
 
 **My odds (guesses):** an input not already on our list, worth 3 Elo or more on the clock: **8%**. Something worth a 1/10-scale arm: 30%.
+
+---
+
+# Part 3: predictions against trained nets (1 January, 15:10 UTC)
+
+**Can't tell whether the method beats simple rivals.** By the author's rule (a higher rank correlation than each rival on the ten) it is not closed; nothing is shown on the seven families that were blind.
+
+Order of events: judging column fixed in 28788b17 (08:44), rivals and rule in 77c26591 (12:48), raw fits in 33006ee5 (13:49), predictions in 13ab11cb (15:07), comparison after that (`compare.py`). Truth: stage 1 of `cheap-inputs-0101`, 128 columns, 100 million positions, committed 08:27.
+**The truth has no controls of its own:** each arm is compared with its base net, one seed, no shuffled twin at 128 columns.
+
+| Rank correlation with the gain on H (chance of as much by luck, one-sided) | ten | seven blind |
+|---|---|---|
+| method, `B_raw_H` | **+0.75** (0.009), bootstrap 0.12 to 0.99 | **+0.25** (0.30), bootstrap -0.67 to 0.83 |
+| active facts | +0.28 (0.22) | -0.18 |
+| rows | +0.12 (0.38) | -0.58 |
+| rows times columns | +0.22 (0.26) | -0.58 |
+
+On V: method 0.74 and 0.25. Method less best rival (active facts), ten: [-0.58, +1.33]. Without relations, which start from another net: 0.65 on nine. Less the twin: 0.55 on ten, -0.11 on seven.
+The three known families are ranked 1, 2, 3, rightly, and carry the result. Shaking the truth by 0.1 point, as one seed might, moves the seven between -0.21 and +0.54.
+
+**Related positions:** yes, the fits suffer. They read whole games, every position (stride 1), 30 million; the twin of the relations loses 0.70%, which is learning by heart. The truth nets read the same files the same way, so agreement between the two cannot show this fault. The sieve takes one position in eight and is affected less.
