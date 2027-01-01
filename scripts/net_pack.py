@@ -33,7 +33,8 @@ REL_MAGIC = b"RDRL"
 REL_ROWS = 75040
 XRAY_ROWS = 55296
 PAIR_ROWS = {"near": 906, "files": 1488}
-KINDS = {REL_ROWS + x + n + f: (REL_ROWS + x, n) for x in (0, XRAY_ROWS) for n in (0, *PAIR_ROWS.values()) for f in (0, 72)}
+FILE_ROWS = 72
+KINDS = {REL_ROWS + x + n + f: (REL_ROWS + x, n) for x in (0, XRAY_ROWS) for n in (0, *PAIR_ROWS.values()) for f in (0, FILE_ROWS)}
 REL_ROW_COUNTS = tuple(KINDS)
 assert len(KINDS) == 12
 REL_WIDTHS = (256, 512)
@@ -42,6 +43,9 @@ REL_WIDTHS = (256, 512)
 THREAT_ROWS = 14616
 DIRECT_AT = 2 * 16 * (768 + 1048)
 DIRECT_BYTES = 2 * 16 * 2 * PAIR_ROWS["near"]
+# In the header's byte of column numbers: the facts of files lie on the columns that relations and pairs leave (--hot-side
+# right), not on the relations'. Their number does not show it, and an engine that took the wrong side would play on.
+FILES_BEHIND = 8
 REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, columns of pawn pairs / 32 (0: all) + 16 x the same of triples through a blocker, columns, rows, Adler-32 of the net and the rows
 
 
@@ -59,9 +63,27 @@ def only_first(rows, half, n, what):
     return n // 32
 
 
-def rows_to_engine(raw, net, direct=b"", pair_cols=256, xray_cols=256):
+def files_side(rows, half, pair_cols, side):
+    """The header's mark for the 72 rows of facts of files; `side`: the trainer's --hot-side, left if it was not given."""
+    if side not in ("left", "right"):
+        raise ValueError("facts of files beside pawn pairs: say on which columns (--files-side left|right, the trainer's --hot-side)")
+    near = any(any(rows[i : i + pair_cols]) for i in range(0, len(rows), half))
+    far = any(any(rows[i + pair_cols : i + half]) for i in range(0, len(rows), half))
+    if side == "left":
+        if far and not near:
+            raise ValueError(f"facts of files: nothing on the first {pair_cols} columns of each half, so trained with --hot-side right")
+        return 0
+    if pair_cols == 256:
+        raise ValueError("facts of files on the right need pawn pairs on 64 or 128 columns, which leave them some")
+    if near:
+        raise ValueError(f"facts of files on the first {pair_cols} columns of each half, which are the pawn pairs'")
+    return FILES_BEHIND
+
+
+def rows_to_engine(raw, net, direct=b"", pair_cols=256, xray_cols=256, files=None):
     """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes); behind them
-    `direct_rows`, if any. `pair_cols`, `xray_cols`: the trainer's --pair-cols and --xray-cols."""
+    `direct_rows`, if any. `pair_cols`, `xray_cols`, `files`: the trainer's --pair-cols, --xray-cols and
+    --hot-side."""
     shape = [(n, c) for n in REL_ROW_COUNTS for c in REL_WIDTHS if len(raw) == 2 * n * c]
     if not shape:
         raise ValueError(f"{len(raw)} bytes are not {' or '.join(map(str, REL_ROW_COUNTS))} relation rows of {' or '.join(map(str, REL_WIDTHS))} i16")
@@ -82,6 +104,8 @@ def rows_to_engine(raw, net, direct=b"", pair_cols=256, xray_cols=256):
         narrow = only_first(v[first * cols : (first + n) * cols], cols // 2, pair_cols, "pawn pairs")
     if first > REL_ROWS and xray_cols != 256:
         narrow |= only_first(v[REL_ROWS * cols : first * cols], cols // 2, xray_cols, "triples through a blocker") << 4
+    if count > first + n and (n or files is not None):
+        narrow |= files_side(v[(first + n) * cols :], cols // 2, pair_cols if n else 256, files)
     return REL_HEADER.pack(REL_MAGIC, 1, narrow, cols, count, zlib.adler32(body, zlib.adler32(net))) + body
 
 
@@ -89,8 +113,10 @@ def rows_to_trainer(rows, net):
     """The reverse; checks that they belong to `net`."""
     magic, version, narrow, cols, n, check = REL_HEADER.unpack_from(rows)
     body = rows[REL_HEADER.size:]
-    if (magic, version) != (REL_MAGIC, 1) or not {narrow & 15, narrow >> 4} <= {0, 2, 4} or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
+    if (magic, version) != (REL_MAGIC, 1) or not {narrow & 7, narrow >> 4} <= {0, 2, 4} or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
         raise ValueError("not a file of relation rows")
+    if narrow & FILES_BEHIND and (n == sum(KINDS[n]) or not narrow & 7):
+        raise ValueError("facts of files marked as behind narrow pawn pairs, but the file lacks one of them")
     if zlib.adler32(body, zlib.adler32(net)) != check:
         raise ValueError("these relation rows belong to another net")
     v = array.array("h", array.array("b", body[: n * cols]))
@@ -136,6 +162,7 @@ def main():
     ap.add_argument("--rel", help="write the relation rows here, not behind the net (empty file: there are none)")
     ap.add_argument("--pair-cols", type=int, default=256, help="of a net trained with this switch")
     ap.add_argument("--xray-cols", type=int, default=256, help="of a net trained with this switch")
+    ap.add_argument("--files-side", choices=("left", "right"), help="of a net with pawn pairs and the facts of files: the trainer's --hot-side (left if that was not given)")
     ap.add_argument("--direct", metavar="THR", help="the trainer's `.thr` file of a net trained with --pawns-direct: its rows follow the relation rows")
     a = ap.parse_args()
     try:
@@ -149,7 +176,7 @@ def main():
         rel = b""
         if rows is not None and not a.unpack:
             try:
-                rel = rows_to_engine(rows, net, direct_rows(open(a.direct, "rb").read()) if a.direct else b"", a.pair_cols, a.xray_cols)
+                rel = rows_to_engine(rows, net, direct_rows(open(a.direct, "rb").read()) if a.direct else b"", a.pair_cols, a.xray_cols, a.files_side)
             except ValueError as e:
                 sys.exit(f"{a.src}: {e}")
         with open(a.dst, "wb") as f:

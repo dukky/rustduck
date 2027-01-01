@@ -3,7 +3,7 @@
 (same evaluations: the time they take) or of random values (checks); with --xray N also rows for triples through one blocker, random up to N (0: zeros). Run from the
 repository root.
 
-    python3 scripts/diag/pawn-pairs/make_net.py OUT [--most N] [--set near|files|none] [--cols N] [--xray N [--xray-cols N]] [--trainer]
+    python3 scripts/diag/pawn-pairs/make_net.py OUT [--most N] [--set near|files|none] [--cols N] [--xray N [--xray-cols N]] [--files N [--files-side left|right]] [--trainer]
 
 OUT is one file for EvalFile or `make EVALFILE=`; with --trainer the trainer's two files, OUT and OUT.rel."""
 import argparse, array, os, random, sys
@@ -20,6 +20,8 @@ ap.add_argument("--set", choices=("near", "files", "none"), default="near")
 ap.add_argument("--trainer", action="store_true")
 ap.add_argument("--xray", type=int, metavar="N", help="rows for triples through one blocker, up to N")
 ap.add_argument("--xray-cols", type=int, default=256, help="how many of the relations' 256 columns of each half they have values on")
+ap.add_argument("--files", type=int, metavar="N", help="rows for the facts of files, up to N")
+ap.add_argument("--files-side", choices=("left", "right"), default="left", help="the trainer's --hot-side: on the relations' columns, or behind the first --cols of the others")
 a = ap.parse_args()
 net = open("net/nnue.bin", "rb").read()
 # The relations' alone: the embedded net may have been made here.
@@ -35,6 +37,10 @@ if a.xray is not None:
     rel += array.array("h", (few.randint(-a.xray, a.xray) if i % 256 < a.xray_cols else 0 for i in range(size)) if a.xray else bytes(2 * size)).tobytes()
 if not a.direct:
     rel += new
+if a.files is not None:
+    assert not a.direct and (a.files_side == "left" or a.set != "none" and a.cols < 256)
+    third, first = random.Random(3), a.cols if a.files_side == "right" else 0
+    rel += array.array("h", (third.randint(-a.files, a.files) if a.files and i % 256 >= first else 0 for i in range(net_pack.FILE_ROWS * 512))).tobytes()
 if a.trainer:
     # The plain form: the trainer takes a compact net only without relations.
     assert net[:4] == net_pack.MAGIC and not any(net[5:8])
@@ -47,4 +53,4 @@ if a.trainer:
         t[net_pack.DIRECT_AT : net_pack.DIRECT_AT + len(new)] = new
         open(a.out + ".thr", "wb").write(t)
 else:
-    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b"", 256 if a.direct or a.set == "none" else a.cols, a.xray_cols))
+    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b"", 256 if a.direct or a.set == "none" else a.cols, a.xray_cols, a.files_side if a.files is not None else None))
