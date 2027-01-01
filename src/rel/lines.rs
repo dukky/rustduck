@@ -11,6 +11,8 @@ use super::{Extra, Line, Seen, WORDS};
 use crate::bitboard::BoardBB;
 use crate::hugemem::HugeBuf;
 
+/// `LINES=4`: as 1, for rows of values to +-63, whose differences fit a byte.
+const SMALL: bool = FORM == 4;
 const FORM: u8 = match option_env!("LINES") {
     Some(s) => s.as_bytes()[0] - b'0',
     None => 0,
@@ -516,7 +518,7 @@ impl Table {
     #[inline(always)]
     pub(super) unsafe fn both(&self, list: &mut List, sum: *mut [Extra; 2]) {
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-        if FORM == 1 {
+        if FORM == 1 || SMALL {
             let n = list.n;
             list.of[n..n + 4].fill([0; 2]);
             let of = &list.of[..n.next_multiple_of(4)];
@@ -525,16 +527,27 @@ impl Table {
                 use std::arch::x86_64::*;
                 let w = (self.w.as_ptr() as *const u8).add(lane);
                 let zero = _mm256_setzero_si256();
-                let (mut all, mut hi) = ([zero; 4], [zero; 4]);
+                let (mut all, mut hi, low) = ([zero; 4], [zero; 4], _mm256_set1_epi16(128));
                 for four in of.chunks_exact(4) {
                     for &[out, into] in four {
                         for q in 0..4 {
                             let l = |r: u32| _mm256_load_si256(w.add(W * half(r, q / 2) as usize + 32 * (q % 2)) as *const __m256i);
                             let (o, i) = (l(out), l(into));
+                            if SMALL {
+                                // In bytes: the low one of each word 128 too large, which makes it a plain number.
+                                let d = _mm256_xor_si256(_mm256_sub_epi8(i, o), low);
+                                all[q] = _mm256_add_epi16(all[q], d);
+                                hi[q] = _mm256_add_epi16(hi[q], _mm256_srai_epi16::<8>(d));
+                                continue;
+                            }
                             all[q] = _mm256_add_epi16(all[q], _mm256_sub_epi16(i, o));
                             hi[q] = _mm256_add_epi16(hi[q], _mm256_sub_epi16(_mm256_srai_epi16::<8>(i), _mm256_srai_epi16::<8>(o)));
                         }
                     }
+                }
+                if SMALL {
+                    let more = _mm256_set1_epi16((128 * of.len()) as i16);
+                    all.iter_mut().for_each(|a| *a = _mm256_sub_epi16(*a, more));
                 }
                 for q in 0..4 {
                     for (k, v) in [_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), hi[q]].into_iter().enumerate() {
