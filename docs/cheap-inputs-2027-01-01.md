@@ -274,3 +274,19 @@ Hit rate per evaluation of the net in real searches: `bench 14` (917,504 evaluat
 The price of the form now in the engine (in the pawn pairs' table, branch `pairs-xray-0101`) is the other agent's to measure; the rule is applied in full when it is known.
 The two seeds differ by 0.02 on H and 0.3 on V: H, with four times the positions, is the steadier of the two.
 The remaining 512-column nets (second seeds, twin of `files-M`) were dropped: `madrid` was needed for another study.
+
+### Verdict on file facts beside narrow pawn pairs (`files-R`): the rule is met, an arm on the card follows
+
+| | |
+|---|---|
+| Gain over `pairs4`, 256 columns, two seeds (H / V) | 0.53 / 0.86% |
+| Worth at equal nodes, pawn pairs = 16.1 | about +7 (H), +9 (V) |
+| Time, measured by the agent of `pairs-xray-0101` on another server (AVX2, whole-game positions, two builds; `docs/pairs-files.md` there) | pairs alone +3.6 to +4.4%, with file facts +7.1 to +7.3% over main: **about 3.3%, or 3.6 Elo** |
+| Left | **about +3 to +5 Elo** |
+
+Limits, so that nobody takes this for more than a ticket to the arm:
+- The worth is a share of loss in nets of 256 columns turned into Elo by one known gain (pawn pairs). Loss foretells Elo loosely; a factor of 2 either way is possible, and at half the worth nothing is left.
+- The bar of section 4 (under 2% of time) is **not** met. The coordinator's later rule (worth above cost) is; it was written before these nets were looked at.
+- The shuffled twin has one seed at each of two widths. At 512 columns it gained 0.08 / 0.14, so up to a seventh of the gain may be no knowledge about pawns at all.
+- The price is a difference of two prices of some points' spread, on AVX2 only; AVX-512 is not measured.
+- Nothing was tested at full width. The games of the arm `pf-s2` at 1/10 scale decide.
