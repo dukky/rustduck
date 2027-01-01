@@ -32,6 +32,8 @@ pub struct Ap {
     gm: DBuf<f32>,
     gv: DBuf<f32>,
     gn: DBuf<u32>,
+    /// Step that each group row last took.
+    glast: DBuf<u32>,
     grp: DBuf<u32>,
     gl: DBuf<[u32; 2]>,
     ml: DBuf<u32>,
@@ -56,6 +58,8 @@ pub struct Ap {
     /// `--ap-ridge`: sums of squared slopes, and the running mean with the pull (`ap_pull`).
     sq: DBuf<f32>,
     ridge: DBuf<f32>,
+    /// The host's own account for the checks, if every batch is checked: running mean, last steps of rows and groups.
+    own: Option<(f64, Vec<u32>, Vec<u32>)>,
 }
 /// What a check needs from before the step.
 struct Before {
@@ -69,6 +73,7 @@ struct Before {
     gv: Vec<f32>,
     gn: Vec<u32>,
     stamp: Vec<u32>,
+    glast: Vec<u32>,
     ridge: Vec<f32>,
 }
 fn sync(st: Handle) {
@@ -125,6 +130,7 @@ impl Ap {
             gm: DBuf::new(gr * wd),
             gv: DBuf::new(gr * wd),
             gn: DBuf::new(gr),
+            glast: DBuf::new(gr),
             ng: gl.len().saturating_sub(1),
             grp: up(&grp),
             gl: up(&gl),
@@ -145,6 +151,7 @@ impl Ap {
             lr: 0.0,
             sq: DBuf::new((2 * b).div_ceil(256)),
             ridge: DBuf::new(2),
+            own: (std::env::var("NNUE_CUDA_AP_CHECK").is_ok_and(|v| v == "1")).then(|| (0.0, vec![0; rows], vec![0; gr])),
             every: std::env::var("NNUE_CUDA_AP_CHECK").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         };
         eprintln!("nnue-trainer-cuda: all pairs: {rows} rows of {wd}, {} groups", s.ng);
@@ -170,7 +177,7 @@ impl Ap {
         self.off[si].up_async(&self.hoff[si], 2 * ss.len() + 1, cs);
     }
     fn check(&self) -> bool {
-        self.every > 0 && self.step % self.every == 1 % self.every
+        self.every > 0 && (self.every == 1 || self.step % self.every == 1)
     }
 
     /// The batch's rows, and their sums added to `acc`. Before `forward2`, after `rel_forward`.
@@ -192,7 +199,7 @@ impl Ap {
         launch(self.f.merge, ((most * wd).div_ceil(256) as u32, 1), 256, st, &[P(nu), P(self.used.ptr), P(self.p.ptr), null(self.grp.ptr, shared), P(self.gp.ptr), P(self.w.ptr), I(wd as i32)]);
         let before = self.check().then(|| {
             sync(st);
-            Box::new(Before { acc: all(acc), p: all(&self.p), m: all(&self.m), v: all(&self.v), n: all(&self.n), gp: all(&self.gp), gm: all(&self.gm), gv: all(&self.gv), gn: all(&self.gn), stamp: all(&self.stamp), ridge: all(&self.ridge) }) as Box<dyn std::any::Any>
+            Box::new(Before { acc: all(acc), p: all(&self.p), m: all(&self.m), v: all(&self.v), n: all(&self.n), gp: all(&self.gp), gm: all(&self.gm), gv: all(&self.gv), gn: all(&self.gn), stamp: all(&self.stamp), glast: all(&self.glast), ridge: all(&self.ridge) }) as Box<dyn std::any::Any>
         });
         launch(self.f.forward, ((2 * n * wd / 4).div_ceil(256) as u32, 1), 256, st, &[P(off), I(np), P(self.list.ptr), P(self.w.ptr), P(acc.ptr), I(h as i32), I(self.c as i32), I(self.at as i32)]);
         before
@@ -220,7 +227,7 @@ impl Ap {
             &[P(nu), P(self.used.ptr), P(self.occ.ptr), P(dacc.ptr), P(self.p.ptr), P(self.m.ptr), P(self.v.ptr), P(self.n.ptr), null(self.grp.ptr, shared), P(self.gp.ptr), P(self.g.ptr), P(self.stamp.ptr), I(self.step as i32), F(lr), F(1.0 / n as f32), I(h as i32), I(self.c as i32), I(self.at as i32), null(self.ridge.ptr, ridge)],
         );
         if shared {
-            launch(self.f.group, ((self.ng * wd).div_ceil(256) as u32, 1), 256, st, &[P(self.gl.ptr), I(self.ng as i32), P(self.ml.ptr), P(self.stamp.ptr), I(self.step as i32), P(self.g.ptr), P(self.gp.ptr), P(self.gm.ptr), P(self.gv.ptr), P(self.gn.ptr), F(lr), I(wd as i32)]);
+            launch(self.f.group, ((self.ng * wd).div_ceil(256) as u32, 1), 256, st, &[P(self.gl.ptr), I(self.ng as i32), P(self.ml.ptr), P(self.stamp.ptr), I(self.step as i32), P(self.g.ptr), P(self.gp.ptr), P(self.gm.ptr), P(self.gv.ptr), P(self.gn.ptr), F(lr), I(wd as i32), P(self.glast.ptr), null(self.ridge.ptr, ridge)]);
         }
     }
 
@@ -259,7 +266,7 @@ impl Ap {
         eprintln!("ap-check step {}: {facts} facts agree, forward differs by {worst:.2e} of {top:.2e}", self.step);
         assert!(worst < 2e-3, "ap-check: forward");
     }
-    pub fn check_back(&self, before: Box<dyn std::any::Any>, recs: &[Rec], dacc: &DBuf<f32>, h: usize, lr: f32, st: Handle) {
+    pub fn check_back(&mut self, before: Box<dyn std::any::Any>, recs: &[Rec], dacc: &DBuf<f32>, h: usize, lr: f32, st: Handle) {
         let mut b = *before.downcast::<Before>().unwrap();
         sync(st);
         let (d, o, wd) = (all(dacc), ap::opt(), 2 * self.c);
@@ -287,13 +294,20 @@ impl Ap {
                 }
             }
             let now = sum / (2 * recs.len() * wd) as f64;
-            let mean = if self.step == 1 { now } else { 0.99 * b.ridge[0] as f64 + 0.01 * now };
+            let before = self.own.as_ref().map_or(b.ridge[0] as f64, |o| o.0);
+            let mean = if self.step == 1 { now } else { 0.99 * before + 0.01 * now };
+            if let Some(o) = &mut self.own {
+                o.0 = mean;
+            }
             pull = (mean * ap::pull_by() as f64) as f32;
             let got = all(&self.ridge);
             eprintln!("ap-check step {}: hold-back {:.6e}, host {pull:.6e}", self.step, got[1]);
             assert!(pull > 0.0 && (got[1] - pull).abs() <= 1e-4 * pull, "ap-check: hold-back");
+            assert!((got[0] as f64 - mean).abs() <= 1e-4 * mean, "ap-check: running mean {} {mean}", got[0]);
         }
         let mut gg: std::collections::BTreeMap<u32, Vec<f32>> = Default::default();
+        // The same rows without the hold-back: they must lie apart, or the check could not see it.
+        let mut free = (b.p.clone(), b.gp.clone());
         for (&r, g) in &g {
             let g: Vec<f32> = g.iter().map(|x| (x * inv) as f32).collect();
             let at = r as usize * wd..(r as usize + 1) * wd;
@@ -302,13 +316,35 @@ impl Ap {
                 gg.entry(k as u32).or_insert_with(|| vec![0.0; wd]).iter_mut().zip(&g).for_each(|(a, b)| *a += *b);
             }
             let s = with.map(|k| &b.gp[k * wd..(k + 1) * wd]);
-            ap::adam_once(lr, &mut b.p[at.clone()], &mut b.m[at.clone()], &mut b.v[at], &mut b.n[r as usize], &g, s, pull, self.step - b.stamp[r as usize]);
+            let last = self.own.as_ref().map_or(b.stamp[r as usize], |o| o.1[r as usize]);
+            if pull > 0.0 {
+                ap::adam_once(lr, &mut free.0[at.clone()], &mut b.m[at.clone()].to_vec(), &mut b.v[at.clone()].to_vec(), &mut b.n[r as usize].clone(), &g, s, 0.0, 0);
+            }
+            ap::adam_once(lr, &mut b.p[at.clone()], &mut b.m[at.clone()], &mut b.v[at], &mut b.n[r as usize], &g, s, pull, self.step - last);
+            if let Some(o) = &mut self.own {
+                o.1[r as usize] = self.step;
+            }
         }
         for (&k, g) in &gg {
             let at = k as usize * wd..(k as usize + 1) * wd;
-            ap::adam_once(lr, &mut b.gp[at.clone()], &mut b.gm[at.clone()], &mut b.gv[at], &mut b.gn[k as usize], g, None, 0.0, 0);
+            let last = self.own.as_ref().map_or(b.glast[k as usize], |o| o.2[k as usize]);
+            if pull > 0.0 {
+                ap::adam_once(lr, &mut free.1[at.clone()], &mut b.gm[at.clone()].to_vec(), &mut b.gv[at.clone()].to_vec(), &mut b.gn[k as usize].clone(), g, None, 0.0, 0);
+            }
+            ap::adam_once(lr, &mut b.gp[at.clone()], &mut b.gm[at.clone()], &mut b.gv[at], &mut b.gn[k as usize], g, None, pull, self.step - last);
+            if let Some(o) = &mut self.own {
+                o.2[k as usize] = self.step;
+            }
         }
         assert!(all(&self.n) == b.n && all(&self.gn) == b.gn, "ap-check: which rows took a step");
+        if let Some(o) = &self.own {
+            assert!(all(&self.stamp) == o.1, "ap-check: last steps of rows");
+            assert!(!ap::opt().shared || all(&self.glast) == o.2, "ap-check: last steps of groups");
+        }
+        if pull > 0.0 {
+            let apart = |a: &[f32], b: &[f32]| a.iter().zip(b).filter(|(x, y)| (**x - **y).abs() > 0.02 * lr).count();
+            eprintln!("ap-check step {}: seen: {} of {} row values and {} of {} group values would lie beyond 2% of a step without hold-back", self.step, apart(&free.0, &b.p), g.len() * wd, apart(&free.1, &b.gp), gg.len() * wd);
+        }
         let diff = |a: &DBuf<f32>, b: &[f32]| {
             let a = all(a);
             let w = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);

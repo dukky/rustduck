@@ -1704,6 +1704,13 @@ __device__ __forceinline__ float ap_adam(float p, float &m, float &v, float g, u
     v = 0.999f * v + 0.001f * g * g;
     return fminf(fmaxf(p - lr * (m / c1) / (sqrtf(v / c2) + 1e-8f), -AP_BOX), AP_BOX);
 }
+// What --ap-ridge leaves of a row after `missed` steps: the whole row's second moments are in shared memory from `b` on.
+__device__ __forceinline__ float ap_keep(const float *vall, int b, int wd, uint32_t n, float by, uint32_t missed) {
+    float all = 0.0f;
+    for (int j = 0; j < wd; j++) all += vall[b + j];
+    float c2 = 1.0f - powf(0.999f, (float)min(n, 1u << 20));
+    return expf(-by * (float)missed / (sqrtf(all / c2 / wd) + 1e-8f));
+}
 extern "C" __global__ void ap_step(const uint32_t *nu, const uint2 *used, const uint32_t *occ, const float *dacc, float *p, float *m, float *v,
                                    uint32_t *n, const uint32_t *grp, const float *s, float *g, uint32_t *stamp, uint32_t step, float lr, float inv,
                                    int H, int C, int at, const float *ridge) {
@@ -1747,12 +1754,7 @@ extern "C" __global__ void ap_step(const uint32_t *nu, const uint2 *used, const 
         // The whole row's second moments, for one decay of all its columns.
         vall[threadIdx.x] = vv;
         __syncthreads();
-        if (on) {
-            float all = 0.0f;
-            for (int j = 0, b = threadIdx.x - c; j < wd; j++) all += vall[b + j];
-            float c2 = 1.0f - powf(0.999f, (float)min(k, 1u << 20));
-            keep = expf(-lr * ridge[1] * (float)(step - last) / (sqrtf(all / c2 / wd) + 1e-8f));
-        }
+        if (on) keep = ap_keep(vall, threadIdx.x - c, wd, k, lr * ridge[1], step - last);
     }
     if (!on) return;
     if (grp) {
@@ -1766,25 +1768,41 @@ extern "C" __global__ void ap_step(const uint32_t *nu, const uint2 *used, const 
 }
 // gl[x] = (group, its first member in gm), one entry past the end. Members in a fixed order.
 extern "C" __global__ void ap_group(const uint2 *gl, int ng, const uint32_t *gm, const uint32_t *stamp, uint32_t step, const float *g, float *p,
-                                    float *m, float *v, uint32_t *n, float lr, int wd) {
-    uint32_t i = blockIdx.x * 256 + threadIdx.x, u = i / wd, c = i % wd, k = 0;
-    bool on = u < (uint32_t)ng, any = false;
-    float sum = 0.0f;
-    if (on) {
+                                    float *m, float *v, uint32_t *n, float lr, int wd, uint32_t *glast, const float *ridge) {
+    uint32_t i = blockIdx.x * 256 + threadIdx.x, u = i / wd, c = i % wd, k = 0, last = 0;
+    __shared__ float vall[256];
+    bool any = false;
+    size_t r = 0, q = 0;
+    float sum = 0.0f, mm = 0.0f, vv = 0.0f, pp = 0.0f, keep = 1.0f;
+    if (u < (uint32_t)ng) {
         for (uint32_t x = gl[u].y, e = gl[u + 1].y; x < e; x++) {
-            uint32_t r = gm[x];
-            if (stamp[r] != step) continue;
+            uint32_t o = gm[x];
+            if (stamp[o] != step) continue;
             any = true;
-            sum += g[(size_t)r * wd + c];
+            sum += g[(size_t)o * wd + c];
         }
-        k = n[gl[u].x] + 1;
+        r = gl[u].x;
+        q = r * wd + c;
+        k = n[r] + 1;
+        last = glast[r];
     }
-    __syncthreads();
+    __syncthreads();        // every column has read the old count and the old step
+    if (any) {
+        if (c == 0) {
+            n[r] = k;
+            glast[r] = step;
+        }
+        mm = m[q];
+        vv = v[q];
+        pp = ap_adam(p[q], mm, vv, sum, k, lr);
+    }
+    if (ridge) {
+        vall[threadIdx.x] = vv;
+        __syncthreads();
+        if (any) keep = ap_keep(vall, threadIdx.x - c, wd, k, lr * ridge[1], step - last);
+    }
     if (!any) return;
-    size_t r = gl[u].x, q = r * wd + c;
-    if (c == 0) n[r] = k;
-    float mm = m[q], vv = v[q];
-    p[q] = ap_adam(p[q], mm, vv, sum, k, lr);
+    p[q] = pp * keep;
     m[q] = mm;
     v[q] = vv;
 }

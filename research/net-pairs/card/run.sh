@@ -1,7 +1,7 @@
 #!/bin/bash
 # commit-check: one 1/10-scale net on the 1080 Ti (6 to 8 h): the ceiling of all pairs of men as inputs, docs/net-pairs-2027-01-01.md; the owner's first choice for the card tonight. Alternative: the policy net, which waits.
 # run.sh ARM...   ARM: a name in arms.txt. To be started through turn.sh. DRY=1 checks what needs no card. Log run.log. As ~/agent-runs/pairs-files/run.sh, whose pf-s2 is the control.
-cd ~/agent-runs/net-pairs || exit 1
+cd "${NPDIR:-$HOME/agent-runs/net-pairs}" || exit 1
 export LD_LIBRARY_PATH=$HOME/cuda-12.8/targets/x86_64-linux/lib:/usr/lib/wsl/lib NNUE_CUDA_HEAD_CH=1024 NNUE_CUDA_REL=f,a
 D=~/rustduck-data; N="nice -n 19 ionice -c 3 taskset -c 4-7"; ND=~/agent-runs/net-data; G=bin16/nnue-trainer-cuda; CTL=~/agent-runs/pairs-files/run/pf-s2
 # The recipe of pf-s2, word for word
