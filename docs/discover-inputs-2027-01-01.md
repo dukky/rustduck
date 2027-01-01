@@ -83,3 +83,20 @@ I have not read stage 1 of `cheap-inputs` (its table stands in the file of my br
   Pieces only, best ten: rammed or doubled pawns, pawn and knight, bishop or pawn that attack each other, pawns that guard each other. With relations the **six best groups are all pawn pairs**: doubled, side by side, rammed, one file and two ranks apart.
   **1a: two parts passed, the third (AUC) missed.** 2, sieve part: passed.
   Planted step, 0.05 of a logit: 25th of 118 steps before, **7th after (bar: first three): missed by the letter**. Its rise is ten times that of any other step, and with 0.15 it is first. The sieve sees it; the bar forgot that real steps are worth more than that plant.
+- **12:32 UTC.** First fits (30 million, frozen net, H / V): relations 2.17 / 2.28%, **the machine's 20,000 pairs 2.17 / 2.17%**, pawn pairs on pieces only 0.96 / 1.10%, pawn pairs on relations 0.53 / 0.76%. Trained from nothing: still to come (that is the bar of 1c).
+  Order of the jobs changed for time: wide net before the second opinion (B2).
+
+## 5. A wider second round (asked for by the coordinator for the owner, 12:30 UTC; starts only if the method passes, with bars written first)
+
+One fact updated costs about 45 ns of one thread; today's pairs are some 550 a position, 40,000 positions a second. A row takes 1.3 KB (128 directions, two halves, offsets); the server holds about 4 million rows.
+
+| Family | Candidates | One pass of 24 million | Remarks |
+|---|---|---|---|
+| 3a. Triples grown from the 1,000 to 3,000 best pairs, third a man or an empty square | 0.8 to 2.5 million | 15 to 40 min, 1 to 3.3 GB | built (`--space 4`), not yet run |
+| 3b. All triples, as steps without squares, within a window of 5 by 5, and all men met first, second and third on a line | about 1 million | 20 min, 1.3 GB | sees triples whose pairs are weak. All triples by square are 75 million: too many. **Rediscovery test: through-blocker facts** |
+| 2. Other atoms (square attacked by a kind, attackers 0, 1, 2+, first and second man on a line, file without pawns, distance to kings, material) crossed with a man on a square | 0.5 to 1 million | 30 min | castling rights are not in the records; they can be inferred only in part |
+| 1b. Pairs without squares | 10,000 to 30,000 | 10 min | the groups of today, but with one shared row each |
+| 4. Facts of the path (last move, last capture) | 0.1 million | 10 min | only where the record before is the ply before; clock and hash entry are not in the data. Kept apart: they spoil hash and evaluation cache |
+| 5. Learned terms over bitboards | 10,000 tried a round | 30 min a round | needs the gates of `bet-bitboards-1231` |
+
+Guards: halves split by game, a shuffled twin of every family in the same pass size, confirmation by B on H and V, and the rank by gain for each row changed by a move. For each proposal: whether public prose already describes it.
