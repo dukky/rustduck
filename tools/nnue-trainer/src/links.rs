@@ -3,35 +3,37 @@
 //! - `chain`: for every man but the king that an enemy attacks, how many other men but the king it defends. Two relations that share a man.
 //! - `kchain`: the same, counting only defended men at most two squares from their own king: two relations and a third man.
 //! - `signed`: for every man but the king: (attackers that are pawns, knights or bishops, less the others) times (men it defends at most
-//!   three files from their own king, less the others). The signs leave little for anything that sees one relation at a time; the product of two
-//!   lanes, which the ordinary net has for every square, joins two relations, but not the king as well.
+//!   three files from their own king, less the others). The signs leave little for anything that sees one relation at a time. But the king
+//!   stands on files a-d as a side sees it, so the second sign is nearly the file of the defended man: two relations, hardly a third fact.
+//! - `open`: as `signed`, the second sign plus for defended men with another own pawn on their file, minus without: a fact that neither
+//!   relation holds.
 
 use super::{attacks::*, Rec, KING_ATT};
 use std::sync::OnceLock;
 
-static OPT: OnceLock<([f32; 3], bool)> = OnceLock::new();
-fn opt() -> ([f32; 3], bool) {
-    *OPT.get().unwrap_or(&([0.0; 3], false))
+static OPT: OnceLock<([f32; 4], bool)> = OnceLock::new();
+fn opt() -> ([f32; 4], bool) {
+    *OPT.get().unwrap_or(&([0.0; 4], false))
 }
 pub fn take(rest: &mut Vec<String>) {
     let plant = rest.iter().position(|a| a == "--plant").map(|i| rest.drain(i..i + 2).nth(1).unwrap());
     let only = rest.iter().position(|a| a == "--plant-only").map(|i| rest.remove(i)).is_some();
     assert!(plant.is_some() || !only, "--plant-only goes with --plant");
-    let mut s = [0.0; 3];
+    let mut s = [0.0; 4];
     for x in plant.iter().flat_map(|p| p.split(',')) {
         let (n, z) = x.split_once(':').expect("--plant SET:SIZE");
-        s[["chain", "kchain", "signed"].iter().position(|k| *k == n).expect("--plant chain|kchain|signed")] = z.parse().expect("--plant");
+        s[["chain", "kchain", "signed", "open"].iter().position(|k| *k == n).expect("--plant chain|kchain|signed|open")] = z.parse().expect("--plant");
     }
     let _ = OPT.set((s, only));
 }
 pub fn on() -> bool {
-    opt().0 != [0.0; 3]
+    opt().0 != [0.0; 4]
 }
 pub fn only() -> bool {
     opt().1
 }
 /// f(own) - f(enemy) of the sets.
-pub fn count(r: &Rec) -> [i32; 3] {
+pub fn count(r: &Rec) -> [i32; 4] {
     let bb = super::hot::seen(r, 0);
     let side = [0, 1].map(|c: usize| bb[c].iter().fold(0u64, |a, b| a | b));
     let occ = side[0] | side[1];
@@ -42,7 +44,7 @@ pub fn count(r: &Rec) -> [i32; 3] {
         }
     };
     let hits = |c: usize, k: usize, s: usize| if k == 0 { pawn_attacks(1 << s, c == 1) } else { attacks(k, s, occ) };
-    let mut out = [0; 3];
+    let mut out = [0; 4];
     for c in 0..2 {
         let (mut hit, mut by) = (0, [0i32; 64]);
         for k in 0..6 {
@@ -61,8 +63,12 @@ pub fn count(r: &Rec) -> [i32; 3] {
         for k in 0..5 {
             each(bb[c][k] & hit, &mut |s| {
                 let v = hits(c, k, s) & side[c] & !bb[c][5];
+                // Men with another own pawn on their file.
+                let files = |p: u64| (0..8).map(|f| 0x0101_0101_0101_0101u64 << f).filter(|f| p & f != 0).fold(0, |m, f| m | f);
+                let mut with = 0;
+                each(v, &mut |t| with |= files(bb[c][0] & !(1 << t)) & 1 << t);
                 let n = |v: u64| v.count_ones() as i32 * if c == 0 { 1 } else { -1 };
-                for (o, x) in out.iter_mut().zip([n(v), n(v & near), by[s] * (n(v & wing) - n(v & !wing))]) {
+                for (o, x) in out.iter_mut().zip([n(v), n(v & near), by[s] * (n(v & wing) - n(v & !wing)), by[s] * (n(with) - n(v & !with))]) {
                     *o += x;
                 }
             });
@@ -129,16 +135,18 @@ mod tests {
     fn counts() {
         let n = |f: &str| super::count(&crate::encode(&format!("{f} | 0 | 0.5")).unwrap());
         // The knight on d4, attacked by the rook, defends b5 and f5; the king on g1 is near neither.
-        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/8/6K1 w - - 0 1"), [2, 0, 0]);
-        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/8/6K1 b - - 0 1"), [-2, 0, 0]);
+        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/8/6K1 w - - 0 1"), [2, 0, 0, 2]);
+        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/8/6K1 b - - 0 1"), [-2, 0, 0, -2]);
+        // Another pawn on the f-file.
+        assert_eq!(n("3r3k/8/8/1P3P2/3N4/8/5P2/6K1 w - - 0 1"), [2, 0, 0, 0]);
         // A bishop attacks, and both men are near the king; then one of them.
-        assert_eq!(n("7k/8/5b2/1P3P2/3N4/8/8/4K3 w - - 0 1"), [2, 0, 2]);
-        assert_eq!(n("7k/8/5b2/1P3P2/3N4/8/8/6K1 w - - 0 1"), [2, 0, 0]);
-        assert_eq!(n("3r3k/8/8/5P2/3N4/8/8/6K1 w - - 0 1"), [1, 0, -1]);
+        assert_eq!(n("7k/8/5b2/1P3P2/3N4/8/8/4K3 w - - 0 1"), [2, 0, 2, -2]);
+        assert_eq!(n("7k/8/5b2/1P3P2/3N4/8/8/6K1 w - - 0 1"), [2, 0, 0, -2]);
+        assert_eq!(n("3r3k/8/8/5P2/3N4/8/8/6K1 w - - 0 1"), [1, 0, -1, 1]);
         // The king on g4: f5 is near it. Without the rook nothing is attacked.
-        assert_eq!(n("3r3k/8/8/1P3P2/3N2K1/8/8/8 w - - 0 1"), [2, 1, 0]);
-        assert_eq!(n("7k/8/8/1P3P2/3N2K1/8/8/8 w - - 0 1"), [0, 0, 0]);
+        assert_eq!(n("3r3k/8/8/1P3P2/3N2K1/8/8/8 w - - 0 1"), [2, 1, 0, 2]);
+        assert_eq!(n("7k/8/8/1P3P2/3N2K1/8/8/8 w - - 0 1"), [0, 0, 0, 0]);
         // Black's pawn e6, attacked by the rook, defends d5; White's rook defends nothing.
-        assert_eq!(n("7k/8/4p3/3p4/8/8/8/K3R3 w - - 0 1"), [-1, 0, -1]);
+        assert_eq!(n("7k/8/4p3/3p4/8/8/8/K3R3 w - - 0 1"), [-1, 0, -1, -1]);
     }
 }

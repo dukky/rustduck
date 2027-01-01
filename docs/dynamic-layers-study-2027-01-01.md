@@ -1,0 +1,94 @@
+# Position-dependent layers: the study (from 1 January 2027)
+
+Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynamic-layers-2027-01-01.md`; the programme: its row in `plan.md`. No first screen closes it (owner).
+
+## State
+
+- 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server. Waiting for the review, then `madrid`.
+
+## A. The part (`tools/nnue-trainer/src/dynamic.rs`, switch `--dyn R`)
+
+**Form.** Every relation has a row of 2 x 16 x 16 numbers in a table of its own (75,040 rows). For each side W1, W2 = a constant matrix + the sum of its relations' rows.
+q0 = clip(constant + a row of 16 numbers for every man): 16 extra lanes of the piece sums that nothing else uses. They have no king buckets, and the king's own row is among them.
+q1 = clip(q0 + W1 q0), q2 = clip(q1 + W2 q1), clip to +-1. R = 1, 2, 4 reads; four use W1, W2, W1, W2. Width 16 or 32.
+The factors s1, s2 of the proposal are not separate: a factor and the step size of the rows do the same thing, so it is the rate that is swept.
+
+**Into the head.** The head's first layer has 16 sums for each output bucket (fifteen go on through the activation, one straight to the output). The 32 numbers of q2 (both sides) times a learned 32 x 16 matrix of that bucket are added to these sums.
+So every neuron of the head can use them beside the 256 ordinary products.
+
+**Start.** All rows and constant matrices zero; q0's rows random (q0 near 0.3) and the matrix into the head random (+-0.06). The net then starts as one with 16 more plain lanes a side, and every part has a slope from the first batch:
+the rows' slope is (slope at the head) x q, and neither is zero. The tests print and check it. Each `--seed` has its own start, the same in all arms of that seed.
+
+**Two knobs.** `--dyn-rate`: step size of the matrices over the net's. `--dyn-range Z`: the clip Z times as far away. At Z = 1 half of q2 stood at the clip in the first plants; at Z = 4 none, and it learned a little better.
+
+**In whole numbers, as an engine would hold it:** rows one signed byte a number (1/256), their sums 16 bits, q 16 bits (1/1016), products in 32 bits. Every loss reported is that of this rounded form. Each log gives the size of the rounding error beside the signal
+(under 2% in the trained plants so far), the share at the clip, by how much each read changes q, and the slopes of every part and read.
+
+**Controls**, all with the same 16 lanes q0 and the same way into the head:
+
+| Arm | What | Numbers of its own |
+|---|---|---|
+| `d2` | two reads, the idea | 38.4 M |
+| `d1` | one read | 19.2 M |
+| `q2` | two reads from a learned constant instead of q0; q0 is added after them | 38.4 M |
+| `n2` | fixed network on the same 512 sums: y_i = sum over j of A_ij clip(W1_ij) clip(W2_ij), added to q0. 512 multiplications a side like `d2` | 38.4 M |
+| `d0` | the 16 lanes alone: what they gain by themselves | 12 K |
+| `d4`, `w2` | four reads; two reads of width 32 | 38.4 M; 153.7 M |
+
+`q2` is a strong control: two reads from a constant still join two relations; only the men's part in the question is missing. If it ties with `d2`, reads work but need no question, which is cheaper, and that is no failure of the idea.
+`n2` multiplies matching entries only; a control that learns to mix the same numbers comes later (below).
+
+**Checks.** The loss equals one worked out by plain matrix sums; slopes agree with differences through a whole batch in every table (nine in ten within 5%; the rest cross a clip); written and read again, the same numbers;
+with the switch off, the same bytes as the trainer of `factored-pairs-0101` (1 million positions); one and four threads give the same bits through whole training steps, moments included.
+After an audit by Codex: workers no longer take a second exclusive reference to the shared state, here and in `factored.rs` and `allpairs.rs`. The files before and after that change are the same for the base, `d2`, `q2`, `n2`, `--fac` and `--ap` (`research/dynamic-layers/same.sh`).
+`factored.rs` still starts every seed alike; left so because its nets are finished.
+
+**Training cost.** The reads are worked out relation by relation: a row stays in the nearest cache and meets all its positions. A two-read net takes about 1.6 times as long as the control, not the four times that its table suggests.
+
+## B. Plants: does two-step learning work at all? (`--plant`, on this Mac)
+
+The target is the plant alone. Measures on the validation set V: the share of the plant's variance that the net misses, and, of pairs of boards with the same men, as many attacks, defences and attacked men on each side but different plants,
+the share that the net puts in the right order (50% = knows nothing).
+
+- `chain`, `kchain`: men that are attacked and defend others; only others near the king. Counting goes a long way here: after 12 million positions the ordinary net orders 89% of the matched pairs. Too easy.
+- `signed`: each attacked man counts (light attackers less heavy ones) x (defended men on the king's side less others). Two relations.
+- `open`: the same, the second sign for whether another own pawn stands on the defended man's file. A third fact that neither relation holds: here the question q0 should matter.
+
+**To show:** `d2` clearly ahead of `base`, `d1` and `n2` on `signed` and `open`, and ahead of `q2` on `open`. If not, mend the training first.
+
+First numbers, 4 million positions, rate x3 (missed share / matched pairs in order):
+
+| Plant | base | `d1` | `d2` | `q2` | `n2` |
+|---|---|---|---|---|---|
+| `kchain` | 51.5% | 43.6% | 38.8% | 42.3% | 46.5% |
+| `signed` | 65.2% / 72.0% | 56.7% / 77.1% | 48.0% / 80.2% | 47.7% / 80.0% | |
+| `kchain`, 12 million | 30.3% / 89.3% | | 20.9% / 94.1% | | |
+
+(`kchain` at 4 million: `d1`, `q2`, `n2` with Z = 1; an earlier build with another start.) Rates for `d2` on `kchain`, 4 million: x1 41.9%, x3 38.8%, x10 45.6% at Z = 4; x1 41.6%, x3 40.0%, x10 46.9% at Z = 1. Width 32 is no better so far (39.3%): at this length it is learning time that lacks, not room.
+
+## C. First screen on chess (rule written before any net)
+
+Server `madrid`, 4 threads, 256 columns, data `train3`, one position in three, seed 1, recipe of the finished nets. Base: the finished control, judged again by this build. Results in a folder named by commit and data.
+
+1. **Short runs, 12 million positions:** `base`; `d2`, `q2`, `n2` each at x1, x3, x10 (`d2`, `q2` with Z = 4); `d2` at x3 with Z = 1. Eleven nets. Each form keeps its own best rate by the mean gain on H3 and V. If x3 and x10 are within 0.3 points, x3: short runs flatter high rates.
+2. **100 million positions:** `d2`, `q2`, `n2`, `d1` (at the rate of `d2`), `d0`, in this order.
+
+Judged on H3 (H without the positions that are in the training data) and V; H beside them.
+
+**Promising:** `d2` gains at least 1.1% over the base on H3 and on V, **and** leads both `q2` and `n2` on both sets, the 95% interval of the difference on H3 above zero. Anything else chooses the next step and closes nothing:
+
+| Outcome | Next |
+|---|---|
+| promising | second seed of `d2`, `q2`, `n2`; then `d4`, `w2`; the sums of the net's own relation rows instead of a table |
+| `d2` = `q2`, both well over the base | the question does not matter as posed: several questions a side, questions that hold king and pawns only; go on with the cheaper `q2` too |
+| `n2` as good or better | more plain lanes are the better use of the table: compare with them directly, and with a fixed control that learns to mix the same numbers |
+| all gain little, but the plants are learned | q2 enters the wrong place: feed it into the free columns before their pairwise product instead of only into the head's 16 sums, with the same change for `n2` |
+| `d2` still gaining on the controls from 12 to 100 million | length: 400 million, or a card arm |
+
+**Before any closure** (owner's conditions and the audit): plants learned; rate, start and range swept; width 32, several questions a side, own table, two and four reads; the learned-mixing control; the free columns as the way in; a longer run if the gain grows with length.
+
+**Expected** (guesses): `d2` +1.0%, `q2` +0.7%, `n2` +0.8%, `d0` +0.2%; 30% that `d2` is promising by the rule. Against it: 16 numbers cannot keep apart the men of a full board; larger heads have not paid here.
+
+**Hours on `madrid`** (from the control's 27 minutes of training for 100 million and the ratio measured on the Mac; the first net will correct it): short runs eleven of about 10 minutes, 1.8 h; long ones about 50 minutes, `n2` about 70, 4.5 h. In all **about 6.5 hours**.
+
+**Doubts known beforehand.** One seed: the intervals speak for the positions, not for the luck of a training. The table is four times as wide as the net's own relation rows; faster learning of plain facts can look like a gain (the factored pairs' lesson), which is why all controls hold the same table at their own best rate.
