@@ -404,7 +404,7 @@ pub(crate) struct Search {
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
     move_buf: Vec<Move>,
-    /// Nodes spent under each root move (from * 64 + to) over the whole search,
+    /// Nodes spent under each root move (`root_node_index`) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
     root_nodes: Vec<u64>,
     /// rep_stack index of the position after the most recent null move on
@@ -1771,8 +1771,17 @@ fn helper_search(
     search.flush_nodes();
 }
 
+/// A move's place in `root_nodes`: a table by squares for each promotion piece.
+/// A queen shares the one of the plain moves: a pawn that reaches the last rank
+/// always promotes, so no move but her own joins the two squares there.
 fn root_node_index(mv: Move) -> usize {
-    mv.from() as usize * 64 + mv.to() as usize
+    let table = match mv.promotion() {
+        Some(PieceType::Knight) => 1,
+        Some(PieceType::Bishop) => 2,
+        Some(PieceType::Rook) => 3,
+        _ => 0,
+    };
+    (table * 64 + mv.from() as usize) * 64 + mv.to() as usize
 }
 
 /// Time in ms for a move whose result the tables have settled, given the
@@ -1892,7 +1901,7 @@ fn search_root(
     let mut best_move = None;
     let mut best_score = -INF;
     if search.root_nodes.is_empty() {
-        search.root_nodes = vec![0; 64 * 64];
+        search.root_nodes = vec![0; 4 * 64 * 64];
     }
 
     for (idx, mv) in root_moves.iter().copied().enumerate() {

@@ -1324,3 +1324,38 @@ fn a_search_ends_after_the_iteration_that_reaches_its_soft_time() {
         assert!(LAST_SEARCH_DEPTH.get() < limit);
     });
 }
+
+/// The clock rule reads the share of the best move: the four promotions of a
+/// pawn are four moves, though they join the same two squares.
+#[test]
+fn work_is_counted_for_each_root_move_apart() {
+    big_stack(|| {
+        // Two promotion squares, four pieces each, and the king's moves.
+        let mut rig = Rig::new("3n4/2P5/8/8/8/k7/8/7K w - - 0 1");
+        let mut moves = rig.legal();
+        assert_eq!(moves.iter().filter(|m| m.promotion().is_some()).count(), 8);
+        let mut searched = Vec::new();
+        for depth in 1..=5 {
+            let nodes = record(|| {
+                rig.root(depth, -INF, INF, &mut moves);
+            });
+            searched.extend(nodes.iter().filter(|n| !n.handoff).filter_map(|n| root_move_of(&nodes, n)));
+        }
+        assert_eq!(searched.len() as u64, rig.search.nodes);
+        for &mv in &moves {
+            let count = searched.iter().filter(|&&m| m == mv).count() as u64;
+            assert_eq!(rig.search.root_nodes[root_node_index(mv)], count, "{}", move_to_uci(mv));
+        }
+    });
+}
+
+/// The move at the root that `n` was reached by.
+fn root_move_of<'a>(nodes: &'a [Node], mut n: &'a Node) -> Option<Move> {
+    while let Some(p) = n.parent {
+        if nodes[p].kind == Kind::Root {
+            return n.prev;
+        }
+        n = &nodes[p];
+    }
+    None
+}
