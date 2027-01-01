@@ -50,7 +50,7 @@ pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
 /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
 pub(crate) const LANES: usize = if ON { COLS } else { 0 };
-const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
+const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + FILE_ROWS * COLS && (FILE_ROWS == ROWS || hot::HAVE), "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
 const fn reach(kind: usize, s: usize) -> u64 {
@@ -82,6 +82,8 @@ const fn reach(kind: usize, s: usize) -> u64 {
 /// the ten victims.
 const PAIRS: usize = 3752;
 const ROWS: usize = 2 * PAIRS * 10;
+/// Those and, in some nets, the rows for the facts of files behind them (`hot`).
+const FILE_ROWS: usize = if EMBEDDED.len() < HEADER { ROWS } else { EMBEDDED[8] as usize | (EMBEDDED[9] as usize) << 8 | (EMBEDDED[10] as usize) << 16 };
 const MAGIC: [u8; 4] = *b"RDRL";
 const HEADER: usize = 16;
 
@@ -271,8 +273,8 @@ impl Rows {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
-        if rows != ROWS || b.len() != HEADER + rows * cols {
-            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows", b.len()));
+        if rows != FILE_ROWS || b.len() != HEADER + rows * cols {
+            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {FILE_ROWS} rows", b.len()));
         }
         if !ON || cols != COLS {
             let has = if ON { format!("rows of {COLS}") } else { "no relation inputs".into() };
@@ -301,7 +303,18 @@ impl Rows {
         // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
         if hot::JOINED {
-            hot::zero(&mut w[rows * COLS / 64..(rows + more) * COLS / 64]);
+            let to = &mut w[rows * COLS / 64..(rows + more) * COLS / 64];
+            hot::zero(to);
+            if hot::HAVE {
+                for (i, row) in b[ROWS * COLS..].chunks_exact(COLS).enumerate() {
+                    for (p, &j) in from.iter().enumerate() {
+                        if row[j] as i8 == i8::MIN {
+                            return Err("relation rows: a value beyond -127 to 127".into());
+                        }
+                        to[i * COLS / 64 + p / 64].0[p % 64] = row[j] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+                    }
+                }
+            }
         }
         let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, rows * COLS) };
         for (code, reaches) in FROM.iter().enumerate() {
@@ -1470,9 +1483,9 @@ mod tests {
         let mut b = MAGIC.to_vec();
         b.extend([1, 0]);
         b.extend((COLS as u16).to_le_bytes());
-        b.extend((ROWS as u32).to_le_bytes());
+        b.extend((FILE_ROWS as u32).to_le_bytes());
         b.extend([0; 4]);
-        for r in 0..ROWS {
+        for r in 0..FILE_ROWS {
             b.extend((0..COLS).map(|c| value(r, c) as u8));
         }
         seal(&mut b, net);
@@ -1568,7 +1581,7 @@ mod tests {
         .contains("value"));
         let other = if COLS == 512 { 256 } else { 512 };
         assert!(error(&|b| {
-            b.resize(HEADER + ROWS * other, 0);
+            b.resize(HEADER + FILE_ROWS * other, 0);
             b[6..8].copy_from_slice(&(other as u16).to_le_bytes());
         })
         .contains("columns"));
@@ -1801,8 +1814,15 @@ mod tests {
                         .map(|a| (0..16).filter(|p| p % 8 < 6).map(|p| by_piece[p][a][c]).max().unwrap())
                         .collect();
                     by_square.sort_unstable_by_key(|&x| -x);
-                    let any = by_square[..32].iter().sum::<i32>();
-                    let mut game = 0;
+                    // Facts of files: on each, of either side no pawn or the facts that need one; the blocked pair needs both.
+                    let facts: i32 = if !hot::HAVE { 0 } else { (0..8).map(|f| {
+                        let w = |i: usize| sign * rows[(ROWS + i * 8 + f) * COLS + c] as i8 as i32;
+                        let up = |i: &[usize]| i.iter().map(|&i| w(i).max(0)).sum::<i32>();
+                        let (own, foe) = (up(&[0, 2, 4]), up(&[1, 3, 5]));
+                        (w(6) + w(7)).max(w(6) + foe).max(own + w(7)).max(own + foe + up(&[8]))
+                    }).sum() };
+                    let any = by_square[..32].iter().sum::<i32>() + facts;
+                    let mut game = facts;
                     for colour in [0, 8] {
                         let mut more = Vec::new();
                         for (kind, first) in [(0, 0), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1)] {

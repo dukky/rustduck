@@ -13,8 +13,10 @@ const fn number(s: Option<&str>) -> u32 {
         None => 0,
     }
 }
-pub(crate) const SETS: u32 = number(option_env!("HOT_SETS"));
-pub(crate) const FORM: u32 = number(option_env!("HOT_FORM"));
+/// The embedded net has the rows for the facts of files.
+pub(crate) const HAVE: bool = super::FILE_ROWS == super::ROWS + FILES;
+pub(crate) const SETS: u32 = if HAVE { 1 } else { number(option_env!("HOT_SETS")) };
+pub(crate) const FORM: u32 = if HAVE { 5 } else { number(option_env!("HOT_FORM")) };
 pub(crate) const ON: bool = SETS != 0 && super::ON;
 /// Form 5: as M, but the rows lie behind the relations' and go through the same pass over the sums. Not for `mob`.
 pub(crate) const JOINED: bool = ON && FORM == 5;
@@ -383,6 +385,33 @@ fn mob_changed(old: &Seen, new: &Seen) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For comparing with the trainer (research/cheap-inputs/agree.sh): 2,000 positions from random games that start at the
+    /// bench positions, and the embedded net's evaluations.
+    #[test]
+    #[ignore = "a tool"]
+    fn agreement() {
+        use crate::{tt::splitmix64, Board};
+        let net = std::sync::Arc::new(crate::nnue::Network::embedded_as_file());
+        let (mut seed, mut left, mut moves) = (3, 2000, Vec::new());
+        for fen in crate::uci::BENCH_FENS.iter().cycle() {
+            let mut b = Board::new();
+            b.set_fen(fen);
+            b.attach_nnue(Some(net.clone()));
+            for _ in 0..splitmix64(&mut seed) % 30 {
+                b.generate_legal_moves(false, &mut moves);
+                if moves.is_empty() {
+                    break;
+                }
+                b.make_move(moves[(splitmix64(&mut seed) >> 1) as usize % moves.len()]);
+            }
+            println!("EVAL {} | {}", crate::tune::board_to_fen(&b), b.nnue.as_ref().unwrap().evaluate_board(&b));
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+        }
+    }
 
     #[test]
     fn mobility_changes() {
