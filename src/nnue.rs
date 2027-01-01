@@ -2211,6 +2211,7 @@ impl<L: Layout> NnueState<L> {
             }
         }
         let more = pawns.as_mut().map_or([&pairs::Part::ZERO as *const _; 2], |(rows, cache)| cache.sums(rows));
+        let more = if crate::rel::slow::ON { crate::rel::slow::add(&board.bb, self.stack.borrow()[self.top].ctx.map(|k| k.flip), more) } else { more };
         let rel = rel.sums(self.top);
         let adds = Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] }));
         let first = first.map_or(std::ptr::null(), |(rows, p, flips)| self.direct.borrow_mut().sums(rows, &p, flips, stm as usize));

@@ -17,7 +17,7 @@ sha256sum -c inputs.sha > chk/sums.out 2>&1 || die "changed since it was pinned:
 while read -r f; do [ "$(stat -Lc %s "$f" 2>/dev/null)" = "$(awk -v f="$f" '$4 == f { print $3 }' $ND/counts.txt)" ] || die "data file $f"; done < <(sed -E 's/^--data ([^ ]+).*/\1/' $ND/arms/control)
 [ "$(avail)" -ge 25600 ] || die "only $(avail) MB free on /"
 [ -n "$DRY" ] && { for a in "$@"; do echo "$a: $R $(inputs $a)"; done; echo DRY_OK; exit; }
-exec 9<> $HOME/agent-runs/nets-gpu.lock; flock -w 1800 9 || die "nets-gpu.lock"
+[ -n "$REHEARSE" ] && exec 9> /dev/null || { exec 9<> $HOME/agent-runs/nets-gpu.lock; flock -w 1800 9; } || die "nets-gpu.lock"
 for a in "$@"; do
   [ -s run/$a/done.txt ] && { say "ARM $a is already done"; continue; }
   if [ -z "$CHECKED" ]; then

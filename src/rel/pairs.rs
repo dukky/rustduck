@@ -214,6 +214,9 @@ impl Pairs {
             }
             *to = Part::at(l);
         }
+        if super::slow::ON {
+            super::slow::load(&to);
+        }
         // SAFETY: all-zero is valid.
         let mut kept = unsafe { HugeBuf::<Line>::zeroed(if FACTS { FILES * COLS / 64 } else { 0 }) };
         kept.iter_mut().for_each(|l| (0..64).for_each(|i| l.0[i] = if WORDS && i % 2 == 0 { 0x80 } else { 0 }));

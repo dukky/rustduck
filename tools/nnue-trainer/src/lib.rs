@@ -1599,7 +1599,9 @@ fn cmd_fen_eval(args: &[String]) {
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let net = net.expect("--net");
+    let (p, sh) = load_net(&net, buckets, kl.kb());
+    allpairs::load(&net, false);
     let text = std::fs::read_to_string(fens.expect("--fens")).unwrap();
     let mut acc = vec![0.0f32; 2 * sh.h];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {

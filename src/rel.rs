@@ -38,16 +38,23 @@ use crate::nnue::H;
 use crate::Piece;
 
 pub(crate) mod hot;
+pub(crate) mod slow;
 
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
-pub(crate) const EMBEDDED: &[u8] = {
+pub(crate) const EMBEDDED: &[u8] = JOINED.0;
+/// What follows the rows in a joined net, for `slow`.
+const AFTER: &[u8] = JOINED.1;
+const JOINED: (&[u8], &[u8]) = {
     let own = include_bytes!("../net/rel.bin");
     match crate::nnue::split_joined(crate::EMBEDDED_NET_FILE).1 {
         Some(tail) => {
             assert!(own.is_empty(), "net/nnue.bin holds relation rows and net/rel.bin is not empty");
-            tail
+            let rows = tail[8] as usize | (tail[9] as usize) << 8 | (tail[10] as usize) << 16;
+            let len = HEADER + rows * (tail[6] as usize | (tail[7] as usize) << 8);
+            // Anything else behind them is for the checks below.
+            if tail.len() > len + 4 && tail[len] == b'R' && tail[len + 1] == b'D' && tail[len + 2] == b'A' && tail[len + 3] == b'P' { tail.split_at(len) } else { (tail, &[]) }
         }
-        None => own,
+        None => (own, &[]),
     }
 };
 /// Whether this build knows relations (tests always do).
@@ -399,6 +406,9 @@ impl Rows {
         }
         if adler32([net, &b[HEADER..]]) != int(12) {
             return Err("relation rows: the checksum is not that of this net and these rows".into());
+        }
+        if slow::ON && int(12) != slow::SUM {
+            return Err("this engine has all pairs of men as inputs and plays only the net it was built with".into());
         }
         let b = &b[HEADER..];
         let slot_ref = &slot;
