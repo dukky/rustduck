@@ -75,7 +75,10 @@ pub(crate) const fn lane(i: usize) -> usize {
 /// 4-byte chunks of the L1 input.
 pub(crate) const CHUNKS: usize = N_IN / 4;
 /// i16 words per bucket in the file.
-const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
+const BUCKET_WORDS: usize = bucket_words(N_IN);
+pub(crate) const fn bucket_words(n_in: usize) -> usize {
+    H1 * n_in + H1 + H2 * H1 + H2 + H2 + 1
+}
 /// i16 words the head adds to the net file.
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).

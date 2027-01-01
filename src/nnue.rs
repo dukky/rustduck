@@ -39,7 +39,8 @@ use crate::hugemem::HugeBuf;
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
-pub(crate) const H: usize = 1024;
+/// Columns of the accumulator: 768 if the embedded net's size says so, else 1,024 (`embedded_width`).
+pub(crate) const H: usize = embedded_width();
 pub(crate) const QA: i32 = 255;
 pub(crate) const QB: i32 = 64;
 pub(crate) const SCALE: i32 = 400;
@@ -559,7 +560,26 @@ pub(crate) const KB: usize = layout_buckets(&KING_LAYOUT);
 /// Bytes in a net file with `kb` king buckets:
 /// (kb*768*H + H + BUCKETS*2H + BUCKETS) little-endian i16.
 pub(crate) const fn net_bytes(kb: usize) -> usize {
-    (kb * INPUTS * H + H + BUCKETS * (2 * H + 1) + if HEAD { head::HEAD_WORDS } else { 0 }) * 2
+    net_bytes_h(kb, H)
+}
+
+const fn net_bytes_h(kb: usize, h: usize) -> usize {
+    (kb * INPUTS * h + h + BUCKETS * (2 * h + 1) + if HEAD { BUCKETS * head::bucket_words(h) } else { 0 }) * 2
+}
+
+/// 768 if the embedded file is a net of that width in either form, alone or with relation rows behind it.
+const fn embedded_width() -> usize {
+    let (file, h) = (crate::EMBEDDED_NET_FILE, 768);
+    let plain = net_bytes_h(KB, h);
+    let sizes = [plain, PACK_HEADER + plain - KB * INPUTS * h];
+    let mut i = 0;
+    while i < 2 {
+        if file.len() == sizes[i] || file.len() > sizes[i] && crate::rel::is_rows(file.split_at(sizes[i]).1) {
+            return h;
+        }
+        i += 1;
+    }
+    1024
 }
 
 /// Bytes in a net file for the active layout.
@@ -2513,7 +2533,7 @@ const PREFETCH_STRIDE: usize = if cfg!(target_arch = "aarch64") { 128 } else { 6
 const PREFETCH_BYTES: usize = PF_LINES * PREFETCH_STRIDE;
 /// Two on x86, where rows are read as one stream (`head::lane`): eight gained
 /// nothing on Zen 5 and cost 0.7% on Broadwell.
-const PF_LINES: usize = if cfg!(target_arch = "aarch64") { 8 } else { 2 };
+const PF_LINES: usize = if !cfg!(target_arch = "aarch64") { 2 } else if H < 1024 { H / 128 } else { 8 };
 const _: () = assert!(PREFETCH_BYTES <= H);
 
 /// Whether the pieces' rows are requested when a position is evaluated, not when its move is made: a third of the
