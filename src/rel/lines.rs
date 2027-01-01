@@ -18,12 +18,20 @@ const FORM: u8 = match option_env!("LINES") {
 pub(crate) const ON: bool = FORM != 0 && super::ON;
 pub(crate) const N: usize = 38;
 
-/// Row of each line, by perspective.
+/// The rows of each line, white's in the low half and black's in the high one, 0 for a line without a slider; and which have one.
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Kept([[u16; N * ON as usize]; 2]);
+#[derive(Clone, Copy)]
+pub(crate) struct Kept {
+    row: [u32; N * ON as usize],
+    on: [u64; ON as usize],
+}
 impl Kept {
-    pub(crate) const NONE: Kept = Kept([[0; N * ON as usize]; 2]);
+    pub(crate) const NONE: Kept = Kept { row: [0; N * ON as usize], on: [0; ON as usize] };
+}
+/// Of rows that are kept so, that of perspective `p`.
+#[inline(always)]
+fn half(rows: u32, p: usize) -> u16 {
+    (rows >> (16 * p)) as u16
 }
 
 /// The 8 files, the 8 ranks, the 11 rising and the 11 falling diagonals of three squares or more.
@@ -37,8 +45,10 @@ struct Shape {
     pow: u32,
     /// First number of its patterns.
     base: u32,
-    /// For a perspective whose king is on files a-d, e-h: bits to shift `POW`'s sums by (32: read backwards).
-    turn: [[u8; 2]; 2],
+    /// By white's king, on files a-d or e-h: bits to shift `POW`'s sums by (32: read backwards) for white's view.
+    turn: [u8; 2],
+    /// What to add to the number if the kings are on different halves: for ranks, whose numbers then mean another row for black.
+    apart: u32,
     len: u8,
     diagonal: bool,
 }
@@ -58,8 +68,10 @@ const fn bases() -> [[u32; 3]; 9] {
     t
 }
 const BASES: [[u32; 3]; 9] = bases();
+/// Numbers from here on: ranks between kings on different halves.
+const ALL: u32 = BASES[8][2] + 7u32.pow(8);
 static SHAPES: [Shape; N] = {
-    let mut t = [Shape { mask: 0, mult: 0, shift: 0, pow: 0, base: 0, turn: [[0; 2]; 2], len: 0, diagonal: false }; N];
+    let mut t = [Shape { mask: 0, mult: 0, shift: 0, pow: 0, base: 0, turn: [0; 2], apart: 0, len: 0, diagonal: false }; N];
     let (mut i, mut f) = (0, 0);
     const A: u64 = 0x0101_0101_0101_0101;
     while f < 8 {
@@ -68,8 +80,8 @@ static SHAPES: [Shape; N] = {
             mult |= 1 << (56 - 7 * r - f);
             r += 1;
         }
-        t[i] = Shape { mask: A << f, mult, shift: 56, pow: 248, base: BASES[8][0], turn: [[0, 0], [32, 32]], len: 8, diagonal: false };
-        t[i + 8] = Shape { mask: 0xFF << (8 * f), mult: 1 << (56 - 8 * f), shift: 56, pow: 248, base: BASES[8][1], turn: [[0, 32], [0, 32]], len: 8, diagonal: false };
+        t[i] = Shape { mask: A << f, mult, shift: 56, pow: 248, base: BASES[8][0], turn: [0, 0], apart: 0, len: 8, diagonal: false };
+        t[i + 8] = Shape { mask: 0xFF << (8 * f), mult: 1 << (56 - 8 * f), shift: 56, pow: 248, base: BASES[8][1], turn: [0, 32], apart: ALL - BASES[8][1], len: 8, diagonal: false };
         i += 1;
         f += 1;
     }
@@ -91,8 +103,8 @@ static SHAPES: [Shape; N] = {
                 r += 1;
             }
             // By file a falling diagonal runs from its high end down.
-            let (up, down) = if falling == 1 { (32, 0) } else { (0, 32) };
-            t[i] = Shape { mask, mult: A, shift: 56 + first as u32, pow: (1 << len) - 8, base: BASES[len][2], turn: [[up, up], [down, down]], len: len as u8, diagonal: true };
+            let up = if falling == 1 { 32 } else { 0 };
+            t[i] = Shape { mask, mult: A, shift: 56 + first as u32, pow: (1 << len) - 8, base: BASES[len][2], turn: [up, up], apart: 0, len: len as u8, diagonal: true };
             i += 1;
             d += 1;
         }
@@ -224,60 +236,90 @@ static KEEP: [u8; 6561] = {
     t
 };
 
-/// Rows have places from 2 on, `PLACES` of them, found without a branch: a small table says how far to go from where the number's own
-/// scatter points (chosen when the table is made so that no two patterns meet), a tag of 16 bits whether it is that pattern.
-const PLACES: u32 = 40_960;
-const GROUP: u32 = 13;
+/// Both rows of a line from its number in white's view: a number and its rows + 1 for each of the commonest, one place each, 64 KB, then open addressing.
+const FRONT: u32 = 13;
+const BACK: u32 = 17;
 
 #[derive(Clone)]
 pub(crate) struct Table {
     w: HugeBuf<Line>,
-    shift: Box<[u16; 1 << GROUP]>,
-    tag: Box<[u16; PLACES as usize + 2]>,
+    /// The number in the high half, both rows in the low one; 0: none.
+    front: Box<[u64; 1 << FRONT]>,
+    back: HugeBuf<u64>,
+}
+#[inline(always)]
+fn scatter(key: u32) -> u32 {
+    key.wrapping_mul(0x9E37_79B1)
 }
 
-#[inline(always)]
-fn place_of(key: u32, shift: u32) -> u32 {
-    (((key.wrapping_mul(0xD6E8_FEB9) >> 16) + shift & 0xFFFF) * PLACES >> 16) + 2
+/// The digits of a pattern, from its first square on; and its length and kind (ranks also as they are numbered from `ALL` on, as 3).
+fn digits(key: u32) -> (Vec<u32>, usize) {
+    if key >= ALL {
+        return (digits(key - ALL + BASES[8][1]).0, 3);
+    }
+    for len in 3..9usize {
+        for k in (0..3).filter(|&k| k == 2 || len == 8) {
+            if (BASES[len][k]..BASES[len][k] + 7u32.pow(len as u32)).contains(&key) {
+                let x = key - BASES[len][k];
+                return ((0..len as u32).map(|j| x / 7u32.pow(j) % 7).collect(), k);
+            }
+        }
+    }
+    unreachable!()
 }
-#[inline(always)]
-fn group(key: u32) -> usize {
-    (key.wrapping_mul(0x9E37_79B1) >> (32 - GROUP)) as usize
+fn number(d: &[u32], kind: usize) -> u32 {
+    d.iter().rev().fold(0, |x, d| x * 7 + d) + if kind == 3 { ALL } else { BASES[d.len()][kind] }
 }
-#[inline(always)]
-fn tag_of(key: u32) -> u16 {
-    (key.wrapping_mul(0xA5CB_9243) >> 12) as u16
+/// White's number of a line to black's, and back: colours exchanged, and read from the other end unless it is a rank and both kings are on one half.
+fn other_side(key: u32) -> u32 {
+    let (mut d, kind) = digits(key);
+    d.iter_mut().filter(|d| **d > 0).for_each(|d| *d = (*d - 1 ^ 1) + 1);
+    if kind != 1 {
+        d.reverse();
+    }
+    number(&d, kind)
 }
 
-/// What an evaluation changes: for each side, rows out and in, and how many.
+/// What an evaluation changes: both sides' rows out and in, and how many.
 pub(super) struct List {
-    of: [[[u16; 2]; N + 4]; 2],
+    of: [[u32; 2]; N + 2],
     n: usize,
 }
 
 impl Table {
     pub(crate) fn new() -> Self {
+        // The commonest first; row i + 2 is that of pattern i.
         let keys: Vec<u32> = include_bytes!("../../research/lines/seen.voc").chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
-        let mut t = Table { w: unsafe { crate::nnue::head::hot_table::<Line>((PLACES as usize + 2) * W / 64) }, shift: Box::new([0; 1 << GROUP]), tag: Box::new([0; PLACES as usize + 2]) };
-        let mut groups = vec![Vec::new(); 1 << GROUP];
-        keys.iter().for_each(|&k| groups[group(k)].push(k));
-        let mut order: Vec<usize> = (0..groups.len()).collect();
-        order.sort_by_key(|&g| std::cmp::Reverse(groups[g].len()));
-        let mut used = vec![false; PLACES as usize + 2];
-        for g in order {
-            let d = (0..1 << 16).find(|&d| {
-                let mut at: Vec<u32> = groups[g].iter().map(|&k| place_of(k, d)).collect();
-                at.sort_unstable();
-                at.windows(2).all(|w| w[0] != w[1]) && at.iter().all(|&a| !used[a as usize])
-            });
-            let d = d.expect("whole lines: no place for a group of patterns");
-            t.shift[g] = d as u16;
-            for &k in &groups[g] {
-                let a = place_of(k, d) as usize;
-                (used[a], t.tag[a]) = (true, tag_of(k));
+        let row: std::collections::HashMap<u32, u32> = keys.iter().enumerate().map(|(i, &k)| (k, i as u32 + 2)).collect();
+        // SAFETY (both): all-zero is valid.
+        let (w, back) = unsafe { (crate::nnue::head::hot_table::<Line>((keys.len() + 2) * W / 64), crate::nnue::head::hot_table::<u64>(1 << BACK)) };
+        let mut t = Table { w, front: Box::new([0; 1 << FRONT]), back };
+        let mut done = std::collections::HashSet::new();
+        for &k in &keys {
+            // What white sees so, what black does, and the same for ranks between kings on different halves.
+            let rank = (BASES[8][1]..BASES[8][1] + 7u32.pow(8)).contains(&k);
+            for k in [Some(k), rank.then(|| k - BASES[8][1] + ALL)].into_iter().flatten() {
+                for k in [k, other_side(k)] {
+                    if done.insert(k) {
+                        let of = |k: u32| row.get(&if k >= ALL { k - ALL + BASES[8][1] } else { k }).copied().unwrap_or(1);
+                        let e = (k as u64) << 32 | (of(other_side(k)) << 16 | of(k)) as u64;
+                        let h = scatter(k);
+                        let front = &mut t.front[(h >> (32 - FRONT)) as usize];
+                        if *front == 0 {
+                            *front = e;
+                            continue;
+                        }
+                        let mut at = (h >> (32 - BACK)) as usize;
+                        while t.back[at] != 0 {
+                            at = (at + 1) & ((1 << BACK) - 1);
+                        }
+                        t.back[at] = e;
+                    }
+                }
             }
         }
-        let rows = (PLACES as usize + 2) * W / 64;
+        assert!(done.len() < 3 << (BACK - 2));
+        let rows = (keys.len() + 2) * W / 64;
         super::hot::zero(&mut t.w[..rows]);
         if option_env!("LINES_RANDOM").is_some() {
             let mut x = 1;
@@ -288,12 +330,27 @@ impl Table {
         t
     }
 
+    /// Both rows of a line from white's number.
     #[inline(always)]
-    fn row(&self, key: u32) -> u16 {
-        let at = place_of(key, self.shift[group(key)] as u32);
-        // SAFETY: `place_of` is below `PLACES + 2`.
-        let tag = unsafe { *self.tag.get_unchecked(at as usize) };
-        std::hint::select_unpredictable(tag == tag_of(key), at as u16, 1)
+    fn rows(&self, key: u32) -> u32 {
+        let h = scatter(key);
+        let e = self.front[(h >> (32 - FRONT)) as usize];
+        if (e >> 32) as u32 == key { e as u32 } else { self.behind(key, h) }
+    }
+    #[inline(always)]
+    fn behind(&self, key: u32, h: u32) -> u32 {
+        let mut at = (h >> (32 - BACK)) as usize;
+        loop {
+            // SAFETY: below the table's `1 << BACK` places.
+            let e = unsafe { *self.back.as_ptr().add(at) };
+            if (e >> 32) as u32 == key {
+                return e as u32;
+            }
+            if e == 0 {
+                return 1 << 16 | 1;
+            }
+            at = (at + 1) & ((1 << BACK) - 1);
+        }
     }
 
     /// Fills `new.lines` from `old`'s and the squares `at` on which the two boards differ, and `list` with the rows that go and come.
@@ -314,32 +371,31 @@ impl Table {
         let kings = p[0][5] | p[1][5];
         let men = b.occ[0] | b.occ[1];
         let is = with_slider(sliders);
-        // Rows are kept for both sides or for neither.
-        let was = differ(&old.lines.0[0], &[0; N * ON as usize]);
         new.lines = old.lines;
+        new.lines.on[0] = is;
+        let apart = ((new.mirror[0] != new.mirror[1]) as u32).wrapping_neg();
         let mut n = 0;
-        let mut x = touched & (is | was);
+        let mut x = touched & (is | old.lines.on[0]);
         while x != 0 {
             let i = x.trailing_zeros() as usize;
             x &= x - 1;
             let s = &SHAPES[i];
             // SAFETY: at most `len` bits, and `pow` is where the table for this length starts; `POW3` of men and of some of them is at most 6560.
-            let (men, sl, king, own, keep) = unsafe {
+            let key = unsafe {
                 let on = |x: u64| ((x & s.mask).wrapping_mul(s.mult) >> s.shift) as usize;
                 let (men, sl) = (on(men), on(sliders[s.diagonal as usize]));
-                (men, sl, on(kings), on(b.occ[0]), *KEEP.get_unchecked((*POW3.get_unchecked(men) + *POW3.get_unchecked(sl)) as usize) as usize)
+                let keep = *KEEP.get_unchecked((*POW3.get_unchecked(men) + *POW3.get_unchecked(sl)) as usize) as usize;
+                let pow = |x: usize| *POW.get_unchecked(s.pow as usize + x);
+                // Own men 1, others 2, sliders 2 more, kings 4 more.
+                let others = pow(on(b.occ[1]) & keep) + 2 * pow(on(kings) & keep) + pow(sl);
+                ((pow(men & keep) + others + pow(sl) + 2 * pow(on(kings) & keep)) >> s.turn[new.mirror[0] as usize]) as u32 + s.base + (s.apart & apart)
             };
-            let pow = |x: usize| unsafe { *POW.get_unchecked(s.pow as usize + x) };
-            let (w, b) = (pow(own & keep), pow(men & !own & keep));
-            let more = 2 * pow(sl) + 4 * pow(king & keep);
-            let some = ((is >> i & 1) as u16).wrapping_neg();
-            for (side, sum) in [w + 2 * b + more, b + 2 * w + more].into_iter().enumerate() {
-                let key = (sum >> s.turn[side][new.mirror[side] as usize]) as u32 + s.base;
-                let row = self.row(key) & some;
-                let kept = &mut new.lines.0[side][i];
-                list.of[side][n] = [*kept, row];
-                *kept = row;
-                super::prefetch::<0, { W / 64 }>((self.w.as_ptr() as *const u8).wrapping_add(row as usize * W));
+            let rows = if is >> i & 1 == 1 { self.rows(key) } else { 0 };
+            let kept = &mut new.lines.row[i];
+            list.of[n] = [*kept, rows];
+            *kept = rows;
+            for p in 0..2 {
+                super::prefetch::<0, { W / 64 }>((self.w.as_ptr() as *const u8).wrapping_add(half(rows, p) as usize * W));
             }
             n += 1;
         }
@@ -352,18 +408,15 @@ impl Table {
     /// `sum` is valid and nobody else's.
     #[inline(always)]
     pub(super) unsafe fn step(&self, list: &mut List, p: usize, sum: *mut Extra) {
-        let List { of, n } = list;
-        // In fours, so that the loop's end can be foreseen: filled up with the row of nothing for itself.
-        let (of, all) = (&mut of[p], n.next_multiple_of(4));
-        for i in 0..4 {
-            of[*n + i] = [0; 2];
-        }
+        // In twos, so that the loop's end is more often foreseen: filled up with the row of nothing for itself.
+        list.of[list.n] = [0; 2];
+        let of = &list.of[..list.n.next_multiple_of(2)];
         if FORM == 2 {
             std::hint::black_box(&of);
             return;
         }
         // SAFETY: rows are below the table's length, the sums have `W` lanes.
-        unsafe { add(self.w.as_ptr() as *const u8, &of[..all], sum as *mut i16) }
+        unsafe { add(self.w.as_ptr() as *const u8, of, p, sum as *mut i16) }
     }
 
     /// The same from any other position.
@@ -373,13 +426,13 @@ impl Table {
     #[cold]
     #[inline(never)]
     pub(super) unsafe fn from(&self, old: &Seen, new: &Seen, p: usize, sum: *mut Extra) {
-        let list: Vec<[u16; 2]> = (0..N).map(|i| [old.lines.0[p][i], new.lines.0[p][i]]).filter(|x| x[0] != x[1]).collect();
+        let list: Vec<[u32; 2]> = (0..N).map(|i| [old.lines.row[i], new.lines.row[i]]).filter(|x| half(x[0] ^ x[1], p) != 0).collect();
         // SAFETY: as in `step`.
-        unsafe { add(self.w.as_ptr() as *const u8, &list, sum as *mut i16) }
+        unsafe { add(self.w.as_ptr() as *const u8, &list, p, sum as *mut i16) }
     }
 }
 impl List {
-    pub(super) const EMPTY: List = List { of: [[[0; 2]; N + 4]; 2], n: 0 };
+    pub(super) const EMPTY: List = List { of: [[0; 2]; N + 2], n: 0 };
 }
 
 /// Which lines have a slider along them.
@@ -415,36 +468,16 @@ fn with_slider(sliders: [u64; 2]) -> u64 {
     (0..N).fold(0, |m, i| m | ((MASKS.0[i] & sliders[(i >= 16) as usize] != 0) as u64) << i)
 }
 
-/// Which of the lines have another row.
-#[inline(always)]
-fn differ(a: &[u16; N * ON as usize], b: &[u16; N * ON as usize]) -> u64 {
-    #[cfg(target_feature = "avx2")]
-    // SAFETY: AVX2 is enabled for the whole build; 38 rows, the last 16 of them from 22 on.
-    unsafe {
-        use std::arch::x86_64::*;
-        let eq = |i: usize| {
-            let l = |x: *const u16| _mm256_loadu_si256(x.add(i) as *const __m256i);
-            _mm256_cmpeq_epi16(l(a.as_ptr()), l(b.as_ptr()))
-        };
-        let two = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packs_epi16(eq(0), eq(16)));
-        let low = !(_mm256_movemask_epi8(two) as u32) as u64;
-        let last = _mm_packs_epi16(_mm256_castsi256_si128(eq(22)), _mm256_extracti128_si256::<1>(eq(22)));
-        low | (!(_mm_movemask_epi8(last) as u32) as u64 & 0xFFFF) << 22
-    }
-    #[cfg(not(target_feature = "avx2"))]
-    (0..N).fold(0, |m, i| m | ((a[i] != b[i]) as u64) << i)
-}
-
 /// `sum += in - out` for each pair of rows, `W` lanes. Both rows of a pair are kept alike (`WORDS`), so what is added to their bytes drops out.
 #[inline(always)]
-unsafe fn add(w: *const u8, list: &[[u16; 2]], sum: *mut i16) {
+unsafe fn add(w: *const u8, list: &[[u32; 2]], p: usize, sum: *mut i16) {
     for o in (0..W).step_by(64) {
         // SAFETY: per the caller.
-        unsafe { add_64(w.add(o), list, sum.add(o)) };
+        unsafe { add_64(w.add(o), list, p, sum.add(o)) };
     }
 }
 #[inline(always)]
-unsafe fn add_64(w: *const u8, list: &[[u16; 2]], sum: *mut i16) {
+unsafe fn add_64(w: *const u8, list: &[[u32; 2]], p: usize, sum: *mut i16) {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     // SAFETY: per the caller.
     unsafe {
@@ -453,7 +486,7 @@ unsafe fn add_64(w: *const u8, list: &[[u16; 2]], sum: *mut i16) {
         let (mut all, mut hi) = ([zero; 2], [zero; 2]);
         for &[out, into] in list {
             for q in 0..2 {
-                let l = |r: u16| _mm256_load_si256(w.add(W * r as usize + 32 * q) as *const __m256i);
+                let l = |r: u32| _mm256_load_si256(w.add(W * half(r, p) as usize + 32 * q) as *const __m256i);
                 let (o, i) = (l(out), l(into));
                 all[q] = _mm256_add_epi16(all[q], _mm256_sub_epi16(i, o));
                 hi[q] = _mm256_add_epi16(hi[q], _mm256_sub_epi16(_mm256_srai_epi16::<8>(i), _mm256_srai_epi16::<8>(o)));
@@ -473,7 +506,7 @@ unsafe fn add_64(w: *const u8, list: &[[u16; 2]], sum: *mut i16) {
         let mut v: [int16x8_t; 8] = std::array::from_fn(|q| vld1q_s16(sum.add(8 * q)));
         for &[out, into] in list {
             for q in 0..4 {
-                let l = |r: u16| vld1q_s8(w.add(W * r as usize + 16 * q) as *const i8);
+                let l = |r: u32| vld1q_s8(w.add(W * half(r, p) as usize + 16 * q) as *const i8);
                 let (o, i) = (l(out), l(into));
                 v[2 * q] = vaddq_s16(v[2 * q], vsubl_s8(vget_low_s8(i), vget_low_s8(o)));
                 v[2 * q + 1] = vaddq_s16(v[2 * q + 1], vsubl_high_s8(i, o));
@@ -488,7 +521,7 @@ unsafe fn add_64(w: *const u8, list: &[[u16; 2]], sum: *mut i16) {
     unsafe {
         for &[out, into] in list {
             for c in 0..64 {
-                let l = |r: u16| *w.add(W * r as usize + c) as i8 as i16;
+                let l = |r: u32| *w.add(W * half(r, p) as usize + c) as i8 as i16;
                 *sum.add(c) += l(into) - l(out);
             }
         }
@@ -524,7 +557,7 @@ pub(super) mod tests {
                     }
                     if d.len() >= 3 && d.iter().any(|&x| x == 3 || x == 4) {
                         let key = BASES[d.len()][kind] + d.iter().rev().fold(0, |x, d| x * 7 + d);
-                        out.push(t.row(canon(key)));
+                        out.push(half(t.rows(canon(key)), 0));
                     }
                 }
             }
@@ -553,14 +586,20 @@ pub(super) mod tests {
         let t = Table::new();
         let words = |b: &[u8]| b.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>();
         let seen = words(include_bytes!("../../research/lines/seen.voc"));
-        let rows: std::collections::HashSet<u16> = seen.iter().map(|&k| t.row(k)).collect();
+        let rows: std::collections::HashSet<u16> = seen.iter().map(|&k| half(t.rows(k), 0)).collect();
         assert!(rows.len() == seen.len() && !rows.contains(&0) && !rows.contains(&1));
         let known: std::collections::HashSet<u32> = seen.into_iter().collect();
-        let most = BASES[8][2] + 7u32.pow(8);
-        // Numbers outside the vocabulary that pass for one in it.
-        let wrong = (0..most).filter(|k| !known.contains(k) && t.row(*k) != 1).count();
-        eprintln!("{wrong} of {most}");
-        assert!(wrong < most as usize / 20_000);
+        let plain = |k: u32| if k >= ALL { k - ALL + BASES[8][1] } else { k };
+        for k in 0..ALL + 7u32.pow(8) {
+            let rows = t.rows(k);
+            assert_eq!(half(rows, 0) > 1, known.contains(&plain(k)));
+            if rows != 1 << 16 | 1 {
+                assert_eq!(t.rows(other_side(k)), rows.rotate_left(16));
+                assert_eq!(half(rows, 0), half(t.rows(plain(k)), 0));
+            }
+        }
+        eprintln!("{} in front, {} behind", t.front.iter().filter(|e| **e != 0).count(), t.back.iter().filter(|e| **e != 0).count());
+        let most = ALL;
         let mut x = 5;
         for _ in 0..100_000 {
             let k = (crate::tt::splitmix64(&mut x) % most as u64) as u32;
