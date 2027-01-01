@@ -321,3 +321,56 @@ No arm gains clearly more in training than held out: 72 rows that are met all th
 ### `files-Q`, file facts on the pairs' own quarter of the columns (14:55 UTC)
 
 0.15 / 0.22% over `pairs4`, one seed: a quarter of `files-R`'s gain, not the half I guessed. Worth about 2 Elo for next to no time, and no engine was built. No second net, as agreed: `files-R` in the same table does more. Where a fact goes matters again: columns already full of pairs have little room for it.
+
+### King zone, mobility, loose pieces beside pawn pairs and file facts: first seed (17:57 UTC)
+
+256 columns, free columns, over `pairs4+files-R`. Bar: 0.25 on H (0.45 together), two seeds.
+
+| | H | V | own training positions | held out, same filter |
+|---|---|---|---|---|
+| **all three** | **2.03** | **2.20** | 2.42 | 2.88 |
+| mobility | 0.82 | 0.89 | 0.99 | 1.20 |
+| loose pieces | 0.56 | 0.55 | 0.77 | 0.73 |
+| king zone | 0.45 | 0.37 | 0.67 | 0.61 |
+
+Singly they sum to 1.83: they add up. Against my guesses (0.25, 0.2, 0.15, 0.4) they are three to five times larger. **No memorising:** the gain on held-out positions is as large as on training positions or larger, so the less related mix is not needed.
+
+**By number of men** (share of all positions, gain in percent there, share of the whole gain), `bymen.py`:
+
+| Men | 2-7 | 8-12 | 13-16 | 17-20 | 21-24 | 25-28 | 29-32 |
+|---|---|---|---|---|---|---|---|
+| positions | 12.8 | 18.2 | 14.5 | 12.6 | 12.5 | 14.1 | 15.4 |
+| **all three, gain** | 3.25 | 2.89 | 3.18 | 3.44 | 2.24 | 0.96 | 0.38 |
+| share of the gain | 6 | 18 | 21 | 24 | 18 | 9 | 4 |
+| mobility, gain | 2.18 | 1.32 | 1.21 | 1.04 | 0.85 | 0.44 | 0.16 |
+| loose pieces, gain | 0.54 | 0.53 | 0.92 | 0.99 | 0.73 | 0.33 | 0.12 |
+| king zone, gain | 0.36 | 0.93 | 0.95 | 0.97 | 0.40 | -0.05 | -0.07 |
+| for comparison, pawn pairs over base: gain | 2.59 | 2.14 | 2.29 | 1.20 | 0.96 | 0.80 | 0.38 |
+| share of it | 8 | 22 | 25 | 14 | 13 | 12 | 7 |
+
+55% of the gain of all three lies at 17 men or more, 45% of that of pawn pairs. So the scale (pawn pairs = 16.1) does not flatter them through endings.
+
+**Price: what changes.** Rows that go or come, an evaluation and side: our own games (three, 20,000 nodes a move; lowest and highest) and the bench.
+
+| | games | bench | any change, games |
+|---|---|---|---|
+| king zone | 1.2 to 2.4 | 2.2 | 37 to 62% |
+| loose pieces | 1.1 to 1.4 | 1.3 | 62 to 69% |
+| mobility, piece by piece | 5.8 to 6.5 | 5.5 | 97 to 99% |
+| mobility as counts: a row names side, kind and number but no square, so equal ones cancel | 5.4 to 6.0 | 5.1 | |
+| the same, one row of differences where a count moves by 1 or 2 | **3.4 to 3.7** | 3.3 | |
+| for comparison, relations | | 9.3 | |
+
+**Floor on AVX2, worked out, in cycles an evaluation (100 = 1%), both sides.** Shared already: the attack sets of all pieces, which the relations keep for every square.
+
+| Step | first form | floor |
+|---|---|---|
+| facts: unions of about 10 attack sets, their sizes, 3 slider looks a king, 20 counts: about 400 instructions | 150 | 120 |
+| finding: 15 words compared, 7 to 9 changes, 2 to 3 wrong guesses of branches | 80 | 70 |
+| rows: 18 of 512 bytes; floor 13 of 384 bytes (the free columns without the pairs'), all near | 330 | 170 |
+| sums: kept apart (2 KB read and written), then added to the pawns' | 130 | 60 |
+| **together** | **about 700, 7%** | **about 420, 4 to 4.5%** |
+
+A floor is a sum of guesses a step; today's prices were 2 to 6 times my first estimates, which had left out the finding, now counted. The move ordering works out unions of the same attack sets after the evaluation (`State::maps`); kept, they save some 40 instructions there. AVX-512 halves rows and sums.
+
+**First engine form:** branch `piece-facts-0101` (b67b18d6), `src/rel/men.rs`. Exact against the trainer on 20,000 positions of walks through games with random rows (mean 0.25 centipawns, most 0.50), and its updates against a definition that works square by square. ARM only so far. One change of definition, made in the trainer too: of one kind, at most three pieces with the same mobility count.

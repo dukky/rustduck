@@ -1,0 +1,67 @@
+diff --git a/src/rel/hot.rs b/src/rel/hot.rs
+index a15eb551..e217fbef 100644
+--- a/src/rel/hot.rs
++++ b/src/rel/hot.rs
+@@ -257,6 +257,62 @@ impl Table {
+             std::hint::black_box(&new.hot.bits);
+             return;
+         }
++        if p == 0 && option_env!("HOT_STATS").is_some() {
++            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++            static C: [AtomicU64; 24] = [const { AtomicU64::new(0) }; 24];
++            let add = |i: usize, n: u32| _ = C[i].fetch_add(n as u64, Relaxed);
++            let x = |w: usize, m: u64| ((new.hot.bits[w] ^ old.hot.bits[w]) & m).count_ones();
++            for w in 2..4 {
++                add(1, x(w, 0x1FF));
++                add(2, x(w, 0x1FF << 9));
++                add(3, x(w, 0xFFFF << 18));
++                add(4, x(w, 15 << 34));
++            }
++            add(5, (x(2, !0) + x(3, !0) > 0) as u32);
++            add(6, x(4, !0));
++            add(7, (x(4, !0) > 0) as u32);
++            add(8, x(0, !0) + x(1, !0));
++            let (mut rows, mut half, mut third, mut capped) = (0, 0, 0, 0);
++            for s in 0..64 {
++                let (a, b) = (old.hot.mob[s], new.hot.mob[s]);
++                let same = a != 255 && b != 255 && old.codes[s] == new.codes[s];
++                if !same {
++                    let n = (a != 255) as u32 + (b != 255) as u32;
++                    rows += n; half += n; third += n; capped += n;
++                    add(9, n);
++                } else if a != b {
++                    rows += 2;
++                    half += 2 * (a / 2 != b / 2) as u32;
++                    third += 2 * (a / 3 != b / 3) as u32;
++                    capped += 2 * (a.min(8) != b.min(8)) as u32;
++                    add(10 + (a.abs_diff(b).min(3) - 1) as usize, 1);
++                }
++                add(18, (b != 255) as u32);
++            }
++            // As counts of pieces by kind and number of squares: equal ones cancel; the rest paired in order, one row for a pair at most 2 apart (a table of differences).
++            let (mut left, mut joined) = (0, 0);
++            for c in 0..2u8 {
++                for k in 1..5u8 {
++                    let list = |z: &Seen| { let mut v: Vec<u8> = (0..64).filter(|&s| z.hot.mob[s] != 255 && z.codes[s] == c * 8 + k).map(|s| z.hot.mob[s]).collect(); v.sort(); v };
++                    let (mut a, mut b) = (list(old), list(new));
++                    let keep = a.clone();
++                    for x in keep {
++                        if let Some(i) = b.iter().position(|y| *y == x) { b.remove(i); let j = a.iter().position(|y| *y == x).unwrap(); a.remove(j); }
++                    }
++                    left += a.len() + b.len();
++                    for (x, y) in a.iter().zip(&b) { joined += if x.abs_diff(*y) <= 2 { 1 } else { 2 }; }
++                    joined += a.len().abs_diff(b.len());
++                }
++            }
++            add(19, left as u32); add(20, joined as u32);
++            add(13, rows); add(14, half); add(15, third); add(16, capped); add(17, (rows > 0) as u32);
++            let n = C[0].fetch_add(1, Relaxed) + 1;
++            if n % (1 << 17) == 0 {
++                let r = |i: usize| C[i].load(Relaxed) as f64 / n as f64;
++                eprintln!("STATS {n} king ring {:.2} weak {:.2} open {:.2} safe {:.2} any {:.2} | loose {:.2} any {:.2} | files {:.2} | mob rows {:.2} (half {:.2} third {:.2} cap8 {:.2}) any {:.2}; piece came or went {:.2}, stayed by 1 {:.2} 2 {:.2} 3+ {:.2}; pieces {:.1} | counted {:.2} with differences {:.2}",
++                    r(1), r(2), r(3), r(4), r(5), r(6), r(7), r(8), r(13), r(14), r(15), r(16), r(17), r(9), r(10), r(11), r(12), r(18), r(19), r(20));
++            }
++        }
+         // No branch for each word: most changes are none. Both lists grow in one array of their own, never cleared.
+         let (mut na, mut ns) = (0, 0);
+         let mut diff = [0u64; N];
