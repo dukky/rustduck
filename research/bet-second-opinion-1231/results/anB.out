@@ -1,0 +1,55 @@
+23563 decisions 4625 games; 0 left out for a missing judgement; decisions per search by class [6131, 2231, 1242, 486]
+loss of a 50,000-node search, positions with a judged move: 1.586
+
+class 3-4 n 5998
+  1 final move differs: cut +1.0003 [+0.7962, +1.2045] full +0.7086 [+0.5274, +0.8898] floor +8.2361 [+7.5417, +8.9305] arm less floor -7.3816 [-8.0544, -6.7088]
+  2 cut: mean effect -0.0035 [-0.0129, +0.0058]; reproducible variance +0.0225 [-0.0239, +0.0689] of 0.2485; 4 decisions needed 867 (at the upper end 283)
+  2 full: mean effect -0.0036 [-0.0087, +0.0016]; reproducible variance -0.0114 [-0.0500, +0.0272] of 0.0939; 4 decisions needed inf (at the upper end 271)
+  3 prize at one decision: known beforehand +0.0008 [-0.0039, +0.0056] ; with luck +0.0173 [+0.0113, +0.0234]
+  5 times decisions per search: +3.1240 [-25.8860, +32.1339] ; with luck +95.4738 [+58.1810, +132.7667]
+
+class 5-6 n 5998
+  1 final move differs: cut +0.6669 [+0.4961, +0.8377] full +0.7586 [+0.5717, +0.9455] floor +7.3024 [+6.6369, +7.9679] arm less floor -6.5897 [-7.2364, -5.9430]
+  2 cut: mean effect +0.0040 [-0.0097, +0.0177]; reproducible variance +0.1238 [-0.1465, +0.3941] of 0.4630; 4 decisions needed 294 (at the upper end 92.2)
+  2 full: mean effect +0.0077 [-0.0024, +0.0178]; reproducible variance +0.0082 [-0.0157, +0.0320] of 0.3095; 4 decisions needed 2.98e+03 (at the upper end 760)
+  3 prize at one decision: known beforehand +0.0011 [-0.0030, +0.0053] ; with luck +0.0293 [+0.0157, +0.0429]
+  5 times decisions per search: +3.0891 [-8.7561, +14.9343] ; with luck +77.7160 [+39.0865, +116.3454]
+
+class 7-8 n 5949
+  1 final move differs: cut +0.6304 [+0.4596, +0.8011] full +0.7144 [+0.5349, +0.8939] floor +6.0682 [+5.4664, +6.6701] arm less floor -5.3959 [-5.9751, -4.8166]
+  2 cut: mean effect -0.0017 [-0.0055, +0.0022]; reproducible variance +0.0039 [-0.0025, +0.0103] of 0.0418; 4 decisions needed 843 (at the upper end 320)
+  2 full: mean effect +0.0011 [-0.0080, +0.0103]; reproducible variance +0.0435 [-0.1086, +0.1956] of 0.2138; 4 decisions needed 386 (at the upper end 85.8)
+  3 prize at one decision: known beforehand +0.0039 [-0.0039, +0.0116] ; with luck +0.0161 [+0.0077, +0.0246]
+  5 times decisions per search: +6.5375 [-5.5453, +18.6203] ; with luck +18.8553 [+5.9570, +31.7537]
+
+class 9+ n 5618
+  1 final move differs: cut +0.3382 [+0.2129, +0.4634] full +0.3827 [+0.2539, +0.5115] floor +3.6668 [+3.1797, +4.1538] arm less floor -3.3063 [-3.7838, -2.8289]
+  2 cut: mean effect -0.0062 [-0.0134, +0.0010]; reproducible variance +0.0151 [-0.0260, +0.0561] of 0.1359; 4 decisions needed 708 (at the upper end 190)
+  2 full: mean effect -0.0010 [-0.0068, +0.0047]; reproducible variance +0.0197 [-0.0138, +0.0532] of 0.0770; 4 decisions needed 307 (at the upper end 114)
+  3 prize at one decision: known beforehand -0.0002 [-0.0022, +0.0019] ; with luck +0.0065 [+0.0027, +0.0104]
+  5 times decisions per search: +0.0753 [-0.8823, +1.0329] ; with luck +2.1733 [+0.7291, +3.6176]
+
+class all (unweighted) n 23563
+  1 final move differs: cut +0.6642 [+0.5744, +0.7540] full +0.6451 [+0.5549, +0.7353] floor +6.3617 [+5.9748, +6.7485] arm less floor -5.7070 [-6.0755, -5.3385]
+  2 cut: mean effect -0.0018 [-0.0064, +0.0028]; reproducible variance +0.0418 [-0.0287, +0.1123] of 0.2241; 4 decisions needed 421 (at the upper end 157)
+  2 full: mean effect +0.0011 [-0.0027, +0.0049]; reproducible variance +0.0149 [-0.0266, +0.0563] of 0.1751; 4 decisions needed 925 (at the upper end 244)
+  3 prize at one decision: known beforehand +0.0014 [-0.0012, +0.0040] ; with luck +0.0175 [+0.0130, +0.0220]
+
+planted: reproducible variance of full +0.0149 [-0.0266, +0.0563] -> +0.7257 [+0.4226, +1.0287] ; true part put in 0.7086
+1325 decisions, 425 with an effect before; change rate with fresh seeds, per cent: before yes [23.86 22.  ] before no [0.18 0.19]
+of those with an effect before, share that change the move in k of 10 fresh seeds (either arm): [52, 38, 47, 57, 58, 42, 50, 30, 34, 13, 4]
+class 3-4 (367): reproducible variance cut +0.00209 [-0.02482, +0.02899] of 0.3399, full +0.00033 [-0.00338, +0.00403] of 0.0662; prize known beforehand -0.00114 [-0.00277, +0.00048]; times decisions per search -7.22668 [-17.32054, +2.86719]
+class 5-6 (351): reproducible variance cut +0.01248 [-0.02906, +0.05402] of 0.2384, full -0.01401 [-0.03102, +0.00300] of 0.2112; prize known beforehand +0.00126 [-0.00133, +0.00385]; times decisions per search +3.64544 [-3.92608, +11.21695]
+class 7-8 (355): reproducible variance cut +0.01962 [-0.01470, +0.05394] of 0.0934, full -0.04958 [-0.18448, +0.08533] of 1.0678; prize known beforehand +0.00310 [-0.02200, +0.02819]; times decisions per search +3.30946 [-25.45448, +32.07340]
+class 9+ (252): reproducible variance cut +0.01029 [-0.00243, +0.02302] of 0.0846, full +0.00133 [-0.00937, +0.01204] of 0.0945; prize known beforehand +0.00187 [-0.00312, +0.00686]; times decisions per search -0.74409 [-4.12070, +2.63252]
+class all (1325): reproducible variance cut +0.01112 [-0.00447, +0.02670] of 0.1910, full -0.01568 [-0.05016, +0.01879] of 0.3628; prize known beforehand +0.00126 [-0.00524, +0.00775]
+per decision: reproducible variance cut +0.00377 [-0.00788, +0.01542] full +0.00017 [-0.00561, +0.00594] ; prize +0.00154 [+0.00027, +0.00282] ; mean effect cut +0.00112 [-0.00061, +0.00285] full +0.00139 [+0.00005, +0.00272] ; seed-luck best arm +0.01144 [+0.00911, +0.01377]
+summed over the decisions of a search: prize +0.12417 [-12.97961, +13.22794]
+inside the group: 425 mean |effect| cut/full [0.363 0.298] rep var [0.209 0.009] of [8.301 5.983] prize 0.0856
+same sign and both at least 0.5 point: [(15, 16, 'opposite', 21), (16, 12, 'opposite', 20)]
+depth [(3, 3511, np.float64(2.7)), (4, 2487, np.float64(1.8)), (5, 3450, np.float64(2.0)), (6, 2548, np.float64(2.1)), (7, 3924, np.float64(2.1)), (8, 2025, np.float64(1.4)), (9, 4047, np.float64(1.0)), (10, 1146, np.float64(1.1)), (11, 300, np.float64(0.3))]
+ply [(1, 1031, np.float64(6.7)), (2, 3892, np.float64(2.2)), (3, 3069, np.float64(2.7)), (4, 3528, np.float64(1.7)), (5, 2768, np.float64(1.3)), (6, 2548, np.float64(1.6)), (7, 1939, np.float64(0.9)), (8, 1554, np.float64(0.9)), (9, 1076, np.float64(1.0))]
+index [(3, 1446, np.float64(3.3)), (4, 1425, np.float64(3.6)), (5, 1317, np.float64(2.4)), (6, 1317, np.float64(2.6)), (7, 1223, np.float64(1.6)), (8, 1195, np.float64(2.6)), (9, 1194, np.float64(2.3)), (10, 1246, np.float64(1.2)), (11, 1156, np.float64(2.0))]
+reduction [(0, 2157, np.float64(3.1)), (1, 4353, np.float64(2.5)), (2, 3760, np.float64(2.3)), (3, 5018, np.float64(1.4)), (4, 4842, np.float64(1.1)), (5, 2471, np.float64(1.1)), (6, 727, np.float64(1.4)), (7, 226, np.float64(0.9)), (8, 9, np.float64(0.0))]
+cut node [(0, 16687, np.float64(1.3)), (1, 6876, np.float64(3.1))]
+which decisions matter, foretold out of fold from depth, ply, index, reduction, node kind, margin, history, time: AUC 0.843 ; top tenth holds 0.489
