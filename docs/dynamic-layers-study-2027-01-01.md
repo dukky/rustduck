@@ -5,7 +5,9 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 ## State
 
 - 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server.
-- 1 Jan, 23:55 UTC: plants at 12 million in. The review's first point (rounding of q0) mended; its full report awaited, then `madrid`.
+- 1 Jan, 23:40 UTC: plants at 12 million in. The review's first point (rounding of q0) mended; its full report awaited, then `madrid`.
+  To start there: put `tools/nnue-trainer` of the approved commit into `~/dynlayers/src`, build it with `RUSTFLAGS="-C target-cpu=native"`, copy the binary to `~/dynlayers/nnue-trainer`, copy `research/dynamic-layers/{arms,choose,table}.py` and `run.sh` beside it,
+  write the short commit into `REV`, then `nohup setsid ./run.sh`. Data and the finished control are linked there already. It stops and restarts the OpenBench worker itself. Results: `runs/REV-train3/results.tsv`; `table.py` gives gains with intervals. Look at the rounding line in the first net's log before trusting any loss.
 
 ## A. The part (`tools/nnue-trainer/src/dynamic.rs`, switch `--dyn R`)
 
