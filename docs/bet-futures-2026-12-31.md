@@ -66,3 +66,8 @@ Cost: one small server; a pilot of 100 roots sets the numbers (at least 4,000 pa
 - **Pass:** as "Go on" above.
 - **Closed:** the planted effect was found, the control is quiet, *and* the upper 95% end lies under what would still be useful: in test 2 the gain of `events` over `score` under 0.3 doublings of data at the full size, or its gain over `present` or over `shuffled` under 0.3 doublings (then the events are not what teaches). For test 1 alone: `pscore+pred` over `pscore` under 2% of the lost score.
 - **Marginal:** everything else. A real gain below the bar is described as a candidate for the next net bundle. If the interval is what stands in the way, the sample that would settle it is named and, within 14 server hours in two nights, taken.
+
+**Added 1 January 2027, 01:55 UTC, after test 1 and before any result of test 2:**
+- Test 1 is negative in a way that matters for test 2: the events are real (material won along the line goes with *deep value less static value*, +0.26) but quiescence has them already (with *deep value less quiescence*: +0.03). The engine reads its net only after quiescence. A tiny net taught events may look better merely because it learns what captures are on, which our nets have done before and lost games by (test 219).
+  So test 2 is also read on **quiet children**: today's net's own value within 20 of its quiescence value. **A pass needs the gain on the quiet children too, lower end above 0 against `score`, `shuffled` and `present`.**
+- After the fact, for test 1: the chooser pays about 4% for 120 useless extra features (`shuffled`), so the same test with 18 summed events (`headroom.py`).

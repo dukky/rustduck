@@ -6,7 +6,7 @@ from nets import planted
 name, K, nets, kind = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4]
 r, _ = load(name); r = np.array(r); J = judges(name, len(r)); tgt = J.mean(1); own = logistic(r['deep'] / K); pl = planted(r)
 use = ~np.isnan(tgt) & (r['check'] == 0) & (r['replies'] > 0); pair = np.repeat(use[::2] & use[1::2], 2); game = r['game']
-runs = {}
+calm = use & (abs(r['quiet'] - r['eval'] / 2) <= 20); runs = {}
 for f in glob.glob(f'{nets}/{kind}:*.npz'):
     _, arm, size, seed, lam = f.split('/')[-1][:-4].split(':')
     if arm not in ('ev', 'evshuf'): runs.setdefault((arm, int(size), float(lam)), {})[int(seed)] = np.load(f)
@@ -16,13 +16,15 @@ sc = ks[np.argmin([np.mean((logistic(z[use] * k) - tgt[use]) ** 2) for k in ks])
 def err(a, arm, how):
     s = a['s'].astype('f8'); e = np.full(len(s), np.nan); shift = pl if arm.startswith('pl') else 0
     if how == 'judges': e[use] = ((logistic(s * sc) - np.clip(tgt + shift, 0, 1)) ** 2)[use]
+    if how == 'quiet': e[calm] = ((logistic(s * sc) - np.clip(tgt + shift, 0, 1)) ** 2)[calm]
     if how == 'own': e[use] = ((logistic(s) - np.clip(own + shift, 0, 1)) ** 2)[use]
     if how == 'gap':
         p = logistic(s * sc); q = np.clip(tgt + shift, 0, 1); x = (p[::2] - p[1::2]) - (q[::2] - q[1::2]); e[::2] = np.where(pair[::2], x ** 2, np.nan)
     if how == 'choice':
         p, q = s, np.clip(tgt + shift, 0, 1); a_ = p[::2] <= p[1::2]; e[::2] = np.where(pair[::2], np.where(a_, q[::2], q[1::2]) - np.minimum(q[::2], q[1::2]), np.nan)
     return e
-for how in ('judges', 'own', 'gap', 'choice'):
+print(f'{calm.sum()} quiet children')
+for how in ('judges', 'quiet', 'own', 'gap', 'choice'):
     E = {k: {s: err(a, k[0], how) for s, a in v.items()} for k, v in runs.items()}; M = {k: np.mean(list(v.values()), 0) for k, v in E.items()}
     print(f'\n== {how}: mean error x 10,000 (each seed)')
     for k in sorted(M): print(f'  {k[0]:9} 1/{k[1]:<2} weight {k[2]:<4} {1e4 * np.nanmean(M[k]):8.2f}  ', ' '.join(f'{1e4 * np.nanmean(E[k][s]):.2f}' for s in sorted(E[k])))
