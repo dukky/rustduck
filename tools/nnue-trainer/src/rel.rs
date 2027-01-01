@@ -235,7 +235,7 @@ impl Rels {
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
 pub fn fill(s: &Sample, out: &mut Rels) {
     (out.n, out.tri) = (0, 0);
-    if mode() != 0 {
+    if mode() != 0 && !super::allpairs::mute() {
         relations(s, out);
     }
     out.hot = out.n;

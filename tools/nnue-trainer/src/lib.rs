@@ -74,6 +74,7 @@
 pub mod ahead;
 pub mod batch;
 pub mod packed;
+pub mod allpairs;
 pub mod attacks;
 pub mod hot;
 mod outfit;
@@ -1015,9 +1016,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         Some(t) => if stm_black { 1.0 - t } else { t }, // `--ahead-blend`
     };
     s.target = lambda * wdl + (1.0 - lambda) * p;
-    if hot::opt().plant != 0.0 {
+    if hot::opt().plant != 0.0 || allpairs::plants() {
         let t = s.target.clamp(1e-4, 1.0 - 1e-4);
-        s.target = sigmoid((t / (1.0 - t)).ln() + hot::planted(r));
+        let add = if allpairs::plants() { allpairs::planted(r) } else { hot::planted(r) };
+        s.target = sigmoid((t / (1.0 - t)).ln() + add);
     }
     s
 }
@@ -1386,6 +1388,9 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
         let mut r = rel::Rels::NONE;
         rel::fill(s, &mut r);
         rel::add(&p[sh.rel_off()..sh.len()], h, &r, acc);
+        if allpairs::on() {
+            allpairs::value(&s.rec, h, acc);
+        }
     }
     let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
     let mut out = p[sh.out_b() + s.bucket];
@@ -2562,6 +2567,8 @@ fn cmd_eval(args: &[String]) {
     let mut kl = NO_BUCKETS;
     let mut threads = threads_default();
     let mut best_scale = false;
+    // `--blocks F`: the summed loss at the best scale of each 512 positions in a row (f64), for paired intervals.
+    let mut blocks = None::<PathBuf>;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -2572,10 +2579,13 @@ fn cmd_eval(args: &[String]) {
             "--lambda" => lambda = it.next().unwrap().parse().unwrap(),
             "--threads" => threads = it.next().unwrap().parse().unwrap(),
             "--best-scale" => best_scale = true,
+            "--blocks" => blocks = Some(PathBuf::from(it.next().unwrap())),
             other => panic!("unknown option {other}"),
         }
     }
-    let (p, sh) = load_net(&net.expect("--net"), buckets, kl.kb());
+    let net = net.expect("--net");
+    let (p, sh) = load_net(&net, buckets, kl.kb());
+    allpairs::load(&net, false);
     let val = read_recs(&val.expect("--val"));
     let (l, e) = validate(&p, sh, kl, &val, lambda, threads);
     print!("H={} buckets={} ", sh.h, sh.buckets);
@@ -2584,7 +2594,7 @@ fn cmd_eval(args: &[String]) {
     }
     println!("val positions {} loss {:.6} mean|eval| {:.1}cp", val.len(), l, e);
     if best_scale {
-        let (f, lf) = best_scale_loss(&p, sh, kl, &val, lambda, threads);
+        let (f, lf) = best_scale_loss(&p, sh, kl, &val, lambda, threads, blocks.as_deref());
         println!("best scale x{f:.4}: loss {lf:.6} mean|eval| {:.1}cp", e * f);
     }
 }
@@ -2592,7 +2602,7 @@ fn cmd_eval(args: &[String]) {
 /// The output scale `f` minimising validation loss (evals multiplied by `f`,
 /// as `rescale --factor f` does up to rounding), and that loss. Comparing
 /// nets at their own best scale measures quality with scale profiled out.
-fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize) -> (f64, f64) {
+fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize, blocks: Option<&Path>) -> (f64, f64) {
     let chunk = val.len().div_ceil(threads.max(1));
     let ot: Vec<(f32, f32)> = std::thread::scope(|sc| {
         let hs: Vec<_> = val
@@ -2631,6 +2641,10 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
         }
     }
     let f = (a + b) / 2.0;
+    if let Some(path) = blocks {
+        let sums = ot.chunks(512).map(|c| c.iter().map(|&(o, t)| ((sigmoid((o as f64 * f) as f32) - t) as f64).powi(2)).sum::<f64>());
+        std::fs::write(path, sums.flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    }
     (f, loss(f))
 }
 
@@ -3195,6 +3209,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         sh.len(),
         val.len()
     );
+    if let Some(i) = &init {
+        allpairs::load(i, true);
+    }
+    assert!(!allpairs::on() || resume.is_none(), "--ap keeps no checkpoint");
     let pm0 = if fac.on() { &merged[..] } else { &p[..] };
     let (vl, ve) = validate(pm0, sh, kl, &val, lambda, threads);
     let q0 = quantize(pm0, sh);
@@ -3325,6 +3343,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     merge_factor(&p, sh, fac, &mut merged);
                 }
                 let pm = if fac.on() { &merged[..] } else { &p[..] };
+                if gpu.is_none() {
+                    allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
+                }
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);
@@ -3665,6 +3686,8 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     }
     assert!(set == 0 || mode == 2 && width > 0, "--pawn-pairs needs --rel full and --rel-width of half the columns");
     pairs::set(set);
+    allpairs::take(&mut rest, if width > 0 { width / 2 } else { 0 });
+    assert!(!allpairs::on() || mode == 2, "--ap needs --rel full");
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
     let small = (hot::opt().sets != 0 && hot::opt().small) as u8;
     assert!(small == 0 || on.is_empty(), "--hot-into s goes without other rows into the first layer");
@@ -3700,13 +3723,14 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
+        "ap-count" => allpairs::cmd_count(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// `--threats` is process-wide, so its tests run in a child process
     /// (as `ft_clip_exports_an_i8_ft`).
@@ -4772,7 +4796,7 @@ mod tests {
     }
 
     /// `n` records cycling through a few positions with varied scores/results.
-    fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
+    pub(crate) fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
         let mut fens = RESCALE_FENS.to_vec();
         fens.push("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
         fens.push("8/8/8/4k3/8/8/2K5/8 w - - 0 1");

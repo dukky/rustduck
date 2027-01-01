@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{allpairs, decode, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -402,7 +402,13 @@ impl BatchTrainer {
             self.import(p, opt);
         }
         let c = adam_consts(opt, lr, wd, 1.0 / recs.len() as f32);
+        if allpairs::on() {
+            allpairs::begin(pool, recs);
+        }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
+        if allpairs::on() {
+            allpairs::finish(pool, recs.len(), lr);
+        }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
         let rest = self.sh.len() - ftb;
@@ -701,6 +707,7 @@ impl BatchTrainer {
                         hs: hscs[k % NACC].get().add(s0 * HS),
                         dacc: if sh.pw() { dacs[k % NACC].get().add(s0 * 2 * sh.h) } else { std::ptr::null_mut() },
                         w1t,
+                        at: base + s0,
                     };
                     out_dispatch(isa, exact, &a);
                     out_done[k].fetch_add(1, Ordering::AcqRel);
@@ -824,6 +831,8 @@ struct OutArgs<'a> {
     /// Pairwise heads: the block's dLoss/dacc out (`ss.len() * 2H`).
     dacc: *mut f32,
     w1t: &'a [f32],
+    /// Number of the block's first sample in the batch.
+    at: usize,
 }
 
 struct BwdArgs<'a> {
@@ -931,6 +940,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             let r = &mut *a.rels.add(j);
             rel::fill(s, r);
             rel::add(&a.p[sh.rel_off()..sh.len()], h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
+            if allpairs::on() {
+                allpairs::add(a.at + j, h, std::slice::from_raw_parts_mut(acc, 2 * h));
+            }
         }
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
         let sum = if EXACT {
@@ -998,6 +1010,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                     e += dz[k] * t[pi * H1 + k];
                 }
                 *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e + l1, acc[partner].clamp(0.0, 1.0));
+            }
+            if allpairs::on() {
+                allpairs::keep(a.at + j, h, std::slice::from_raw_parts(d, 2 * h));
             }
         }
     }

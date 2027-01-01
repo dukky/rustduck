@@ -1,0 +1,880 @@
+//! All pairs of men as inputs (`--ap C`, docs/net-pairs-2027-01-01.md). A fact: man `a`, man `b` (own or enemy, kind, square,
+//! as the side sees the board: its first rank at the bottom, its king on files a-d), and 0, 1 or 2 and more men between
+//! them on a common line. Ids as in the discovery study: `3 * pair + class`, 883,584 of them. Pawn with pawn is left out
+//! (`pairs.rs` has those).
+//!
+//! Each row feeds `C` columns of each half of an accumulator, from column `AT` of the half on (`--ap-at`, default: behind the
+//! relations' columns). The rows and their training state live here, not in the net's vector: a batch touches some
+//! hundred thousand of them, and only those are read and written.
+//!
+//! - `begin`: lists the batch's facts, sorts them by row, and puts the rows that occur into one dense table (own + group row).
+//! - `add` / `keep`: the forward pass adds them to an accumulator; the backward pass leaves its slopes here.
+//! - `finish`: each row sums its slopes and takes an Adam step of its own.
+//!
+//! `--ap-shared`: a row for every group too (kinds, step between the squares, class). `--ap-price FILE --ap-lambda L`: every
+//! row pays `L * price` per step of training (proximal step of the group lasso), paid up when it next occurs.
+//! Files: `<net>.ap`, one signed byte a weight, rows in the order of the ids (of `--ap-list`, if there is one).
+
+use super::batch::{par_units, Pool};
+use super::{Rec, QA};
+use std::cell::UnsafeCell;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::OnceLock;
+
+pub const MEN: usize = 768;
+pub const IDS: usize = 3 * (MEN * (MEN - 1) / 2);
+/// Groups: both men's colour and kind, the step between them, the class.
+pub const GROUPS: usize = 12 * 12 * 225 * 3;
+/// Most facts of a position for one side.
+pub const MOST: usize = 496;
+const BOX: f32 = 127.0 / QA;
+const NONE: u32 = u32::MAX;
+
+#[inline(always)]
+pub fn pair_id(a: usize, b: usize) -> usize {
+    a * (2 * MEN - 1 - a) / 2 + b - a - 1
+}
+/// Both men and the class of a fact.
+pub fn unpair(id: usize) -> (usize, usize, usize) {
+    let (mut a, mut left) = (0, id / 3);
+    while left >= MEN - 1 - a {
+        left -= MEN - 1 - a;
+        a += 1;
+    }
+    (a, a + 1 + left, id % 3)
+}
+fn pawn(a: usize) -> bool {
+    a % 384 < 64
+}
+fn group(a: usize, b: usize, class: usize) -> usize {
+    let (x, y) = (a % 64, b % 64);
+    let (df, dr) = (y % 8 + 7 - x % 8, y / 8 + 7 - x / 8);
+    (((a / 64) * 12 + b / 64) * 225 + dr * 15 + df) * 3 + class
+}
+/// Strictly between two squares of a line, or nothing.
+static BETWEEN: [[u64; 64]; 64] = {
+    let mut t = [[0u64; 64]; 64];
+    let mut a = 0;
+    while a < 64 {
+        let mut b = 0;
+        while b < 64 {
+            let (df, dr) = ((b % 8) as i32 - (a % 8) as i32, (b / 8) as i32 - (a / 8) as i32);
+            if a != b && (df == 0 || dr == 0 || df == dr || df == -dr) {
+                let step = 8 * dr.signum() + df.signum();
+                let mut s = a as i32 + step;
+                while s != b as i32 {
+                    t[a][b] |= 1 << s;
+                    s += step;
+                }
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    t
+};
+
+/// Calls `f(id)` for every fact of a board, pawn with pawn left out.
+#[inline(always)]
+pub fn each(bb: &[[u64; 6]; 2], mut f: impl FnMut(usize)) {
+    let (mut m, mut n, mut occ) = ([0u16; 32], 0, 0u64);
+    for c in 0..2 {
+        for k in 0..6 {
+            let mut x = bb[c][k];
+            occ |= x;
+            while x != 0 && n < 32 {
+                m[n] = (c * 384 + k * 64 + x.trailing_zeros() as usize) as u16;
+                x &= x - 1;
+                n += 1;
+            }
+        }
+    }
+    for i in 0..n {
+        let a = m[i] as usize;
+        let (base, line) = (a * (2 * MEN - 1 - a) / 2, &BETWEEN[a & 63]);
+        let p = pawn(a);
+        for &b in &m[i + 1..n] {
+            let b = b as usize;
+            if p && pawn(b) {
+                continue;
+            }
+            f(3 * (base + b - a - 1) + (line[b & 63] & occ).count_ones().min(2) as usize);
+        }
+    }
+}
+
+/// What the command line asked for.
+#[derive(Default)]
+pub struct Opt {
+    /// Columns in each half; 0: off.
+    pub c: usize,
+    pub at: usize,
+    pub shared: bool,
+    /// Keeps the relation rows out, so that the pairs stand alone.
+    pub mute: bool,
+    pub lambda: f32,
+    price: Vec<f32>,
+    /// Id -> row (NONE: no such row), and back.
+    row: Vec<u32>,
+    pub ids: Vec<u32>,
+    twin: Option<Twin>,
+    plant: Vec<(u32, f32)>,
+}
+static OPT: OnceLock<Opt> = OnceLock::new();
+static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, lambda: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
+pub fn opt() -> &'static Opt {
+    OPT.get().unwrap_or(&OFF)
+}
+#[inline(always)]
+pub fn on() -> bool {
+    opt().c > 0
+}
+pub fn mute() -> bool {
+    opt().mute
+}
+
+fn read<T>(path: &str, f: impl Fn([u8; 4]) -> T) -> Vec<T> {
+    std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}")).chunks_exact(4).map(|c| f(c.try_into().unwrap())).collect()
+}
+
+/// Takes the switches out of the command line. `free`: first column of a half that relations do not feed.
+pub fn take(rest: &mut Vec<String>, free: usize) {
+    let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
+    let mut o = Opt { at: free, ..Default::default() };
+    o.c = val("--ap").map_or(0, |v| v.parse().expect("--ap C"));
+    assert!(o.c % 8 == 0, "--ap takes a multiple of 8");
+    if let Some(a) = val("--ap-at") {
+        o.at = a.parse().expect("--ap-at");
+    }
+    o.ids = match val("--ap-list") {
+        Some(f) => read(&f, u32::from_le_bytes),
+        None => (0..IDS as u32).collect(),
+    };
+    o.row = vec![NONE; IDS];
+    for (i, &x) in o.ids.iter().enumerate() {
+        assert!(o.row[x as usize] == NONE, "--ap-list: id {x} twice");
+        o.row[x as usize] = i as u32;
+    }
+    if let Some(f) = val("--ap-price") {
+        // By id, so that one file serves every list.
+        let p = read(&f, f32::from_le_bytes);
+        assert_eq!(p.len(), IDS, "--ap-price");
+        o.price = o.ids.iter().map(|&i| p[i as usize]).collect();
+    }
+    o.lambda = val("--ap-lambda").map_or(0.0, |v| v.parse().expect("--ap-lambda"));
+    o.twin = val("--ap-twin").map(|f| Twin::new(&f));
+    if let Some(s) = val("--ap-plant") {
+        o.plant = s.split(',').map(|x| x.split_once(':').expect("--ap-plant GROUP:SIZE,...")).map(|(g, z)| (g.parse().unwrap(), z.parse().unwrap())).collect();
+    }
+    let mut flag = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.remove(i)).is_some();
+    (o.shared, o.mute) = (flag("--ap-shared"), flag("--ap-mute-rel"));
+    assert!(o.lambda == 0.0 || !o.shared && !o.price.is_empty(), "--ap-lambda needs --ap-price and no --ap-shared");
+    let _ = OPT.set(o);
+}
+
+/// `--ap-twin FILE`: the facts come from another position of the file, with the same material and king zones as the side to
+/// move sees them, else the same material, else as many men; never one that shares most squares (that is the same game).
+/// From the discovery study.
+struct Twin {
+    recs: Vec<Rec>,
+    by: [std::collections::HashMap<u64, Vec<u32>>; 3],
+}
+static TWINS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+fn twin_keys(r: &Rec) -> [u64; 3] {
+    let (a, b) = (super::hot::seen(r, 0), super::hot::seen(r, 1));
+    let men = a.iter().flatten().fold(0u64, |k, b| k * 11 + b.count_ones() as u64);
+    let zone = |b: u64| {
+        let s = b.trailing_zeros() as u64 & 63;
+        (s / 8).min(3) * 2 + (s % 8) / 2
+    };
+    let mix = |x: u64| (x ^ x >> 31).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    [mix(men) ^ mix(1 + zone(a[0][5]) * 8 + zone(b[0][5])).rotate_left(23), mix(men), a.iter().flatten().map(|b| b.count_ones() as u64).sum()]
+}
+impl Twin {
+    fn new(file: &str) -> Self {
+        let recs: Vec<Rec> = std::fs::read(file).expect("--ap-twin").chunks_exact(32).map(|r| r.try_into().unwrap()).collect();
+        let mut by: [std::collections::HashMap<u64, Vec<u32>>; 3] = Default::default();
+        for (i, r) in recs.iter().enumerate() {
+            for (m, k) in by.iter_mut().zip(twin_keys(r)) {
+                m.entry(k).or_default().push(i as u32);
+            }
+        }
+        Twin { recs, by }
+    }
+    fn of(&self, r: &Rec) -> &Rec {
+        let me = super::hot::seen(r, 0);
+        let n = me.iter().flatten().map(|b| b.count_ones()).sum::<u32>();
+        let w = |i: usize| u64::from_le_bytes(r[i..i + 8].try_into().unwrap());
+        let occ = w(0) ^ w(8).rotate_left(23);
+        let h = (occ ^ occ >> 32).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        for (l, k) in twin_keys(r).into_iter().enumerate() {
+            let Some(v) = self.by[l].get(&k) else { continue };
+            for j in 0..6u64 {
+                let d = &self.recs[v[((h ^ h >> 29).wrapping_add(j * 0x9E37_79B9) % v.len() as u64) as usize] as usize];
+                let same: u32 = me.iter().flatten().zip(super::hot::seen(d, 0).iter().flatten()).map(|(a, b)| (a & b).count_ones()).sum();
+                // In the opening most men stand where they stood; later, more than two thirds means the same game.
+                if same * 3 <= n * 2 || n >= 28 && same + 4 <= n {
+                    TWINS[l].fetch_add(1, Relaxed);
+                    return d;
+                }
+            }
+        }
+        TWINS[3].fetch_add(1, Relaxed);
+        &self.recs[h as usize % self.recs.len()]
+    }
+}
+
+pub fn plants() -> bool {
+    !opt().plant.is_empty()
+}
+/// What `--ap-plant` adds to the target's logit, seen from the side to move.
+pub fn planted(r: &Rec) -> f32 {
+    let o = opt();
+    if o.plant.is_empty() {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    each(&super::hot::seen(r, 0), |id| {
+        let g = groups()[id];
+        sum += o.plant.iter().filter(|p| p.0 == g).map(|p| p.1).sum::<f32>();
+    });
+    sum
+}
+/// The group of each id.
+pub fn groups() -> &'static [u32] {
+    static G: OnceLock<Vec<u32>> = OnceLock::new();
+    G.get_or_init(|| {
+        let mut g = vec![0; IDS];
+        for a in 0..MEN {
+            for b in a + 1..MEN {
+                for c in 0..3 {
+                    g[3 * pair_id(a, b) + c] = group(a, b, c) as u32;
+                }
+            }
+        }
+        g
+    })
+}
+
+/// Rows of both sides of a record.
+fn rows_of(r: &Rec, out: &mut [[u32; MOST]; 2]) -> [usize; 2] {
+    let o = opt();
+    let r = o.twin.as_ref().map_or(r, |t| t.of(r));
+    let mut n = [0; 2];
+    for p in 0..2 {
+        each(&super::hot::seen(r, p), |id| {
+            let x = o.row[id];
+            out[p][n[p]] = x;
+            n[p] += (x != NONE) as usize;
+        });
+    }
+    n
+}
+
+// ---------------------------------------------------------------- state
+
+/// Rows with their AdamW state. `n`: how often each row has occurred; `last`: the step when it last did.
+struct Rows {
+    w: Vec<f32>,
+    m: Vec<f32>,
+    v: Vec<f32>,
+    n: Vec<u32>,
+    last: Vec<u32>,
+}
+impl Rows {
+    fn new(rows: usize, width: usize) -> Self {
+        let z = || big(rows * width);
+        Rows { w: z(), m: z(), v: z(), n: vec![0; rows], last: vec![0; rows] }
+    }
+}
+/// Zeros, in huge pages where Linux gives them on request.
+fn big(n: usize) -> Vec<f32> {
+    let v = vec![0.0f32; n];
+    #[cfg(target_os = "linux")]
+    if n > 1 << 20 {
+        extern "C" {
+            fn madvise(p: *mut u8, n: usize, a: i32) -> i32;
+        }
+        let a = (v.as_ptr() as usize + 4095) & !4095;
+        // SAFETY: whole pages inside the allocation; a hint only (MADV_HUGEPAGE).
+        unsafe { madvise(a as *mut u8, (n * 4 - 4096) & !4095, 14) };
+    }
+    v
+}
+
+pub struct State {
+    own: Rows,
+    grp: Option<Rows>,
+    step: u32,
+    lr: f32,
+    /// Per (sample, side) the first of its facts in `list`, and the facts (after `begin`: numbers in `dense`).
+    off: Vec<u32>,
+    list: Vec<u32>,
+    /// Rows that occur, in rising order; first of each row's `occ`; the (sample, side)s by row.
+    used: Vec<u32>,
+    first: Vec<u32>,
+    occ: Vec<u32>,
+    dense: Vec<f32>,
+    /// Row -> its number in `used`.
+    num: Vec<u32>,
+    hist: Vec<Vec<u32>>,
+    /// Slopes of every (sample, side).
+    d: Vec<f32>,
+}
+struct Cell(UnsafeCell<Option<State>>);
+unsafe impl Sync for Cell {}
+static STATE: Cell = Cell(UnsafeCell::new(None));
+/// The rounded rows that `value` reads (validation, `eval`).
+static TABLE: std::sync::RwLock<Vec<f32>> = std::sync::RwLock::new(Vec::new());
+
+/// SAFETY of all uses: one trainer a process; `begin` and `finish` run alone on it; between them `add` reads and `keep`
+/// writes places of its own sample only.
+#[allow(clippy::mut_from_ref)]
+unsafe fn state() -> &'static mut State {
+    (*STATE.0.get()).get_or_insert_with(|| {
+        let (o, r) = (opt(), opt().ids.len());
+        State { own: Rows::new(r, 2 * o.c), grp: o.shared.then(|| Rows::new(GROUPS, 2 * o.c)), step: 0, lr: 0.0, off: Vec::new(), list: Vec::new(), used: Vec::new(), first: Vec::new(), occ: Vec::new(), dense: Vec::new(), num: vec![NONE; r], hist: Vec::new(), d: Vec::new() }
+    })
+}
+
+#[derive(Clone, Copy)]
+struct P<T>(*mut T);
+unsafe impl<T> Send for P<T> {}
+unsafe impl<T> Sync for P<T> {}
+impl<T> P<T> {
+    #[inline(always)]
+    fn at(&self, i: usize) -> *mut T {
+        self.0.wrapping_add(i)
+    }
+    #[allow(clippy::mut_from_ref)]
+    #[inline(always)]
+    unsafe fn s(&self, i: usize, n: usize) -> &mut [T] {
+        std::slice::from_raw_parts_mut(self.0.add(i), n)
+    }
+}
+#[inline(always)]
+fn fetch(p: *const f32, n: usize) {
+    #[cfg(target_arch = "x86_64")]
+    for k in (0..n).step_by(16) {
+        // SAFETY: a hint; never faults.
+        unsafe { std::arch::x86_64::_mm_prefetch(p.wrapping_add(k) as *const i8, std::arch::x86_64::_MM_HINT_T0) };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (p, n);
+}
+
+/// The batch's facts, sorted, and the rows that occur.
+pub fn begin(pool: &Pool, recs: &[Rec]) {
+    let o = opt();
+    let wd = 2 * o.c;
+    // SAFETY: see `state`.
+    let st = unsafe { state() };
+    let rows = o.ids.len();
+    const PARTS: usize = 16;
+    let part = |k: usize| recs.len() * k / PARTS;
+    // Facts, counted by row for each part of the batch.
+    st.hist.resize_with(PARTS, Vec::new);
+    let mut lists: Vec<(Vec<u32>, Vec<u32>)> = vec![Default::default(); PARTS];
+    {
+        let (h, l) = (P(st.hist.as_mut_ptr()), P(lists.as_mut_ptr()));
+        par_units(pool, PARTS, &|k| unsafe {
+            let (h, (off, list)) = (&mut *h.at(k), &mut *l.at(k));
+            h.clear();
+            h.resize(rows, 0);
+            let mut out = [[0u32; MOST]; 2];
+            for r in &recs[part(k)..part(k + 1)] {
+                let n = rows_of(r, &mut out);
+                for p in 0..2 {
+                    off.push(list.len() as u32);
+                    for &x in &out[p][..n[p]] {
+                        h[x as usize] += 1;
+                    }
+                    list.extend_from_slice(&out[p][..n[p]]);
+                }
+            }
+        });
+    }
+    let total: usize = lists.iter().map(|l| l.1.len()).sum();
+    (st.used, st.first) = (Vec::with_capacity(st.used.len() + 1000), Vec::with_capacity(st.used.len() + 1001));
+    let mut at = 0u32;
+    for r in 0..rows {
+        let a = at;
+        for h in &mut st.hist {
+            let n = h[r];
+            h[r] = at;
+            at += n;
+        }
+        if at > a {
+            st.num[r] = st.used.len() as u32;
+            st.used.push(r as u32);
+            st.first.push(a);
+        }
+    }
+    st.first.push(at);
+    st.list.resize(total, 0);
+    st.occ.resize(total, 0);
+    st.off.resize(2 * recs.len() + 1, 0);
+    let mut base = vec![0usize; PARTS + 1];
+    for k in 0..PARTS {
+        base[k + 1] = base[k] + lists[k].1.len();
+    }
+    st.off[2 * recs.len()] = total as u32;
+    {
+        let (off, list, occ, h, num, base, lists) = (P(st.off.as_mut_ptr()), P(st.list.as_mut_ptr()), P(st.occ.as_mut_ptr()), P(st.hist.as_mut_ptr()), &st.num, &base, &lists);
+        par_units(pool, PARTS, &|k| unsafe {
+            let (o, l) = &lists[k];
+            let h = &mut *h.at(k);
+            let s0 = 2 * part(k);
+            for i in 0..o.len() {
+                let (a, e) = (o[i] as usize, o.get(i + 1).map_or(l.len(), |&x| x as usize));
+                *off.at(s0 + i) = (base[k] + a) as u32;
+                for j in a..e {
+                    let r = l[j] as usize;
+                    *list.at(base[k] + j) = num[r];
+                    *occ.at(h[r] as usize) = (s0 + i) as u32;
+                    h[r] += 1;
+                }
+            }
+        });
+    }
+    // The rows that the forward pass reads.
+    if st.dense.len() < st.used.len() * wd {
+        st.dense = big((st.used.len() * 5 / 4 * wd).min(rows * wd));
+    }
+    let (dense, used, own, grp) = (P(st.dense.as_mut_ptr()), &st.used, &st.own, &st.grp);
+    par_units(pool, used.len().div_ceil(1024), &|u| unsafe {
+        for i in u * 1024..((u + 1) * 1024).min(used.len()) {
+            let r = used[i] as usize;
+            let (d, w) = (dense.s(i * wd, wd), &own.w[r * wd..(r + 1) * wd]);
+            match grp {
+                Some(g) => {
+                    let k = groups()[o.ids[r] as usize] as usize;
+                    for ((d, w), s) in d.iter_mut().zip(w).zip(&g.w[k * wd..(k + 1) * wd]) {
+                        *d = (w + s).clamp(-BOX, BOX);
+                    }
+                }
+                None => d.copy_from_slice(w),
+            }
+        }
+    });
+    st.d.resize(2 * recs.len() * wd, 0.0);
+}
+
+/// Adds the facts of sample `i` of the batch to its accumulators (2H).
+#[inline]
+pub fn add(i: usize, h: usize, acc: &mut [f32]) {
+    let (c, at) = (opt().c, opt().at);
+    // SAFETY: see `state`.
+    let st = unsafe { &*(state() as *const State) };
+    let mut sum = [0.0f32; 1024];
+    for side in 0..2 {
+        let s = &mut sum[..2 * c];
+        s.fill(0.0);
+        let l = &st.list[st.off[2 * i + side] as usize..st.off[2 * i + side + 1] as usize];
+        for (k, &x) in l.iter().enumerate() {
+            if let Some(&y) = l.get(k + 12) {
+                fetch(st.dense.as_ptr().wrapping_add(y as usize * 2 * c), 2 * c);
+            }
+            let row = &st.dense[x as usize * 2 * c..(x as usize + 1) * 2 * c];
+            for (x, y) in s.iter_mut().zip(row) {
+                *x += *y;
+            }
+        }
+        spread(s, c, at, h, &mut acc[side * h..(side + 1) * h]);
+    }
+}
+fn spread(s: &[f32], c: usize, at: usize, h: usize, acc: &mut [f32]) {
+    for half in 0..2 {
+        for (x, y) in acc[half * h / 2 + at..][..c].iter_mut().zip(&s[half * c..][..c]) {
+            *x += *y;
+        }
+    }
+}
+/// Keeps the slopes (2H) of sample `i`.
+#[inline]
+pub fn keep(i: usize, h: usize, dacc: &[f32]) {
+    let (c, at) = (opt().c, opt().at);
+    // SAFETY: see `state`.
+    let d = P(unsafe { state() }.d.as_mut_ptr());
+    for side in 0..2 {
+        for half in 0..2 {
+            // SAFETY: this sample's own places, `begin` made room.
+            unsafe { d.s(((2 * i + side) * 2 + half) * c, c) }.copy_from_slice(&dacc[side * h + half * h / 2 + at..][..c]);
+        }
+    }
+}
+
+/// `bill` in units of slope times rate; `vs`: sum of the row's second moments after `n` steps.
+#[inline(always)]
+fn shorten(w: &mut [f32], vs: f32, wd: usize, n: u32, bill: f32) {
+    let size = w.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let c2 = 1.0 - 0.999f32.powi(n.min(1 << 20) as i32);
+    let cut = bill / ((vs / c2 / wd as f32).sqrt() + 1e-8);
+    let f = if size > cut { 1.0 - cut / size } else { 0.0 };
+    w.iter_mut().for_each(|x| *x *= f);
+}
+
+struct Hyper {
+    lr: f32,
+    step: u32,
+}
+/// One Adam step of row `r`, with slope `g` of the mean loss; `charge`: lambda times price. `with`: the group row that is
+/// added to it (the sum stays in the box).
+#[inline(always)]
+unsafe fn adam(h: &Hyper, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, last: &mut u32, g: &[f32], charge: f32, with: Option<&[f32]>) {
+    *n += 1;
+    let (c1, c2) = (1.0 - 0.9f32.powi((*n).min(1 << 20) as i32), 1.0 - 0.999f32.powi((*n).min(1 << 20) as i32));
+    let (ic1, ic2) = (1.0 / c1, 1.0 / c2);
+    let mut vs = 0.0;
+    for k in 0..g.len() {
+        m[k] = 0.9 * m[k] + 0.1 * g[k];
+        v[k] = 0.999 * v[k] + 0.001 * g[k] * g[k];
+        vs += v[k];
+        w[k] = (w[k] - h.lr * (m[k] * ic1) / ((v[k] * ic2).sqrt() + 1e-8)).clamp(-BOX, BOX);
+    }
+    if let Some(s) = with {
+        for (w, s) in w.iter_mut().zip(s) {
+            *w = (*w + s).clamp(-BOX, BOX) - s;
+        }
+    }
+    if charge > 0.0 {
+        // Group lasso: the row gets shorter by what the steps since it last occurred cost, in the units of its own steps.
+        shorten(w, vs, g.len(), *n, h.lr * charge * (h.step - *last) as f32);
+    }
+    *last = h.step;
+}
+
+/// The step of every row that occurred.
+pub fn finish(pool: &Pool, n: usize, lr: f32) {
+    let o = opt();
+    let wd = 2 * o.c;
+    // SAFETY: see `state`.
+    let st = unsafe { state() };
+    st.step += 1;
+    st.lr = lr;
+    let hy = Hyper { lr, step: st.step };
+    let inv = 1.0 / n as f32;
+    // Units of about as many facts.
+    let total = st.occ.len();
+    let units = 64.min(st.used.len().max(1));
+    let cut: Vec<usize> = (0..=units).map(|u| if u == units { st.used.len() } else { st.first[..st.used.len()].partition_point(|&x| (x as usize) < total * u / units) }).collect();
+    let mut gg: Vec<std::collections::BTreeMap<u32, Vec<f32>>> = vec![Default::default(); units];
+    {
+        let (used, first, occ, d, grp) = (&st.used, &st.first, &st.occ, &st.d, &st.grp);
+        let (w, m, v, cn, la, gp) = (P(st.own.w.as_mut_ptr()), P(st.own.m.as_mut_ptr()), P(st.own.v.as_mut_ptr()), P(st.own.n.as_mut_ptr()), P(st.own.last.as_mut_ptr()), P(gg.as_mut_ptr()));
+        par_units(pool, units, &|u| unsafe {
+            let gg = &mut *gp.at(u);
+            let mut g = [0.0f32; 1024];
+            let g = &mut g[..wd];
+            for i in cut[u]..cut[u + 1] {
+                let r = used[i] as usize;
+                if let Some(&y) = used.get(i + 2) {
+                    for p in [w.at(y as usize * wd), m.at(y as usize * wd), v.at(y as usize * wd)] {
+                        fetch(p, wd);
+                    }
+                }
+                g.fill(0.0);
+                let l = &occ[first[i] as usize..first[i + 1] as usize];
+                for (k, &x) in l.iter().enumerate() {
+                    if let Some(&y) = l.get(k + 8) {
+                        fetch(d.as_ptr().wrapping_add(y as usize * wd), wd);
+                    }
+                    for (a, b) in g.iter_mut().zip(&d[x as usize * wd..(x as usize + 1) * wd]) {
+                        *a += *b;
+                    }
+                }
+                g.iter_mut().for_each(|x| *x *= inv);
+                let with = grp.as_ref().map(|q| {
+                    let k = groups()[o.ids[r] as usize] as usize;
+                    gg.entry(k as u32).or_insert_with(|| vec![0.0; wd]).iter_mut().zip(g.iter()).for_each(|(a, b)| *a += *b);
+                    &q.w[k * wd..(k + 1) * wd]
+                });
+                let charge = if o.lambda > 0.0 { o.lambda * o.price[r] } else { 0.0 };
+                adam(&hy, w.s(r * wd, wd), m.s(r * wd, wd), v.s(r * wd, wd), &mut *cn.at(r), &mut *la.at(r), g, charge, with);
+            }
+        });
+    }
+    if let Some(q) = &mut st.grp {
+        // Units in order: the same sums with any number of threads.
+        let mut all: std::collections::BTreeMap<u32, Vec<f32>> = Default::default();
+        for x in gg {
+            for (k, g) in x {
+                match all.entry(k) {
+                    std::collections::btree_map::Entry::Vacant(e) => drop(e.insert(g)),
+                    std::collections::btree_map::Entry::Occupied(mut e) => e.get_mut().iter_mut().zip(&g).for_each(|(a, b)| *a += *b),
+                }
+            }
+        }
+        let all: Vec<(u32, Vec<f32>)> = all.into_iter().collect();
+        let (w, m, v, cn, la) = (P(q.w.as_mut_ptr()), P(q.m.as_mut_ptr()), P(q.v.as_mut_ptr()), P(q.n.as_mut_ptr()), P(q.last.as_mut_ptr()));
+        par_units(pool, all.len().div_ceil(256), &|u| unsafe {
+            for (k, g) in &all[u * 256..((u + 1) * 256).min(all.len())] {
+                let k = *k as usize;
+                adam(&hy, w.s(k * wd, wd), m.s(k * wd, wd), v.s(k * wd, wd), &mut *cn.at(k), &mut *la.at(k), g, 0.0, None);
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------- files and values
+
+fn path(net: &Path) -> std::path::PathBuf {
+    let mut s = net.as_os_str().to_owned();
+    s.push(".ap");
+    s.into()
+}
+/// Rounds the rows as a file holds them, for `value`, and writes `<net>.ap` if a name is given.
+pub fn export(net: Option<&Path>) {
+    if !on() {
+        return;
+    }
+    let o = opt();
+    let wd = 2 * o.c;
+    // SAFETY: see `state`.
+    let st = unsafe { state() };
+    let mut t = TABLE.write().unwrap();
+    t.resize(o.ids.len() * wd, 0.0);
+    let mut zero = 0;
+    for (r, t) in t.chunks_exact_mut(wd).enumerate() {
+        t.copy_from_slice(&st.own.w[r * wd..(r + 1) * wd]);
+        if o.lambda > 0.0 && st.own.n[r] > 0 {
+            // What the row still owes since it last occurred.
+            let vs = st.own.v[r * wd..(r + 1) * wd].iter().sum::<f32>();
+            shorten(t, vs, wd, st.own.n[r], st.lr * o.lambda * o.price[r] * (st.step - st.own.last[r]) as f32);
+        }
+        // A row that never occurred says nothing, whatever its group does.
+        if let (Some(g), true) = (&st.grp, st.own.n[r] > 0) {
+            let k = groups()[o.ids[r] as usize] as usize;
+            t.iter_mut().zip(&g.w[k * wd..(k + 1) * wd]).for_each(|(a, b)| *a += *b);
+        }
+        t.iter_mut().for_each(|x| *x = (*x * QA).round().clamp(-127.0, 127.0) / QA);
+        zero += t.iter().all(|&x| x == 0.0) as usize;
+    }
+    println!("all pairs: {} rows, {zero} of them zero, {} seen in the last batch", o.ids.len(), st.used.len());
+    if let Some(n) = net {
+        std::fs::write(path(n), t.iter().map(|x| (x * QA).round() as i8 as u8).collect::<Vec<u8>>()).unwrap();
+        if o.twin.is_some() {
+            println!("twins: material and kings, material, men, none: {TWINS:?}");
+        }
+    }
+}
+/// Reads `<net>.ap`, for `value` and, with `start`, as the start of a training.
+pub fn load(net: &Path, start: bool) {
+    if !on() {
+        return;
+    }
+    let want = opt().ids.len() * 2 * opt().c;
+    let Ok(b) = std::fs::read(path(net)) else {
+        println!("all pairs: no {}, rows at zero", path(net).display());
+        *TABLE.write().unwrap() = vec![0.0; want];
+        return;
+    };
+    let (wd, full) = (2 * opt().c, b.len() == IDS * 2 * opt().c);
+    assert!(b.len() == want || full, "{}: {} bytes, not {want}", path(net).display(), b.len());
+    // A file of all rows also serves a list.
+    let t: Vec<f32> = if b.len() == want {
+        b.iter().map(|&x| x as i8 as f32 / QA).collect()
+    } else {
+        opt().ids.iter().flat_map(|&i| b[i as usize * wd..(i as usize + 1) * wd].iter().map(|&x| x as i8 as f32 / QA)).collect()
+    };
+    println!("all pairs: {} rows from {}", t.len() / wd, path(net).display());
+    if start {
+        // SAFETY: see `state`.
+        unsafe { state() }.own.w.copy_from_slice(&t);
+    }
+    *TABLE.write().unwrap() = t;
+}
+/// Adds the rounded rows of a record to accumulators (2H).
+pub fn value(r: &Rec, h: usize, acc: &mut [f32]) {
+    thread_local! {
+        static SEEN: UnsafeCell<[[u32; MOST]; 2]> = const { UnsafeCell::new([[0; MOST]; 2]) };
+    }
+    let (c, at) = (opt().c, opt().at);
+    let t = TABLE.read().unwrap();
+    if t.is_empty() {
+        return;
+    }
+    SEEN.with(|o| {
+        // SAFETY: this thread's own.
+        let o = unsafe { &mut *o.get() };
+        let n = rows_of(r, o);
+        for side in 0..2 {
+            let mut s = [0.0f32; 1024];
+            for &x in &o[side][..n[side]] {
+                for (a, b) in s[..2 * c].iter_mut().zip(&t[x as usize * 2 * c..(x as usize + 1) * 2 * c]) {
+                    *a += *b;
+                }
+            }
+            spread(&s, c, at, h, &mut acc[side * h..(side + 1) * h]);
+        }
+    })
+}
+
+/// `ap-count FILE N`: how often each id and each group holds in N positions of a file (32-byte records), as text for the
+/// groups with 1,000 cases or more, and the active facts a side.
+pub fn cmd_count(args: &[String]) {
+    let recs = super::read_recs_n(Path::new(&args[0]), args[1].parse().unwrap());
+    let n = vec![0u64; GROUPS].into_iter().map(AtomicU64::new).collect::<Vec<_>>();
+    let all = AtomicUsize::new(0);
+    let seen = (0..IDS).map(|_| AtomicU32::new(0)).collect::<Vec<_>>();
+    for r in &recs {
+        for p in 0..2 {
+            each(&super::hot::seen(r, p), |id| {
+                n[groups()[id] as usize].fetch_add(1, Relaxed);
+                seen[id].fetch_add(1, Relaxed);
+                all.fetch_add(1, Relaxed);
+            });
+        }
+    }
+    for (g, x) in n.iter().enumerate() {
+        if x.load(Relaxed) >= 1000 {
+            println!("{g}\t{}", x.load(Relaxed));
+        }
+    }
+    eprintln!("{} positions, {:.1} facts a side, {} ids seen", recs.len(), all.load(Relaxed) as f64 / 2.0 / recs.len() as f64, seen.iter().filter(|x| x.load(Relaxed) > 0).count());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers() {
+        assert_eq!(pair_id(766, 767) * 3 + 3, IDS);
+        for (a, b) in [(0, 1), (0, 767), (5, 700), (383, 384), (766, 767)] {
+            assert_eq!(unpair(3 * pair_id(a, b) + 2), (a, b, 2));
+        }
+        assert!(groups().iter().all(|&g| (g as usize) < GROUPS));
+    }
+
+    /// Facts of random boards against a count by walking the squares.
+    #[test]
+    fn facts() {
+        let mut x = 88172645463325252u64;
+        let mut rnd = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..300 {
+            let (mut bb, mut on, n) = ([[0u64; 6]; 2], Vec::<(usize, usize)>::new(), rnd() % 31 + 2);
+            while on.len() < n as usize {
+                let (c, k, s) = (rnd() as usize % 2, rnd() as usize % 6, rnd() as usize % 64);
+                if on.iter().all(|o| o.1 != s) {
+                    on.push((c * 384 + k * 64 + s, s));
+                    bb[c][k] |= 1 << s;
+                }
+            }
+            on.sort();
+            let mut want = Vec::new();
+            for i in 0..on.len() {
+                for j in i + 1..on.len() {
+                    let (a, b) = (on[i], on[j]);
+                    if (a.0 / 64) % 6 == 0 && (b.0 / 64) % 6 == 0 {
+                        continue;
+                    }
+                    let (dx, dy) = ((b.1 % 8) as i32 - (a.1 % 8) as i32, (b.1 / 8) as i32 - (a.1 / 8) as i32);
+                    let mut c = 0;
+                    if dx == 0 || dy == 0 || dx.abs() == dy.abs() {
+                        let (mut f, mut r) = ((a.1 % 8) as i32 + dx.signum(), (a.1 / 8) as i32 + dy.signum());
+                        while (f, r) != ((b.1 % 8) as i32, (b.1 / 8) as i32) {
+                            c += on.iter().any(|o| o.1 as i32 == r * 8 + f) as usize;
+                            f += dx.signum();
+                            r += dy.signum();
+                        }
+                    }
+                    want.push(3 * pair_id(a.0, b.0) + c.min(2));
+                }
+            }
+            let mut got = Vec::new();
+            each(&bb, |i| got.push(i));
+            got.sort();
+            want.sort();
+            assert_eq!(got, want);
+        }
+    }
+
+    /// Process-wide state, so each case runs in a child.
+    #[test]
+    fn gradients() {
+        for mode in ["", "--ap-shared"] {
+            let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "allpairs::tests::child", "--ignored", "--test-threads", "1"]).env("NNUE_AP_CHILD", mode).output().unwrap();
+            assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        }
+    }
+
+    #[test]
+    #[ignore = "run by gradients in a child process"]
+    fn child() {
+        use crate::{batch::BatchTrainer, *};
+        let Ok(mode) = std::env::var("NNUE_AP_CHILD") else { return };
+        rel::set(2, 32);
+        let mut a: Vec<String> = ["--ap", "16"].map(String::from).to_vec();
+        a.extend((!mode.is_empty()).then(|| mode.clone()));
+        take(&mut a, 16);
+        assert!(a.is_empty());
+        let kl = KingLayout::by_name("kb8m");
+        let sh = Shape { h: 64, buckets: 8, kb: kl.kb(), hd: 3 };
+        let mut rng = Rng::new(7);
+        let mut p = init_params(sh, &mut rng);
+        p[sh.ft_b()..sh.out_w()].fill(0.3);
+        let (recs, mirror) = crate::tests::test_recs(130);
+        NO_QAT.with(|c| c.set(true));
+        let st = unsafe { state() };
+        for x in st.own.w.iter_mut().chain(st.grp.iter_mut().flat_map(|g| g.w.iter_mut())) {
+            *x = rng.uniform(0.02);
+        }
+        batch::Pool::with(1, |pool| {
+            let mut bt = BatchTrainer::new(sh, 64, true, 0, false);
+            let mut loss = |p: &[f32]| {
+                begin(pool, &recs);
+                let l = bt.batch(pool, p, &recs, &mirror, 0.5, kl);
+                bt.adam(pool, &mut p.to_vec(), &mut Adam { m: AVec::zeros(p.len()), v: AVec::zeros(p.len()), step: 0 }, 0.0, 0.0, 1.0); // clears the gradient
+                l
+            };
+            // The batch's loss is that of `forward` with the same rows.
+            let base = loss(&p);
+            let wd = 32;
+            *TABLE.write().unwrap() = (0..IDS * wd).map(|i| (st.own.w[i] + st.grp.as_ref().map_or(0.0, |g| g.w[groups()[i / wd] as usize * wd + i % wd])).clamp(-BOX, BOX)).collect();
+            let fwd = || recs.iter().zip(&mirror).map(|(r, &m)| {
+                let s = decode(r, 0.5, 8, m, kl);
+                let e = sigmoid(forward(&p, sh, &s, &mut vec![0.0; 128])) - s.target;
+                (e * e) as f64
+            }).sum::<f64>();
+            assert!((base - fwd()).abs() < 1e-4 * base, "{base} {}", fwd());
+            // Slopes of single rows, and of a group, against differences.
+            let (used, first, occ, d) = (st.used.clone(), st.first.clone(), st.occ.clone(), st.d.clone());
+            let slope = |i: usize, k: usize| occ[first[i] as usize..first[i + 1] as usize].iter().map(|&x| d[x as usize * wd + k] as f64).sum::<f64>();
+            let mut by: Vec<usize> = (0..used.len() * wd).collect();
+            by.sort_by(|a, b| slope(b / wd, b % wd).abs().total_cmp(&slope(a / wd, a % wd).abs()));
+            for &q in &by[..24] {
+                let (at, g) = (used[q / wd] as usize * wd + q % wd, slope(q / wd, q % wd));
+                let mut l = [0.0; 2];
+                for (l, e) in l.iter_mut().zip([4e-3, -4e-3]) {
+                    st.own.w[at] += e;
+                    *l = loss(&p);
+                    st.own.w[at] -= e;
+                }
+                let num = (l[0] - l[1]) / 8e-3;
+                assert!((num - g).abs() < 2e-3 + 4e-2 * num.abs(), "row {}: {num} {g}", used[q / wd]);
+            }
+            if st.grp.is_some() {
+                let g0 = groups()[used[by[0] / wd] as usize] as usize;
+                let (at, g) = (g0 * wd + by[0] % wd, (0..used.len()).filter(|&i| groups()[used[i] as usize] as usize == g0).map(|i| slope(i, by[0] % wd)).sum::<f64>());
+                let mut l = [0.0; 2];
+                for (l, e) in l.iter_mut().zip([4e-3, -4e-3]) {
+                    st.grp.as_mut().unwrap().w[at] += e;
+                    *l = loss(&p);
+                    st.grp.as_mut().unwrap().w[at] -= e;
+                }
+                assert!(((l[0] - l[1]) / 8e-3 - g).abs() < 2e-3 + 4e-2 * g.abs(), "group {g0}: {} {g}", (l[0] - l[1]) / 8e-3);
+            }
+            // A step lowers the loss.
+            loss(&p);
+            finish(pool, recs.len(), 1e-3);
+            assert!(loss(&p) < base, "{} {base}", loss(&p));
+        });
+    }
+}
