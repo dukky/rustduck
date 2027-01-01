@@ -11,6 +11,8 @@ tune = []
 scalar = []
 # Vector move writing for pawn move sets only (A/B of the AVX-512 writer).
 simd-pawns-only = []
+# Research (discoveries-0101): sources of search values and shifted evaluations.
+disc = []
 
 [profile.release]
 lto = true

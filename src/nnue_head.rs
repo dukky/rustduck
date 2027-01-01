@@ -386,9 +386,11 @@ impl HeadNet {
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
     fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(feature = "disc")]
+        return self.rest(b, &kernels::l1(self, b, x, &nnz[..n]));
+        #[cfg(all(target_arch = "x86_64", not(feature = "disc")))]
         return kernels::l1_rest(self, b, x, nnz, n);
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(all(not(target_arch = "x86_64"), not(feature = "disc")))]
         {
             let z1 = kernels::l1(self, b, x, &nnz[..n]);
             self.rest_fast(b, &z1)
@@ -597,6 +599,8 @@ impl HeadNet {
                 z2[m] += w2[k][m] * u;
             }
         }
+        #[cfg(feature = "disc")]
+        crate::disc::hidden(b, &z2, z[H1 - 1]);
         let mut t = [0.0f32; H2];
         for m in 0..H2 {
             let c = z2[m].clamp(0.0, 1.0);

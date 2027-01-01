@@ -1551,6 +1551,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
                 }
             }
 
+            crate::disc::iteration(d, score, mv, search.total_nodes());
             completed_depth = d;
             if let Some(smp) = &search.smp {
                 smp.main_depth.store(d, Ordering::Relaxed);
@@ -1905,6 +1906,10 @@ fn search_root(
         let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
         rep_stack.push(child_key);
 
+        // Research: a bonus for one root move (0 without the feature `disc`).
+        let bonus = crate::disc::push(mv);
+        let score = {
+        let (alpha, beta) = if bonus == 0 { (alpha, beta) } else { ((alpha - bonus).max(-INF), (beta - bonus).min(INF)) };
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -1983,6 +1988,9 @@ fn search_root(
             }
         }
 
+        score + bonus
+        };
+        crate::disc::root(mv, score);
         rep_stack.pop();
         board.undo_move(mv, undo);
         search.root_nodes[root_node_index(mv)] += search.nodes - nodes_before;
@@ -2083,9 +2091,11 @@ fn negamax(
 
     if ply >= MAX_PLY - 1 {
         cold_path();
+        crate::disc::set(crate::disc::other());
         return eval_for_side(board);
     }
 
+    crate::disc::set(crate::disc::draw());
     if board.halfmove_clock >= 100 {
         return fifty_move_score(board, ply);
     }
@@ -2108,11 +2118,14 @@ fn negamax(
         (alpha, floor) = (0, 0);
     }
     // One call site, so the body is inlined and its 13 arguments stay put.
-    negamax_body(
+    let v = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
-    )
-    .max(floor)
+    );
+    if v < floor {
+        crate::disc::set(crate::disc::draw());
+    }
+    v.max(floor)
 }
 
 /// negamax after the draw and repetition checks.
@@ -2202,6 +2215,7 @@ fn negamax_body(
     }
     if alpha >= beta {
         cold_path();
+        crate::disc::set(crate::disc::other());
         return alpha;
     }
 
@@ -2229,6 +2243,7 @@ fn negamax_body(
         let needed = if iir { depth - 1 } else { depth };
         if excluded.is_none() && !pv_node && entry.depth as i32 >= needed {
             let tt_score = score_from_tt(entry.score, ply);
+            crate::disc::set(crate::disc::from_tt(key, entry));
             match entry.bound {
                 Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score,
                 Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score,
@@ -2272,6 +2287,9 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    if raw_static_eval.is_some() && excluded.is_none() {
+        crate::disc::visit(board, key, ply);
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2308,6 +2326,7 @@ fn negamax_body(
             }
             margin = by_fullness(margin, full);
             if se - margin >= beta {
+                crate::disc::set(crate::disc::source(key, corr_eval, static_eval, tt_entry));
                 return se;
             }
         }
@@ -2379,6 +2398,7 @@ fn negamax_body(
                 return 0;
             }
             if score >= beta {
+                crate::disc::set(crate::disc::child(None));
                 // A mate found after passing is not proven for the real
                 // position (and its distance counts the null ply): fail high
                 // with beta instead.
@@ -2463,6 +2483,8 @@ fn negamax_body(
                     return 0;
                 }
                 if score >= probcut_beta {
+                    crate::disc::set(crate::disc::child(Some(mv)));
+                    crate::disc::stored(key, score_to_tt(score, ply), Bound::Lower, crate::disc::get());
                     engine.tt.store(
                         key,
                         depth - 3,
@@ -2487,6 +2509,7 @@ fn negamax_body(
     board.generate_legal_moves_with(false, (maps.all != 0).then_some(maps.all), &mut search.move_buf);
     if search.move_buf.is_empty() {
         cold_path();
+        crate::disc::set(crate::disc::other());
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
@@ -2509,6 +2532,7 @@ fn negamax_body(
     let threats = picker.threats;
     let mut best = -INF;
     let mut best_move = None;
+    let mut best_src = crate::disc::other();
     let side = board.side_to_move;
     picker.bufs.quiets_tried.clear();
     picker.bufs.captures_tried.clear();
@@ -2548,6 +2572,9 @@ fn negamax_body(
                     _ => usize::MAX,
                 };
                 if best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1) {
+                    if node_futility > best {
+                        best_src = crate::disc::futile(key);
+                    }
                     best = best.max(node_futility);
                 }
             }
@@ -2616,6 +2643,7 @@ fn negamax_body(
                     } else if singular_beta >= beta && beta - alpha <= 1 {
                         // Multi-cut: the TT move and at least one alternative
                         // both beat beta.
+                        crate::disc::set(crate::disc::other());
                         return singular_beta
                             - (singular_beta - beta) * crate::tunables::se_multicut_blend_16() / 16;
                     } else if tt_score >= beta {
@@ -2721,6 +2749,9 @@ fn negamax_body(
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
+                    if futility_value > best {
+                        best_src = crate::disc::futile(key);
+                    }
                     best = best.max(futility_value);
                     if futile_node {
                         futile_node = false;
@@ -2945,6 +2976,7 @@ fn negamax_body(
 
         if score > best {
             best = score;
+            best_src = crate::disc::child(Some(mv));
             best_move = Some(mv);
         }
         if score > alpha {
@@ -2990,6 +3022,7 @@ fn negamax_body(
                 if let (Some(ce), Some(ci)) = (corr_eval, corr_idx) {
                     update_correction(engine, board, &ci, depth, best, best_move, ce, Bound::Lower);
                 }
+                crate::disc::stored(key, score_to_tt(alpha, ply), Bound::Lower, best_src);
                 engine.tt.store(
                     key,
                     depth,
@@ -3000,6 +3033,7 @@ fn negamax_body(
                     tt_pv,
                 );
             }
+            crate::disc::set(best_src);
             return alpha;
         }
         if quiet {
@@ -3010,6 +3044,7 @@ fn negamax_body(
         idx += 1;
     }
 
+    crate::disc::set(best_src);
     if excluded.is_some() {
         // Only the excluded move was legal: alternatives are "infinitely" bad.
         return if best == -INF { alpha } else { best };
@@ -3028,6 +3063,7 @@ fn negamax_body(
     // fail-high moves (docs/search-diagnosis-2026-11-19.md). Store none, so
     // the slot keeps an older proven move or the next visit orders afresh.
     let tt_best = if bound == Bound::Upper { None } else { best_move };
+    crate::disc::stored(key, score_to_tt(best, ply), bound, best_src);
     engine
         .tt
         .store(key, depth, score_to_tt(best, ply), raw_static_eval, bound, tt_best, tt_pv);
@@ -3105,6 +3141,7 @@ fn quiescence(
     }
 
     let mut floor = -INF;
+    crate::disc::set(crate::disc::draw());
     if handoff.is_none() {
         if board.halfmove_clock >= 100 {
             return fifty_move_score(board, ply);
@@ -3137,6 +3174,7 @@ fn quiescence(
             // `.max(floor)`: an available repetition draw bounds the node
             // from below whatever the TT says (as the fall-through does).
             let tt_score = score_from_tt(entry.score, ply);
+            crate::disc::set(if tt_score < floor { crate::disc::draw() } else { crate::disc::from_tt(key, entry) });
             match entry.bound {
                 Bound::Exact if entry.fits_clock(board.halfmove_clock) => return tt_score.max(floor),
                 Bound::Lower if tt_score >= beta && entry.fits_clock(board.halfmove_clock) => return tt_score.max(floor),
@@ -3156,10 +3194,15 @@ fn quiescence(
             .unwrap_or_else(|| engine.eval_cache.eval(board, key))
     });
     // Stand pat on the corrected eval; the TT keeps the raw one (see negamax).
-    let static_eval = raw_static_eval
+    let corr_eval = raw_static_eval
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
-        .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+        .map(|(raw, ci)| engine.corr.apply(&ci, raw));
+    let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
+    let mut best_src = if floor == 0 { crate::disc::draw() } else { crate::disc::other() };
+    if raw_static_eval.is_some() {
+        crate::disc::visit(board, key, ply);
+    }
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
@@ -3167,9 +3210,14 @@ fn quiescence(
     if let Some(stand_pat) = static_eval {
         if stand_pat >= beta {
             if stalemated(board, &mut search.move_buf) {
+                crate::disc::set(crate::disc::draw());
                 return 0;
             }
+            crate::disc::set(crate::disc::source(key, corr_eval, static_eval, tt_entry));
             return stand_pat;
+        }
+        if stand_pat > best {
+            best_src = crate::disc::source(key, corr_eval, static_eval, tt_entry);
         }
         best = best.max(stand_pat);
         if stand_pat > alpha {
@@ -3179,12 +3227,14 @@ fn quiescence(
 
     board.generate_legal_moves(!in_check, &mut search.move_buf);
     if search.move_buf.is_empty() {
+        crate::disc::set(crate::disc::draw());
         if in_check {
             return -MATE_SCORE + ply as i32;
         }
         if stalemated(board, &mut search.move_buf) {
             return 0;
         }
+        crate::disc::set(best_src);
         return best;
     }
     // The first capture is made, and its child probed, right after the picker
@@ -3235,6 +3285,8 @@ fn quiescence(
         }
 
         if score >= beta {
+            crate::disc::set(crate::disc::child(Some(mv)));
+            crate::disc::stored(key, score_to_tt(score, ply), Bound::Lower, crate::disc::get());
             engine
                 .tt
                 .store(
@@ -3248,6 +3300,9 @@ fn quiescence(
                 );
             return score;
         }
+        if score > best {
+            best_src = crate::disc::child(Some(mv));
+        }
         best = best.max(score);
         if score > alpha {
             alpha = score;
@@ -3259,6 +3314,8 @@ fn quiescence(
     // pruned), so best > -INF here unless the position had no moves.
     let best = if best == -INF { alpha } else { best };
     let bound = if best <= alpha_orig { Bound::Upper } else { Bound::Exact };
+    crate::disc::set(best_src);
+    crate::disc::stored(key, score_to_tt(best, ply), bound, best_src);
     engine
         .tt
         .store(key, 0, score_to_tt(best, ply), raw_static_eval, bound, best_move.or(tt_move), false);

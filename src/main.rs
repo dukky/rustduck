@@ -2,6 +2,7 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+mod disc;
 mod emit;
 mod eval;
 mod evalcache;
@@ -1620,6 +1621,11 @@ fn uci_main() {
         }
         if cmd.starts_with("extract ") {
             tune::handle_extract(cmd);
+            continue;
+        }
+        #[cfg(feature = "disc")]
+        if cmd.starts_with("disc ") {
+            disc::command(cmd);
             continue;
         }
         if cmd.starts_with("tune ") {
