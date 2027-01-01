@@ -1,8 +1,8 @@
 """arms.py SEEDS MILLIONS ARM...: as research/factored-pairs/arms.py (same data, recipe, seed, 256 columns): trains each arm for each seed on data/train3, one position in
 three, then the losses at the best scale on H, H3 (H without the positions that are in the training data) and V, and by men on H3. A line a net in results.tsv:
 arm, seed, millions, training loss, H, H3, V, H3 by men (3-12, 13-24, 25-32), seconds. What is there is not done again. T = threads.
-Arms, [x = 1, 3, 10: rate of the new part, default 1]: base; d0 (16 more plain lanes a side, no read); d1, d2, d4 (reads; d4 uses the two matrices twice); q2 (two reads from
-a learned constant); n2 (fixed network on the same sums); w2 (two reads, width 32). d2x3, d2x3z4 etc. (z = range of the clip). `old:base`, `old:flat`: judges old/ARM.e1.bin, trains nothing.
+Arms, [x = 1, 3, 10: rate of the new part, default 1]: base; d0 (16 more plain lanes a side, no read); d1, d2, d4 (reads; d4 uses the two matrices twice); q2, q1 (two reads, one read from
+a learned constant; q1 folds into plain rows); n2 (fixed network on the same sums); w2 (two reads, width 32). d2x3, d2x3z4 etc. (z = range of the clip). `old:base`, `old:flat`: judges old/ARM.e1.bin, trains nothing.
 PLANT=chain:0.5 etc.: target = the plant alone (`links.rs`), judged on V only, results: loss, the share of the plant's variance that the net misses, and of pairs of boards
 that agree in men, attacks, defences and attacked men, the share that the net puts in the right order (50 = knows nothing); then V by men, seconds.
 All in runs/REV-DATA/ : REV = first word of the file REV (the trainer's commit), DATA = train3 or plants."""
@@ -10,7 +10,7 @@ import os, re, subprocess, sys, time
 T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4'); PLANT = os.environ.get('PLANT')
 VAL = (('H', L + '/H.bin'), ('H3', L + '/H3.bin'), ('V', L + '/val-g13.bin'))
 R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right']
-A = {'base': [], 'd0': ['--dyn', '0'], 'd1': ['--dyn', '1'], 'd2': ['--dyn', '2'], 'd4': ['--dyn', '4'], 'q2': ['--dyn', '2', '--dyn-query', 'fixed'], 'n2': ['--dyn', '2', '--dyn-fixed'],
+A = {'base': [], 'd0': ['--dyn', '0'], 'd1': ['--dyn', '1'], 'd2': ['--dyn', '2'], 'd4': ['--dyn', '4'], 'q1': ['--dyn', '1', '--dyn-query', 'fixed'], 'q2': ['--dyn', '2', '--dyn-query', 'fixed'], 'n2': ['--dyn', '2', '--dyn-fixed'],
      'w2': ['--dyn', '2', '--dyn-width', '32'], 'flat': ['--ap', '32', '--ap-shared', '--ap-flat']}
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N] + (['--plant', PLANT, '--plant-only'] if PLANT else [])
 def args(a):
