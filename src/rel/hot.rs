@@ -13,8 +13,8 @@ const fn number(s: Option<&str>) -> u32 {
         None => 0,
     }
 }
-/// The embedded net has the rows for the facts of files.
-pub(crate) const HAVE: bool = super::HAS.files;
+/// The embedded net has the rows for the facts of files, on the relations' columns (else `pairs` has them).
+pub(crate) const HAVE: bool = super::HAS.files && !super::pairs::FACTS;
 /// Their number in the net's file.
 pub(super) const TAIL: usize = if HAVE { FILES } else { 0 };
 pub(crate) const SETS: u32 = if HAVE { 1 } else { number(option_env!("HOT_SETS")) };
@@ -78,6 +78,21 @@ static ROW: [[[u16; 64 * 10]; 2]; 2] = {
     t
 };
 
+/// The facts of files of a board with the pawns `o` and `e`, as white sees them, and the row of bit `b` of word `w` for
+/// perspective `p`, its king on files e-h or not.
+#[inline(always)]
+pub(super) fn pawn_facts(o: u64, e: u64) -> [u64; 2] {
+    let near = |f: u64| (f << 1 | f >> 1) & 0xFF;
+    let (a, z) = (up(o << 8), down(e >> 8));
+    let (fo, fe) = (files(o), files(e));
+    let all = [files(o & !wide(z)), files(e & !wide(a)), fo & !near(fo), fe & !near(fe), files(o & a), files(e & up(e << 8)), !fo & 0xFF, !fe & 0xFF];
+    [all.iter().rev().fold(0, |x, y| x << 8 | y), files(o << 8 & e)]
+}
+#[inline(always)]
+pub(super) fn pawn_row(p: usize, mirror: bool, w: usize, b: usize) -> usize {
+    ROW[p][mirror as usize][w * 64 + b] as usize
+}
+
 fn up(mut x: u64) -> u64 {
     x |= x << 8;
     x |= x << 16;
@@ -102,12 +117,7 @@ pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
     let p = &b.pieces;
     let (o, e) = (p[0][0], p[1][0]);
     if SETS & 1 != 0 {
-        let near = |f: u64| (f << 1 | f >> 1) & 0xFF;
-        let (a, z) = (up(o << 8), down(e >> 8));
-        let (fo, fe) = (files(o), files(e));
-        let all = [files(o & !wide(z)), files(e & !wide(a)), fo & !near(fo), fe & !near(fe), files(o & a), files(e & up(e << 8)), !fo & 0xFF, !fe & 0xFF];
-        f.bits[0] = all.iter().rev().fold(0, |x, y| x << 8 | y);
-        f.bits[1] = files(o << 8 & e);
+        f.bits[..2].copy_from_slice(&pawn_facts(o, e));
     }
     if SETS & !1 == 0 {
         return;

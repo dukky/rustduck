@@ -56,7 +56,8 @@ pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
 const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && known_len(EMBEDDED.len(), COLS), "net/rel.bin: not relation rows, or cut short");
 /// Header byte 5 of the embedded rows. Its low half: 0, or how many times 32 products the pawn pairs feed, if not all that
-/// relations leave; the high half the same for the triples through a blocker, if not all that relations feed.
+/// relations leave; with 8 more, the facts of files feed the columns behind them (`pairs::FACTS`), not the relations'. The
+/// high half the same for the triples through a blocker, if not all that relations feed.
 const EMBEDDED_NARROW: u8 = if EMBEDDED.is_empty() { 0 } else { EMBEDDED[5] };
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
@@ -372,7 +373,7 @@ impl Rows {
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         // Rows of a narrow build are not for a wide one, nor the reverse: a file with pawn pairs says so.
         let int = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        if !is_rows(b) || b[4] != 1 || [15, 15 << 4].iter().any(|m| b[5] & m != 0 && b[5] & m != EMBEDDED_NARROW & m) {
+        if !is_rows(b) || b[4] != 1 || [7, 8, 15 << 4].iter().any(|m| b[5] & m != 0 && b[5] & m != EMBEDDED_NARROW & m) {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
@@ -381,7 +382,7 @@ impl Rows {
             return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows alone or with those of other inputs", b.len()));
         }
         let has = kinds(rows).unwrap();
-        for (missing, what) in [(has.files && !hot::HAVE, "the facts of files"), (has.xray && !xray::ON, "inputs through one blocker")] {
+        for (missing, what) in [(has.files && !hot::HAVE && !pairs::FACTS, "the facts of files"), (has.xray && !xray::ON, "inputs through one blocker")] {
             if missing {
                 return Err(format!("this engine was built without {what}, which the net has: build it with this net (make EVALFILE=...)"));
             }
@@ -389,7 +390,7 @@ impl Rows {
         if has.xray && b[5] >> 4 != EMBEDDED_NARROW >> 4 {
             return Err("inputs through a blocker on another number of columns than this engine was built for: build it with this net (make EVALFILE=...)".into());
         }
-        if has.pairs > 0 && pairs::ON && b[5] & 15 != EMBEDDED_NARROW & 15 {
+        if has.pairs > 0 && pairs::ON && b[5] & 7 != EMBEDDED_NARROW & 7 || has.files && b[5] & 8 != EMBEDDED_NARROW & 8 {
             return Err("pawn pairs on another number of columns than this engine was built for: build it with this net (make EVALFILE=...)".into());
         }
         if !ON || cols != COLS {
@@ -423,7 +424,7 @@ impl Rows {
         if hot::JOINED {
             let to = &mut w[rows * COLS / 64..(rows + more) * COLS / 64];
             hot::zero(to);
-            if has.files {
+            if has.files && hot::HAVE {
                 for (i, row) in b[(ROWS + has.before_pairs() + has.pairs) * COLS..].chunks_exact(COLS).enumerate() {
                     for (p, &j) in from.iter().enumerate() {
                         if row[j] as i8 == i8::MIN {
@@ -476,7 +477,7 @@ impl Rows {
         let pairs = if has.pairs == 0 {
             None
         } else if pairs::ON {
-            Some(pairs::Pairs::from_bytes(&b[(ROWS + has.before_pairs()) * COLS..][..has.pairs * COLS], slot)?)
+            Some(pairs::Pairs::from_bytes(&b[(ROWS + has.before_pairs()) * COLS..][..(has.pairs + if pairs::FACTS && has.files { hot::FILES } else { 0 }) * COLS], has.pairs, slot)?)
         } else {
             return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
         };
@@ -1631,19 +1632,11 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
         let flip = if p == 1 { 56 } else { 0 } ^ if king & 7 >= 4 { 7 } else { 0 };
         if hot::JOINED {
             assert!(hot::SETS == 1, "only the facts of files are defined here");
-            let is = |own: bool, f: i32, r: i32| (0..8).contains(&f) && (0..8).contains(&r) && at((r * 8 + f) as usize ^ flip) == Some((if own { p } else { 1 - p }, 0));
-            for f in 0..8 {
-                let some = |own: bool, f: i32| (0..8).filter(|&r| is(own, f, r)).count();
-                let passed = |own: bool, d: i32| (0..8).any(|r| is(own, f, r) && !(0..8).any(|q| (q - r) * d > 0 && (-1..2).any(|g| is(!own, f + g, q))));
-                let alone = |own: bool| some(own, f) > 0 && some(own, f - 1) + some(own, f + 1) == 0;
-                let facts = [passed(true, 1), passed(false, -1), alone(true), alone(false), some(true, f) > 1, some(false, f) > 1, some(true, f) == 0, some(false, f) == 0,
-                    (0..7).any(|r| is(true, f, r) && is(false, f, r + 1))];
-                for (i, _) in facts.iter().enumerate().filter(|x| *x.1) {
-                    let src = *out;
-                    let one = Found { subs: &[], adds: &[((first_hot() + i * 8 + f as usize) * COLS) as u32] };
-                    // SAFETY: two valid sums.
-                    unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
-                }
+            for i in tests::files_by_walking(b, p) {
+                let src = *out;
+                let one = Found { subs: &[], adds: &[((first_hot() + i) * COLS) as u32] };
+                // SAFETY: two valid sums.
+                unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
             }
         }
         if let Some(x) = &rows.xray {
@@ -1726,6 +1719,24 @@ pub(crate) mod tests {
     /// Rows of values up to `most` for the net `net`.
     pub(super) fn random_file(net: &[u8], most: i64, through: bool) -> Vec<u8> {
         file_of(ROWS + if through { xray::ROWS } else { 0 }, net, |r, c| value(r, c, most))
+    }
+
+    /// The facts of files of `b` for perspective `p`, by looking at every square: their rows.
+    pub(crate) fn files_by_walking(b: &Board, p: usize) -> Vec<usize> {
+        let king = b.bb.pieces[p][5].trailing_zeros() as usize;
+        let flip = if p == 1 { 56 } else { 0 } ^ if king & 7 >= 4 { 7 } else { 0 };
+        let at = |s: usize| b.squares[s].map(|p| (p.color as usize, p.kind as usize));
+        let is = |own: bool, f: i32, r: i32| (0..8).contains(&f) && (0..8).contains(&r) && at((r * 8 + f) as usize ^ flip) == Some((if own { p } else { 1 - p }, 0));
+        let mut out = Vec::new();
+        for f in 0..8 {
+            let some = |own: bool, f: i32| (0..8).filter(|&r| is(own, f, r)).count();
+            let passed = |own: bool, d: i32| (0..8).any(|r| is(own, f, r) && !(0..8).any(|q| (q - r) * d > 0 && (-1..2).any(|g| is(!own, f + g, q))));
+            let alone = |own: bool| some(own, f) > 0 && some(own, f - 1) + some(own, f + 1) == 0;
+            let facts = [passed(true, 1), passed(false, -1), alone(true), alone(false), some(true, f) > 1, some(false, f) > 1, some(true, f) == 0, some(false, f) == 0,
+                (0..7).any(|r| is(true, f, r) && is(false, f, r + 1))];
+            out.extend(facts.iter().enumerate().filter(|x| *x.1).map(|(i, _)| i * 8 + f as usize));
+        }
+        out
     }
 
     /// A value in -most..=most that looks random.
@@ -2085,7 +2096,7 @@ pub(crate) mod tests {
                         .collect();
                     by_square.sort_unstable_by_key(|&x| -x);
                     // Facts of files: on each, of either side no pawn or the facts that need one; the blocked pair needs both.
-                    let facts: i32 = if !hot::HAVE || right { 0 } else { (0..8).map(|f| {
+                    let facts: i32 = if !HAS.files || right != pairs::FACTS { 0 } else { (0..8).map(|f| {
                         let w = |i: usize| sign * rows[(at_files + i * 8 + f) * COLS + c] as i8 as i32;
                         let up = |i: &[usize]| i.iter().map(|&i| w(i).max(0)).sum::<i32>();
                         let (own, foe) = (up(&[0, 2, 4]), up(&[1, 3, 5]));

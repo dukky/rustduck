@@ -13,6 +13,7 @@
 //!
 //! In the file of relation rows (`rel`) they follow those, `H / 2` bytes each. The number of rows tells the set.
 
+use super::hot::{pawn_facts, pawn_row, FILES};
 use super::{place, sum, Extra, Found, Line, COLS, EMBEDDED, HEADER, ROWS, WORDS};
 use crate::bitboard::BoardBB;
 use crate::hugemem::HugeBuf;
@@ -25,28 +26,35 @@ pub(crate) const ON: bool = super::HAS.pairs > 0 || cfg!(test);
 pub(super) const RIGHT: usize = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
 /// Neurons of a half of the accumulator that pawn pairs feed: all that relations do not, or only the first of them (nets
 /// trained with `--pair-cols`).
-pub(crate) const NEURONS: usize = if super::EMBEDDED_NARROW & 15 == 0 { COLS / 2 } else { 32 * (super::EMBEDDED_NARROW & 15) as usize };
+pub(crate) const NEURONS: usize = if super::EMBEDDED_NARROW & 7 == 0 { COLS / 2 } else { 32 * (super::EMBEDDED_NARROW & 7) as usize };
+/// The embedded net has the facts of files (`hot`) on the free columns behind those of the pairs (trained with `--hot files
+/// --hot-side right`). They depend on the pawns alone too, so their rows are in the same sums.
+pub(crate) const FACTS: bool = super::EMBEDDED_NARROW & 8 != 0;
+const _: () = assert!(!FACTS || super::HAS.files && super::HAS.pairs > 0 && NEURONS < COLS / 2);
 // Not fewer: some kernels ask once for 128 lanes (`Adds::step`).
 const _: () = assert!(NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
-/// Lanes of a sum, and bytes of a row as kept here.
+/// Bytes of a pair's row as kept here.
 const WIDTH: usize = 2 * NEURONS;
+/// Neurons of a half that the sums hold, and lanes of a sum.
+const KEPT_NEURONS: usize = if FACTS { COLS / 2 } else { NEURONS };
+const LANES: usize = 2 * KEPT_NEURONS;
 
 /// What the pawn pairs add to one perspective: `Extra` for the lanes they feed.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Part(pub(crate) [i16; WIDTH]);
+pub(crate) struct Part(pub(crate) [i16; LANES]);
 
 impl Part {
-    pub(crate) const ZERO: Part = Part([0; WIDTH]);
-    pub(crate) const LANES: usize = WIDTH;
+    pub(crate) const ZERO: Part = Part([0; LANES]);
+    pub(crate) const LANES: usize = LANES;
 
     /// Where the lanes from `o` on, none of them a relation's, lie in here, if they do.
     #[inline(always)]
     pub(super) const fn at(o: usize) -> Option<usize> {
         if cfg!(target_arch = "x86_64") {
-            if o >= RIGHT && o < RIGHT + WIDTH { Some(o - RIGHT) } else { None }
-        } else if o % (H / 2) >= RIGHT && o % (H / 2) < RIGHT + NEURONS {
-            Some(o / (H / 2) * NEURONS + o % (H / 2) - RIGHT)
+            if o >= RIGHT && o < RIGHT + LANES { Some(o - RIGHT) } else { None }
+        } else if o % (H / 2) >= RIGHT && o % (H / 2) < RIGHT + KEPT_NEURONS {
+            Some(o / (H / 2) * KEPT_NEURONS + o % (H / 2) - RIGHT)
         } else {
             None
         }
@@ -168,9 +176,12 @@ struct Lists {
     /// By side; first those to subtract.
     row: [[[u32; MOST]; 2]; 2],
     n: [usize; 2],
+    /// The same of the facts of files.
+    fact: [[[u32; FILES]; 2]; 2],
+    facts: [usize; 2],
 }
 impl Lists {
-    const EMPTY: Lists = Lists { row: [[[0; MOST]; 2]; 2], n: [0; 2] };
+    const EMPTY: Lists = Lists { row: [[[0; MOST]; 2]; 2], n: [0; 2], fact: [[[0; FILES]; 2]; 2], facts: [0; 2] };
 }
 
 #[derive(Clone)]
@@ -179,16 +190,19 @@ pub(crate) struct Pairs {
     w: HugeBuf<Line>,
     /// Whether the set is `files`.
     files: bool,
+    /// Rows of the facts of files, `COLS` bytes each, zero on the pairs' columns (`FACTS`).
+    facts: HugeBuf<Line>,
 }
 
 impl Pairs {
-    /// `b`: the file's bytes behind the relation rows. `slot(q)`: the place of the file's pair `q` of neurons in the
+    /// `b`: the file's bytes behind the rows before, `pairs` rows of pairs and perhaps the facts of files. `slot(q)`: the place of the file's pair `q` of neurons in the
     /// engine's order.
-    pub(super) fn from_bytes(b: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
+    pub(super) fn from_bytes(b: &[u8], pairs: usize, slot: impl Fn(usize) -> usize) -> Result<Self, String> {
+        let (b, facts) = b.split_at(pairs * COLS);
         let files = set_of(b.len() / COLS).ok_or("pawn pairs: not as many rows as any set has")? == 1;
         let pairs = numbered(files);
         assert_eq!(pairs.len() * COLS, b.len());
-        if b.iter().any(|&x| x as i8 == i8::MIN) {
+        if b.iter().chain(facts).any(|&x| x as i8 == i8::MIN) {
             return Err("pawn pairs: a value beyond -127 to 127".into());
         }
         // Where each byte of a file's row goes: the second quarter of the neurons, then the fourth. None: nowhere.
@@ -198,8 +212,26 @@ impl Pairs {
             if Extra::at(l).is_some() {
                 return Err("the neuron order takes a column of the pawn pairs out of its half's second".into());
             }
-            *to = Part::at(l).map(place);
+            *to = Part::at(l);
         }
+        // SAFETY: all-zero is valid.
+        let mut kept = unsafe { HugeBuf::<Line>::zeroed(if FACTS { FILES * COLS / 64 } else { 0 }) };
+        kept.iter_mut().for_each(|l| (0..64).for_each(|i| l.0[i] = if WORDS && i % 2 == 0 { 0x80 } else { 0 }));
+        for (to_row, src) in kept.chunks_exact_mut(COLS / 64).zip(facts.chunks_exact(COLS)) {
+            for (j, (&x, to)) in src.iter().zip(&to).enumerate() {
+                let p = place(to.unwrap());
+                if x != 0 && j % (COLS / 2) < NEURONS {
+                    return Err("facts of files: a value in a column of the pawn pairs".into());
+                }
+                to_row[p / 64].0[p % 64] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+            }
+        }
+        // Of the pairs' rows only the lanes they feed.
+        let to = to.map(|l| match l {
+            Some(l) if l / KEPT_NEURONS * KEPT_NEURONS + NEURONS > l && !cfg!(target_arch = "x86_64") => Some(place(l / KEPT_NEURONS * NEURONS + l % KEPT_NEURONS)),
+            Some(l) if l < WIDTH && cfg!(target_arch = "x86_64") => Some(place(l)),
+            _ => None,
+        });
         // SAFETY: all-zero is valid.
         let mut w = unsafe { crate::nnue::head::hot_table::<Line>(PLACES * WIDTH / 64) };
         // SAFETY: as many bytes were allocated.
@@ -214,7 +246,7 @@ impl Pairs {
                 }
             }
         }
-        Ok(Pairs { w, files })
+        Ok(Pairs { w, files, facts: kept })
     }
 
     /// The pairs that go and come when the pawns `before` become those of `after`, into `l`, their rows on the way from
@@ -261,6 +293,25 @@ impl Pairs {
             }
         }
         l.n = [gone, came];
+        if FACTS {
+            let (was, is) = (pawn_facts(before[0], before[1]), pawn_facts(after[0], after[1]));
+            let none = *before == [0; 2];
+            l.facts = [0; 2];
+            for w in 0..2 {
+                // An entry made from nothing has no rows at all, not even those of files without pawns.
+                let was = if none { 0 } else { was[w] };
+                for (of, mut x) in [(0, was & !is[w]), (1, is[w] & !was)] {
+                    while x != 0 {
+                        let i = x.trailing_zeros() as usize;
+                        x &= x - 1;
+                        for side in 0..2 {
+                            l.fact[side][of][l.facts[of]] = (pawn_row(side, flips[side] != 0, w, i) * COLS) as u32;
+                        }
+                        l.facts[of] += 1;
+                    }
+                }
+            }
+        }
     }
 
     /// `dst = src` with the changes of `l`, for both sides.
@@ -272,7 +323,20 @@ impl Pairs {
             // SAFETY: per the caller, whose `find` wrote as many of each; rows of `WIDTH` bytes.
             unsafe {
                 let found = Found { subs: &subs[..l.n[0]], adds: &adds[..l.n[1]] };
-                sum::<WIDTH>(self.w.as_ptr() as *const u8, (src as *const i16).add(side * WIDTH), (dst as *mut i16).add(side * WIDTH), found)
+                let (w, src, dst) = (self.w.as_ptr() as *const u8, (src as *const i16).add(side * LANES), (dst as *mut i16).add(side * LANES));
+                if !FACTS {
+                    sum::<WIDTH>(w, src, dst, found);
+                    continue;
+                }
+                let [subs, adds] = &l.fact[side];
+                sum::<COLS>(self.facts.as_ptr() as *const u8, src, dst, Found { subs: &subs[..l.facts[0]], adds: &adds[..l.facts[1]] });
+                if cfg!(target_arch = "x86_64") {
+                    sum::<WIDTH>(w, dst, dst, found);
+                } else {
+                    // The two halves are apart.
+                    sum::<NEURONS>(w, dst, dst, found);
+                    sum::<NEURONS>(w.add(NEURONS), dst.add(KEPT_NEURONS), dst.add(KEPT_NEURONS), found);
+                }
             }
         }
     }
@@ -336,9 +400,15 @@ impl Clone for Cache {
 
 impl Cache {
     pub(crate) fn new(used: bool) -> Self {
-        let (n, none) = (if used { KEPT } else { 0 }, Key { pawns: [0; 2], flips: [0; 2] });
+        // With facts of files a structure without pawns has rows too, so an unused entry must not look like one.
+        let (n, none) = (if used { KEPT } else { 0 }, Key { pawns: [0; 2], flips: [if FACTS { 255 } else { 0 }; 2] });
         // SAFETY: all-zero is valid, and right for a structure without pawns.
-        Cache { keys: unsafe { if used { crate::nnue::head::hot_table(n) } else { HugeBuf::zeroed(0) } }, sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0, lists: Box::new(Lists::EMPTY), from: None, open: false }
+        let mut keys: HugeBuf<Key> = unsafe { if used { crate::nnue::head::hot_table(n) } else { HugeBuf::zeroed(0) } };
+        if FACTS {
+            keys.fill(none);
+        }
+        // SAFETY: as above.
+        Cache { keys, sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0, lists: Box::new(Lists::EMPTY), from: None, open: false }
     }
 
     /// Starts to load both sides' sums for the pawns `p`, the squares of each side mirrored by its `flips` (0 or 7), or
@@ -383,7 +453,7 @@ impl Cache {
         let sums = &self.sums[at] as *const _ as *const u8;
         // Both sides', of two bytes a lane.
         for i in 0..4 {
-            request::<WIDTH>(sums.wrapping_add(i * WIDTH));
+            request::<LANES>(sums.wrapping_add(i * LANES));
         }
         if self.keys[at] != key {
             self.work_out(rows, key, at);
@@ -494,7 +564,9 @@ pub(crate) mod tests {
         let mut x = 77;
         rows.extend((0..PAIRS[files as usize] * COLS).map(|i| if i % (COLS / 2) < NEURONS { ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8 } else { 0 }));
         rows[5] |= crate::rel::EMBEDDED_NARROW & 15;
-        rows[8..12].copy_from_slice(&((before + PAIRS[files as usize]) as u32).to_le_bytes());
+        let more = if FACTS { FILES } else { 0 };
+        rows.extend((0..more * COLS).map(|i| if i % (COLS / 2) < NEURONS { 0 } else { ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8 }));
+        rows[8..12].copy_from_slice(&((before + PAIRS[files as usize] + more) as u32).to_le_bytes());
         seal(&mut rows, net);
         [net, &rows].concat()
     }
@@ -589,7 +661,8 @@ pub(crate) mod tests {
         let count = PAIRS[files as usize];
         let net = Arc::new(Network::from_bytes(&file).unwrap());
         let pairs = net.pairs().expect("pawn pairs");
-        let rows = &file[file.len() - count * COLS..];
+        // The pairs' rows, and behind them those of the facts of files, if this build has them.
+        let rows = &file[file.len() - (count + if FACTS { FILES } else { 0 }) * COLS..];
         // Weights of row `r` by lane: those of the file at the neurons that relations do not feed, else 0.
         let weights = |r: usize| {
             let mut v = [0i16; H];
@@ -603,7 +676,7 @@ pub(crate) mod tests {
         // En passant, promotions, castling, pairs, kings that crossed the middle.
         let mut seen = [0usize; 5];
         let mut moves = Vec::new();
-        for game in 0..30 {
+        for game in 0..36 {
             let mut board = Board::new();
             board.set_fen(
                 [
@@ -612,7 +685,8 @@ pub(crate) mod tests {
                     "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
                     "4k3/2p1p1p1/8/1P1P1P2/1p1p1p2/8/2P1P1P1/4K3 w - - 0 1",
                     "3k4/pp5p/8/8/8/8/PP5P/4K3 w - - 0 1",
-                ][game % 5],
+                    "3k4/7p/8/8/8/8/P7/R3K3 w - - 0 1",
+                ][game % 6],
             );
             board.attach_nnue(Some(net.clone()));
             let mut undo = Vec::new();
@@ -645,7 +719,8 @@ pub(crate) mod tests {
                 }
                 let mut want = [[0i16; H]; 2];
                 for (want, persp) in want.iter_mut().zip([Color::White, Color::Black]) {
-                    for r in defined(&board, persp, files) {
+                    let facts = if FACTS { super::super::tests::files_by_walking(&board, persp as usize) } else { Vec::new() };
+                    for r in defined(&board, persp, files).into_iter().chain(facts.into_iter().map(|r| count + r)) {
                         seen[4] += 1;
                         want.iter_mut().zip(weights(r)).for_each(|(v, x)| *v = v.wrapping_add(x));
                     }
