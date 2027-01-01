@@ -20,6 +20,7 @@ ap.add_argument("--set", choices=("near", "files", "none"), default="near")
 ap.add_argument("--trainer", action="store_true")
 ap.add_argument("--xray", type=int, metavar="N", help="rows for triples through one blocker, up to N")
 ap.add_argument("--xray-cols", type=int, default=256, help="how many of the relations' 256 columns of each half they have values on")
+ap.add_argument("--xray-lean", action="store_true", help="marked as a net that has only the triples that say most")
 ap.add_argument("--files", type=int, metavar="N", help="rows for the facts of files, up to N")
 ap.add_argument("--files-side", choices=("left", "right"), default="left", help="the trainer's --hot-side: on the relations' columns, or behind the first --cols of the others")
 a = ap.parse_args()
@@ -53,4 +54,4 @@ if a.trainer:
         t[net_pack.DIRECT_AT : net_pack.DIRECT_AT + len(new)] = new
         open(a.out + ".thr", "wb").write(t)
 else:
-    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b"", 256 if a.direct or a.set == "none" else a.cols, a.xray_cols, a.files_side if a.files is not None else None))
+    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b"", 256 if a.direct or a.set == "none" else a.cols, a.xray_cols, a.files_side if a.files is not None else None, a.xray_lean))

@@ -24,7 +24,23 @@ pub(super) const ON: bool = HAS.xray || cfg!(test);
 
 /// Neurons of a half of the accumulator that the triples feed: all that relations do, or only the first of them (nets
 /// trained with `--xray-cols`).
-pub(crate) const NEURONS: usize = if EMBEDDED_NARROW >> 4 == 0 { COLS / 2 } else { 32 * (EMBEDDED_NARROW >> 4) as usize };
+pub(crate) const NEURONS: usize = if EMBEDDED_NARROW >> 4 & 7 == 0 { COLS / 2 } else { 32 * (EMBEDDED_NARROW >> 4 & 7) as usize };
+/// Only the triples that say most (`KEPT`; the trainer's `--xray-lean`): the rows of the others are zero.
+pub(super) const LEAN: bool = EMBEDDED_NARROW & 1 << 7 != 0;
+/// By the codes of a slider and a blocker: for which targets, by code, a triple is kept. All whose target is the other
+/// side's; of the slider's own, batteries: behind a bishop, rook or queen of that side.
+const KEPT: [[u16; 16]; 16] = {
+    let mut t = [[0; 16]; 16];
+    let mut i = 0;
+    while i < 1 << 12 {
+        let (s, b, c) = (i >> 8, i >> 4 & 15, i & 15);
+        if !LEAN || (s ^ c) & 8 != 0 || (s ^ b) & 8 == 0 && b & 7 >= 2 && b & 7 <= 4 {
+            t[s][b] |= 1 << c;
+        }
+        i += 1;
+    }
+    t
+};
 const _: () = assert!(NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
 /// Bytes of a row, and lanes.
 const WIDTH: usize = 2 * NEURONS;
@@ -426,8 +442,8 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
         if F512 {
             let (g, c) = (was.count_ones() as usize, is.count_ones() as usize);
             // SAFETY: as above.
-            unsafe { numbers512(&boards, old, new, was, is, all, [first, turn], to.map(|t| [t.sub(gone + g), t.add(base + came)])) };
-            (gone, came) = (gone + g, came + c);
+            let listed = unsafe { numbers512(&boards, old, new, was, is, all, [first, turn], to.map(|t| [t.wrapping_sub(gone + if LEAN { 0 } else { g }), t.add(base + came)])) };
+            (gone, came) = if LEAN { (gone + listed[0], came + listed[1]) } else { (gone + g, came + c) };
             continue;
         }
         // One loop for what went and what came, mostly on the same rays: both worked out and written, and what there was counted.
@@ -437,7 +453,7 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
             u &= u - 1;
             // SAFETY: as above; for a ray without a triple `number` gives some row.
             unsafe {
-                let (off, on) = (number(old, &boards.0[0], &of, i, first, turn), number(new, &boards.0[1], &of, i, first, turn));
+                let ((off, off_counts), (on, on_counts)) = (number(old, &boards.0[0], &of, i, first, turn), number(new, &boards.0[1], &of, i, first, turn));
                 for p in 0..2 {
                     let row = (on >> (32 * p)) as u32;
                     *to[p].sub(gone + 1) = (off >> (32 * p)) as u32;
@@ -449,7 +465,7 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
                         (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*row.wrapping_add(64 * i)));
                     }
                 }
-                (gone, came) = (gone + (was >> i & 1) as usize, came + (is >> i & 1) as usize);
+                (gone, came) = (gone + (was >> i & off_counts) as usize, came + (is >> i & on_counts) as usize);
             }
         }
     }
@@ -474,12 +490,12 @@ static WHITE: Parts = {
 };
 
 /// `number` of all triples `was` and `is` of the first eight sliders `all`, eight at a time, and their rows to the places `to`: by
-/// perspective those that went and those that came.
+/// perspective those that went and those that came (`LEAN`: where the first end). Returns how many were kept, if `LEAN`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512cd,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
 #[inline]
 #[allow(clippy::too_many_arguments)]
-unsafe fn numbers512(boards: &Boards, old: &Seen, new: &Seen, mut was: u64, mut is: u64, all: u64, [first, turn]: [u64; 2], to: [[*mut u32; 2]; 2]) {
+unsafe fn numbers512(boards: &Boards, old: &Seen, new: &Seen, mut was: u64, mut is: u64, all: u64, [first, turn]: [u64; 2], to: [[*mut u32; 2]; 2]) -> [usize; 2] {
     use std::arch::x86_64::*;
     // SAFETY: the features are enabled; squares and rays index the tables; the stores are masked.
     unsafe {
@@ -523,22 +539,45 @@ unsafe fn numbers512(boards: &Boards, old: &Seen, new: &Seen, mut was: u64, mut 
             let parts = _mm512_add_epi32(_mm512_add_epi32(part(0, code), part(1, _mm512_srli_epi32::<8>(code))), part(2, _mm512_srli_epi32::<16>(code)));
             let b = _mm512_xor_si512(_mm512_slli_epi32::<{ WIDTH.trailing_zeros() }>(both(b)), halves(turn));
             let row = _mm512_add_epi32(_mm512_add_epi32(parts, b), halves(first));
-            for (p, row) in [_mm512_castsi512_si256(row), _mm512_extracti64x4_epi64::<1>(row)].into_iter().enumerate() {
+            let rows = [_mm512_castsi512_si256(row), _mm512_extracti64x4_epi64::<1>(row)];
+            if LEAN {
+                // Kept (`KEPT`): the target's colour is not the slider's, or the blocker's is and it slides.
+                let eight = _mm256_set1_epi32(8);
+                let c = _mm512_castsi512_si256(code);
+                let (b, t) = (_mm256_srli_epi32::<8>(c), _mm256_srli_epi32::<16>(c));
+                let kind = _mm256_and_si256(_mm256_sub_epi32(b, _mm256_set1_epi32(2)), _mm256_set1_epi32(7));
+                let battery = _mm256_mask_cmplt_epu32_mask(_mm256_testn_epi32_mask(_mm256_xor_si256(c, b), eight), kind, _mm256_set1_epi32(3));
+                let kept = _mm256_test_epi32_mask(_mm256_xor_si256(c, t), eight) | battery;
+                let (off, on) = (went & kept, come & kept);
+                let n = [off.count_ones() as usize, on.count_ones() as usize];
+                g_at += n[0];
+                for (p, row) in rows.into_iter().enumerate() {
+                    // Those that went end where the ones before them start.
+                    _mm256_mask_storeu_epi32(to[p][0].wrapping_sub(g_at) as *mut i32, _bzhi_u32(0xFF, n[0] as u32) as u8, _mm256_maskz_compress_epi32(off, row));
+                    _mm256_mask_storeu_epi32(to[p][1].add(c_at) as *mut i32, _bzhi_u32(0xFF, n[1] as u32) as u8, _mm256_maskz_compress_epi32(on, row));
+                }
+                c_at += n[1];
+            } else {
+              for (p, row) in rows.into_iter().enumerate() {
                 _mm256_mask_storeu_epi32(to[p][0].add(g_at) as *mut i32, went, row);
                 _mm256_mask_storeu_epi32(to[p][1].add(c_at).wrapping_sub(g as usize) as *mut i32, come, row);
+              }
             }
             if (was | is).count_ones() <= 8 && was.count_ones() + is.count_ones() <= 8 {
                 break;
             }
             crate::cold_path();
             let listed = c.min(8 - g);
-            (g_at, c_at) = (g_at + g as usize, c_at + listed as usize);
+            if !LEAN {
+                (g_at, c_at) = (g_at + g as usize, c_at + listed as usize);
+            }
             (0..g).for_each(|_| was &= was - 1);
             (0..listed).for_each(|_| is &= is - 1);
             if was | is == 0 {
                 break;
             }
         }
+        [g_at, c_at]
     }
 }
 
@@ -554,12 +593,12 @@ fn bytes(m: u8) -> u64 {
 /// One in both halves.
 const BOTH: u64 = 1 << 32 | 1;
 
-/// Where the rows start, for both sides, of a triple of the board `occ` (`Boards`): bit `i` of the rays of the sliders `of`.
+/// Whether it is `KEPT` (0 or 1), and where the rows start, for both sides, of a triple of the board `occ` (`Boards`): bit `i` of the rays of the sliders `of`.
 ///
 /// # Safety
 /// `of` holds squares. Where there is no triple, it is the number of some row.
 #[inline(always)]
-unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64, turn: u64) -> u64 {
+unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64, turn: u64) -> (u64, u64) {
     // SAFETY: `i` is below 64; a ray with two pieces has both on the board, and codes are masked.
     unsafe {
         let (s, d) = (*of.get_unchecked(i / 8) as usize, i % 8);
@@ -571,7 +610,9 @@ unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64
         let (b, t) = (on.trailing_zeros() as usize & 63 ^ back, less(on).trailing_zeros() as usize & 63 ^ back);
         let part = |k: usize, s: usize| *PARTS[k].get_unchecked(seen.code(s));
         // No half overflows: the table is smaller than 4 GB.
-        first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * (BOTH * WIDTH as u64) ^ turn)
+        let row = first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * (BOTH * WIDTH as u64) ^ turn);
+        let kept = if LEAN { (KEPT.get_unchecked(seen.code(s)).get_unchecked(seen.code(b)) >> seen.code(t) & 1) as u64 } else { 1 };
+        (row, kept)
     }
 }
 
@@ -601,6 +642,10 @@ pub(super) fn by_walking(b: &crate::Board, p: usize) -> Vec<usize> {
                 (f, r) = (f + df, r + dr);
             }
             if let [x, t] = met[..] {
+                let code = |s: usize| at(s).map(|(c, k)| c * 8 + k).unwrap();
+                if KEPT[c * 8 + k][code(x)] >> code(t) & 1 == 0 {
+                    continue;
+                }
                 let own = |(c, k): (usize, usize)| (c != p) as usize * 8 + k;
                 out.push(index(own((c, k)), own(at(x).unwrap()), own(at(t).unwrap()), x ^ flip));
             }
@@ -626,7 +671,10 @@ mod tests {
             for (side, want) in parts[1..].iter().enumerate() {
                 let mut got = by_walking(&b, b.side_to_move as usize ^ side);
                 got.sort();
-                let want: Vec<usize> = want.split_whitespace().map(|x| x.parse().unwrap()).collect();
+                // Of a net with fewer of them (`LEAN`) those it has.
+                let code = |x: usize| x / 6 * 8 + x % 6;
+                let kept = |r: &usize| KEPT[code(r / 64 / 144 / 3 * 6 + r / 64 / 144 % 3 + 2)][code(r / 64 / 12 % 12)] >> code(r / 64 % 12) & 1 == 1;
+                let want: Vec<usize> = want.split_whitespace().map(|x| x.parse().unwrap()).filter(kept).collect();
                 assert_eq!(got, want, "{line}");
             }
         }
