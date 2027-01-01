@@ -100,7 +100,8 @@ pub(crate) fn start(e: &mut EngineState) {
     let l = e.ex.as_mut().unwrap();
     l.e.prepare_for_search();
     l.e.position_history.clone_from(&e.position_history);
-    l.go += 1;
+    static GO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    l.go = GO.fetch_add(1, Relaxed);
 }
 
 pub(crate) fn finish(e: &mut EngineState, nodes: u64) {
