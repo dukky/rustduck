@@ -55,7 +55,7 @@ An outright leap is not in this idea. What could make it more than that is only 
 Label: a search of 1,000 nodes, full window, own small table. Against 8,000 nodes its squared error is 20, the net's 120; 400 nodes: 45, 200 nodes: 60. The same side of the threshold as 8,000 nodes in 96% of cases that differ by 2 hundredths or more.
 Cost: about 2,000 nodes a quiet label in all, 5 million an hour on two of the Mac's cores or 4 million on a 4-core server. Held out: other games, labelled with 8,000 nodes as well, which are the judge.
 
-**Nets.** The shipped net, all its weights, fine-tuned: half of the samples quiet tree positions (score only), half ordinary training data with its usual labels (54% Lc0, 46% own; lambda 0.5, WDL skip 4). Batch 16,384, learning rate falling along a cosine, no weight decay, the 8-bit boxes of the shipped recipe. The engine and the trainer give the same value to 0.8 units (rounding).
+**Nets.** The shipped net, all its weights, fine-tuned: half of the samples quiet tree positions (score only), half ordinary training data with its usual labels (54% Lc0, 46% own; lambda 0.5, WDL skip 4). Batch 16,384, learning rate falling along a cosine, no weight decay. The pieces' rows are written with 16 bits, so that small changes are not rounded away (same play, slower; the relations keep their bytes). The engine and the trainer give the same value to 0.8 units (rounding).
 
 | arm | tree positions |
 |---|---|
@@ -65,7 +65,7 @@ Cost: about 2,000 nodes a quiet label in all, 5 million an hour on two of the Ma
 | W (offline only) | the value, weighted by the same bell |
 | plant (offline only) | made-up thresholds: close where the mover has a queen, far elsewhere. T must find this |
 
-## 5. Bars, written 14:15 UTC on 1 January, before any net was graded
+## 5. Bars, written 14:11 UTC on 1 January, before any net was graded
 
 **Offline** (cost of wrong sides at the real thresholds with the number of cuts held at the shipped net's, quiet held-out positions, 95% by game). It can show that the instrument works and choose the strength MU (of 0.1 and 0.4 the one with the lower cost). It cannot pass or close the idea, as such measures have misled us before.
 - Instrument: with planted thresholds T lowers the planted cost against V by 3% or more, lower end above zero.
