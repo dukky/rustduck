@@ -1673,6 +1673,30 @@ extern "C" __global__ void ap_forward(const uint32_t *off, int npairs, const uin
     float *d = acc + (size_t)k * H + ap_col(c, C, at, H);
     d[0] += a.x; d[1] += a.y; d[2] += a.z; d[3] += a.w;
 }
+// --ap-ridge: the mean squared slope of the batch in the pairs' columns, one sum for each block of 256 pairs in a fixed order, then
+// its running mean and the pull that follows from it (allpairs.rs `finish`). st = {running mean, pull}.
+extern "C" __global__ void ap_square(const float *dacc, int npairs, float *part, int H, int C, int at) {
+    int wd = 2 * C, c = threadIdx.x;
+    __shared__ float s[256];
+    float a = 0.0f;
+    if (c < wd) {
+        const float *d = dacc + ap_col(c, C, at, H);
+        for (int k = blockIdx.x * 256, e = min(k + 256, npairs); k < e; k++) { float x = d[(size_t)k * H]; a += x * x; }
+    }
+    s[c] = a;
+    __syncthreads();
+    if (c) return;
+    for (int i = 1; i < wd; i++) a += s[i];
+    part[blockIdx.x] = a;
+}
+extern "C" __global__ void ap_pull(const float *part, int blocks, int values, uint32_t step, float by, float *st) {
+    double a = 0.0;
+    for (int i = 0; i < blocks; i++) a += part[i];
+    a /= values;
+    float m = step == 1 ? (float)a : (float)(0.99 * st[0] + 0.01 * a);
+    st[0] = m;
+    st[1] = by * m;
+}
 // Adam with the row's own count of steps n (allpairs.rs `adam`).
 __device__ __forceinline__ float ap_adam(float p, float &m, float &v, float g, uint32_t n, float lr) {
     float k = (float)min(n, 1u << 20), c1 = 1.0f - powf(0.9f, k), c2 = 1.0f - powf(0.999f, k);
@@ -1682,42 +1706,61 @@ __device__ __forceinline__ float ap_adam(float p, float &m, float &v, float g, u
 }
 extern "C" __global__ void ap_step(const uint32_t *nu, const uint2 *used, const uint32_t *occ, const float *dacc, float *p, float *m, float *v,
                                    uint32_t *n, const uint32_t *grp, const float *s, float *g, uint32_t *stamp, uint32_t step, float lr, float inv,
-                                   int H, int C, int at) {
+                                   int H, int C, int at, const float *ridge) {
     int wd = 2 * C;
     uint32_t i = blockIdx.x * 256 + threadIdx.x, u = i / wd, c = i % wd;
     bool on = u < nu[1];
-    uint32_t r = 0, x = 0, e = 0, k = 0;
+    uint32_t r = 0, x = 0, e = 0, k = 0, last = 0;
+    __shared__ float vall[256];
     if (on) {
         r = used[u].x;
         x = used[u].y;
         e = used[u + 1].y;
         k = n[r] + 1;
+        last = stamp[r];
     }
-    __syncthreads();        // every column has read the old count
-    if (!on) return;
-    if (c == 0) {
-        n[r] = k;
-        stamp[r] = step;
-    }
-    const float *d = dacc + ap_col(c, C, at, H);
-    long long sum = 0;
-    for (; x + 4 <= e; x += 4) {
-        float y[4];
-#pragma unroll
-        for (int j = 0; j < 4; j++) y[j] = __ldg(d + (size_t)__ldg(occ + x + j) * H);
-#pragma unroll
-        for (int j = 0; j < 4; j++) sum += __float2int_rn(y[j] * AP_Q);
-    }
-    for (; x < e; x++) sum += __float2int_rn(d[(size_t)occ[x] * H] * AP_Q);
-    float gr = __ll2float_rn(sum) * (inv / AP_Q);
+    __syncthreads();        // every column has read the old count and the old step
+    // No thread leaves before the last barrier.
     size_t q = (size_t)r * wd + c;
-    float mm = m[q], vv = v[q], pp = ap_adam(p[q], mm, vv, gr, k, lr);
+    float gr = 0.0f, mm = 0.0f, vv = 0.0f, pp = 0.0f, keep = 1.0f;
+    if (on) {
+        if (c == 0) {
+            n[r] = k;
+            stamp[r] = step;
+        }
+        const float *d = dacc + ap_col(c, C, at, H);
+        long long sum = 0;
+        for (; x + 4 <= e; x += 4) {
+            float y[4];
+#pragma unroll
+            for (int j = 0; j < 4; j++) y[j] = __ldg(d + (size_t)__ldg(occ + x + j) * H);
+#pragma unroll
+            for (int j = 0; j < 4; j++) sum += __float2int_rn(y[j] * AP_Q);
+        }
+        for (; x < e; x++) sum += __float2int_rn(d[(size_t)occ[x] * H] * AP_Q);
+        gr = __ll2float_rn(sum) * (inv / AP_Q);
+        mm = m[q];
+        vv = v[q];
+        pp = ap_adam(p[q], mm, vv, gr, k, lr);
+    }
+    if (ridge) {
+        // The whole row's second moments, for one decay of all its columns.
+        vall[threadIdx.x] = vv;
+        __syncthreads();
+        if (on) {
+            float all = 0.0f;
+            for (int j = 0, b = threadIdx.x - c; j < wd; j++) all += vall[b + j];
+            float c2 = 1.0f - powf(0.999f, (float)min(k, 1u << 20));
+            keep = expf(-lr * ridge[1] * (float)(step - last) / (sqrtf(all / c2 / wd) + 1e-8f));
+        }
+    }
+    if (!on) return;
     if (grp) {
         float z = s[(size_t)grp[r] * wd + c];
         pp = fminf(fmaxf(pp + z, -AP_BOX), AP_BOX) - z;
         g[q] = gr;
     }
-    p[q] = pp;
+    p[q] = pp * keep;
     m[q] = mm;
     v[q] = vv;
 }

@@ -1443,7 +1443,7 @@ impl Backend for GpuTrainer {
                 r.check_backward(x, &self.dacc, n, h);
             }
         }
-        if let Some(a) = &self.ap {
+        if let Some(a) = self.ap.as_mut() {
             a.back(si, n, &self.dacc, h, lr, st);
             if let Some(b) = before {
                 a.check_back(b, recs, &self.dacc, h, lr, st);

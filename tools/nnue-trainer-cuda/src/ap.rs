@@ -12,6 +12,8 @@ struct Fns {
     forward: Handle,
     step: Handle,
     group: Handle,
+    square: Handle,
+    pull: Handle,
 }
 pub struct Ap {
     f: Fns,
@@ -48,7 +50,12 @@ pub struct Ap {
     off: [DBuf<u32>; 2],
     total: [usize; 2],
     step: u32,
+    /// Rate of the last step.
+    lr: f32,
     every: u32,
+    /// `--ap-ridge`: sums of squared slopes, and the running mean with the pull (`ap_pull`).
+    sq: DBuf<f32>,
+    ridge: DBuf<f32>,
 }
 /// What a check needs from before the step.
 struct Before {
@@ -61,6 +68,8 @@ struct Before {
     gm: Vec<f32>,
     gv: Vec<f32>,
     gn: Vec<u32>,
+    stamp: Vec<u32>,
+    ridge: Vec<f32>,
 }
 fn sync(st: Handle) {
     ck(unsafe { cuStreamSynchronize(st) }, "sync");
@@ -78,7 +87,7 @@ impl Ap {
     pub fn new(get: &dyn Fn(&str) -> Handle, b: usize) -> Self {
         let o = ap::opt();
         let (rows, wd) = (o.ids.len(), 2 * o.c);
-        assert!(o.lambda == 0.0 && o.ridge == 0.0, "--ap-lambda, --ap-ridge: the CPU trainer only");
+        assert!(o.lambda == 0.0, "--ap-lambda: the CPU trainer only");
         assert!(!o.twin(), "--ap-twin: the CPU trainer only");
         assert!(256 % wd == 0, "--ap 16|32|64 on the card");
         let gr = if o.shared { GROUPS } else { 0 };
@@ -101,7 +110,7 @@ impl Ap {
         let most = 2 * b * ap::MOST;
         let blocks = rows.div_ceil(1024);
         let s = Ap {
-            f: Fns { list: get("ap_list"), scan: [get("ap_scan1"), get("ap_scan2"), get("ap_scan3")], scatter: get("ap_scatter"), merge: get("ap_merge"), forward: get("ap_forward"), step: get("ap_step"), group: get("ap_group") },
+            f: Fns { list: get("ap_list"), scan: [get("ap_scan1"), get("ap_scan2"), get("ap_scan3")], scatter: get("ap_scatter"), merge: get("ap_merge"), forward: get("ap_forward"), step: get("ap_step"), group: get("ap_group"), square: get("ap_square"), pull: get("ap_pull") },
             c: o.c,
             at: o.at,
             rows,
@@ -132,6 +141,9 @@ impl Ap {
             off: [DBuf::new(2 * b + 1), DBuf::new(2 * b + 1)],
             total: [0; 2],
             step: 0,
+            lr: 0.0,
+            sq: DBuf::new((2 * b).div_ceil(256)),
+            ridge: DBuf::new(2),
             every: std::env::var("NNUE_CUDA_AP_CHECK").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         };
         eprintln!("nnue-trainer-cuda: all pairs: {rows} rows of {wd}, {} groups", s.ng);
@@ -179,25 +191,32 @@ impl Ap {
         launch(self.f.merge, ((most * wd).div_ceil(256) as u32, 1), 256, st, &[P(nu), P(self.used.ptr), P(self.p.ptr), null(self.grp.ptr, shared), P(self.gp.ptr), P(self.w.ptr), I(wd as i32)]);
         let before = self.check().then(|| {
             sync(st);
-            Box::new(Before { acc: all(acc), p: all(&self.p), m: all(&self.m), v: all(&self.v), n: all(&self.n), gp: all(&self.gp), gm: all(&self.gm), gv: all(&self.gv), gn: all(&self.gn) }) as Box<dyn std::any::Any>
+            Box::new(Before { acc: all(acc), p: all(&self.p), m: all(&self.m), v: all(&self.v), n: all(&self.n), gp: all(&self.gp), gm: all(&self.gm), gv: all(&self.gv), gn: all(&self.gn), stamp: all(&self.stamp), ridge: all(&self.ridge) }) as Box<dyn std::any::Any>
         });
         launch(self.f.forward, ((2 * n * wd / 4).div_ceil(256) as u32, 1), 256, st, &[P(off), I(np), P(self.list.ptr), P(self.w.ptr), P(acc.ptr), I(h as i32), I(self.c as i32), I(self.at as i32)]);
         before
     }
 
     /// Slopes and steps, after the head's backward pass has left `dacc`.
-    pub fn back(&self, si: usize, n: usize, dacc: &DBuf<f32>, h: usize, lr: f32, st: Handle) {
+    pub fn back(&mut self, si: usize, n: usize, dacc: &DBuf<f32>, h: usize, lr: f32, st: Handle) {
         use Arg::*;
+        self.lr = lr;
         let wd = 2 * self.c;
         let nu = self.bs.ptr + 8 * self.rows.div_ceil(1024) as u64;
         let most = self.rows.min(self.total[si].max(1));
         let shared = self.grp.n > 0;
+        let ridge = ap::opt().ridge > 0.0;
+        if ridge {
+            let blocks = (2 * n).div_ceil(256);
+            launch(self.f.square, (blocks as u32, 1), 256, st, &[P(dacc.ptr), I(2 * n as i32), P(self.sq.ptr), I(h as i32), I(self.c as i32), I(self.at as i32)]);
+            launch(self.f.pull, (1, 1), 1, st, &[P(self.sq.ptr), I(blocks as i32), I((2 * n * wd) as i32), I(self.step as i32), F(ap::pull_by()), P(self.ridge.ptr)]);
+        }
         launch(
             self.f.step,
             ((most * wd).div_ceil(256) as u32, 1),
             256,
             st,
-            &[P(nu), P(self.used.ptr), P(self.occ.ptr), P(dacc.ptr), P(self.p.ptr), P(self.m.ptr), P(self.v.ptr), P(self.n.ptr), null(self.grp.ptr, shared), P(self.gp.ptr), P(self.g.ptr), P(self.stamp.ptr), I(self.step as i32), F(lr), F(1.0 / n as f32), I(h as i32), I(self.c as i32), I(self.at as i32)],
+            &[P(nu), P(self.used.ptr), P(self.occ.ptr), P(dacc.ptr), P(self.p.ptr), P(self.m.ptr), P(self.v.ptr), P(self.n.ptr), null(self.grp.ptr, shared), P(self.gp.ptr), P(self.g.ptr), P(self.stamp.ptr), I(self.step as i32), F(lr), F(1.0 / n as f32), I(h as i32), I(self.c as i32), I(self.at as i32), null(self.ridge.ptr, ridge)],
         );
         if shared {
             launch(self.f.group, ((self.ng * wd).div_ceil(256) as u32, 1), 256, st, &[P(self.gl.ptr), I(self.ng as i32), P(self.ml.ptr), P(self.stamp.ptr), I(self.step as i32), P(self.g.ptr), P(self.gp.ptr), P(self.gm.ptr), P(self.gv.ptr), P(self.gn.ptr), F(lr), I(wd as i32)]);
@@ -258,6 +277,21 @@ impl Ap {
             }
         }
         let inv = 1.0 / recs.len() as f64;
+        let mut pull = 0.0;
+        if o.ridge > 0.0 {
+            let mut sum = 0.0f64;
+            for k in 0..2 * recs.len() {
+                for c in 0..wd {
+                    sum += (d[k * h + if c < self.c { self.at + c } else { h / 2 + self.at + c - self.c }] as f64).powi(2);
+                }
+            }
+            let now = sum / (2 * recs.len() * wd) as f64;
+            let mean = if self.step == 1 { now } else { 0.99 * b.ridge[0] as f64 + 0.01 * now };
+            pull = (mean * ap::pull_by() as f64) as f32;
+            let got = all(&self.ridge);
+            eprintln!("ap-check step {}: hold-back {:.6e}, host {pull:.6e}", self.step, got[1]);
+            assert!(pull > 0.0 && (got[1] - pull).abs() <= 1e-4 * pull, "ap-check: hold-back");
+        }
         let mut gg: std::collections::BTreeMap<u32, Vec<f32>> = Default::default();
         for (&r, g) in &g {
             let g: Vec<f32> = g.iter().map(|x| (x * inv) as f32).collect();
@@ -267,11 +301,11 @@ impl Ap {
                 gg.entry(k as u32).or_insert_with(|| vec![0.0; wd]).iter_mut().zip(&g).for_each(|(a, b)| *a += *b);
             }
             let s = with.map(|k| &b.gp[k * wd..(k + 1) * wd]);
-            ap::adam_once(lr, &mut b.p[at.clone()], &mut b.m[at.clone()], &mut b.v[at], &mut b.n[r as usize], &g, s);
+            ap::adam_once(lr, &mut b.p[at.clone()], &mut b.m[at.clone()], &mut b.v[at], &mut b.n[r as usize], &g, s, pull, self.step - b.stamp[r as usize]);
         }
         for (&k, g) in &gg {
             let at = k as usize * wd..(k as usize + 1) * wd;
-            ap::adam_once(lr, &mut b.gp[at.clone()], &mut b.gm[at.clone()], &mut b.gv[at], &mut b.gn[k as usize], g, None);
+            ap::adam_once(lr, &mut b.gp[at.clone()], &mut b.gm[at.clone()], &mut b.gv[at], &mut b.gn[k as usize], g, None, 0.0, 0);
         }
         assert!(all(&self.n) == b.n && all(&self.gn) == b.gn, "ap-check: which rows took a step");
         let diff = |a: &DBuf<f32>, b: &[f32]| {
@@ -289,5 +323,9 @@ impl Ap {
     pub fn export(&self, st: Handle) {
         sync(st);
         ap::put(all(&self.p), all(&self.n), ap::opt().shared.then(|| all(&self.gp)));
+        if ap::opt().ridge > 0.0 {
+            // What the rows still owe since they last occurred.
+            ap::put_ridge(all(&self.v), all(&self.stamp), self.step, self.lr, all(&self.ridge)[1]);
+        }
     }
 }

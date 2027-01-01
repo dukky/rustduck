@@ -591,7 +591,7 @@ pub fn finish(pool: &Pool, n: usize, lr: f32) {
         // In the samples' order, so the same with any number of threads.
         let now = st.d[..2 * n * wd].iter().map(|x| (x * x) as f64).sum::<f64>() / (2 * n * wd) as f64;
         st.d2 = if st.step == 1 { now } else { 0.99 * st.d2 + 0.01 * now };
-        st.pull = o.ridge * st.d2 as f32 / (2.0 * ERR2) / TOTAL.load(Relaxed) as f32;
+        st.pull = st.d2 as f32 * pull_by();
     }
     let hy = Hyper { lr, pull: st.pull, step: st.step };
     let inv = 1.0 / n as f32;
@@ -677,9 +677,19 @@ pub fn put(w: Vec<f32>, n: Vec<u32>, group: Option<Vec<f32>>) {
         g.w = w;
     }
 }
-pub fn adam_once(lr: f32, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, g: &[f32], with: Option<&[f32]>) {
+#[allow(clippy::too_many_arguments)]
+pub fn adam_once(lr: f32, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, g: &[f32], with: Option<&[f32]>, pull: f32, missed: u32) {
     // SAFETY: slices of one length.
-    unsafe { adam(&Hyper { lr, pull: 0.0, step: 0 }, w, m, v, n, &mut 0, g, 0.0, with) }
+    unsafe { adam(&Hyper { lr, pull, step: missed }, w, m, v, n, &mut 0, g, 0.0, with) }
+}
+/// The pull of `--ap-ridge` for a mean squared slope of 1.
+pub fn pull_by() -> f32 {
+    opt().ridge / (2.0 * ERR2) / TOTAL.load(Relaxed) as f32
+}
+pub fn put_ridge(v: Vec<f32>, last: Vec<u32>, step: u32, lr: f32, pull: f32) {
+    // SAFETY: see `state`.
+    let st = unsafe { state() };
+    (st.own.v, st.own.last, st.step, st.lr, st.pull) = (v, last, step, lr, pull);
 }
 /// Rounds the rows as a file holds them, for `value`, and writes `<net>.ap` if a name is given.
 pub fn export(net: Option<&Path>) {
