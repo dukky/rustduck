@@ -181,3 +181,25 @@ Gain in percent of the base's loss. One seed: differences of a few tenths are no
 - `madrid`: 512 columns, the same six nets. No comparison crosses machines. Same trainer source and data, by hash.
 - **Expected (guesses).** Pawn pairs 1.1% at 256 and 0.9% at 512 (0.74% at full width, known). `files-M` 0.7% and 0.45%, so its share of the pairs' gain falls from 74% to about 50%: at the edge of the rule. `files-L` 0.45% and 0.3%. File facts beside `pairs4` 0.25% and 0.15%.
   Chance that `files-M` alone keeps its share within the rule: 40%; that file facts beside the pairs are worth more than they cost: 20%.
+
+### Width ladder, first part (10:11 UTC; one seed a width, gain in percent of the base's loss, H / V)
+
+| Columns | base's loss, H / V | `files-M` | pawn pairs |
+|---|---|---|---|
+| 128 | 0.027210 / 0.022919 | 1.12 / 1.61 | 1.51 / 1.58 |
+| 256 | 0.026820 / 0.022515 | 0.80 / 0.79 | 1.26 / 1.54 |
+| 512 (other server, own base) | 0.026601 / 0.022291 | 0.76 / 0.91 | training |
+
+Last net at 128 in stage 1: `pairs+files-M` over `pairs` 0.32 / 0.82.
+
+### Prices, second run (60 rounds at depth 12; a copy of the base -0.1% [-1.2, +1.4])
+
+| | |
+|---|---|
+| **`files-J`: `files-M` with its rows in the relations' own pass over the sums** | **+3.0%** [+1.5, +4.1] |
+| `files-L` | +3.0% [+1.7, +4.3] |
+| `files-S` | +2.2% [+1.3, +3.0] |
+| `loose-J`, `king-J`, `ctrl-J` | +4.4%, +7.6%, +22.6% |
+
+So the gain of 512 columns costs no more than 64 columns do: adding a row in a pass that runs anyway is nearly free, a second pass is not. `files-L` has no reason left. A leaner form (facts in 16 bytes of padding, nothing done where none changed) is built and not timed yet.
+Engine side and card port: branch `cheap-inputs-cuda-0101`. The engine loads nets with the 72 rows and agrees with the CPU trainer on 2,000 positions with random rows (mean 0.25 centipawns, most 0.50, which is rounding).
