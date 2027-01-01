@@ -1,0 +1,46 @@
+diff --git a/src/excl.rs b/src/excl.rs
+index d6aae778..f757d28b 100644
+--- a/src/excl.rs
++++ b/src/excl.rs
+@@ -47,6 +47,8 @@ pub(crate) struct Ex {
+ /// A parent being logged, from its first failure to the end of its loop.
+ pub(crate) struct Row {
+     start: u64,
++    /// Node counter when the fourth and the eighth further move began (0: never).
++    pub(crate) at: [u64; 2],
+     text: String,
+ }
+ 
+@@ -221,7 +223,7 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
+         ]
+         .map(|x| x.to_string())
+         .join(" ");
+-        r.row = Some(Row { start: search.nodes, text });
++        r.row = Some(Row { start: search.nodes, at: [0; 2], text });
+     }
+     if mode & 6 != 0 {
+         let acc = ACC.load(Relaxed);
+@@ -257,6 +259,6 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
+ pub(crate) fn close(e: &mut EngineState, row: Option<Row>, nodes: u64, idx: i32, stage: i32, before: u64) {
+     let (Some(l), Some(r)) = (e.ex.as_mut(), row) else { return };
+     if let Some(o) = l.out.as_mut() {
+-        writeln!(o, "P {} {} {idx} {stage} {}", r.text, nodes - r.start, before - r.start).unwrap();
++        writeln!(o, "P {} {} {idx} {stage} {} {} {}", r.text, nodes - r.start, before - r.start, r.at[0].max(r.start) - r.start, r.at[1].max(r.start) - r.start).unwrap();
+     }
+ }
+diff --git a/src/search.rs b/src/search.rs
+index e7e2ae0e..9296e5f7 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -2814,6 +2814,11 @@ fn negamax_body(
+         rep_stack.push(child_key);
+         let gives_check = board.is_in_check(board.side_to_move);
+         let ex_before = search.nodes;
++        if let Some(r) = ex.row.as_mut() {
++            if idx == 4 || idx == 8 {
++                r.at[idx / 8] = search.nodes;
++            }
++        }
+ 
+         let mut score;
+         if idx == 0 {

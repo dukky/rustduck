@@ -5,7 +5,7 @@ ops = random.Random(77).sample([l.split(" bm")[0].split(";")[0].strip() for l in
 class E:
     def __init__(s, log):
         s.p = subprocess.Popen([eng], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, env={**os.environ, "RUSTDUCK_EXLOG": log})
-        s.w("setoption name Hash value 32"); s.w(f"setoption name ExSample value {sample}")
+        s.w("setoption name Hash value 32"); s.w(f"setoption name ExSample value {sample}"); s.w("setoption name ExMinDepth value " + os.environ.get("MIN", "3"))
     def w(s, x): s.p.stdin.write(x + "\n"); s.p.stdin.flush()
     def go(s, pos, log):
         s.w(f"setoption name ExMode value {int(log)}"); s.w(pos); s.w(f"go nodes {nodes}")

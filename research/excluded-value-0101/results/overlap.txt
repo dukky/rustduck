@@ -1,0 +1,10 @@
+nodes 30575064 parents 3+ 759865
+cutoff 200: skips 44% of parents, 14.7% of nodes, loses 4.9% of live winners (at depth 6+ 4.6%) | blanket from move 8 touches 9.5% of nodes, 24% of the rule's skipped nodes | blanket from move 4 touches 16.9% of nodes, 42% of the rule's skipped nodes | rule at parents the blanket never touched, alone 8.6%
+cutoff 300: skips 28% of parents, 5.8% of nodes, loses 1.4% of live winners (at depth 6+ 1.5%) | blanket from move 8 touches 9.5% of nodes, 33% of the rule's skipped nodes | blanket from move 4 touches 16.9% of nodes, 55% of the rule's skipped nodes | rule at parents the blanket never touched, alone 2.1%
+cutoff 400: skips 16% of parents, 2.5% of nodes, loses 0.3% of live winners (at depth 6+ 0.2%) | blanket from move 8 touches 9.5% of nodes, 35% of the rule's skipped nodes | blanket from move 4 touches 16.9% of nodes, 58% of the rule's skipped nodes | rule at parents the blanket never touched, alone 0.7%
+o250
+nodes 32000000 parents 3+ 905822
+cutoff 200: skips 48% of parents, 23.9% of nodes, loses 5.4% of live winners (at depth 6+ 5.6%) | blanket from move 8 touches 20.7% of nodes, 38% of the rule's skipped nodes | blanket from move 4 touches 34.1% of nodes, 59% of the rule's skipped nodes | rule at parents the blanket never touched, alone 10.8%
+cutoff 300: skips 32% of parents, 10.4% of nodes, loses 1.7% of live winners (at depth 6+ 1.7%) | blanket from move 8 touches 20.7% of nodes, 46% of the rule's skipped nodes | blanket from move 4 touches 34.1% of nodes, 67% of the rule's skipped nodes | rule at parents the blanket never touched, alone 3.0%
+cutoff 400: skips 19% of parents, 4.2% of nodes, loses 0.4% of live winners (at depth 6+ 0.3%) | blanket from move 8 touches 20.7% of nodes, 49% of the rule's skipped nodes | blanket from move 4 touches 34.1% of nodes, 70% of the rule's skipped nodes | rule at parents the blanket never touched, alone 1.1%
+

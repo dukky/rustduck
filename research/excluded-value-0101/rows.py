@@ -7,7 +7,7 @@ if __name__ == "__main__":
     for gi, f in enumerate(sys.argv[2:]):
         side, r = 0, []
         for l in open(f):
-            if l[0] == "P": r.append(l[2:] + f" {gi} {side}")
+            if l[0] == "P": r.append(" ".join(l.split()[1:40]) + f" {gi} {side}")
             elif l[0] == "X": side = 1
             elif l[0] == "G": t = l.split(); tot.append((gi, side, int(t[1]), int(t[2])))
         rows.append(np.array([x.split() for x in r], dtype=np.int64)); del r

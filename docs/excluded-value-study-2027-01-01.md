@@ -78,3 +78,30 @@ Because F passed its bar at 250,000 nodes, what the node knows is also played as
 one ply more where it is under 11.9% (`ExMode` 2, `ExCutoff` 200). Blurred answers: `ExAcc` 60 (as good as the full forecast) and 160 (d' 1 better), skipping at 300.
 - A real rule whose lower end is above 0 at 25,000 nodes goes to 100,000 nodes, then to a timed test. Upper end of all three under +5: no patch of this form.
 - The table is the best of three settings on the same scale, so the winner has to repeat.
+
+## Settled before any game result was read (1 January, 15:20 UTC)
+**The free answer is capped** at depth 16 (`ExMaxDepth` 16, found in review: uncapped, the second engine ran away in a pawn ending). About 130 games of arm (B) and some of (A) without the cap are dropped unread.
+
+**OpenBench, 25,000 nodes, revision b2dcccc3 on both sides:**
+- 238, skip on the exact answer (`ExMode` 4, `ExMaxDepth` 16), 1,000 games: **upper end under +20 closes the idea as a leap.**
+- 239, the real rule (`ExMode` 4, `ExAcc` 0, `ExCutoff` 300), 2,000 games.
+- 240, blurred answer (`ExAcc` 160, `ExCutoff` 300, `ExMaxDepth` 16), 3,000 games: **upper end under +10: no predictor is trained.**
+- The other arms wait for these. The step of 2,000 to 3,000 games replaces the numbers in the plan above.
+
+**What the real rule does, counted on 28 fresh games** (20 at 25,000 nodes, 8 at 250,000; results/overlap.txt). The table with a fixed cutoff is much milder than F, whose threshold was set to lose 2%:
+
+| | 25,000 nodes | 250,000 nodes |
+|---|---|---|
+| nodes skipped | 5.8% | 10.4% |
+| later winners of the live search lost | 1.4% | 1.7% |
+| of the skipped nodes, also touched by the blanket rule of 18 December from move 8 / from move 4 | 33% / 55% | 46% / 67% |
+| skipped at parents that the blanket never touched, alone | 2.1% | 3.0% |
+
+**(b) Difference from the blanket.** At 250,000 nodes half to two thirds of its work is the blanket's. It differs in three ways: it picks parents by margin and table entry instead of all, it
+skips instead of reducing, and it also acts on moves 2 to 7. So it is mostly the same place with a better choice. **Forecast lowered: 0 Elo, give or take 6; one chance in ten that the lower end is above 0.**
+
+**(a) What 25,000 nodes say about longer games.** Before mistakes, 5.8% of the nodes are 0.09 doublings, about +9 Elo if a doubling is worth about 100 there (assumed; the limit test had 198 at 5,000 nodes, the project uses 55 for long games); 10.4% are 0.16 doublings,
+about +10 at 65 Elo. The share of winners lost is about the same. So more skipping at depth does not make the rule worth more in long games, and a loss at 25,000 is not expected to turn. Rule: **239 with its upper end under 0
+closes the real rule at every budget; a point of -5 or better keeps it alive** for 100,000 nodes and more.
+
+**On the spare server:** the real rule at 100,000 nodes, as many games as fit until 18:15 UTC (about 800, so only to within about 16 Elo). It can show a clear loss or a large gain, nothing finer; it is read together with 239.
