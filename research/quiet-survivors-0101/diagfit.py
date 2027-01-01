@@ -1,12 +1,13 @@
 # diagfit.py : does "stands after the captures" find what today's search misses, better than other signs at the same number of rescues? stdlib only
 import random,collections
-# kind root node depth top raw q qnodes t0 t2 idx hist reduction verdict cut
+# kind root node depth top raw q qnodes t0 t2 move idx hist reduction verdict cut ('P' lines: root node depth alpha fen)
 N=collections.defaultdict(list); game={}
 for w in range(4):
     G=open(f'roots.{w}').read().split()
     for l in open(f'sd.{w}'):
         t=l.split()
-        if len(t)!=15 or int(t[1])>len(G): continue
+        if t[0]=='P' or len(t)!=16 or int(t[1])>len(G): continue
+        del t[10]
         k=(w,int(t[1]),int(t[2])); N[k].append((t[0],*map(int,t[3:]))); game[k]=G[int(t[1])-1]
 rnd=random.Random(1)
 def study(name,pick,miss):
