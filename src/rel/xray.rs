@@ -366,7 +366,7 @@ pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, now: [u64; 
         all |= to[0] & here[0] | to[1] & here[1];
         y &= y - 1;
     }
-    let (first, turn) = (first as u64 * BOTH, (flip[0] as u64 | (flip[1] as u64) << 32) * WIDTH as u64);
+    let (first, turn) = (first as u64 * BOTH, flip[0] as u64 | (flip[1] as u64) << 32);
     #[cfg(target_arch = "x86_64")]
     if super::fast::enabled() {
         // SAFETY: the CPU features were checked.
@@ -437,13 +437,16 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
                 }
             }
             n += 8;
+            // Not unrolled: the code of a turn is mostly read from the second cache, as so much runs between two calls.
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: no instruction.
+            unsafe { std::arch::asm!("/* {0} */", inout(reg) n, options(pure, nomem, nostack, preserves_flags)) };
         }
         #[cfg(target_arch = "x86_64")]
         if F512 {
-            let (g, c) = (was.count_ones() as usize, is.count_ones() as usize);
             // SAFETY: as above.
-            let listed = unsafe { numbers512(&boards, old, new, was, is, all, [first, turn], to.map(|t| [t.wrapping_sub(gone + if LEAN { 0 } else { g }), t.add(base + came)])) };
-            (gone, came) = if LEAN { (gone + listed[0], came + listed[1]) } else { (gone + g, came + c) };
+            let listed = unsafe { numbers512(&boards, old, new, was, is, all, [first, turn], to.map(|t| [t.sub(gone), t.add(base + came)])) };
+            (gone, came) = (gone + listed[0], came + listed[1]);
             continue;
         }
         // One loop for what went and what came, mostly on the same rays: both worked out and written, and what there was counted.
@@ -476,34 +479,35 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
     }
 }
 
-/// `PARTS` for white.
+/// By code: what `PARTS` count, for a blocker or a target and, from 16 on, for a slider.
 #[repr(align(64))]
-struct Parts([[u32; 16]; 3]);
-static WHITE: Parts = {
-    let mut t = [[0; 16]; 3];
-    let mut i = 0;
-    while i < 48 {
-        t[i / 16][i % 16] = PARTS[i / 16][i % 16] as u32;
-        i += 1;
+struct Counts([u8; 64]);
+static COUNTS: Counts = {
+    let mut t = [0; 64];
+    let mut c = 0;
+    while c < 16 {
+        t[c] = (c / 8 * 6 + c % 8) as u8;
+        t[16 + c] = (c / 8 * 3 + c % 8).wrapping_sub(2) as u8 & 7;
+        c += 1;
     }
-    Parts(t)
+    Counts(t)
 };
 
-/// `number` of all triples `was` and `is` of the first eight sliders `all`, eight at a time, and their rows to the places `to`: by
-/// perspective those that went and those that came (`LEAN`: where the first end). Returns how many were kept, if `LEAN`.
+/// `number` of all triples `was` and `is` of the first eight sliders `all`, eight at a time, and the rows of those that are
+/// `KEPT` to the places `to`: by perspective where those that went end and where those that came start. Returns how many.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512cd,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
 #[inline]
 #[allow(clippy::too_many_arguments)]
 unsafe fn numbers512(boards: &Boards, old: &Seen, new: &Seen, mut was: u64, mut is: u64, all: u64, [first, turn]: [u64; 2], to: [[*mut u32; 2]; 2]) -> [usize; 2] {
     use std::arch::x86_64::*;
-    // SAFETY: the features are enabled; squares and rays index the tables; the stores are masked.
+    // SAFETY: the features are enabled; squares and rays index the tables; only as many entries as there are are written.
     unsafe {
         let set = |x: u64| _mm512_set1_epi64(x as i64);
         let load = |p: *const u8| _mm512_loadu_si512(p as *const __m512i);
         let squares = load(super::fast::SQ.0.as_ptr());
         let of = _mm512_cvtepu8_epi64(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(all, squares)));
-        let (mut g_at, mut c_at) = (0, 0);
+        let mut n = [0; 2];
         loop {
             // The next bits, those that went first.
             let (g, c) = (was.count_ones().min(8), is.count_ones());
@@ -529,55 +533,49 @@ unsafe fn numbers512(boards: &Boards, old: &Seen, new: &Seen, mut was: u64, mut 
             };
             let blocker = less(_mm512_and_si512(ray, occ));
             let (b, t) = (square(blocker), square(less(blocker)));
-            // Three codes in a lane, for both sides.
+            // The codes of the three in the bytes of a lane; then for both sides, black's with the other colours.
             let three = _mm512_or_si512(_mm512_or_si512(s, _mm512_slli_epi64::<8>(b)), _mm512_slli_epi64::<16>(t));
             let code = _mm512_mask_permutexvar_epi8(_mm512_permutexvar_epi8(three, load(new.codes.as_ptr())), bytes(went), three, load(old.codes.as_ptr()));
-            let both = |x| _mm512_broadcast_i64x4(_mm512_cvtepi64_epi32(x));
-            let halves = |x: u64| _mm512_mask_set1_epi32(_mm512_set1_epi32(x as i32), 0xFF00, (x >> 32) as i32);
-            let code = _mm512_xor_si512(both(code), halves(0x08_0808 << 32));
-            let part = |k: usize, c| _mm512_permutexvar_epi32(c, _mm512_load_si512(WHITE.0[k].as_ptr() as *const __m512i));
-            let parts = _mm512_add_epi32(_mm512_add_epi32(part(0, code), part(1, _mm512_srli_epi32::<8>(code))), part(2, _mm512_srli_epi32::<16>(code)));
-            let b = _mm512_xor_si512(_mm512_slli_epi32::<{ WIDTH.trailing_zeros() }>(both(b)), halves(turn));
-            let row = _mm512_add_epi32(_mm512_add_epi32(parts, b), halves(first));
-            let rows = [_mm512_castsi512_si256(row), _mm512_extracti64x4_epi64::<1>(row)];
-            if LEAN {
-                // Kept (`KEPT`): the target's colour is not the slider's, or the blocker's is and it slides.
+            let code = _mm512_cvtepi64_epi32(code);
+            let both = |x: __m256i, black: i32| _mm512_inserti64x4::<1>(_mm512_castsi256_si512(x), _mm256_xor_si256(x, _mm256_set1_epi32(black)));
+            // Byte 3 becomes the blocker's square.
+            let counts = _mm512_maskz_permutexvar_epi8(0x7777_7777_7777_7777, _mm512_add_epi8(both(code, 0x08_0808), _mm512_set1_epi32(16)), _mm512_load_si512(COUNTS.0.as_ptr() as *const __m512i));
+            let b = both(_mm256_xor_si256(_mm512_cvtepi64_epi32(b), _mm256_set1_epi32(turn as u32 as i32)), (turn ^ turn >> 32) as u32 as i32);
+            let counts = _mm512_or_si512(counts, _mm512_slli_epi32::<24>(b));
+            // ((slider * 12 + blocker) * 12 + target) * 64 + square, by pairs.
+            let pairs = _mm512_maddubs_epi16(counts, _mm512_set1_epi32(i32::from_le_bytes([12, 1, 64, 1])));
+            let row = _mm512_madd_epi16(pairs, _mm512_set1_epi32(1 << 16 | 12 * 64));
+            let row = _mm512_add_epi32(_mm512_slli_epi32::<{ WIDTH.trailing_zeros() }>(row), _mm512_set1_epi32(first as u32 as i32));
+            let kept = if LEAN {
+                // The target's colour is not the slider's, or the blocker's is and it slides.
                 let eight = _mm256_set1_epi32(8);
-                let c = _mm512_castsi512_si256(code);
-                let (b, t) = (_mm256_srli_epi32::<8>(c), _mm256_srli_epi32::<16>(c));
+                let (b, t) = (_mm256_srli_epi32::<8>(code), _mm256_srli_epi32::<16>(code));
                 let kind = _mm256_and_si256(_mm256_sub_epi32(b, _mm256_set1_epi32(2)), _mm256_set1_epi32(7));
-                let battery = _mm256_mask_cmplt_epu32_mask(_mm256_testn_epi32_mask(_mm256_xor_si256(c, b), eight), kind, _mm256_set1_epi32(3));
-                let kept = _mm256_test_epi32_mask(_mm256_xor_si256(c, t), eight) | battery;
-                let (off, on) = (went & kept, come & kept);
-                let n = [off.count_ones() as usize, on.count_ones() as usize];
-                g_at += n[0];
-                for (p, row) in rows.into_iter().enumerate() {
-                    // Those that went end where the ones before them start.
-                    _mm256_mask_storeu_epi32(to[p][0].wrapping_sub(g_at) as *mut i32, _bzhi_u32(0xFF, n[0] as u32) as u8, _mm256_maskz_compress_epi32(off, row));
-                    _mm256_mask_storeu_epi32(to[p][1].add(c_at) as *mut i32, _bzhi_u32(0xFF, n[1] as u32) as u8, _mm256_maskz_compress_epi32(on, row));
-                }
-                c_at += n[1];
+                let battery = _mm256_mask_cmplt_epu32_mask(_mm256_testn_epi32_mask(_mm256_xor_si256(code, b), eight), kind, _mm256_set1_epi32(3));
+                _mm256_test_epi32_mask(_mm256_xor_si256(code, t), eight) | battery
             } else {
-              for (p, row) in rows.into_iter().enumerate() {
-                _mm256_mask_storeu_epi32(to[p][0].add(g_at) as *mut i32, went, row);
-                _mm256_mask_storeu_epi32(to[p][1].add(c_at).wrapping_sub(g as usize) as *mut i32, come, row);
-              }
+                0xFF
+            };
+            let marks = [went & kept, come & kept];
+            let now = marks.map(|m| m.count_ones() as usize);
+            n[0] += now[0];
+            for (p, row) in [_mm512_castsi512_si256(row), _mm512_extracti64x4_epi64::<1>(row)].into_iter().enumerate() {
+                // Those that went end where the ones before them start.
+                for (k, to) in [to[p][0].wrapping_sub(n[0]), to[p][1].wrapping_add(n[1])].into_iter().enumerate() {
+                    _mm256_mask_storeu_epi32(to as *mut i32, _bzhi_u32(0xFF, now[k] as u32) as u8, _mm256_maskz_compress_epi32(marks[k], row));
+                }
             }
-            if (was | is).count_ones() <= 8 && was.count_ones() + is.count_ones() <= 8 {
-                break;
+            n[1] += now[1];
+            if g + c <= 8 && was.count_ones() <= 8 {
+                return n;
             }
             crate::cold_path();
-            let listed = c.min(8 - g);
-            if !LEAN {
-                (g_at, c_at) = (g_at + g as usize, c_at + listed as usize);
-            }
             (0..g).for_each(|_| was &= was - 1);
-            (0..listed).for_each(|_| is &= is - 1);
+            (0..c.min(8 - g)).for_each(|_| is &= is - 1);
             if was | is == 0 {
-                break;
+                return n;
             }
         }
-        [g_at, c_at]
     }
 }
 
@@ -610,7 +608,7 @@ unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64
         let (b, t) = (on.trailing_zeros() as usize & 63 ^ back, less(on).trailing_zeros() as usize & 63 ^ back);
         let part = |k: usize, s: usize| *PARTS[k].get_unchecked(seen.code(s));
         // No half overflows: the table is smaller than 4 GB.
-        let row = first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * (BOTH * WIDTH as u64) ^ turn);
+        let row = first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * BOTH ^ turn) * WIDTH as u64;
         let kept = if LEAN { (KEPT.get_unchecked(seen.code(s)).get_unchecked(seen.code(b)) >> seen.code(t) & 1) as u64 } else { 1 };
         (row, kept)
     }

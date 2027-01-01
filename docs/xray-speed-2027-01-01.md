@@ -69,3 +69,18 @@ These are estimates to about a point. At 1.1 Elo a percent the floor is 6 Elo wi
 - **Loads of fresh stores:** a 32- or 64-byte load of something just written in smaller pieces waits for all of it. It cost 7% of the function's time in one place, where the compiler had joined two 8-byte loads into one of 16. Pass such values on in registers.
 - **Lists for the common pass:** new kinds of rows go in front of the rows to subtract and behind the rows to add. No swapping, and no second pass.
 - One comparison says "a second piece on the ray, and a change not behind it" (`Boards::rays` in `src/rel/xray.rs`).
+
+## 4. What is expected on AVX2, before the measurement (barking, about 17:00 UTC)
+
+Time a node over the engine without the input; game positions, two builds. The floor of section 1 is 5.7 points with 512 columns and 3.2 with 64.
+
+| | Expected | Why |
+|---|---|---|
+| as it was this morning, 512 columns | +11.9 | measured on another server |
+| now, 512 columns | +8.5 | finding and numbering 6.8 -> 4, rows 4.4 as before |
+| now, without the weak third of the triples | +7 | a third less for the rows |
+| as it was, 64 columns | +10 | measured |
+| now, 64 columns | +6.5 | as with 512 |
+| now, 64 columns, without the weak third | +5.7 | |
+| pawn pairs on 64 columns with the facts of files | +4.5 | |
+| with the triples beside them | 8 more, 6.5 without the weak third | |
