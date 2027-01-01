@@ -640,6 +640,22 @@ pub fn export(net: Option<&Path>) {
         }
     }
     *TABLES.write().unwrap() = t;
+    if !st.some.is_empty() {
+        // The same records as training sees them (many at a time, in parts) and as `value` does.
+        let recs = std::mem::take(&mut st.some);
+        Pool::with(1, |pool| begin(pool, &recs));
+        let (h, mut worst) = (2 * (opt().at + opt().cols), 0.0f32);
+        for (i, r) in recs.iter().enumerate() {
+            let (mut a, mut b) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
+            add(i, h, &mut a);
+            a.extend(add_head(i, bucket(st.nm[i]), None));
+            let z = value(r, h, &mut b);
+            b.extend(z);
+            worst = a.iter().zip(&b).fold(worst, |m, (a, b)| m.max((a - b).abs()));
+        }
+        println!("tree: what goes into the net, in training and in validation: at most {worst:.1e} apart");
+        assert!(worst < 1e-3, "training and validation disagree");
+    }
 }
 /// Reads `<net>.tree`, for `value` and, with `start`, as the start of a training.
 pub fn load(net: &Path, start: bool) {
@@ -788,7 +804,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn tree() {
-        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols"] {
+        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "tree::tests::child", "--ignored", "--nocapture", "--test-threads", "1"]).env("NNUE_TREE_CHILD", mode).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout);
             assert!(o.status.success() && t.contains("CHILD DONE"), "{mode}: {t}{}", String::from_utf8_lossy(&o.stderr));
@@ -801,9 +817,12 @@ mod tests {
     fn child() {
         use crate::{batch::BatchTrainer, rel, *};
         let Ok(mode) = std::env::var("NNUE_TREE_CHILD") else { return };
-        rel::set(2, 32);
-        let mut a: Vec<String> = format!("--tree {mode} --tree-rate 3 --tree-cols 16").split(' ').map(String::from).collect();
-        take(&mut a, 16);
+        // Once without rows for relations: then `decode` has another reason to keep the record.
+        let with = !mode.ends_with(" norel");
+        rel::set(if with { 2 } else { 0 }, 32);
+        let mode = mode.trim_end_matches(" norel");
+        let mut a: Vec<String> = format!("--tree {mode} --tree-rate 3{}", if with { " --tree-cols 16" } else { "" }).split(' ').map(String::from).collect();
+        take(&mut a, if with { 16 } else { 0 });
         assert!(a.is_empty());
         let kl = KingLayout::by_name("kb8m");
         let sh = Shape { h: 64, buckets: 8, kb: kl.kb(), hd: 3 };
@@ -928,6 +947,20 @@ mod tests {
             let mut ad = Adam { m: AVec::zeros(p.len()), v: AVec::zeros(p.len()), step: 0 };
             batch::Pool::with(n, |pool| (0..4).for_each(|_| { bt.step(pool, &mut p, &mut ad, &many, &flags, 0.5, kl, 1e-3, 0.0); }));
             bt.export(&mut p, &mut ad);
+            // As training computes the loss, rounding of the head included, and as validation does.
+            export(None);
+            NAIVE.store(false, Relaxed);
+            let plain: f64 = many.iter().zip(&flags).map(|(r, &m)| {
+                let s = decode(r, 0.5, 8, m, kl);
+                let e = sigmoid(forward(&p, sh, &s, &mut vec![0.0; 128])) - s.target;
+                (e * e) as f64
+            }).sum();
+            let train = batch::Pool::with(n, |pool| {
+                begin(pool, &many);
+                BatchTrainer::new(sh, 64, false, 0, false).batch(pool, &p, &many, &flags, 0.5, kl)
+            });
+            println!("3000 positions, trained a little: loss {train:.5} in training, {plain:.5} in validation");
+            assert!((train - plain).abs() < 1e-4 * plain);
             unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
         }).collect();
         assert!(w[0] == w[1], "threads");

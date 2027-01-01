@@ -8,7 +8,7 @@ agree in the key of `links::pairs` the share put in the right order (50 = knows 
 import os, re, subprocess, sys, time
 T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4'); PLANT = os.environ.get('PLANT')
 VAL = (('H', L + '/H.bin'), ('H3', L + '/H3.bin'), ('V', L + '/val-g13.bin'))
-R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right'] if os.environ.get('REL') != '0' else []
+KEEP = os.environ.get("KEEP"); R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right'] if os.environ.get('REL') != '0' else []
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N] + (['--plant', PLANT, '--plant-only'] if PLANT else [])
 def args(a):
     if a in ('base', 'old:base'): return []
@@ -47,7 +47,7 @@ for s in seeds:
         if PLANT:
             out.append(f"{100 * float(out[0]) / float(re.search(r'plant variance ([0-9.]+)', o.stdout).group(1)):.2f}")
             out.append(re.search(r'right order ([0-9.]+)', o.stdout).group(1))
-            for x in (last, last + '.rel', last + '.tree'):  # plants: numbers only
+            for x in () if KEEP else (last, last + ".rel", last + ".tree"):  # plants: numbers only
                 if os.path.exists(x): os.remove(x)
         with open(TSV, 'a') as f: f.write('\t'.join([P + a, str(s), str(em), loss] + out + men + [str(int(time.time() - t0))]) + '\n')
         print(P + a, s, loss, *out, *men, int(time.time() - t0), 's', flush=True)

@@ -992,7 +992,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         s.n += 1;
     }
     hot::push(r, &mut s);
-    if rel::mode() != 0 {
+    if rel::mode() != 0 || tree::on() {
         (s.rec, s.mirror, s.kflip) = (*r, mirror, [ctx[0].1 as u8, ctx[1].1 as u8]);
     }
     if rows_mode() & 8 != 0 {
