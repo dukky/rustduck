@@ -1,0 +1,250 @@
+diff --git a/src/evalcache.rs b/src/evalcache.rs
+index 490b0d90..27ed6ce0 100644
+--- a/src/evalcache.rs
++++ b/src/evalcache.rs
+@@ -78,6 +78,7 @@ impl EvalCache {
+         let _ = ptr;
+     }
+ 
++    pub(crate) fn known(&self, key: u64) -> bool { self.entries.at(key).get(key).is_some() }
+     /// `key` must be the zobrist key of `board` (as maintained by search).
+     #[inline(always)]
+     pub(crate) fn eval(&mut self, board: &Board, key: u64) -> i32 {
+diff --git a/src/gatelog.rs b/src/gatelog.rs
+new file mode 100644
+index 00000000..3eb67391
+--- /dev/null
++++ b/src/gatelog.rs
+@@ -0,0 +1,74 @@
++//! Research log only: every pruned quiet of sampled nodes with the cheap signs as they stand in play.
++use super::*;
++use crate::hugebox::HugeBox;
++use std::io::Write;
++pub(crate) struct Gl { truth: HugeBox<EngineState>, s: Search, out: std::io::BufWriter<std::fs::File>, st: [usize; 512], mean: Vec<i16>, ft: Vec<i16>, cont: Vec<i16>, root: u64, rate: u64, pub(crate) info: [i32; 8], pub(crate) rootd: i32 }
++pub(crate) fn start(e: &mut EngineState) {
++    let Ok(p) = crate::env_var("GLOG") else { return };
++    if e.gl.is_none() {
++        let mut h = HugeBox::new(e.helper_clone()); h.tt = crate::tt::TransTable::new(32); h.clear_thread_tables();
++        e.gl = Some(Box::new(Gl { truth: h, s: Search::new(None), out: std::io::BufWriter::new(std::fs::File::create(p).unwrap()), st: [0; 512], mean: vec![0; 768], ft: vec![0; 2 * 4 * 4096], cont: vec![0; 768 * 768], root: 0, rate: crate::env_var("GRATE").unwrap().parse().unwrap(), info: [0; 8], rootd: 0 }));
++    }
++    let d = e.gl.as_mut().unwrap();
++    d.truth.tt.clear(); d.truth.clear_thread_tables(); d.mean.fill(0); d.ft.fill(0); d.cont.fill(0); d.root += 1;
++}
++pub(crate) fn finish(e: &mut EngineState) { if let Some(d) = e.gl.as_mut() { d.out.flush().unwrap() } }
++pub(crate) fn sampled(e: &EngineState, key: u64) -> bool { e.gl.as_ref().is_some_and(|d| (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) % d.rate == 0) }
++pub(crate) fn root(e: &mut EngineState, depth: i32) { if let Some(d) = e.gl.as_mut() { d.rootd = depth; } }
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn node(e: &mut EngineState, cut: bool, imp: bool, tt: Option<crate::tt::TTEntry>, alpha: i32, pv: bool, null: bool, ttm: bool) {
++    if let Some(d) = e.gl.as_mut() { d.info = [cut as i32, imp as i32, tt.map_or(-1, |t| t.depth as i32), tt.map_or(0, |t| match t.bound { Bound::Lower => 1, Bound::Upper => 2, Bound::Exact => 3 }), tt.map_or(0, |t| (t.score - alpha).clamp(-999, 999)), pv as i32, null as i32, ttm as i32]; }
++}
++/// Approximate: squares from which the opponent could check after the quiet move (knight to queen, no pins, no discovered checks).
++fn checks(b: &Board, m: Move) -> u32 {
++    use crate::bitboard::{bishop_attacks, knight_attacks, rook_attacks};
++    let (from, to) = (m.from() as usize, m.to() as usize);
++    let king = b.king_square(b.side_to_move).unwrap() as usize; let k = if from == king { to } else { king };
++    let occ = b.bb.occ_all() & !(1 << from) | 1 << to; let p = &b.bb.pieces[color_index(b.side_to_move.opposite())];
++    let (kb, kr, mut r) = (bishop_attacks(k, occ), rook_attacks(k, occ), 0);
++    for i in 1..=4 { let mut men = p[i]; while men != 0 { let s = men.trailing_zeros() as usize; men &= men - 1;
++        r |= match i { 1 => knight_attacks(s) & knight_attacks(k), 2 => bishop_attacks(s, occ) & kb, 3 => rook_attacks(s, occ) & kr, _ => (bishop_attacks(s, occ) | rook_attacks(s, occ)) & (kb | kr) }; } }
++    (r & !occ).count_ones()
++}
++fn after(board: &Board, mv: Option<Move>) -> usize { mv.and_then(|m| board.squares[m.to() as usize].map(|p| (color_index(p.color) * 6 + crate::bitboard::kind_index(p.kind)) * 64 + m.to() as usize)).unwrap_or(0) }
++pub(crate) fn enter(board: &Board, e: &mut EngineState, mv: Option<Move>, ply: usize) { if let Some(d) = e.gl.as_mut() { d.st[ply] = after(board, mv); } }
++fn ema(x: &mut i16, v: i32, k: i32) { let o = *x as i32; *x = (o + (v * 16 - o) / k).clamp(-32000, 32000) as i16; } // 1/16 cp
++fn fti(us: usize, tb: usize, mv: Move) -> usize { ((us * 4 + tb) * 64 + mv.from() as usize) * 64 + mv.to() as usize }
++/// `slot` arrived after the move that made `prev`; x = its gain
++pub(crate) fn teach(e: &mut EngineState, slot: usize, prev: usize, f: Option<usize>, x: i32) {
++    if let Some(d) = e.gl.as_mut() { let x = x.clamp(-1500, 1500); ema(&mut d.mean[slot], x, 32); ema(&mut d.cont[prev * 768 + slot], x, 8); if let Some(f) = f { ema(&mut d.ft[f], x, 12); } }
++}
++pub(crate) fn arrived(board: &Board, e: &mut EngineState, mv: Option<Move>, before: i32, value: i32, ply: usize) {
++    if e.gl.is_some() && before != NO_EVAL && mv.is_some() && board.halfmove_clock != 0 { let s = after(board, mv); let p = e.gl.as_ref().unwrap().st[ply - 1]; teach(e, s, p, None, -value - before); }
++}
++pub(crate) fn tb(m: &crate::movegen::ThreatMaps, mv: Move) -> usize { ((m.all >> mv.from() & 1) * 2 + (m.all >> mv.to() & 1)) as usize }
++pub(crate) fn asked(board: &Board, e: &mut EngineState, mv: Move, ply: usize, x: i32) {
++    if e.gl.is_some() { let s = survive::slot(board, mv); let p = e.gl.as_ref().unwrap().st[ply]; let us = color_index(board.side_to_move); let m = crate::movegen::fresh_threat_maps(board, board.side_to_move.opposite()); teach(e, s, p, Some(fti(us, tb(&m, mv), mv)), x); }
++}
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn log(board: &mut Board, search: &mut Search, e: &mut EngineState, rep: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize, value: Option<i32>, depth: i32, rule: char, idx: usize, hist: i32, best: i32) {
++    let us = board.side_to_move; let pc = board.squares[mv.from() as usize].unwrap();
++    let m = crate::movegen::fresh_threat_maps(board, us.opposite()); let les = m.by_lesser(pc.kind);
++    let occ = board.bb.occ_all() & !(1u64 << mv.from()) | 1u64 << mv.to();
++    let new = crate::movegen::piece_attacks(mv.to(), pc, occ) & !crate::movegen::piece_attacks(mv.from(), pc, board.bb.occ_all());
++    let op = &board.bb.pieces[color_index(us.opposite())];
++    let kv = [0usize, 1, 1, 2, 3, 9][crate::bitboard::kind_index(pc.kind)]; let mut att = 0;
++    for k in 0..5 { let v = [0usize, 1, 1, 2, 3][k]; if new & op[k] != 0 && v > kv { att = att.max(v + 1) } else if new & op[k] & !m.all != 0 { att = att.max(1) } }
++    let slot = survive::slot(board, mv); let g1 = e.gains[slot];
++    let d = e.gl.as_ref().unwrap(); let p = d.st[ply];
++    let line = format!("{} {} {depth} {rule} {idx} {hist} {} {g1} {} {} {} {} {} {att} {}", d.root, key >> 20, value.unwrap_or(0) - alpha, d.mean[slot] / 16, d.ft[fti(color_index(us), tb(&m, mv), mv)] / 16, d.cont[p * 768 + slot] / 16, les >> mv.from() & 1, les >> mv.to() & 1, see_ge(board, mv, 0) as u8);
++    let i = d.info; let line = format!("{line} {} {} {} {} {} {} {} {} {} {ply} {} {}", i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], d.rootd, (best - alpha).clamp(-999, 999), checks(board, mv));
++    let undo = board.make_move(mv); let ck = child_hash(key, board, mv, undo, &e.zobrist); rep.push(ck);
++    if !board.is_in_check(board.side_to_move) {
++        let ct = e.tt.probe(ck); let line = format!("{line} {} {} {} {}", e.eval_cache.known(ck) as u8 + 2 * ct.is_some_and(|t| t.static_eval().is_some()) as u8, ct.map_or(0, |t| match t.bound { Bound::Lower => 1, Bound::Upper => 2, Bound::Exact => 3 }), ct.map_or(-1, |t| t.depth as i32), ct.map_or(0, |t| (-t.score - alpha).clamp(-999, 999)));
++        let top = survive::ceiling(board, e, ck, mv, ply);
++        let w = survive::ask(board, search, e, rep, ck, mv, alpha, ply, 1) == survive::Word::Survives;
++        let mut r = [false; 2];
++        let mut d = e.gl.take().unwrap();
++        if w { d.s.null_idx = search.null_idx; d.s.static_evals[..=ply].copy_from_slice(&search.static_evals[..=ply]);
++            for (i, r) in r.iter_mut().enumerate() { *r = -negamax(board, depth - 1 + 2 * i as i32, -alpha - 1, -alpha, ply + 1, &mut d.s, &mut d.truth, rep, ck, Some(mv), true, Some(false), false) > alpha; } }
++        let _ = writeln!(d.out, "{line} {} {} {}", top - alpha, w as u8, r[0] as u8 + 2 * r[1] as u8);
++        e.gl = Some(d);
++    }
++    rep.pop(); board.undo_move(mv, undo);
++}
+diff --git a/src/main.rs b/src/main.rs
+index ec3e9b35..e76a9f9a 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1243,6 +1243,7 @@ struct EngineState {
+     net_state: Option<Box<nnue::NnueState>>,
+     /// What a piece arriving on a square lately added to the static value (`search::survive`).
+     gains: [i16; 768],
++    gl: Option<Box<search::gatelog::Gl>>,
+ }
+ 
+ /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
+@@ -1319,6 +1320,7 @@ impl EngineState {
+             helpers: Vec::new(),
+             net_state: None,
+             gains: [0; 768],
++            gl: None,
+         }
+     }
+ 
+@@ -1450,6 +1452,7 @@ impl EngineState {
+             helpers: Vec::new(),
+             net_state: None,
+             gains: [0; 768],
++            gl: None,
+         }
+     }
+ 
+diff --git a/src/search.rs b/src/search.rs
+index 3376c8a7..7b8a4fe1 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -1199,6 +1199,8 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
+     }
+ }
+ 
++#[path = "gatelog.rs"]
++pub(crate) mod gatelog;
+ #[path = "survive.rs"]
+ pub(crate) mod survive;
+ 
+@@ -1434,6 +1436,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState)
+     };
+ 
+     engine.prepare_for_search();
++    gatelog::start(engine);
+ 
+     let start = Instant::now();
+     let mut search = Search::new(deadline);
+@@ -1638,6 +1641,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState)
+         wait_for_infinite_stop();
+     }
+     survive::report();
++    gatelog::finish(engine);
+     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
+     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
+     best_move.map(move_to_uci)
+@@ -1864,6 +1868,7 @@ fn search_root(
+ ) -> (i32, Option<Move>, bool) {
+     #[cfg(test)]
+     ROOT_SEARCHES.with(|n| n.set(n.get() + 1));
++    gatelog::root(engine, depth);
+     let alpha_orig = alpha;
+     let root_entry = engine.tt.probe(key);
+     let mut tt_move = root_entry.and_then(|e| e.best);
+@@ -2194,6 +2199,7 @@ fn negamax_body(
+         depth += 1;
+     }
+ 
++    gatelog::enter(board, engine, prev_move, ply);
+     let mate_low = -MATE_SCORE + ply as i32;
+     let mate_high = MATE_SCORE - ply as i32 - 1;
+     if alpha < mate_low {
+@@ -2278,6 +2284,7 @@ fn negamax_body(
+     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+     if let (Some(v), true) = (corr_eval, ply > 0 && excluded.is_none()) {
+         survive::arrived(board, engine, prev_move, search.static_evals[ply - 1], v);
++        gatelog::arrived(board, engine, prev_move, search.static_evals[ply - 1], v, ply);
+     }
+     // Improving: our static eval beats the one from our previous move (two plies up).
+     let improving = match static_eval {
+@@ -2545,6 +2552,9 @@ fn negamax_body(
+     let mut ply_given = false;
+     // The quiets left hold only those the gate lets ask.
+     let mut sifted = keep_left == 0 || survive::get(&survive::GATE) >= 10000;
++    if keep_left > 0 && gatelog::sampled(engine, key) {
++        (sifted, keep_left) = (true, 99);
++    }
+ 
+     loop {
+         if futile_node && idx > 0 && keep_left > 0 && !sifted && picker.quiets_next() {
+@@ -2728,7 +2738,8 @@ fn negamax_body(
+                         sifted = true;
+                         picker.bufs.quiets.sift(|mv| survive::gate(board, engine, mv, static_eval, alpha));
+                     }
+-                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval) {
++                    gatelog::node(engine, cut_node, improving, tt_entry, alpha, tt_pv, prev_move.is_none(), tt_move.is_some());
++                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, depth, 'L', idx, coupled_history, best) {
+                         if search.stop {
+                             return 0;
+                         }
+@@ -2776,7 +2787,8 @@ fn negamax_body(
+             if futility_value <= alpha {
+                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+                 if !ci.gives_check(board, mv) {
+-                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval) {
++                    gatelog::node(engine, cut_node, improving, tt_entry, alpha, tt_pv, prev_move.is_none(), tt_move.is_some());
++                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, depth, 'F', idx, coupled_history, best) {
+                         keep_left -= 1;
+                         kept = survive::get(&survive::SIGN) != 2;
+                     }
+diff --git a/src/survive.rs b/src/survive.rs
+index 0e98ee71..6956eac5 100644
+--- a/src/survive.rs
++++ b/src/survive.rs
+@@ -43,7 +43,7 @@ pub(crate) enum Word {
+ }
+ 
+ /// What the child's side to move would stand pat on, seen from the mover: quiescence after the move cannot give the mover more.
+-fn ceiling(board: &Board, engine: &mut EngineState, child_key: u64, mv: Move, ply: usize) -> i32 {
++pub(crate) fn ceiling(board: &Board, engine: &mut EngineState, child_key: u64, mv: Move, ply: usize) -> i32 {
+     let ci = CorrIdx::new(board, Some(mv));
+     let tt = engine.tt.probe(child_key);
+     let raw = tt.and_then(|e| e.static_eval()).unwrap_or_else(|| engine.eval_cache.eval(board, child_key));
+@@ -106,11 +106,16 @@ pub(crate) fn gate(board: &Board, engine: &EngineState, mv: Move, value: Option<
+ /// For a move that is about to be pruned, not made yet. Checks are left to the rules of today.
+ #[allow(clippy::too_many_arguments)]
+ #[inline(never)]
+-pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize, value: Option<i32>) -> bool {
++pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineState, rep_stack: &mut Vec<u64>, key: u64, mv: Move, alpha: i32, ply: usize, value: Option<i32>, depth: i32, rule: char, idx: usize, hist: i32, best: i32) -> bool {
++    if gatelog::sampled(engine, key) {
++        gatelog::log(board, search, engine, rep_stack, key, mv, alpha, ply, value, depth, rule, idx, hist, best);
++        return false;
++    }
+     if !gate(board, engine, mv, value, alpha) {
+         return false;
+     }
+     let slot = slot(board, mv);
++    let mut gained = None;
+     let undo = board.make_move(mv);
+     let child_key = child_hash(key, board, mv, undo, &engine.zobrist);
+     rep_stack.push(child_key);
+@@ -118,11 +123,15 @@ pub(crate) fn keep(board: &mut Board, search: &mut Search, engine: &mut EngineSt
+     if quiet_child && get(&GATE) < 10000 {
+         let v = ceiling(board, engine, child_key, mv, ply);
+         learn(engine, slot, v - value.unwrap_or(v));
++        gained = Some(v - value.unwrap_or(v));
+     }
+     let yes = quiet_child
+         && ask(board, search, engine, rep_stack, child_key, mv, alpha, ply, 1) == Word::Survives;
+     rep_stack.pop();
+     board.undo_move(mv, undo);
++    if let Some(x) = gained {
++        gatelog::asked(board, engine, mv, ply, x);
++    }
+     if yes {
+         N[1][2].fetch_add(1, Relaxed);
+     }

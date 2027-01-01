@@ -60,3 +60,9 @@ The tables of `skip-guide-0101` keep 57% at 7% passed on their own set, at a ten
 Games: margins 30, 15, 0 at 25,000 counted nodes on madrid; margin 15 on the clock (10+0.1) on OpenBench, 8,000 games. Review: two small faults in the sifting, both repaired, play with the switches off unchanged.
 R alone: +3.5 [-12.9, +19.9], 600 games: dropped as a part of its own unless the timed K leaves room for it.
 Note: a pawn's capture still teaches the gains (the test is "clock at 0 and not a pawn", so that pawn moves do); OpenBench 241 plays this form. Added to the plan: time a node against the base in side-by-side pairs (`timing.py`), to choose the margin if 241 ends near zero.
+
+## Last try (2 January): what fades in long searches?
+`keep-survivor-0101` (caaf166b): 10+0.1 **-3.5 [-8.3, 1.2]**, 5,396 games, closed; 25,000 nodes +15.3 [9.1, 21.6]; 100,000 nodes +4.9 [-1.6, 11.5]. Ungated K at 100,000 nodes, final: +15.9 [10.2, 21.5].
+Logs of 418 fresh positions at 25,000, 100,000 and 300,000 nodes (`gatelog2.patch`, `long.py`, `results/long.txt`): the moves worth keeping get rarer (2.7, 2.3, 1.8 for 1,000 nodes), the gate finds 43, 42 and 38% of them. Gain table, depth limit, margin: the same at all lengths; a refit at 100,000 is no better at 300,000 than the fit at 25,000.
+New signs: node's entry and type +1, histories and other gain tables +2, approximate reply check 0 to +1, **the child's own hash entry +7** points found at 3% asked. Gate alone without a question, as many kept: 8% right against 69%; rejected.
+**Rule set before the next games:** ungated K from depth 2 on, 100,000 nodes, 4,000 games. At +13 or more: a gate for depth 2-3 with the child's entry, which must then reach +9 at 100,000 nodes for at most 4% of time. Under +13: the bet is closed.
