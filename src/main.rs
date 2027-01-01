@@ -1243,6 +1243,8 @@ struct EngineState {
     net_state: Option<Box<nnue::NnueState>>,
     #[cfg(feature = "limit")]
     lim: Option<Box<search::limit::Lim>>,
+    /// What a piece arriving on a square lately added to the static value (`search::survive`).
+    gains: [i16; 768],
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1320,6 +1322,7 @@ impl EngineState {
             net_state: None,
             #[cfg(feature = "limit")]
             lim: None,
+            gains: [0; 768],
         }
     }
 
@@ -1367,6 +1370,7 @@ impl EngineState {
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
+        self.gains = [0; 768];
         self.searches_since_decay = 0;
     }
 
@@ -1453,6 +1457,7 @@ impl EngineState {
             net_state: None,
             #[cfg(feature = "limit")]
             lim: None,
+            gains: [0; 768],
         }
     }
 
@@ -1574,6 +1579,7 @@ fn uci_main() {
             #[cfg(feature = "limit")]
             print!("{}", search::limit::options());
             print!("{}", search::guide::options());
+            print!("{}", search::survive::options());
             println!("uciok");
             flush_stdout();
             continue;

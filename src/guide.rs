@@ -114,7 +114,7 @@ opts! {
     SLOPE "GuideSlope" 0;       // ... plus this for each ply of depth
     MAXD "GuideMaxDepth" 8;
     BAND "GuideBand" 25;        // where even static value + the futility margin + this stays under alpha today's rules hold
-    PART "GuidePart" 0;         // 0 the guide decides alone, 1 it only rescues what today's rules drop, 2 it only skips more
+    PART "GuidePart" 0;         // 0 the guide decides alone, 1 it only rescues what today's rules drop, 2 it only skips more, 3 it says which dropped quiets may ask for the captures (SurvKeep)
     MIND "GuideMinDepth" 1;
     CHECKS "GuideChecks" 0;     // 0: a checking move is never skipped
     VERIFY "GuideVerify" 0;     // 0: singular verification keeps today's rules (the fit never saw it)
