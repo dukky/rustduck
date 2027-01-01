@@ -1,5 +1,11 @@
 # A method that finds useful net inputs by itself (1 January 2027)
 
+## Answer (19:00 UTC)
+
+**Not passed, and by my own last rule closed as a method that decides.** It missed four of its bars, among them the new test of sensitivity (6 and 7 of 12 plants, bar 9), and its blind predictions are "can't tell" (+0.75 on ten families, +0.25 on the seven that were blind).
+**One part is worth keeping: the sieve.** In ten minutes on four threads it puts a price on some 250,000 facts at once; without being told any chess it puts attacks first on a pieces-only net and pawn pairs first once attacks are in. It can suggest and sort; it cannot promise a gain.
+It found nothing new that is proven. Section 7 has the results against the bars, what may be claimed, and four kinds of fact beyond pairs of men for the plan.
+
 ## 1. My own list of methods, written before reading the earlier attempts
 
 Notation: a trained net gives y(p); its loss against the TRAINING target has slope r(p) and curvature h(p) in y.
@@ -136,3 +142,53 @@ And a test that frequency cannot pass, on a net I have not looked at with the si
 - Twins mostly sit at zero or just below it (-0.07 to +0.02%), those of the many-row families lower: relations -0.70%, through-blocker rows -0.16%. So thousands of useless rows cost loss in a fit of 30 million positions, and the raw gain of such families is understated, not flattered.
   `files-S` is not above its twin by more than 0.05%; square control 0.08%, mobility 0.07%: nearly nothing.
 - The second opinion (B2, all weights training) was not run, for time. The plants were drawn with at most one step for each two men, which section 6 did not say.
+
+## 7. Closing (1 January, 19:00 UTC)
+
+### Results against the bars
+
+| Test | Result | |
+|---|---|---|
+| 1a attacks in the best 100 groups, pieces only | 60%, 5.1 times their share | met; but frequency among neighbouring squares gives 61 (review) |
+| 1a AUC within the same two men | 0.707, bar 0.75 | **missed** |
+| 1b families' order by sets | relations 2.17%, all others under 1% and from another base; pawn pairs 0.53%, through one man 0.24% | in the order played |
+| 1c 20,000 pairs trained from nothing | not run: 137 active facts a side, no fair comparison | open |
+| 2 pawn pairs on the net with relations | the six best groups; 0.53% against 0.39% and less for every other single family | met |
+| 3 blind prediction | ten families +0.75 [0.12, 0.99], rivals at most +0.28; seven blind ones +0.25 [-0.67, 0.83] (compared by the reviewer) | **can't tell** |
+| 4 shuffled facts | 2.1 and 1.9% of the real sum (23% before the repair of 08:51); none in the best 1,000 | met |
+| 4 planted step, 0.05 | 7th, bar first three | **missed** |
+| new: twelve plants of 0.10, unused games | 6 of 12 (pieces only), 7 of 12 (with pawn pairs) among the first three, bar 9; without plants 0 and 1 | **missed: closed by the rule of section 6** |
+| new: equal frequency | 67% of the best 2% in 20 classes of equal frequency are attacks, bar 35% (share 12%) | met |
+| new: net given through-blocker rows | price of facts through one man -41%, bar -50%; pawn pairs -10%, attacks -15%, rest -12% | **missed**, in the right direction |
+| new: set with a limit on active facts, from nothing | 60% (H) and 66% (V) of the relations' gain, bar 70%; the most frequent pairs 0 | **missed** |
+| 5 wide net | sieve only, no fits | partly done |
+
+- **Plants:** all twelve rose on both nets, mostly by far (35th to 1st, 71st to 2nd), and five or six did not reach the first three. The sieve sees a planted fact, but not reliably as one of the best.
+- **Set with a limit:** it stopped at the limit of 75,040 rows with only **2.8** facts active a side, not the 20 meant, as price for each case prefers rare facts. So it is not the comparison at equal activity that was asked for. That 2.8 active facts give 2.5% (H) where the relations' 20 give 4.2% is the more interesting reading; one seed, and nobody has counted how often these rows change.
+
+### What may be claimed, and what not
+
+- **Yes:** the sieve sees more than frequency; the price of a family falls when the net is given that family (relations -76% and pawn pairs -66% in the review's table, through one man -41% here, on the wide net pawn pairs -48% while the rest lose 12%).
+- **No:** that a price or a frozen fit foretells the gain of a trained net; any Elo; that the best of a list is a find. The sieve promises two or more times what a fit keeps.
+- **Why it fell short, as far as I can see:** (1) the truth itself is weak, one seed at 128 columns; (2) the fits read whole games and learn by heart: useless rows in the relations' number cost 0.70%; (3) the old weights cannot move: relations give 2.2% frozen and 4.2% trained.
+- **Small nets mislead about order.** With relations and pawn pairs in, the ranks of small and wide net agree at 0.28 for pairs of men (34 of the best 100 in common, chance 1) and 0.59 for man and empty square (45 in common, chance 2). Sieve the wide net, not the small one.
+- **The review's lead** (bishop or knight straight in front of an enemy pawn): confirmed on unused games on the small net (ranks 1 to 4 of 8,524 groups), much weaker on the wide one (ranks 46 to 344 of 8,493). It is a pair of men and belongs to the search inside training.
+
+### Candidates for the plan: kinds of fact beyond pairs of men
+
+All on nets that have relations. Price in the sieve for each active fact on the wide net that also has pawn pairs, in 1e-6; the yardstick is **3.7 for attacks, which that net already has**. Fits: small net, frozen, H, 95%, without pawn pairs unless said. Changed rows were not measured; the plan ranks by them, so they come first if one is taken up.
+
+| | Kind | Evidence | Active a side | Rows |
+|---|---|---|---|---|
+| 1 | **Three men on a line** (slider, one man, the man behind) | Sieve, wide net: **11.1**, highest of all kinds; pawn pairs do not lower it (small 3.4e-4 to 3.6e-4, wide 7.1e-5 to 6.8e-5). Games at 1/10 scale: +9.2. In work already | 6.1 | 55,296 |
+| 2 | **Files:** passed, isolated, doubled, no pawn, blocked pair | Fit: +0.39 [0.32, 0.45], twin 0.00; **on top of pawn pairs still +0.32** (0.85 against 0.53). Never seen by the sieve. In work already (`cheap-inputs-0101`) | 11.3 | 72 |
+| 3 | **Loose pieces** (attacked and not covered, or attacked by a lesser one), counted by kind | Fit: +0.26 [0.24, 0.29], twin 0.00. By far the most for each active fact. No sieve, no wide net | **0.4** | 60 |
+| 4 | **Squares round the king** by who attacks them, safe checks, open lines | Fit: +0.33 [0.30, 0.37], twin 0.00. Sieve, wide net: 4.6, hardly above the yardstick | 6.6 | 76 |
+
+- Lately reported by the coordinator, not by me: 3, 4 and mobility together gained 2.0 to 2.2% over a net with pawn pairs and files (one seed, no control yet). That would be the best evidence for 3 and 4; its control decides.
+- **Just below the list:** the empty square in front of a pawn by who attacks it. First of all man-and-empty-square kinds on both nets, 5.7 on the wide one against 3.7; 6.6 active. Sieve only, no fit.
+- **Left out:** mobility alone (fit +0.07 beyond its twin), square control by square (+0.08, 49 active), castling rights, counts of men, facts of the path: no evidence from me either way.
+- **None of these is new.** All are old terms of hand-written evaluations or are known as net inputs in public prose. That is from general knowledge: I made no search for it today. The idea of ranking features by the slope at zero is known too (grafting, score tests); I know of no public use on a chess net, and did not search.
+
+### Keep
+`sieve`, `found.rs` and the ids of facts (unchanged, as others build on them), twins by material and king blocks (`--twin`), `--only new`. How to run: `research/discover-inputs/sieves.sh`; to read: `groups.py`, `kinds.py`, `rank.py`.
