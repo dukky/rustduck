@@ -31,7 +31,7 @@ point: the frozen net. New inputs also change what the OLD weights learn, and fi
   multiply with the columns as they are, but the columns do not move. Whether that is enough is what tests 1 to 3 ask.
 - Halves are split by game (whole chunks), not by position: the label holds the game's result, which neighbours in a game share, and a rare fact that lives through one game would otherwise look good in both halves.
 
-## 3. The method, fixed before any result (1 January, 09:20 UTC)
+## 3. The method, fixed before any result (1 January, 08:44 UTC)
 
 **Facts.** No chess in them but the board: every pair of men (own or enemy, kind, square), split by what stands between them (nothing or no line, one man, more): 883,584 facts, seen from each side as the net sees them.
 Then man and empty square by who attacks it, and triples grown from the best pairs.
