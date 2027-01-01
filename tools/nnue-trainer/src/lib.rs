@@ -3659,6 +3659,10 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
     rel::set_xray(xray);
+    // `--xray-lean` (no value): a third fewer of them.
+    let lean = rest.iter().position(|a| a == "--xray-lean").map(|i| rest.remove(i)).is_some();
+    assert!(!lean || xray, "--xray-lean goes with --xray");
+    rel::set_xray_lean(lean);
     if let Some(n) = narrow {
         assert!(xray && n > 0 && n % 4 == 0, "--xray-cols 64|128 goes with --xray");
         rel::set_xray_cols(n);

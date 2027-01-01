@@ -153,6 +153,17 @@ pub fn xray_cols(half: usize) -> usize {
         n => n.min(half),
     }
 }
+/// `--xray-lean`: only the triples that say most, as the engine's `rel::xray::KEPT`: all whose target is the other side's,
+/// and batteries (an own bishop, rook or queen in front of an own piece).
+static XRAY_LEAN: AtomicBool = AtomicBool::new(false);
+pub fn set_xray_lean(on: bool) {
+    XRAY_LEAN.store(on, Relaxed);
+}
+/// By the (colour, kind) of slider, blocker and target.
+#[inline(always)]
+fn kept(slider: (usize, usize), blocker: (usize, usize), target: (usize, usize)) -> bool {
+    !XRAY_LEAN.load(Relaxed) || target.0 != slider.0 || blocker.0 == slider.0 && (2..5).contains(&blocker.1)
+}
 pub fn xray() -> bool {
     XRAYS.load(Relaxed)
 }
@@ -326,6 +337,9 @@ fn relations(s: &Sample, out: &mut Rels) {
                     let between = attacks(k, a, occ) & attacks(k, v, occ) & occ & line(a, v);
                     let b = between.trailing_zeros() as usize;
                     let of = |s: usize, p: usize| (((side[1] >> s & 1) as usize != p) as usize, kind[s] as usize);
+                    if !kept((c, k), of(b, 0), of(v, 0)) {
+                        continue;
+                    }
                     for (p, persp) in [stm, 1 - stm].into_iter().enumerate() {
                         let me = ((c != persp) as usize, k);
                         out.f[p][out.n] = (FULL + xray_index(me, of(b, persp), of(v, persp), b ^ flip[p])) as u32;
