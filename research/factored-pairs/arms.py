@@ -2,7 +2,7 @@
 recipe, seed), 256 columns. Trains each arm for each seed on data/train3, one position in three, then the losses at the best scale
 on H (as the finished nets), H3 (H without the positions that are in the training data) and V, and by men on H3. A line a net in results.tsv:
 arm, seed, millions, training loss, H, H3, V, H3 by men (3-12, 13-24, 25-32), seconds. What is there is not done again.
-Arms: base; fac1, fac2 (products a lane); lin1 (the numbers of fac1 without the product); w288 (32 more ordinary columns: as many
+Arms: base; fac1, fac2 (products a lane); lin1 (the numbers of fac1 without the product); fac2r3 etc.: their step 3 times the net's; w288 (32 more ordinary columns: as many
 weights as fac2, twice those of fac1); flat (only `old`: the finished net with all pairs, judged by this build). `old:ARM` judges old/ARM.e1.bin, trains nothing."""
 import os, re, subprocess, sys, time
 T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4')
@@ -11,6 +11,8 @@ R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs',
 A = {'base': (256, []), 'fac1': (256, ['--fac', '1']), 'fac2': (256, ['--fac', '2']), 'lin1': (256, ['--fac', '1', '--fac-plain']), 'w288': (288, []),
      'flat': (256, ['--ap', '32', '--ap-shared', '--ap-flat'])}
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N]
+for a in ('fac1', 'fac2', 'lin1'):
+    for r in (3, 10): A[f'{a}r{r}'] = (256, A[a][1] + ['--fac-rate', str(r)])
 seeds, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), sys.argv[3:]
 done = {tuple(l.split('\t')[:3]) for l in open('results.tsv')} if os.path.exists('results.tsv') else set()
 for d in ('nets', 'blocks'): os.makedirs(d, exist_ok=True)

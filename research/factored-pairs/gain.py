@@ -13,8 +13,8 @@ for k in ('H', 'H3', 'V'):
     for a in arms:
         o = f'{k:2} {a:8} {g[a]:+.2f}% {ci(G[a])}'
         if 'old:flat' in arms: o += f"  share of the pairs' gain {100 * g[a] / g['old:flat']:.0f}% {ci([100 * x / y for x, y in zip(G[a], G['old:flat'])])}"
-        for c, d in (('fac1', 'w288'), ('fac1', 'lin1'), ('fac2', 'w288'), ('fac2', 'lin1')):
-            if a == c and d in arms: o += f'  over {d} {g[a] - g[d]:+.2f} {ci([x - y for x, y in zip(G[a], G[d])])}'
+        for d in ('w288', 'lin1' + a[4:]):
+            if a.startswith('fac') and d in arms: o += f'  over {d} {g[a] - g[d]:+.2f} {ci([x - y for x, y in zip(G[a], G[d])])}'
         print(o)
 T = {l.split('\t')[0]: [float(x) for x in l.split('\t')[7:10]] for l in open('results.tsv') if l.split('\t')[1:3] == [s, m]}
 print('H3 by men    3-12   13-24   25-32')

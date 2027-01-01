@@ -4,6 +4,7 @@
 //! products two signed numbers a and b; b is zero for pawns. With A = sum a, B = sum b, D = sum a b over the men of a side
 //!     P = A B - D = sum over pairs i < j of (a_i b_j + a_j b_i),
 //! summed over the K products, goes into the accumulators before they are clipped.
+//! `--fac-rate R` (default 1): the step of these numbers is R times the net's.
 //! `--fac-plain`: the control, the same numbers in the same place without the product: P = A + B.
 //!
 //! What an engine would hold, and what `value` computes, in whole numbers: a, b in +-127; for each man and lane one number
@@ -31,9 +32,10 @@ pub struct Opt {
     pub c: usize,
     pub at: usize,
     pub plain: bool,
+    pub rate: f32,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { k: 0, c: 0, at: 0, plain: false };
+static OFF: Opt = Opt { k: 0, c: 0, at: 0, plain: false, rate: 1.0 };
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -43,13 +45,14 @@ pub fn on() -> bool {
 }
 /// Takes the switches out of the command line. `free`: first column of a half that relations do not feed.
 pub fn take(rest: &mut Vec<String>, free: usize) {
+    let rate = rest.iter().position(|a| a == "--fac-rate").map(|i| rest.drain(i..i + 2).nth(1).unwrap().parse::<f32>().expect("--fac-rate"));
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap().parse::<usize>().expect(name));
     let (k, c) = (val("--fac").unwrap_or(0), val("--fac-cols"));
     let plain = rest.iter().position(|a| a == "--fac-plain").map(|i| rest.remove(i)).is_some();
-    assert!(k > 0 || c.is_none() && !plain, "--fac-cols and --fac-plain go with --fac K");
+    assert!(k > 0 || c.is_none() && !plain && rate.is_none(), "--fac-cols, --fac-rate and --fac-plain go with --fac K");
     let c = c.unwrap_or(32);
     assert!(c > 0 && c % 8 == 0 && 4 * k * c <= MAX, "--fac-cols: a multiple of 8, and 4 K C at most {MAX}");
-    let _ = OPT.set(Opt { k, c, at: free, plain });
+    let _ = OPT.set(Opt { k, c, at: free, plain, rate: rate.unwrap_or(1.0) });
 }
 
 #[inline(always)]
@@ -267,7 +270,7 @@ pub fn finish(pool: &Pool, n: usize, lr: f32) {
     let st = unsafe { state() };
     let seen = slopes(pool, st, n);
     st.step += 1;
-    let hy = Hyper { lr, pull: 0.0, step: st.step };
+    let hy = Hyper { lr: lr * opt().rate, pull: 0.0, step: st.step };
     let inv = 1.0 / n as f32;
     for f in (0..MEN).filter(|&f| seen[f]) {
         let r = f * wid..(f + 1) * wid;

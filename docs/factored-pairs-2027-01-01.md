@@ -41,3 +41,16 @@ It is no rival at equal time: `fac1` changes 192 sums for each man that moves, `
 
 - 20:15 UTC, before any net: with the switch off this build and the trainer of `net-pairs-0101` (095d5e01), both built on `madrid`, write the same bytes after 2 million positions of `train3`. The sixteen data files equal those on `nuremberg` by checksum. So the control is the finished net itself (`old:base`), and `base` is not trained again.
 - Order set by the coordinator: `fac2`, `fac1`, `w288`. `lin1` is left out: batch loss, slopes and files of the plumbing are covered by the tests. The rule's second half is then the win over `w288` alone.
+
+### After the review, before any net of 100 million positions (this replaces the rule of section 1 where they differ)
+
+The reviewer found the code correct, and trained 256-column nets on 12 million positions (one seed, gain on V over the base). The factors' own rate decides much there: `fac1` at 0.3, 1, 3, 10 times the net's rate gains 0.3, 2.6, 6.5, 9.0%. **The control without the product gains as much or more:** `lin1` 4.2% at x1, 8.6% at x3. `w288` 0.5%, the pairs' table 10.3%.
+So in short runs most of this gain is faster learning of plain piece-square facts, not pairs, and my sentence that `lin1` should gain nothing is wrong there. Whether it lasts to 100 million is what these nets show.
+
+- New switch `--fac-rate R`; at 1 it writes the same bytes as the reviewed build (6c97d6e4), and with everything off still those of the old trainer.
+- **Arms** (coordinator's order): `fac2r3`, `lin1r3`, `fac1r3` (three times the net's rate), then perhaps `fac2r10` (with `lin1r10` beside it) if x3 does better than the short runs at x1 suggest, `w288` last. No x1 arms.
+- **PASS:** a factored arm keeps 70% of the pairs' gain over the control on H and V (+1.14 / +1.13%), **and** clearly leads `lin1` at the same rate: ahead on both sets, the 95% interval of the difference on H above zero. `w288` is shown beside it and decides nothing.
+- **CLOSED:** every factored arm keeps under 35% on both sets, or none beats `lin1` at its rate on H.
+- **Between:** one change of my choice, as before.
+- **Free values.** `fac1` and `lin1` store the same 98,304 numbers (768 men x 64 lanes x 2, b of pawns fixed at zero). In `lin1` only their sum counts, so it has 49,152 that matter. `fac2` stores twice as many; a plain form with as many parts would hold the same 49,152 sums, so `lin1r3` stands beside `fac2r3` too. The two parts of `lin1` move together, so its sum learns at up to twice the stated rate: that favours the control.
+- **By-product.** `lin1` holds nothing that the piece rows cannot hold. If it still gains at 100 million positions, our piece rows learn too slowly: a line of its own for the big nets' recipe.
