@@ -36,3 +36,8 @@ The decisive arms are checked (1) at 25,000 nodes, (2) in a direct match against
 ## Controls (if one fails the study is inconclusive until it is explained)
 - d' 0: within 25 Elo of the plain engine. Shuffled (labels of other nodes, d' 2): must not gain (upper end under +15).
 - Planted waste: 30% of the late moves (fixed by position) are reduced two plies less. Its price is measured against the plain engine; the oracle for reductions alone must win back at least half of it beyond what it gives the plain engine.
+
+## Settled before the first oracle arm finished (10:45 UTC)
+- **Scale**, 1,000 games each against the plain engine at 5,000 nodes: 1.4 times the nodes +110 [95, 125], 2 times +198 [182, 214], 2.8 times +261 [245, 279], 4 times +330 [311, 350], 8 times +420 [397, 445].
+- **Plausible accuracy: d' 1.8.** From 2.9M logged decisions (800 positions, 2.5% of the late moves matter), fitted on half the games and read on the others: everything known at the node is worth d' 0.83 over the table, with the net's value after the move **1.41** (instant), with a 100-node search **2.16** (small search); middle 1.79.
+- The fit used a third of the logged positions (the server ran out of memory with all). Arms run at d' 0, 1, 1.4, 1.8, 2.2 and 3 instead of 0 to 3 in the round steps written above, so that the three measured levels are played themselves.

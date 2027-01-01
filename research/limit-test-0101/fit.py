@@ -2,19 +2,22 @@
 import numpy as np, sys
 from sklearn.ensemble import HistGradientBoostingClassifier as G
 from sklearn.metrics import roc_auc_score as auc, log_loss as ll
-R=[];Q=[]
+from array import array
+R=array('f');Q=array('f')
 for w in range(4):
     games=open(f'dec.{w}.roots').read().split(); cur=None
     for l in open(f'dec.{w}'):
         t=l.split()
-        if t[0]=='+': R.append(cur+[float(x) for x in t[1:]])
+        if t[0]=='+':
+            if cur and len(t)==13: R.extend(cur); R.extend(map(float,t[1:]))
+            cur=None
         else:
-            r=int(t[0])-1
-            if r>=len(games): continue
-            x=[int(games[r])]+[float(v) for v in t[1:]]
-            if t[1]=='0' and len(t)==9 and t[7]=='0' and t[8]=='0' and t[5]=='1': Q.append(x); cur=None
+            r=int(t[0])-1; cur=None
+            if r>=len(games) or len(t)!=9 or r%3: continue  # a third of the positions: the memory of the server
+            x=[float(games[r])]; x+=map(float,t[1:])
+            if t[1]=='0' and t[7]=='0' and t[8]=='0' and t[5]=='1': Q.extend(x)
             else: cur=x
-R=np.array(R);Q=np.array(Q); print('moves',len(R),'capture decisions',len(Q))
+R=np.frombuffer(R,np.float32).reshape(-1,21);Q=np.frombuffer(Q,np.float32).reshape(-1,9); print('moves',len(R),'capture decisions',len(Q))
 # columns: 0 game 1 depth 2 bucket 3 idx 4 truth 5 nodehigh 6 evalafter 7 qafter 8 small | 9 class 10 kind 11 margin 12 hist 13 cont 14 cap 15 imp 16 ttpv 17 chk 18 ttdepth 19 gives 20 men
 g=R[:,0].astype(int); te=g%2==1; y=R[:,4]
 lo=lambda p:np.log(p/(1-p)); sg=lambda z:1/(1+np.exp(-z))
