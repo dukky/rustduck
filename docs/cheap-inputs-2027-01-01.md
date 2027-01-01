@@ -291,3 +291,14 @@ Limits, so that nobody takes this for more than a ticket to the arm:
 - The price is a difference of two prices of some points' spread, on AVX2 only; AVX-512 is not measured.
 - Nothing was tested at full width. The games of the arm `pf-s2` at 1/10 scale decide.
 - **The rival is not narrow pairs but wide ones,** which cost the same time (+6.9 to +7.6% in the bench) without file facts. Against them `pairs4+files-R` leads by only 0.27 / 0.37% at 256 and 0.10 / 0.24% at 512 columns, one seed: on my scale 1 to 4 Elo, and shrinking with width. The arm is judged against wide pairs for this reason (`docs/pairs-files.md`).
+
+### `files-M` beside narrow pairs, second seed (14:27 UTC)
+
+Seed 2: 0.40 / 0.19, seed 1: 0.30 / 0.52, mean **0.35 / 0.36** at 256 columns (512, one seed: 0.30 / 0.55).
+
+| Beside narrow pairs, 256 columns, two seeds | Worth, H / V | Time | Left, H / V |
+|---|---|---|---|
+| `files-R`, in the pairs' table | +6.7 / +9.0 | 3.3% (game positions) = 3.6 | +3.1 / +5.4 |
+| `files-M`, in the relations' pass | +4.5 / +3.7 | 1.3% [-0.3, +2.9] (bench) = 1.4 | +3.1 / +2.3 |
+
+On the clock the two are not told apart: the weaker form is also the cheaper one, and the two prices come from different servers and positions. `files-R` stays the choice for the arm, whose first games are at equal nodes. If it gains there and falls short on the clock, `files-M` is the next thing to try.
