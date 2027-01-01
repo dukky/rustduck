@@ -3087,7 +3087,11 @@ if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 4, 0, ply, Non
             let l = late_node.get_or_insert_with(|| {
                 late::Late::new(&picker.maps, depth_asked, static_eval.unwrap_or(0) - alpha, cut_node, tt_entry.map(|t| (t.depth as i32, t.score - alpha)))
             });
-            if l.skips(board, mv, pos - 1, class - 1) && !check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv) {
+            let mut z = l.mark(board, mv, pos - 1, class - 1);
+            if late::DEAL.load(Ordering::Relaxed) != 0 {
+                z = search.deal.swap(depth, class, pos - 1, z);
+            }
+            if z < 0 && !check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv) {
                 continue;
             }
         }

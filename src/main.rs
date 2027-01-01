@@ -1579,7 +1579,7 @@ fn uci_main() {
             #[cfg(feature = "limit")]
             print!("{}", search::limit::options());
             print!("{}", search::guide::options());
-            println!("option name LateSkip type spin default 0 min 0 max 2000");
+            println!("option name LateSkip type spin default 0 min 0 max 2000\noption name LateDeal type spin default 0 min 0 max 1");
             print!("{}", search::survive::options());
             println!("uciok");
             flush_stdout();
