@@ -754,6 +754,8 @@ fn codes(b: &BoardBB, squares: &[Option<Piece>; 64], out: &mut Codes) {
 struct Seen {
     /// Attack sets of the pieces by square. Empty squares hold anything.
     att: [u64; 64],
+    /// For nets with rows through a blocker (`xray`): what each slider reaches without its first blockers.
+    ext: xray::Reach,
     codes: Codes,
     occ: u64,
     /// What a relation can point at: all but the kings.
@@ -761,15 +763,15 @@ struct Seen {
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
     hot: hot::Facts,
-    /// For nets with rows through a blocker (`xray`): what each slider reaches without its first blockers, and the sliders.
-    ext: xray::Ext,
+    /// Bishops, rooks and queens, for the same nets.
+    sliders: u64,
 }
 
 // The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
 const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, ext: xray::NONE };
+    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -985,11 +987,19 @@ fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &
         return l.listed(rows);
     }
     let _ = b;
+    let untouched = copy_untouched(&old.att, &mut new.att, at);
+    differences_plain::<true>(old, new, at, old.occ & !untouched | at, flip, l, rows);
+}
+
+/// `new = old`, sets by square, both 32-byte aligned; returns the squares whose set holds none of `at`.
+#[inline(always)]
+#[allow(clippy::needless_return)]
+fn copy_untouched(old: &[u64; 64], new: &mut [u64; 64], at: u64) -> u64 {
     #[cfg(target_feature = "avx2")]
     // SAFETY: AVX2 is enabled for the whole build; 16 vectors are the 64 sets.
-    let untouched = unsafe {
+    return unsafe {
         use std::arch::x86_64::*;
-        let (from, to) = (old.att.as_ptr() as *const __m256i, new.att.as_mut_ptr() as *mut __m256i);
+        let (from, to) = (old.as_ptr() as *const __m256i, new.as_mut_ptr() as *mut __m256i);
         let (at, mut m) = (_mm256_set1_epi64x(at as i64), 0u64);
         let none = |i: usize| {
             let v = _mm256_load_si256(from.add(i));
@@ -1008,9 +1018,9 @@ fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &
     };
     #[cfg(target_arch = "aarch64")]
     // SAFETY: NEON is baseline; 32 vectors are the 64 sets.
-    let untouched = unsafe {
+    return unsafe {
         use std::arch::aarch64::*;
-        let (from, to) = (old.att.as_ptr(), new.att.as_mut_ptr());
+        let (from, to) = (old.as_ptr(), new.as_mut_ptr());
         let at = vdupq_n_u64(at);
         let sixteen = |i: usize| {
             let one = |j: usize| {
@@ -1025,11 +1035,10 @@ fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &
         !bits([sixteen(0), sixteen(16), sixteen(32), sixteen(48)])
     };
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    let untouched = {
-        new.att = old.att;
-        (0..64).fold(0, |m, s| m | ((old.att[s] & at == 0) as u64) << s)
+    return {
+        *new = *old;
+        (0..64).fold(0, |m, s| m | ((old[s] & at == 0) as u64) << s)
     };
-    differences_plain::<true>(old, new, at, old.occ & !untouched | at, flip, l, rows);
 }
 
 /// `find` for two boards whose attack sets are both known.

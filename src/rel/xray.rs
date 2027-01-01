@@ -9,7 +9,7 @@
 //! changed square, or one of the squares it reached that way changed: otherwise both rays are as they were up to the
 //! second piece, and nothing is looked up.
 
-use super::{in_steps, prefetch, Lists, Rows, Seen, COLS, HAS, ROOM, STEP};
+use super::{copy_untouched, in_steps, prefetch, Lists, Rows, Seen, COLS, HAS, ROOM, STEP};
 use crate::bitboard::{BoardBB, BETWEEN};
 #[cfg(not(target_feature = "avx2"))]
 use crate::bitboard::{bishop_attacks, rook_attacks};
@@ -29,17 +29,9 @@ pub(crate) fn index(slider: usize, blocker: usize, target: usize, b: usize) -> u
     ((s * 12 + twelve(blocker)) * 12 + twelve(target)) * 64 + b
 }
 
-const KEPT: usize = if ON { 64 } else { 0 };
-/// What a position evaluated keeps for these inputs.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct Ext {
-    /// Bishops, rooks and queens.
-    sliders: u64,
-    /// What the slider on a square reaches once its first blockers are gone; anything for other squares.
-    reach: [u64; KEPT],
-}
-pub(super) const NONE: Ext = Ext { sliders: 0, reach: [0; KEPT] };
+/// What the slider on a square reaches once its first blockers are gone; anything for other squares.
+pub(super) type Reach = [u64; if ON { 64 } else { 0 }];
+pub(super) const NONE: Reach = [0; if ON { 64 } else { 0 }];
 
 /// By code (`Codes`) and perspective: the byte in the rows that a slider, a blocker or a target of this code adds.
 const PARTS: [[[u32; 2]; 16]; 3] = {
@@ -75,7 +67,7 @@ fn attacks(s: usize, code: u8, occ: u64) -> u64 {
 /// Notes the sliders of `b` in `s`, before `diff`.
 #[inline(always)]
 pub(super) fn sliders(b: &BoardBB, s: &mut Seen) {
-    s.ext.sliders = (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k]);
+    s.sliders = (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k]);
 }
 
 /// The triples of `old` that `new` lacks, and the reverse, into the lists that hold the relations' already; `first`: the
@@ -83,23 +75,22 @@ pub(super) fn sliders(b: &BoardBB, s: &mut Seen) {
 #[inline(never)]
 pub(super) fn diff(rows: &Rows, first: usize, old: &Seen, new: &mut Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
     let (first, w, steps) = ((first * COLS) as u32, rows.w.as_ptr() as *const u8, in_steps());
-    let (olds, news) = (old.ext.sliders, new.ext.sliders);
+    let (olds, news) = (old.sliders, new.sliders);
     // At most eight a slider on either board.
-    assert!(l.gone <= l.n && l.n + 8 * (olds.count_ones() + news.count_ones()) as usize <= ROOM);
-    let mut x = olds | news;
+    assert!(ON && l.gone <= l.n && l.n + 8 * (olds.count_ones() + news.count_ones()) as usize <= ROOM);
+    // A slider's triples can only have changed if it stands on a changed square or saw one.
+    // SAFETY: the builds that come here keep all 64 (`ON`).
+    let untouched = unsafe { copy_untouched(&*(&raw const old.ext as *const [u64; 64]), &mut *(&raw mut new.ext as *mut [u64; 64]), at) };
+    let mut x = (olds | news) & (at | !untouched);
     while x != 0 {
         let s = x.trailing_zeros() as usize;
         x &= x - 1;
         let bit = 1u64 << s;
         let (was, is) = (olds & bit != 0, news & bit != 0);
         let same = was && is && at & bit == 0;
-        let ext_old = if was { old.ext.reach[s] } else { 0 };
-        if same && ext_old & at == 0 {
-            new.ext.reach[s] = ext_old;
-            continue;
-        }
+        let ext_old = old.ext[s];
         let ext_new = if is { attacks(s, new.codes[s], new.occ & !new.att[s]) } else { 0 };
-        new.ext.reach[s] = ext_new;
+        new.ext[s] = ext_new;
         // Targets: the second pieces. Nothing is read of a set whose slider is not there.
         let mut gone = if was { ext_old & !old.att[s] & old.occ } else { 0 };
         let mut came = if is { ext_new & !new.att[s] & new.occ } else { 0 };
