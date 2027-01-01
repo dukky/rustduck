@@ -16,11 +16,17 @@
 //!
 //! - `RDRL`, a version byte (1), a zero byte, the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
 //!   Adler-32 of its `nnue.bin` followed by the row bytes as u32: so no other net's rows are taken;
-//! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order.
+//! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order; behind them, in this order, those the net
+//!   was trained with: `--xray` (`xray`), `--pawn-pairs` (`pairs`), the facts of files (`hot`). Their number tells which
+//!   (`kinds`).
 //!
 //! The joined form, `nnue.bin` directly followed by `rel.bin`, is what `EvalFile` and the Makefile's `EVALFILE=` take.
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
+
+pub(crate) mod direct;
+pub(crate) mod pairs;
+mod xray;
 
 use crate::bitboard::{king_attacks, BoardBB};
 #[cfg(not(target_feature = "avx2"))]
@@ -30,6 +36,8 @@ use crate::movegen::ThreatMaps;
 use crate::nnue::head::lane;
 use crate::nnue::H;
 use crate::Piece;
+
+pub(crate) mod hot;
 
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
@@ -46,9 +54,9 @@ pub(crate) const EMBEDDED: &[u8] = {
 pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 /// The trainer's `--rel-width`: the embedded rows'.
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
-/// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
-pub(crate) const LANES: usize = if ON { COLS } else { 0 };
-const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
+const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && known_len(EMBEDDED.len(), COLS), "net/rel.bin: not relation rows, or cut short");
+/// Header byte 5 of the embedded rows: 0, or how many times 32 products the pawn pairs feed, if not all that relations leave.
+const EMBEDDED_NARROW: u8 = if EMBEDDED.is_empty() { 0 } else { EMBEDDED[5] };
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
 const fn reach(kind: usize, s: usize) -> u64 {
@@ -79,13 +87,64 @@ const fn reach(kind: usize, s: usize) -> u64 {
 /// (From, to) pairs of one colour's pieces on an empty board; there is a row for each of them, each colour and each of
 /// the ten victims.
 const PAIRS: usize = 3752;
-const ROWS: usize = 2 * PAIRS * 10;
+pub(crate) const ROWS: usize = 2 * PAIRS * 10;
+/// The rows of the embedded file: those and, in some nets, others behind them (pawn pairs, or the facts of files, `hot`).
+const FILE_ROWS: usize = if EMBEDDED.len() < HEADER { ROWS } else { EMBEDDED[8] as usize | (EMBEDDED[9] as usize) << 8 | (EMBEDDED[10] as usize) << 16 };
+/// What the embedded file holds.
+const HAS: Kinds = match kinds(FILE_ROWS) {
+    Some(k) => k,
+    None => panic!("net/rel.bin: a number of rows that no set of inputs has"),
+};
 const MAGIC: [u8; 4] = *b"RDRL";
 const HEADER: usize = 16;
 
 /// Whether these bytes start as a file of rows does.
 pub(crate) const fn is_rows(b: &[u8]) -> bool {
     b.len() >= HEADER && b[0] == MAGIC[0] && b[1] == MAGIC[1] && b[2] == MAGIC[2] && b[3] == MAGIC[3]
+}
+
+/// The kinds of rows in a file, in its order, the relations' first: through one blocker (`xray`), so many for pawn pairs
+/// (`pairs`), the facts of files (`hot`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Kinds {
+    xray: bool,
+    pairs: usize,
+    files: bool,
+}
+
+/// What a file with this many rows holds: each combination has a number of its own.
+const fn kinds(rows: usize) -> Option<Kinds> {
+    let mut i = 0;
+    while i < 12 {
+        let k = Kinds { xray: i & 1 == 1, files: i & 2 == 2, pairs: [0, pairs::PAIRS[0], pairs::PAIRS[1]][i / 4] };
+        if rows == ROWS + k.before_pairs() + k.pairs + if k.files { hot::FILES } else { 0 } {
+            return Some(k);
+        }
+        i += 1;
+    }
+    None
+}
+
+impl Kinds {
+    /// Rows between those of the relations and those of the pawn pairs.
+    const fn before_pairs(self) -> usize {
+        if self.xray { xray::ROWS } else { 0 }
+    }
+}
+
+/// Whether a file of rows of `cols` columns can be this long: with any of `kinds`, or relations with pawn pairs for the
+/// first layer (`direct`).
+const fn known_len(bytes: usize, cols: usize) -> bool {
+    if bytes == HEADER + ROWS * cols + direct::BYTES {
+        return true;
+    }
+    if bytes < HEADER || (bytes - HEADER) % cols != 0 {
+        return false;
+    }
+    match kinds((bytes - HEADER) / cols) {
+        Some(k) => k.pairs == 0 || 2 * cols == H,
+        None => false,
+    }
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
@@ -163,6 +222,9 @@ pub(crate) struct Extra(pub(crate) [i16; COLS]);
 
 impl Extra {
     pub(crate) const ZERO: Extra = Extra([0; COLS]);
+    /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
+    #[cfg(target_arch = "x86_64")]
+    const LANES: usize = if ON { COLS } else { 0 };
 
     /// Where the lanes from `o` on lie in here, if they do.
     #[inline(always)]
@@ -179,34 +241,71 @@ impl Extra {
             None
         }
     }
+}
 
-    /// Adds this part to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+/// What is added to one perspective's accumulator on the way to the activation: the sums of its relations, and on the
+/// other lanes those of its pawn pairs (nets with them). `Copy`, and used only while both are alive: during one
+/// evaluation (`NnueState::evaluate_board`), or in a test.
+#[derive(Clone, Copy)]
+pub(crate) struct Adds {
+    pub(crate) rel: *const Extra,
+    pub(crate) pairs: *const pairs::Part,
+}
+
+impl Adds {
+    pub(crate) const ZERO: Adds = Adds { rel: &Extra::ZERO, pairs: &pairs::Part::ZERO };
+
+    #[cfg(test)]
+    pub(crate) fn of(rel: &Extra, pairs: &pairs::Part) -> Adds {
+        Adds { rel, pairs }
+    }
+
+    /// What is added to the lanes from `o` on, if there is anything. `o` is a multiple of 16; a whole vector of 32 lanes
+    /// lies in one part too if `o` is one of 32.
     #[inline(always)]
-    pub(crate) fn to(&self, acc: &mut [i16; H], out: bool) {
-        if !ON {
-            return;
+    pub(crate) fn at(self, o: usize) -> Option<*const i16> {
+        if let Some(r) = Extra::at(o) {
+            return Some((self.rel as *const i16).wrapping_add(r));
         }
-        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
-        let each = |v: &mut [i16], x: &[i16]| {
-            for (v, &x) in v[..n].iter_mut().zip(x) {
-                *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
-            }
-        };
-        each(acc, &self.0);
-        if n < COLS {
-            each(&mut acc[H / 2..], &self.0[n..]);
+        if !pairs::ON {
+            return None;
+        }
+        pairs::Part::at(o).map(|r| (self.pairs as *const i16).wrapping_add(r))
+    }
+
+    /// For the x86 kernels, which go through the lanes 64 or 128 at a time (so no part has fewer than 128): `p` such that what is added to each lane `l`
+    /// of the step that starts at `o` is at `p.add(l)`, or null for nothing. So a step chooses once, not every vector.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    pub(crate) fn step(self, o: usize) -> *const i16 {
+        if o < Extra::LANES {
+            self.rel as *const i16
+        } else if pairs::ON && o < pairs::RIGHT + pairs::Part::LANES {
+            (self.pairs as *const i16).wrapping_sub(pairs::RIGHT)
+        } else {
+            std::ptr::null()
         }
     }
 
-    /// The accumulator with this part.
-    #[allow(dead_code)]
-    pub(crate) fn plus(&self, acc: &[i16; H]) -> [i16; H] {
-        let mut v = *acc;
-        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
-        v[..n].iter_mut().zip(&self.0).for_each(|(v, x)| *v = v.wrapping_add(*x));
-        if n < COLS {
-            v[H / 2..H / 2 + n].iter_mut().zip(&self.0[n..]).for_each(|(v, x)| *v = v.wrapping_add(*x));
+    /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+    #[inline(always)]
+    pub(crate) fn to(self, acc: &mut [i16; H], out: bool) {
+        const N: usize = pairs::Part::LANES / 2;
+        for (o, v) in acc.chunks_exact_mut(N).enumerate() {
+            let Some(p) = self.at(o * N) else { continue };
+            // SAFETY: `N` lanes of a part start at each of these lanes.
+            let x = unsafe { std::slice::from_raw_parts(p, N) };
+            for (v, &x) in v.iter_mut().zip(x) {
+                *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
+            }
         }
+    }
+
+    /// The accumulator with this added.
+    #[allow(dead_code)]
+    pub(crate) fn plus(self, acc: &[i16; H]) -> [i16; H] {
+        let mut v = *acc;
+        self.to(&mut v, false);
         v
     }
 }
@@ -234,12 +333,28 @@ struct Found<'a> {
 pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
+    hot: Option<Box<hot::Table>>,
+    /// The number of the first row for triples through one blocker, if the net has them.
+    xray: Option<usize>,
+    /// Those of the pawn pairs, if the net has them.
+    pub(crate) pairs: Option<pairs::Pairs>,
+    /// Those that feed the first layer.
+    pub(crate) direct: Option<Box<direct::Direct>>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
 #[cfg(target_arch = "x86_64")]
 fn own_order() -> bool {
     fast::enabled()
+}
+
+/// The first of the hot rows in `Rows` (`hot::JOINED`).
+fn first_hot() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if own_order() {
+        return fast::ROWS;
+    }
+    ROWS
 }
 
 /// Where a relation's row is in `Rows`.
@@ -254,13 +369,24 @@ fn row(code: usize, a: usize, victim: usize, v: usize) -> usize {
 impl Rows {
     /// From a file of rows, which must belong to `net`. `slot(q)`: the place of the file's pair `q` in the engine's order.
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
+        // Rows of a narrow build are not for a wide one, nor the reverse: a file with pawn pairs says so.
         let int = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        if !is_rows(b) || b[4] != 1 || b[5] != 0 {
+        if !is_rows(b) || b[4] != 1 || b[5] != 0 && b[5] != EMBEDDED_NARROW {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
-        if rows != ROWS || b.len() != HEADER + rows * cols {
-            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows", b.len()));
+        let direct = rows == ROWS && b.len() == HEADER + rows * cols + direct::BYTES;
+        if rows < ROWS || !direct && b.len() != HEADER + rows * cols || !known_len(b.len(), cols) {
+            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows alone or with those of other inputs", b.len()));
+        }
+        let has = kinds(rows).unwrap();
+        for (missing, what) in [(has.files && !hot::HAVE, "the facts of files"), (has.xray && !xray::ON, "inputs through one blocker")] {
+            if missing {
+                return Err(format!("this engine was built without {what}, which the net has: build it with this net (make EVALFILE=...)"));
+            }
+        }
+        if has.pairs > 0 && pairs::ON && b[5] != EMBEDDED_NARROW {
+            return Err("pawn pairs on another number of columns than this engine was built for: build it with this net (make EVALFILE=...)".into());
         }
         if !ON || cols != COLS {
             let has = if ON { format!("rows of {COLS}") } else { "no relation inputs".into() };
@@ -284,10 +410,35 @@ impl Rows {
         #[cfg(not(target_arch = "x86_64"))]
         let rows = ROWS;
         // SAFETY: all-zero is valid.
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(rows * COLS / 64) };
-        // SAFETY: as many bytes were allocated.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, rows * COLS) };
+        let more = if hot::JOINED { hot::ROWS } else { 0 };
+        let first_xray = has.xray.then_some(rows + more);
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((rows + more + has.before_pairs()) * COLS / 64) };
+        // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
+        if hot::JOINED {
+            let to = &mut w[rows * COLS / 64..(rows + more) * COLS / 64];
+            hot::zero(to);
+            if has.files {
+                for (i, row) in b[(ROWS + has.before_pairs() + has.pairs) * COLS..].chunks_exact(COLS).enumerate() {
+                    for (p, &j) in from.iter().enumerate() {
+                        if row[j] as i8 == i8::MIN {
+                            return Err("relation rows: a value beyond -127 to 127".into());
+                        }
+                        to[i * COLS / 64 + p / 64].0[p % 64] = row[j] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+                    }
+                }
+            }
+        }
+        // Those through a blocker: in the file's order.
+        if let Some(first) = first_xray {
+            for (to, src) in w[first * COLS / 64..].chunks_exact_mut(COLS / 64).zip(b[ROWS * COLS..].chunks_exact(COLS)) {
+                for (p, &j) in from.iter().enumerate() {
+                    least = least.min(src[j] as i8);
+                    to[p / 64].0[p % 64] = src[j] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+                }
+            }
+        }
+        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, rows * COLS) };
         for (code, reaches) in FROM.iter().enumerate() {
             for (a, f) in reaches.iter().enumerate() {
                 for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
@@ -307,7 +458,19 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        Ok(Rows { w })
+        let (b, more) = if direct { b.split_at(ROWS * COLS) } else { (b, &[][..]) };
+        if direct && !direct::ON {
+            return Err("this engine was built without pawn pairs for the first layer, which the net has: build it with this net (make EVALFILE=...)".into());
+        }
+        let direct = direct.then(|| Box::new(direct::Direct::from_bytes(more)));
+        let pairs = if has.pairs == 0 {
+            None
+        } else if pairs::ON {
+            Some(pairs::Pairs::from_bytes(&b[(ROWS + has.before_pairs()) * COLS..][..has.pairs * COLS], slot)?)
+        } else {
+            return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
+        };
+        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray: first_xray, pairs, direct })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -316,44 +479,57 @@ impl Rows {
     /// Both must be valid; they may be the same.
     #[inline(always)]
     unsafe fn sum(&self, src: *const Extra, dst: *mut Extra, l: Found) {
-        let w = self.w.as_ptr() as *const u8;
+        let (w, src, dst) = (self.w.as_ptr() as *const u8, src as *const i16, dst as *mut i16);
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-        // SAFETY: the rows are `COLS` bytes each (`Lists`), and the CPU features are checked or the build's.
-        unsafe {
-            if crate::nnue::head::kernels::pw512() != 0 {
-                sum512(w, src, dst, l)
-            } else if in_steps() {
-                sum256::<true>(w, src, dst, l)
-            } else {
-                sum256::<false>(w, src, dst, l)
-            }
+        if in_steps() && crate::nnue::head::kernels::pw512() == 0 {
+            // SAFETY: as below.
+            return unsafe { sum256::<COLS, true>(w, src, dst, l) };
         }
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: the rows are `COLS` bytes each (`Lists`); NEON is baseline.
-        unsafe {
-            sum_neon(w, src, dst, l)
+        // SAFETY: the rows are `COLS` bytes each (`Lists`).
+        unsafe { sum::<COLS>(w, src, dst, l) }
+    }
+}
+
+/// `dst = src - Σ subs + Σ adds` (wrapping) in `C` lanes, the rows at `w`.
+///
+/// # Safety
+/// Both must be valid, and `C` bytes at each place of `l`; they may be the same.
+#[inline(always)]
+unsafe fn sum<const C: usize>(w: *const u8, src: *const i16, dst: *mut i16, l: Found) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    // SAFETY: per the caller, and the CPU features are checked or the build's.
+    unsafe {
+        if crate::nnue::head::kernels::pw512() != 0 {
+            sum512::<C>(w, src, dst, l)
+        } else {
+            sum256::<C, false>(w, src, dst, l)
         }
-        #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
-        // SAFETY: per the caller.
-        unsafe {
-            sum_plain(w, src, dst, l)
-        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: per the caller; NEON is baseline.
+    unsafe {
+        sum_neon::<C>(w, src, dst, l)
+    }
+    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
+    // SAFETY: per the caller.
+    unsafe {
+        sum_plain::<C>(w, src, dst, l)
     }
 }
 
 /// `Rows::sum`, portable (tests: the reference).
 #[allow(dead_code)]
-unsafe fn sum_plain(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn sum_plain<const C: usize>(w: *const u8, src: *const i16, dst: *mut i16, l: Found) {
     // SAFETY: per the caller.
     let dst = unsafe {
-        *dst = *src;
-        &mut *dst
+        std::ptr::copy(src, dst, C);
+        std::slice::from_raw_parts_mut(dst, C)
     };
     for (rows, sign) in [(l.adds, 1i16), (l.subs, -1)] {
         for &r in rows {
-            // SAFETY: a row is `COLS` bytes.
-            let r = unsafe { std::slice::from_raw_parts(w.add(r as usize), COLS) };
-            for (c, d) in dst.0.iter_mut().enumerate() {
+            // SAFETY: a row is `C` bytes.
+            let r = unsafe { std::slice::from_raw_parts(w.add(r as usize), C) };
+            for (c, d) in dst.iter_mut().enumerate() {
                 let p = place(c);
                 *d = d.wrapping_add(sign * (r[p] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 }) as i8 as i16);
             }
@@ -393,18 +569,17 @@ macro_rules! each {
 /// 256 columns (or 512) a walk over the rows.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[target_feature(enable = "avx512f,avx512bw")]
-unsafe fn sum512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn sum512<const C: usize>(w: *const u8, src: *const i16, dst: *mut i16, l: Found) {
     use std::arch::x86_64::*;
-    const N: usize = if COLS >= 512 { 8 } else { COLS / 64 };
-    // SAFETY: AVX-512BW is enabled; offsets stay below `COLS`.
+    // SAFETY: AVX-512BW is enabled; offsets stay below `C`.
     unsafe {
         let bias = _mm512_set1_epi16(((l.adds.len() as i32 - l.subs.len() as i32) * 128) as i16);
-        for o in (0..COLS).step_by(64 * N) {
-            let mut all = [_mm512_setzero_si512(); N];
+        for o in (0..C).step_by(64 * 8) {
+            let mut all = [_mm512_setzero_si512(); 8];
             let mut hi = all;
             macro_rules! row {
                 ($r:expr, $op:ident) => {
-                    for q in 0..N {
+                    for q in 0..const { if C >= 512 { 8 } else { C / 64 } } {
                         let v = _mm512_load_si512($r.add(o + 64 * q) as *const __m512i);
                         all[q] = $op(all[q], v);
                         hi[q] = $op(hi[q], _mm512_srai_epi16::<8>(v));
@@ -413,12 +588,12 @@ unsafe fn sum512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
             }
             each!(w, l.adds, r, { row!(r, _mm512_add_epi16) });
             each!(w, l.subs, r, { row!(r, _mm512_sub_epi16) });
-            for q in 0..N {
+            for q in 0..const { if C >= 512 { 8 } else { C / 64 } } {
                 let lo = _mm512_sub_epi16(_mm512_sub_epi16(all[q], _mm512_slli_epi16::<8>(hi[q])), bias);
                 for (k, v) in [lo, hi[q]].into_iter().enumerate() {
                     let at = o + 64 * q + 32 * k;
-                    let v = _mm512_add_epi16(v, _mm512_load_si512((src as *const i16).add(at) as *const __m512i));
-                    _mm512_store_si512((dst as *mut i16).add(at) as *mut __m512i, v);
+                    let v = _mm512_add_epi16(v, _mm512_load_si512(src.add(at) as *const __m512i));
+                    _mm512_store_si512(dst.add(at) as *mut __m512i, v);
                 }
             }
         }
@@ -428,16 +603,22 @@ unsafe fn sum512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
 /// As wide walks over the rows as there are registers for: 16 vectors in three walks.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline(never)]
-unsafe fn sum256<const STEPS: bool>(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn sum256<const C: usize, const STEPS: bool>(w: *const u8, src: *const i16, dst: *mut i16, l: Found) {
     // SAFETY: per the caller; together the walks cover the columns.
     unsafe {
-        if COLS == 512 {
+        if C == 512 {
             walk256::<0, 6, STEPS>(w, src, dst, l);
             walk256::<6, 5, STEPS>(w, src, dst, l);
             walk256::<11, 5, STEPS>(w, src, dst, l);
         } else {
-            walk256::<0, 4, STEPS>(w, src, dst, l);
-            walk256::<4, 4, STEPS>(w, src, dst, l);
+            if C == 64 {
+                walk256::<0, 2, STEPS>(w, src, dst, l);
+            } else {
+                walk256::<0, 4, STEPS>(w, src, dst, l);
+            }
+            if C == 256 {
+                walk256::<4, 4, STEPS>(w, src, dst, l);
+            }
         }
     }
 }
@@ -445,9 +626,9 @@ unsafe fn sum256<const STEPS: bool>(w: *const u8, src: *const Extra, dst: *mut E
 /// Bytes `32 * FROM` to `32 * (FROM + N)` of the rows.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline(always)]
-unsafe fn walk256<const FROM: usize, const N: usize, const STEPS: bool>(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn walk256<const FROM: usize, const N: usize, const STEPS: bool>(w: *const u8, src: *const i16, dst: *mut i16, l: Found) {
     use std::arch::x86_64::*;
-    // SAFETY: AVX2 is enabled for the whole build; offsets stay below `COLS`.
+    // SAFETY: AVX2 is enabled for the whole build; offsets stay in the row.
     unsafe {
         let bias = _mm256_set1_epi16(((l.adds.len() as i32 - l.subs.len() as i32) * 128) as i16);
         let mut all = [_mm256_setzero_si256(); N];
@@ -474,24 +655,24 @@ unsafe fn walk256<const FROM: usize, const N: usize, const STEPS: bool>(w: *cons
             let lo = _mm256_sub_epi16(_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), bias);
             for (k, v) in [lo, hi[q]].into_iter().enumerate() {
                 let at = (FROM + q) / 2 * 64 + (FROM + q) % 2 * 16 + 32 * k;
-                let v = _mm256_add_epi16(v, _mm256_load_si256((src as *const i16).add(at) as *const __m256i));
-                _mm256_store_si256((dst as *mut i16).add(at) as *mut __m256i, v);
+                let v = _mm256_add_epi16(v, _mm256_load_si256(src.add(at) as *const __m256i));
+                _mm256_store_si256(dst.add(at) as *mut __m256i, v);
             }
         }
     }
 }
 
-/// 128 columns a walk over the rows.
+/// 128 columns a walk over the rows, or 64.
 #[cfg(target_arch = "aarch64")]
-unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn sum_neon<const C: usize>(w: *const u8, src: *const i16, dst: *mut i16, l: Found) {
     use std::arch::aarch64::*;
-    // SAFETY: NEON is baseline; offsets stay below `COLS`.
+    // SAFETY: NEON is baseline; offsets stay below `C`.
     unsafe {
-        for o in (0..COLS).step_by(128) {
-            let mut v: [int16x8_t; 16] = std::array::from_fn(|q| vld1q_s16((src as *const i16).add(o + 8 * q)));
+        for o in (0..C).step_by(const { if C >= 128 { 128 } else { 64 } }) {
+            let mut v: [int16x8_t; 16] = std::array::from_fn(|q| if o + 8 * q < C { vld1q_s16(src.add(o + 8 * q)) } else { vdupq_n_s16(0) });
             for &r in l.adds {
                 let r = w.add(r as usize);
-                for q in 0..8 {
+                for q in 0..const { if C >= 128 { 8 } else { 4 } } {
                     let b = vld1q_s8(r.add(o + 16 * q) as *const i8);
                     v[2 * q] = vaddw_s8(v[2 * q], vget_low_s8(b));
                     v[2 * q + 1] = vaddw_high_s8(v[2 * q + 1], b);
@@ -499,14 +680,14 @@ unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
             }
             for &r in l.subs {
                 let r = w.add(r as usize);
-                for q in 0..8 {
+                for q in 0..const { if C >= 128 { 8 } else { 4 } } {
                     let b = vld1q_s8(r.add(o + 16 * q) as *const i8);
                     v[2 * q] = vsubw_s8(v[2 * q], vget_low_s8(b));
                     v[2 * q + 1] = vsubw_high_s8(v[2 * q + 1], b);
                 }
             }
-            for (q, v) in v.into_iter().enumerate() {
-                vst1q_s16((dst as *mut i16).add(o + 8 * q), v);
+            for (q, v) in v.into_iter().enumerate().filter(|(q, _)| o + 8 * q < C) {
+                vst1q_s16(dst.add(o + 8 * q), v);
             }
         }
     }
@@ -579,10 +760,16 @@ struct Seen {
     victims: u64,
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
+    hot: hot::Facts,
+    /// For nets with rows through a blocker (`xray`): what each slider reaches without its first blockers, and the sliders.
+    ext: xray::Ext,
 }
 
+// The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
+const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
+
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2] };
+    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, ext: xray::NONE };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -603,18 +790,20 @@ impl Ply {
     }
 }
 
-/// Rows to subtract and to add, as the bytes they start at: a position has at most 8 relations for each of 64 squares.
+/// Rows to subtract and to add, as the bytes they start at: a position has at most 8 relations for each of 64 squares,
+/// and as many triples through a blocker.
 struct Lists {
     /// Per perspective: `gone` rows to subtract, then up to `n` those to add.
-    row: [[u32; 2 * LIST + 32]; 2],
+    row: [[u32; ROOM]; 2],
     gone: usize,
     n: usize,
 }
 const LIST: usize = 8 * 64;
+const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; 2 * LIST + 32]; 2], gone: 0, n: 0 })
+        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0 })
     }
 }
 
@@ -712,11 +901,24 @@ impl State {
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
+        if let (true, Some(first)) = (xray::ON, rows.xray) {
+            xray::sliders(b, new);
+            xray::diff(rows, first, old, new, at, flip, l);
+        }
+        if hot::ON {
+            hot::facts(b, new);
+            if hot::JOINED {
+                hot::join(old, new, l);
+            }
+        }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             for p in 0..2 {
                 if same[p] {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
+                    if let (true, Some(h)) = (hot::ON, &rows.hot) {
+                        unsafe { h.step(old, new, p, &raw mut (*ply).sum[p]) };
+                    }
                 }
             }
         }
@@ -725,8 +927,17 @@ impl State {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l, rows);
+                if let (true, Some(first)) = (xray::ON, rows.xray) {
+                    xray::diff(rows, first, seen, new, changed(seen, new), flip, l);
+                }
+                if hot::JOINED {
+                    hot::join(seen, new, l);
+                }
                 unsafe {
                     l.apply(rows, p, sum, sum);
+                    if let (true, Some(h)) = (hot::ON, &rows.hot) {
+                        h.step(seen, new, p, sum);
+                    }
                     (*ply).sum[p] = *sum;
                 }
                 *seen = *new;
@@ -1393,6 +1604,29 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
     for (p, out) in out.iter_mut().enumerate() {
         let king = b.bb.pieces[p][5].trailing_zeros() as usize;
         let flip = if p == 1 { 56 } else { 0 } ^ if king & 7 >= 4 { 7 } else { 0 };
+        if hot::JOINED {
+            assert!(hot::SETS == 1, "only the facts of files are defined here");
+            let is = |own: bool, f: i32, r: i32| (0..8).contains(&f) && (0..8).contains(&r) && at((r * 8 + f) as usize ^ flip) == Some((if own { p } else { 1 - p }, 0));
+            for f in 0..8 {
+                let some = |own: bool, f: i32| (0..8).filter(|&r| is(own, f, r)).count();
+                let passed = |own: bool, d: i32| (0..8).any(|r| is(own, f, r) && !(0..8).any(|q| (q - r) * d > 0 && (-1..2).any(|g| is(!own, f + g, q))));
+                let alone = |own: bool| some(own, f) > 0 && some(own, f - 1) + some(own, f + 1) == 0;
+                let facts = [passed(true, 1), passed(false, -1), alone(true), alone(false), some(true, f) > 1, some(false, f) > 1, some(true, f) == 0, some(false, f) == 0,
+                    (0..7).any(|r| is(true, f, r) && is(false, f, r + 1))];
+                for (i, _) in facts.iter().enumerate().filter(|x| *x.1) {
+                    let src = *out;
+                    let one = Found { subs: &[], adds: &[((first_hot() + i * 8 + f as usize) * COLS) as u32] };
+                    // SAFETY: two valid sums.
+                    unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
+                }
+            }
+        }
+        for i in rows.xray.iter().flat_map(|first| xray::by_walking(b, p).into_iter().map(move |i| first + i)) {
+            let src = *out;
+            let one = Found { subs: &[], adds: &[(i * COLS) as u32] };
+            // SAFETY: two valid sums.
+            unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
+        }
         for a in 0..64 {
             let Some((c, k)) = at(a) else { continue };
             // By walking.
@@ -1418,7 +1652,7 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                             let src = *out;
                             let one = Found { subs: &[], adds: &[(row * COLS) as u32] };
                             // SAFETY: two valid sums.
-                            unsafe { sum_plain(rows.w.as_ptr() as *const u8, &src, out, one) };
+                            unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
                         }
                         break;
                     }
@@ -1434,7 +1668,7 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
 
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::nnue::{evaluate_acc, Active, Network, NnueState};
     use crate::tt::splitmix64;
@@ -1443,21 +1677,30 @@ mod tests {
 
     /// A file of rows for the net `net`, from a value for each row and column.
     fn file(net: &[u8], value: impl Fn(usize, usize) -> i8) -> Vec<u8> {
+        file_of(ROWS + hot::TAIL, net, value)
+    }
+
+    fn file_of(rows: usize, net: &[u8], value: impl Fn(usize, usize) -> i8) -> Vec<u8> {
         let mut b = MAGIC.to_vec();
         b.extend([1, 0]);
         b.extend((COLS as u16).to_le_bytes());
-        b.extend((ROWS as u32).to_le_bytes());
+        b.extend((rows as u32).to_le_bytes());
         b.extend([0; 4]);
-        for r in 0..ROWS {
+        for r in 0..rows {
             b.extend((0..COLS).map(|c| value(r, c) as u8));
         }
         seal(&mut b, net);
         b
     }
 
-    fn seal(b: &mut [u8], net: &[u8]) {
+    pub(super) fn seal(b: &mut [u8], net: &[u8]) {
         let sum = adler32([net, &b[HEADER..]]);
         b[12..16].copy_from_slice(&sum.to_le_bytes());
+    }
+
+    /// Rows of values up to `most` for the net `net`.
+    pub(super) fn random_file(net: &[u8], most: i64, through: bool) -> Vec<u8> {
+        file_of(ROWS + if through { xray::ROWS } else { 0 }, net, |r, c| value(r, c, most))
     }
 
     /// A value in -most..=most that looks random.
@@ -1472,11 +1715,12 @@ mod tests {
 
     /// The embedded net with rows of values up to 9, which leave its evaluations below the limit; and, as a joined file,
     /// with rows of up to 127.
-    fn nets() -> [Arc<Network>; 2] {
-        static NETS: OnceLock<[Arc<Network>; 2]> = OnceLock::new();
+    /// The third has rows through a blocker too.
+    fn nets() -> [Arc<Network>; 3] {
+        static NETS: OnceLock<[Arc<Network>; 3]> = OnceLock::new();
         NETS.get_or_init(|| {
-            [9, 127].map(|most| {
-                let rows = file(embedded_file(), |r, c| value(r, c, most));
+            [(0, 9), (0, 127), (xray::ROWS, 127)].map(|(more, most)| {
+                let rows = file_of(ROWS + more + hot::TAIL, embedded_file(), |r, c| value(r, c, most));
                 Arc::new(Network::from_bytes(&[embedded_file(), &rows].concat()).unwrap())
             })
         })
@@ -1508,7 +1752,7 @@ mod tests {
                     let mut got = Extra::ZERO;
                     let one = Found { subs: &[], adds: &[(row(code, a, victim, v) * COLS) as u32] };
                     // SAFETY: two valid sums, a row of the net.
-                    unsafe { sum_plain(rows.w.as_ptr() as *const u8, &Extra::ZERO, &mut got, one) };
+                    unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, Extra::ZERO.0.as_ptr(), got.0.as_mut_ptr(), one) };
                     let r = file_row(code, a, victim, v);
                     for c in 0..COLS {
                         let to = Extra::at(lane(c / (COLS / 2) * (H / 2) + c % (COLS / 2))).unwrap();
@@ -1544,7 +1788,7 @@ mod tests {
         .contains("value"));
         let other = if COLS == 512 { 256 } else { 512 };
         assert!(error(&|b| {
-            b.resize(HEADER + ROWS * other, 0);
+            b.resize(HEADER + (ROWS + hot::TAIL) * other, 0);
             b[6..8].copy_from_slice(&(other as u16).to_le_bytes());
         })
         .contains("columns"));
@@ -1571,7 +1815,13 @@ mod tests {
     /// queens, pawns on the last ranks left out) and walks that jump between plies.
     #[test]
     fn updates_match_the_definition() {
-        let rows = Rows::from_bytes(&file(b"", |r, c| value(r, c, 127)), b"", |q| q).unwrap();
+        for more in [0, xray::ROWS] {
+            updates(ROWS + more + hot::TAIL);
+        }
+    }
+
+    fn updates(n: usize) {
+        let rows = Rows::from_bytes(&file_of(n, b"", |r, c| value(r, c, 127)), b"", |q| q).unwrap();
         let mut state = State::new(true);
         let mut x = 11u64;
         let mut known = vec![None; 40];
@@ -1632,7 +1882,7 @@ mod tests {
     }
 
     /// Evaluates the board as it stands and compares with a fresh state's and with the sums from the definition.
-    fn check(net: &Arc<Network>, board: &Board) -> i32 {
+    pub(super) fn check(net: &Arc<Network>, board: &Board) -> i32 {
         let e = board.nnue.as_ref().unwrap().evaluate_board(board);
         assert_eq!(e, NnueState::<Active>::new(net.clone(), board).evaluate_board(board));
         let all = net.refresh_with_relations(board);
@@ -1670,7 +1920,7 @@ mod tests {
         // Positions, those in check, turns passed; promotions, en passant, castling, kings across the middle.
         let mut seen = [0u32; 7];
         for (i, fen) in starts.iter().flat_map(|f| [f; 4]).enumerate() {
-            let net = &nets()[i % 2];
+            let net = &nets()[(i / 4 + i) % 3];
             let mut rnd = |n: u64| splitmix64(&mut seed) % n;
             let mut board = Board::new();
             board.set_fen(fen);
@@ -1679,7 +1929,7 @@ mod tests {
             for ply in 0..200 {
                 let in_check = board.is_in_check(board.side_to_move);
                 if ply == 0 || rnd(3) == 0 {
-                    if i % 2 == 0 {
+                    if (i / 4 + i) % 3 == 0 {
                         evals.insert(check(net, &board));
                     } else {
                         check(net, &board);
@@ -1737,15 +1987,31 @@ mod tests {
         }
         let net = Network::embedded_as_file();
         let (rows, ft) = (&EMBEDDED[HEADER..], net.ft_i16());
-        let (mut most, mut loose) = (0, 0);
-        for sign in [1i32, -1] {
+        // By half of the columns, that of the relations first.
+        let (mut most, mut loose) = ([0; 2], [0; 2]);
+        // The columns that relations feed; with pawn pairs the others too.
+        let paired = HAS.pairs > 0;
+        let (at_pairs, at_files) = (ROWS + HAS.before_pairs(), ROWS + HAS.before_pairs() + HAS.pairs);
+        for (sign, right) in [(1i32, false), (-1, false), (1, true), (-1, true)].into_iter().take(if paired { 4 } else { 2 }) {
+            // The most a triple can add, by slider (colour * 3 + kind - 2) and the blocker's square: any blocker and target.
+            let through: Vec<[i32; COLS]> = if !HAS.xray || right { Vec::new() } else {
+                let mut top = vec![[0i32; COLS]; 6 * 64];
+                for (i, row) in rows[ROWS * COLS..at_pairs * COLS].chunks_exact(COLS).enumerate() {
+                    let m = &mut top[i / (64 * 144) * 64 + i % 64];
+                    m.iter_mut().zip(row).for_each(|(m, &x)| *m = (*m).max(sign * x as i8 as i32));
+                }
+                top
+            };
+            let neuron = |c: usize| c / (COLS / 2) * (H / 2) + c % (COLS / 2) + if right { COLS / 2 } else { 0 };
             // What a piece adds by all it could attack, by code (the colour, 0 or 8, plus pawn, knight, bishop, rook,
             // queen, king), square and column.
             let mut attacks = vec![vec![[0i32; COLS]; 64]; 16];
-            for (code, from) in FROM.iter().enumerate().filter(|(c, _)| c % 8 < 6) {
+            for (code, from) in FROM.iter().enumerate().filter(|(c, _)| c % 8 < 6 && !right) {
                 for (a, f) in from.iter().enumerate() {
                     // A ray holds one victim at most, and so does each other square.
                     let mut rays = std::collections::BTreeMap::<(i32, i32), [i32; COLS]>::new();
+                    // And a ray one triple.
+                    let mut behind = std::collections::BTreeMap::<(i32, i32), [i32; COLS]>::new();
                     for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
                         let (df, dr) = ((v % 8) as i32 - (a % 8) as i32, (v / 8) as i32 - (a / 8) as i32);
                         let far = matches!(code % 8, 2..=4);
@@ -1754,9 +2020,25 @@ mod tests {
                             let r = file_row(code, a, victim, v) * COLS;
                             ray.iter_mut().zip(&rows[r..r + COLS]).for_each(|(m, &x)| *m = (*m).max(sign * x as i8 as i32));
                         }
+                        if far && !through.is_empty() {
+                            let slider = (code >> 3) * 3 + (code & 7) - 2;
+                            let ray = behind.entry((df.signum(), dr.signum())).or_insert([0; COLS]);
+                            ray.iter_mut().zip(&through[slider * 64 + v]).for_each(|(m, &x)| *m = (*m).max(x));
+                        }
                     }
-                    for ray in rays.values() {
+                    for ray in rays.values().chain(behind.values()) {
                         attacks[code][a].iter_mut().zip(ray).for_each(|(s, x)| *s += x);
+                    }
+                }
+            }
+            // Half of what each of its pairs adds goes to a pawn: 15 at most, one on a square.
+            if right {
+                for (code, a, near) in pairs::tests::by_pawn(HAS.pairs) {
+                    for (c, s) in attacks[code][a].iter_mut().enumerate() {
+                        let most = |square: &Vec<usize>| square.iter().map(|&r| sign * rows[(at_pairs + r) * COLS + c] as i8 as i32).max().unwrap().max(0);
+                        let mut v: Vec<i32> = near.iter().map(most).collect();
+                        v.sort_unstable_by_key(|&x| -x);
+                        *s += (v.iter().take(15).sum::<i32>() + 1) / 2;
                     }
                 }
             }
@@ -1767,18 +2049,25 @@ mod tests {
                     for a in 0..64 {
                         let own = net.most_of_piece(&ft, kb, code, a, sign);
                         for (c, x) in by_piece[code][a].iter_mut().enumerate() {
-                            *x += own[c / (COLS / 2) * (H / 2) + c % (COLS / 2)];
+                            *x += own[neuron(c)];
                         }
                     }
                 }
                 for c in 0..COLS {
-                    let bias = sign * net.bias(c / (COLS / 2) * (H / 2) + c % (COLS / 2)) as i32;
+                    let bias = sign * net.bias(neuron(c)) as i32;
                     let mut by_square: Vec<i32> = (0..64)
                         .map(|a| (0..16).filter(|p| p % 8 < 6).map(|p| by_piece[p][a][c]).max().unwrap())
                         .collect();
                     by_square.sort_unstable_by_key(|&x| -x);
-                    let any = by_square[..32].iter().sum::<i32>();
-                    let mut game = 0;
+                    // Facts of files: on each, of either side no pawn or the facts that need one; the blocked pair needs both.
+                    let facts: i32 = if !hot::HAVE || right { 0 } else { (0..8).map(|f| {
+                        let w = |i: usize| sign * rows[(at_files + i * 8 + f) * COLS + c] as i8 as i32;
+                        let up = |i: &[usize]| i.iter().map(|&i| w(i).max(0)).sum::<i32>();
+                        let (own, foe) = (up(&[0, 2, 4]), up(&[1, 3, 5]));
+                        (w(6) + w(7)).max(w(6) + foe).max(own + w(7)).max(own + foe + up(&[8]))
+                    }).sum() };
+                    let any = by_square[..32].iter().sum::<i32>() + facts;
+                    let mut game = facts;
                     for colour in [0, 8] {
                         let mut more = Vec::new();
                         for (kind, first) in [(0, 0), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1)] {
@@ -1793,12 +2082,12 @@ mod tests {
                         more.sort_unstable_by_key(|&x| -x);
                         game += more[..8].iter().map(|&x| x.max(0)).sum::<i32>();
                     }
-                    loose = loose.max(bias + any);
-                    most = most.max(bias + any.min(game));
+                    loose[right as usize] = loose[right as usize].max(bias + any);
+                    most[right as usize] = most[right as usize].max(bias + any.min(game));
                 }
             }
         }
-        eprintln!("no lane can go beyond {most} of 32767 ({loose} with any 32 pieces)");
-        assert!(most <= 32767, "an accumulator lane could overflow ({most})");
+        eprintln!("no lane can go beyond {} of 32767 ({} with any 32 pieces); with pawn pairs, the other columns: {} ({})", most[0], loose[0], most[1], loose[1]);
+        assert!(most.iter().all(|&m| m <= 32767), "an accumulator lane could overflow ({most:?})");
     }
 }

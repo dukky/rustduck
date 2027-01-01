@@ -139,14 +139,13 @@ unsafe fn add_row<const ADD: bool, T: FtRow>(v: [int16x8_t; 2], r: *const i8) ->
     }
 }
 
-/// Lanes `o..o + 16` as the activation sees them: with the relations' part.
+/// Lanes `o..o + 16` as the activation sees them: with the relations' and the pawn pairs' part.
 #[inline(always)]
-unsafe fn plus(v: [int16x8_t; 2], rel: &Extra, o: usize) -> [int16x8_t; 2] {
-    // SAFETY: `Extra::at` leaves room for 16 lanes.
+unsafe fn plus(v: [int16x8_t; 2], rel: Adds, o: usize) -> [int16x8_t; 2] {
+    // SAFETY: `Adds::at` leaves room for 16 lanes.
     unsafe {
-        match Extra::at(o) {
-            Some(r) => {
-                let p = rel.0.as_ptr().add(r);
+        match rel.at(o) {
+            Some(p) => {
                 [vaddq_s16(v[0], vld1q_s16(p)), vaddq_s16(v[1], vld1q_s16(p.add(8)))]
             }
             None => v,
@@ -260,9 +259,9 @@ macro_rules! flavours {
     };
 }
 flavours!(update_pw, update_pw_mm, update_body, [DOT: bool, NA: usize, NS: usize],
-    (out: &mut [i16; H], src: &[i16; H], adds: &[&T], subs: &[&T], w: &OutW, rel: &Extra, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
+    (out: &mut [i16; H], src: &[i16; H], adds: &[&T], subs: &[&T], w: &OutW, rel: Adds, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
 flavours!(refresh_pw, refresh_pw_mm, refresh_body, [DOT: bool, ACT: bool],
-    (acc: &mut [i16; H], out: &mut [i16; H], adds: &[&T], subs: &[&T], w: &OutW, rel: &Extra, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
+    (acc: &mut [i16; H], out: &mut [i16; H], adds: &[&T], subs: &[&T], w: &OutW, rel: Adds, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize));
 
 /// `scalar::update_pw_t` for 8-bit rows (not `I10`), `NA` added and `NS`
 /// subtracted.
@@ -274,7 +273,7 @@ unsafe fn update_body<const MM: bool, const DOT: bool, const NA: usize, const NS
     adds: &[&T],
     subs: &[&T],
     w: &OutW,
-    rel: &Extra,
+    rel: Adds,
     x: &mut [u8],
     base: usize,
     nnz: &mut [u16; NNZ_BUF],
@@ -336,7 +335,7 @@ unsafe fn refresh_body<const MM: bool, const DOT: bool, const ACT: bool, T: FtRo
     adds: &[&T],
     subs: &[&T],
     w: &OutW,
-    rel: &Extra,
+    rel: Adds,
     x: &mut [u8],
     base: usize,
     nnz: &mut [u16; NNZ_BUF],
