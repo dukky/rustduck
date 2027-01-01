@@ -82,6 +82,7 @@ pub mod rel;
 mod remap;
 mod simd;
 pub mod stream;
+pub mod table;
 pub mod wide;
 pub mod teacher;
 
@@ -523,17 +524,23 @@ const LAYOUTS: [KingLayout; 13] = [
 
 impl KingLayout {
     fn by_name(name: &str) -> &'static KingLayout {
+        if let Some(path) = name.strip_prefix("file:") {
+            return table::layout(Path::new(path));
+        }
         LAYOUTS.iter().find(|l| l.name == name).unwrap_or_else(|| {
             let names: Vec<_> = LAYOUTS.iter().map(|l| l.name).collect();
             panic!("unknown --king-buckets {name} (one of {})", names.join(", "))
         })
     }
     fn id(&self) -> usize {
-        let i = LAYOUTS.iter().position(|l| l == self).unwrap();
+        let Some(i) = LAYOUTS.iter().position(|l| l == self) else { return 255 }; // `file:`
         if i < RETIRED_IDS.start { i } else { i + RETIRED_IDS.len() }
     }
     /// Feature blocks of 768 rows: king buckets x material bands.
     pub fn kb(&self) -> usize {
+        if self.experts == table::MARK {
+            return table::get().kb;
+        }
         if self.route.is_some() {
             let tables = [self.route, self.queen_route].into_iter().flatten();
             return *tables.flat_map(|r| r.blocks.iter().flatten()).max().unwrap() as usize + 1;
@@ -546,21 +553,21 @@ impl KingLayout {
     }
     /// Feature offset of the material band of a position with `pieces` pieces.
     #[inline]
-    pub fn band_base(&self, pieces: usize) -> u16 {
+    pub fn band_base(&self, pieces: usize) -> u32 {
         if self.experts <= 1 || self.per_side {
             return 0;
         }
         let band = (pieces.saturating_sub(2) * self.experts as usize / 32).min(self.experts as usize - 1);
-        (band * self.king_kb() * INPUTS) as u16
+        (band * self.king_kb() * INPUTS) as u32
     }
     /// Feature offset of the band of a perspective facing `npm` non-pawn
     /// material (per-side layouts only; 0 otherwise).
     #[inline]
-    pub fn side_band_base(&self, npm: usize) -> u16 {
+    pub fn side_band_base(&self, npm: usize) -> u32 {
         if !self.per_side {
             return 0;
         }
-        (side_band(npm) * self.king_kb() * INPUTS) as u16
+        (side_band(npm) * self.king_kb() * INPUTS) as u32
     }
     /// Block of a routed layout for a king on `ksq_rel` that faces `faced`
     /// (a sum of `FACED`); None for the other layouts.
@@ -574,9 +581,9 @@ impl KingLayout {
     /// Feature offset and square xor for a perspective whose own king is on
     /// `ksq_rel` (already in the perspective's orientation).
     #[inline]
-    fn ctx(&self, ksq_rel: u16) -> (u16, u16) {
+    fn ctx(&self, ksq_rel: u16) -> (u32, u16) {
         let flip = if self.mirror && ksq_rel & 7 >= 4 { 7 } else { 0 };
-        (self.buckets[ksq_rel as usize] as u16 * INPUTS as u16, flip)
+        (self.buckets[ksq_rel as usize] as u32 * INPUTS as u32, flip)
     }
 }
 
@@ -704,7 +711,7 @@ fn encode(line: &str) -> Option<Rec> {
 #[derive(Clone, Copy)]
 pub struct Sample {
     /// Feature indices per perspective (0 = side to move), `n` of each.
-    pub f: [[u16; 32]; 2],
+    pub f: [[u32; 32]; 2],
     pub n: usize,
     /// Output bucket.
     pub bucket: usize,
@@ -932,7 +939,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let flip = if mirror { 7u16 } else { 0 };
     let tmask = if rows_mode() & 1 != 0 { en_prise_mask(r) } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
-    let mut ctx = [(0u16, 0u16); 2];
+    let mut ctx = [(0u32, 0u16); 2];
     if kl.mirror || kl.kb() > 1 {
         let (mut occ, mut n) = (occ0, 0);
         let mut ksq = [0u16; 2]; // by colour: 0 = White
@@ -947,14 +954,23 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
             npm[(nib >> 3) as usize & 1] += FACED[(nib & 7).min(5) as usize] as usize;
             n += 1;
         }
-        let band = kl.band_base(n);
-        for (i, persp_black) in [stm_black, !stm_black].into_iter().enumerate() {
+        if kl.experts == table::MARK {
+            let t = table::get();
+            for (i, black) in [stm_black, !stm_black].into_iter().enumerate() {
+                let orient = if black { 56 } else { 0 };
+                let (own, foe) = (ksq[black as usize] ^ orient, ksq[!black as usize] ^ orient);
+                let fl = if own & 7 >= 4 { 7 } else { 0 };
+                ctx[i] = (t.block(r, own ^ fl, foe ^ fl, npm[black as usize], npm[!black as usize]) * INPUTS as u32, fl);
+            }
+        }
+        let band = if kl.experts == table::MARK { 0 } else { kl.band_base(n) };
+        for (i, persp_black) in [stm_black, !stm_black].into_iter().enumerate().take(if kl.experts == table::MARK { 0 } else { 2 }) {
             let k = ksq[persp_black as usize];
             let rel = if persp_black { k ^ 56 } else { k };
             let (base, flip) = kl.ctx(rel);
             let faced = npm[!persp_black as usize];
             if let Some(b) = kl.routed(rel, faced) {
-                ctx[i] = (b as u16 * INPUTS as u16, flip);
+                ctx[i] = (b as u32 * INPUTS as u32, flip);
                 continue;
             }
             // Per-side: the band of the material this perspective faces.
@@ -973,7 +989,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         for (i, persp_black) in [stm_black, !stm_black].into_iter().enumerate() {
             let side = if black == persp_black { 0 } else { 384 };
             let rel = if persp_black { sq ^ 56 } else { sq };
-            s.f[i][s.n] = ctx[i].0 + side + kind * 64 + (rel ^ ctx[i].1);
+            s.f[i][s.n] = ctx[i].0 + (side + kind * 64 + (rel ^ ctx[i].1)) as u32;
         }
         if tmask >> s.n & 1 == 1 && s.nt < MAX_EN_PRISE {
             s.t[s.nt] = threat_feature(black == stm_black, kind, sq, stm_black);
@@ -4066,7 +4082,7 @@ mod tests {
         assert!(s.f[1][..s.n].contains(&(3 * 768 + 5 * 64 + 3)));
         // Every feature of a perspective sits in that perspective's block.
         for (side, b) in [(0, 1u16), (1, 3)] {
-            assert!(s.f[side][..s.n].iter().all(|&f| f / 768 == b));
+            assert!(s.f[side][..s.n].iter().all(|&f| f / 768 == b as u32));
         }
         // kb4 (no mirror): Black king d7 -> oriented d2 -> bucket 2, no flip.
         let r = encode("8/3k4/8/8/8/8/8/4K3 b - - 0 1 | 0 | 0.5").unwrap();
@@ -4097,7 +4113,7 @@ mod tests {
                     for (i, pb) in [stm_black, !stm_black].into_iter().enumerate() {
                         let side = if (nib >> 3 == 1) == pb { 0 } else { 384 };
                         let rel = if pb { sq ^ 56 } else { sq };
-                        assert_eq!(a.f[i][n], side + (nib & 7) as u16 * 64 + rel);
+                        assert_eq!(a.f[i][n], (side + (nib & 7) as u16 * 64 + rel) as u32);
                     }
                     n += 1;
                 }
@@ -4256,7 +4272,7 @@ mod tests {
         // Experts: kb16m blocks per material band, bands by (pieces - 2) * 4 / 32.
         let e4 = KingLayout::by_name("kb16m-e4");
         assert_eq!((e4.kb(), e4.king_kb(), e4.buckets, e4.mirror), (64, 16, kb16m.buckets, true));
-        let block = (16 * INPUTS) as u16;
+        let block = (16 * INPUTS) as u32;
         assert_eq!([2, 9, 10, 17, 18, 25, 26, 32].map(|n| e4.band_base(n)), [0, 0, block, block, 2 * block, 2 * block, 3 * block, 3 * block]);
         assert_eq!(kb16m.band_base(32), 0);
         let e2 = KingLayout::by_name("kb16m-e2");
@@ -4339,7 +4355,7 @@ mod tests {
                     let r = &ROUTE_KB64_L5;
                     let block = r.blocks[r.bands[npm[p]] as usize][ksq[p]] as u16;
                     for i in 0..a.n {
-                        assert_eq!(a.f[p][i], block * INPUTS as u16 + b.f[p][i] % INPUTS as u16, "{fen}");
+                        assert_eq!(a.f[p][i], block as u32 * INPUTS as u32 + b.f[p][i] % INPUTS as u32, "{fen}");
                     }
                 }
             }
@@ -4366,7 +4382,7 @@ mod tests {
             for mirror in [false, true] {
                 let (a, p) = (decode(&rec, 0.0, 8, mirror, q4), decode(&rec, 0.0, 8, mirror, kb16m));
                 for (side, band) in [(0, b0), (1, b1)] {
-                    assert!((0..a.n).all(|i| a.f[side][i] == p.f[side][i] + band * (16 * INPUTS) as u16), "{fen} side {side}");
+                    assert!((0..a.n).all(|i| a.f[side][i] == p.f[side][i] + band as u32 * (16 * INPUTS) as u32), "{fen} side {side}");
                 }
             }
         }
@@ -4454,7 +4470,7 @@ mod tests {
     fn per_side_bands_decode() {
         let s4 = KingLayout::by_name("kb16m-s4");
         let kb16m = KingLayout::by_name("kb16m");
-        let block = (16 * INPUTS) as u16;
+        let block = (16 * INPUTS) as u32;
         // (fen, band of the side to move's perspective, band of the other).
         let cases = [
             // Full sets: both face 31.
@@ -4477,7 +4493,7 @@ mod tests {
                     // Same king-bucket features, shifted by each perspective's own band.
                     assert_eq!(a.f[0][i], p.f[0][i] + b0 * block, "{fen} stm");
                     assert_eq!(a.f[1][i], p.f[1][i] + b1 * block, "{fen} other");
-                    assert!(a.f[0][i] < 64 * INPUTS as u16 && a.f[1][i] < 64 * INPUTS as u16);
+                    assert!(a.f[0][i] < 64 * INPUTS as u32 && a.f[1][i] < 64 * INPUTS as u32);
                 }
             }
         }

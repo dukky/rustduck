@@ -41,7 +41,9 @@ pub fn remap_rows(ft: &[f32], h: usize, from: &KingLayout, to: &KingLayout, recs
         let (block, feature) = (row / INPUTS, row % INPUTS);
         let prior = &blocks[block * nf..][..nf];
         let seen: f64 = prior.iter().sum();
-        assert!(seen > 0.0, "block {block} of {} has no position in the sample", to.name);
+        if seen == 0.0 {
+            continue; // rows of zeros: no position of the sample is there
+        }
         let c = &rows[row * nf..][..nf];
         let n = c.iter().sum::<f64>() + PRIOR;
         for old in 0..nf {
@@ -86,7 +88,7 @@ pub fn cmd_remap(args: &[String]) {
     let mut q = remap_rows(&p[..sh.ft_b()], sh.h, from, to, &recs);
     q.extend_from_slice(&p[sh.ft_b()..]);
     let bytes = quantize(&q, Shape { kb: to.kb(), ..sh });
-    std::fs::write(&out, &bytes).unwrap();
+    write_net(&out, &bytes, Shape { kb: to.kb(), ..sh });
     println!("wrote {} ({} bytes)", out.display(), bytes.len());
 }
 

@@ -56,7 +56,7 @@ const ADAM_SPLIT: usize = 8;
 /// Accumulator buffers (sub-batches in flight).
 const NACC: usize = 3;
 /// Largest king-bucket count (one bucket per square).
-const MAX_KB: usize = 64;
+const MAX_KB: usize = 256;
 
 /// Writes FT-copy line `w` (`TB` floats) at element `idx` of the copy:
 /// f32, or with `half` packed fp16 (round to nearest even).
@@ -848,7 +848,7 @@ struct BwdArgs<'a> {
 /// Bias + active rows for one `TW`-column tile, in registers. `tile` is
 /// row 0 of the tile in the tile-major FT copy, `bias` the tile's bias.
 #[inline(always)]
-unsafe fn fwd_tile<V: Simd, const TW: usize, const HALF: bool>(tile: *const f32, bias: *const f32, feats: &[u16], out: *mut f32) {
+unsafe fn fwd_tile<V: Simd, const TW: usize, const HALF: bool>(tile: *const f32, bias: *const f32, feats: &[u32], out: *mut f32) {
     let n = TW / V::W;
     let mut r = [V::zero(); 16];
     for (k, x) in r[..n].iter_mut().enumerate() {
