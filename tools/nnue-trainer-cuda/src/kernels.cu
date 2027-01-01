@@ -1506,3 +1506,242 @@ extern "C" __global__ void to_half(const float *src, __half *dst, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) dst[i] = __float2half_rn(src[i]);
 }
+
+// ---------------------------------------------------------------- all pairs (--ap, nnue_trainer::allpairs)
+
+// A "pair" below is a (sample, side), as elsewhere: k = 2 j + side. A "row" is a fact (man, man, men between), wd = 2 C floats
+// on the columns at .. at + C of each half. Nothing about the facts crosses the bus except `off` (how many each pair has,
+// which follows from its numbers of men and of pawns). Steps of a batch:
+//   ap_list     each pair's rows into list[off[k] ..]; counts them by row (cnt)
+//   ap_scan1-3  start[row], and used[u] = (row, start) for the rows that occur, one entry past the end; bs = sums of 1,024 rows
+//   ap_scatter  occ[start[row] ..] = the pairs that have the row (in any order); leaves cnt at zero
+//   ap_merge    w[row] = own + group row, in half precision, for the rows that occur
+//   ap_forward  acc += the sums
+//   ap_step     each row's slope and Adam step; ap_group the same for the groups
+// The order within `occ` is left to chance, so slopes are summed as 64-bit integers: the sum does not depend on it, and a
+// run gives the same bytes again. There are no float atomics here either.
+#define AP_NONE 0xffffffffu
+#define AP_Q 67108864.0f        // 2^26: units of a slope
+#define AP_BOX (127.0f / 255.0f)
+__device__ __forceinline__ int ap_col(int c, int C, int at, int H) { return c < C ? at + c : H / 2 + at + c - C; }
+
+// One warp a pair, four pairs a block. Men with the pawns last; thread i takes man i (no pawn) with every later one.
+extern "C" __global__ void ap_list(const GSample *ss, const uint32_t *off, int npairs, const unsigned long long *between,
+                                   const uint32_t *rowof, uint32_t *list, uint32_t *cnt) {
+    int w = threadIdx.x / 32, t = threadIdx.x % 32, k = blockIdx.x * 4 + w;
+    __shared__ uint16_t men[4][32];
+    bool on = k < npairs;
+    uint32_t lo = 0, hi = 0, q = 0;
+    int n = 0, me = 0;
+    if (on) {
+        const GSample &s = ss[k / 2];
+        n = s.n;
+        bool here = t < n;
+        int f = here ? s.f[k % 2][t] % INPUTS : 0;
+        bool pawn = here && f % 384 < 64;
+        uint32_t a = __ballot_sync(0xffffffffu, here && !pawn), b = __ballot_sync(0xffffffffu, pawn);
+        q = __popc(a);
+        uint32_t below = (1u << t) - 1u;
+        if (here) men[w][pawn ? q + __popc(b & below) : __popc(a & below)] = (uint16_t)f;
+        lo = here && f % 64 < 32 ? 1u << (f % 32) : 0u;
+        hi = here && f % 64 >= 32 ? 1u << (f % 32) : 0u;
+        for (int o = 16; o; o >>= 1) {
+            lo |= __shfl_xor_sync(0xffffffffu, lo, o);
+            hi |= __shfl_xor_sync(0xffffffffu, hi, o);
+        }
+    }
+    __syncthreads();
+    if (!on || t >= (int)q) return;
+    me = men[w][t];
+    uint32_t at = off[k] + t * n - t * (t + 1) / 2;
+    for (int j = t + 1; j < n; j++, at++) {
+        int o = men[w][j], a = min(me, o), b = max(me, o);
+        unsigned long long m = __ldg(between + (a % 64) * 64 + b % 64);
+        int c = __popc((uint32_t)m & lo) + __popc((uint32_t)(m >> 32) & hi);
+        uint32_t id = 3u * (a * (2 * INPUTS - 1 - a) / 2 + b - a - 1) + min(c, 2);
+        uint32_t r = rowof ? __ldg(rowof + id) : id;
+        list[at] = r;
+        if (r != AP_NONE) atomicAdd(cnt + r, 1u);
+    }
+}
+
+extern "C" __global__ void ap_scan1(const uint32_t *cnt, int rows, uint32_t *bs) {
+    __shared__ uint32_t s[2][8];
+    int w = threadIdx.x / 32;
+    uint32_t c = 0, u = 0;
+    for (int i = 0; i < 4; i++) {
+        int r = blockIdx.x * 1024 + threadIdx.x * 4 + i;
+        uint32_t x = r < rows ? cnt[r] : 0;
+        c += x;
+        u += x > 0;
+    }
+    for (int o = 16; o; o >>= 1) {
+        c += __shfl_xor_sync(0xffffffffu, c, o);
+        u += __shfl_xor_sync(0xffffffffu, u, o);
+    }
+    if (threadIdx.x % 32 == 0) { s[0][w] = c; s[1][w] = u; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        for (int i = 1; i < 8; i++) { s[0][0] += s[0][i]; s[1][0] += s[1][i]; }
+        bs[2 * blockIdx.x] = s[0][0];
+        bs[2 * blockIdx.x + 1] = s[1][0];
+    }
+}
+// One thread: sums before each block, the totals behind them, and the entry that ends `used`.
+extern "C" __global__ void ap_scan2(uint32_t *bs, int blocks, uint2 *used) {
+    uint32_t c = 0, u = 0;
+    for (int b = 0; b < blocks; b++) {
+        uint32_t x = bs[2 * b], y = bs[2 * b + 1];
+        bs[2 * b] = c;
+        bs[2 * b + 1] = u;
+        c += x;
+        u += y;
+    }
+    bs[2 * blocks] = c;
+    bs[2 * blocks + 1] = u;
+    used[u] = make_uint2(0u, c);
+}
+extern "C" __global__ void ap_scan3(const uint32_t *cnt, int rows, const uint32_t *bs, uint32_t *start, uint2 *used) {
+    __shared__ uint32_t s[2][2][257];
+    int t = threadIdx.x;
+    uint32_t x[4], c = 0, u = 0;
+#pragma unroll
+    for (int i = 0; i < 4; i++) {
+        int r = blockIdx.x * 1024 + t * 4 + i;
+        x[i] = r < rows ? cnt[r] : 0;
+        c += x[i];
+        u += x[i] > 0;
+    }
+    // Sums before each thread: shifted by one, then doubling.
+    if (t == 0) s[0][0][0] = s[0][1][0] = 0;
+    s[0][0][t + 1] = c;
+    s[0][1][t + 1] = u;
+    __syncthreads();
+    int from = 0;
+    for (int d = 1; d < 256; d *= 2) {
+        uint32_t a = s[from][0][t] + (t >= d ? s[from][0][t - d] : 0), b = s[from][1][t] + (t >= d ? s[from][1][t - d] : 0);
+        s[1 - from][0][t] = a;
+        s[1 - from][1][t] = b;
+        from = 1 - from;
+        __syncthreads();
+    }
+    c = bs[2 * blockIdx.x] + s[from][0][t];
+    u = bs[2 * blockIdx.x + 1] + s[from][1][t];
+#pragma unroll
+    for (int i = 0; i < 4; i++) {
+        int r = blockIdx.x * 1024 + t * 4 + i;
+        if (x[i]) {
+            start[r] = c;
+            used[u++] = make_uint2((uint32_t)r, c);
+        }
+        c += x[i];
+    }
+}
+extern "C" __global__ void ap_scatter(const uint32_t *off, int npairs, const uint32_t *list, uint32_t *cnt, const uint32_t *start, uint32_t *occ) {
+    int k = blockIdx.x * 4 + threadIdx.x / 32;
+    if (k >= npairs) return;
+    for (uint32_t i = off[k] + threadIdx.x % 32, e = off[k + 1]; i < e; i += 32) {
+        uint32_t r = list[i];
+        if (r != AP_NONE) occ[start[r] + atomicSub(cnt + r, 1u) - 1u] = (uint32_t)k;
+    }
+}
+// The number of rows that occur is known on the card only: blocks past the end do nothing. nu = the two totals of ap_scan2.
+extern "C" __global__ void ap_merge(const uint32_t *nu, const uint2 *used, const float *p, const uint32_t *grp, const float *s, __half *w, int wd) {
+    uint32_t i = blockIdx.x * 256 + threadIdx.x, u = i / wd, c = i % wd;
+    if (u >= nu[1]) return;
+    size_t r = used[u].x;
+    float x = p[r * wd + c];
+    if (grp) x = fminf(fmaxf(x + s[(size_t)grp[r] * wd + c], -AP_BOX), AP_BOX);
+    w[r * wd + c] = __float2half_rn(x);
+}
+// wd / 4 threads a pair, four columns each.
+extern "C" __global__ void ap_forward(const uint32_t *off, int npairs, const uint32_t *list, const __half *w, float *acc, int H, int C, int at) {
+    int i = blockIdx.x * 256 + threadIdx.x, per = C / 2, k = i / per, c = i % per * 4, wd = 2 * C;
+    if (k >= npairs) return;
+    float4 a = make_float4(0.f, 0.f, 0.f, 0.f);
+    uint32_t x = off[k], e = off[k + 1];
+    for (; x < e; x += 4) {
+        float4 v[4];
+#pragma unroll
+        for (int u = 0; u < 4; u++) {
+            uint32_t r = x + u < e ? __ldg(list + x + u) : AP_NONE;
+            v[u] = r != AP_NONE ? row4(w, (size_t)r * wd + c) : make_float4(0.f, 0.f, 0.f, 0.f);
+        }
+#pragma unroll
+        for (int u = 0; u < 4; u++) { a.x += v[u].x; a.y += v[u].y; a.z += v[u].z; a.w += v[u].w; }
+    }
+    float *d = acc + (size_t)k * H + ap_col(c, C, at, H);
+    d[0] += a.x; d[1] += a.y; d[2] += a.z; d[3] += a.w;
+}
+// Adam with the row's own count of steps n (allpairs.rs `adam`).
+__device__ __forceinline__ float ap_adam(float p, float &m, float &v, float g, uint32_t n, float lr) {
+    float k = (float)min(n, 1u << 20), c1 = 1.0f - powf(0.9f, k), c2 = 1.0f - powf(0.999f, k);
+    m = 0.9f * m + 0.1f * g;
+    v = 0.999f * v + 0.001f * g * g;
+    return fminf(fmaxf(p - lr * (m / c1) / (sqrtf(v / c2) + 1e-8f), -AP_BOX), AP_BOX);
+}
+extern "C" __global__ void ap_step(const uint32_t *nu, const uint2 *used, const uint32_t *occ, const float *dacc, float *p, float *m, float *v,
+                                   uint32_t *n, const uint32_t *grp, const float *s, float *g, uint32_t *stamp, uint32_t step, float lr, float inv,
+                                   int H, int C, int at) {
+    int wd = 2 * C;
+    uint32_t i = blockIdx.x * 256 + threadIdx.x, u = i / wd, c = i % wd;
+    bool on = u < nu[1];
+    uint32_t r = 0, x = 0, e = 0, k = 0;
+    if (on) {
+        r = used[u].x;
+        x = used[u].y;
+        e = used[u + 1].y;
+        k = n[r] + 1;
+    }
+    __syncthreads();        // every column has read the old count
+    if (!on) return;
+    if (c == 0) {
+        n[r] = k;
+        stamp[r] = step;
+    }
+    const float *d = dacc + ap_col(c, C, at, H);
+    long long sum = 0;
+    for (; x + 4 <= e; x += 4) {
+        float y[4];
+#pragma unroll
+        for (int j = 0; j < 4; j++) y[j] = __ldg(d + (size_t)__ldg(occ + x + j) * H);
+#pragma unroll
+        for (int j = 0; j < 4; j++) sum += __float2int_rn(y[j] * AP_Q);
+    }
+    for (; x < e; x++) sum += __float2int_rn(d[(size_t)occ[x] * H] * AP_Q);
+    float gr = __ll2float_rn(sum) * (inv / AP_Q);
+    size_t q = (size_t)r * wd + c;
+    float mm = m[q], vv = v[q], pp = ap_adam(p[q], mm, vv, gr, k, lr);
+    if (grp) {
+        float z = s[(size_t)grp[r] * wd + c];
+        pp = fminf(fmaxf(pp + z, -AP_BOX), AP_BOX) - z;
+        g[q] = gr;
+    }
+    p[q] = pp;
+    m[q] = mm;
+    v[q] = vv;
+}
+// gl[x] = (group, its first member in gm), one entry past the end. Members in a fixed order.
+extern "C" __global__ void ap_group(const uint2 *gl, int ng, const uint32_t *gm, const uint32_t *stamp, uint32_t step, const float *g, float *p,
+                                    float *m, float *v, uint32_t *n, float lr, int wd) {
+    uint32_t i = blockIdx.x * 256 + threadIdx.x, u = i / wd, c = i % wd, k = 0;
+    bool on = u < (uint32_t)ng, any = false;
+    float sum = 0.0f;
+    if (on) {
+        for (uint32_t x = gl[u].y, e = gl[u + 1].y; x < e; x++) {
+            uint32_t r = gm[x];
+            if (stamp[r] != step) continue;
+            any = true;
+            sum += g[(size_t)r * wd + c];
+        }
+        k = n[gl[u].x] + 1;
+    }
+    __syncthreads();
+    if (!any) return;
+    size_t r = gl[u].x, q = r * wd + c;
+    if (c == 0) n[r] = k;
+    float mm = m[q], vv = v[q];
+    p[q] = ap_adam(p[q], mm, vv, sum, k, lr);
+    m[q] = mm;
+    v[q] = vv;
+}

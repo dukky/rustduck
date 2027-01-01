@@ -3343,9 +3343,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     merge_factor(&p, sh, fac, &mut merged);
                 }
                 let pm = if fac.on() { &merged[..] } else { &p[..] };
-                if gpu.is_none() {
-                    allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
-                }
+                allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);

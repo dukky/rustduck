@@ -28,7 +28,7 @@ pub const IDS: usize = 3 * (MEN * (MEN - 1) / 2);
 pub const GROUPS: usize = 12 * 12 * 225 * 3;
 /// Most facts of a position for one side.
 pub const MOST: usize = 496;
-const BOX: f32 = 127.0 / QA;
+pub const BOX: f32 = 127.0 / QA;
 const NONE: u32 = u32::MAX;
 
 #[inline(always)]
@@ -53,7 +53,7 @@ fn group(a: usize, b: usize, class: usize) -> usize {
     (((a / 64) * 12 + b / 64) * 225 + dr * 15 + df) * 3 + class
 }
 /// Strictly between two squares of a line, or nothing.
-static BETWEEN: [[u64; 64]; 64] = {
+pub static BETWEEN: [[u64; 64]; 64] = {
     let mut t = [[0u64; 64]; 64];
     let mut a = 0;
     while a < 64 {
@@ -123,6 +123,15 @@ pub struct Opt {
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
 static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, lambda: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
+impl Opt {
+    pub fn twin(&self) -> bool {
+        self.twin.is_some()
+    }
+    /// Id -> row, `u32::MAX` for none.
+    pub fn rows(&self) -> &[u32] {
+        &self.row
+    }
+}
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -258,7 +267,7 @@ pub fn groups() -> &'static [u32] {
 }
 
 /// Rows of both sides of a record.
-fn rows_of(r: &Rec, out: &mut [[u32; MOST]; 2]) -> [usize; 2] {
+pub fn rows_of(r: &Rec, out: &mut [[u32; MOST]; 2]) -> [usize; 2] {
     let o = opt();
     let r = o.twin.as_ref().map_or(r, |t| t.of(r));
     let mut n = [0; 2];
@@ -623,6 +632,23 @@ fn path(net: &Path) -> std::path::PathBuf {
     let mut s = net.as_os_str().to_owned();
     s.push(".ap");
     s.into()
+}
+/// For the CUDA trainer: the rows to start from; what it has trained; one step of a row, for its checks.
+pub fn start_rows() -> &'static [f32] {
+    // SAFETY: see `state`.
+    unsafe { &state().own.w }
+}
+pub fn put(w: Vec<f32>, n: Vec<u32>, group: Option<Vec<f32>>) {
+    // SAFETY: see `state`.
+    let st = unsafe { state() };
+    (st.own.w, st.own.n) = (w, n);
+    if let (Some(g), Some(w)) = (&mut st.grp, group) {
+        g.w = w;
+    }
+}
+pub fn adam_once(lr: f32, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, g: &[f32], with: Option<&[f32]>) {
+    // SAFETY: slices of one length.
+    unsafe { adam(&Hyper { lr, step: 0 }, w, m, v, n, &mut 0, g, 0.0, with) }
 }
 /// Rounds the rows as a file holds them, for `value`, and writes `<net>.ap` if a name is given.
 pub fn export(net: Option<&Path>) {

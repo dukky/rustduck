@@ -9,6 +9,7 @@
 
 use nnue_trainer::batch::{par_units, BatchTrainer, Pool};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+mod ap;
 use nnue_trainer::{decode, pairs, rel, threats_on, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS, MAX_THREATS, THREAT_FEATURES};
 use std::ffi::{c_void, CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -410,6 +411,8 @@ struct Kernels {
 }
 
 struct GpuTrainer {
+    /// --ap: all pairs of men.
+    ap: Option<ap::Ap>,
     sh: Shape,
     fl: usize,
     wd_active: bool,
@@ -603,6 +606,10 @@ impl GpuTrainer {
             (s2, fork, join)
         });
         GpuTrainer {
+            ap: nnue_trainer::allpairs::on().then(|| {
+                assert!(pairs::on() && (h / 4) % 32 == 0 && std::env::var_os("NNUE_CUDA_NO_F2").is_none(), "--ap needs --pawn-pairs and forward2");
+                ap::Ap::new(&get, b)
+            }),
             sh,
             fl: cfg.fl,
             wd_active: cfg.wd_active,
@@ -1269,6 +1276,9 @@ impl Backend for GpuTrainer {
         if let Some(r) = sl.rel.as_ref() {
             r.up(n, cs);
         }
+        if let Some(a) = self.ap.as_mut() {
+            a.prepare(si, &sl.hs.slice()[..n], cs);
+        }
         ck(unsafe { cuEventRecord(sl.copied, cs) }, "event record");
         ck(unsafe { cuStreamWaitEvent(st, sl.copied, 0) }, "wait event");
 
@@ -1373,6 +1383,10 @@ impl Backend for GpuTrainer {
                 r.check_forward(x, &self.acc, n, h);
             }
         }
+        let before = self.ap.as_mut().and_then(|a| a.forward(si, sl.ss.ptr, n, &self.acc, h, st));
+        if let (Some(a), Some(b)) = (&self.ap, &before) {
+            a.check_forward(b.as_ref(), recs, &self.acc, h, st);
+        }
         launch(fwd, (n as u32, 1), fthreads as u32, st, &fargs);
         mark(2);
         if grouped {
@@ -1427,6 +1441,12 @@ impl Backend for GpuTrainer {
             if rel_check(opt.step) {
                 ck(unsafe { cuStreamSynchronize(st) }, "sync");
                 r.check_backward(x, &self.dacc, n, h);
+            }
+        }
+        if let Some(a) = &self.ap {
+            a.back(si, n, &self.dacc, h, lr, st);
+            if let Some(b) = before {
+                a.check_back(b, recs, &self.dacc, h, lr, st);
             }
         }
         launch(k.plan_csr, (nr as u32, 1), 256, st, &[P(sl.ss.ptr), P(sl.pairs.ptr), P(sl.rs.ptr), P(sl.rb.ptr), P(self.csr.ptr)]);
@@ -1544,6 +1564,9 @@ impl Backend for GpuTrainer {
             }
         }
         ck(unsafe { cuStreamSynchronize(self.stream) }, "sync");
+        if let Some(a) = &self.ap {
+            a.export(self.stream);
+        }
         let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());
         if let Some(r) = &self.rel {
             r.p.down_at(0, &mut p[ro..n]);
