@@ -84,6 +84,8 @@ pub fn rows() -> usize {
         _ if opt().small => 0,
         // The first set alone: the file holds no rows that nothing uses.
         1 => FILES,
+        // Nor those of `ctrl`, the last ones.
+        s if s & 16 == 0 => ROWS - CTRL,
         _ => ROWS,
     }
 }
@@ -172,13 +174,19 @@ pub fn each(sets: u8, bb: &[[u64; 6]; 2], mut f: impl FnMut(usize)) {
     for c in 0..2 {
         hit[c][0] = pawn_attacks(bb[c][0], c == 1);
     }
+    // Of one kind no more than three with the same number of squares count: the engine keeps as many.
+    let mut same = [0u8; MOB];
     for c in 0..2 {
         for k in 1..6 {
             bits(bb[c][k], |s| {
                 let a = attacks(k, s, occ);
                 hit[c][k] |= a;
                 if sets & 4 != 0 && k < 5 {
-                    f(FILES + KING + c * 128 + (k - 1) * 32 + (a & !side[c] & !hit[1 - c][0]).count_ones() as usize);
+                    let x = c * 128 + (k - 1) * 32 + (a & !side[c] & !hit[1 - c][0]).count_ones() as usize;
+                    same[x] += 1;
+                    if same[x] <= 3 {
+                        f(FILES + KING + x);
+                    }
                 }
             });
         }

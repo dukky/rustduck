@@ -57,7 +57,7 @@ fn point(net: &Network, b: &Board) -> String {
     let mut acc = st.current();
     if net.rel.is_some() {
         let r = st.rel.borrow();
-        let more = super::pairs::from_scratch(net.pairs(), b);
+        let more = crate::rel::men::with(super::pairs::from_scratch(net.pairs(), b), net.rel.as_ref().unwrap(), b);
         acc.v = [0, 1].map(|p| super::Adds::of(&r.sums(st.top)[p], &more[p]).plus(&acc.v[p]));
     }
     let stm = b.side_to_move as usize;

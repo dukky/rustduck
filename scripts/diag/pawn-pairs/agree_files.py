@@ -11,7 +11,7 @@ Controls: each kind of row must move the scores (else nothing was tested), and t
 import argparse, os, shutil, subprocess, sys
 
 ap = argparse.ArgumentParser()
-ap.add_argument("work"); ap.add_argument("--side", choices=("right", "left"), default="right"); ap.add_argument("--n", type=int, default=20000); ap.add_argument("--cols", default="64"); ap.add_argument("--only", help="one of zeros, pairs, facts, both (for faults planted on purpose)")
+ap.add_argument("work"); ap.add_argument("--side", choices=("right", "left"), default="right"); ap.add_argument("--n", type=int, default=20000); ap.add_argument("--cols", default="64"); ap.add_argument("--pieces", action="store_true", help="with the facts of pieces as well (--hot files,king,mob,loose), on the same columns"); ap.add_argument("--only", help="one of zeros, pairs, facts, both (for faults planted on purpose)")
 a = ap.parse_args()
 work, T = os.path.abspath(a.work), os.environ["CARGO_TARGET_DIR"]
 os.makedirs(work, exist_ok=True)
@@ -21,11 +21,12 @@ def run(cmd, **env):
     return r.stdout
 run(["cargo", "build", "--release", "--manifest-path", "tools/nnue-trainer/Cargo.toml"])
 OTHER = {"right": "left", "left": "right"}[a.side]
-def make(out, pairs, files, trainer):
-    run([sys.executable, "scripts/diag/pawn-pairs/make_net.py", out, "--set", "near", "--cols", a.cols, "--most", str(pairs), "--files", str(files), "--files-side", a.side, *(["--trainer"] if trainer else [])])
+if a.pieces: assert a.side == "right"
+def make(out, pairs, files, pieces, trainer):
+    run([sys.executable, "scripts/diag/pawn-pairs/make_net.py", out, "--set", "near", "--cols", a.cols, "--most", str(pairs), "--files", str(files), "--files-side", a.side, *(["--pieces", str(pieces)] if a.pieces else []), *(["--trainer"] if trainer else [])])
 def theirs(fens, side):
     out = run([f"{T}/release/nnue-trainer", "fen-eval", "--net", f"{work}/trainer.bin", "--fens", fens, "--head", "pairwise-skip", "--buckets", "8", "--king-buckets", "kb64-a", "--rel", "full", "--rel-width", "512",
-               "--pawn-pairs", "near", "--pair-cols", a.cols, "--hot", "files", "--hot-side", side])
+               "--pawn-pairs", "near", "--pair-cols", a.cols, "--hot", "files,king,mob,loose" if a.pieces else "files", "--hot-side", side])
     return [float(x.rsplit("|", 1)[1]) for x in out.splitlines() if "|" in x]
 def far(x, y):
     d = [abs(p - q) for p, q in zip(x, y) if abs(p) < 19990]
@@ -48,10 +49,11 @@ def covered(fens):
           f"{old} structures met again after 1,000 others; {sum(f.split()[3] != '-' for f in fens)} with en passant")
 kept, bad, value = [f"{work}/committed.{n}" for n in ("nnue", "rel")], [], {}
 # The nets are made before any is put in place: make_net reads the embedded one.
-CASES = {"zeros": (0, 0), "pairs": (40, 0), "facts": (0, 60), "both": (40, 60)}
+CASES = {"zeros": (0, 0, 0), "pairs": (40, 0, 0), "facts": (0, 60, 0), "both": (40, 60, 0)}
+if a.pieces: CASES = {"zeros": (0, 0, 0), "pieces": (0, 0, 60), "both": (40, 60, 60)}
 if a.only: CASES = {a.only: CASES[a.only]}
-for name, (p, f) in CASES.items():
-    make(f"{work}/{name}.bin", p, f, False); make(f"{work}/{name}-t.bin", p, f, True)
+for name, c in CASES.items():
+    make(f"{work}/{name}.bin", *c, False); make(f"{work}/{name}-t.bin", *c, True)
 for src, to in zip(("net/nnue.bin", "net/rel.bin"), kept): shutil.copyfile(src, to)
 try:
     open("net/rel.bin", "wb").close()
@@ -76,7 +78,7 @@ try:
             if m[0] < 5: bad.append("wrong side not seen")
 finally:
     for src, to in zip(("net/nnue.bin", "net/rel.bin"), kept): shutil.copyfile(to, src)
-for x, y in (("zeros", "pairs"), ("zeros", "facts"), ("pairs", "both"), ("facts", "both")) if not a.only else ():
+for x, y in () if a.only else (("zeros", "pieces"), ("pieces", "both")) if a.pieces else (("zeros", "pairs"), ("zeros", "facts"), ("pairs", "both"), ("facts", "both")):
     assert value[x][0] == value[y][0], "other positions"
     m = far(value[x][1], value[y][1])[0]
     print(f"{x} -> {y}: the rows move the score by {m:.0f} cp on average")

@@ -38,6 +38,7 @@ use crate::nnue::H;
 use crate::Piece;
 
 pub(crate) mod hot;
+pub(crate) mod men;
 
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
@@ -106,20 +107,21 @@ pub(crate) const fn is_rows(b: &[u8]) -> bool {
 }
 
 /// The kinds of rows in a file, in its order, the relations' first: through one blocker (`xray`), so many for pawn pairs
-/// (`pairs`), the facts of files (`hot`).
+/// (`pairs`), the facts of files (`hot`), those of pieces (`men`, only with those of files).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Kinds {
     xray: bool,
     pairs: usize,
     files: bool,
+    pieces: bool,
 }
 
 /// What a file with this many rows holds: each combination has a number of its own.
 const fn kinds(rows: usize) -> Option<Kinds> {
     let mut i = 0;
-    while i < 12 {
-        let k = Kinds { xray: i & 1 == 1, files: i & 2 == 2, pairs: [0, pairs::PAIRS[0], pairs::PAIRS[1]][i / 4] };
-        if rows == ROWS + k.before_pairs() + k.pairs + if k.files { hot::FILES } else { 0 } {
+    while i < 18 {
+        let k = Kinds { xray: i & 1 == 1, files: i / 2 % 3 > 0, pieces: i / 2 % 3 == 2, pairs: [0, pairs::PAIRS[0], pairs::PAIRS[1]][i / 6] };
+        if rows == ROWS + k.before_pairs() + k.pairs + if k.files { hot::FILES } else { 0 } + if k.pieces { men::ROWS } else { 0 } {
             return Some(k);
         }
         i += 1;
@@ -340,6 +342,8 @@ pub(crate) struct Rows {
     xray: Option<xray::Triples>,
     /// Those of the pawn pairs, if the net has them.
     pub(crate) pairs: Option<pairs::Pairs>,
+    /// Those for the facts of pieces, if the net has them.
+    pub(crate) men: Option<men::Table>,
     /// Those that feed the first layer.
     pub(crate) direct: Option<Box<direct::Direct>>,
 }
@@ -382,7 +386,7 @@ impl Rows {
             return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows alone or with those of other inputs", b.len()));
         }
         let has = kinds(rows).unwrap();
-        for (missing, what) in [(has.files && !hot::HAVE && !pairs::FACTS, "the facts of files"), (has.xray && !xray::ON, "inputs through one blocker")] {
+        for (missing, what) in [(has.files && !hot::HAVE && !pairs::FACTS, "the facts of files"), (has.xray && !xray::ON, "inputs through one blocker"), (has.pieces && !men::ON, "the facts of pieces")] {
             if missing {
                 return Err(format!("this engine was built without {what}, which the net has: build it with this net (make EVALFILE=...)"));
             }
@@ -477,11 +481,12 @@ impl Rows {
         let pairs = if has.pairs == 0 {
             None
         } else if pairs::ON {
-            Some(pairs::Pairs::from_bytes(&b[(ROWS + has.before_pairs()) * COLS..][..(has.pairs + if pairs::FACTS && has.files { hot::FILES } else { 0 }) * COLS], has.pairs, slot)?)
+            Some(pairs::Pairs::from_bytes(&b[(ROWS + has.before_pairs()) * COLS..][..(has.pairs + if pairs::FACTS && has.files { hot::FILES } else { 0 }) * COLS], has.pairs, slot_ref)?)
         } else {
             return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
         };
-        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray, pairs, direct })
+        let men = if has.pieces { Some(men::Table::from_bytes(&b[(ROWS + has.before_pairs() + has.pairs + hot::FILES) * COLS..], slot_ref)?) } else { None };
+        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray, pairs, men, direct })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -774,15 +779,16 @@ struct Seen {
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
     hot: hot::Facts,
+    men: men::Bits,
     /// Bishops, rooks and queens, for the same nets.
     sliders: u64,
 }
 
 // The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
-const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
+const _: () = assert!(hot::SETS > 1 || men::ON || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
+    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, men: men::NONE, sliders: 0 };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -792,10 +798,12 @@ struct Ply {
     sum: [Extra; 2],
     seen: [Seen; 2],
     last: usize,
+    /// Those of the facts of pieces.
+    men: men::Sums,
 }
 
 impl Ply {
-    const EMPTY: Ply = Ply { sum: [Extra::ZERO; 2], seen: [Seen::EMPTY; 2], last: 0 };
+    const EMPTY: Ply = Ply { sum: [Extra::ZERO; 2], seen: [Seen::EMPTY; 2], last: 0, men: men::ZERO };
 
     #[inline(always)]
     fn last(&self) -> &Seen {
@@ -829,11 +837,13 @@ pub(crate) struct State {
     /// `[perspective][king on files e-h]`: the last position the side was rebuilt for, and its sums.
     entries: Box<[[(Extra, Seen); 2]; 2]>,
     lists: Box<Lists>,
+    /// The pawns' sums and those of the facts of pieces together, for the position evaluated last.
+    free: Box<men::Sums>,
 }
 
 impl Clone for State {
     fn clone(&self) -> Self {
-        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new() }
+        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new(), free: self.free.clone() }
     }
 }
 
@@ -845,6 +855,7 @@ impl State {
             plies: unsafe { HugeBuf::zeroed(0) },
             entries: Box::new([[(Extra::ZERO, Seen::EMPTY); 2]; 2]),
             lists: Lists::new(),
+            free: Box::new(men::ZERO),
         };
         if used {
             s.grow(8);
@@ -865,6 +876,18 @@ impl State {
     #[inline(always)]
     pub(crate) fn sums(&self, top: usize) -> &[Extra; 2] {
         &self.plies[top].sum
+    }
+
+    /// What the free columns get at ply `top`: the pawns' sums `pawns`, with those of the facts of pieces if the net has
+    /// them. They stay until the next call.
+    #[inline(always)]
+    pub(crate) fn free(&mut self, top: usize, pawns: [*const pairs::Part; 2]) -> [*const pairs::Part; 2] {
+        if !men::ON {
+            return pawns;
+        }
+        men::both(pawns, &self.plies[top].men, &mut self.free);
+        let p = self.free.as_ptr();
+        [p, p.wrapping_add(1)]
     }
 
     /// `movegen::threat_maps` for colour `by` of ply `top`, whose board is `b`, once `update` has worked it out.
@@ -925,6 +948,10 @@ impl State {
             if hot::JOINED {
                 hot::join(old, new, l);
             }
+        }
+        if let (true, Some(t)) = (men::ON, &rows.men) {
+            men::facts(b, new);
+            unsafe { t.step(&old.men, &new.men, &raw const (*from).men, &raw mut (*ply).men) };
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
@@ -2102,6 +2129,8 @@ pub(crate) mod tests {
                         let (own, foe) = (up(&[0, 2, 4]), up(&[1, 3, 5]));
                         (w(6) + w(7)).max(w(6) + foe).max(own + w(7)).max(own + foe + up(&[8]))
                     }).sum() };
+                    let first = ROWS + HAS.before_pairs() + HAS.pairs + hot::FILES;
+                    let facts = facts + if men::ON && right { men::most(|r| sign * rows[(first + r) * COLS + c] as i8 as i32) } else { 0 };
                     let any = by_square[..32].iter().sum::<i32>() + facts;
                     let mut game = facts;
                     for colour in [0, 8] {

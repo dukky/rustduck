@@ -34,9 +34,10 @@ REL_ROWS = 75040
 XRAY_ROWS = 55296
 PAIR_ROWS = {"near": 906, "files": 1488}
 FILE_ROWS = 72
-KINDS = {REL_ROWS + x + n + f: (REL_ROWS + x, n) for x in (0, XRAY_ROWS) for n in (0, *PAIR_ROWS.values()) for f in (0, FILE_ROWS)}
+PIECE_ROWS = 392  # behind those of files: kings, mobility, loose pieces (--hot files,king,mob,loose --hot-side right)
+KINDS = {REL_ROWS + x + n + f: (REL_ROWS + x, n) for x in (0, XRAY_ROWS) for n in (0, *PAIR_ROWS.values()) for f in (0, FILE_ROWS, FILE_ROWS + PIECE_ROWS)}
 REL_ROW_COUNTS = tuple(KINDS)
-assert len(KINDS) == 12
+assert len(KINDS) == 18
 REL_WIDTHS = (256, 512)
 # --pawns-direct (docs/pawn-pairs-speed.md): 2 x 906 rows of 16 i16 behind the relation rows; in the trainer's `.thr` file they
 # follow the 768 + 1,048 rows of --threats and --pawns.

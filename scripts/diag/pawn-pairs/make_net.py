@@ -21,6 +21,7 @@ ap.add_argument("--trainer", action="store_true")
 ap.add_argument("--xray", type=int, metavar="N", help="rows for triples through one blocker, up to N")
 ap.add_argument("--xray-cols", type=int, default=256, help="how many of the relations' 256 columns of each half they have values on")
 ap.add_argument("--files", type=int, metavar="N", help="rows for the facts of files, up to N")
+ap.add_argument("--pieces", type=int, metavar="N", help="with --files: rows for the facts of pieces behind them, up to N")
 ap.add_argument("--files-side", choices=("left", "right"), default="left", help="the trainer's --hot-side: on the relations' columns, or behind the first --cols of the others")
 a = ap.parse_args()
 net = open("net/nnue.bin", "rb").read()
@@ -41,6 +42,9 @@ if a.files is not None:
     assert not a.direct and (a.files_side == "left" or a.set != "none" and a.cols < 256)
     third, first = random.Random(3), a.cols if a.files_side == "right" else 0
     rel += array.array("h", (third.randint(-a.files, a.files) if a.files and i % 256 >= first else 0 for i in range(net_pack.FILE_ROWS * 512))).tobytes()
+    if a.pieces is not None:
+        fourth = random.Random(4)
+        rel += array.array("h", (fourth.randint(-a.pieces, a.pieces) if a.pieces and i % 256 >= first else 0 for i in range(net_pack.PIECE_ROWS * 512))).tobytes()
 if a.trainer:
     # The plain form: the trainer takes a compact net only without relations.
     assert net[:4] == net_pack.MAGIC and not any(net[5:8])

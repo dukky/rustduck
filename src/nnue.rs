@@ -1521,7 +1521,7 @@ impl Network {
         let mut acc = Accumulator::refresh(self, board);
         if let Some(rows) = &self.rel {
             let r = crate::rel::from_scratch(rows, board);
-            let more = pairs::from_scratch(self.pairs(), board);
+            let more = crate::rel::men::with(pairs::from_scratch(self.pairs(), board), rows, board);
             acc.v = [0, 1].map(|p| Adds::of(&r[p], &more[p]).plus(&acc.v[p]));
         }
         acc
@@ -2211,6 +2211,7 @@ impl<L: Layout> NnueState<L> {
             }
         }
         let more = pawns.as_mut().map_or([&pairs::Part::ZERO as *const _; 2], |(rows, cache)| cache.sums(rows));
+        let more = rel.free(self.top, more);
         let rel = rel.sums(self.top);
         let adds = Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] }));
         let first = first.map_or(std::ptr::null(), |(rows, p, flips)| self.direct.borrow_mut().sums(rows, &p, flips, stm as usize));
