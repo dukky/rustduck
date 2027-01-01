@@ -1,7 +1,7 @@
 """judge.py: value of every move that any arm chose (two outside engines, 1M nodes after the move; they only judge). Resumes.
 judged.txt: root|move TAB first TAB second, centipawns for the opponent. Usage: judge.py KINDS(comma) [ARMS(regex)]"""
 import glob, multiprocessing as mp, os, re, subprocess, sys
-H0 = os.path.expanduser('~/disc/'); H = os.environ.get('DISC_DIR', H0) + '/'; B = [H0 + 'judges/p/plenty', H0 + 'judges/o/obsidian']
+H0 = os.path.expanduser(os.environ.get('DISC_DIR', '~/disc')) + '/'; H = os.environ.get('JUDGE_DIR', H0) + '/'; B = [H0 + 'judges/p/plenty', H0 + 'judges/o/obsidian']
 def start(b):
     p = subprocess.Popen([b], stdin=-1, stdout=-1, stderr=subprocess.DEVNULL, text=True, errors='replace')
     p.stdin.write('setoption name Threads value 1\nsetoption name Hash value 64\nisready\n'); p.stdin.flush()
@@ -34,7 +34,7 @@ if __name__ == '__main__':
                 if re.fullmatch(sys.argv[2], n) if len(sys.argv) > 2 else n in ('A', 'B') or re.match(r'(zero|P\d|H\d|N\d|S\d|T\d|R\d|HR|NR|L|I|.plant|.fix|.rnd|.push|iI|iR)', n): 
                     m = v.split(':')[0]
                     if m != '-' and (k, m) not in seen and f'{k}|{m}' not in have: seen.add((k, m)); todo.append((k, pos[k], m))
-    print(len(todo), 'to judge', flush=True); q = mp.Queue(); N = 2
+    print(len(todo), 'to judge', flush=True); q = mp.Queue(); N = int(os.environ.get('JUDGE_N', 2))
     ps = [mp.Process(target=work, args=(todo[a::N], q)) for a in range(N)]; [p.start() for p in ps]; end = 0
     with open('judged.txt', 'a', buffering=1) as o:
         while end < N:

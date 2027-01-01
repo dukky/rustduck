@@ -530,7 +530,8 @@ mod on {
             for j in 0..2 {
                 let Some(l) = &leaf[j] else { continue };
                 let stm = if l.same { root } else { root.opposite() } as usize;
-                for d in [0i32, 2, -2, 4, -4, 6, -6] {
+                // Nearest ply first, the same side to move (even distances).
+                for d in (0..=30i32).flat_map(|i| [2 * i, -2 * i]) {
                     let p = plies[j] as i32 + d;
                     if !(1..64).contains(&p) || seen[j].is_empty() { continue }
                     let v: Vec<&Seen> = seen[j][p as usize][stm].v.iter().filter(|s| s.key != l.key).collect();

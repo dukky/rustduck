@@ -123,6 +123,9 @@ came from the replay, whose positions the normal search may never visit, and S w
 Reading: *single board* confirmed if its lower end is above 20%. But a net cannot move a single board, so the idea **lives only if a spreading form does** (last layer: lower end above 20%: PASS; within 4 squares only: MARGINAL, next step is to measure how far a real training step
 spreads). If the upper end is below 20% for 4 squares, 8 squares and last layer alike: **PARKED**, whatever the single board says.
 
+**Added 18:55 UTC, before the run.** The second test runs tonight on another small server, 1,000 games, seed 20270103 (the smoke test of the code used games of the planned seed, with invented judge values). Random positions are taken from the nearest ply where the same one is empty. Share = (gain at the search's leaves − mean gain of the four random draws) / gain of the root push, all selected roots, intervals by game (`an2.py`). The rule
+above stands; where a spreading form straddles 20% without its lower end above it, last layer included, the word is MARGINAL. If the last layer's interval holds zero and its upper end is below 20%, it counts as equal to random.
+
 ## 4. If it lives
 
 Smallest honest training test: fine-tune only the small layers of the present net from mined pairs, games at fixed nodes between nets; rivals at equal
