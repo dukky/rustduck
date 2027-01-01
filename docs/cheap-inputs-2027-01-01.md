@@ -203,3 +203,15 @@ Last net at 128 in stage 1: `pairs+files-M` over `pairs` 0.32 / 0.82.
 
 So the gain of 512 columns costs no more than 64 columns do: adding a row in a pass that runs anyway is nearly free, a second pass is not. `files-L` has no reason left. A leaner form (facts in 16 bytes of padding, nothing done where none changed) is built and not timed yet.
 Engine side and card port: branch `cheap-inputs-cuda-0101`. The engine loads nets with the 72 rows and agrees with the CPU trainer on 2,000 positions with random rows (mean 0.25 centipawns, most 0.50, which is rounding).
+
+### The case that counts: beside pawn pairs. Rule, 10:20 UTC, before any net with pawn pairs on a quarter of the columns at 256 or 512 was looked at
+
+The pawn pairs' second seed gained too (-0.53%), so the next net probably has them. The rule is the coordinator's:
+
+- **Going on to an arm on the card needs a gain of file facts beside pawn pairs, above that of the shuffled control, worth more than its measured time at 1.1 Elo a percent.** Worth = 16.1 x (arm less its shuffled twin, both over `pairs4`) / (pawn pairs over base), at the same width, both in percent of loss.
+- **Otherwise file facts go into the drawer,** for a net without pawn pairs, and the card port is not reviewed.
+- How it is read: on H, mean of the seeds, at 256 columns; V and 512 columns must have the same sign and may not turn the verdict (worth below cost there too means no). The time is the middle of its interval; the upper end is given beside it.
+
+Two forms, each against its own price, because they differ in cost: **`pairs4+files-R`** (on the 384 columns that the pairs leave; sums of their own, a pass of their own) and **`pairs4+files-M`** (on the relations' columns, in the relations' pass, which costs nothing extra). The second was not in the plan and is added now, in place of `files-L`, which no longer has a purpose. Two forms mean two chances: the better one counts only if its second seed agrees.
+
+Order on `plumstead` (until 17:00): 256 columns `pairs4`, `+files-R`, `+files-M`, both shuffled twins, prices, second seeds, then the planted signal at 128. On `madrid` (until 20:30): the same at 512.
