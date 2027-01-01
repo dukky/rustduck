@@ -3127,6 +3127,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         };
     }
     let total = epochs * epoch_size;
+    allpairs::TOTAL.store(total, std::sync::atomic::Ordering::Relaxed);
     let ckpt = ckpt.unwrap_or_else(|| out.with_extension("ckpt"));
 
     let mut rng = Rng::new(seed);

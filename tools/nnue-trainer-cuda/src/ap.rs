@@ -78,7 +78,7 @@ impl Ap {
     pub fn new(get: &dyn Fn(&str) -> Handle, b: usize) -> Self {
         let o = ap::opt();
         let (rows, wd) = (o.ids.len(), 2 * o.c);
-        assert!(o.lambda == 0.0, "--ap-lambda: the CPU trainer only");
+        assert!(o.lambda == 0.0 && o.ridge == 0.0, "--ap-lambda, --ap-ridge: the CPU trainer only");
         assert!(!o.twin(), "--ap-twin: the CPU trainer only");
         assert!(256 % wd == 0, "--ap 16|32|64 on the card");
         let gr = if o.shared { GROUPS } else { 0 };

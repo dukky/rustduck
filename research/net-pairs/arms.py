@@ -13,6 +13,8 @@ def args(a):
     for p in parts[1:]:
         if re.fullmatch(r'ap\d+', p): o += ['--ap', p[2:]]
         elif p == 'sh': o += ['--ap-shared']
+        elif re.fullmatch(r'k\d+', p): o += ['--ap-ridge', str(10 ** int(p[1:]))]
+        elif p.startswith('l') and p[1:].replace('.', '').replace('e-', '').isdigit(): o += ['--ap-lambda', p[1:]]
         elif p == 'twin': o += ['--ap-twin', D + '/donor.bin']
         elif p == 'norel': o += ['--ap-mute-rel']
         elif p == 'left': o += ['--ap-at', '0']

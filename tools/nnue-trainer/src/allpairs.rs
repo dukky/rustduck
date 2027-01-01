@@ -13,6 +13,10 @@
 //!
 //! `--ap-shared`: a row for every group too (kinds, step between the squares, class). `--ap-price FILE --ap-lambda L`: every
 //! row pays `L * price` per step of training (proximal step of the group lasso), paid up when it next occurs.
+//! Without a file every price is 1. With `--ap-shared` the charge draws a row to its group's row instead of to zero.
+//! `--ap-ridge K`: a row is held to zero (or to its group) as if it had been seen `K` times there. A fact seen `n` times keeps
+//! about `n / (n + K)` of what the data say. The curvature for it: 2 (p (1 - p) do/da)^2 is the squared slope over twice the
+//! squared error, whose mean is taken as `ERR2`.
 //! Files: `<net>.ap`, one signed byte a weight, rows in the order of the ids (of `--ap-list`, if there is one).
 
 use super::batch::{par_units, Pool};
@@ -28,6 +32,9 @@ pub const IDS: usize = 3 * (MEN * (MEN - 1) / 2);
 pub const GROUPS: usize = 12 * 12 * 225 * 3;
 /// Most facts of a position for one side.
 pub const MOST: usize = 496;
+const ERR2: f32 = 0.0225;
+/// Positions of the whole training, for `--ap-ridge`.
+pub static TOTAL: AtomicU64 = AtomicU64::new(0);
 pub const BOX: f32 = 127.0 / QA;
 const NONE: u32 = u32::MAX;
 
@@ -114,6 +121,7 @@ pub struct Opt {
     /// Keeps the relation rows out, so that the pairs stand alone.
     pub mute: bool,
     pub lambda: f32,
+    pub ridge: f32,
     price: Vec<f32>,
     /// Id -> row (NONE: no such row), and back.
     row: Vec<u32>,
@@ -122,7 +130,7 @@ pub struct Opt {
     plant: Vec<(u32, f32)>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, lambda: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
+static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, lambda: 0.0, ridge: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
 impl Opt {
     pub fn twin(&self) -> bool {
         self.twin.is_some()
@@ -172,13 +180,16 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
         o.price = o.ids.iter().map(|&i| p[i as usize]).collect();
     }
     o.lambda = val("--ap-lambda").map_or(0.0, |v| v.parse().expect("--ap-lambda"));
+    if o.lambda > 0.0 && o.price.is_empty() {
+        o.price = vec![1.0; o.ids.len()];
+    }
+    o.ridge = val("--ap-ridge").map_or(0.0, |v| v.parse().expect("--ap-ridge"));
     o.twin = val("--ap-twin").map(|f| Twin::new(&f));
     if let Some(s) = val("--ap-plant") {
         o.plant = s.split(',').map(|x| x.split_once(':').expect("--ap-plant GROUP:SIZE,...")).map(|(g, z)| (g.parse().unwrap(), z.parse().unwrap())).collect();
     }
     let mut flag = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.remove(i)).is_some();
     (o.shared, o.mute) = (flag("--ap-shared"), flag("--ap-mute-rel"));
-    assert!(o.lambda == 0.0 || !o.shared && !o.price.is_empty(), "--ap-lambda needs --ap-price and no --ap-shared");
     let _ = OPT.set(o);
 }
 
@@ -317,6 +328,9 @@ pub struct State {
     grp: Option<Rows>,
     step: u32,
     lr: f32,
+    /// Running mean of the squared slopes, and the pull of `--ap-ridge` that follows from it.
+    d2: f64,
+    pull: f32,
     /// Per (sample, side) the first of its facts in `list`, and the facts (after `begin`: numbers in `dense`).
     off: Vec<u32>,
     list: Vec<u32>,
@@ -343,7 +357,7 @@ static TABLE: std::sync::RwLock<Vec<f32>> = std::sync::RwLock::new(Vec::new());
 unsafe fn state() -> &'static mut State {
     (*STATE.0.get()).get_or_insert_with(|| {
         let (o, r) = (opt(), opt().ids.len());
-        State { own: Rows::new(r, 2 * o.c), grp: o.shared.then(|| Rows::new(GROUPS, 2 * o.c)), step: 0, lr: 0.0, off: Vec::new(), list: Vec::new(), used: Vec::new(), first: Vec::new(), occ: Vec::new(), dense: Vec::new(), num: vec![NONE; r], hist: Vec::new(), d: Vec::new() }
+        State { own: Rows::new(r, 2 * o.c), grp: o.shared.then(|| Rows::new(GROUPS, 2 * o.c)), step: 0, lr: 0.0, d2: 0.0, pull: 0.0, off: Vec::new(), list: Vec::new(), used: Vec::new(), first: Vec::new(), occ: Vec::new(), dense: Vec::new(), num: vec![NONE; r], hist: Vec::new(), d: Vec::new() }
     })
 }
 
@@ -514,6 +528,13 @@ pub fn keep(i: usize, h: usize, dacc: &[f32]) {
     }
 }
 
+/// Draws a row to zero: the ridge's step, as exact decay, for the steps since it last occurred.
+#[inline(always)]
+fn pull(w: &mut [f32], vs: f32, wd: usize, n: u32, by: f32) {
+    let c2 = 1.0 - 0.999f32.powi(n.min(1 << 20) as i32);
+    let f = (-by / ((vs / c2 / wd as f32).sqrt() + 1e-8)).exp();
+    w.iter_mut().for_each(|x| *x *= f);
+}
 /// `bill` in units of slope times rate; `vs`: sum of the row's second moments after `n` steps.
 #[inline(always)]
 fn shorten(w: &mut [f32], vs: f32, wd: usize, n: u32, bill: f32) {
@@ -526,6 +547,7 @@ fn shorten(w: &mut [f32], vs: f32, wd: usize, n: u32, bill: f32) {
 
 struct Hyper {
     lr: f32,
+    pull: f32,
     step: u32,
 }
 /// One Adam step of row `r`, with slope `g` of the mean loss; `charge`: lambda times price. `with`: the group row that is
@@ -547,6 +569,9 @@ unsafe fn adam(h: &Hyper, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u
             *w = (*w + s).clamp(-BOX, BOX) - s;
         }
     }
+    if h.pull > 0.0 {
+        pull(w, vs, g.len(), *n, h.lr * h.pull * (h.step - *last) as f32);
+    }
     if charge > 0.0 {
         // Group lasso: the row gets shorter by what the steps since it last occurred cost, in the units of its own steps.
         shorten(w, vs, g.len(), *n, h.lr * charge * (h.step - *last) as f32);
@@ -562,7 +587,13 @@ pub fn finish(pool: &Pool, n: usize, lr: f32) {
     let st = unsafe { state() };
     st.step += 1;
     st.lr = lr;
-    let hy = Hyper { lr, step: st.step };
+    if o.ridge > 0.0 {
+        // In the samples' order, so the same with any number of threads.
+        let now = st.d[..2 * n * wd].iter().map(|x| (x * x) as f64).sum::<f64>() / (2 * n * wd) as f64;
+        st.d2 = if st.step == 1 { now } else { 0.99 * st.d2 + 0.01 * now };
+        st.pull = o.ridge * st.d2 as f32 / (2.0 * ERR2) / TOTAL.load(Relaxed) as f32;
+    }
+    let hy = Hyper { lr, pull: st.pull, step: st.step };
     let inv = 1.0 / n as f32;
     // Units of about as many facts.
     let total = st.occ.len();
@@ -648,7 +679,7 @@ pub fn put(w: Vec<f32>, n: Vec<u32>, group: Option<Vec<f32>>) {
 }
 pub fn adam_once(lr: f32, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u32, g: &[f32], with: Option<&[f32]>) {
     // SAFETY: slices of one length.
-    unsafe { adam(&Hyper { lr, step: 0 }, w, m, v, n, &mut 0, g, 0.0, with) }
+    unsafe { adam(&Hyper { lr, pull: 0.0, step: 0 }, w, m, v, n, &mut 0, g, 0.0, with) }
 }
 /// Rounds the rows as a file holds them, for `value`, and writes `<net>.ap` if a name is given.
 pub fn export(net: Option<&Path>) {
@@ -669,6 +700,10 @@ pub fn export(net: Option<&Path>) {
             let vs = st.own.v[r * wd..(r + 1) * wd].iter().sum::<f32>();
             shorten(t, vs, wd, st.own.n[r], st.lr * o.lambda * o.price[r] * (st.step - st.own.last[r]) as f32);
         }
+        if st.pull > 0.0 && st.own.n[r] > 0 {
+            let vs = st.own.v[r * wd..(r + 1) * wd].iter().sum::<f32>();
+            pull(t, vs, wd, st.own.n[r], st.lr * st.pull * (st.step - st.own.last[r]) as f32);
+        }
         // A row that never occurred says nothing, whatever its group does.
         if let (Some(g), true) = (&st.grp, st.own.n[r] > 0) {
             let k = groups()[o.ids[r] as usize] as usize;
@@ -677,7 +712,7 @@ pub fn export(net: Option<&Path>) {
         t.iter_mut().for_each(|x| *x = (*x * QA).round().clamp(-127.0, 127.0) / QA);
         zero += t.iter().all(|&x| x == 0.0) as usize;
     }
-    println!("all pairs: {} rows, {zero} of them zero, {} seen in the last batch", o.ids.len(), st.used.len());
+    println!("all pairs: {} rows, {zero} of them zero, {} seen in the last batch, mean squared slope {:.3e}", o.ids.len(), st.used.len(), st.d2);
     if let Some(n) = net {
         std::fs::write(path(n), t.iter().map(|x| (x * QA).round() as i8 as u8).collect::<Vec<u8>>()).unwrap();
         if o.twin.is_some() {
