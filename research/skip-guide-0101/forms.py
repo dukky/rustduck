@@ -11,13 +11,15 @@ def view(name):
     s=(h[i,N['pv']]==0)&(m[:,M['chk_in']]==0)&(m[:,M['idx']]>0)&(m[:,M['cls']]>0)&(m[:,M['best']]>-20000)
     m=m[s]; i=i[s]; D={k:m[:,M[k]].astype(np.float32) for k in MC[2:] if k not in('mv','ctb','nodes','v1' if LIGHT else '')}
     D.update({'n_'+k:h[i,N[k]].astype(np.float32) for k in NC if k in('depth','tts','ttb','se2','n','hang','hmc')}); D['pos']=pos[s].astype(np.float32); D['game']=g[h[i,N['root']]-1].astype(np.int16); D['node']=i.astype(np.int32)
+    raw=(h[i,N['raw']].astype(np.float32)-h[i,N['alpha']]); se=np.where(h[i,N['se']]<=-32000,raw,D['se']); D['dv']=D['v0']-raw; D['cv']=se+D['dv']
+    if 'v1' in D: D['cq']=se+D['v1']-raw
     return D,W
 import os; LIGHT=bool(os.environ.get('LIGHT'))
 T=['n_depth','idx','cls','se','kind']
 A=T+['qh','qc','cap','imp','ttpv','ttd','chk','men']
 F=A+['see','pos','r','best','pk','fl','tl','vic','zone','dto','dd','pawn','left','oth','ans','first','rk','to','frm','n_tts','n_ttb','n_se2','n_n','n_hang','n_hmc']
 C=F+['ctd','cts','cse']
-V=F+['v0']; Q=V+['v1']
+V=F+['v0','dv','cv']; Q=V+['v1','cq']
 FORMS=dict(T=T,A=A,F=F,C=C,V=V,Q=Q)
 def X(D,cols):
     x=np.stack([D[k] for k in cols],1)
