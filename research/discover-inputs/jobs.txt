@@ -1,0 +1,7 @@
+cd src/tools/nnue-trainer && PATH=$HOME/.cargo/bin:$PATH RUSTFLAGS="-C target-cpu=native" CARGO_TARGET_DIR=$HOME/disc/target cargo build --release 2>&1 | tail -1
+bash sieves.sh pst pst-shuf pst-plant pst-plant3 rel rel-shuf pairs
+python3 choose.py short sieve/pst.bin 24000 found/pst-short.ids
+target/release/nnue-trainer pick --net nets/pst.bin --head pairwise-skip --buckets 8 --king-buckets kb8m --data data/train --stride 8 --positions 8000000 --rows found/pst-short.ids --least 20000 --out sieve/pst-pick.tsv && python3 choose.py picked sieve/pst-pick.tsv 20000 found/pst20k.ids
+python3 fits.py new small 30 rel pst+pairs found:pst:pst20k:mute pairs xray ctrl-L files-M files-L files-S king-L mob-L loose-L bundle-L all-S pairs4 pairs4+files-R pairs+files-M heads16 wings-H rams-H shuf-ctrl-L
+bash scratch.sh found20k 1 --rel full --rel-width 64 --rel-clip 127 --rel-mute --found found/pst20k.ids
+python3 fits.py all small 30 rel pairs xray ctrl-L files-M files-L files-S king-L mob-L loose-L bundle-L all-S pairs4 pairs4+files-R pairs+files-M heads16 wings-H rams-H
