@@ -40,13 +40,15 @@ pub struct Opt {
     pub left: u8,
     /// Sets whose facts come from the donors, if there are any.
     pub broken: u8,
+    /// `--piece-cols N`: on the right, the sets other than `files` feed only the first N columns of each half behind the pairs' (0: all).
+    pub few: usize,
     pub heads: u8,
     pub plant: f32,
     /// By piece count.
     pub donors: Vec<Vec<Rec>>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, shared: false, left: 0, broken: 31, heads: 0, plant: 0.0, donors: Vec::new() };
+static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, shared: false, left: 0, broken: 31, few: 0, heads: 0, plant: 0.0, donors: Vec::new() };
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -64,6 +66,7 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
     });
     let mask = |v: Option<String>, none: u8| v.map_or(none, |v| v.split(',').map(|s| 1 << NAMES.iter().position(|n| *n == s).expect("a set of --hot")).sum());
     o.left = mask(val("--hot-left"), 0);
+    o.few = val("--piece-cols").map_or(0, |v| v.parse().expect("--piece-cols"));
     o.broken = mask(val("--hot-donor-sets"), 31);
     let side = val("--hot-side");
     o.shared = side.as_deref() == Some("pairs");

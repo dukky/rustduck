@@ -374,3 +374,14 @@ Singly they sum to 1.83: they add up. Against my guesses (0.25, 0.2, 0.15, 0.4) 
 A floor is a sum of guesses a step; today's prices were 2 to 6 times my first estimates, which had left out the finding, now counted. The move ordering works out unions of the same attack sets after the evaluation (`State::maps`); kept, they save some 40 instructions there. AVX-512 halves rows and sums.
 
 **First engine form:** branch `piece-facts-0101` (b67b18d6), `src/rel/men.rs`. Exact against the trainer on 20,000 positions of walks through games with random rows (mean 0.25 centipawns, most 0.50), and its updates against a definition that works square by square. ARM only so far. One change of definition, made in the trainer too: of one kind, at most three pieces with the same mobility count.
+
+### Shuffled twin of the three, and the first engine's price (19:21 UTC)
+
+**Twin: -0.14 / -0.19%** over `pairs4+files-R` (H / V), against +2.03 / +2.20 for the real facts. The gain is in what they say.
+
+**Price of the first engine form, measured: +34.5% ± 0.9 on AVX2** (`plumstead`, 56 positions of our own games, 30,000 nodes each, 10 rounds, rows of zeros, over the shape of `pf-s2`; a copy -0.1 ± 0.8, wide pairs 0.0 ± 0.9, main -7.9 ± 1.2). Not the 7% I had reckoned, so **the floor of 4 to 4.5% above is not to be used.**
+Counters on the desktop (bench 13, Zen 5), AVX2 path: 22% more instructions, 20% more cycles, 30% more mispredicted branches, 37% more first-level misses; AVX-512: 16, 20 (two runs: 22, 18), 39, 42%. Left out of the reckoning: the lines. 18 rows of 512 bytes and 2 KB of sums a ply do not stay near on a server with 256 KB of second-level cache.
+
+**What follows for the second version (not built; tomorrow, after the arm's loss):** fewer columns. On 64 neurons of each half a row is two lines; then all of the about 23 active rows can be added afresh at each evaluation, without sums a ply, without finding what changed.
+
+**Queued for the night, 256 columns unless said, seed 1:** the three on 16 of the 48 free columns of each half (`F+three/16`, at full width 64 of 192) and on 8; the three at 512 columns; the sets two by two; the three on the relations' columns. To be read as the other small nets: gain over `pairs4+files-R`, H first. A narrower form is worth building if it keeps at least two thirds of the gain.

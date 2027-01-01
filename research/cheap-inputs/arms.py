@@ -19,8 +19,9 @@ for k in list(A):
     if '-' in k and k[-1] in 'MLS' and 'plant' not in k and '+' not in k: A['shuf-' + k] = A[k] + don
 # Beside narrow pawn pairs and file facts on the free columns (F): more sets there (+) or on the relations' columns (<); their shuffled twins leave pairs and file facts alone.
 F = R + P4 + ['--hot-side', 'right']
-for n, x in (('king', 'king'), ('mob', 'mob'), ('loose', 'loose'), ('three', 'king,mob,loose')):
+for n, x in (('king', 'king'), ('mob', 'mob'), ('loose', 'loose'), ('three', 'king,mob,loose'), ('moblo', 'mob,loose'), ('kingmob', 'king,mob'), ('kinglo', 'king,loose')):
     A['F+' + n], A['F<' + n] = F + ['--hot', 'files,' + x], F + ['--hot', 'files,' + x, '--hot-left', x]
+    for w in (4, 8, 16, 32): A[f'F+{n}/{w}'] = A['F+' + n] + ['--piece-cols', str(w)]  # on w columns of each half behind the pairs', not all
     for c in '+<': A[f'shuf-F{c}{n}'] = A[f'F{c}{n}'] + don + ['--hot-donor-sets', x]
 done = {tuple(l.split('\t')[:4]) for l in open('results.tsv')} if os.path.exists('results.tsv') else set()
 for s in seeds:
@@ -28,7 +29,7 @@ for s in seeds:
         size = f'{ep}x{em}'
         if (a, str(s), str(h), size) in done: continue
         b = '16' if a in ('heads16', 'wings-H', 'rams-H') else '8'
-        net = f'nets/{a}-s{s}-h{h}-{size}.bin'; t0 = time.time()
+        net = f'nets/{a.replace("/", "_")}-s{s}-h{h}-{size}.bin'; t0 = time.time()
         cmd = [T, 'train', '--data', D + '/train', '--out', net, '--hidden', str(h), '--buckets', b, '--king-buckets', 'kb8m', '--factorise', '--head', 'pairwise-skip', '--mirror', '--epochs', str(ep), '--epoch-size', str(em * 1000000),
                '--lr', '1e-3', '--lr-end', '1e-5', '--lambda', '0.5', '--wdl-skip', '4', '--seed', str(s), '--threads', '4', '--shuffle-buffer', '8388608', '--ft-clip', '0.498039'] + A[a]
         with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
