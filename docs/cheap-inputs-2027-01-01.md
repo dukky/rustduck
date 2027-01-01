@@ -402,3 +402,14 @@ Eight builds (branch `piece-price-0101`, `MEN_SETS`), same tree (1,039,898 nodes
 
 **Cycles are not given:** the machine plays and trains beside this, and runs of one build differ by up to 20%.
 **Read:** loose pieces are the cheapest by far for what they gain; mobility gains most and costs most, above all in branches; the king zone is the dearest for its gain. If one set has to go, it is the king zone: the other two hold 1.38 of the 1.83 that the three sum to singly. The nets of two sets train tonight.
+
+### King zone, mobility, loose pieces together: second seed (19:53 UTC). GO for the card arm
+
+| Over `pairs4+files-R`, 256 columns | H | V |
+|---|---|---|
+| seed 1 | 2.03 | 2.20 |
+| **seed 2** | **2.15** | **2.22** |
+| mean | **2.09** | **2.21** |
+| shuffled twin, seed 1 | -0.14 | -0.19 |
+
+The bar of 0.45% for the three together is met more than four times over, and the coordinator's condition (twin near zero, second seed above half of the first on both sets: 1.02 and 1.10) in full. On the scale of pawn pairs (1.26% = 16.1 Elo) the mean is +27 on H and +23 on V at equal nodes; an upper figure, as wide nets know part of it.
