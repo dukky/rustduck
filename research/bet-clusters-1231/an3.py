@@ -54,6 +54,14 @@ B = {x for t in T for x in [t[1].split(' ')[0]]}
 for a in A: A[a] = [r for r in A[a] if r[0].split(' ')[0] not in B]
 # ---- numbers
 allf = sorted({r[0] for a in A.values() for r in a}); ix = {F: i for i, F in enumerate(allf)}; X, v = acts(allf); Xt, vt = acts([t[1] for t in T]); st, stt = sg(v / KS), sg(vt / KS); y = np.array([t[2] for t in T]); print('boards', len(allf), 'tests', collections.Counter(t[0] for t in T))
+def raw(F):
+    """768 piece squares seen from the side to move"""
+    R = np.zeros((len(F), 768), np.uint8)
+    for i, x in enumerate(F):
+        b = chess.Board(x); k = 0 if b.turn else 56
+        for s, q in b.piece_map().items(): R[i, (0 if q.color == b.turn else 384) + (q.piece_type - 1) * 64 + (s ^ k)] = 127
+    return R
+X, Xt = np.c_[X, raw(allf)], np.c_[Xt, raw([t[1] for t in T])]
 f32 = lambda x, s: np.c_[x.astype(np.float32) / 127, s.astype(np.float32), s.astype(np.float32) ** 2, (x[:, :1] * 0 + 1).astype(np.float32)]
 # a planted misunderstanding: truth and labels both 8 hundredths higher for the side to move wherever it has a pawn on its 6th or 7th rank
 def fact(F): b = chess.Board(F); return any((chess.square_rank(s) if b.turn else 7 - chess.square_rank(s)) >= 5 for s in b.pieces(1, b.turn))
