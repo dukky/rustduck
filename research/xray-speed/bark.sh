@@ -1,5 +1,6 @@
 #!/bin/bash
 # bark.sh NEWSHA OLDSHA SECONDS: the through-blocker inputs on AVX2. Builds in two arrangements, all engines in turn on two processors.
+# Takes about 300 MB an engine and processor: on 8 GB the second process died (1 January). Fewer engines at a time there.
 # The worker of this box is off while it runs and started again whatever happens.
 cd ~/xray-speed || exit 1
 export PATH=$HOME/.cargo/bin:$PATH

@@ -1,4 +1,6 @@
-# Attacks through one blocker, made fast (1 January 2027)
+# Attacks through one blocker: how fast can they be (1 January 2027)
+
+**Answer: not fast enough yet.** They cost +10.7 ± 0.7% time a node on AVX2 and about +10.8 ± 0.6% on Zen 5, 11 to 12 Elo, and won +9.2 [+3.4, +15.0] at equal nodes. This morning's form cost about 1 to 2 points more. Neither 64 columns nor leaving out the weak third brings them under the bar of +5%. Section 6.
 
 Branch `xray-speed-0101`, from `pairs-xray-0101`. The input: `docs/xray-inputs.md`. 1% of time is taken as 1.1 Elo.
 
@@ -85,7 +87,7 @@ Time a node over the engine without the input; game positions, two builds. The f
 | pawn pairs on 64 columns with the facts of files | +4.5 | |
 | with the triples beside them | 8 more, 6.5 without the weak third | |
 
-## 5. Where it stands (1 January, paused at the coordinator's word; AVX2 server not measured yet)
+## 5. The steps and what they gave (written at 15:45 UTC, before the measurements of section 6)
 
 **The finding alone** (updates from 60 game positions in random order, desktop under load, counts of its clock, 30 are about 1% of time; repeats within 5%):
 
@@ -103,7 +105,7 @@ Time a node over the engine without the input; game positions, two builds. The f
 | n8: nothing kept, one comparison a ray | +10.3 to +10.9% |
 | of it: rays 4.5, numbers 2.0, rows 4.2 | |
 | n11, n13: loops not unrolled, fewer constants | +9.6 to +9.9% |
-| last form (two plain loops in place of one) | running when paused |
+| last form (two plain loops in place of one) | section 6, where n13 reads higher too |
 
 So whole searches gained 2 to 3 points where the finding alone gained 4: code, tables and rows have to come back from the second cache at each call, which the floor did not count. My floor of 5.4 was too low by what that costs; I have not put a number on it.
 
@@ -125,3 +127,43 @@ Zeroing says what this net would lose, not what a net trained without them loses
 **Next step, not started:** one 1/10 arm with `--xray --xray-lean` beside the net's other new inputs, about 3 h of card and 4,000 games at 100,000 nodes. Engine and both trainers' lists are ready; engine and CPU trainer agree on 2,000 positions (mean 0.25 centipawns, most 0.50). CUDA not run.
 
 **Measurement ready:** `research/xray-speed/bark.sh`; results are read with `mq2.py --report main`.
+
+## 6. The measurements, and the conclusion in Elo (evening)
+
+Time a node over the engine without the input; rows of zeros, one tree, 60 game positions.
+
+**AVX2** (`barking`, Broadwell, worker off, two builds of 55 passes each, an identical copy +0.5 ± 0.8):
+
+| | Expected | Measured | Build A, B |
+|---|---|---|---|
+| this morning's form, 512 columns | +11.9 | +11.7 ± 0.8 | 12.4, 11.0 |
+| **now, 512 columns** | +8.5 | **+10.7 ± 0.7** | 10.9, 10.5 |
+| now, without the weak third | +7 | +8.9 ± 0.8 | 9.0, 8.9 |
+| this morning's form, 64 columns | +10 | +9.5 ± 0.9 | 8.9, 10.2 |
+| now, 64 columns | +6.5 | +9.1 ± 0.8 | 9.2, 9.0 |
+| now, 64 columns, without the weak third | +5.7 | +8.4 ± 0.6 | 8.9, 7.9 |
+| pawn pairs on 64 columns, facts of files | +4.5 | +6.8 ± 0.7 | 7.9, 5.6 |
+| the same with the triples | +12.5 | +16.2 ± 0.8, so 9.4 more | 16.7, 15.8 |
+| the same, without the weak third | +11 | +16.1 ± 0.6, so 9.4 more | 16.3, 16.0 |
+
+**A fault of mine:** 22 engines at once did not fit in the 8 GB of that server. The kernel ran out of memory, and the second of the two measuring processes died in both builds. The figures are those of the first, taken with memory nearly full. This morning's form reads as on another server (+11.9), so I trust the order of size; differences under a point are not settled.
+
+**AVX-512** (Zen 5 desktop, matches on the same cores, 105 passes, an identical copy +0.6 ± 0.8): the last form +10.8 ± 0.6, n13 +11.3 ± 0.8 (+9.6 earlier in the day), the last form without any AVX-512 code of its own +10.0 ± 0.9. So that code earns nothing that can be seen and can go. 64 columns and the lean form were not measured there in the last form; an older lean form showed no gain (10.6 against 10.9).
+
+**In Elo,** 1.1 a percent. The range is that of the 4,004 games; the shares kept are guesses from small nets (a quarter of the columns kept 71% for pawn pairs, a third 82 to 85% for other inputs) and from rows set to zero (83 to 89%).
+
+| | Gain at equal nodes | Time, AVX2 | Left, AVX2 | Left, Zen 5 |
+|---|---|---|---|---|
+| 512 columns | +9.2 [+3.4, +15.0] | -11.8 | **-2.6 [-8.4, +3.2]** | -2.7 [-8.5, +3.1] |
+| without the weak third | about +8 | -9.8 | about -2 | not measured |
+| 64 columns | +6.5 to +7.8 | -10.0 | -2 to -3.5 | not measured |
+| 64 columns, without the weak third | +5.5 to +7 | -9.2 | -2 to -4 | not measured |
+| at the floor, 512 columns | +9.2 | -6.3 | +2.9 | +3.3 |
+
+- **The bar is missed:** +5% at most on both, or a clearly positive sum.
+- **The floor is not reached, and I now doubt it.** Finding the triples takes half the time when timed alone (4 points), of which whole searches show about 1. The floor counted instructions, not what the extra code, tables and rows cost the rest of the search. Narrow columns gained less than expected for the same reason: on AVX2 finding costs much more than adding.
+- Gain beside the pawn inputs is unknown; the price there is no lower.
+
+**The net without the weak third (3 card-hours): no place after the three cheap inputs.** It saves 1.8 points alone, but nothing that can be seen beside the pawn inputs, where it would be trained.
+
+**Take it up again** if three men on a line, first in the discovery agent's sieve, show clearly more than +12 Elo at equal nodes beside the pawn inputs, or if the general pair engine finds such triples in a pass it makes anyway. What is not explained: three points between the finding alone and whole searches. Counters for cache misses on a quiet Zen 5 would be the next look.
