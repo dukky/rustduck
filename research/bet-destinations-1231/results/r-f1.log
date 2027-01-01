@@ -1,0 +1,11 @@
+fit 39806333 test 390677
+  pst 1/4: test x1e4 140.5528, 119 s
+  pst 2/4: test x1e4 139.9115, 238 s
+  pst 3/4: test x1e4 139.6932, 359 s
+  pst 4/4: test x1e4 139.5984, 482 s
+fit 39806333 test 390677
+  pst+file=deep 1/4: test x1e4 132.5719, 162 s
+  pst+file=deep 2/4: test x1e4 131.2667, 323 s
+  pst+file=deep 3/4: test x1e4 130.6628, 484 s
+  pst+file=deep 4/4: test x1e4 130.3993, 645 s
+FDONE

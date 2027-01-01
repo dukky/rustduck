@@ -1,8 +1,124 @@
-# Can whole-board masks over empty squares teach the net something? (31 December 2026)
+# Can whole-board masks over empty squares teach the net something? (31 December 2026, ended 1 January)
 
-Bet 5, "learn on destinations", from [the note on where search pays](where-search-pays-2026-12-31.md). **The rules below were written before any number was seen.**
+Bet 5, "learn on destinations", from [the note on where search pays](where-search-pays-2026-12-31.md).
 
-# Changes before any result (31 December, 20:20 UTC)
+## Answer
+
+**Not our net. A full-size net already knows what such masks say; a tiny one does not.**
+
+1. **On top of today's net: no.** Learned circuits take **0.00% [-0.02, +0.02]** off the shipped net's error, a library written by hand 0.04% [0.00, 0.08], 311 circuits at once 0.17 points more than their twins with broken alignment. A planted mask worth 0.91% was found to 0.83%.
+2. **In place of the attack relations: no.** On our full net from before attack inputs, 24 masks recover **3% [3, 4]** of the step that relations brought (8.8% less error), on judged quiet positions 3% [2, 4] of 18%. The bar for closing was an upper end of 25%.
+3. **In a tiny net they are strong.** With 128 columns, 24 masks take **7.4%** [7.1, 7.7] off the error, relations after equal training 2.5%, broken alignment 0.8%. **By themselves** (no piece-square net at all) 24 circuits are as good as a piece-square net of 64 columns and better than our old hand-written evaluation, but cost several times as much as the small net; the curve does not lead to our net.
+4. **Cost:** 48 boards (24 questions, two sides) with 288 counts and their weights: +18% time a node on AVX2, +14% on AVX-512. Within 3 to 4% fits one family of 8 boards. The code is not tuned.
+
+## On top of the shipped net
+
+Its own small layers (139,000 weights) trained on over 6 million Lc0 positions, with the counts as further inputs of the first one; the base is the same training without counts. Less error than the base, in %, 95% intervals (T 390,677 held-out positions, J 10,000 quiet positions judged by outside engines, N 31,446 nodes of the search tree):
+
+| arm | T | J, quiet | N |
+|---|---|---|---|
+| plain counts of reach (`mob`) | -0.02 [-0.05, +0.02] | -0.19 [-0.39, -0.00] | -0.02 [-0.07, +0.05] |
+| library by hand, 24 | +0.04 [-0.00, +0.08] | -0.31 [-0.54, -0.11] | +0.15 [+0.07, +0.23] |
+| **learned, 24, up to three layers** | **-0.00 [-0.02, +0.02]** | -0.07 [-0.19, +0.04] | -0.01 [-0.04, +0.02] |
+| the same, alignment broken | -0.01 [-0.03, +0.00] | -0.01 [-0.09, +0.08] | -0.02 [-0.04, +0.01] |
+| learned, 6 families of 8 boards | -0.01 [-0.02, +0.00] | +0.07 [-0.01, +0.16] | +0.00 [-0.02, +0.02] |
+| 311 at once (18 million positions, shared weights) | -0.14 [-0.21, -0.07] | -0.27 [-0.80, +0.17] | +0.29 [+0.14, +0.43] |
+| the same, alignment broken | -0.31 [-0.38, -0.24] | -0.29 [-0.72, +0.13] | -0.04 [-0.18, +0.08] |
+| *planted mask, given outright* | *+0.91 [+0.85, +0.97]* | *+0.73* | |
+| *planted, to be found (8 circuits)* | *+0.83 [+0.78, +0.89]* | *+0.71* | |
+| *planted, alignment broken* | *+0.12 [+0.09, +0.15]* | *+0.15* | |
+
+- The greedy choice promised 0.56% on the positions it chose from and kept nothing: with so little to find it followed noise. That is why the 311 were offered all at once. What is left is a few hundredths to 0.2%, far under the bar of 1.5%.
+- **Depth:** nothing to gain from it where there is nothing to gain. The circuits could say all four of the author's examples (outpost in two moves, protected check, overloaded guard, escape square lost to a pawn move).
+- **The letter of the rule:** CLOSED asked for two instruments to agree. The second, small nets, was not valid by its own test (relations brought them 1.8 to 2.5% on T, 3% was asked). In them masks on top of relations did gain (0.35% [0.28, 0.41] after one pass, 5.4 against 2.5% when both learned together). So by the letter MARGINAL; by the instrument that looks at the net we ship, no. I would not spend card time on it.
+
+## In place of the relations (the owner's question)
+
+Our full net before attack inputs (1,536 columns), small layers trained on in the same way; the step is today's net against it.
+
+| arm | T, share of the step of 8.76% | J, share of 18.2% | N, share of 12.3% |
+|---|---|---|---|
+| plain counts of reach | 0% [0, 0] | 1% [0, 1] | -1% |
+| library by hand | 2% [2, 3] | 2% [1, 3] | 4% [4, 5] |
+| **24 chosen for this net** | **3% [3, 4]** | **3% [2, 4]** | 5% [5, 6] |
+| the same, alignment broken | 0% [0, 0] | 0% [0, 1] | 0% |
+| 311 at once, less their broken twins | 4% [3, 5] | 1% [-1, 3] | 5% [4, 6] |
+
+**Does it hide behind the frozen layers below?** Hardly. In the small net the same freezing still shows 6.1% of the 7.4% that masks bring when everything learns, five sixths. Corrected by that, the share is about 4%.
+**Cost against relations:** the engine built without relation rows needs about a third less time a node (288 ns on AVX2; rough, since it searches another tree). 48 boards cost 139 ns, about half of that, for a thirtieth of the gain.
+**Why.** My reading, not tested: that a square is attacked and by how many is something 1,536 columns work out from the pieces; what relations add is *which* piece on *which* square hits *which* other, and a count by region throws just that away.
+Pawn pairs were not tested. They are relations by square too, so I expect the same.
+
+## In tiny nets
+
+128 columns, each arm trained on from the same pieces-only net, 120 million samples; less error than the pieces-only net trained on equally (seed 1; seed 2 below):
+
+| arm | T | J | N |
+|---|---|---|---|
+| 75,040 relation rows | 2.55 [2.00, 3.06] | 3.6 [0.4, 6.7] | 12.2 [11.2, 13.2] |
+| **24 masks** | **7.39 [7.08, 7.69]** | **10.0 [8.3, 11.5]** | 12.7 [12.0, 13.4] |
+| the same, alignment broken | 0.77 [0.62, 0.92] | 1.5 [0.7, 2.3] | 0.5 [0.2, 0.7] |
+| relations and masks | 5.40 [4.83, 5.90] | 9.5 [6.4, 12.5] | 16.1 [15.1, 17.1] |
+
+**Seed 2** (pieces-only, masks, broken): masks 7.13 [6.86, 7.44] on T, 9.7 [7.8, 11.5] on J, 12.3 [11.7, 12.8] on N; broken 0.72, 1.1 and 0.4. 311 masks gave seed 1 less than the 24 chosen ones (6.3 against 7.3% on the first 283,000 test positions; the rest of its file was lost when I stopped the run too early).
+Here alignment carries the gain (7.4 against 0.8%): the idea itself is right. But relations need far more than 120 million samples for their rows, so the order of the two would turn with training; and even with masks such a net has 1.9 times the error of the shipped one (127 against 68 in units of 0.0001).
+
+## A bitboard net by itself (question 2)
+
+Chosen one after the other on top of plain material, with a layer of 32; 3.3 million Lc0 positions, six passes, the same for the piece-square nets beside them. Squared error x 10,000:
+
+| evaluator | T, Lc0 | J | N | time on AVX2 |
+|---|---|---|---|---|
+| material, by phase | 246.9 | 473 | 1,144 | |
+| counts of reach by kind | 209.3 | 340 | 1,095 | |
+| our old hand-written evaluation | 200.5 | 343 | 952 | not measured |
+| **12 circuits** | 189.6 | 303 | 1,049 | 60 to 80 ns (from the prices above) |
+| **24 circuits** | 177.5 | 276 | 976 | about 140 ns |
+| **48 circuits** | 168.9 | 257 | 911 | about 260 ns (scaled) |
+| **96 circuits** | 159.7 | 238 | 877 | about 500 ns (scaled) |
+| piece-square net, 16 columns | 191.2 | 301 | 1,070 | about 20 ns (counted, no code) |
+| piece-square net, 64 columns | 180.6 | 268 | 1,045 | about 25 ns (counted) |
+| piece-square net, 256 columns | 171.4 | 246 | 1,015 | about 60 ns (counted) |
+| full net before attack inputs | 78.5 | 106 | 695 | |
+| today's net | 71.8 | 87 | 603 | about half the time a node: 400 to 500 ns on this server |
+
+- **The bar is missed on both counts.** At equal time the piece-square net is ahead (48 circuits at 260 ns reach what 256 columns do at about 60). And each doubling of circuits takes only some 9% off the distance to today's net; at that pace the old net is more than twenty doublings away.
+- Circuits are relatively strong at tree nodes (N), where pieces hang: 24 of them beat 256 columns there.
+- **Not closed for good:** greedy choice on 3.3 million positions is weak training. Published logic nets show the price of accuracy: [86% on small pictures took 61 million gates](https://arxiv.org/abs/2411.04732), after wirings without a sense of place had [stopped at 62%](https://arxiv.org/abs/2210.08277); [learned wiring](https://arxiv.org/abs/2607.09399) needed about 50 times fewer gates for handwritten digits. We can pay for a few hundred.
+- **A proper training** on the card would need soft gates over 64-bit planes with straight-through rounding, about a week of trainer work (my guess), and a run like a 1/10-scale net (about 1.5 hours on a rented 5070 Ti, by the [measured speeds](rented-machines-2026-12-29.md)). Odds that it reaches today's net within its time: I would say 1 in 50. I do not propose it for the processor engine.
+
+## Cost in the engine
+
+A shadow path works out the masks at every evaluation from the attack sets the relation code already holds, and throws the result away; 590,184 bench nodes with and without. Zen 5 server, one core, games running on the others, about 83 interleaved rounds, time a node against the engine without it:
+
+| | AVX2 kernels | AVX-512 |
+|---|---|---|
+| unions of reach by kind and side only | +1.9% ±2.5 | +4.8% ±2.1 |
+| 48 boards, with counts by region | +10.2% ±2.8 | +10.0% ±2.3 |
+| **48 boards, with the product of 288 counts and 16 rows** | **+17.6% ±3.1** (139 ns) | **+13.6% ±2.3** (88 ns) |
+| the same with a simpler set (chain of 9, not 17) | +12.4% ±2.4 | +14.1% ±2.6 |
+| 16 boards | +5.5% ±2.5 | +9.0% ±2.5 |
+| 8 boards | +3.9% ±2.4 | +8.7% ±2.1 |
+
+- **The unions are nearly free** once the reach of a side stays in registers (my first version cost three times as much). The masks are cheap too (a rough run found no difference to the unions alone): 122 two-input gates, about 83 three-input ones, on registers of eight boards. **The dear part is counting by region and multiplying**, and it grows with the number of answers, not of gates.
+- AVX-512 gains little here: the boards are put together from single words, which a wide load has to wait for. That could be tuned; I did not, as there is nothing to sell.
+
+## What is left of the idea
+
+- Not as a net input, in addition or in place. No training run on the card is proposed for our net.
+- **For nets that must be tiny** masks are the best input we have seen at this size. Possible buyers: a first filter before the big net, a policy for the Monte Carlo engine, an evaluator on the graphics card. Those are on the list of `bet-bitboards-1231`.
+- **For other studies:** a readout on a frozen net's *output* is blind (it found 0.2% where relations bring 18%); training the net's own small layers on, with the new input, takes two minutes on one core and sees 0.05%.
+  And residuals of our own stored labels teach the habits of the older nets that made them (every arm "gained" 0.5% on own games and nothing elsewhere).
+
+## Doubts
+
+- Everything is judged by closeness to deep searches, which has foretold Elo badly. But nothing here came close enough to a gain to ask for games, and by the rule none were played.
+- Counting by six regions is one way of pooling. Masks that switch rows on by square would keep the place and would need tables again; that is what relations are.
+- The layers below were never trained together with the masks at full size. The small nets say that hides about a sixth; nobody has measured it in the large one.
+
+# Changes of the rules, in order, each before the results it speaks of
+
+**31 December, 20:20 UTC, before any result**
 
 The owner passed on the author's own text. Two questions are kept apart; a "no" to the first does not close the second.
 

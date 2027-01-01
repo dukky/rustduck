@@ -1,0 +1,24 @@
+!YQ N[ YP U[ Ypass ] ]
+XQ !Xmin Y2 !Xspan
+!Xall N[ XQ E Kb YnoPF ]
+!Xall !YP YR Xp !U[ Xocc D[ YB ] ]
+!Xall !YP !Yall Xocc
+!Xall !YP Yall Xocc
+!Xmin Y2 Xocc !Xspan
+YP Xover N[ !XN !Xspan Ypush U[ E ] ]
+!YB U[ Ymin S[ Yover ] ]
+!XN Yocc N[ YQ !Rays YnoPF K[ Xall YR Xpass ] ]
+!YP !E !Xpush K[ !Yp Xover !U[ XQ YP !Xp !Ypass ] ]
+!XR S[ XN Xspan D[ Xpass ] ]
+!XQ !YN Xpass Xover
+XP Yall Xpass K[ Y2 Xspan ]
+!XR Xall Xpass YnoPF N[ !E D[ !Yall Xpass ] ]
+!Xmin Y2 Yp !Xspan
+!XnoPF N[ !YK Xpass D[ Kr ] ]
+!YP !E Ypass K[ !Yp Xover !U[ XR XQ !Xp !Ypass ] ]
+!XN Ymin Xpass !Xpush U[ !YR Xspan ]
+Yocc N[ Ymin Rays Ypass ]
+XB !Xspan Rays !Ypass K[ Xmin X2 D[ YK !Xocc Rays ] ]
+!YK Xocc !Yspan S[ XQ !Y2 Kr ]
+!YnoPF K[ Kn K[ XQ !Kn Xpass YnoPF ] ]
+Xocc Yspan !K[ YP ]

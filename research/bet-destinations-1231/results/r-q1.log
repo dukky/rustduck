@@ -1,0 +1,30 @@
+fit 39806333 test 390677
+  pst 1/4: test x1e4 141.9588, 87 s
+  pst 2/4: test x1e4 138.7078, 175 s
+  pst 3/4: test x1e4 135.6233, 264 s
+  pst 4/4: test x1e4 134.7104, 352 s
+fit 39806333 test 390677
+  rel 1/4: test x1e4 140.5024, 491 s
+  rel 2/4: test x1e4 137.3595, 1030 s
+  rel 3/4: test x1e4 133.9710, 1567 s
+  rel 4/4: test x1e4 132.6251, 2108 s
+fit 39806333 test 390677
+  pst+file=deep 1/4: test x1e4 131.7208, 129 s
+  pst+file=deep 2/4: test x1e4 128.2780, 261 s
+  pst+file=deep 3/4: test x1e4 125.0035, 392 s
+  pst+file=deep 4/4: test x1e4 124.0745, 523 s
+fit 39806333 test 390677
+  pst+many=250 1/4: test x1e4 136.8178, 2883 s
+  pst+many=250 2/4: test x1e4 132.7999, 3248 s
+  pst+many=250 3/4: test x1e4 128.5638, 3622 s
+  pst+many=250 4/4: test x1e4 126.4024, 3963 s
+fit 39806333 test 390677
+  pst+broken=deep 1/4: test x1e4 141.2532, 243 s
+  pst+broken=deep 2/4: test x1e4 138.2335, 484 s
+  pst+broken=deep 3/4: test x1e4 135.0868, 762 s
+  pst+broken=deep 4/4: test x1e4 134.1396, 1014 s
+fit 39806333 test 390677
+  rel+file=deep 1/4: test x1e4 135.5039, 550 s
+  rel+file=deep 2/4: test x1e4 132.9747, 1138 s
+  rel+file=deep 3/4: test x1e4 129.7662, 1762 s
+  rel+file=deep 4/4: test x1e4 128.4367, 2380 s

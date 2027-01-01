@@ -1,0 +1,68 @@
+4639497 rows; scale own 1/152, lc0 1/265, judged 1/191; labels 1/361, 1/294
+fit 3291947 held 992744
+  0 taken 0.0007% of the label's rest
+  1 taken 6.1829% of the label's rest  !Xmin U[ Yall ]
+  2 taken 8.8350% of the label's rest  !XN !Yp XnoPF !YnoPF
+  3 taken 10.2636% of the label's rest  YR Y2 !Ypush
+  4 taken 11.8158% of the label's rest  !Kn D[ Xp ]
+  5 taken 13.5010% of the label's rest  Xall !E !Yspan
+  6 taken 14.6841% of the label's rest  YP !YR !Kr !D[ XnoPF D[ Xmin !Yocc ] ]
+  7 taken 15.2413% of the label's rest  !XN YB !Yp !D[ Xp !Xspan YnoPF D[ Kn !Xpass !XnoPF ] ]
+  8 taken 15.8629% of the label's rest  X2 !YP !Ypush N[ Xocc ]
+  9 taken 16.3465% of the label's rest  !XP S[ YQ E ]
+  10 taken 16.7655% of the label's rest  YR Yocc Yp !K[ E !XnoPF S[ XB Ypass !YnoPF ] ]
+  11 taken 17.2325% of the label's rest  !Xp !Xspan !XnoPF S[ Xspan !Xpass !S[ YP ] ]
+  12 taken 17.7373% of the label's rest  E !Ypass !K[ !Xp Kb ]
+  13 taken 17.9980% of the label's rest  YP Xocc
+  14 taken 18.3340% of the label's rest  !Xpass K[ XB !E Yocc !Yp !D[ Rays Xpush ] ]
+  15 taken 18.7770% of the label's rest  Yall K[ YR XnoPF !U[ Rays ] ]
+  16 taken 19.1565% of the label's rest  YB N[ YB ]
+  17 taken 19.4895% of the label's rest  Yall !Yover S[ Ypass S[ YP Yall ] ]
+  18 taken 19.9078% of the label's rest  Yspan !Ypass !K[ !XB N[ !XP YN ] ]
+  19 taken 20.3057% of the label's rest  E Yspan S[ !XP Xp YnoPF ]
+  20 taken 20.6346% of the label's rest  !XP YR Xocc
+  21 taken 21.0495% of the label's rest  !Xpush N[ !E D[ Yp ] ]
+  22 taken 21.3142% of the label's rest  !Xpush D[ !YB D[ Xp ] ]
+  23 taken 21.5546% of the label's rest  XQ !Yall Kr
+  24 taken 21.7943% of the label's rest  YN Xocc !Xp
+  26 taken 22.0543% of the label's rest  E K[ X2 !YP !Ymin Yocc ]
+  28 taken 22.4815% of the label's rest  Xmin !YN !Yall N[ E Xspan ]
+  30 taken 22.8116% of the label's rest  !Xpush S[ Xocc !Xp K[ XQ ] ]
+  32 taken 23.0486% of the label's rest  !X2 S[ X2 Yall !E ]
+  34 taken 23.3526% of the label's rest  !YR Yocc Kr !Xpass S[ Xspan ]
+  36 taken 23.6326% of the label's rest  !Xocc N[ !Yp U[ XP XnoPF ] ]
+  38 taken 24.0552% of the label's rest  XnoPF YnoPF !N[ !Xocc Kr Rays ]
+  40 taken 24.4847% of the label's rest  !YK U[ !Yall !Yover U[ !X2 Ypass ] ]
+  42 taken 24.7147% of the label's rest  !Xall !XnoPF K[ !YnoPF N[ XP ] ]
+  44 taken 24.9164% of the label's rest  !YP Xp !Yp N[ Xp !Xpush !U[ Xall Xpush ] ]
+  46 taken 25.1423% of the label's rest  !Xmin U[ YQ Yocc Yp ]
+  48 taken 25.3770% of the label's rest  YnoPF U[ Xspan U[ YP Xocc YnoPF ] ]
+  50 taken 25.5860% of the label's rest  !Kn D[ !Kb Ypass !Ypush N[ Xall !XnoPF ] ]
+  52 taken 25.8233% of the label's rest  Yspan N[ Kn ]
+  54 taken 26.0101% of the label's rest  !Y2 !Xocc K[ XQ !Yall !Xp ]
+  56 taken 26.2240% of the label's rest  Xall !X2 YN E
+  58 taken 26.4724% of the label's rest  !Xocc !Yp Xpass !D[ YnoPF ]
+  60 taken 26.6649% of the label's rest  YR S[ YR Xspan K[ XnoPF ] ]
+  62 taken 26.8282% of the label's rest  YR D[ !YB D[ Xp ] ]
+  64 taken 26.9926% of the label's rest  !YN U[ YB E S[ !XP Xp YnoPF ] ]
+  66 taken 27.1485% of the label's rest  XB Kb
+  68 taken 27.3639% of the label's rest  !YN K[ Yp XnoPF ]
+  70 taken 27.5546% of the label's rest  !Xp N[ Kn ]
+  72 taken 27.7369% of the label's rest  !Xpass K[ YB !E Yocc !Yp !D[ Rays Xpush ] ]
+  74 taken 27.8919% of the label's rest  !XP Xocc !N[ YN Yocc Kn D[ !XB XR Kb ] ]
+  76 taken 28.0491% of the label's rest  YR Yocc YnoPF
+  78 taken 28.1751% of the label's rest  !Xpush D[ Ymin !Xspan !Xpass K[ !Ypass YnoPF ] ]
+  80 taken 28.3596% of the label's rest  Y2 Xover !S[ !Xall !E K[ Xall Yall Yp Kb ] ]
+  82 taken 28.4733% of the label's rest  !YP Xp !Yp D[ Xp !Xpush !U[ Xall Xpush ] ]
+  84 taken 28.5596% of the label's rest  !Ypush N[ YP Ypass !D[ XR !Xmin Xall ] ]
+  86 taken 28.6714% of the label's rest  XnoPF !Ypush !N[ !XK !Xover S[ Yspan ] ]
+  88 taken 28.7814% of the label's rest  Ypass K[ XR Xall Yp ]
+  90 taken 28.8741% of the label's rest  !Rays !Xover K[ E N[ XQ Xall YR !Kn ] ]
+  92 taken 28.9916% of the label's rest  !XK !YP N[ !Yp Ypass !XnoPF ]
+  94 taken 29.1152% of the label's rest  Y2 Xocc !Xp
+  96 taken 29.2062% of the label's rest  Xpush S[ !Xocc !Yp Xpass !D[ YnoPF ] ]
+deep: 96 combinations, 1889 + 131 s
+prefix:12: 12 combinations, 9 + 28 s
+prefix:24: 24 combinations, 18 + 39 s
+prefix:48: 48 combinations, 51 + 62 s
+Q2DONE

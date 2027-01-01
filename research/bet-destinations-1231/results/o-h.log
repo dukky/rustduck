@@ -1,0 +1,49 @@
+bucket 0: bias -0.1195, 98% within 0.0036
+bucket 1: bias -0.1703, 98% within 0.0036
+bucket 2: bias 0.0474, 98% within 0.0036
+bucket 3: bias -0.1347, 98% within 0.0036
+bucket 4: bias -0.1394, 98% within 0.0036
+bucket 5: bias -0.0857, 98% within 0.0036
+bucket 6: bias -0.1252, 98% within 0.0036
+bucket 7: bias -0.1090, 98% within 0.0036
+  0 taken 0.0030% of the label's rest
+  1 taken 0.0380% of the label's rest  !YQ N[ YP U[ Ypass ] ]
+  2 taken 0.0657% of the label's rest  XQ !Xmin Y2 !Xspan
+  3 taken 0.0917% of the label's rest  !Xall N[ XQ E Kb YnoPF ]
+  4 taken 0.1450% of the label's rest  !Xall !YP YR Xp !U[ Xocc D[ YB ] ]
+  5 taken 0.1918% of the label's rest  !Xall !YP !Yall Xocc
+  6 taken 0.3042% of the label's rest  !Xall !YP Yall Xocc
+  7 taken 0.3480% of the label's rest  !Xmin Y2 Xocc !Xspan
+  8 taken 0.3653% of the label's rest  YP Xover N[ !XN !Xspan Ypush U[ E ] ]
+  9 taken 0.3863% of the label's rest  !YB U[ Ymin S[ Yover ] ]
+  10 taken 0.4092% of the label's rest  !XN Yocc N[ YQ !Rays YnoPF K[ Xall YR Xpass ] ]
+  11 taken 0.4340% of the label's rest  !YP !E !Xpush K[ !Yp Xover !U[ XQ YP !Xp !Ypass ] ]
+  12 taken 0.4560% of the label's rest  !XR S[ XN Xspan D[ Xpass ] ]
+  13 taken 0.4779% of the label's rest  !XQ !YN Xpass Xover
+  14 taken 0.5002% of the label's rest  XP Yall Xpass K[ Y2 Xspan ]
+  15 taken 0.5230% of the label's rest  !XR Xall Xpass YnoPF N[ !E D[ !Yall Xpass ] ]
+  16 taken 0.5506% of the label's rest  !Xmin Y2 Yp !Xspan
+  17 taken 0.5767% of the label's rest  !XnoPF N[ !YK Xpass D[ Kr ] ]
+  18 taken 0.6018% of the label's rest  !YP !E Ypass K[ !Yp Xover !U[ XR XQ !Xp !Ypass ] ]
+  19 taken 0.6239% of the label's rest  !XN Ymin Xpass !Xpush U[ !YR Xspan ]
+  20 taken 0.6448% of the label's rest  Yocc N[ Ymin Rays Ypass ]
+  21 taken 0.6685% of the label's rest  XB !Xspan Rays !Ypass K[ Xmin X2 D[ YK !Xocc Rays ] ]
+  22 taken 0.6934% of the label's rest  !YK Xocc !Yspan S[ XQ !Y2 Kr ]
+  23 taken 0.7147% of the label's rest  !YnoPF K[ Kn K[ XQ !Kn Xpass YnoPF ] ]
+  24 taken 0.7523% of the label's rest  Xocc Yspan !K[ YP ]
+base: 0 counts, 515 s
+bucket 0: bias -0.1195, 98% within 0.0036
+bucket 1: bias -0.1703, 98% within 0.0036
+bucket 2: bias 0.0474, 98% within 0.0036
+bucket 3: bias -0.1347, 98% within 0.0036
+bucket 4: bias -0.1394, 98% within 0.0036
+bucket 5: bias -0.0857, 98% within 0.0036
+bucket 6: bias -0.1252, 98% within 0.0036
+bucket 7: bias -0.1090, 98% within 0.0036
+mob: 96 counts, 46 s
+fixed: 288 counts, 52 s
+file=odeep: 288 counts, 54 s
+many=250: 3732 counts, 157 s
+broken=odeep: 288 counts, 109 s
+brokenmany=250: 3732 counts, 215 s
+OLDDONE

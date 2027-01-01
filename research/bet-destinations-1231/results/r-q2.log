@@ -1,0 +1,16 @@
+fit 39806333 test 390677
+  pst 1/4: test x1e4 143.5918, 100 s
+  pst 2/4: test x1e4 140.1702, 196 s
+  pst 3/4: test x1e4 137.1577, 288 s
+  pst 4/4: test x1e4 136.0243, 382 s
+fit 39806333 test 390677
+  pst+file=deep 1/4: test x1e4 134.0730, 133 s
+  pst+file=deep 2/4: test x1e4 129.5873, 265 s
+  pst+file=deep 3/4: test x1e4 126.1375, 394 s
+  pst+file=deep 4/4: test x1e4 125.1967, 525 s
+fit 39806333 test 390677
+  pst+broken=deep 1/4: test x1e4 142.3939, 248 s
+  pst+broken=deep 2/4: test x1e4 139.0441, 495 s
+  pst+broken=deep 3/4: test x1e4 135.8942, 738 s
+  pst+broken=deep 4/4: test x1e4 134.8511, 988 s
+Q3DONE

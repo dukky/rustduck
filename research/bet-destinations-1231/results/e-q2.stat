@@ -1,0 +1,13 @@
+                    T lc0        J        N  x1e4; better readout by tune
+mat base           246.92   472.98  1143.78 r
+mat mob            209.30   340.36  1095.23 m
+mat pst:16         191.24   300.78  1069.52 m
+mat pst:64         180.57   268.20  1044.89 m
+mat pst:256        171.44   246.08  1015.07 m
+mat prefix:12      189.59   303.18  1048.80 m
+mat prefix:24      177.53   276.05   976.38 m
+mat prefix:48      168.91   256.82   911.21 m
+mat deep           159.67   238.31   877.06 m
+hce base           200.50   343.06   951.60 r
+old base            78.48   106.32   695.41 r
+new base            71.79    87.16   603.29 r
