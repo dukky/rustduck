@@ -9,11 +9,11 @@ B = REL + ['--pawn-pairs', 'near', '--pair-cols', str(h // 16), '--hot', 'files'
 S = 'a7+seen'
 # The control (+draw) reads the vocabulary of the lines themselves.
 def L(s, *more): return B + ['--lines', s, '--lines-vocab', f'voc/{s.replace("+draw", "")}.voc'] + list(more)
-PL = ['--lines-plant', '0.05']
+PL, P2 = ['--lines-plant', '0.05'], ['--lines-plant', '0.02']
 A = {'nofiles': REL + ['--pawn-pairs', 'near', '--pair-cols', str(h // 16)], 'base': B, 'xray': B + ['--xray'],
      'line': L(S), 'line-enc': L(S, '--lines-encoder', 'both'), 'two': L(S + '+two'), 'mix': L(S + '+draw'), 'line-S': L(S, '--lines-into', 's'),
      'line-1': L(S, '--lines-cols', str(h // 32)), 'line-2': L(S, '--lines-cols', str(h // 16)), 'mix-1': L(S + '+draw', '--lines-cols', str(h // 32)),
-     'two-1': L(S + '+two', '--lines-cols', str(h // 32)), 'plant-base': B + PL, 'plant-line': L(S) + PL,
+     'two-1': L(S + '+two', '--lines-cols', str(h // 32)), 'plant-base': B + PL, 'plant-line': L(S) + PL, 'plant2-base': B + P2, 'plant2-line': L(S) + P2,
      'drop': B + ['--rel-drop', 'sliders'], 'drop+line': L(S, '--rel-drop', 'sliders'), 'drop+two': L(S + '+two', '--rel-drop', 'sliders'), 'norel': B + ['--rel-drop', 'all'],
      'drop+line-2': L(S, '--rel-drop', 'sliders', '--lines-cols', str(h // 16)), 'drop+mix-2': L(S + '+draw', '--rel-drop', 'sliders', '--lines-cols', str(h // 16)), 'drop+two-2': L(S + '+two', '--rel-drop', 'sliders', '--lines-cols', str(h // 16)),
      'xray+line': L(S, '--xray')}
