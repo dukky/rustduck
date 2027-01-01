@@ -69,3 +69,17 @@ I have not read stage 1 of `cheap-inputs` (its table stands in the file of my br
   3. The planted step gained five times its own real value (rank 26 to 8 of 79 steps of these two men) but did not reach the first three: knight and bishop that attack each other are worth four times more. 0.05 of a logit in 0.7% of cases is a small plant. The bar stays;
      a plant of 0.15 is run beside it, to tell a blind method from a small plant.
 - All of this was development. The verdict comes from runs on all fourteen files on the server.
+- **10:25 UTC, sieve on all fourteen files** (24 million positions each, 9 minutes on 4 threads; no fit has been seen yet). Small nets, 249,345 facts seen 200 times or more, 8,720 groups with 5,000 cases:
+
+| | Pieces only | With relations |
+|---|---|---|
+| attacks: share of all groups / of the best 100 | 0.118 / **0.60** (5.1x) | 0.118 / 0.17 (1.4x) |
+| pawn pairs, neighbouring files | 0.007 / 0.15 (22x) | 0.007 / **0.19** (28x) |
+| through one man | 0.090 / 0.00 | 0.090 / 0.00 |
+| AUC, attack against other steps of the same two men | 0.707 (bar 0.75) | 0.587 |
+| shuffled facts, sum against the real one | 2.1% | 1.9% |
+| best shuffled group would rank | 1,552nd | 2,653rd |
+
+  Pieces only, best ten: rammed or doubled pawns, pawn and knight, bishop or pawn that attack each other, pawns that guard each other. With relations the **six best groups are all pawn pairs**: doubled, side by side, rammed, one file and two ranks apart.
+  **1a: two parts passed, the third (AUC) missed.** 2, sieve part: passed.
+  Planted step, 0.05 of a logit: 25th of 118 steps before, **7th after (bar: first three): missed by the letter**. Its rise is ten times that of any other step, and with 0.15 it is first. The sieve sees it; the bar forgot that real steps are worth more than that plant.
