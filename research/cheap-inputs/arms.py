@@ -1,7 +1,7 @@
 """arms.py SEEDS H EPOCHS EPOCHM ARM...: trains each arm for each seed (one after the other, 4 threads), then the losses on both held-out sets; results.tsv gets
 a line a net (arm, seed, H, epochs x millions, loss on H, loss on V). What is there is not done again."""
 import os, re, subprocess, sys, time
-T = os.path.expanduser('~/cheap/target-tr/release/nnue-trainer'); D = 'data'
+T = os.path.expanduser(os.environ.get('TR', '~/cheap/target-tr/release/nnue-trainer')); D = 'data'
 seeds, h, ep, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5:]
 low = str(max(16, h // 2 // 4 // 32 * 32 if h > 128 else 16))
 R = ['--rel', 'full', '--rel-width', str(h // 2), '--rel-clip', '127']
@@ -14,7 +14,7 @@ ALL = 'files,king,mob,loose,ctrl'
 A = {'pst': [], 'base': R, 'pairs': R + ['--pawn-pairs', 'near'], 'xray': R + ['--xray'], 'files-M': M('files'), 'files-L': L('files'), 'files-S': S('files'), 'king-M': M('king'), 'king-L': L('king'),
      'mob-L': L('mob'), 'loose-L': L('loose'), 'ctrl-L': L('ctrl'), 'bundle-L': L(ALL), 'all-S': S('files,king,mob,loose'), 'bundle-M': M(ALL),
      'heads16': R, 'wings-H': R + ['--heads', 'wings'], 'rams-H': R + ['--heads', 'rams'], 'pairs+files-M': R + ['--pawn-pairs', 'near', '--hot', 'files'],
-     'pairs4': R + P4, 'pairs4+files-R': R + P4 + ['--hot', 'files', '--hot-side', 'right'], 'pairs4+bundle-R': R + P4 + ['--hot', ALL, '--hot-side', 'right'], 'files-R': M('files') + ['--hot-side', 'right'], 'pairs4+files-M': R + P4 + ['--hot', 'files'], 'shuf-pairs4+files-R': R + P4 + ['--hot', 'files', '--hot-side', 'right'] + don, 'shuf-pairs4+files-M': R + P4 + ['--hot', 'files'] + don, 'plant-base': R + pl, 'plant-files-M': M('files') + pl, 'plant-files-L': L('files') + pl, 'plant-shuf': M('files') + pl + don}
+     'pairs4': R + P4, 'pairs4+files-R': R + P4 + ['--hot', 'files', '--hot-side', 'right'], 'pairs4+bundle-R': R + P4 + ['--hot', ALL, '--hot-side', 'right'], 'files-R': M('files') + ['--hot-side', 'right'], 'pairs4+files-M': R + P4 + ['--hot', 'files'], 'pairs4+files-Q': R + P4 + ['--hot', 'files', '--hot-side', 'pairs'], 'shuf-pairs4+files-Q': R + P4 + ['--hot', 'files', '--hot-side', 'pairs'] + don, 'shuf-pairs4+files-R': R + P4 + ['--hot', 'files', '--hot-side', 'right'] + don, 'shuf-pairs4+files-M': R + P4 + ['--hot', 'files'] + don, 'plant-base': R + pl, 'plant-files-M': M('files') + pl, 'plant-files-L': L('files') + pl, 'plant-shuf': M('files') + pl + don}
 for k in list(A):
     if '-' in k and k[-1] in 'MLS' and 'plant' not in k and '+' not in k: A['shuf-' + k] = A[k] + don
 done = {tuple(l.split('\t')[:4]) for l in open('results.tsv')} if os.path.exists('results.tsv') else set()

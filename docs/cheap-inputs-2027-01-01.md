@@ -215,3 +215,19 @@ The pawn pairs' second seed gained too (-0.53%), so the next net probably has th
 Two forms, each against its own price, because they differ in cost: **`pairs4+files-R`** (on the 384 columns that the pairs leave; sums of their own, a pass of their own) and **`pairs4+files-M`** (on the relations' columns, in the relations' pass, which costs nothing extra). The second was not in the plan and is added now, in place of `files-L`, which no longer has a purpose. Two forms mean two chances: the better one counts only if its second seed agrees.
 
 Order on `plumstead` (until 17:00): 256 columns `pairs4`, `+files-R`, `+files-M`, both shuffled twins, prices, second seeds, then the planted signal at 128. On `madrid` (until 20:30): the same at 512.
+
+### Beside pawn pairs, first seed (12:53 UTC). H / V
+
+| Columns | pairs over base | `pairs4` over base | `+files-R` over `pairs4` | `+files-M` over `pairs4` | shuffled R, M over `pairs4` |
+|---|---|---|---|---|---|
+| 128 | 1.51 / 1.58 | 1.14 / 1.40 | 0.39 / 0.53 | | |
+| 256 | 1.26 / 1.54 | 0.99 / 0.89 | **0.53 / 1.02** | **0.30 / 0.52** | -0.26 / -0.05, -0.27 / +0.17 |
+| 512 | 1.33 / 1.56 | 0.87 / 0.96 | **0.57 / 0.85** | training | training |
+
+Price beside `pairs4` (60 rounds, a copy -1.1% [-2.2, +2.4]): `files-M` in the relations' pass **+1.3%** [-0.3, +2.9]; the same rows in a pass of their own +2.4% [+0.6, +4.3]. `files-R` itself is not built: it needs that pass and sums of its own, so more than 2.4%.
+`pairs4` itself cost 5.9% [4.3, 7.1] over main here, not 3.5%.
+
+**A flaw in the formula of the rule, seen now.** The shuffled twins do harm on H. "Arm less twin" therefore counts that harm as a gain of the arm. The verdict will use the plain gain over `pairs4`, which is stricter; the twin only has to gain nothing. Both figures are given.
+
+**A third form, added after these results (so it starts as an afterthought): `pairs4+files-Q`**, file facts on the same quarter of the columns as the pairs. Both depend on the pawns and the kings' halves alone, so their sums can lie together in the pairs' table: nothing more to load, a few rows of two lines when a structure is new. Expected price under 0.5%.
+It is judged by the same rule, needs its own shuffled twin and a second seed that agrees, and my guess is that it keeps half of what `files-R` gains.

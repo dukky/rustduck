@@ -34,13 +34,15 @@ pub struct Opt {
     pub cols: usize,
     /// On the columns without relations, behind those of `--pair-cols`.
     pub right: bool,
+    /// With `right`: on the very columns of the pairs.
+    pub shared: bool,
     pub heads: u8,
     pub plant: f32,
     /// By piece count.
     pub donors: Vec<Vec<Rec>>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, heads: 0, plant: 0.0, donors: Vec::new() };
+static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, shared: false, heads: 0, plant: 0.0, donors: Vec::new() };
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -56,7 +58,9 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
         "m" => false,
         _ => panic!("--hot-into m|s"),
     });
-    o.right = val("--hot-side").is_some_and(|v| v == "right");
+    let side = val("--hot-side");
+    o.shared = side.as_deref() == Some("pairs");
+    o.right = o.shared || side.as_deref() == Some("right");
     o.cols = val("--hot-cols").map_or(0, |v| v.parse().expect("--hot-cols"));
     o.heads = val("--heads").map_or(0, |v| 1 + ["wings", "rams"].iter().position(|n| *n == v).expect("--heads wings|rams") as u8);
     o.plant = val("--hot-plant").map_or(0.0, |v| v.parse().expect("--hot-plant"));

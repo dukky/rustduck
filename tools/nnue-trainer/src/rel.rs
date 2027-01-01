@@ -343,8 +343,8 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
     // The hot rows on the right start behind the columns of the pairs, if there are pairs.
-    let past = if pairs::on() { pairs::cols(wd / 2) % (wd / 2) } else { 0 };
-    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, 0, hot::cols(wd / 2)), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + past, hot::cols(wd / 2 - past))] {
+    let past = if pairs::on() && !hot::opt().shared { pairs::cols(wd / 2) % (wd / 2) } else { 0 };
+    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, 0, hot::cols(wd / 2)), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + past, if hot::opt().shared { pairs::cols(wd / 2) } else { hot::cols(wd / 2 - past) })] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;
