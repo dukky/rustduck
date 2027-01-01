@@ -220,11 +220,11 @@ pub(super) fn join(old: &Seen, new: &Seen, l: &mut super::Lists) {
             for p in 0..2 {
                 let (r, row) = (&mut l.row[p], (base + map[p][w * 64 + i] as u32) * COLS as u32);
                 if came {
-                    r[l.n] = row;
+                    r[super::AHEAD + l.n] = row;
                 } else {
                     // What goes takes the place of the first that came, which moves to the end.
-                    r[l.n] = r[l.gone];
-                    r[l.gone] = row;
+                    r[super::AHEAD + l.n] = r[super::AHEAD + l.gone];
+                    r[super::AHEAD + l.gone] = row;
                 }
             }
             l.gone += !came as usize;

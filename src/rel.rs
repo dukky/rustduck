@@ -765,8 +765,6 @@ fn codes(b: &BoardBB, squares: &[Option<Piece>; 64], out: &mut Codes) {
 struct Seen {
     /// Attack sets of the pieces by square. Empty squares hold anything.
     att: [u64; 64],
-    /// For nets with rows through a blocker (`xray`): what each slider reaches without its first blockers.
-    ext: xray::Reach,
     codes: Codes,
     occ: u64,
     /// What a relation can point at: all but the kings.
@@ -778,11 +776,11 @@ struct Seen {
     sliders: u64,
 }
 
-// The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
-const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
+// The facts of files and the sliders fit where there was padding.
+const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == 640);
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
+    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -806,19 +804,22 @@ impl Ply {
 /// Rows to subtract and to add, as the bytes they start at: a position has at most 8 relations for each of 64 squares,
 /// and as many triples through a blocker.
 struct Lists {
-    /// Per perspective: `gone` rows to subtract, then up to `n` those to add.
-    row: [[u32; ROOM]; 2],
+    /// Per perspective, from place `AHEAD` on: `gone` rows to subtract, then up to `n` those to add. The `ahead` places before
+    /// them hold rows to subtract too: those of triples.
+    row: [[u32; AHEAD + ROOM]; 2],
+    ahead: usize,
     gone: usize,
     n: usize,
     /// Those of triples that feed fewer columns, as the bytes in their own table.
     through: xray::Narrow,
 }
 const LIST: usize = 8 * 64;
-const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
+const ROOM: usize = if xray::ON { 3 } else { 2 } * LIST + 32;
+const AHEAD: usize = if xray::ON { LIST } else { 0 };
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY })
+        Box::new(Lists { row: [[0; AHEAD + ROOM]; 2], ahead: 0, gone: 0, n: 0, through: xray::Narrow::EMPTY })
     }
 }
 
@@ -916,15 +917,15 @@ impl State {
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
-        if let (true, Some(x)) = (xray::ON, &rows.xray) {
-            xray::sliders(b, new);
-            xray::diff(rows, x, old, new, at, flip, l);
-        }
         if hot::ON {
             hot::facts(b, new);
             if hot::JOINED {
                 hot::join(old, new, l);
             }
+        }
+        if let (true, Some(x)) = (xray::ON, &rows.xray) {
+            xray::sliders(b, new);
+            xray::diff(rows, x, old, new, at, flip, l);
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
@@ -942,11 +943,11 @@ impl State {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l, rows);
-                if let (true, Some(x)) = (xray::ON, &rows.xray) {
-                    xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
-                }
                 if hot::JOINED {
                     hot::join(seen, new, l);
+                }
+                if let (true, Some(x)) = (xray::ON, &rows.xray) {
+                    xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
                 }
                 unsafe {
                     l.apply(rows, p, sum, sum);
@@ -966,7 +967,7 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
-        let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let (subs, adds) = self.row[p][AHEAD - self.ahead..AHEAD + self.n].split_at(self.ahead + self.gone);
         // SAFETY: per the caller.
         unsafe { rows.sum(from, to, Found { subs, adds }) };
         if let (true, false, Some(x)) = (xray::ON, xray::JOINED, &rows.xray) {
@@ -983,7 +984,7 @@ impl Lists {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
-            row[self.gone..self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
+            row[AHEAD + self.gone..AHEAD + self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
         }
     }
 }
@@ -1234,7 +1235,7 @@ impl Changes {
                     let f = &FROM_BYTE[((*e).from as usize ^ seen[p]) & (16 * 64 - 1)];
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
-                    *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
+                    *l.row.get_unchecked_mut(p).get_unchecked_mut(AHEAD + n) = at;
                     if LOAD != 0 {
                         prefetch::<0, LOAD>(w.wrapping_add(at as usize));
                     }
@@ -1551,7 +1552,7 @@ mod fast {
                         // pair * 10 + victim.
                         let both = _mm512_or_si512(_mm512_cvtepu16_epi32(pair), _mm512_slli_epi32::<16>(_mm512_cvtepu16_epi32(victim)));
                         let row = _mm512_madd_epi16(both, _mm512_set1_epi32(1 << 16 | 10));
-                        let at = l.row[p].as_mut_ptr().add(to + i + 16 * h);
+                        let at = l.row[p].as_mut_ptr().add(AHEAD + to + i + 16 * h);
                         _mm512_storeu_si512(at as *mut __m512i, _mm512_slli_epi32::<{ COLS.trailing_zeros() }>(row));
                     }
                 }

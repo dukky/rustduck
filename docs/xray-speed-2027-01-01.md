@@ -1,0 +1,61 @@
+# Attacks through one blocker, made fast (1 January 2027)
+
+Branch `xray-speed-0101`, from `pairs-xray-0101`. The input: `docs/xray-inputs.md`. 1% of time is taken as 1.1 Elo.
+
+## 1. The floor, written before anything was made faster (13:40 UTC)
+
+**What changes.** 60 positions from whole games, 30,000 nodes each (1 million updates; `bench 12` in brackets):
+
+| An update | |
+|---|---|
+| sliders on the board | 5.1 (7.5) |
+| of them, those that had or have a changed square on a ray up to the second piece | 2.7 (3.3) |
+| triples that go, and come, for each side | 1.42 and 1.23 (2.5 and 2.2) |
+| updates in which none does | 34% (14%) |
+| rows that go and come in the same update (a slider or a target moved along its line) | 11% |
+| rows whose mirror image goes or comes with them (both ends slide on the line) | 22% |
+| rows added that are among the 1,024, 4,096 and 8,192 used most | 57%, 87%, 96% |
+
+**What an update is.** 0.556 a node. Zen 5: 3,900 cycles with AVX-512, 4,800 without, so 1% is 39 and 48 cycles. Broadwell: 2,340 ns, so 1% is 23 ns or about 84 cycles.
+
+**Where the time of the version this starts from goes** (Zen 5, parts switched off, rows of zeros; 95% ranges are 1.2 to 2 points, so only the large steps count):
+
+| | AVX-512 | 256-bit kernels | instructions an update |
+|---|---|---|---|
+| all | 13.7% | 9.6% | 940 / 1,170 |
+| lists made, nothing added | 10.5% | 6.2% | 690 / 710 |
+| only the sets of squares copied and tested (512 bytes a position) | 4.3% | 3.9% | 160 / 175 |
+
+So finding is three quarters of it, at 1.7 instructions a cycle, and the copy alone costs a cycle an instruction: it is memory.
+
+**The least it can cost.** Assumed: no state of its own (the copy goes); each slider's eight rays as 64-bit lanes, a triple changed if a changed square lies on the ray up to its second piece: about 11 operations a board for four lanes with AVX2,
+7 for eight with AVX-512, 12 for two on ARM; about 40 instructions to number a triple for both sides at once; 2.5 (Broadwell) to 3.5 instructions a cycle; 1 to 2 mispredicted branches, for the numbers of sliders and triples cannot be known; rows joined to the relations' own pass (an extra row: 16 to 20 cycles for 512 columns with AVX2, 8 to 10 with AVX-512);
+waiting as measured between 512 and 64 columns on Broadwell (1.8 points) and from rows all in one place on Zen 5.
+
+| Points of time | AVX2, Broadwell | AVX-512, Zen 5 | ARM (not measured, from instructions) |
+|---|---|---|---|
+| finding | 1.5 | 1.5 | 1.5 |
+| numbering | 0.8 | 0.7 | 0.8 |
+| adding, 512 columns | 1.2 | 1.2 | 1.7 |
+| waiting, 512 columns | 2.2 | 2 | 1 |
+| **All, 512 columns** | **5.7** | **5.4** | **5** |
+| 128 columns | 4 | 3.5 | 3.3 |
+| 64 columns | 3.2 | 3 | 2.8 |
+
+These are estimates to about a point. At 1.1 Elo a percent the floor is 6 Elo with 512 columns, against +9.2 [+3.4, +15.0] at equal nodes.
+
+## 2. Ideas, written down before the other attempts of the day were read
+
+| Idea | Same values? | Guess |
+|---|---|---|
+| Nothing kept between positions; eight rays of a slider at once, compared with the squares that changed | yes | -4 to -6 points |
+| A triple's number for both sides in one 64-bit sum | yes | -0.5 |
+| Triples' rows at both ends of the relations' lists, no swapping | yes | -0.3 |
+| Skip sliders that no changed square lies in line with | yes | 0 to -0.5 |
+| AVX-512: all sliders in one pass, a mask for each | yes | -0.5 to -1 |
+| Narrow rows added in the relations' first walk, not in a pass of their own | yes | -0.5 to -1 (narrow only) |
+| Rows that go and come cancelled | yes | 0: finding them costs what it saves |
+| One row where both ends slide on the line, in place of two that always come together | a net must be trained so, but it loses no knowledge | 11% fewer rows, -0.3 |
+| Leave out the largest class, own piece behind own piece (37% of changes) | no | -1.5, if the loss allows |
+| The king's pins from the search | yes | 0: 5% of the triples |
+| Sums of 64 or 128 columns | no | -1.5 to -2.5 |

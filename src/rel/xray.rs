@@ -7,18 +7,17 @@
 //! On all of these columns their rows lie behind the relations' and go through the same pass over the sums. On fewer they
 //! have a table and a pass of their own, over the same sums.
 //!
-//! What a slider reaches once its first blockers are gone is one more lookup from its attack set, which the relations
-//! keep, and is kept beside it (`Seen::ext`). Its triples can only differ between two positions if it stands on a
-//! changed square, or one of the squares it reached that way changed: otherwise both rays are as they were up to the
-//! second piece, and nothing is looked up.
+//! Nothing about them is kept with a position but where its sliders stand. A triple is the first two pieces on a ray, and
+//! differs between two positions only if a square changed on that ray up to the second piece (or its slider did). For all
+//! rays of a slider at once that is a few operations on the two boards and the squares that changed (`Boards::rays`), so
+//! every slider is asked. Rays that run down are looked at from the other end, on boards turned by 180 degrees: then the
+//! next piece is the lowest bit on all of them.
 
-use super::{copy_untouched, in_steps, place, prefetch, sum, Extra, Found, Line, Lists, Rows, Seen, COLS, EMBEDDED_NARROW, HAS, ROOM, STEP, WORDS};
+use super::{in_steps, place, prefetch, sum, Extra, Found, Line, Lists, Rows, Seen, AHEAD, COLS, EMBEDDED_NARROW, HAS, LIST, ROOM, STEP, WORDS};
 use crate::bitboard::BoardBB;
 use crate::hugemem::HugeBuf;
 use crate::nnue::head::lane;
 use crate::nnue::H;
-#[cfg(not(target_feature = "avx2"))]
-use crate::bitboard::{bishop_attacks, rook_attacks};
 
 /// Whether this build knows them: the embedded net has them (tests always do).
 pub(super) const ON: bool = HAS.xray || cfg!(test);
@@ -44,39 +43,167 @@ pub(crate) fn index(slider: usize, blocker: usize, target: usize, b: usize) -> u
     ((s * 12 + twelve(blocker)) * 12 + twelve(target)) * 64 + b
 }
 
-/// What the slider on a square reaches once its first blockers are gone; anything for other squares.
-pub(super) type Reach = [u64; if ON { 64 } else { 0 }];
-pub(super) const NONE: Reach = [0; if ON { 64 } else { 0 }];
-
-/// By code (`Codes`) and perspective: the byte in the rows that a slider, a blocker or a target of this code adds.
-const PARTS: [[[u32; 2]; 16]; 3] = {
-    let mut t = [[[0; 2]; 16]; 3];
+/// By code (`Codes`): the byte in the rows that a slider, a blocker or a target of this code adds, for white's rows in the
+/// low half and for black's in the high one.
+const PARTS: [[u64; 16]; 3] = {
+    let mut t = [[0; 16]; 3];
     let mut i = 0;
     while i < 32 {
         let (code, p) = (i / 2, i % 2);
         // Black sees the other colour.
         let (c, k) = ((code >> 3) ^ p, code & 7);
         if k < 6 {
-            let width = 64 * WIDTH as u32;
+            let width = (64 * WIDTH as u64) << (32 * p);
             if k >= 2 && k < 5 {
-                t[0][code][p] = (c * 3 + k - 2) as u32 * 144 * width;
+                t[0][code] += (c * 3 + k - 2) as u64 * 144 * width;
             }
-            t[1][code][p] = (c * 6 + k) as u32 * 12 * width;
-            t[2][code][p] = (c * 6 + k) as u32 * width;
+            t[1][code] += (c * 6 + k) as u64 * 12 * width;
+            t[2][code] += (c * 6 + k) as u64 * width;
         }
         i += 1;
     }
     t
 };
 
+/// By square: the squares north, north-east, north-west and east of it, so those of higher numbers.
+#[repr(align(32))]
+struct Rays([u64; 4]);
+static RAYS: [Rays; 64] = {
+    let mut t = [const { Rays([0; 4]) }; 64];
+    let mut i = 0;
+    while i < 256 {
+        let (s, d) = (i / 4, i % 4);
+        let (df, dr) = [(0, 1), (1, 1), (-1, 1), (1, 0)][d];
+        let (mut f, mut r) = ((s % 8) as i32 + df, (s / 8) as i32 + dr);
+        while f >= 0 && f < 8 && r < 8 {
+            t[s].0[d] |= 1 << (8 * r + f);
+            (f, r) = (f + df, r + dr);
+        }
+        i += 1;
+    }
+    t
+};
+/// Which of the rays of `RAYS`, and whether those of the turned board, a bit of `Boards::rays` stands for: the order in which vectors give them.
+const RAY: [(usize, bool); 8] = if cfg!(target_feature = "avx2") {
+    [(0, false), (1, false), (0, true), (1, true), (2, false), (3, false), (2, true), (3, true)]
+} else {
+    [(0, false), (1, false), (2, false), (3, false), (0, true), (1, true), (2, true), (3, true)]
+};
 #[inline(always)]
-fn attacks(s: usize, code: u8, occ: u64) -> u64 {
-    // 1 for bishops, 2 rooks, 3 queens; anything for other codes, which also come here.
-    let slides = (code as usize).wrapping_sub(1) & 3;
+fn ray(i: usize) -> (usize, bool) {
+    let r = if cfg!(target_feature = "avx2") { (i & 1 | i >> 1 & 2, i & 2 != 0) } else { (i & 3, i & 4 != 0) };
+    debug_assert!(r == RAY[i]);
+    r
+}
+/// By code: the bits of the rays a piece slides on.
+const SLIDES: [u8; 16] = {
+    let mut t = [0; 16];
+    let mut i = 0;
+    while i < 8 {
+        let bit = 1 << i;
+        let own = if matches!(RAY[i].0, 1 | 2) { bit } else { 0 };
+        t[2] |= own;
+        t[3] |= bit ^ own;
+        t[4] |= bit;
+        i += 1;
+    }
+    (t[10], t[11], t[12]) = (t[2], t[3], t[4]);
+    t
+};
+
+/// The pieces of two positions and the squares where they differ, and all three turned by 180 degrees.
+struct Boards {
+    /// Of the old position and the new one, each also turned.
+    occ: [[u64; 2]; 2],
     #[cfg(target_feature = "avx2")]
-    return crate::bitboard::slider_attacks(s, slides, occ);
+    v: [[std::arch::x86_64::__m256i; 2]; 3],
     #[cfg(not(target_feature = "avx2"))]
-    return if slides & 1 != 0 { bishop_attacks(s, occ) } else { 0 } | if slides & 2 != 0 { rook_attacks(s, occ) } else { 0 };
+    at: [u64; 2],
+}
+
+impl Boards {
+    #[inline(always)]
+    fn new(old: u64, new: u64, at: u64) -> Self {
+        #[cfg(target_feature = "avx2")]
+        // SAFETY: AVX2 is enabled for the whole build.
+        return unsafe {
+            use std::arch::x86_64::*;
+            let all = _mm256_set_epi64x(0, at as i64, new as i64, old as i64);
+            // The bytes in reverse order, and then the bits of each, by halves.
+            let order = _mm256_setr_epi8(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
+            let bits = _mm256_setr_epi8(0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15, 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15);
+            let low = _mm256_set1_epi8(15);
+            let t = _mm256_shuffle_epi8(all, order);
+            let (lo, hi) = (_mm256_shuffle_epi8(bits, _mm256_and_si256(t, low)), _mm256_shuffle_epi8(bits, _mm256_and_si256(_mm256_srli_epi16::<4>(t), low)));
+            let turned = _mm256_or_si256(_mm256_slli_epi16::<4>(lo), hi);
+            let v = [
+                [_mm256_permute4x64_epi64::<0>(all), _mm256_permute4x64_epi64::<0>(turned)],
+                [_mm256_permute4x64_epi64::<0b01_01_01_01>(all), _mm256_permute4x64_epi64::<0b01_01_01_01>(turned)],
+                [_mm256_permute4x64_epi64::<0b10_10_10_10>(all), _mm256_permute4x64_epi64::<0b10_10_10_10>(turned)],
+            ];
+            let x = _mm256_castsi256_si128(turned);
+            Boards { occ: [[old, _mm_cvtsi128_si64(x) as u64], [new, _mm_extract_epi64::<1>(x) as u64]], v }
+        };
+        #[cfg(not(target_feature = "avx2"))]
+        return Boards { occ: [[old, old.reverse_bits()], [new, new.reverse_bits()]], at: [at, at.reverse_bits()] };
+    }
+
+    /// The rays from `s` with at least two pieces and a changed square up to the second of them, on the old board and on
+    /// the new one; and those with two pieces, whatever changed.
+    #[inline(always)]
+    fn rays(&self, s: usize) -> [(u8, u8); 2] {
+        let from = [&RAYS[s & 63], &RAYS[s & 63 ^ 63]];
+        #[cfg(target_feature = "avx2")]
+        // SAFETY: AVX2 is enabled for the whole build; the rays of a square are 32 aligned bytes.
+        return unsafe {
+            use std::arch::x86_64::*;
+            let (ones, zero) = (_mm256_set1_epi64x(-1), _mm256_setzero_si256());
+            let from = from.map(|r| _mm256_load_si256(r.0.as_ptr() as *const __m256i));
+            let at = [_mm256_and_si256(self.v[2][0], from[0]), _mm256_and_si256(self.v[2][1], from[1])];
+            let bits = |x: [__m256i; 2]| !_mm256_movemask_ps(_mm256_shuffle_ps::<0b10_00_10_00>(_mm256_castsi256_ps(x[0]), _mm256_castsi256_ps(x[1]))) as u8;
+            [0, 1].map(|b| {
+                // The pieces without the first; what lies up to the second.
+                let behind = [0, 1].map(|h| {
+                    let on = _mm256_and_si256(self.v[b][h], from[h]);
+                    _mm256_and_si256(on, _mm256_add_epi64(on, ones))
+                });
+                let changed = [0, 1].map(|h| _mm256_and_si256(at[h], _mm256_xor_si256(behind[h], _mm256_add_epi64(behind[h], ones))));
+                let two = bits(behind.map(|x| _mm256_cmpeq_epi64(x, zero)));
+                (two & bits(changed.map(|x| _mm256_cmpeq_epi64(x, zero))), two)
+            })
+        };
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: NEON is baseline.
+        return unsafe {
+            use std::arch::aarch64::*;
+            let ones = vdupq_n_u64(!0);
+            let load = |i: usize| vld1q_u64(from[i / 2].0.as_ptr().add(i % 2 * 2));
+            let weights = vld1q_u16([1, 2, 4, 8, 16, 32, 64, 128].as_ptr());
+            let bits = |x: [uint64x2_t; 4]| vaddvq_u16(vandq_u16(vuzp1q_u16(vreinterpretq_u16_u32(vuzp1q_u32(vreinterpretq_u32_u64(x[0]), vreinterpretq_u32_u64(x[1]))), vreinterpretq_u16_u32(vuzp1q_u32(vreinterpretq_u32_u64(x[2]), vreinterpretq_u32_u64(x[3])))), weights)) as u8;
+            [0, 1].map(|b| {
+                let behind = [0, 1, 2, 3].map(|i| {
+                    let on = vandq_u64(vdupq_n_u64(self.occ[b][i / 2]), load(i));
+                    vandq_u64(on, vaddq_u64(on, ones))
+                });
+                let changed = [0, 1, 2, 3].map(|i| vtstq_u64(vandq_u64(vdupq_n_u64(self.at[i / 2]), load(i)), veorq_u64(behind[i], vaddq_u64(behind[i], ones))));
+                let two = bits(behind.map(|x| vtstq_u64(x, x)));
+                (two & bits(changed), two)
+            })
+        };
+        #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+        return [0, 1].map(|b| {
+            let (mut changed, mut two) = (0, 0);
+            for i in 0..8 {
+                let (d, turned) = ray(i);
+                let (line, h) = (from[turned as usize].0[d], turned as usize);
+                let on = line & self.occ[b][h];
+                let behind = on & on.wrapping_sub(1);
+                two |= ((behind != 0) as u8) << i;
+                changed |= ((line & self.at[h] & (behind ^ behind.wrapping_sub(1)) != 0) as u8) << i;
+            }
+            (changed & two, two)
+        });
+    }
 }
 
 /// Where a net's rows are.
@@ -155,22 +282,23 @@ unsafe fn step(w: *const u8, to: *mut Extra, l: Found) {
     }
 }
 
-/// The lists of the triples if they have a pass of their own, by perspective; first the rows to subtract.
+/// The lists of the triples if they have a pass of their own, by perspective: up to place `LIST` the rows to subtract, then
+/// those to add.
 pub(super) struct Narrow {
-    row: [[u32; if ON && !JOINED { ROOM } else { 0 }]; 2],
+    row: [[u32; if ON && !JOINED { 2 * LIST } else { 0 }]; 2],
     gone: usize,
     n: usize,
 }
 
 impl Narrow {
-    pub(super) const EMPTY: Narrow = Narrow { row: [[0; if ON && !JOINED { ROOM } else { 0 }]; 2], gone: 0, n: 0 };
+    pub(super) const EMPTY: Narrow = Narrow { row: [[0; if ON && !JOINED { 2 * LIST } else { 0 }]; 2], gone: 0, n: 0 };
 
     /// # Safety
     /// `to` is a valid sum, and `diff` filled the lists with rows of `x`.
     #[inline(always)]
     pub(super) unsafe fn apply(&self, x: &Triples, p: usize, to: *mut Extra) {
-        let (Triples::Narrow(w), true) = (x, self.n > 0) else { return };
-        let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let (Triples::Narrow(w), true) = (x, self.gone + self.n > 0) else { return };
+        let (subs, adds) = self.row[p][LIST - self.gone..LIST + self.n].split_at(self.gone);
         // SAFETY: per the caller.
         unsafe { step(w.as_ptr() as *const u8, to, Found { subs, adds }) };
     }
@@ -182,129 +310,85 @@ pub(super) fn sliders(b: &BoardBB, s: &mut Seen) {
     s.sliders = (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k]);
 }
 
-/// The triples of `old` that `new` lacks, and the reverse, into the lists that hold the relations' already, or
-/// into their own (`JOINED`). `at`: where the two boards differ; `new.att` is filled, `new.ext` is filled here.
+/// The triples of `old` that `new` lacks, and the reverse, to both ends of the lists that hold the relations', or
+/// into their own (`JOINED`). `at`: where the two boards differ.
 #[inline(never)]
-pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &mut Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
+pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
     let ((w, first), steps) = (x.at(rows), in_steps());
-    let (row, l_gone, l_n) = if JOINED {
-        (l.row.each_mut().map(|r| r.as_mut_ptr()), &mut l.gone, &mut l.n)
-    } else {
-        (l.through.gone, l.through.n) = (0, 0);
-        (l.through.row.each_mut().map(|r| r.as_mut_ptr()), &mut l.through.gone, &mut l.through.n)
-    };
     let (olds, news) = (old.sliders, new.sliders);
     // At most eight a slider on either board.
-    assert!(ON && *l_gone <= *l_n && *l_n + 8 * (olds.count_ones() + news.count_ones()) as usize <= ROOM);
-    // A slider's triples can only have changed if it stands on a changed square or saw one.
-    // SAFETY: the builds that come here keep all 64 (`ON`).
-    let untouched = unsafe { copy_untouched(&*(&raw const old.ext as *const [u64; 64]), &mut *(&raw mut new.ext as *mut [u64; 64]), at) };
-    // Targets that went and that came, by slider. Branches on whether there are any are hard to predict: appended always
-    // and counted if so, as the relations' (`differences_plain`).
-    let (mut gone, mut came) = (Targets::new(), Targets::new());
-    let mut x = (olds | news) & (at | !untouched);
+    const { assert!(!ON || AHEAD == LIST) };
+    assert!(ON && (l.gone <= l.n) && l.n + LIST <= ROOM);
+    // SAFETY: the places behind the lists' middle; at most `LIST` rows are written on either side of it, in an array with room for as many.
+    let to: [*mut u32; 2] = unsafe { if JOINED { l.row.each_mut().map(|r| r.as_mut_ptr().add(AHEAD)) } else { l.through.row.each_mut().map(|r| r.as_mut_ptr().add(LIST)) } };
+    let base = if JOINED { l.n } else { 0 };
+    let boards = Boards::new(old.occ, new.occ, at);
+    let (first, turn) = (first as u64 * BOTH, flip[0] as u64 | (flip[1] as u64) << 32);
+    let (mut gone, mut came) = (0, 0);
+    let mut x = olds | news;
     while x != 0 {
-        let s = x.trailing_zeros() as usize;
-        x &= x - 1;
-        let on = |board: u64| (board >> s & 1).wrapping_neg();
-        let ext = attacks(s, new.codes[s], new.occ & !new.att[s]);
-        // The second pieces; of a slider that is not there, none.
-        let was = old.ext[s] & !old.att[s] & old.occ & on(olds);
-        let is = ext & !new.att[s] & new.occ & on(news);
-        new.ext[s] = ext;
-        // Triples that stay: nothing changed at the target, the slider or in between.
-        let stays = was & is & attacks(s, new.codes[s], at) & !at & on(!at);
-        gone.add(was ^ stays, s);
-        came.add(is ^ stays, s);
-    }
-    // SAFETY: there is room in the lists, as asserted.
-    unsafe {
-        gone.each(|s, t| {
-            let rows = numbers(first, old, s, t, flip);
+        // Of eight sliders: which of their rays had and have triples that changed.
+        let (mut was, mut is, mut of, mut n) = (0u64, 0u64, [0u8; 8], 0);
+        while x != 0 && n < 64 {
+            let s = x.trailing_zeros() as usize & 63;
+            x &= x - 1;
+            let on = |board: u64| (board >> s & 1).wrapping_neg() as u8;
+            let moved = on(at);
+            let [(gone, before), (came, after)] = boards.rays(s);
+            was |= ((gone | before & moved) & SLIDES[old.codes[s] as usize & 15] & on(olds)) as u64 * (1 << n);
+            is |= ((came | after & moved) & SLIDES[new.codes[s] as usize & 15] & on(news)) as u64 * (1 << n);
+            of[n / 8] = s as u8;
+            n += 8;
+        }
+        while was != 0 {
+            let i = was.trailing_zeros() as usize;
+            was &= was - 1;
+            let row = numbers(old, &boards.occ[0], of[i / 8] as usize, i % 8, first, turn);
+            gone += 1;
+            // SAFETY: as above.
+            unsafe { (0..2).for_each(|p| *to[p].sub(gone) = (row >> (32 * p)) as u32) };
+        }
+        while is != 0 {
+            let i = is.trailing_zeros() as usize;
+            is &= is - 1;
+            let row = numbers(new, &boards.occ[1], of[i / 8] as usize, i % 8, first, turn);
             for p in 0..2 {
-                // What goes takes the place of the first relation that came, which moves to the end.
-                *row[p].add(*l_n) = *row[p].add(*l_gone);
-                *row[p].add(*l_gone) = rows[p];
-            }
-            *l_gone += 1;
-            *l_n += 1;
-        });
-        came.each(|s, t| {
-            let rows = numbers(first, new, s, t, flip);
-            for p in 0..2 {
-                *row[p].add(*l_n) = rows[p];
+                let row = (row >> (32 * p)) as u32;
+                // SAFETY: as above.
+                unsafe { *to[p].add(base + came) = row };
+                let row = w.wrapping_add(row as usize);
                 if !JOINED {
-                    (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*w.wrapping_add(rows[p] as usize + 64 * i)));
+                    (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(unsafe { &*row.wrapping_add(64 * i) }));
                 } else if steps {
-                    prefetch::<0, STEP>(w.wrapping_add(rows[p] as usize));
+                    prefetch::<0, STEP>(row);
                 } else {
-                    prefetch::<0, { COLS / 64 }>(w.wrapping_add(rows[p] as usize));
+                    prefetch::<0, { COLS / 64 }>(row);
                 }
             }
-            *l_n += 1;
-        });
-    }
-}
-
-/// The squares strictly between two on a common rank, file or diagonal. Worked out: a table of 32 KB read at random is dear
-/// on a virtual server.
-#[inline(always)]
-fn between(a: usize, b: usize) -> u64 {
-    // By 1 for a common file, 2 for a common rank, and 3 for the diagonal with files and ranks falling together: the step,
-    // and the squares of such steps from a1 on.
-    const LINES: [(u32, u64); 4] = [(7, 0x0102_0408_1020_4081 | 1), (8, 0x0101_0101_0101_0101), (1, !0), (9, 0x8040_2010_0804_0201)];
-    let (low, high) = (a.min(b) as u32 & 63, a.max(b) as u32 & 63);
-    let (file, rank) = ((low ^ high) & 7 == 0, (low ^ high) < 8);
-    let (step, line) = LINES[if file { 1 } else if rank { 2 } else { (((low & 7) < (high & 7)) as usize) * 3 }];
-    // The step that would leave the board is none: the squares below `high` are none then.
-    (line << step).wrapping_shl(low) & !(!0 << high)
-}
-
-/// Where the rows start, for both sides, of the triple of the slider on `s` and the target on `t`.
-#[inline(always)]
-fn numbers(first: u32, seen: &Seen, s: usize, t: usize, flip: [usize; 2]) -> [u32; 2] {
-    let b = (between(s, t) & seen.occ).trailing_zeros() as usize & 63;
-    let part = |k: usize, s: usize| &PARTS[k][seen.codes[s & 63] as usize & 15];
-    let (slider, blocker, target) = (part(0, s), part(1, b), part(2, t));
-    [0, 1].map(|p| first + slider[p] + blocker[p] + target[p] + ((b ^ flip[p]) * WIDTH) as u32)
-}
-
-/// Sets of targets, none empty, each with its slider's square.
-struct Targets {
-    of: [std::mem::MaybeUninit<(u64, usize)>; 65],
-    n: usize,
-}
-
-impl Targets {
-    #[inline(always)]
-    fn new() -> Self {
-        Targets { of: [const { std::mem::MaybeUninit::uninit() }; 65], n: 0 }
-    }
-
-    #[inline(always)]
-    fn add(&mut self, targets: u64, s: usize) {
-        // SAFETY: `diff` adds at most one entry for each of 64 squares.
-        unsafe { self.of.get_unchecked_mut(self.n) }.write((targets, s));
-        self.n += (targets != 0) as usize;
-    }
-
-    /// `f(slider, target)` for all.
-    #[inline(always)]
-    fn each(&mut self, mut f: impl FnMut(usize, usize)) {
-        // SAFETY: the first `n` entries were written, and entry `n`, at most the 65th, is written here.
-        unsafe {
-            self.of.get_unchecked_mut(self.n).write((0, 0));
-            let mut e = self.of.as_ptr() as *const (u64, usize);
-            let mut left = (*e).0;
-            while left != 0 {
-                f((*e).1, left.trailing_zeros() as usize);
-                left &= left - 1;
-                // On to the next slider, without a branch.
-                e = e.add((left == 0) as usize);
-                left |= (*e).0 & ((left == 0) as u64).wrapping_neg();
-            }
+            came += 1;
         }
     }
+    if JOINED {
+        (l.ahead, l.n) = (gone, l.n + came);
+    } else {
+        (l.through.gone, l.through.n) = (gone, came);
+    }
+}
+
+/// One in both halves.
+const BOTH: u64 = 1 << 32 | 1;
+
+/// Where the rows start, for both sides, of the triple of the slider on `s` along ray `i` (`RAY`), which has one. `occ`: the
+/// board, also turned.
+#[inline(always)]
+fn numbers(seen: &Seen, occ: &[u64; 2], s: usize, i: usize, first: u64, turn: u64) -> u64 {
+    let (d, turned) = ray(i);
+    let back = if turned { 63 } else { 0 };
+    let on = RAYS[(s ^ back) & 63].0[d] & occ[turned as usize];
+    let (b, t) = (on.trailing_zeros() as usize ^ back, (on & on.wrapping_sub(1)).trailing_zeros() as usize ^ back);
+    let part = |k: usize, s: usize| PARTS[k][seen.codes[s & 63] as usize & 15];
+    // No half overflows: the table is smaller than 4 GB.
+    first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * BOTH ^ turn) * WIDTH as u64
 }
 
 /// The definition: the rows of the triples of `b` for perspective `p`, found by walking the rays.
@@ -365,18 +449,6 @@ mod tests {
     }
 
     #[test]
-    fn between_is_that_of_the_table() {
-        for a in 0..64usize {
-            for b in (0..64usize).filter(|&b| b != a) {
-                let (f, r) = ((a % 8).abs_diff(b % 8), (a / 8).abs_diff(b / 8));
-                if f == 0 || r == 0 || f == r {
-                    assert_eq!(between(a, b), crate::bitboard::BETWEEN[a][b], "{a} {b}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn rows_are_all_different_and_in_range() {
         let codes = [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13];
         let mut seen = std::collections::HashSet::new();
@@ -388,7 +460,7 @@ mod tests {
                         assert!(i < ROWS && seen.insert(i));
                         // What `diff` adds up, from both sides.
                         for p in 0..2 {
-                            let part = |k: usize, c: usize| PARTS[k][c ^ 8 * p][p] as usize;
+                            let part = |k: usize, c: usize| (PARTS[k][c ^ 8 * p] >> (32 * p)) as u32 as usize;
                             assert_eq!(part(0, s) + part(1, x) + part(2, t) + b * WIDTH, i * WIDTH);
                         }
                     }
