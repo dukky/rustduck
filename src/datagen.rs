@@ -248,6 +248,7 @@ fn worker(shared: &Shared) {
     probe.own_book = false;
     probe.threads = 1;
     probe.search_params.rule50_div = shared.rule50_div;
+    crate::thr::start(&engine);
     let go = format!("go nodes {}", shared.nodes);
     let go_probe = format!("go nodes {}", OPENING_PROBE_NODES);
 
@@ -258,6 +259,7 @@ fn worker(shared: &Shared) {
         }
         let mut rng = splitmix64(splitmix64(shared.seed) ^ g);
         let mut game = Game::default();
+        crate::thr::game(g);
         play_game(&mut board, &mut engine, &mut probe, &go, &go_probe, soft_nodes, shared.rand_plies, &mut rng, &mut game);
 
         let (res_str, idx) = match game.result {
@@ -409,7 +411,10 @@ fn play_game(
 
         // The soft limit applies to game moves only, never to opening probes.
         SOFT_NODE_LIMIT.with(|s| s.set(soft_nodes));
+        crate::thr::listen(true);
         let searched = handle_go(go, board, engine);
+        crate::thr::listen(false);
+        crate::thr::label();
         SOFT_NODE_LIMIT.with(|s| s.set(u64::MAX));
         let Some(uci) = searched else { return };
         game.searches += 1;

@@ -550,7 +550,7 @@ impl<W: Write> Writer<W> {
 }
 
 /// A new game (or unrelated record) starts at `r`: a delta would not pay.
-fn starts_game(prev: &Rec, r: &Rec) -> bool {
+pub(crate) fn starts_game(prev: &Rec, r: &Rec) -> bool {
     let (q, p) = (Pos::from_rec(prev), Pos::from_rec(r));
     if q.result != p.result {
         return true;

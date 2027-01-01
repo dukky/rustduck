@@ -1,3 +1,4 @@
+mod thr;
 mod bitboard;
 mod book;
 mod cycle;

@@ -2281,6 +2281,20 @@ fn negamax_body(
     };
 
     let full = if crate::tunables::lmr_full_1024() != 0 || crate::tunables::margin_full_pct() != 0 { fullness(board) } else { 0 };
+    if crate::thr::ON.with(|o| o.get()) && excluded.is_none() && beta - alpha <= 1 && depth <= RFP_MAX_DEPTH && depth >= 1 && beta.abs() < MATE_SCORE - 1000 {
+        if let (Some(raw), Some(ce)) = (raw_static_eval, corr_eval) {
+            let mut m = match depth {
+                1 => engine.search_params.reverse_futility_margin_d1,
+                2 => engine.search_params.reverse_futility_margin_d2,
+                d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+            };
+            if improving {
+                m -= m / 4;
+            }
+            let ts = tt_entry.map_or(0, |e| score_from_tt(e.score, ply));
+            crate::thr::ask(board, key, depth, ply, raw, ce, scale_static_eval(board, raw, &engine.search_params), beta + by_fullness(m, full), beta, tt_entry, ts);
+        }
+    }
     if let Some(se) = static_eval {
         if excluded.is_none() && beta - alpha <= 1 && depth <= 2 {
             let margin = if depth == 1 {
@@ -3035,6 +3049,33 @@ fn negamax_body(
     best
 }
 
+/// Score of the deepest finished iteration within `nodes` nodes (`thr`).
+pub(crate) fn plain_nodes(board: &mut Board, engine: &mut EngineState, moves: &mut Vec<Move>, nodes: u64) -> Option<i32> {
+    let key = board_hash(board, &engine.zobrist);
+    let mut search = Search::new(None);
+    search.node_limit = nodes;
+    let mut rep_stack = vec![key];
+    let mut last = None;
+    for d in 1..60 {
+        let (score, mv, completed) = search_root(board, d, -INF, INF, key, &mut search, engine, moves, &mut rep_stack);
+        if !completed {
+            break;
+        }
+        last = Some(score);
+        if let Some(i) = mv.and_then(|m| moves.iter().position(|x| *x == m)) {
+            moves.swap(0, i);
+        }
+    }
+    last
+}
+
+/// A legal capture or promotion that does not lose material (`thr`).
+pub(crate) fn has_sound_noisy(b: &mut Board) -> bool {
+    let mut m = Vec::new();
+    b.generate_legal_moves(true, &mut m);
+    m.iter().any(|&mv| see_ge(b, mv, 0))
+}
+
 /// |quiescence - static eval| for the side to move; 0 means the position is quiet.
 /// Used by the tuner's position extractor.
 pub(crate) fn qsearch_gap(board: &mut Board, engine: &mut EngineState) -> i32 {
@@ -3160,6 +3201,14 @@ fn quiescence(
         .zip(corr_idx)
         .map(|(raw, ci)| (scale_static_eval(board, raw, &engine.search_params), ci))
         .map(|(raw, ci)| tt_refine_eval(tt_entry, engine.corr.apply(&ci, raw), ply, board.halfmove_clock));
+
+    if crate::thr::ON.with(|o| o.get()) {
+        if let (Some(raw), Some(ci)) = (raw_static_eval, corr_idx) {
+            let faded = scale_static_eval(board, raw, &engine.search_params);
+            let ts = tt_entry.map_or(0, |e| score_from_tt(e.score, ply));
+            crate::thr::ask(board, key, 0, ply, raw, engine.corr.apply(&ci, faded), faded, beta, beta, tt_entry, ts);
+        }
+    }
 
     // Fail-soft: `best` is the highest score seen (stand pat included) and is
     // what a fail-low node returns, as in negamax.
