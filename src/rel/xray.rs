@@ -56,8 +56,8 @@ const PARTS: [[[u32; 2]; 16]; 3] = {
 
 #[inline(always)]
 fn attacks(s: usize, code: u8, occ: u64) -> u64 {
-    // 1 for bishops, 2 rooks, 3 queens.
-    let slides = (code & 7) as usize - 1;
+    // 1 for bishops, 2 rooks, 3 queens; anything for other codes, which also come here.
+    let slides = (code as usize).wrapping_sub(1) & 3;
     #[cfg(target_feature = "avx2")]
     return crate::bitboard::slider_attacks(s, slides, occ);
     #[cfg(not(target_feature = "avx2"))]
@@ -81,63 +81,95 @@ pub(super) fn diff(rows: &Rows, first: usize, old: &Seen, new: &mut Seen, at: u6
     // A slider's triples can only have changed if it stands on a changed square or saw one.
     // SAFETY: the builds that come here keep all 64 (`ON`).
     let untouched = unsafe { copy_untouched(&*(&raw const old.ext as *const [u64; 64]), &mut *(&raw mut new.ext as *mut [u64; 64]), at) };
+    // Targets that went and that came, by slider. Branches on whether there are any are hard to predict: appended always
+    // and counted if so, as the relations' (`differences_plain`).
+    let (mut gone, mut came) = (Targets::new(), Targets::new());
     let mut x = (olds | news) & (at | !untouched);
     while x != 0 {
         let s = x.trailing_zeros() as usize;
         x &= x - 1;
-        let bit = 1u64 << s;
-        let (was, is) = (olds & bit != 0, news & bit != 0);
-        let same = was && is && at & bit == 0;
-        let ext_old = old.ext[s];
-        let ext_new = if is { attacks(s, new.codes[s], new.occ & !new.att[s]) } else { 0 };
-        new.ext[s] = ext_new;
-        // Targets: the second pieces. Nothing is read of a set whose slider is not there.
-        let mut gone = if was { ext_old & !old.att[s] & old.occ } else { 0 };
-        let mut came = if is { ext_new & !new.att[s] & new.occ } else { 0 };
-        if same {
-            // Triples that stay: a target in both, and nothing changed there or in between.
-            let mut both = gone & came & !at;
-            while both != 0 {
-                let t = both.trailing_zeros() as usize;
-                let stays = ((BETWEEN[s][t] & at == 0) as u64) << t;
-                both &= both - 1;
-                gone ^= stays;
-                came ^= stays;
-            }
-        }
-        // The rows of a triple, one for each side, and that it makes the lists one longer.
-        let mut put = |seen: &Seen, t: usize, add: bool| {
-            let b = (BETWEEN[s][t] & seen.occ).trailing_zeros() as usize & 63;
-            let (slider, blocker, target) = (&PARTS[0][seen.codes[s] as usize & 15], &PARTS[1][seen.codes[b] as usize & 15], &PARTS[2][seen.codes[t] as usize & 15]);
+        let on = |board: u64| (board >> s & 1).wrapping_neg();
+        let ext = attacks(s, new.codes[s], new.occ & !new.att[s]);
+        // The second pieces; of a slider that is not there, none.
+        let was = old.ext[s] & !old.att[s] & old.occ & on(olds);
+        let is = ext & !new.att[s] & new.occ & on(news);
+        new.ext[s] = ext;
+        // Triples that stay: nothing changed at the target, the slider or in between.
+        let stays = was & is & attacks(s, new.codes[s], at) & !at & on(!at);
+        gone.add(was ^ stays, s);
+        came.add(is ^ stays, s);
+    }
+    // SAFETY: there is room in the lists, as asserted.
+    unsafe {
+        gone.each(|s, t| {
+            let rows = numbers(first, old, s, t, flip);
             for p in 0..2 {
-                let row = first + slider[p] + blocker[p] + target[p] + ((b ^ flip[p]) * COLS) as u32;
-                // SAFETY: there is room, as asserted.
-                unsafe {
-                    let list = l.row.get_unchecked_mut(p);
-                    if add {
-                        *list.get_unchecked_mut(l.n) = row;
-                        if steps {
-                            prefetch::<0, STEP>(w.wrapping_add(row as usize));
-                        } else {
-                            prefetch::<0, { COLS / 64 }>(w.wrapping_add(row as usize));
-                        }
-                    } else {
-                        // What goes takes the place of the first that came, which moves to the end.
-                        *list.get_unchecked_mut(l.n) = *list.get_unchecked(l.gone);
-                        *list.get_unchecked_mut(l.gone) = row;
-                    }
+                // What goes takes the place of the first relation that came, which moves to the end.
+                let list = l.row.get_unchecked_mut(p);
+                *list.get_unchecked_mut(l.n) = *list.get_unchecked(l.gone);
+                *list.get_unchecked_mut(l.gone) = rows[p];
+            }
+            l.gone += 1;
+            l.n += 1;
+        });
+        came.each(|s, t| {
+            let rows = numbers(first, new, s, t, flip);
+            for p in 0..2 {
+                *l.row.get_unchecked_mut(p).get_unchecked_mut(l.n) = rows[p];
+                if steps {
+                    prefetch::<0, STEP>(w.wrapping_add(rows[p] as usize));
+                } else {
+                    prefetch::<0, { COLS / 64 }>(w.wrapping_add(rows[p] as usize));
                 }
             }
-            l.gone += !add as usize;
             l.n += 1;
-        };
-        while gone != 0 {
-            put(old, gone.trailing_zeros() as usize, false);
-            gone &= gone - 1;
-        }
-        while came != 0 {
-            put(new, came.trailing_zeros() as usize, true);
-            came &= came - 1;
+        });
+    }
+}
+
+/// Where the rows start, for both sides, of the triple of the slider on `s` and the target on `t`.
+#[inline(always)]
+fn numbers(first: u32, seen: &Seen, s: usize, t: usize, flip: [usize; 2]) -> [u32; 2] {
+    let b = (BETWEEN[s & 63][t & 63] & seen.occ).trailing_zeros() as usize & 63;
+    let part = |k: usize, s: usize| &PARTS[k][seen.codes[s & 63] as usize & 15];
+    let (slider, blocker, target) = (part(0, s), part(1, b), part(2, t));
+    [0, 1].map(|p| first + slider[p] + blocker[p] + target[p] + ((b ^ flip[p]) * COLS) as u32)
+}
+
+/// Sets of targets, none empty, each with its slider's square.
+struct Targets {
+    of: [std::mem::MaybeUninit<(u64, usize)>; 65],
+    n: usize,
+}
+
+impl Targets {
+    #[inline(always)]
+    fn new() -> Self {
+        Targets { of: [const { std::mem::MaybeUninit::uninit() }; 65], n: 0 }
+    }
+
+    #[inline(always)]
+    fn add(&mut self, targets: u64, s: usize) {
+        // SAFETY: `diff` adds at most one entry for each of 64 squares.
+        unsafe { self.of.get_unchecked_mut(self.n) }.write((targets, s));
+        self.n += (targets != 0) as usize;
+    }
+
+    /// `f(slider, target)` for all.
+    #[inline(always)]
+    fn each(&mut self, mut f: impl FnMut(usize, usize)) {
+        // SAFETY: the first `n` entries were written, and entry `n`, at most the 65th, is written here.
+        unsafe {
+            self.of.get_unchecked_mut(self.n).write((0, 0));
+            let mut e = self.of.as_ptr() as *const (u64, usize);
+            let mut left = (*e).0;
+            while left != 0 {
+                f((*e).1, left.trailing_zeros() as usize);
+                left &= left - 1;
+                // On to the next slider, without a branch.
+                e = e.add((left == 0) as usize);
+                left |= (*e).0 & ((left == 0) as u64).wrapping_neg();
+            }
         }
     }
 }
