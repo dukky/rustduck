@@ -4092,6 +4092,29 @@ mod tests {
                 let (back, _) = load_net(&path, sh.buckets, sh.kb);
                 assert_eq!(back, dequantize(&quantize(&p, sh), sh));
                 assert_eq!(back[wo..ro], wings::quantised(&p[wo..ro])[..]);
+                // The quantised net in integers alone, as an engine would do it: the same inputs of the head, bit for bit.
+                for (r, &m) in recs.iter().zip(&mirror) {
+                    let s = decode(r, 0.5, buckets, m, kl);
+                    let (mut acc, mut ws) = (vec![0.0f32; 2 * h], Vec::new());
+                    forward_with(&back, sh, &s, &mut acc, &mut ws);
+                    let mut plain = vec![0.0f32; 2 * h];
+                    for side in 0..2 {
+                        let a = &mut plain[side * h..(side + 1) * h];
+                        a.copy_from_slice(&back[sh.ft_b()..sh.ft_b() + h]);
+                        for &f in &s.f[side][..s.n] {
+                            a.iter_mut().zip(&back[f as usize * h..]).for_each(|(x, w)| *x += w);
+                        }
+                    }
+                    let mut x = rel::Rels::NONE;
+                    rel::fill(&s, &mut x);
+                    rel::add(&back[ro..sh.len()], h, &x, &mut plain);
+                    let sums: Vec<i32> = plain.iter().map(|x| (x * QA).round() as i32).collect();
+                    let bytes: Vec<i32> = back[wo..ro].iter().map(|x| (x * 64.0).round() as i32).collect();
+                    let want = l.in_integers(&bytes, &s, &sums);
+                    for i in 0..h {
+                        assert_eq!((ws[i] * PW_QX).round() as i32, want[i], "input {i}");
+                    }
+                }
                 for q in [path.clone(), side_path(&path, "rel"), side_path(&path, "win")] {
                     std::fs::remove_file(q).unwrap();
                 }

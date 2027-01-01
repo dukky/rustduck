@@ -166,6 +166,37 @@ impl Plan {
     pub fn blocks(&self) -> [std::ops::Range<usize>; 6] {
         [0..self.be(), self.be()..self.r(), self.r()..self.br(), self.br()..self.o(), self.o()..self.s(), self.s()..self.len()]
     }
+    /// The head's inputs (0 to 127) in integers: `w` the weights in 64ths, `acc` the sums in 255ths before additions.
+    #[cfg(test)]
+    pub fn in_integers(&self, w: &[i32], s: &Sample, acc: &[i32]) -> Vec<i32> {
+        let (bb, half) = (boards(&s.rec), self.h / 2);
+        let pawns = source([bb[0][0], bb[1][0]]);
+        let mut x = vec![];
+        for v in 0..2 {
+            let mut a = vec![0i32; self.nh * self.n1];
+            for (i, a) in a.iter_mut().enumerate() {
+                *a = w[self.be() + i % self.n1];
+            }
+            each(seen(&s.rec, &bb, pawns, v), |wing, f| {
+                let (e, f) = if self.nh == 2 { (wing, f) } else { (0, wing * 48 + f) };
+                (0..self.n1).for_each(|k| a[e * self.n1 + k] += w[f * self.n1 + k]);
+            });
+            let m: Vec<i32> = (0..self.n2).map(|k| {
+                let t: i32 = a.iter().enumerate().map(|(j, a)| a.clamp(&0, &64) * w[self.r() + j * self.n2 + k]).sum();
+                ((w[self.br() + k] * 64 + t + 32) >> 6).clamp(0, 64)
+            }).collect();
+            let out: Vec<i32> = (0..self.no).map(|k| m.iter().enumerate().map(|(j, m)| m * w[self.o() + j * self.no + k]).sum()).collect();
+            let mut acc = acc[v * self.h..(v + 1) * self.h].to_vec();
+            for k in 0..2 * self.free {
+                acc[self.col(k)] += (out[self.gates + k] * 255 + 2048) >> 12;
+            }
+            for j in 0..half {
+                let g = if self.gates == 0 { 64 } else { ((4096 + out[j * self.gates / half] + 32) >> 6).clamp(0, 127) };
+                x.push(((acc[j].clamp(0, 255) * g * acc[j + half].clamp(0, 255) + (1 << 14)) >> 15).min(127));
+            }
+        }
+        x
+    }
     // Scratch of a sample: the gated inputs x [H], the products p [H], their scales [H], pawns [1 + 2 MEN], the sums before their scales
     // [H1], scales and additions [2 H1], their gradients [2 H1]; then for each view a1, m, out and the gradients of each.
     fn men(&self) -> usize { 3 * self.h }
@@ -307,6 +338,8 @@ pub fn forward(l: &Plan, w: &[f32], s: &Sample, acc: &mut [f32], ws: &mut [f32])
     }
     let half = h / 2;
     let fine = qat();
+    // Exact halves up, as `PW_HALF`; with scales the steps are of 1/32768, not of 1/512.
+    let up = if l.gates > 0 { 0.5 + 1.0 / 65536.0 } else { PW_HALF };
     for v in 0..2 {
         let (head, rest) = ws.split_at_mut(l.men());
         let (x, head) = head.split_at_mut(h);
@@ -325,7 +358,7 @@ pub fn forward(l: &Plan, w: &[f32], s: &Sample, acc: &mut [f32], ws: &mut [f32])
         }
         if fine {
             for j in 0..half {
-                x[j] = (p[j] * g[j] * PW_QX + PW_HALF).floor().min(127.0) / PW_QX;
+                x[j] = (p[j] * g[j] * PW_QX + up).floor().min(127.0) / PW_QX;
             }
         } else {
             for j in 0..half {
