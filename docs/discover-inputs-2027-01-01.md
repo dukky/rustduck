@@ -100,3 +100,5 @@ One fact updated costs about 45 ns of one thread; today's pairs are some 550 a p
 | 5. Learned terms over bitboards | 10,000 tried a round | 30 min a round | needs the gates of `bet-bitboards-1231` |
 
 Guards: halves split by game, a shuffled twin of every family in the same pass size, confirmation by B on H and V, and the rank by gain for each row changed by a move. For each proposal: whether public prose already describes it.
+- **Second round, conditions (coordinator, after 12:32 UTC):** 12 more hours on the server, straight after the first 14, **if** (1) the blind prediction (test 3) reaches its bar and (2) an independent reviewer finds nothing that must be mended first.
+  Order: pairs without squares, other atoms, triples with the through-blocker test, learned terms last; path facts only as last move and last capture. Missed parts of the bars are reported as missed.
