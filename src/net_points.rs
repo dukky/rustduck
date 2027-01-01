@@ -3,6 +3,8 @@
 //!
 //! `RUSTDUCK_POINTS=out.txt [RUSTDUCK_POINTS_N=2500] cargo test --release net_points -- --ignored`
 //!
+//! `RUSTDUCK_POINTS_ONE=1`: one state goes through all games, as in play, so that its tables fill up and entries are replaced.
+//!
 //! Games of random moves from the bench positions and some extreme ones, evaluated on the way as the search does, so by
 //! updates from plies before. A line a position: the FEN, then after bars White's and Black's rows of the net (relation
 //! rows with an r), the first small layer's sums, the linear output's sum, the score before rounding, the score,
@@ -101,8 +103,12 @@ fn net_points() {
     let net = Arc::new(Network::embedded());
     let (mut seed, mut moves, mut text, mut n) = (2812u64, Vec::new(), String::new(), 0);
     let mut rnd = |n: usize| (crate::tt::splitmix64(&mut seed) % n as u64) as usize;
+    let one = crate::env_var("POINTS_ONE").is_ok();
+    let mut b = Board::new();
     while n < want {
-        let mut b = Board::new();
+        if !one {
+            b = Board::new();
+        }
         b.set_fen(starts[rnd(starts.len())]);
         b.attach_nnue(Some(net.clone()));
         let mut undo = Vec::new();
