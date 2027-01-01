@@ -43,6 +43,8 @@ Bar: worth a training run of its own if at about equal nanoseconds a circuit has
 
 *For the small nets (1 January, 00:00 UTC, no arm with masks seen in them):* they use the same two learned sets as `head` (`sdeep`, `swide`), chosen on what the shipped net leaves. A second choice on the small net's remainder would have cost two more hours.
 
+**Ceiling arm added (1 January, 00:20 UTC), after seeing that the learned sets gain nothing in `head`.** `sdeep` and `swide` promised 0.56% and 0.45% on the positions they were chosen on and gave 0.00% on others, less than the library written by hand (+0.04%): the greedy choice followed noise. That could be the fault of the choice, not of the masks. So `many`: all 37 literals, the library, and 250 random combinations of up to three layers, together over 300 combinations or 3,700 counts, offered to the small layers all at once, on three times as many positions (18 million), for training by gradient to take what it likes; twin: `brokenmany`. No set of 24 out of these can be worth more than all of them, so the bars of `head` are applied to `many`. It is a ceiling, not a design.
+
 # Rules fixed beforehand
 
 **The idea.** From the attack sets that the relation inputs already hold, make masks such as "a knight of ours reaches it, no pawn of theirs guards it, it is empty" for all 64 squares at once. Count the squares by region. Feed the counts to the small layers. No table, no memory traffic.

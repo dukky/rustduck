@@ -121,7 +121,12 @@ pub fn load(dir: &str, from: &str, keep: u64, seed: u64) -> Data {
 pub fn arm(dir: &str, spec: &str) -> Arm {
     let mut arm = Arm { rel: false, cs: vec![], broken: vec![] }; let file = |n: &str| std::fs::read_to_string(format!("{dir}/{n}.combos")).unwrap().lines().map(parse).collect::<Vec<_>>();
     for w in spec.split('+') { match w { "pst" => (), "rel" => arm.rel = true, "mob" => arm.cs.extend((0..9).filter(|&i| i != 6).map(single)), "fixed" => arm.cs.extend(std::fs::read_to_string("fixed.txt").unwrap().lines().filter(|l| !l.starts_with('#')).map(parse)),
-        w => match w.split_once('=') { Some(("file", n)) => arm.cs.extend(file(n)), Some(("broken", n)) => arm.broken.extend(file(n)), _ => panic!("{w}") } } }
+        w => match w.split_once('=') { Some(("file", n)) => arm.cs.extend(file(n)), Some(("broken", n)) => arm.broken.extend(file(n)),
+            Some((m @ ("many" | "brokenmany"), n)) => { // literals, the library and n random combinations of up to three layers that are not nearly always empty
+                let mut v: Vec<Combo> = (0..LITS as u8).map(single).collect(); v.extend(std::fs::read_to_string("fixed.txt").unwrap().lines().filter(|l| !l.starts_with('#')).map(parse));
+                let some: Vec<Pos> = std::fs::read_to_string(format!("{dir}/J.tsv")).unwrap().lines().take(1000).map(|l| from_fen(l.split_once('\t').unwrap().1)).collect(); let some: Vec<Lits> = some.iter().map(|p| lits(p, false)).collect();
+                let mut r = 99; let n = v.len() + n.parse::<usize>().unwrap(); while v.len() < n { let c = random(&mut r, 3, false); if some.iter().filter(|o| counts(&c, o).iter().any(|&x| x > 0)).count() > 200 { v.push(c) } }
+                if m == "many" { arm.cs.extend(v) } else { arm.broken.extend(v) } } _ => panic!("{w}") } } }
     arm
 }
 pub fn run(a: &[String]) {
