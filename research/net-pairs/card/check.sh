@@ -45,8 +45,8 @@ cmp chk/net-off0.bin chk/net-off1.bin && cmp chk/net-off0.bin.rel chk/net-off1.b
 # 2. Every stage against the host, from nothing and at some depth of training; and with a list of 20,000 rows.
 NNUE_CUDA_AP_CHECK=2 t $NEW host $S $B $A --max-batches $SIX; host host
 python3 -c "import random,struct;r=random.Random(3);open('chk/some.ids','wb').write(b''.join(struct.pack('<I',x) for x in sorted(r.sample(range(883584),20000))))"
-if [[ "$A" == *--ap-ridge* ]]; then   # so strong that a wrong decay shows; every batch, with the host's own account of means and steps
-  NNUE_CUDA_AP_CHECK=1 t $NEW held $S $B $(sed -E 's/--ap-ridge [0-9]+/--ap-ridge 1000000000000/' <<< "$A") --max-batches $SIX; host held held
+if [[ "$A" == *--ap-ridge* ]]; then   # strong enough that a wrong decay shows, and not so strong that rows go to zero whatever the gap (review); every batch, with the host's own account of means and steps
+  NNUE_CUDA_AP_CHECK=1 t $NEW held $S $B $(sed -E 's/--ap-ridge [0-9]+/--ap-ridge 10000000000/' <<< "$A") --max-batches $SIX; host held held
 fi
 NNUE_CUDA_AP_CHECK=2 t $NEW list $S $B $A --ap-list chk/some.ids --max-batches $SIX; host list
 # 3. The same bytes twice, and the speed.
