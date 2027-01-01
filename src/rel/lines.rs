@@ -133,8 +133,8 @@ static POW: [u64; 504] = {
     t
 };
 /// The lines through each square.
-static THROUGH: [u64; 64] = {
-    let (mut t, mut s) = ([0; 64], 0);
+static THROUGH: [u64; 65] = {
+    let (mut t, mut s) = ([0; 65], 0);
     while s < 64 {
         let mut i = 0;
         while i < N {
@@ -236,8 +236,8 @@ static KEEP: [u8; 6561] = {
     t
 };
 
-/// Both rows of a line from its number in white's view: a number and its rows + 1 for each of the commonest, one place each, 64 KB, then open addressing.
-const FRONT: u32 = 13;
+/// Both rows of a line from its number in white's view: a number and its rows + 1 for each of the commonest, one place each, 128 KB, then open addressing.
+const FRONT: u32 = 14;
 const BACK: u32 = 17;
 
 #[derive(Clone)]
@@ -282,7 +282,7 @@ fn other_side(key: u32) -> u32 {
 
 /// What an evaluation changes: both sides' rows out and in, and how many.
 pub(super) struct List {
-    of: [[u32; 2]; N + 2],
+    of: [[u32; 2]; N + 4],
     n: usize,
 }
 
@@ -305,7 +305,7 @@ impl Table {
                         let e = (k as u64) << 32 | (of(other_side(k)) << 16 | of(k)) as u64;
                         let h = scatter(k);
                         let front = &mut t.front[(h >> (32 - FRONT)) as usize];
-                        if *front == 0 {
+                        if *front == 0 && h >> (32 - FRONT) != 0 {
                             *front = e;
                             continue;
                         }
@@ -356,8 +356,13 @@ impl Table {
     /// Fills `new.lines` from `old`'s and the squares `at` on which the two boards differ, and `list` with the rows that go and come.
     #[inline(always)]
     pub(super) fn find(&self, b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, list: &mut List) {
+        // Four squares without a branch: 64, for none, has no lines.
         let mut touched = 0u64;
         let mut x = at;
+        for _ in 0..4 {
+            touched |= THROUGH[x.trailing_zeros() as usize];
+            x &= x.wrapping_sub(1);
+        }
         while x != 0 {
             touched |= THROUGH[x.trailing_zeros() as usize];
             x &= x - 1;
@@ -372,10 +377,10 @@ impl Table {
         let men = b.occ[0] | b.occ[1];
         let is = with_slider(sliders);
         new.lines = old.lines;
-        new.lines.on[0] = is;
+        new.lines.on.iter_mut().for_each(|x| *x = is);
         let apart = ((new.mirror[0] != new.mirror[1]) as u32).wrapping_neg();
         let mut n = 0;
-        let mut x = touched & (is | old.lines.on[0]);
+        let mut x = touched & (is | old.lines.on.iter().fold(0, |a, x| a | x));
         while x != 0 {
             let i = x.trailing_zeros() as usize;
             x &= x - 1;
@@ -390,7 +395,8 @@ impl Table {
                 let others = pow(on(b.occ[1]) & keep) + 2 * pow(on(kings) & keep) + pow(sl);
                 ((pow(men & keep) + others + pow(sl) + 2 * pow(on(kings) & keep)) >> s.turn[new.mirror[0] as usize]) as u32 + s.base + (s.apart & apart)
             };
-            let rows = if is >> i & 1 == 1 { self.rows(key) } else { 0 };
+            // Number 0, an empty line, stands for a line without a slider; its place in front is kept free, which reads as no rows.
+            let rows = self.rows(key & ((is >> i & 1) as u32).wrapping_neg());
             let kept = &mut new.lines.row[i];
             list.of[n] = [*kept, rows];
             *kept = rows;
@@ -408,9 +414,10 @@ impl Table {
     /// `sum` is valid and nobody else's.
     #[inline(always)]
     pub(super) unsafe fn step(&self, list: &mut List, p: usize, sum: *mut Extra) {
-        // In twos, so that the loop's end is more often foreseen: filled up with the row of nothing for itself.
-        list.of[list.n] = [0; 2];
-        let of = &list.of[..list.n.next_multiple_of(2)];
+        // In fours, so that the loop's end is more often foreseen: filled up with the row of nothing for itself.
+        let n = list.n;
+        list.of[n..n + 4].fill([0; 2]);
+        let of = &list.of[..n.next_multiple_of(4)];
         if FORM == 2 {
             std::hint::black_box(&of);
             return;
@@ -432,7 +439,7 @@ impl Table {
     }
 }
 impl List {
-    pub(super) const EMPTY: List = List { of: [[0; 2]; N + 2], n: 0 };
+    pub(super) const EMPTY: List = List { of: [[0; 2]; N + 4], n: 0 };
 }
 
 /// Which lines have a slider along them.
@@ -592,8 +599,10 @@ pub(super) mod tests {
         let plain = |k: u32| if k >= ALL { k - ALL + BASES[8][1] } else { k };
         for k in 0..ALL + 7u32.pow(8) {
             let rows = t.rows(k);
-            assert_eq!(half(rows, 0) > 1, known.contains(&plain(k)));
-            if rows != 1 << 16 | 1 {
+            assert!(k == 0 || (half(rows, 0) > 1) == known.contains(&plain(k)));
+            if k == 0 {
+                assert_eq!(rows, 0);
+            } else if rows != 1 << 16 | 1 {
                 assert_eq!(t.rows(other_side(k)), rows.rotate_left(16));
                 assert_eq!(half(rows, 0), half(t.rows(plain(k)), 0));
             }
