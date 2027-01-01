@@ -59,6 +59,8 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Now (31 December, 11:35 UTC; replaces older "running" notes below)
 
+[Teach shallow search what deeper search discovered, 1 January](docs/search-discoveries-2027-01-01.md) — 62 substantial improvements and one regression in 98 retained switches with a rising score. Test whether changing the two short lines' leaf evaluations actually recovers the move before training. Proposal only.
+
 [Value after excluding the failed move, 1 January](docs/excluded-value-2027-01-01.md) — proposed ceiling test. Can one parent prediction save work on the remaining moves? The archive signal weakens at fixed alpha. Measure live opportunity before training. No jobs started.
 
 [Quiet moves after tactical replies, 1 January](docs/quiet-survivors-2027-01-01.md) — proposed follow-up to the limit study. Test whether the real quiescence signal saves moves the live picker misses, then charge for it. The combined oracle harness still uses privileged answers with LtSrc set. No jobs added.
