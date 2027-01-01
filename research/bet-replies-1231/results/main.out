@@ -1,0 +1,93 @@
+400 positions reach 14
+node counts that differ between runs: 0
+
+depth 8, mean nodes 10896
+known      covered   60.5 [ 59.6, 61.4]  over known    0.0 [  0.0,  0.0]  paid  -31.9 [-32.8,-30.8]  false 0.007%  tried 1394393 ok 84.3%  by child depth 1,2,3-4,5-7,8+: [25.3 15.8 13.   6.4  0. ]
+first      covered   56.7 [ 55.9, 57.5]  over known   -3.8 [ -4.2, -3.4]  paid  -24.1 [-24.7,-23.4]  false 0.029%  tried 1492960 ok 83.1%  by child depth 1,2,3-4,5-7,8+: [26.7 15.2 10.8  4.   0. ]
+seq        covered   57.6 [ 56.9, 58.4]  over known   -2.9 [ -3.3, -2.4]  paid  -21.6 [-22.2,-20.9]  false 0.029%  tried 1465157 ok 83.3%  by child depth 1,2,3-4,5-7,8+: [25.9 15.1 12.4  4.2  0. ]
+seq+known  covered   66.4 [ 65.6, 67.1]  over known    5.9 [  5.5,  6.2]  paid  -27.9 [-28.8,-27.0]  false 0.033%  tried 1295360 ok 87.4%  by child depth 1,2,3-4,5-7,8+: [24.8 16.3 16.9  8.3  0. ]
+wrong      covered   29.9 [ 27.7, 32.3]  over known  -30.5 [-32.3,-28.7]  paid  -15.5 [-15.9,-15.0]  false 0.004%  tried 1683427 ok 68.9%  by child depth 1,2,3-4,5-7,8+: [19.   5.4  4.2  1.4  0. ]
+  all              perfect use   29.3 [ 28.0, 30.5]  moves 100.0%  good    2.4 [  2.2,  2.5]  of all good quiets 100.0%
+  null             perfect use   28.8 [ 27.6, 30.0]  moves  98.8%  good    2.3 [  2.1,  2.4]  of all good quiets  95.0%
+  z1               perfect use   26.4 [ 25.1, 27.5]  moves  89.0%  good    2.2 [  2.0,  2.3]  of all good quiets  81.7%
+  zl               perfect use   26.3 [ 25.0, 27.5]  moves  88.5%  good    2.2 [  2.0,  2.4]  of all good quiets  81.5%
+  zt               perfect use   26.0 [ 24.7, 27.2]  moves  87.3%  good    2.2 [  2.0,  2.4]  of all good quiets  80.7%
+  zl_quiet         perfect use   23.7 [ 22.4, 25.0]  moves  79.5%  good    1.9 [  1.8,  2.1]  of all good quiets  65.4%
+  threat           perfect use   13.8 [ 12.5, 15.2]  moves  63.1%  good    1.9 [  1.8,  2.0]  of all good quiets  50.9%
+  threat_zl        perfect use   10.9 [  9.7, 12.3]  moves  53.3%  good    1.7 [  1.6,  1.8]  of all good quiets  38.0%
+  threat_zt_quiet  perfect use    9.2 [  8.2, 10.3]  moves  46.3%  good    1.4 [  1.3,  1.6]  of all good quiets  28.1%
+  coin             perfect use   16.3 [ 15.5, 17.1]  moves  49.5%  good    2.3 [  2.1,  2.4]  of all good quiets  47.1%
+  rank4            perfect use   19.6 [ 18.6, 20.6]  moves  76.4%  good    0.7 [  0.6,  0.7]  of all good quiets  21.2%
+  rank8            perfect use   11.2 [ 10.6, 11.7]  moves  50.5%  good    0.4 [  0.4,  0.4]  of all good quiets   8.5%
+  planted          perfect use   21.7 [ 20.5, 22.9]  moves  57.3%  good    0.2 [  0.2,  0.3]  of all good quiets   5.7%
+  threat_z1        perfect use   11.0 [  9.7, 12.4]  moves  53.8%  good    1.7 [  1.6,  1.8]  of all good quiets  38.2%
+  free null cost   10.0 [  8.7, 11.5]
+
+depth 10, mean nodes 32394
+known      covered   63.5 [ 62.6, 64.5]  over known    0.0 [  0.0,  0.0]  paid  -34.2 [-35.4,-33.0]  false 0.007%  tried 4081393 ok 83.3%  by child depth 1,2,3-4,5-7,8+: [23.2 15.2 12.8  8.7  3.7]
+first      covered   59.4 [ 58.7, 60.2]  over known   -4.1 [ -4.6, -3.7]  paid  -27.3 [-28.0,-26.6]  false 0.024%  tried 4550621 ok 82.5%  by child depth 1,2,3-4,5-7,8+: [25.3 15.2 11.6  5.8  1.6]
+seq        covered   60.1 [ 59.4, 60.8]  over known   -3.4 [ -4.0, -2.9]  paid  -24.2 [-24.8,-23.7]  false 0.024%  tried 4508245 ok 82.7%  by child depth 1,2,3-4,5-7,8+: [24.7 15.2 13.1  5.8  1.3]
+seq+known  covered   70.0 [ 69.2, 70.8]  over known    6.5 [  6.2,  6.7]  paid  -30.5 [-31.6,-29.3]  false 0.030%  tried 3733621 ok 86.5%  by child depth 1,2,3-4,5-7,8+: [22.5 15.6 16.6 11.2  4.1]
+wrong      covered   32.8 [ 30.5, 35.0]  over known  -30.8 [-32.5,-29.1]  paid  -16.6 [-16.9,-16.3]  false 0.003%  tried 5297187 ok 69.9%  by child depth 1,2,3-4,5-7,8+: [19.5  6.2  4.9  1.8  0.4]
+  all              perfect use   39.2 [ 38.2, 40.3]  moves 100.0%  good    2.1 [  1.9,  2.2]  of all good quiets 100.0%
+  null             perfect use   38.8 [ 37.8, 39.8]  moves  99.0%  good    2.0 [  1.8,  2.1]  of all good quiets  95.8%
+  z1               perfect use   35.3 [ 34.2, 36.4]  moves  87.9%  good    1.9 [  1.7,  2.0]  of all good quiets  80.3%
+  zl               perfect use   35.1 [ 34.0, 36.2]  moves  87.4%  good    1.9 [  1.7,  2.0]  of all good quiets  80.0%
+  zt               perfect use   34.5 [ 33.4, 35.7]  moves  85.7%  good    1.9 [  1.7,  2.0]  of all good quiets  79.1%
+  zl_quiet         perfect use   31.3 [ 30.1, 32.5]  moves  77.4%  good    1.6 [  1.5,  1.8]  of all good quiets  62.2%
+  threat           perfect use   21.9 [ 20.0, 24.0]  moves  69.1%  good    1.7 [  1.6,  1.9]  of all good quiets  58.6%
+  threat_zl        perfect use   17.7 [ 15.9, 19.6]  moves  57.9%  good    1.5 [  1.4,  1.6]  of all good quiets  43.4%
+  threat_zt_quiet  perfect use   14.6 [ 13.2, 16.2]  moves  49.2%  good    1.3 [  1.2,  1.4]  of all good quiets  30.9%
+  coin             perfect use   23.0 [ 22.4, 23.7]  moves  50.1%  good    2.0 [  1.8,  2.1]  of all good quiets  47.9%
+  rank4            perfect use   27.5 [ 26.6, 28.4]  moves  78.3%  good    0.6 [  0.5,  0.6]  of all good quiets  21.4%
+  rank8            perfect use   16.1 [ 15.5, 16.7]  moves  53.9%  good    0.3 [  0.3,  0.3]  of all good quiets   8.3%
+  planted          perfect use   32.4 [ 31.2, 33.6]  moves  58.3%  good    0.2 [  0.2,  0.2]  of all good quiets   5.9%
+  threat_z1        perfect use   17.9 [ 16.1, 19.8]  moves  58.4%  good    1.5 [  1.4,  1.6]  of all good quiets  43.6%
+  free null cost   17.6 [ 15.4, 20.0]
+
+depth 12, mean nodes 82477
+known      covered   65.4 [ 64.6, 66.3]  over known    0.0 [  0.0,  0.0]  paid  -34.3 [-35.7,-32.8]  false 0.007%  tried 10084195 ok 82.8%  by child depth 1,2,3-4,5-7,8+: [21.5 14.5 12.3  9.2  7.9]
+first      covered   61.1 [ 60.4, 61.8]  over known   -4.3 [ -4.8, -3.9]  paid  -28.7 [-29.4,-27.9]  false 0.022%  tried 11580282 ok 82.4%  by child depth 1,2,3-4,5-7,8+: [24.1 14.9 11.7  6.8  3.6]
+seq        covered   61.7 [ 61.1, 62.3]  over known   -3.7 [ -4.3, -3.2]  paid  -24.8 [-25.4,-24.2]  false 0.022%  tried 11520754 ok 82.6%  by child depth 1,2,3-4,5-7,8+: [23.6 14.9 13.3  7.   2.9]
+seq+known  covered   72.2 [ 71.5, 72.9]  over known    6.7 [  6.5,  7.0]  paid  -30.6 [-31.9,-29.2]  false 0.028%  tried 9107030 ok 86.1%  by child depth 1,2,3-4,5-7,8+: [20.6 14.8 15.9 12.   8.9]
+wrong      covered   34.4 [ 31.9, 36.9]  over known  -31.0 [-32.9,-29.1]  paid  -17.0 [-17.2,-16.7]  false 0.003%  tried 13817912 ok 70.6%  by child depth 1,2,3-4,5-7,8+: [19.5  6.4  5.3  2.4  0.8]
+  all              perfect use   46.8 [ 45.9, 47.9]  moves 100.0%  good    1.9 [  1.8,  2.1]  of all good quiets 100.0%
+  null             perfect use   46.4 [ 45.5, 47.4]  moves  99.1%  good    1.9 [  1.7,  2.0]  of all good quiets  96.0%
+  z1               perfect use   42.0 [ 40.9, 43.2]  moves  87.3%  good    1.7 [  1.6,  1.9]  of all good quiets  79.0%
+  zl               perfect use   41.7 [ 40.6, 42.9]  moves  86.6%  good    1.7 [  1.6,  1.9]  of all good quiets  78.7%
+  zt               perfect use   40.4 [ 39.2, 41.7]  moves  84.3%  good    1.8 [  1.6,  1.9]  of all good quiets  77.5%
+  zl_quiet         perfect use   37.3 [ 35.9, 38.7]  moves  76.7%  good    1.5 [  1.4,  1.7]  of all good quiets  60.5%
+  threat           perfect use   28.1 [ 25.5, 30.7]  moves  71.2%  good    1.6 [  1.6,  1.7]  of all good quiets  61.2%
+  threat_zl        perfect use   22.6 [ 20.2, 25.1]  moves  59.3%  good    1.4 [  1.4,  1.5]  of all good quiets  44.6%
+  threat_zt_quiet  perfect use   18.2 [ 16.3, 20.2]  moves  50.0%  good    1.2 [  1.1,  1.2]  of all good quiets  30.9%
+  coin             perfect use   28.5 [ 27.7, 29.3]  moves  49.9%  good    1.9 [  1.7,  2.0]  of all good quiets  48.4%
+  rank4            perfect use   34.0 [ 33.1, 35.0]  moves  79.0%  good    0.5 [  0.5,  0.6]  of all good quiets  21.0%
+  rank8            perfect use   20.0 [ 19.4, 20.6]  moves  55.6%  good    0.3 [  0.2,  0.3]  of all good quiets   7.4%
+  planted          perfect use   42.2 [ 40.7, 43.7]  moves  58.7%  good    0.2 [  0.2,  0.2]  of all good quiets   5.9%
+  threat_z1        perfect use   22.9 [ 20.5, 25.5]  moves  59.9%  good    1.4 [  1.4,  1.5]  of all good quiets  44.8%
+  free null cost   29.9 [ 26.1, 34.2]
+
+depth 14, mean nodes 185571
+known      covered   66.7 [ 65.8, 67.6]  over known    0.0 [  0.0,  0.0]  paid  -34.8 [-36.4,-33.1]  false 0.006%  tried 22513285 ok 82.8%  by child depth 1,2,3-4,5-7,8+: [20.3 13.5 11.9  9.6 11.4]
+first      covered   62.2 [ 61.5, 62.9]  over known   -4.5 [ -4.9, -4.1]  paid  -30.0 [-30.8,-29.2]  false 0.019%  tried 26445035 ok 82.5%  by child depth 1,2,3-4,5-7,8+: [23.3 14.2 11.7  7.6  5.4]
+seq        covered   62.7 [ 62.2, 63.3]  over known   -4.0 [ -4.6, -3.4]  paid  -25.3 [-25.9,-24.7]  false 0.019%  tried 26380316 ok 82.7%  by child depth 1,2,3-4,5-7,8+: [22.9 14.2 13.1  8.   4.5]
+seq+known  covered   73.6 [ 72.9, 74.3]  over known    6.9 [  6.6,  7.1]  paid  -31.2 [-32.8,-29.5]  false 0.025%  tried 20143801 ok 86.1%  by child depth 1,2,3-4,5-7,8+: [19.4 13.6 15.1 12.6 13. ]
+wrong      covered   36.5 [ 34.3, 38.6]  over known  -30.2 [-31.9,-28.6]  paid  -17.1 [-17.4,-16.9]  false 0.002%  tried 32023204 ok 71.9%  by child depth 1,2,3-4,5-7,8+: [19.9  6.7  5.8  2.9  1.2]
+  all              perfect use   52.9 [ 52.0, 53.7]  moves 100.0%  good    1.8 [  1.7,  1.9]  of all good quiets 100.0%
+  null             perfect use   52.5 [ 51.6, 53.4]  moves  99.1%  good    1.7 [  1.6,  1.8]  of all good quiets  96.2%
+  z1               perfect use   47.2 [ 46.2, 48.2]  moves  86.6%  good    1.6 [  1.5,  1.7]  of all good quiets  77.8%
+  zl               perfect use   46.4 [ 45.4, 47.5]  moves  85.7%  good    1.6 [  1.5,  1.7]  of all good quiets  77.5%
+  zt               perfect use   43.8 [ 42.7, 44.9]  moves  82.7%  good    1.6 [  1.5,  1.8]  of all good quiets  76.0%
+  zl_quiet         perfect use   41.4 [ 40.2, 42.7]  moves  75.7%  good    1.4 [  1.3,  1.5]  of all good quiets  58.5%
+  threat           perfect use   34.6 [ 32.0, 37.3]  moves  73.5%  good    1.6 [  1.5,  1.7]  of all good quiets  65.3%
+  threat_zl        perfect use   27.5 [ 25.0, 30.0]  moves  60.8%  good    1.4 [  1.3,  1.4]  of all good quiets  47.2%
+  threat_zt_quiet  perfect use   21.5 [ 19.7, 23.5]  moves  50.8%  good    1.1 [  1.1,  1.2]  of all good quiets  32.5%
+  coin             perfect use   33.2 [ 32.4, 33.9]  moves  49.8%  good    1.7 [  1.6,  1.8]  of all good quiets  48.3%
+  rank4            perfect use   39.2 [ 38.4, 40.1]  moves  79.6%  good    0.5 [  0.4,  0.5]  of all good quiets  20.7%
+  rank8            perfect use   23.4 [ 22.8, 24.0]  moves  56.7%  good    0.2 [  0.2,  0.2]  of all good quiets   7.1%
+  planted          perfect use   50.9 [ 49.5, 52.4]  moves  58.7%  good    0.2 [  0.2,  0.2]  of all good quiets   5.9%
+  threat_z1        perfect use   28.2 [ 25.7, 30.7]  moves  61.7%  good    1.4 [  1.3,  1.4]  of all good quiets  47.5%
+  free null cost   48.5 [ 43.3, 54.4]
+self, depth 8 by calls 96.9 by bucket [99.3 96.1 90.  82.4 71.1] by nodes 81.3
+self, depth 9 by calls 96.5 by bucket [99.2 95.8 90.1 81.  65.9] by nodes 76.9
+self, depth 10 by calls 96.0 by bucket [99.1 95.3 89.6 80.3 68.6] by nodes 72.0

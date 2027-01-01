@@ -49,3 +49,51 @@ At least 3,000 games each, and 3,000 of `reduce` directly against `shuffled`.
 Two arms are added before their first game: 16 `reply`, as 13 but with the zone of the last reply that refuted an earlier move at the same node, which costs no search; 17, its shuffled control. Same bars as 13.
 
 **Shortened, 22:45 UTC,** at the coordinator's request, since another study needs the server. The bars stay, the samples shrink. `skip` is stopped as lost (-79 ±30 after 202 games of the second series; its upper end is far under 0). Still to play: `reduce` against `shuffled` 2,000 games, `free` 1,000, `rank` 200. Seen so far, 500 games each against main: `reduce` -6 ±17, `reply` +8 ±18, `shuffled` -5 ±18. The list was cut after seeing these; the direct match uses new openings and counts alone.
+
+## Results (1 January 2027, 00:20 UTC)
+
+**Neither form passes. Replaying a known sequence finds little that the engine does not already try first, and proving it costs more than the search it replaces. The threat's zone carries real information, but acting on it gained nothing in games even with the threat search free.**
+
+### Part A: replay (400 positions to depth 14, 80 to depth 17; the same trees in all runs)
+Share of all nodes, %:
+
+| depth | `known` | `seq` | `seq+known` | `seq+known` over `known` | `wrong` | paid, `seq+known` |
+|---|---|---|---|---|---|---|
+| 8 | 60.5 | 57.6 | 66.4 | 5.9 [5.5, 6.2] | 29.9 | -27.9 |
+| 10 | 63.5 | 60.1 | 70.0 | 6.5 [6.2, 6.7] | 32.8 | -30.5 |
+| 12 | 65.4 | 61.7 | 72.2 | 6.7 [6.5, 7.0] | 34.4 | -30.6 |
+| 14 | 66.7 [65.8, 67.6] | 62.7 [62.2, 63.3] | 73.6 [72.9, 74.3] | 6.9 [6.6, 7.1] | 36.5 [34.3, 38.6] | -31.2 [-32.8, -29.5] |
+| 17 (80 positions) | 67.4 | - | 74.5 | 7.1 [6.5, 7.7] | - | -33.8 [-36.8, -30.6] |
+
+- The quarter of the note is met many times over (74%), but hash move, killers and countermove alone give 67%. The remembered sequence adds 7 points (bar 10), nearly the same at every depth. Free of charge and perfect, 7% of the nodes is about 6 Elo at 55 a doubling.
+- "Paid" counts all scripts, the failed ones too. It is negative for every variant: a replay must still answer every defence, and that *is* most of what the search does.
+- False refutations 0.02%. `self` covers 96% of refuted moves (bar 90), but only 72 to 81% of their nodes and about 69% of calls at child depth 8 or more. So long sequences are remembered incompletely and the 7 points are somewhat too low. The cost result does not rest on that.
+
+### Part B: the threat and its zone, counted
+| at depth | 10 | 12 | 14 | 17 (80 positions) |
+|---|---|---|---|---|
+| perfect use, off `zl` under a threat, % of nodes | 17.7 [15.9, 19.6] | 22.6 [20.2, 25.1] | 27.5 [25.0, 30.0] | 32.5 [26.9, 37.4] |
+| all later quiets, the most any such rule could save | 39.2 | 46.8 | 52.9 | 59.6 |
+
+- 83% of later quiets under a threat do not touch `zl`. At the same depth, rank, history and null score they turn out good 0.72% of the time, moves that touch it 2.49%: ratio 0.29 [0.26, 0.32] (bar 0.5). The first reply alone (`z1`) does as well: 0.28. So the counting bars were met, the first only just (lower end 25.0), and games followed.
+- Two warnings in the same data: off-zone moves under a threat still hold 47% of all good quiets, and zone facts added to the engine's own signals hardly improve a fitted chooser (good quiets lost when a quarter of their nodes is skipped: 4.5% without, 4.1% with, 0.4% for the planted one).
+
+### Games (20,000 charged nodes, threat search free; against main unless stated; 95%)
+| arm | games | Elo |
+|---|---|---|
+| `free`, planted | 500 | **+114 ±18** (160 more when stopped: 67 won, 19 lost) |
+| `skip` | 202 | -79 ±30 (stopped early; 51 won, 111 lost, 146 drawn in the end) |
+| `reduce` | 500 | -6 ±17 |
+| `shuffled` | 500 | -5 ±18 |
+| `reduce` against `shuffled` | 2,000 | **-3.3 ±8.9** |
+| `reply`, zone from the siblings' refutations, no extra search | 500 | +8 ±18 |
+
+- `free` shows that the match sees a gain when there is one. It is not a forecast: it knows beforehand which moves fail.
+- `skip` fails. `rank` was not played, as no result of it could save `skip`.
+- `reduce` fails its bar. Against flags dealt at random the upper end is +5.6, with a free threat search. The free search as built costs 10 to 50% of the nodes; a narrower one was not priced. The written rule for "closed" (upper end against main under +5) is **not** met: 500 games reach +11. My reading is that nothing useful is left once the search is paid.
+- `reply` is open: 500 games cannot tell +8 from zero, and its shuffled control (17) was not played. It costs no search, only the touch test, whose time was not measured. It belongs on the list of small rules for a later tune. About 4,000 games at fixed nodes would give ±6.
+
+### What was not done as planned
+Samples were cut from 3,000 games an arm to those above, after 500 games each had been seen. The last `free` batch and `rank` were stopped once they could not change a verdict. One series was thrown away after an unlimited free search hung it. The games are at 20,000 nodes, so they say nothing about long time controls. Good and bad moves are judged by our own search, not by an outside judge.
+
+Files: `src/replay.rs`, the arms in `src/search.rs`, `research/bet-replies-1231/` (positions, analysis, match script, outputs). The engine with `ZoneArm` 0 has main's bench, 134095.
