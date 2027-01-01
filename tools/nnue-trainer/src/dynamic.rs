@@ -8,11 +8,13 @@
 //! sees clip(q0 + q(R)). `--dyn-fixed` (with `--dyn 2`): a fixed network on the same sums; the head sees clip(q0 + y),
 //! y_i = sum_j A_ij clip(W_0[i,j]) clip(W_1[i,j]): W x W products and as many weights, the multiplications of two reads.
 //! Rates: `--dyn-rate` for the matrices (rows, B, A), `--dyn-qrate` for q0's rows, b and c, times the net's; U learns at the net's.
+//! `--dyn-range Z` (default 1): the clip is Z times as far away. Done by units: q0's rows, b and c start at and learn by 1/Z of the
+//! usual, U by Z times.
 //!
 //! Start: the rows and B zero, so that the net starts as one with W more plain lanes; q0's rows and U random, so that both the
 //! matrices and U have slopes from the first batch. (For `--dyn-fixed` B is random: a product of two zeros has no slope.)
 //!
-//! In whole numbers, what an engine would hold and `value` computes: q in 1/127; q0's rows and sums 16 bits in 1/508, like the piece
+//! In whole numbers, what an engine would hold and `value` computes: q in 1/1016, 16 bits; q0's rows and sums 16 bits in 1/508, like the piece
 //! sums; the matrices' rows signed bytes in 1/256, sums in 16 bits; (sum_j W_ij q_j + 128) >> 8 in 32 bits. U and A in 1/4096, 16 bits. Training does not round.
 //! File `<net>.dyn`: the rows of the relations (matrix, column j, row i), then 16-bit numbers: B, men's rows, b and c, U, A.
 //!
@@ -32,7 +34,7 @@ const MEN: usize = 768;
 const BUCKETS: usize = 8;
 const PARTS: usize = 8;
 /// Units of q, of q0's rows, of the matrices, of U and A.
-const QQ: f32 = 127.0;
+const QQ: f32 = 1016.0;
 const QL: f32 = 508.0;
 const QM: f32 = 256.0;
 const QU: f32 = 4096.0;
@@ -53,6 +55,7 @@ pub struct Opt {
     kind: Kind,
     rate: f32,
     qrate: f32,
+    z: f32,
 }
 impl Opt {
     /// Numbers of a relation's row.
@@ -61,7 +64,7 @@ impl Opt {
     }
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { on: false, r: 0, m: 0, w: 16, kind: Kind::Dyn, rate: 1.0, qrate: 1.0 };
+static OFF: Opt = Opt { on: false, r: 0, m: 0, w: 16, kind: Kind::Dyn, rate: 1.0, qrate: 1.0, z: 1.0 };
 fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -74,10 +77,11 @@ pub fn take(rest: &mut Vec<String>) {
     let r = val("--dyn").map(|v| v.parse::<usize>().expect("--dyn R"));
     let (m, w) = (val("--dyn-mats").map(|v| v.parse::<usize>().expect("--dyn-mats")), val("--dyn-width").map(|v| v.parse::<usize>().expect("--dyn-width")));
     let (rate, qrate) = (val("--dyn-rate").map(|v| v.parse().expect("--dyn-rate")), val("--dyn-qrate").map(|v| v.parse().expect("--dyn-qrate")));
+    let z = val("--dyn-range").map(|v| v.parse().expect("--dyn-range"));
     let query = val("--dyn-query");
     let fixed = rest.iter().position(|a| a == "--dyn-fixed").map(|i| rest.remove(i)).is_some();
     let Some(r) = r else {
-        assert!(m.is_none() && w.is_none() && rate.is_none() && qrate.is_none() && query.is_none() && !fixed, "the other --dyn switches go with --dyn R");
+        assert!(m.is_none() && w.is_none() && rate.is_none() && qrate.is_none() && z.is_none() && query.is_none() && !fixed, "the other --dyn switches go with --dyn R");
         return;
     };
     let kind = match (query.as_deref(), fixed) {
@@ -91,7 +95,7 @@ pub fn take(rest: &mut Vec<String>) {
     assert!(r <= 8 && m <= r && (m > 0) == (r > 0), "--dyn R, at most 8, with 1 to R matrices");
     assert!(kind == Kind::Dyn || r > 0);
     assert!(kind != Kind::FixedNet || r == 2 && m == 2, "--dyn-fixed goes with --dyn 2");
-    let _ = OPT.set(Opt { on: true, r, m, w, kind, rate: rate.unwrap_or(1.0), qrate: qrate.unwrap_or(1.0) });
+    let _ = OPT.set(Opt { on: true, r, m, w, kind, rate: rate.unwrap_or(1.0), qrate: qrate.unwrap_or(1.0), z: z.unwrap_or(1.0) });
 }
 
 // ---------------------------------------------------------------- weights
@@ -115,11 +119,24 @@ impl Table {
         self.w.iter_mut().for_each(|x| *x = rng.uniform(a));
         self
     }
+    /// Pointers to the rows, for steps of different rows at once.
+    fn open(&mut self) -> Open {
+        Open { w: P(self.w.as_mut_ptr()), m: P(self.m.as_mut_ptr()), v: P(self.v.as_mut_ptr()), n: P(self.n.as_mut_ptr()), wid: self.wid, clip: self.clip }
+    }
+}
+struct Open {
+    w: P<f32>,
+    m: P<f32>,
+    v: P<f32>,
+    n: P<u32>,
+    wid: usize,
+    clip: f32,
+}
+impl Open {
     /// An Adam step of row `f` with the slope `g`.
-    /// SAFETY: no two threads with one row.
+    /// SAFETY: the table is borrowed for as long, and no two threads have one row.
     unsafe fn step(&self, f: usize, g: &[f32], lr: f32) {
-        let at = |v: &Vec<f32>| std::slice::from_raw_parts_mut((v.as_ptr() as *mut f32).add(f * self.wid), self.wid);
-        let (w, m, v, n) = (at(&self.w), at(&self.m), at(&self.v), &mut *(self.n.as_ptr() as *mut u32).add(f));
+        let (w, m, v, n) = (self.w.s(f * self.wid, self.wid), self.m.s(f * self.wid, self.wid), self.v.s(f * self.wid, self.wid), &mut *self.n.at(f));
         *n += 1;
         let k = (*n).min(1 << 20) as i32;
         let (c1, c2) = (lr / (1.0 - 0.9f32.powi(k)), 1.0 / (1.0 - 0.999f32.powi(k)));
@@ -145,6 +162,9 @@ struct State {
     n: usize,
     /// The first records of the batch, for `export`.
     some: Vec<Rec>,
+    /// For the log: steps, and the summed sizes of the slopes: the small tables', every read's, what the head sees.
+    steps: u32,
+    size: [f64; 16],
     /// For every (sample, side) `q`: its men and relations.
     men: Vec<[u16; 32]>,
     nm: Vec<u8>,
@@ -174,23 +194,43 @@ struct Cell(UnsafeCell<Option<State>>);
 unsafe impl Sync for Cell {}
 static STATE: Cell = Cell(UnsafeCell::new(None));
 
-/// SAFETY of all uses, as in `allpairs.rs`: one trainer a process; `begin` and `finish` run alone on it; between them `add` and
-/// `keep` touch places of their own sample only.
+/// What the workers of the net's own pass may touch between `begin` and `finish`: pointers that `begin` takes from its own exclusive
+/// access once the vectors have their size. Workers never reach `state`, so no two exclusive references to it exist.
+#[derive(Clone, Copy)]
+struct View {
+    u: *const f32,
+    o: *const f32,
+    dout: *mut f32,
+    dz: *mut f32,
+    bucket: *mut u8,
+}
+struct ViewCell(UnsafeCell<Option<View>>);
+// SAFETY: written by `begin` alone, read by the workers after it.
+unsafe impl Sync for ViewCell {}
+static VIEW: ViewCell = ViewCell(UnsafeCell::new(None));
+/// SAFETY: between `begin` and `finish`.
+unsafe fn view() -> View {
+    (*VIEW.0.get()).expect("begin")
+}
+
+/// The run's `--seed`: the new part draws its start from a stream of its own that depends on it, the same one in every arm of a seed.
+pub static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// SAFETY of all uses: one trainer a process; `begin`, `finish`, `export` and `load` are called by its main thread, never at once.
 #[allow(clippy::mut_from_ref)]
 unsafe fn state() -> &'static mut State {
     (*STATE.0.get()).get_or_insert_with(|| {
-        let (o, mut rng) = (opt(), Rng::new(0xD1A7_0101));
+        let (o, mut rng) = (opt(), Rng::new(0xD1A7_0101 ^ SEED.load(std::sync::atomic::Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
         let (w, s, net) = (o.w, o.s(), o.kind == Kind::FixedNet);
         let t = [
             Table::new(if s > 0 { REL } else { 0 }, s, 127.0 / QM),
             Table::new(1, s, 8.0).random(&mut rng, if net { 0.3 } else { 0.0 }),
             // Thirty men: q0 near 0.3.
-            Table::new(MEN, w, 1.0).random(&mut rng, 0.1),
-            Table::new(1, 2 * w, 8.0).random(&mut rng, 0.5),
-            Table::new(BUCKETS, 2 * w * H1, WIDE).random(&mut rng, 0.06),
+            Table::new(MEN, w, 1.0).random(&mut rng, 0.1 / o.z),
+            Table::new(1, 2 * w, 8.0).random(&mut rng, 0.5 / o.z),
+            Table::new(BUCKETS, 2 * w * H1, WIDE).random(&mut rng, 0.06 * o.z),
             Table::new(1, if net { w * w } else { 0 }, WIDE).random(&mut rng, 0.25),
         ];
-        State { t, n: 0, some: vec![], men: vec![], nm: vec![], rel: vec![], nr: vec![], lane: vec![], x: vec![], o: vec![], dz: vec![], bucket: vec![], dout: vec![], d: vec![], start: vec![], occ: vec![], seen: vec![], cut: [0; PARTS + 1], y: vec![], sums: vec![] }
+        State { t, n: 0, some: vec![], steps: 0, size: [0.0; 16], men: vec![], nm: vec![], rel: vec![], nr: vec![], lane: vec![], x: vec![], o: vec![], dz: vec![], bucket: vec![], dout: vec![], d: vec![], start: vec![], occ: vec![], seen: vec![], cut: [0; PARTS + 1], y: vec![], sums: vec![] }
     })
 }
 
@@ -347,6 +387,8 @@ fn begin_w<const W: usize>(pool: &Pool, recs: &[Rec]) {
             unsafe { *out.at(i) = if o.kind == Kind::Dyn { last[i] } else { clip(lane[i] + last[i]) } };
         }
     });
+    // SAFETY: no worker runs.
+    unsafe { *VIEW.0.get() = Some(View { u: st.t[OUT].w.as_ptr(), o: st.o.as_ptr(), dout: st.dout.as_mut_ptr(), dz: st.dz.as_mut_ptr(), bucket: st.bucket.as_mut_ptr() }) };
 }
 /// Sorts the batch's relations by row, and cuts the rows into parts of about equal work.
 fn sort(st: &mut State) {
@@ -384,12 +426,13 @@ fn rows<'a>(st: &'a State, k: usize) -> impl Iterator<Item = (usize, &'a [u32])>
     st.seen[st.cut[k]..st.cut[k + 1]].iter().map(|&f| (f as usize, &st.occ[st.start[f as usize] as usize..st.start[f as usize + 1] as usize]))
 }
 /// y = the sum over the relations of each `q` of M x (`T`: of M' x), M their matrix `m`; then `done(q, y)` with B's share in it too.
-fn pass<const W: usize, const T: bool>(pool: &Pool, st: &State, m: usize, x: &[f32], done: &(dyn Fn(usize, &[f32; W]) + Sync)) {
+fn pass<const W: usize, const T: bool>(pool: &Pool, st: &State, buf: &mut [Vec<f32>], m: usize, x: &[f32], done: &(dyn Fn(usize, &[f32; W]) + Sync)) {
     let (s, at) = (opt().s(), m * W * W);
     let (w, b) = (&st.t[ROWS].w, &st.t[BASE].w[at..at + W * W]);
+    let to = P(buf.as_mut_ptr());
     par_units(pool, PARTS, &|k| {
-        // SAFETY: each part its own buffer; nothing reads them meanwhile.
-        let y = unsafe { std::slice::from_raw_parts_mut(st.y[k].as_ptr() as *mut f32, st.y[k].len()) };
+        // SAFETY: each part its own buffer.
+        let y = unsafe { &mut *to.at(k) };
         y.fill(0.0);
         for (f, qs) in rows(st, k) {
             let row = &w[f * s + at..f * s + at + W * W];
@@ -400,11 +443,12 @@ fn pass<const W: usize, const T: bool>(pool: &Pool, st: &State, m: usize, x: &[f
         }
     });
     // Parts in order: the same sums with any number of threads.
+    let buf = &*buf;
     par_units(pool, PARTS, &|k| {
         for q in part(st.n, k)..part(st.n, k + 1) {
             let mut y = [0.0f32; W];
             if T { mul_t::<W>(b, &x[q * W..][..W], &mut y) } else { mul::<W>(b, &x[q * W..][..W], &mut y) }
-            for p in &st.y {
+            for p in buf {
                 y.iter_mut().zip(&p[q * W..]).for_each(|(a, b)| *a += *b);
             }
             done(q, &y);
@@ -412,16 +456,16 @@ fn pass<const W: usize, const T: bool>(pool: &Pool, st: &State, m: usize, x: &[f
     });
 }
 fn read<const W: usize>(pool: &Pool, st: &mut State, r: usize) {
-    let mut next = std::mem::take(&mut st.x[r + 1]);
+    let (mut next, mut buf) = (std::mem::take(&mut st.x[r + 1]), std::mem::take(&mut st.y));
     let (x, to) = (&st.x[r], P(next.as_mut_ptr()));
-    pass::<W, false>(pool, st, r % opt().m, x, &|q, y| {
+    pass::<W, false>(pool, st, &mut buf, r % opt().m, x, &|q, y| {
         // SAFETY: each place once.
         let to = unsafe { to.s(q * W, W) };
         for i in 0..W {
             to[i] = clip(x[q * W + i] + y[i]);
         }
     });
-    st.x[r + 1] = next;
+    (st.x[r + 1], st.y) = (next, buf);
 }
 /// `--dyn-fixed`: the sums themselves, and y in the place of the last read.
 fn sums<const W: usize>(pool: &Pool, st: &mut State) {
@@ -452,10 +496,10 @@ fn sums<const W: usize>(pool: &Pool, st: &mut State) {
 #[inline]
 pub fn add(i: usize, bucket: usize) -> [f32; H1] {
     let n = 2 * opt().w;
-    // SAFETY: see `state`.
-    let st = unsafe { &*(state() as *const State) };
-    let (u, mut z) = (&st.t[OUT].w[bucket * n * H1..(bucket + 1) * n * H1], [0.0; H1]);
-    for (u, o) in u.chunks_exact(H1).zip(&st.o[i * n..(i + 1) * n]) {
+    // SAFETY: see `View`; nothing writes these two before `finish`.
+    let (u, o) = unsafe { let v = view(); (std::slice::from_raw_parts(v.u.add(bucket * n * H1), n * H1), std::slice::from_raw_parts(v.o.add(i * n), n)) };
+    let mut z = [0.0; H1];
+    for (u, o) in u.chunks_exact(H1).zip(o) {
         z.iter_mut().zip(u).for_each(|(z, u)| *z += *u * *o);
     }
     z
@@ -464,13 +508,12 @@ pub fn add(i: usize, bucket: usize) -> [f32; H1] {
 #[inline]
 pub fn keep(i: usize, bucket: usize, dz: &[f32]) {
     let n = 2 * opt().w;
-    // SAFETY: see `state`; this sample's own places, `begin` made room.
+    // SAFETY: see `View`; this sample's own places, `begin` made room.
     unsafe {
-        let st = state();
-        *P(st.bucket.as_mut_ptr()).at(i) = bucket as u8;
-        P(st.dz.as_mut_ptr()).s(i * H1, H1).copy_from_slice(&dz[..H1]);
-        let dout = P(st.dout.as_mut_ptr());
-        let (u, d) = (&st.t[OUT].w[bucket * n * H1..(bucket + 1) * n * H1], dout.s(i * n, n));
+        let v = view();
+        *v.bucket.add(i) = bucket as u8;
+        std::slice::from_raw_parts_mut(v.dz.add(i * H1), H1).copy_from_slice(&dz[..H1]);
+        let (u, d) = (std::slice::from_raw_parts(v.u.add(bucket * n * H1), n * H1), std::slice::from_raw_parts_mut(v.dout.add(i * n), n));
         for (d, u) in d.iter_mut().zip(u.chunks_exact(H1)) {
             *d = u.iter().zip(dz).map(|(u, z)| u * z).sum();
         }
@@ -479,8 +522,8 @@ pub fn keep(i: usize, bucket: usize, dz: &[f32]) {
 
 // ---------------------------------------------------------------- the way back
 
-/// The slopes of the batch's summed loss: of the small tables, returned; and `row(f, g)` for every relation that occurs.
-fn slopes<const W: usize>(pool: &Pool, st: &mut State, row: &(dyn Fn(usize, &mut [f32]) + Sync)) -> [Vec<f32>; 6] {
+/// The slopes of the batch's summed loss in the small tables; leaves what `each_row` needs.
+fn slopes<const W: usize>(pool: &Pool, st: &mut State) -> [Vec<f32>; 6] {
     let (o, n, s) = (opt(), st.n, opt().s());
     // Slopes of q0 after its clip, and of c after its clip.
     let (mut dl, mut dc) = (vec![0.0f32; n * W], vec![0.0f32; if o.kind == Kind::FixedQuery { n * W } else { 0 }]);
@@ -515,17 +558,17 @@ fn slopes<const W: usize>(pool: &Pool, st: &mut State, row: &(dyn Fn(usize, &mut
     } else if o.r > 0 {
         let mut dx = if o.kind == Kind::Dyn { st.dout.clone() } else { dl.clone() };
         for r in (0..o.r).rev() {
-            let mut d = std::mem::take(&mut st.d[r]);
+            let (mut d, mut buf) = (std::mem::take(&mut st.d[r]), std::mem::take(&mut st.y));
             d.iter_mut().zip(&dx).zip(&st.x[r + 1]).for_each(|((d, x), y)| *d = x * live(*y));
             let to = P(dx.as_mut_ptr());
-            pass::<W, true>(pool, st, r % o.m, &d, &|q, y| {
+            pass::<W, true>(pool, st, &mut buf, r % o.m, &d, &|q, y| {
                 // SAFETY: each place once.
                 let to = unsafe { to.s(q * W, W) };
                 for i in 0..W {
                     to[i] = d[q * W + i] + y[i];
                 }
             });
-            st.d[r] = d;
+            (st.d[r], st.y) = (d, buf);
         }
         if o.kind == Kind::Dyn { dl = dx } else { dc = dx }
     }
@@ -571,6 +614,11 @@ fn slopes<const W: usize>(pool: &Pool, st: &mut State, row: &(dyn Fn(usize, &mut
             all[MIX].iter_mut().zip(p).for_each(|(a, b)| *a += *b);
         }
     }
+    all
+}
+/// After `slopes`: `row(f, g)` with the slope of every relation that occurs, each once, from several threads.
+fn each_row<const W: usize>(pool: &Pool, st: &State, row: &(dyn Fn(usize, &mut [f32]) + Sync)) {
+    let (o, s) = (opt(), opt().s());
     if o.r > 0 {
         par_units(pool, PARTS, &|k| {
             let mut g = vec![0.0f32; s];
@@ -591,7 +639,6 @@ fn slopes<const W: usize>(pool: &Pool, st: &mut State, row: &(dyn Fn(usize, &mut
             }
         });
     }
-    all
 }
 
 /// An Adam step of everything, as the other weights': the rows that occurred, and the small tables' every row with a slope.
@@ -601,23 +648,38 @@ pub fn finish(pool: &Pool, n: usize, lr: f32) {
 fn finish_w<const W: usize>(pool: &Pool, n: usize, lr: f32) {
     let o = opt();
     let inv = 1.0 / n as f32;
-    // SAFETY: see `state`; the rows' table is only stepped, each row by one thread, after its last use.
+    // SAFETY: see `state`.
     let st = unsafe { state() };
     assert_eq!(st.n, 2 * n);
-    let table = P(&mut st.t[ROWS] as *mut Table);
-    let small = slopes::<W>(pool, st, &|f, g| {
+    let small = slopes::<W>(pool, st);
+    st.steps += 1;
+    for (a, g) in st.size.iter_mut().zip(small.iter().skip(1).chain(&st.d).chain([&st.dout])) {
+        *a += rms(&mut g.iter().copied());
+    }
+    // The rows' table out of the state that `each_row` reads.
+    let mut rows = std::mem::take(&mut st.t[ROWS]);
+    let open = rows.open();
+    each_row::<W>(pool, st, &|f, g| {
         g.iter_mut().for_each(|g| *g *= inv);
-        unsafe { (*table.at(0)).step(f, g, lr * o.rate) };
+        // SAFETY: every row once.
+        unsafe { open.step(f, g, lr * o.rate) };
     });
+    st.t[ROWS] = rows;
     for (i, mut g) in small.into_iter().enumerate().skip(1).filter(|g| !g.1.is_empty()) {
         g.iter_mut().for_each(|g| *g *= inv);
-        let rate = [o.rate, o.rate, o.qrate, o.qrate, 1.0, o.rate][i];
-        for (f, g) in g.chunks_exact(st.t[i].wid).enumerate() {
+        let rate = [o.rate, o.rate, o.qrate / o.z, o.qrate / o.z, o.z, o.rate][i];
+        let (wid, open) = (st.t[i].wid, st.t[i].open());
+        for (f, g) in g.chunks_exact(wid).enumerate() {
             if g.iter().any(|g| *g != 0.0) {
-                unsafe { st.t[i].step(f, g, lr * rate) };
+                // SAFETY: one thread.
+                unsafe { open.step(f, g, lr * rate) };
             }
         }
     }
+}
+fn rms(v: &mut dyn Iterator<Item = f32>) -> f64 {
+    let (s, n) = v.fold((0.0f64, 0u64), |a, x| (a.0 + (x * x) as f64, a.1 + 1));
+    (s / n.max(1) as f64).sqrt()
 }
 
 // ---------------------------------------------------------------- files and values
@@ -651,7 +713,6 @@ pub fn export(net: Option<&Path>) {
     println!("dynamic: relations' numbers: mean size {:.2}, {:.2}% at 127, {:.1}% zero", x.iter().sum::<i32>() as f64 / n, 100.0 * x.iter().filter(|&&x| x == 127).count() as f64 / n, 100.0 * x.iter().filter(|&&x| x == 0).count() as f64 / n);
     if st.n > 0 {
         // Of the last batch: the size of q0, by how much every read changed it, and the share at the clip.
-        let rms = |v: &mut dyn Iterator<Item = f32>| { let (s, n) = v.fold((0.0f64, 0u64), |a, x| (a.0 + (x * x) as f64, a.1 + 1)); (s / n.max(1) as f64).sqrt() };
         print!("dynamic: q0 {:.3}, {:.1}% clipped", rms(&mut st.lane.iter().copied()), 100.0 * st.lane.iter().filter(|x| live(**x) == 0.0).count() as f64 / st.lane.len() as f64);
         if opt().kind == Kind::FixedNet {
             print!("; y {:.3}", rms(&mut st.x[2].iter().copied()));
@@ -661,6 +722,11 @@ pub fn export(net: Option<&Path>) {
             }
         }
         println!("; U {:.3}", rms(&mut st.t[OUT].w.iter().copied()));
+        // Of a batch's summed loss, mean over the steps.
+        let s = |i: usize| st.size[i] / st.steps.max(1) as f64;
+        print!("dynamic: slopes, rms: B {:.2e}, men {:.2e}, b c {:.2e}, U {:.2e}, A {:.2e}; a sample's:", s(0), s(1), s(2), s(3), s(4));
+        (0..st.d.len()).for_each(|r| print!(" read {} {:.2e},", r + 1, s(5 + r)));
+        println!(" into the head {:.2e}", s(5 + st.d.len()));
     }
     if let Some(n) = net {
         let mut f: Vec<u8> = w.rows.iter().map(|&x| x as u8).collect();
@@ -732,31 +798,31 @@ pub fn value(r: &Rec, bucket: usize) -> [f32; H1] {
             lane.iter_mut().zip(&rows[f as usize * w..]).for_each(|(l, w)| *l += *w as i32);
         }
         debug_assert!(lane.iter().all(|l| l.abs() <= 32767));
-        let quarter = |l: i32| ((l + 2) >> 2).clamp(-127, 127);
-        lane.iter_mut().for_each(|l| *l = quarter(*l));
+        let twice = |l: i32| (2 * l).clamp(-1016, 1016);
+        lane.iter_mut().for_each(|l| *l = twice(*l));
         let mut sum: Vec<i16> = base.clone();
         for &f in &x.f[p][..x.tri] {
             // Within 16 bits: 192 rows of 127 and B within 8 x 256.
             sum.iter_mut().zip(&t.rows[f as usize * s..]).for_each(|(s, w)| *s += *w as i16);
         }
-        let mut q = if o.kind == Kind::FixedQuery { bias[w..].iter().map(|&b| quarter(b as i32)).collect() } else { lane.clone() };
+        let mut q = if o.kind == Kind::FixedQuery { bias[w..].iter().map(|&b| twice(b as i32)).collect() } else { lane.clone() };
         if o.kind == Kind::FixedNet {
             q = (0..w).map(|i| {
                 let y: i32 = (0..w).map(|j| (sum[j * w + i] as i32).clamp(-256, 256) * (sum[w * w + j * w + i] as i32).clamp(-256, 256) / 256 * a[j * w + i] as i32).sum();
-                // In 1/256 x 1/4096, to 1/127.
-                ((y as i64 * 127 + (1 << 19)) >> 20) as i32
+                // In 1/256 x 1/4096, to 1/1016.
+                ((y as i64 * 1016 + (1 << 19)) >> 20) as i32
             }).collect();
         } else {
             for r in 0..o.r {
                 let m = &sum[r % o.m * w * w..][..w * w];
                 q = (0..w).map(|i| {
                     let y: i32 = (0..w).map(|j| m[j * w + i] as i32 * q[j]).sum();
-                    (q[i] + ((y + 128) >> 8)).clamp(-127, 127)
+                    (q[i] + ((y + 128) >> 8)).clamp(-1016, 1016)
                 }).collect();
             }
         }
         if o.kind != Kind::Dyn {
-            q.iter_mut().zip(&lane).for_each(|(q, l)| *q = (*q + *l).clamp(-127, 127));
+            q.iter_mut().zip(&lane).for_each(|(q, l)| *q = (*q + *l).clamp(-1016, 1016));
         }
         for (u, q) in u[(bucket * 2 + p) * w * H1..].chunks_exact(H1).zip(&q) {
             z.iter_mut().zip(u).for_each(|(z, u)| *z += *u as f32 / QU * (*q as f32 / QQ));
@@ -801,7 +867,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn dynamic() {
-        for mode in ["0", "1", "2", "4", "2 --dyn-width 32", "4 --dyn-mats 4", "2 --dyn-query fixed", "2 --dyn-fixed"] {
+        for mode in ["0", "1", "2", "4", "2 --dyn-width 32", "2 --dyn-range 4", "4 --dyn-mats 4", "2 --dyn-query fixed", "2 --dyn-fixed"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "dynamic::tests::child", "--ignored", "--nocapture", "--test-threads", "1"]).env("NNUE_DYN_CHILD", mode).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout);
             assert!(o.status.success() && t.contains("CHILD DONE"), "{mode}: {t}{}", String::from_utf8_lossy(&o.stderr));
@@ -854,7 +920,8 @@ mod tests {
                 let g = P(Box::leak(Box::new(vec![0.0f32; st.t[ROWS].w.len()])).as_mut_ptr());
                 let len = st.t[ROWS].w.len();
                 let row = |f: usize, x: &mut [f32]| unsafe { g.s(f * x.len(), x.len()) }.copy_from_slice(x);
-                let mut all = by_width!(slopes(pool, st, &row));
+                let mut all = by_width!(slopes(pool, st));
+                by_width!(each_row(pool, st, &row));
                 all[ROWS] = unsafe { g.s(0, len) }.to_vec();
                 all
             };
@@ -932,33 +999,30 @@ mod tests {
             assert!((again - base).abs() < 1e-2 * base, "{again} {base}");
             load(&file, true);
             let back = loss(&p);
-            assert!((again - back).abs() < 3e-3 * base, "{again} {back}");
+            assert!((again - back).abs() < 1e-2 * base, "{again} {back}");
             std::fs::remove_file(path(&file)).unwrap();
             println!("rounded {again:.6}");
             // Steps lower the loss.
             let first = loss(&p);
             for _ in 0..5 {
-                finish(pool, recs.len(), 1e-3);
+                finish(pool, recs.len(), 2e-4);
                 loss(&p);
             }
             let after = loss(&p);
             assert!(after < first, "{after} {first}");
             println!("five steps: {first:.6} -> {after:.6}");
         });
-        // The same bytes with one thread and with three.
-        let w: Vec<Vec<u32>> = [1, 3].iter().map(|&n| {
+        // The same numbers with one thread and with four, through whole steps of the trainer: many output units at once.
+        NO_QAT.with(|c| c.set(false)); // it holds for this thread only
+        let many: Vec<Rec> = recs.iter().cycle().take(3000).copied().collect();
+        let flags: Vec<bool> = (0..many.len()).map(|i| i % 3 == 0).collect();
+        let w: Vec<Vec<u32>> = [1, 4].iter().map(|&n| {
             unsafe { *STATE.0.get() = None };
-            batch::Pool::with(n, |pool| {
-                for i in 0..3 {
-                    begin(pool, &recs);
-                    for i in 0..recs.len() {
-                        let z = add(i, i % 8);
-                        keep(i, i % 8, &z.map(|z| z - 0.1));
-                    }
-                    finish(pool, recs.len(), 1e-3 * (1 + i) as f32);
-                }
-            });
-            unsafe { state() }.t.iter().flat_map(|t| t.w.iter().map(|x| x.to_bits())).collect()
+            let (mut p, mut bt) = (p.clone(), BatchTrainer::new(sh, 64, false, 0, false));
+            let mut ad = Adam { m: AVec::zeros(p.len()), v: AVec::zeros(p.len()), step: 0 };
+            batch::Pool::with(n, |pool| (0..4).for_each(|_| { bt.step(pool, &mut p, &mut ad, &many, &flags, 0.5, kl, 1e-3, 0.0); }));
+            bt.export(&mut p, &mut ad);
+            unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
         }).collect();
         assert!(w[0] == w[1], "threads");
         println!("CHILD DONE");

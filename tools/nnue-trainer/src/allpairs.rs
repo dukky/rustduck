@@ -361,6 +361,23 @@ static STATE: Cell = Cell(UnsafeCell::new(None));
 /// The rounded rows that `value` reads (validation, `eval`).
 static TABLE: std::sync::RwLock<Vec<f32>> = std::sync::RwLock::new(Vec::new());
 
+/// What the workers of the net's own pass may touch between `begin` and `finish`: pointers that `begin` takes from its own exclusive
+/// access once the vectors have their size. Workers never reach `state`, so no two exclusive references to it exist.
+#[derive(Clone, Copy)]
+struct View {
+    off: *const u32,
+    list: *const u32,
+    dense: *const f32,
+    d: *mut f32,
+}
+struct ViewCell(UnsafeCell<Option<View>>);
+// SAFETY: written by `begin` alone, read by the workers after it.
+unsafe impl Sync for ViewCell {}
+static VIEW: ViewCell = ViewCell(UnsafeCell::new(None));
+/// SAFETY: between `begin` and `finish`.
+unsafe fn view() -> View {
+    (*VIEW.0.get()).expect("begin")
+}
 /// SAFETY of all uses: one trainer a process; `begin` and `finish` run alone on it; between them `add` reads and `keep`
 /// writes places of its own sample only.
 #[allow(clippy::mut_from_ref)]
@@ -492,24 +509,31 @@ pub fn begin(pool: &Pool, recs: &[Rec]) {
         }
     });
     st.d.resize(2 * recs.len() * wd, 0.0);
+    // SAFETY: no worker runs.
+    unsafe { *VIEW.0.get() = Some(View { off: st.off.as_ptr(), list: st.list.as_ptr(), dense: st.dense.as_ptr(), d: st.d.as_mut_ptr() }) };
 }
 
 /// Adds the facts of sample `i` of the batch to its accumulators (2H).
 #[inline]
 pub fn add(i: usize, h: usize, acc: &mut [f32]) {
     let (c, at) = (opt().c, opt().at);
-    // SAFETY: see `state`.
-    let st = unsafe { &*(state() as *const State) };
+    // SAFETY: see `View`.
+    let v = unsafe { view() };
     let mut sum = [0.0f32; 1024];
     for side in 0..2 {
         let s = &mut sum[..2 * c];
         s.fill(0.0);
-        let l = &st.list[st.off[2 * i + side] as usize..st.off[2 * i + side + 1] as usize];
+        // SAFETY: as `begin` laid them out.
+        let l = unsafe {
+            let (a, e) = (*v.off.add(2 * i + side) as usize, *v.off.add(2 * i + side + 1) as usize);
+            std::slice::from_raw_parts(v.list.add(a), e - a)
+        };
         for (k, &x) in l.iter().enumerate() {
             if let Some(&y) = l.get(k + 12) {
-                fetch(st.dense.as_ptr().wrapping_add(y as usize * 2 * c), 2 * c);
+                fetch(v.dense.wrapping_add(y as usize * 2 * c), 2 * c);
             }
-            let row = &st.dense[x as usize * 2 * c..(x as usize + 1) * 2 * c];
+            // SAFETY: nothing writes the rows before `finish`.
+            let row = unsafe { std::slice::from_raw_parts(v.dense.add(x as usize * 2 * c), 2 * c) };
             for (x, y) in s.iter_mut().zip(row) {
                 *x += *y;
             }
@@ -528,8 +552,8 @@ fn spread(s: &[f32], c: usize, at: usize, h: usize, acc: &mut [f32]) {
 #[inline]
 pub fn keep(i: usize, h: usize, dacc: &[f32]) {
     let (c, at) = (opt().c, opt().at);
-    // SAFETY: see `state`.
-    let d = P(unsafe { state() }.d.as_mut_ptr());
+    // SAFETY: see `View`.
+    let d = P(unsafe { view() }.d);
     for side in 0..2 {
         for half in 0..2 {
             // SAFETY: this sample's own places, `begin` made room.

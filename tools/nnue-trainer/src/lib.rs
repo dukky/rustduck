@@ -2692,6 +2692,8 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
     }
     if links::on() {
         let m = ot.iter().map(|x| x.1 as f64).sum::<f64>() / ot.len() as f64;
+        let (n, right) = links::pairs(val, &ot);
+        println!("matched pairs {n}, in the right order {:.2}%", 100.0 * right / n.max(1) as f64);
         println!("plant variance {:.6}", ot.iter().map(|x| (x.1 as f64 - m).powi(2)).sum::<f64>() / ot.len() as f64);
     }
     println!("men 3-12: {} {:.6}, 13-24: {} {:.6}, 25-32: {} {:.6}", by[0].0, by[0].1 / by[0].0 as f64, by[1].0, by[1].1 / by[1].0 as f64, by[2].0, by[2].1 / by[2].0 as f64);
@@ -3121,7 +3123,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             "--lambda-end" => lambda_end = Some(v().parse().unwrap()),
             "--wdl-skip" => wdl_skip = v().parse().unwrap(),
             "--threads" => threads = v().parse().unwrap(),
-            "--seed" => seed = v().parse().unwrap(),
+            "--seed" => {
+                seed = v().parse().unwrap();
+                dynamic::SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
+            }
             "--mirror" => mirror = true,
             "--init" => init = Some(PathBuf::from(v())),
             "--resume" => resume = Some(PathBuf::from(v())),

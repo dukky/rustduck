@@ -99,6 +99,26 @@ static STATE: Cell = Cell(UnsafeCell::new(None));
 /// The rounded numbers that `value` reads (validation, `eval`), and d.
 static TABLE: std::sync::RwLock<(Vec<i32>, Vec<i32>)> = std::sync::RwLock::new((Vec::new(), Vec::new()));
 
+
+/// What the workers of the net's own pass may touch between `begin` and `finish`: pointers that `begin` takes from its own exclusive
+/// access once the vectors have their size. Workers never reach `state`, so no two exclusive references to it exist.
+#[derive(Clone, Copy)]
+struct View {
+    men: *const [u16; 32],
+    cnt: *const u8,
+    w: *const f32,
+    sum: *mut f32,
+    d: *mut f32,
+}
+struct ViewCell(UnsafeCell<Option<View>>);
+// SAFETY: written by `begin` alone, read by the workers after it.
+unsafe impl Sync for ViewCell {}
+static VIEW: ViewCell = ViewCell(UnsafeCell::new(None));
+/// SAFETY: between `begin` and `finish`.
+unsafe fn view() -> View {
+    (*VIEW.0.get()).expect("begin")
+}
+
 /// Numbers of a man.
 fn width() -> usize {
     4 * opt().k * opt().c
@@ -147,6 +167,8 @@ pub fn begin(pool: &Pool, recs: &[Rec]) {
             }
         }
     });
+    // SAFETY: no worker runs.
+    unsafe { *VIEW.0.get() = Some(View { men: st.men.as_ptr(), cnt: st.cnt.as_ptr(), w: st.w.as_ptr(), sum: st.sum.as_mut_ptr(), d: st.d.as_mut_ptr() }) };
 }
 
 /// P of every lane, from the sums and the sum of products.
@@ -173,17 +195,18 @@ fn product(sum: &[f32], dd: &[f32], out: &mut [f32]) {
 #[inline]
 pub fn add(i: usize, h: usize, acc: &mut [f32]) {
     let (wd, wid) = (2 * opt().c, width());
-    // SAFETY: see `state`.
-    let st = unsafe { &*(state() as *const State) };
+    // SAFETY: see `View`.
+    let v = unsafe { view() };
     for side in 0..2 {
         let q = 2 * i + side;
         // SAFETY: this sample's own places, `begin` made room.
-        let sum = unsafe { std::slice::from_raw_parts_mut((st.sum.as_ptr() as *mut f32).add(q * wid), wid) };
+        let (sum, men) = unsafe { (std::slice::from_raw_parts_mut(v.sum.add(q * wid), wid), std::slice::from_raw_parts(v.men.add(q) as *const u16, *v.cnt.add(q) as usize)) };
         let (mut dd, mut out) = ([0.0f32; MAX], [0.0f32; MAX]);
         let (dd, out) = (&mut dd[..wd], &mut out[..wd]);
         sum.fill(0.0);
-        for &f in &st.men[q][..st.cnt[q] as usize] {
-            let row = &st.w[f as usize * wid..(f as usize + 1) * wid];
+        for &f in men {
+            // SAFETY: nothing writes the numbers before `finish`.
+            let row = unsafe { std::slice::from_raw_parts(v.w.add(f as usize * wid), wid) };
             sum.iter_mut().zip(row).for_each(|(s, w)| *s += *w);
             for r in row.chunks_exact(2 * wd) {
                 let (a, b) = r.split_at(wd);
@@ -207,8 +230,8 @@ fn spread(s: &[f32], h: usize, acc: &mut [f32]) {
 #[inline]
 pub fn keep(i: usize, h: usize, dacc: &[f32]) {
     let (c, at) = (opt().c, opt().at);
-    // SAFETY: see `state`.
-    let d = P(unsafe { state() }.d.as_mut_ptr());
+    // SAFETY: see `View`.
+    let d = P(unsafe { view() }.d);
     for side in 0..2 {
         for half in 0..2 {
             // SAFETY: this sample's own places, `begin` made room.
