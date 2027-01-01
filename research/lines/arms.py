@@ -12,7 +12,8 @@ A = {'nofiles': REL + ['--pawn-pairs', 'near', '--pair-cols', str(h // 16)], 'ba
      'line': L(S), 'line-enc': L(S, '--lines-encoder', 'both'), 'two': L(S + '+two'), 'mix': L(S + '+mix'), 'line-S': L(S, '--lines-into', 's'),
      'line-1': L(S, '--lines-cols', str(h // 32)), 'line-2': L(S, '--lines-cols', str(h // 16)), 'mix-1': L(S + '+mix', '--lines-cols', str(h // 32)),
      'two-1': L(S + '+two', '--lines-cols', str(h // 32)), 'plant-base': B + PL, 'plant-line': L(S) + PL,
-     'drop': B + ['--rel-drop', 'sliders'], 'drop+line': L(S, '--rel-drop', 'sliders'), 'drop+two': L(S + '+two', '--rel-drop', 'sliders'),
+     'drop': B + ['--rel-drop', 'sliders'], 'drop+line': L(S, '--rel-drop', 'sliders'), 'drop+two': L(S + '+two', '--rel-drop', 'sliders'), 'norel': B + ['--rel-drop', 'all'],
+     'drop+line-2': L(S, '--rel-drop', 'sliders', '--lines-cols', str(h // 16)), 'drop+mix-2': L(S + '+mix', '--rel-drop', 'sliders', '--lines-cols', str(h // 16)), 'drop+two-2': L(S + '+two', '--rel-drop', 'sliders', '--lines-cols', str(h // 16)),
      'xray+line': L(S, '--xray')}
 os.makedirs('err', exist_ok=True); os.makedirs('nets', exist_ok=True)
 done = {tuple(l.split('\t')[:4]) for l in open('results.tsv')} if os.path.exists('results.tsv') else set()

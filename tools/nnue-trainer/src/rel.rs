@@ -47,10 +47,10 @@ static WIDTH: AtomicU32 = AtomicU32::new(0);
 static BOX: AtomicU32 = AtomicU32::new(CLIP.to_bits());
 
 /// `--rel-drop sliders`: no relations of bishops, rooks and queens as attackers (`--rel-drop leapers`: only those). The rows
-/// stay in the file, zero.
+/// stay in the file, zero. `all`: none at all, only the rows behind them.
 static DROP: AtomicU32 = AtomicU32::new(0);
 pub fn set_drop(what: &str) {
-    DROP.store(1 + ["sliders", "leapers"].iter().position(|x| *x == what).expect("--rel-drop sliders|leapers") as u32, Relaxed);
+    DROP.store(1 + ["sliders", "leapers", "all"].iter().position(|x| *x == what).expect("--rel-drop sliders|leapers|all") as u32, Relaxed);
 }
 /// `rel-traffic FILE`: rows of a side that go or come with a move, by the kind of the attacker.
 pub(crate) fn cmd_traffic(a: &[String]) {
@@ -338,7 +338,7 @@ fn relations(s: &Sample, out: &mut Rels) {
     let drop = DROP.load(Relaxed);
     for c in 0..2 {
         for k in 0..6 {
-            if drop > 0 && (2..5).contains(&k) == (drop == 1) {
+            if drop == 3 || drop > 0 && (2..5).contains(&k) == (drop == 1) {
                 continue;
             }
             let mut x = bb[c][k];
