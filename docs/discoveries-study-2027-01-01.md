@@ -2,10 +2,27 @@
 
 1 January 2027, branch `discoveries-0101`. Proposal: [search-discoveries](search-discoveries-2027-01-01.md).
 
-## Answer (18:50 UTC)
+## Answer (22:25 UTC)
 **The proposal as registered fails its own test and is parked. No net was trained.** Moving the two leaves of the replayed short lines brings 5% [2, 9] of what a push at the root brings, above random leaves (bar 20%). Made the way a net's
 last layer would make it, the lesson works no better at those leaves than at random positions under the same two moves: 0.5% [-9, +10].
-**One question stays open.** A side arm with the leaves the *normal* search used gave 31% [23, 39], against an easy control. The stricter second test written below at 16:25 **never ran** (its launch was stopped and the server's window closed), so nothing here confirms or closes it.
+**Side arm, run the same evening on 335 fresh selected roots: closed for anything that spreads like our net's last layer.** At the leaves the *normal* search used, the last-layer lesson brings 0.1% [-10, +9] of the root push above random positions.
+By the letter of the rule written beforehand the word is MARGINAL, because one form, boards within 4 squares' difference, straddles the bar: 14% [4, 26]. I recommend closing it.
+
+### The side arm
+B is worth +9.1 [7.8, 10.6] points, root push +8.7 [7.3, 10.1]. Random positions come from the same search, under the same move.
+
+| 100 each way at the search's own leaves | gain | random | share above random |
+|---|---|---|---|
+| single board (not teachable) | 2.91 | 0.82 | 24% [14, 33] |
+| boards within 4 squares' difference, fading | 3.80 | 2.55 | **14% [4, 26]** |
+| within 8 | 5.22 | 5.24 | 0% [-11, +9] |
+| last layer | 4.67 | 4.66 | **0% [-10, +9]** |
+| single board, 25 each / 300 each | 2.83 / 3.54 | 0.39 / 1.06 | 28% [19, 38] / 28% [18, 39] |
+| single board set to its own 50k search | 3.07 | 0.79 | 26% [15, 37] |
+
+- The leaf matters while only it moves, and the advantage is gone by a spread of 8 squares. The first look's 31% shrank to 24% with the stricter control, and its lower end misses the 20% bar.
+- Setting the leaf to its own deep value does as well as the preference, so the "later winner" adds nothing that an ordinary deep label lacks.
+- Open: how far a full training step spreads was not measured. Even at 14% with perfect foresight it is roughly 7 Elo, before any loss in learning.
 
 ### The test
 1,400 fresh own games, 22,075 eligible roots, 432 selected (2.0%), each choice judged by two outside engines. The later move B is worth +10.0 [8.7, 11.3] points in 100 over the old one, A. Intervals by game.
@@ -18,7 +35,7 @@ last layer would make it, the lesson works no better at those leaves than at ran
 | last-layer change for the two leaves | 4.67 [3.62, 5.70] | 38% | **0.5% [-9, +10]** |
 | last-layer change for random positions | 4.63 [3.81, 5.46] | 37% | |
 | all boards within 8 squares' difference, fading | 3.99 [3.00, 5.12] | 36% | 1% [-9, +10] |
-| leaves of the normal search (side arm) | 2.98 [2.11, 3.90] | 22% | 31% [23, 39], easy control |
+| leaves of the normal search (side arm) | 2.98 [2.11, 3.90] | 22% | 31% [23, 39], easy control; see the side arm |
 | leaves moved again, up to 8 rounds | 1.73 | 18% (random 6%) | |
 | push at the root | 9.43 [8.20, 10.84] | 97% | 100% |
 
@@ -38,8 +55,7 @@ Single plants failed as a grader: 7 of 308 went wrong, 2 repaired; of 103 last-l
 3. Budgets of 25k and 100k nodes only, empty tables.
 
 ### What is left
-No small improvement to hand over: nothing here is a patch. To settle the side arm: `research/discoveries-0101/run2.sh`, two cores for about 1.5 hours, rules already fixed below. My guess is one in eight that a spreading form passes, since the spreading forms tested were level with random.
-Raw data: `discoveries-0101-data.tgz` in the laptop's data folder; printed results in `research/discoveries-0101/results/an.out`.
+No small improvement to hand over and no further test asked for. Raw data: `discoveries-0101-data.tgz` and `discoveries-0101-side-data.tgz` in the laptop's data folder; printed results in `research/discoveries-0101/results/`.
 
 ---
 # Rules, written before the results they govern
@@ -114,7 +130,7 @@ Share E = (gain of arm − gain of its random control) / gain of T.
 the search go wrong: one leaf seldom carries a choice, so that plant may give too few cases to grade the instrument. A *thick* plant is added: lower the good move's current leaf again and again (up to 12 times) until the move is dropped, then run the repeated
 repair (I, 8 rounds) blind. The instrument's fourth condition may be met by either plant: at least half of the wrong choices repaired, and more than with random leaves.
 
-**[This second test was not run.] Added 16:25 UTC, after the answer of the registered test (P 5%, H 0.5% of the root push: failed) and before the second one.** Side arm S, the leaves that held the scores in the *normal* search, gave 31% [23, 39]. But its control
+**[Run at 21:37 UTC with the additions of 18:55.] Added 16:25 UTC, after the answer of the registered test (P 5%, H 0.5% of the root push: failed) and before the second one.** Side arm S, the leaves that held the scores in the *normal* search, gave 31% [23, 39]. But its control
 came from the replay, whose positions the normal search may never visit, and S was one of several arms. Second test, on fresh games (seed 20270102):
 - leaves of A and B in the last finished iteration of the normal search; control: four draws from positions evaluated in that same iteration under the same root move, same side to move, like ply;
 - the same 100 each way, from the most local to the most general lesson: single board; boards within 4 squares' difference, fading; within 8; last layer;
