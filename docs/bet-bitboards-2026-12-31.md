@@ -1,5 +1,57 @@
 # What else can a 64-bit operation answer? The breadth of the bitboard bet (31 December 2026)
 
+## Answer (1 January 2027, 07:50 UTC)
+**No leap. Sixteen uses got a first test; circuits often know a little that the engine's cheap signals do not, but none turned that into clear Elo. The one thing that plays better is something simpler, which a control found: today's move order lacks a fixed preference for squares by kind of piece, worth about +6 at 25,000 nodes a move.**
+
+Data: 12,000 games of our own, one 100,000-node search each, decisions logged with their truth from a private search. Information = loss taken off beyond trees on all cheap signals, held-out games, 95% by game. Planted gates were found (86 to 109%) and shuffled literals gave about nothing, except where said.
+
+| use | circuits beyond Cheap | all literals in trees | the use's own number | verdict |
+|---|---|---|---|---|
+| 1 order of quiets | +2.6% [2.4, 2.7]; **beyond today's own sum +9.0% [8.7, 9.3]** | +4.0% | quiets tried before the cut 1.79 to 1.58; today 3.16; with 32 gates on today's sum 1.85 | **marginal**; games below |
+| 2 late quiets to spare | +0.8% [0.6, 1.1] | +1.9% [1.5, 2.3] | no more misses caught; in reductions +11.6 [-8, +31] and +1.5 [-12, +15] | marginal, weak |
+| 3 quiets to drop | -0.1% | +0.2% [-0.2, +0.6] | 74% droppable with or without | **closed** |
+| 4 first guess for an empty history entry | +1.8% [0.8, 2.7] | +2.9% [1.9, 3.8] | | marginal; became the square preference |
+| 5 captures in quiescence | +5.9% [5.6, 6.1] | +8.1% | droppable at 1% lost 24.9 to 28.0%; played -10.8 [-30, +8], -8.5 [-27, +10] | passes offline, no gain seen in play |
+| 6 policy | +5.6% [5.4, 5.9] | +8.0% | right first time 18.7 to 21.8%, 23.8% at most | closed as a replacement for the net (not compared on the same positions) |
+| 7 quiet killer blow | +1.0% [0.7, 1.1] | +2.1% [1.7, 2.5] | 10% of nodes hold 14.8% of it at most | marginal, weak |
+| 8 static cut safe? | +2.8% [2.1, 3.4] (24 gates) | +2.3% | | marginal |
+| 9 quiet enough to stand pat | +20% [18, 22] | +5% (counts only) | droppable at 1% lost 10 to 23% | passes offline; listing captures is 8% of all time, so at most about 1% speed; not played |
+| 10 verdict turns two plies later | +0.1% [-0.1, +0.3] | -0.8% | played +0.8 and -13 | **closed** |
+| 11 wrong null-move cut | families +5.5% [3.2, 8.0], 8 gates +3.2% [0.6, 5.8] | +2.5% | 2.8% of these cuts are wrong | marginal |
+| 12 error of the value, quiet nodes (a key for corrections was not tried) | +1.7% [1.1, 2.3] | -0.3% | played **-13.7 [-24, -3]**, its control -18.5 | closed in this form |
+| 13 filter before the net | +8.2% [7.7, 8.7] | +8.0% | net calls saved at 0.5% wrong 22.4 to 27.4% | **passes offline, not played**; an earlier lazy evaluation that saved as much with more errors lost 10.5 on the clock |
+| 14 pawn structure | 0.0% [-0.6, +0.6], best count +0.4% | 0.0% [-0.6, +0.5] | | **closed** as an addition read after the net; says nothing about trained inputs |
+| 15 draws | one family +5.0% [2.5, 8.0] | +1.3% [-2, +5] | shuffled +3.2%: the control is not quiet, planted gate found only to 33 to 73% | inconclusive: 3,000 games are too few |
+| 16 evaluation of bits alone | error against the net 35% under material (64 gates) | 36% | our hand-written evaluation: 30%, 36% with the number of men | **closed** for play: as good as the old hand-written one, and a free evaluation at most doubles the card's speed |
+
+17 (several boards at once), timed: 64 three-input gates for 8 boards 28 to 37 ns with AVX-512, 60 to 106 ns with AVX2 split into two-input steps. 18 and 19 need a trained net, 20 has nothing to gain: **not testable now**. 21 to 24 and 26 were not started. 25 (the last move as a literal) is inside 1: "the man that the last move attacks" is the strongest literal there.
+
+**Order in play** (25,000 nodes a move, our builds, openings not used for choosing, over today's engine):
+
+| order | Elo | games |
+|---|---|---|
+| 32 gates | +8.6 [-1.6, +18.8], then +12.4 [+5.4, +19.4] | 1,500 + 3,000 |
+| 32 gates, chance over price | +8.8 [-2.1, +19.7], then +8.1 [+2.0, +14.3] | 1,500 + 4,150 |
+| control: gates from other positions | +19.9 [+9.6, +30.3], then +5.8 [-0.3, +11.8] | 1,500 + 4,200 |
+| **squares and kind of piece only** (a table) | +6.9 [+0.7, +13.1]; second server -1.7 [-17.6, +14.1] | 4,200 + 600 |
+| control: today's sum refitted | +0.9 [-9.4, +11.2] | 1,500 |
+| at 100,000 nodes: the control; the table | +17.6 [+3.9, +31.4]; -6.9 [-19.6, +5.7] | 750 each |
+
+- On the same openings the real gates are +5.7 +-10.0 over the table and +7.3 +-9.8 over the control: **what they know about the board is not shown to be worth anything**, although offline they order far better (40% fewer quiets tried, the table 11%). The bar (+8, lower end above 0, better than both controls) is not met: marginal.
+- The table alone is under its bar too (+6.9 instead of +8): a small, probably real, free gain, for the next bundle. `table.py` prints it. At 100,000 nodes not resolved (the two together about +5 +-9).
+- Nodes to depth 13: gates +5.3% [+0.9, +9.7], table -2.1% [-6.0, +2.2]. Judged moves (3,500 positions): +0.015 [-0.084, +0.123] hundredths of a point, too blunt.
+- Gates order active moves first (safe checks, escapes); those cost more nodes, and at nodes where nothing cuts they are then reduced less.
+
+**Price of the written-out order circuit** (32 gates, 43 additions, both sides' attack sets included): 54 to 84 ns with AVX-512, 71 to 130 ns with AVX2 on the same chip; adding a weight to the scores of 64 squares is one instruction with AVX-512. Needed at about a tenth of the nodes, so about 1% of time by calculation. The measurement inside the engine was spoiled when the games worker started again and settles nothing.
+
+**How circuits were best found:** choosing gates one by one beat gates trained by gradient (64 gates: 2.6% against 1.5%; 384 + 192 soft gates as trained 1.7%). Families of eight (same table, eight lanes) give per instruction more than free gates (8 instructions: 1.1 against 1.35% for order with 8 weights each, but 12.6 against 14.6% for 9 and 5.5 against 3.2% for 11), per answer less.
+
+**For bet 5 and the inputs through one blocker:** the gates that explain the net's remaining error on quiet nodes are a man of ours standing between our line piece and their king or queen (a discovered attack in hand), and a passed pawn whose way is blocked by a pinned man. Both are facts "through a blocker".
+
+**What deserves more:** the table in the next bundle (no agent needed). The filter before the net: one server-day, timed games, odds 15% of +3. Use 26, rules changed at random and judged by games on the card, was not killed and is the right answer to tonight's lesson: every offline label misled us again, and a control beat the thing it controlled. No card night for anything else here.
+
+**Deviations:** the first runs of 8 to 11 were void (below); `first` ran on 1,600 games only; the 3,000 games of `d-o32` and the last 4,150 of `d-price1` were added after the confirming round; for about an hour the development server ran three light threads instead of two.
+
 One AND, OR, XOR or shift answers a yes-no question for all 64 squares in under a nanosecond and touches no memory. [Bet 5](https://github.com/dukky/rustduck/blob/bet-destinations-1231/docs/bet-destinations-2026-12-31.md) asks whether such masks can teach the evaluation net something.
 This study looks for every *other* use. **Uses, rules and bars below were written before any number was seen.**
 

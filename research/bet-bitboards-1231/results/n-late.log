@@ -1,0 +1,102 @@
+== late: 265429 records, 6259192 rows (4413799 fit, 612094 tune, 1233299 test), 4498 roots, positives 0.63%
+cheap: loss 0.02128 (constant 0.03764); child-alpha 60%, se-alpha 11%, see 9%, men 4%, hist 2%, check 2%, tt 2%, nmoves 2%
+today's order
+            | 2%: 5.4 (-54.3 [-56.4, -52.1]) | 5%: 13.1 (-66.6 [-68.5, -64.7]) | 10%: 22.5 (-67.8 [-69.2, -66.3]) | 20%: 36.6 (-60.6 [-62.1, -59.1])
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  droppable at 1% lost 73.1%, at 5% 85.0%  (136s)
+  caught    | 2%: 59.7 (+0.0 [+0.0, +0.0]) | 5%: 79.7 (+0.0 [+0.0, +0.0]) | 10%: 90.3 (+0.0 [+0.0, +0.0]) | 20%: 97.2 (+0.0 [+0.0, +0.0])
+ceiling    +1.88% [+1.48, +2.29] (tune +1.60%)  droppable at 1% lost 74.0%, at 5% 85.4%  (589s)
+  caught    | 2%: 60.6 (+0.9 [+0.3, +1.7]) | 5%: 80.5 (+0.8 [+0.2, +1.3]) | 10%: 91.3 (+1.0 [+0.6, +1.4]) | 20%: 97.6 (+0.4 [+0.1, +0.7])
+  child-alpha 43.0, se-alpha 18.5, see 7.7, men 3.4, check 2.8, tt 2.0, cut 1.8, better2 1.6, hist 1.5, order 1.3, nmoves 1.2, depth 1.1, to:Yall 0.8, from:Yall 0.7, torank 0.6, cont 0.6, from:LastHits 0.6, to:XQgone 0.5, escape 0.4, from:Xhang 0.4, to:X2 0.3, idx 0.3, fromrank 0.3, mover 0.3
+circ-8     +0.42% [+0.27, +0.58] (tune +0.41%)  droppable at 1% lost 73.3%, at 5% 85.3%  (610s)
+  caught    | 2%: 59.9 (+0.2 [-0.2, +0.7]) | 5%: 79.8 (+0.1 [-0.1, +0.4]) | 10%: 90.5 (+0.1 [-0.1, +0.4]) | 20%: 97.3 (+0.1 [-0.0, +0.2])
+circ-24    +0.62% [+0.37, +0.87] (tune +0.48%)  droppable at 1% lost 73.2%, at 5% 85.3%  (663s)
+  caught    | 2%: 60.3 (+0.6 [+0.1, +1.2]) | 5%: 79.9 (+0.2 [-0.1, +0.4]) | 10%: 90.7 (+0.4 [+0.1, +0.7]) | 20%: 97.3 (+0.2 [+0.0, +0.3])
+circ-64    +0.83% [+0.55, +1.09] (tune +0.56%)  droppable at 1% lost 73.3%, at 5% 85.5%  (939s)
+  caught    | 2%: 60.3 (+0.6 [+0.0, +1.3]) | 5%: 80.0 (+0.2 [-0.1, +0.6]) | 10%: 90.7 (+0.4 [+0.1, +0.7]) | 20%: 97.3 (+0.1 [-0.0, +0.3])
+  g0 -0.143 [LastNear | from:Kb | Xmin] 11010011 view0 reg0 fam0 layer1
+  g1 +0.002 [from:XQ | from:Ub | light] 01011001 view0 reg0 fam0 layer1
+  g2 -0.028 [Yall | light | Xbat] 01011010 view0 reg0 fam0 layer1
+  g3 -0.331 [Yover | from:Ur | Ub] 11101101 view0 reg0 fam0 layer1
+  g4 -0.251 [from:Xloose | Xbat | from:LastHits] 00001111 view0 reg0 fam0 layer1
+  g5 -0.009 [XQ | from:Un | XnoPF] 01010011 view0 reg0 fam0 layer1
+  g6 -0.410 [g2 | XnoPF | XQgone] 11110000 view0 reg0 fam0 layer2
+  g7 -0.105 [XK | YR | from:YN2K] 00001110 view0 reg0 fam0 layer1
+  g8 -0.171 [is:Q | Kzone | Ub] 11011011 view0 reg0 fam0 layer1
+  g9 +0.005 [g6 | XnoPF | from:xKr] 11100101 view0 reg0 fam0 layer3
+  g10 -0.023 [Ur | XK | N2K] 01010101 view0 reg0 fam0 layer1
+  g11 -0.120 [X2 | from:XP | Yall] 11001000 view0 reg0 fam0 layer1
+  g12 -0.243 [XnoPF | r1 | from:xKr] 01111111 view0 reg0 fam0 layer1
+  g13 -0.043 [Xbat | Kzone | from:Xbat] 10101101 view0 reg0 fam0 layer1
+  g14 -0.074 [Qr | r2 | is:R] 01010011 view0 reg0 fam0 layer1
+  g15 -0.100 [g3 | from:Ub | from:YN2K] 01110100 view0 reg0 fam0 layer2
+  g16 -0.030 [from:Xspan | cfiles | g10] 11111000 view0 reg0 fam0 layer2
+  g17 -0.078 [from:Rays | Kzone | is:B] 01011010 view0 reg0 fam0 layer1
+  g18 -0.091 [XN | from:XB | is:K] 00101111 view0 reg0 fam0 layer1
+  g19 -0.360 [from:YQgone | Ur | from:edge] 01010101 view0 reg0 fam0 layer1
+  g20 -0.045 [from:YN2K | is:B | Yspan] 10010001 view0 reg0 fam0 layer1
+  g21 -0.151 [Kzone | X2 | LastNear] 01100010 view0 reg0 fam0 layer1
+  g22 +0.002 [g17 | Qr | Kzone] 10100011 view0 reg0 fam0 layer2
+  g23 -0.002 [from:Xspan | N2K | Xbat] 01100010 view0 reg0 fam0 layer1
+  g24 +0.000 [edge | r1 | Kzone] 01000110 view0 reg0 fam0 layer1
+  g25 -0.326 [g10 | XQ | Xbat] 10101011 view0 reg0 fam0 layer2
+  g26 -0.002 [Kzone | XQ | from:YN2K] 00011111 view0 reg0 fam0 layer1
+  g27 -0.310 [from:Kp | Yspan | mid] 11010101 view0 reg0 fam0 layer1
+  g28 -0.020 [is:Q | Yspan | from:r4] 01011010 view0 reg0 fam0 layer1
+  g29 -0.097 [YQgone | from:Xspan | is:B] 01000010 view0 reg0 fam0 layer1
+  g30 -0.054 [g17 | edge | from:XP] 01001101 view0 reg0 fam0 layer2
+  g31 -0.054 [from:YN2K | from:Yspan | Qb] 11100000 view0 reg0 fam0 layer1
+  g32 +0.032 [LastNear | Rays | Kzone] 00001100 view0 reg0 fam0 layer1
+  g33 -0.104 [from:r4 | Un | XR] 10110001 view0 reg0 fam0 layer1
+  g34 -0.133 [xKn | g32 | g28] 01000000 view0 reg0 fam0 layer2
+  g35 -0.208 [YQ | is:B | edge] 01010111 view0 reg0 fam0 layer1
+  g36 -0.004 [N2K | XR | Kzone] 11101010 view0 reg0 fam0 layer1
+  g37 +0.019 [XR | N2K | g1] 11100110 view0 reg0 fam0 layer2
+  g38 -0.013 [edge | Ub | g17] 11010010 view0 reg0 fam0 layer2
+  g39 -0.059 [g22 | Xbat | Rn] 10101011 view0 reg0 fam0 layer3
+  g40 -0.019 [N2K | YnoPF | light] 01111110 view0 reg0 fam0 layer1
+  g41 -0.013 [g33 | Rb | Xbat] 11000011 view0 reg0 fam0 layer2
+  g42 +0.131 [Rays | is:Q | g29] 10111111 view0 reg0 fam0 layer2
+  g43 -0.183 [YK | LastNear | is:P] 10011101 view0 reg0 fam0 layer1
+  g44 -0.046 [from:Kr | Xbat | X2] 11001001 view0 reg0 fam0 layer1
+  g45 -0.058 [Xbat | light | mid] 11101111 view0 reg0 fam0 layer1
+  g46 -0.134 [Ub | is:Q | from:r1] 00100110 view0 reg0 fam0 layer1
+  g47 -0.188 [g37 | g21 | Xmin] 11110011 view0 reg0 fam0 layer3
+  g48 -0.235 [from:edge | from:Xpassed | Xbat] 10111011 view0 reg0 fam0 layer1
+  g49 -0.085 [light | g30 | r3] 10111111 view0 reg0 fam0 layer3
+  g50 -0.062 [Rn | Yspan | g26] 01111010 view0 reg0 fam0 layer2
+  g51 -0.100 [Xbat | Ymin | YQgone] 11101100 view0 reg0 fam0 layer1
+  g52 -0.226 [is:N | XQgone | Kzone] 11000000 view0 reg0 fam0 layer1
+  g53 -0.033 [Xbat | mid | r3] 11101011 view0 reg0 fam0 layer1
+  g54 -0.036 [from:light | g29 | XP] 10010111 view0 reg0 fam0 layer2
+  g55 -0.100 [from:XK | r3 | from:Kr] 11001111 view0 reg0 fam0 layer1
+  g56 +0.010 [Ub | from:Kn | X2] 11000000 view0 reg0 fam0 layer1
+  g57 -0.110 [light | from:YN | Ub] 11010011 view0 reg0 fam0 layer1
+  g58 -0.086 [g37 | from:YN2K | r3] 10100000 view0 reg0 fam0 layer3
+  g59 -0.040 [Xbat | from:r1 | r6] 01110000 view0 reg0 fam0 layer1
+  g60 -0.236 [XQgone | from:r4 | YQgone] 11101101 view0 reg0 fam0 layer1
+  g61 +0.001 [Yspan | g20 | Xmin] 00001000 view0 reg0 fam0 layer2
+  g62 -0.019 [g13 | r3 | Ub] 00011101 view0 reg0 fam0 layer2
+  g63 -0.038 [Yspan | mid | Qn] 00101100 view0 reg0 fam0 layer1
+  const +4.064
+fam-1x8    +0.05% [+0.00, +0.09] (tune +0.06%)  droppable at 1% lost 73.1%, at 5% 85.0%  (947s)
+  caught    | 2%: 59.7 (+0.0 [-0.2, +0.2]) | 5%: 79.6 (-0.1 [-0.2, -0.0]) | 10%: 90.4 (+0.1 [-0.0, +0.2]) | 20%: 97.2 (-0.0 [-0.1, +0.0])
+fam-3x8    +0.21% [+0.09, +0.33] (tune +0.14%)  droppable at 1% lost 73.0%, at 5% 85.1%  (964s)
+  caught    | 2%: 59.8 (+0.1 [-0.3, +0.5]) | 5%: 79.7 (+0.0 [-0.2, +0.2]) | 10%: 90.5 (+0.2 [+0.0, +0.4]) | 20%: 97.2 (+0.1 [-0.1, +0.2])
+fam-8x8    +0.26% [+0.11, +0.41] (tune +0.29%)  droppable at 1% lost 72.6%, at 5% 85.1%  (1019s)
+  caught    | 2%: 59.8 (+0.1 [-0.3, +0.5]) | 5%: 79.8 (+0.1 [-0.1, +0.4]) | 10%: 90.4 (+0.1 [-0.2, +0.3]) | 20%: 97.3 (+0.1 [-0.1, +0.2])
+  f0 [N2K | Ymen | Ub] 00000011 view0 reg0 fam1 layer1 -0.03 -0.03 -0.03 -0.03 -0.03 -0.03 -0.03 -0.03
+  f1 [Xspan | YK | Yspan] 10110001 view0 reg0 fam1 layer1 +0.15 -0.01 -0.03 +0.14 -0.05 -0.23 +0.08 -0.12
+  f2 [r3 | from:r2 | from:Ymin] 01000111 view0 reg0 fam1 layer1 +0.13 -0.06 +0.26 -0.00 +0.04 -0.06 -0.11 -0.24
+  f3 [Xmin | from:N2K | xKn] 00110111 view0 reg0 fam1 layer1 -0.04 -0.01 -0.08 +0.04 -0.04 -0.04 +0.24 +0.02
+  f4 [is:R | from:YK | from:Ub] 00100010 view0 reg0 fam1 layer1 +0.24 -0.79 -1.09 +0.36 +0.09 +0.12 +1.43 -0.43
+  f5 [from:r2 | YK | from:YN2K] 00100101 view0 reg0 fam1 layer1 +0.18 -0.15 -0.07 +0.17 +0.03 -0.27 +0.23 -0.12
+  f6 [Ub | from:Un | YQ] 01000110 view0 reg0 fam1 layer1 -0.10 -0.39 -0.45 -0.02 -0.03 +0.12 +0.61 +0.31
+  f7 [from:r2 | from:XnoPF | from:XN] 01010110 view0 reg0 fam1 layer1 -0.11 -0.03 -0.00 +0.00 +0.01 +0.05 +0.02 -0.05
+shuf-8     -0.01% [-0.03, +0.00] (tune +0.00%)  droppable at 1% lost 73.1%, at 5% 85.0%  (1046s)
+  caught    | 2%: 59.6 (-0.0 [-0.2, +0.1]) | 5%: 79.6 (-0.1 [-0.2, +0.0]) | 10%: 90.4 (+0.0 [-0.0, +0.1]) | 20%: 97.1 (-0.0 [-0.1, +0.0])
+shuf-24    -0.03% [-0.05, -0.01] (tune -0.03%)  droppable at 1% lost 73.2%, at 5% 85.0%  (1104s)
+  caught    | 2%: 59.7 (-0.0 [-0.2, +0.2]) | 5%: 79.7 (+0.0 [-0.1, +0.1]) | 10%: 90.4 (+0.0 [-0.1, +0.1]) | 20%: 97.2 (+0.0 [-0.1, +0.1])
+planted [Empty | Xbat | from:XnoPF] 10000000 view0 reg0 fam0 layer0
+  possible +2.60% [+2.31, +2.89]
+  found by 8: +2.32% [+2.04, +2.58] = 89% of it
+  found by 24: +2.32% [+2.02, +2.58] = 89% of it

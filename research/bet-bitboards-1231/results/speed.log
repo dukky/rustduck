@@ -1,0 +1,7 @@
+AVX-512, 64 gates apart, summed by xor           34.74 ns, 0.543 ns a gate
+AVX-512, 64 gates in a chain                     34.70 ns, 0.542 ns a gate
+AVX-512, 64 gates, counted and weighed           26.81 ns, 0.419 ns a gate
+AVX2, 64 gates (3 plain steps each) x 8 boards   52.44 ns, 0.819 ns a gate
+AVX2, 64 gates x 8 boards in a chain             69.27 ns, 1.082 ns a gate
+AVX2, 64 gates x 8 boards, counted and weighed   95.68 ns, 1.495 ns a gate
+8346131944175139176

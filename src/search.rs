@@ -7,7 +7,7 @@ pub(crate) mod bitlog;
 #[path = "bitord.rs"]
 pub(crate) mod bitord;
 #[path = "bitfast.rs"]
-mod bitfast;
+pub(crate) mod bitfast;
 use crate::movegen::{threat_maps, CheckInfo, ThreatMaps};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;

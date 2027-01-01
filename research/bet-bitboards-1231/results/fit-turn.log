@@ -1,0 +1,46 @@
+== turn: 1356512 records, 1223776 rows (857659 fit, 125014 tune, 241103 test), 11991 roots, positives 6.02%
+trees on all cheap things: loss 0.15107, tried before the good one 0.000
+engine's sum: [-0.382, -1.029, 0.050, -1.591]
+cheap: loss 0.18528 (constant 0.23028); got-alpha 70%, se-alpha 11%, got 6%, mat 3%, men 3%, pawns 1%, cut 1%, up1 1%
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  droppable at 1% lost 28.2%, at 5% 48.7%  (24s)
+  caught    | 2%: 8.5 (+0.0 [+0.0, +0.0]) | 5%: 21.0 (+0.0 [+0.0, +0.0]) | 10%: 39.3 (+0.0 [+0.0, +0.0]) | 20%: 65.3 (+0.0 [+0.0, +0.0])
+circ-8     +4.15% [+3.33, +5.07] (tune +4.20%)  droppable at 1% lost 26.6%, at 5% 50.7%  (41s)
+  caught    | 2%: 12.9 (+4.5 [+2.1, +7.1]) | 5%: 26.3 (+5.4 [+2.6, +8.4]) | 10%: 43.3 (+4.0 [+1.3, +6.7]) | 20%: 69.4 (+4.1 [+2.5, +5.8])
+circ-24    +4.60% [+3.76, +5.59] (tune +4.75%)  droppable at 1% lost 28.4%, at 5% 51.9%  (78s)
+  caught    | 2%: 13.0 (+4.5 [+2.1, +7.0]) | 5%: 26.6 (+5.6 [+2.8, +8.6]) | 10%: 43.6 (+4.2 [+1.6, +7.1]) | 20%: 69.3 (+4.0 [+2.2, +5.7])
+threshold -699 loses 0.2% of the good, drops 21.2% of all
+threshold -636 loses 0.5% of the good, drops 24.4% of all
+threshold -576 loses 1% of the good, drops 28.4% of all
+threshold -488 loses 2% of the good, drops 37.4% of all
+threshold -359 loses 5% of the good, drops 51.9% of all
+quantile 0.5: -374
+quantile 0.7: -249
+quantile 0.8: -203
+quantile 0.9: -157
+quantile 0.95: -124
+quantile 0.98: -90
+  g0 -0.030 [KXP | XnoPF | YnoPF] 10110111 view0 reg2 fam0 layer1
+  g1 +0.195 [Xloose | Yall | Xhang] 00000111 view1 reg0 fam0 layer1
+  g2 +0.034 [Last | Yall | Xhang] 00000111 view1 reg0 fam0 layer1
+  g3 -0.693 [Ypc | Xall | Yall] 00001000 view0 reg0 fam0 layer1
+  g4 -0.680 [Yhang | Yall | LastFrom] 01011000 view0 reg0 fam0 layer1
+  g5 -0.058 [XK | X2 | XQgone] 11011011 view1 reg2 fam0 layer1
+  g6 +0.008 [Rb | XN | Kzone] 00001001 view1 reg0 fam0 layer1
+  g7 +0.013 [Xspan | KXall | XQ] 10001001 view1 reg1 fam0 layer1
+  g8 -0.043 [Ypc | Ypass | r6] 00111110 view1 reg1 fam0 layer1
+  g9 -0.300 [r1 | Yloose | Xall] 11001000 view0 reg1 fam0 layer1
+  g10 -0.047 [r2 | KXall | Ypass] 10111000 view0 reg1 fam0 layer1
+  g11 +1.005 [XQgone | Yhang | Yq] 10000000 view0 reg0 fam0 layer1
+  g12 +0.066 [Xp | XQ | Rb] 11100010 view0 reg1 fam0 layer1
+  g13 -0.371 [Yq | YB | XQ] 10100000 view1 reg0 fam0 layer1
+  g14 +0.015 [Xall | LastHits | Kside] 11001101 view0 reg2 fam0 layer1
+  g15 +0.059 [Ypassed | YQgone | Yn] 00000111 view1 reg0 fam0 layer1
+  g16 -1.171 [Yhang | Yq | XQgone] 00001000 view0 reg0 fam0 layer1
+  g17 -0.331 [Yn | XN | r1] 10101000 view0 reg0 fam0 layer1
+  g18 +0.611 [Xhang | Qb | Xdisc] 00101000 view1 reg0 fam0 layer1
+  g19 +0.035 [Xpassed | r6 | X2] 01011001 view0 reg2 fam0 layer1
+  g20 +0.034 [Xpush | XnoPF | Yb] 10100111 view1 reg2 fam0 layer1
+  g21 -0.033 [Kb | Xmin | LastNear] 10011111 view1 reg2 fam0 layer1
+  g22 -0.537 [Xdisc | cfiles | Yall] 01011111 view1 reg2 fam0 layer1
+  g23 +0.100 [Xpc | xKr | XN] 01010111 view1 reg2 fam0 layer1
+  const -2.531

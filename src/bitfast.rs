@@ -80,3 +80,19 @@ pub(super) fn check(d: f32) {
     let (n, s, m) = S.get(); S.set((n + 1, s + d as f64, m.max(d)));
     if (n + 1).is_power_of_two() && n > 4000 { println!("info string {} moves, mean difference {:.4}, largest {:.3}", n + 1, (s + d as f64) / (n + 1) as f64, m.max(d)) }
 }
+
+/// `bitbench FILE`: nanoseconds for the 32 gates with everything they read, positions one after another; then each waiting for the one before.
+pub(crate) fn bench(path: &str) {
+    let mut b = Board::new();
+    let p: Vec<[[u64; 6]; 2]> = std::fs::read_to_string(path.trim()).unwrap().lines().map(|l| { b.set_fen(l); b.bb.pieces }).collect();
+    let n = p.len();
+    for (name, wait) in [("one after another", false), ("each waiting for the last", true)] {
+        let mut best = f64::MAX;
+        for _ in 0..40 {
+            let t0 = std::time::Instant::now(); let mut x = 0usize;
+            for r in 0..50 * n { let mut t = Tables::new(); let i = (r + if wait { x & 1 } else { 0 }) % n; gen::fill(&p[i], r & 1, None, &mut t); x = x.wrapping_add(std::hint::black_box(&t).v[6][r & 63] as usize); }
+            std::hint::black_box(x); best = best.min(t0.elapsed().as_nanos() as f64 / (50 * n) as f64);
+        }
+        println!("{name}: {best:.1} ns");
+    }
+}

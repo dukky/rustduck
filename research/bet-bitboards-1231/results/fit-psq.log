@@ -1,0 +1,32 @@
+== order: 703768 records, 5313037 rows (3733304 fit, 528102 tune, 1051631 test), 11980 roots, positives 11.24%
+trees on all cheap things: loss 2.37887, tried before the good one 1.787
+engine's sum: [1.294, 1.515, 1.240, 0.522, 0.803, 0.854, 2.265, -0.388]
+cheap: loss 2.69940 (constant 3.21216); hist 39%, see 18%, cont 8%, check 7%, killer 7%, men 6%, escape 4%, torank 3%
+today                -147.85% [-149.96, -145.65] (tune -146.23%)  tried before the good one 3.160 (+0.5% [-0.0, +1.1]), first 46.4%  (101s)
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  tried before the good one 3.144 (+0.0% [+0.0, +0.0]), first 51.2%  (101s)
+price: engine's columns take 6.2% of the spread
+price with 8 gates: 7.5%
+price with 24 gates: 7.7%
+price with 48 gates: 7.8%
+circ-8     +0.38% [+0.32, +0.44] (tune +0.39%)  tried before the good one 2.875 (-8.5% [-9.6, -7.5]), first 51.0%  (164s)
+circ-24    +0.50% [+0.44, +0.57] (tune +0.54%)  tried before the good one 2.832 (-9.9% [-11.0, -8.8]), first 51.1%  (209s)
+circ-48    +0.56% [+0.49, +0.63] (tune +0.62%)  tried before the good one 2.803 (-10.8% [-11.9, -9.7]), first 51.0%  (307s)
+  work until the cut, share of all quiets' work, by today                25.86% (+0.0% [+0.0, +0.0])
+  work until the cut, share of all quiets' work, by engine's sum         24.88% (-3.8% [-4.1, -3.5])
+  work until the cut, share of all quiets' work, by chance               25.11% (-2.9% [-3.4, -2.5])
+  work until the cut, share of all quiets' work, by chance / price^0.5   25.08% (-3.0% [-3.5, -2.5])
+  work until the cut, share of all quiets' work, by chance / price       25.18% (-2.6% [-3.1, -2.1])
+  work until the cut, share of all quiets' work, by cheapest first       55.95% (+116.4% [+113.5, +119.4])
+  work until the cut, share of all quiets' work, by perfect              12.68% (-50.9% [-51.5, -50.5])
+  price -0.108 [from:edge | from:r1 | from:r6] 00110001 view0 reg0 fam0 layer1
+  price -0.110 [r2 | is:P | edge] 00110001 view0 reg0 fam0 layer1
+  price -0.304 [cfiles | is:K | r2] 10000000 view0 reg0 fam0 layer1
+  price -0.340 [cfiles | is:N | r1] 01000000 view0 reg0 fam0 layer1
+  price -0.072 [r2 | is:B | r4] 01010110 view0 reg0 fam0 layer1
+  price -0.080 [cfiles | r1 | is:R] 01111101 view0 reg0 fam0 layer1
+  price -0.129 [r5 | edge | is:P] 00011111 view0 reg0 fam0 layer1
+  price -0.050 [r6 | r2 | is:N] 01000010 view0 reg0 fam0 layer1
+  price -0.171 [r3 | is:B | cfiles] 01110111 view0 reg0 fam0 layer1
+  price -0.040 [mid | is:N | r6] 01010110 view0 reg0 fam0 layer1
+  price -0.057 [r4 | edge | cfiles] 00000110 view0 reg0 fam0 layer1
+  price -0.087 [cfiles | is:N | r5] 00100000 view0 reg0 fam0 layer1

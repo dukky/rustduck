@@ -1,0 +1,28 @@
+== resid: 720000 records, 302661 rows (210321 fit, 31017 tune, 61323 test), 7037 roots, positives 53.20%
+trees on all cheap things: loss 0.93944, tried before the good one 0.000
+engine's sum: [0.204]
+cheap: loss 1.02495 (constant 1.02495); se 28%, se-beta 14%, mat 13%, men 10%, pawns 8%, corr 7%, se-thr 4%, ply 2%
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  (10s)
+circ-8     +1.51% [+0.92, +2.08] (tune +2.35%)  (28s)
+circ-20    +2.30% [+1.46, +3.10] (tune +3.73%)  (53s)
+  g0 -0.013 [Xall | Yall | SYP] 11100111 view1 reg0 fam0 layer1
+  g1 -0.009 [Yall | Xall | xKzone] 01011011 view0 reg1 fam0 layer1
+  g2 -0.500 [Xdisc | XnoPF | Xn] 01010111 view0 reg0 fam0 layer1
+  g3 +0.371 [Xdisc | Xp | YQgone] 11011101 view0 reg0 fam0 layer1
+  g4 -0.029 [LastFrom | Ymen | XnoPF] 00010101 view0 reg0 fam0 layer1
+  g5 +0.167 [Last | YQgone | XQgone] 10000010 view1 reg0 fam0 layer1
+  g6 +0.081 [Xp | Yall | r5] 00000010 view0 reg2 fam0 layer1
+  g7 +0.171 [X2 | Yover | mid] 00001000 view0 reg1 fam0 layer1
+  g8 +0.021 [X2 | Ur | XB] 00000010 view1 reg2 fam0 layer1
+  g9 +0.007 [YnoPF | YQgone | XnoPF] 01100111 view1 reg1 fam0 layer1
+  g10 +0.669 [XN | Yall | Un] 00100000 view0 reg1 fam0 layer1
+  g11 +0.417 [XdiscQ | Xp | Xdisc] 10010010 view0 reg0 fam0 layer1
+  g12 +0.024 [Xmen | XQ | YN2K] 11001010 view1 reg1 fam0 layer1
+  g13 +0.047 [Xloose | Yover | Ymen] 01000010 view0 reg2 fam0 layer1
+  g14 +0.012 [Xmin | XnoPF | YnoPF] 01010111 view0 reg2 fam0 layer1
+  g15 -0.128 [XdiscQ | XR | Rays] 11010111 view1 reg2 fam0 layer1
+  g16 +0.129 [Ypin | r7 | YnoPF] 10101000 view0 reg0 fam0 layer1
+  g17 +0.731 [Xdisc | edge | Un] 01101100 view0 reg0 fam0 layer1
+  g18 -0.177 [Xpin | LastNear | Xk] 00011000 view0 reg0 fam0 layer1
+  g19 +0.013 [Ur | XK | PonPc] 11010111 view1 reg0 fam0 layer1
+  const +1.947

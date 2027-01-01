@@ -1,0 +1,32 @@
+== error: 1227701 records, 1227701 rows (861209 fit, 123418 tune, 243074 test), 11991 roots, positives 69.91%
+trees on all cheap things: loss 2.22472, tried before the good one 0.000
+engine's sum: [0.809]
+cheap: loss 2.85955 (constant 2.85955); se 43%, ttd 11%, se-beta 11%, men 9%, pawns 5%, mat 4%, mover 4%, sum12 3%
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  (18s)
+circ-8     +16.81% [+16.16, +17.47] (tune +16.68%)  (36s)
+circ-24    +18.92% [+18.16, +19.67] (tune +18.85%)  (74s)
+  g0 +1.139 [Yhang | Yloose | Xall] 11100000 view0 reg0 fam0 layer1
+  g1 +0.028 [Xall | r1 | Xpc] 00111110 view1 reg0 fam0 layer1
+  g2 +0.981 [Xall | Ypc | Yloose] 11011111 view0 reg0 fam0 layer1
+  g3 +0.185 [Ypc | XQgone | YQgone] 11010111 view1 reg0 fam0 layer1
+  g4 +0.410 [Yhang | r5 | Yq] 10110001 view0 reg2 fam0 layer1
+  g5 +0.035 [r5 | YnoPF | Xspan] 01101000 view1 reg2 fam0 layer1
+  g6 -0.014 [Xall | xKzone | UxKzone] 00001110 view0 reg2 fam0 layer1
+  g7 -0.130 [Xall | Ypc | Xspan] 11110111 view0 reg0 fam0 layer1
+  g8 -0.013 [YnoPF | Yall | NXmin] 11111000 view0 reg1 fam0 layer1
+  g9 +0.718 [Xloose | Y2 | Xpc] 01111111 view1 reg0 fam0 layer1
+  g10 +0.525 [Yr | XR | XQgone] 10000000 view0 reg0 fam0 layer1
+  g11 -0.023 [Y2 | xKzone | Xall] 01010001 view0 reg0 fam0 layer1
+  g12 -1.125 [Yq | XQ | Yloose] 01111111 view0 reg0 fam0 layer1
+  g13 -0.010 [Xall | XQgone | NXmin] 10100110 view0 reg0 fam0 layer1
+  g14 -0.590 [Yr | KN2K | XK] 01111111 view0 reg0 fam0 layer1
+  g15 -0.025 [X2 | YnoPF | YK] 01011000 view0 reg0 fam0 layer1
+  g16 -0.018 [Rn | xKr | light] 11011001 view0 reg0 fam0 layer1
+  g17 +0.335 [Ypc | X2 | Yhang] 00001000 view0 reg0 fam0 layer1
+  g18 -0.012 [Y2 | xKr | Kb] 01011110 view1 reg0 fam0 layer1
+  g19 -0.429 [Yhang | r6 | XQgone] 00000010 view0 reg1 fam0 layer1
+  g20 +0.126 [Last | Xall | r1] 01111000 view0 reg0 fam0 layer1
+  g21 +0.408 [Yloose | Yhang | XQgone] 10000000 view0 reg0 fam0 layer1
+  g22 -0.178 [Ur | Xr | Xhang] 11101000 view1 reg0 fam0 layer1
+  g23 +0.007 [Ub | Xmen | Yall] 01011001 view0 reg0 fam0 layer1
+  const -12.183

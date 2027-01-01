@@ -1,0 +1,10 @@
+== order: 703768 records, 5313037 rows (3733304 fit, 528102 tune, 1051631 test), 11980 roots, positives 11.24%
+cheap: loss 2.37887 (constant 3.21216); hist 39%, see 18%, cont 8%, check 7%, killer 7%, men 6%, escape 4%, torank 3%
+today                -181.25% [-183.76, -178.63] (tune -179.09%)  tried before the good one 3.160 (+76.8% [+73.4, +80.2]), first 46.4%  (112s)
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  tried before the good one 1.787 (+0.0% [+0.0, +0.0]), first 56.8%  (112s)
+  soft gates, 576 as trained: +1.72% [+1.62, +1.82]
+  soft gates, hard, 200 read (289 gates in all): +1.73% [+1.63, +1.84]
+  soft gates, hard, 128 read (197 gates in all): +1.69% [+1.58, +1.80]
+  soft gates, hard, 64 read (94 gates in all): +1.52% [+1.42, +1.63]
+  soft gates, hard, 24 read (24 gates in all): +1.12% [+1.03, +1.21]
+  soft gates, hard, 8 read (8 gates in all): +0.78% [+0.71, +0.85]

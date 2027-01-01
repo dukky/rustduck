@@ -1,0 +1,14 @@
+sum-all|bitord=o0.txt|500
+o32-cut|bitord=o32-0.txt bitcut=1|500
+o32-all|bitord=o32-0.txt|500
+o12-cut|bitord=o12-0.txt bitcut=1|500
+price5-cut|bitord=o32-0.5.txt bitcut=1|500
+price1-all|bitord=o32-1.txt|500
+shuf-cut|bitord=oshuf-0.txt bitcut=1|500
+lmr|bitord=o32-0.txt bitcut=1 bitlmr=300|500
+cap1|bitcap=cap.txt bitskip=-276|500
+cap2|bitcap=cap.txt bitskip=-238|500
+turn-more|bitturn=turn.txt bithi=-124|500
+turn-both|bitturn=turn.txt bithi=-124 bitlo=-576|500
+err-rfp|bitval=err.txt bitrfp=100|500
+err-qs|bitval=err.txt bitqs=100|500

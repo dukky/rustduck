@@ -1619,6 +1619,10 @@ fn uci_main() {
             search::bitlog::open(a, &engine);
             continue;
         }
+        if let Some(a) = cmd.strip_prefix("bitbench ") {
+            search::bitfast::bench(a);
+            continue;
+        }
         if cmd == "bitlogstat" {
             search::bitlog::report();
             continue;

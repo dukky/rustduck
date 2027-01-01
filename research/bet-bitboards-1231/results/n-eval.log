@@ -1,0 +1,92 @@
+== eval: 720000 records, 720000 rows (499972 fit, 72830 tune, 147198 test), 7040 roots, positives 100.00%
+cheap: loss 3.26934 (constant 10.43991); mat 93%, men 2%, own0 1%, opp0 1%, mover 1%, queens 1%, pawns 0%, own2 0%
+hand-eval  +30.19% [+27.22, +32.86] (tune +26.29%)  (19s)
+hand+men   +35.68% [+33.07, +38.14] (tune +34.04%)  (21s)
+cheap      +0.00% [+0.00, +0.00] (tune +0.00%)  (21s)
+ceiling    +36.07% [+34.06, +37.94] (tune +35.44%)  (106s)
+  mat 51.3, Xall 7.5, Yall 5.2, opp:Yall 3.4, opp:Xall 3.2, X2 2.5, Ymen 1.5, Xmen 1.4, Xpassed 1.3, Yhang 1.1, Xpass 1.0, Y2 0.9, opp:Xhang 0.7, K:X2 0.7, Ypass 0.6, opp:X2 0.6, opp:K:X2 0.6, Ypc 0.6, men 0.5, K:Xall 0.5, Xbat 0.4, opp:K:Xall 0.3, Xpc 0.3, opp:Xbat 0.3
+circ-8     +17.39% [+15.94, +18.75] (tune +17.78%)  (122s)
+circ-24    +26.78% [+24.91, +28.52] (tune +27.50%)  (154s)
+circ-64    +34.63% [+32.64, +36.55] (tune +35.27%)  (235s)
+  g0 +0.779 [Yhang | Xpassed | r5] 00100110 view0 reg2 fam0 layer1
+  g1 +0.066 [X2 | Yloose | edge] 11101010 view0 reg2 fam0 layer1
+  g2 -0.166 [Ypc | Yhang | KYN2K] 00100000 view0 reg0 fam0 layer1
+  g3 -0.035 [Xmin | SKb | Kr] 01000001 view0 reg2 fam0 layer1
+  g4 +0.494 [g0 | Xp | Yover] 11010101 view1 reg2 fam0 layer2
+  g5 +0.256 [Yloose | Xall | Ypass] 10101000 view0 reg0 fam0 layer1
+  g6 -0.087 [g1 | Ypassed | Empty] 00001110 view1 reg2 fam0 layer2
+  g7 +0.049 [Xall | Xspan | XnoPF] 11111110 view0 reg2 fam0 layer1
+  g8 -0.104 [g2 | Xr | g7] 01010001 view1 reg0 fam0 layer2
+  g9 -0.234 [YnoPF | cfiles | Yr] 00011100 view1 reg2 fam0 layer1
+  g10 +0.152 [g9 | g2 | YQ] 00101110 view0 reg2 fam0 layer2
+  g11 +0.031 [XR | g10 | g7] 00010101 view1 reg2 fam0 layer3
+  g12 +0.349 [Xhang | cfiles | Yn] 00001011 view1 reg2 fam0 layer1
+  g13 +0.309 [g12 | Yspan | cfiles] 01010001 view0 reg2 fam0 layer2
+  g14 -0.282 [Xpc | YK | Y2] 01010111 view1 reg0 fam0 layer1
+  g15 -0.048 [YnoPF | Xall | YQgone] 10010001 view0 reg1 fam0 layer1
+  g16 +0.045 [Xloose | g7 | g15] 11011011 view1 reg1 fam0 layer2
+  g17 -0.269 [r6 | Xpassed | Kside] 11010001 view0 reg2 fam0 layer1
+  g18 -0.172 [YP | Xloose | Yall] 01000000 view0 reg2 fam0 layer1
+  g19 -0.038 [r5 | Kside | DYp] 10110101 view1 reg2 fam0 layer1
+  g20 -0.164 [Yp | YR | Xspan] 01110101 view0 reg2 fam0 layer1
+  g21 +0.114 [Kr | Xbat | PonPc] 10101000 view0 reg0 fam0 layer1
+  g22 -0.073 [PonPc | Rb | UKzone] 11101100 view1 reg1 fam0 layer1
+  g23 +0.634 [Xhang | cfiles | Xq] 10100010 view1 reg2 fam0 layer1
+  g24 +0.095 [X2 | Yspan | g20] 11011000 view1 reg2 fam0 layer2
+  g25 +0.126 [XN | XQgone | Kn] 10100010 view0 reg1 fam0 layer1
+  g26 -0.399 [Last | X2 | Y2] 10100010 view0 reg0 fam0 layer1
+  g27 -0.285 [Yr | Xmin | Ypc] 01000000 view1 reg0 fam0 layer1
+  g28 -0.014 [Xbat | Yall | Ur] 11001101 view0 reg0 fam0 layer1
+  g29 -0.155 [Xq | Yp | g25] 00110010 view1 reg1 fam0 layer2
+  g30 +0.030 [Un | Ymen | g13] 10011100 view1 reg0 fam0 layer3
+  g31 -0.373 [Xpin | Xp | r7] 11101101 view1 reg0 fam0 layer1
+  g32 -0.030 [Kzone | XQgone | g3] 10111100 view0 reg2 fam0 layer2
+  g33 +0.074 [Kr | Xbat | XB] 00110111 view1 reg0 fam0 layer1
+  g34 -0.046 [Empty | cfiles | YP] 00111000 view0 reg2 fam0 layer1
+  g35 -0.119 [Xloose | SXp | YP] 11111101 view1 reg2 fam0 layer1
+  g36 +0.238 [Xbat | g27 | g1] 10000100 view0 reg0 fam0 layer2
+  g37 -0.121 [Xbat | Ypc | UXP] 11001000 view1 reg0 fam0 layer1
+  g38 -0.207 [UYp | Yp | DYpass] 11010111 view0 reg0 fam0 layer1
+  g39 +0.026 [YR | Kside | g32] 01101000 view1 reg0 fam0 layer3
+  g40 -0.046 [Xp | YP | SXpush] 00100110 view0 reg1 fam0 layer1
+  g41 -0.124 [Yp | YB | edge] 01010111 view0 reg0 fam0 layer1
+  g42 -0.065 [UYp | Ymin | DXpush] 11100010 view1 reg0 fam0 layer1
+  g43 +0.049 [Yb | NRays | g42] 01001000 view0 reg2 fam0 layer2
+  g44 -0.079 [g41 | Rays | Xpassed] 00100100 view1 reg0 fam0 layer2
+  g45 -0.103 [XP | UXmen | Empty] 01110101 view0 reg2 fam0 layer1
+  g46 -0.053 [UXP | g43 | SXpush] 00101100 view1 reg1 fam0 layer3
+  g47 -0.061 [YB | mid | Yb] 00010100 view1 reg2 fam0 layer1
+  g48 -0.162 [Xp | Ur | g17] 00000010 view1 reg2 fam0 layer2
+  g49 +0.180 [Ypassed | PonPc | Yloose] 10001010 view1 reg1 fam0 layer1
+  g50 +0.138 [XB | Kb | g5] 00000111 view1 reg0 fam0 layer2
+  g51 +0.049 [Rn | YnoPF | g42] 00011000 view0 reg1 fam0 layer2
+  g52 +0.145 [XQ | YQgone | Yall] 00000010 view0 reg1 fam0 layer1
+  g53 -0.097 [Qb | YR | xKr] 10101000 view0 reg0 fam0 layer1
+  g54 -0.037 [Qb | N2K | X2] 11101101 view1 reg2 fam0 layer1
+  g55 -0.279 [YQ | g38 | Qn] 10000011 view1 reg0 fam0 layer2
+  g56 +0.333 [Y2 | g31 | Xpassed] 01001100 view0 reg0 fam0 layer2
+  g57 -0.129 [Xpassed | xKr | Xpush] 11101010 view0 reg1 fam0 layer1
+  g58 -0.093 [YN | r5 | g37] 00100011 view0 reg0 fam0 layer2
+  g59 -0.030 [YR | YB | cfiles] 01100111 view0 reg2 fam0 layer1
+  g60 -0.077 [Xloose | YnoPF | Xr] 01000111 view1 reg0 fam0 layer1
+  g61 -0.048 [Xmin | YP | mid] 01100011 view1 reg2 fam0 layer1
+  g62 -0.066 [Yp | g45 | Qb] 10010011 view1 reg2 fam0 layer2
+  g63 +0.070 [YP | Kside | Kb] 10000010 view1 reg1 fam0 layer1
+  const +39.228
+fam-1x8    +3.55% [+2.70, +4.45] (tune +4.07%)  (238s)
+fam-3x8    +8.74% [+7.47, +9.83] (tune +9.52%)  (242s)
+fam-8x8    +15.22% [+13.62, +16.71] (tune +16.41%)  (253s)
+  f0 [Xn | X2 | Rn] 11101110 view0 reg2 fam1 layer1 +0.06 +0.08 -0.03 +0.06 -0.14 +0.02 +0.01 +0.11
+  f1 [YB | Ypassed | X2] 00000011 view1 reg2 fam1 layer1 +0.02 +0.02 +0.02 +0.02 +0.02 +0.02 +0.02 +0.02
+  f2 [XN | r5 | Yhang] 00001111 view0 reg0 fam1 layer1 -0.11 -0.11 -0.11 -0.11 -0.11 -0.11 -0.11 -0.11
+  f3 [Xloose | Ymin | UXQ] 10001010 view1 reg0 fam1 layer1 +0.02 +0.13 +0.07 -0.03 +0.01 -0.11 -0.09 +0.21
+  f4 [Yhang | r5 | Xmen] 00001010 view1 reg0 fam1 layer1 -0.07 -0.07 -0.07 -0.07 -0.07 -0.07 -0.07 -0.07
+  f5 [N2K | Yloose | Xn] 00010011 view1 reg0 fam1 layer1 -0.00 +0.10 +0.01 -0.13 +0.04 -0.10 +0.12 +0.09
+  f6 [YQgone | X2 | XQ] 01010100 view0 reg1 fam1 layer1 -0.00 +0.07 -0.01 -0.01 -0.00 -0.03 +0.08 +0.08
+  f7 [Kr | DYpass | Yp] 01111110 view0 reg0 fam1 layer1 +0.12 +0.13 +0.04 +0.15 -0.23 -0.06 -0.03 -0.06
+shuf-8     +0.03% [+0.00, +0.05] (tune +0.06%)  (270s)
+shuf-24    +0.02% [-0.00, +0.04] (tune +0.03%)  (303s)
+planted [Un | r3 | YN] 10000000 view1 reg0 fam0 layer0
+  possible +5.15% [+4.52, +5.77]
+  found by 8: +20.11% [+18.23, +21.83] = 391% of it
+  found by 24: +29.34% [+27.41, +31.19] = 570% of it
