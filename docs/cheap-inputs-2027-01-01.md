@@ -249,3 +249,15 @@ The owner's rule of today: no input is dropped for its time before real speed wo
 
 - One seed first. Under 0.05% in the first seed: no second one. The noise of a seed is taken from the second seeds now running, and if it is larger than 0.1% these limits cannot be told apart and I say so.
 - **Expected (guesses):** mobility 0.25%, loose pieces 0.2%, king zone 0.15%, all three 0.4%. Chance that at least one passes: 45%; that one is worth its real time in the end: 15%.
+
+### A count for another idea: pawns of each wing under a key of their own (13:45 UTC; asked for by the coordinator, third idea of docs/compiled-lines-2027-01-01.md)
+
+Hit rate per evaluation of the net in real searches: `bench 14` (917,504 evaluations) and three games of our engine against itself at 20,000 nodes a move, table kept through the game (0.5 to 0.7 million each). Keys are the pawns alone, without the kings' halves. Direct-mapped, lowest and highest of the four logs; `wings.py`, `play_log.py`.
+
+| Entries | all pawns | a wing, mean of two lookups | misses an evaluation, both wings | 4-way, a wing |
+|---|---|---|---|---|
+| 1,024 | 87.6 to 90.3% | **97.4 to 98.5%** | 0.030 to 0.051 | 98.3 to 99.2% |
+| 4,096 | 91.0 to 93.9% | **98.6 to 99.2%** | 0.017 to 0.028 | 99.1 to 99.5% |
+| 16,384 | 92.9 to 95.3% | **99.0 to 99.4%** | 0.011 to 0.021 | 99.1 to 99.5% |
+
+48 to 52% of evaluations see all pawns as the one before; a single wing 67 to 74%. The bar was 96%: cleared at every size. At half a node a miss, 4,096 entries cost 0.9 to 1.4% of a node an evaluation, before lookups and mixing. It says nothing about what such an encoder would gain.
