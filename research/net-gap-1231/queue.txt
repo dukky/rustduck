@@ -1,5 +1,7 @@
-bin:ctl-s1:plain 100000 4
-triumviratus-9.0 100000 5
-coda-0.9.5 100000 4
+triumviratus-9.0+in:open 100000 2
+triumviratus-9.0+in:rnd:42:8 100000 2
 triumviratus-9.0 25000 5
-coda-0.9.5 25000 4
+coda-0.9.5 100000 3
+bin:ctl-s1:plain 100000 4
+triumviratus-9.0 100000 4
+coda-0.9.5 25000 3

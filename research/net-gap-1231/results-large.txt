@@ -1,0 +1,7 @@
+bin:ctl-s1:plain@100000                        -23.1 [-36.8, -9.4]  800 games
+coda-0.9.5@100000                              +72.9 [+57.4, +88.6]  600 games
+coda-0.9.5@25000                               +66.2 [+49.0, +83.7]  600 games
+triumviratus-9.0+in:open@100000                +52.5 [+32.3, +73.1]  400 games
+triumviratus-9.0+in:rnd:42:8@100000            +43.7 [+27.2, +60.4]  400 games
+triumviratus-9.0@100000                       +110.9 [+98.2, +123.8]  800 games
+triumviratus-9.0@25000                        +119.9 [+106.4, +133.7]  1000 games
