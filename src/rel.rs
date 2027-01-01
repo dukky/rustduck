@@ -829,6 +829,8 @@ struct Lists {
     row: [Side; 2],
     gone: usize,
     n: usize,
+    /// The first of those to subtract (`ONCE`).
+    first: usize,
     /// How many of chosen pairs go before them, and come after them (<< 32), per perspective.
     more: [u64; 2],
     work: chosen::Work,
@@ -865,7 +867,7 @@ const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, more: [0; 2], work: chosen::Work::EMPTY, through: xray::Narrow::EMPTY })
+        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, first: 0, more: [0; 2], work: chosen::Work::EMPTY, through: xray::Narrow::EMPTY })
     }
 }
 
@@ -1046,7 +1048,12 @@ impl Lists {
     /// `to = from` with this list's changes, for perspective `p`. Safe as `Rows::sum`.
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
+        if crate::pairbench::COUNTING {
+            // SAFETY: one thread.
+            unsafe { crate::pairbench::RELATIONS += (self.n - self.first) as u64 };
+        }
         let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let subs = if once() { &subs[self.first..] } else { subs };
         let c = if chosen::ON { rows.chosen() } else { None };
         let (mut subs, mut adds) = (subs, adds);
         if let Some(c) = c.filter(|c| c.joined()) {
@@ -1207,6 +1214,12 @@ fn changed(old: &Seen, new: &Seen) -> u64 {
     m & (old.occ & new.occ) | (old.occ ^ new.occ)
 }
 
+/// Measuring: relations of two men that attack each other count once.
+#[inline(always)]
+fn once() -> bool {
+    chosen::MEASURE && crate::pairbench::once()
+}
+
 /// `look`: the squares of all pieces whose relations may differ. `SETS`: works out their attack sets first.
 #[inline(always)]
 fn differences_plain<const SETS: bool, const LIST: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
@@ -1241,8 +1254,13 @@ fn differences_plain<const SETS: bool, const LIST: bool>(old: &Seen, new: &mut S
         return;
     }
     // What came first: its rows load while the numbers of the others are worked out.
-    l.n = if in_steps() { came.rows::<STEP>(&new.codes, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }>(&new.codes, flip, l, lost, rows) };
-    gone.rows::<0>(&old.codes, flip, l, 0, rows);
+    if once() {
+        l.n = if in_steps() { came.rows::<STEP, true, false>(new, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }, true, false>(new, flip, l, lost, rows) };
+        l.first = gone.rows::<0, true, true>(old, flip, l, lost, rows);
+    } else {
+        l.n = if in_steps() { came.rows::<STEP, false, false>(new, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }, false, false>(new, flip, l, lost, rows) };
+        gone.rows::<0, false, false>(old, flip, l, 0, rows);
+    }
     l.gone = lost;
 }
 
@@ -1318,8 +1336,9 @@ impl Changes {
     /// loading so many lines of each (elsewhere than on x86 whole rows, if any). A number at a time: vectors would have to
     /// wait for what is written here piece by piece.
     #[inline(always)]
-    fn rows<const LOAD: usize>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
+    fn rows<const LOAD: usize, const ONCE: bool, const DOWN: bool>(&mut self, seen_: &Seen, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
         assert!(n <= LIST);
+        let codes = &seen_.codes;
         // Black sees the other colour, and the board turned.
         let seen = [flip[0], flip[1] | 8 << 6];
         let w = rows.w.as_ptr() as *const u8;
@@ -1332,16 +1351,24 @@ impl Changes {
             while left != 0 {
                 let v = left.trailing_zeros() as usize;
                 let victim = &BY_VICTIM[codes[v] as usize & 15];
+                let n_now = if DOWN { n.wrapping_sub(1) } else { n };
                 for p in 0..2 {
                     let f = &FROM_BYTE[((*e).from as usize ^ seen[p]) & (16 * 64 - 1)];
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
-                    *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
+                    *l.row.get_unchecked_mut(p).get_unchecked_mut(n_now) = at;
                     if LOAD != 0 {
                         prefetch::<0, LOAD>(w.wrapping_add(at as usize));
                     }
                 }
-                n += 1;
+                // Two that attack each other count once, from the lower square. A king is attacked by none here.
+                let a = (*e).from as usize;
+                let twice = ONCE && (v < (a & 63)) & (seen_.att[v] >> (a & 63) & 1 == 1) & (a >> 6 & 7 != 5);
+                if DOWN {
+                    n -= !twice as usize;
+                } else {
+                    n += !twice as usize;
+                }
                 left &= left - 1;
                 // On to the next attacker, without a branch.
                 e = e.add((left == 0) as usize);

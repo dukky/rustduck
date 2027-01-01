@@ -25,10 +25,10 @@ for f in a.files:
 pos, lists = sorted({i for i, _ in t}), sorted({k for _, k in t})
 count = {}
 if a.c:
-    c = collections.defaultdict(lambda: [0] * 4)
+    c = collections.defaultdict(lambda: [0] * 5)
     for l in open(a.c):
         v = l.split("\t")
-        for j in range(4):
+        for j in range(len(v) - 7):
             c[int(v[2])][j] += int(v[7 + j])
     count = {k: [x / max(v[0], 1) for x in v[1:]] for k, v in c.items()}
 
@@ -55,4 +55,4 @@ print(f"{len(pos)} positions, {len(full[pos[0]])} rounds, evaluations a node {ev
 for j, k in enumerate(lists):
     b = sorted(x[j] for x in boot)
     c = count.get(k)
-    print(f"{names[j] if j < len(names) else k:>16} {mid[j]:+6.2f} [{b[5]:+.2f}, {b[194]:+.2f}]" + (f"  rows changed {c[0]:.2f}, men looked up {c[1]:.2f}, blocked pairs looked up {c[2]:.2f}" if c else ""))
+    print(f"{names[j] if j < len(names) else k:>16} {mid[j]:+6.2f} [{b[5]:+.2f}, {b[194]:+.2f}]" + (f"  rows changed {c[0]:.2f}, men looked up {c[1]:.2f}, blocked pairs looked up {c[2]:.2f}, relation rows {c[3]:.2f}" if c else ""))
