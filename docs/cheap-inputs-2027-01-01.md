@@ -290,3 +290,4 @@ Limits, so that nobody takes this for more than a ticket to the arm:
 - The shuffled twin has one seed at each of two widths. At 512 columns it gained 0.08 / 0.14, so up to a seventh of the gain may be no knowledge about pawns at all.
 - The price is a difference of two prices of some points' spread, on AVX2 only; AVX-512 is not measured.
 - Nothing was tested at full width. The games of the arm `pf-s2` at 1/10 scale decide.
+- **The rival is not narrow pairs but wide ones,** which cost the same time (+6.9 to +7.6% in the bench) without file facts. Against them `pairs4+files-R` leads by only 0.27 / 0.37% at 256 and 0.10 / 0.24% at 512 columns, one seed: on my scale 1 to 4 Elo, and shrinking with width. The arm is judged against wide pairs for this reason (`docs/pairs-files.md`).
