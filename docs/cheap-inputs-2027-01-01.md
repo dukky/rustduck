@@ -427,3 +427,7 @@ Over `pairs4+files-R` of the same width, H / V:
 - The ladder's rule (the share of the pawn pairs' gain may not fall by more than a third) is met: 162% at 256, 157% at 512 on H.
 - On a third of the free columns 82% (H) and 85% (V) of the gain is left, above the two thirds I asked for: this is the form to build. A row is then two lines instead of eight.
 - The base at 512 was trained on `madrid`, this net on `plumstead`. The trainer gives the same bytes on both (one small net each, with other numbers of threads), so they may be compared, which the earlier rule excluded as a precaution.
+
+### The narrow form at 512 columns: bar, 22:28 UTC, before the net
+
+Asked for by the coordinator: the three on 32 of the 96 free columns of each half (a third, as 64 of 192 at full width), against the same 512 base (`pairs4+files-R`, 0.026220 / 0.021890), seed 1. **If it keeps two thirds of the full form's 2.09 / 2.25%, so at least 1.39 on H and 1.50 on V, it becomes the engine's second version and the next card arm.** Expected: 1.65 / 1.8, as at 256 columns (1.67 / 1.87).
