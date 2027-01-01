@@ -8,6 +8,9 @@
 //! the others read as empty), `+where` (which file, rank or diagonal it is), `+mix` (the control: the men on a line
 //! put in another order, the same for both perspectives).
 //!
+//! `+two`: not one row for a line but one for each pair of men on it: both digits and places, the length, the kind, and none, one or
+//! more men between them. `--lines-plant D` moves the target's logit by D times a fixed sum of signs, one for each whole pattern.
+//!
 //! The rows are those of the patterns in the vocabulary (`lines-count` makes it), and row 0 for all others.
 //! They feed the columns that relations leave, behind those of the pawn pairs; `--lines-cols N` only the first N there of each half.
 
@@ -17,6 +20,8 @@ use std::sync::OnceLock;
 
 /// Lines of a board: 8 files, 8 ranks, 11 diagonals of each direction.
 pub const LINES: usize = 38;
+/// Most rows of a position: with `+two`, more only where a board is full of men on lines with sliders.
+pub const MOST: usize = 256;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Spec {
@@ -24,6 +29,7 @@ pub struct Spec {
     pub seen: bool,
     pub place: bool,
     pub mix: bool,
+    pub two: bool,
 }
 impl Spec {
     pub fn of(s: &str) -> Spec {
@@ -34,7 +40,8 @@ impl Spec {
                 "seen" => o.seen = true,
                 "where" => o.place = true,
                 "mix" => o.mix = true,
-                _ => panic!("--lines a5|a7|a9|a13[+seen][+where][+mix]"),
+                "two" => o.two = true,
+                _ => panic!("--lines a5|a7|a9|a13[+seen][+where][+mix][+two]"),
             }
         }
         assert!(o.alphabet > 0, "--lines: no alphabet");
@@ -128,6 +135,7 @@ pub fn each(spec: Spec, r: &Rec, mut f: impl FnMut(usize, [u64; 2])) {
     let sliders = [bb[0][3] | bb[1][3] | q, bb[0][2] | bb[1][2] | q];
     let right = bb[1][5] & 0xF0F0_F0F0_F0F0_F0F0 != 0;
     let salt = if spec.mix { bb.iter().flatten().fold(0, |h, &b| mix(h ^ b)) } else { 0 };
+    let (mut pairs, mut count) = ([[0u64; 28]; 2], 0);
     for (i, l) in lines().iter().enumerate() {
         if sliders[(l.kind == 2) as usize] & l.mask == 0 {
             continue;
@@ -179,7 +187,26 @@ pub fn each(spec: Spec, r: &Rec, mut f: impl FnMut(usize, [u64; 2])) {
                 }
             };
         }
-        f(i, [0, 1].map(|p| key[p] | head | of[p] << 40));
+        if !spec.two {
+            f(i, [0, 1].map(|p| key[p] | head | of[p] << 40));
+            continue;
+        }
+        // The same pairs in both views, if not in the same order.
+        for p in 0..2 {
+            let at = |j: usize| key[p] >> (4 * j) & 15;
+            count = 0;
+            for a in (0..n).filter(|&a| at(a) > 0) {
+                let mut between = 0;
+                for b in (a + 1..n).filter(|&b| at(b) > 0) {
+                    pairs[p][count] = at(a) << (4 * a) | at(b) << (4 * b) | head | of[p] << 40 | between.min(2) << 56;
+                    between += 1;
+                    count += 1;
+                }
+            }
+        }
+        for m in 0..count {
+            f(i, [pairs[0][m], pairs[1][m]]);
+        }
     }
 }
 
@@ -233,11 +260,28 @@ pub struct Opt {
     /// `--lines-encoder only|both`: 1 rows worked out by a small net from the patterns, 2 that plus free rows.
     pub encoder: u8,
 }
+static PLANT: OnceLock<f32> = OnceLock::new();
+/// What `--lines-plant` adds to the logit of the side to move's target. Odd under a change of sides.
+pub fn planted(r: &Rec) -> f32 {
+    let d = PLANT.get().copied().unwrap_or(0.0);
+    if d == 0.0 {
+        return 0.0;
+    }
+    let mut t = 0i32;
+    each(Spec { alphabet: 7, seen: true, ..Spec::default() }, r, |_, k| {
+        let sign = |k: u64| (mix(k ^ 0x51) & 1) as i32;
+        t += sign(k[0]) - sign(k[1]);
+    });
+    d * t as f32
+}
 static OPT: OnceLock<Option<Opt>> = OnceLock::new();
 pub fn opt() -> Option<&'static Opt> {
     OPT.get().and_then(|o| o.as_ref())
 }
 pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
+    if let Some(d) = val("--lines-plant") {
+        let _ = PLANT.set(d.parse().expect("--lines-plant"));
+    }
     let [spec, vocab, cols, into, enc] = ["--lines", "--lines-vocab", "--lines-cols", "--lines-into", "--lines-encoder"].map(&mut val);
     let _ = OPT.set(spec.map(|s| {
         let small = into.is_some_and(|i| i == "s" || i != "m" && panic!("--lines-into m|s"));
@@ -271,10 +315,12 @@ pub fn fill(s: &Sample, base: usize, out: &mut [&mut [u32]; 2]) -> usize {
     let Some(o) = opt() else { return 0 };
     let mut n = 0;
     each(o.spec, &s.rec, |_, k| {
-        for p in 0..2 {
-            out[p][n] = (base + o.vocab.row(k[p])) as u32;
+        if n < MOST {
+            for p in 0..2 {
+                out[p][n] = (base + o.vocab.row(k[p])) as u32;
+            }
+            n += 1;
         }
-        n += 1;
     });
     n
 }
@@ -550,7 +596,7 @@ pub(crate) fn cmd_count(a: &[String]) {
                     sizes.iter().zip(&mut hit).for_each(|(s, h)| *h += (at < *s) as u64 - (at == usize::MAX - 1 && *s == usize::MAX) as u64);
                     // Line numbers are the mover's: compared for white.
                     if p == (r[27] == 1) as usize {
-                        now[i] = k;
+                        now[i] = if spec.two { now[i].wrapping_add(mix(k)) } else { k };
                     }
                 }
             });
@@ -669,6 +715,10 @@ mod tests {
                 let mirrored: Vec<_> = men.iter().map(|&(s, c)| (s ^ 7, c)).collect();
                 assert_eq!(v, all(spec, &rec(&mirrored, i % 2 == 1)), "mirrored");
             }
+            let v = all("a7+seen+two", &rec(&men, false));
+            let [b, a] = all("a7+seen+two", &rec(&men, true));
+            assert_eq!(v, [a, b], "pairs, other side to move");
+            assert_eq!(planted(&rec(&men, false)), 0.0);
             // The control keeps the men of each line.
             let (a, b) = (rec(&men, false), Spec::of("a5+mix"));
             let (mut x, mut y) = (Vec::new(), Vec::new());

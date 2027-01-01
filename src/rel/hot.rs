@@ -245,7 +245,7 @@ impl Table {
         let (mut w, l) = unsafe { (crate::nnue::head::hot_table::<Line>(ROWS * COLS / 64), crate::nnue::head::hot_table::<Line>(ROWS)) };
         zero(&mut w[..ROWS * COLS / 64]);
         let _ = place(0);
-        Table { m: Rows { w, hot: None, xray: None, pairs: None, direct: None }, l }
+        Table { m: Rows { w, hot: None, lines: None, xray: None, pairs: None, direct: None }, l }
     }
 
     /// Takes the sums of perspective `p`, which stand for `old`, to `new`.

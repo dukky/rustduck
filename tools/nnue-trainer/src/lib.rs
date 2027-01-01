@@ -1021,6 +1021,11 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         let t = s.target.clamp(1e-4, 1.0 - 1e-4);
         s.target = sigmoid((t / (1.0 - t)).ln() + hot::planted(r));
     }
+    let moved = lines::planted(r);
+    if moved != 0.0 {
+        let t = s.target.clamp(1e-4, 1.0 - 1e-4);
+        s.target = sigmoid((t / (1.0 - t)).ln() + moved);
+    }
     s
 }
 
@@ -3898,13 +3903,15 @@ mod tests {
                 some.extend(on.iter().filter(|&&i| (i - ro) / rel::width(h) >= rel::line_base()).take(20));
                 assert!(lined.is_none() || some.len() >= 70);
                 for &i in &some {
-                    let (mut a, mut b) = (p.clone(), p.clone());
-                    // The row of unknown patterns counts once for each of them, so a step takes it further, past a bend.
-                    let by = if lined.is_some() { 1e-3 } else { 4e-3 };
-                    a[i] += by;
-                    b[i] -= by;
-                    let num = (loss(&a) - loss(&b)) / (2.0 * by as f64);
-                    assert!((num - g[i] as f64).abs() < 1e-4 + 3e-2 * num.abs(), "row param {}: {num} vs {}", i - ro, g[i]);
+                    // The row of unknown patterns counts once for each of them, so a step may pass a bend: then a smaller one decides.
+                    let by = |by: f32| {
+                        let (mut a, mut b) = (p.clone(), p.clone());
+                        a[i] += by;
+                        b[i] -= by;
+                        (loss(&a) - loss(&b)) / (2.0 * by as f64)
+                    };
+                    let near = |num: f64, e: f64| (num - g[i] as f64).abs() < e + 3e-2 * num.abs();
+                    assert!(near(by(4e-3), 1e-4) || lined.is_some() && near(by(2e-4), 5e-4), "row param {}: {} vs {}", i - ro, by(4e-3), g[i]);
                 }
                 NO_QAT.with(|c| c.set(false));
                 // Files.

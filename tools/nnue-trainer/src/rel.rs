@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 /// reaches).
 pub const MOST: usize = 192;
 /// With the 120 pairs that 16 pawns can form.
-pub const MAX: usize = MOST + 120 + hot::MOST + lines::LINES;
+pub const MAX: usize = MOST + 120 + hot::MOST + lines::MOST;
 /// `--xray`.
 static XRAYS: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).

@@ -38,6 +38,7 @@ use crate::nnue::H;
 use crate::Piece;
 
 pub(crate) mod hot;
+pub(crate) mod lines;
 
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
@@ -336,6 +337,8 @@ pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
     hot: Option<Box<hot::Table>>,
+    /// The rows of whole lines, in builds that price them.
+    lines: Option<Box<lines::Table>>,
     /// The rows for triples through one blocker, if the net has them.
     xray: Option<xray::Triples>,
     /// Those of the pawn pairs, if the net has them.
@@ -481,7 +484,7 @@ impl Rows {
         } else {
             return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
         };
-        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray, pairs, direct })
+        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), lines: lines::ON.then(|| Box::new(lines::Table::new())), xray, pairs, direct })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -774,15 +777,16 @@ struct Seen {
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
     hot: hot::Facts,
+    lines: lines::Kept,
     /// Bishops, rooks and queens, for the same nets.
     sliders: u64,
 }
 
 // The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
-const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
+const _: () = assert!(hot::SETS > 1 || lines::ON || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
+    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, lines: lines::Kept::NONE, sliders: 0 };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -926,6 +930,9 @@ impl State {
                 hot::join(old, new, l);
             }
         }
+        if let (true, Some(x)) = (lines::ON, &rows.lines) {
+            x.find(b, old, at, new);
+        }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             for p in 0..2 {
@@ -933,6 +940,9 @@ impl State {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
                         unsafe { h.step(old, new, p, &raw mut (*ply).sum[p]) };
+                    }
+                    if let (true, Some(x)) = (lines::ON, &rows.lines) {
+                        unsafe { x.step(old, new, p, &raw mut (*ply).sum[p]) };
                     }
                 }
             }
@@ -952,6 +962,9 @@ impl State {
                     l.apply(rows, p, sum, sum);
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
                         h.step(seen, new, p, sum);
+                    }
+                    if let (true, Some(x)) = (lines::ON, &rows.lines) {
+                        x.step(seen, new, p, sum);
                     }
                     (*ply).sum[p] = *sum;
                 }
@@ -1638,6 +1651,10 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                 // SAFETY: two valid sums.
                 unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
             }
+        }
+        if let Some(t) = &rows.lines {
+            let add = lines::tests::sum_of(t, &lines::tests::by_walking(t, b, p));
+            out.0.iter_mut().zip(add).for_each(|(w, a)| *w = w.wrapping_add(a));
         }
         if let Some(x) = &rows.xray {
             x.add_by_walking(rows, b, p, out);

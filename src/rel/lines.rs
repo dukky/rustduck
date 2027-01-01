@@ -1,0 +1,461 @@
+//! The price of whole lines as inputs (docs/lines-2027-01-01.md): an evaluation finds the patterns on the ranks, files and
+//! diagonals that changed and adds their rows, all zero, to the first 64 lanes of the relations' sums. Only in builds with
+//! `LINES=1` (`LINES=2`: the numbers of the rows are found and nothing is added); with `LINES_RANDOM` rows of small numbers, for the tests.
+//!
+//! A line with a slider moving along it has a row, one line of the cache, chosen by the men on it: empty, own or other man, own
+//! or other slider along the line, own or other king; only sliders and the first two men on each side of each of them
+//! count (`canon`). Files and diagonals are read from the perspective's first rank, ranks from a to h, mirrored with its king. Row 0 is
+//! no slider, row 1 a pattern outside the vocabulary (`research/lines/seen.voc`, the order of the trainer's rows).
+
+use super::{Extra, Line, Seen, WORDS};
+use crate::bitboard::BoardBB;
+use crate::hugemem::HugeBuf;
+
+const FORM: u8 = match option_env!("LINES") {
+    Some(s) => s.as_bytes()[0] - b'0',
+    None => 0,
+};
+pub(crate) const ON: bool = FORM != 0 && super::ON;
+pub(crate) const N: usize = 38;
+
+/// Row of each line, by perspective.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Kept([[u16; N * ON as usize]; 2]);
+impl Kept {
+    pub(crate) const NONE: Kept = Kept([[0; N * ON as usize]; 2]);
+}
+
+/// The 8 files, the 8 ranks, the 11 rising and the 11 falling diagonals of three squares or more.
+#[derive(Clone, Copy)]
+struct Shape {
+    mask: u64,
+    /// `(x & mask) * mult >> shift`: its squares as bits, files and ranks from a1 on, diagonals by file.
+    mult: u64,
+    shift: u32,
+    /// Where the powers of 7 for lines of its length start (`POW`).
+    pow: u32,
+    /// First number of its patterns.
+    base: u32,
+    /// For a perspective whose king is on files a-d, e-h: bits to shift `POW`'s sums by (32: read backwards).
+    turn: [[u8; 2]; 2],
+    len: u8,
+    diagonal: bool,
+}
+const fn bases() -> [[u32; 3]; 9] {
+    let (mut t, mut n, mut len) = ([[0; 3]; 9], 0, 3);
+    while len <= 8 {
+        let mut k = 0;
+        while k < 3 {
+            if k == 2 || len == 8 {
+                t[len as usize][k] = n;
+                n += 7u32.pow(len);
+            }
+            k += 1;
+        }
+        len += 1;
+    }
+    t
+}
+const BASES: [[u32; 3]; 9] = bases();
+static SHAPES: [Shape; N] = {
+    let mut t = [Shape { mask: 0, mult: 0, shift: 0, pow: 0, base: 0, turn: [[0; 2]; 2], len: 0, diagonal: false }; N];
+    let (mut i, mut f) = (0, 0);
+    const A: u64 = 0x0101_0101_0101_0101;
+    while f < 8 {
+        let (mut mult, mut r) = (0u64, 0);
+        while r < 8 {
+            mult |= 1 << (56 - 7 * r - f);
+            r += 1;
+        }
+        t[i] = Shape { mask: A << f, mult, shift: 56, pow: 248, base: BASES[8][0], turn: [[0, 0], [32, 32]], len: 8, diagonal: false };
+        t[i + 8] = Shape { mask: 0xFF << (8 * f), mult: 1 << (56 - 8 * f), shift: 56, pow: 248, base: BASES[8][1], turn: [[0, 32], [0, 32]], len: 8, diagonal: false };
+        i += 1;
+        f += 1;
+    }
+    i = 16;
+    let mut falling = 0;
+    while falling < 2 {
+        let mut d = 2;
+        while d < 13 {
+            let (mut mask, mut len, mut first, mut r) = (0u64, 0, 8, 0);
+            while r < 8 {
+                let f = if falling == 1 { d - r } else { r + d - 7 };
+                if f >= 0 && f < 8 {
+                    mask |= 1 << (r * 8 + f);
+                    len += 1;
+                    if f < first {
+                        first = f;
+                    }
+                }
+                r += 1;
+            }
+            // By file a falling diagonal runs from its high end down.
+            let (up, down) = if falling == 1 { (32, 0) } else { (0, 32) };
+            t[i] = Shape { mask, mult: A, shift: 56 + first as u32, pow: (1 << len) - 8, base: BASES[len][2], turn: [[up, up], [down, down]], len: len as u8, diagonal: true };
+            i += 1;
+            d += 1;
+        }
+        falling += 1;
+    }
+    t
+};
+/// For lines of 3, 4, .. 8 squares in turn (from `2^len - 8` on), by the bits on it: the sum of 7 to the power of each one's
+/// place, and above it the same counted from the other end.
+static POW: [u64; 504] = {
+    let (mut t, mut len) = ([0u64; 504], 3);
+    while len <= 8 {
+        let mut x = 0;
+        while x < 1 << len {
+            let mut j = 0;
+            while j < len {
+                if x >> j & 1 == 1 {
+                    t[(1 << len) - 8 + x] += 7u64.pow(j) | 7u64.pow(len - 1 - j) << 32;
+                }
+                j += 1;
+            }
+            x += 1;
+        }
+        len += 1;
+    }
+    t
+};
+/// The lines through each square.
+static THROUGH: [u64; 64] = {
+    let (mut t, mut s) = ([0; 64], 0);
+    while s < 64 {
+        let mut i = 0;
+        while i < N {
+            t[s] |= (SHAPES[i].mask >> s & 1) << i;
+            i += 1;
+        }
+        s += 1;
+    }
+    t
+};
+
+/// A number's pattern with the men left out that no slider on it sees or sees through one man.
+fn canon(key: u32) -> u32 {
+    let mut found = None;
+    for len in 3..9usize {
+        for k in 0..3 {
+            if (k == 2 || len == 8) && key >= BASES[len][k] && key < BASES[len][k] + 7u32.pow(len as u32) {
+                found = Some((len, BASES[len][k]));
+            }
+        }
+    }
+    let (len, base) = found.unwrap();
+    let mut d = [0u32; 8];
+    let mut x = key - base;
+    for d in &mut d[..len] {
+        *d = x % 7;
+        x /= 7;
+    }
+    let mut keep = [false; 8];
+    for j in (0..len).filter(|&j| d[j] == 3 || d[j] == 4) {
+        keep[j] = true;
+        (j + 1..len).filter(|&i| d[i] > 0).take(2).for_each(|i| keep[i] = true);
+        (0..j).rev().filter(|&i| d[i] > 0).take(2).for_each(|i| keep[i] = true);
+    }
+    base + (0..len).rev().fold(0, |x, j| x * 7 + if keep[j] { d[j] } else { 0 })
+}
+
+/// Numbers are below 2^25: an odd factor shuffles them without loss, the top bits are the place, the others stay as a tag.
+const BITS: u32 = 25;
+#[inline(always)]
+fn scatter(key: u32) -> u32 {
+    key.wrapping_mul(0x9E_3779 | 1) & ((1 << BITS) - 1)
+}
+/// The commonest numbers, one place each: 32 KB. Tag and row + 1.
+const FRONT: u32 = 13;
+/// Lines of 16 entries for the others.
+const BACK: u32 = 13;
+
+#[derive(Clone)]
+pub(crate) struct Table {
+    w: HugeBuf<Line>,
+    front: Box<[u32; 1 << FRONT]>,
+    back: HugeBuf<[u32; 16]>,
+    /// The vocabulary, sorted, for numbers in neither.
+    all: Vec<(u32, u16)>,
+}
+
+impl Table {
+    pub(crate) fn new() -> Self {
+        let words = |b: &[u8]| b.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>();
+        let (seen, raw) = (words(include_bytes!("../../research/lines/seen.voc")), words(include_bytes!("../../research/lines/raw.voc")));
+        let mut all: Vec<(u32, u16)> = seen.iter().enumerate().map(|(i, &k)| (k, i as u16 + 2)).collect();
+        all.sort_unstable();
+        // SAFETY (both): all-zero is valid.
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(seen.len() + 2) };
+        let mut back = unsafe { HugeBuf::<[u32; 16]>::zeroed(1 << BACK) };
+        super::hot::zero(&mut w[..seen.len() + 2]);
+        if option_env!("LINES_RANDOM").is_some() {
+            let mut x = 1;
+            for (i, l) in w[..seen.len() + 2].iter_mut().enumerate() {
+                l.0 = std::array::from_fn(|p| if i == 0 { 0 } else { (crate::tt::splitmix64(&mut x) % 19) as u8 ^ 0xF8 } ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 });
+            }
+        }
+        let mut t = Table { w, front: Box::new([0; 1 << FRONT]), back: unsafe { HugeBuf::zeroed(0) }, all };
+        for k in raw {
+            let (h, row) = (scatter(k), t.slow(k) as u32 + 1);
+            let front = &mut t.front[(h >> (BITS - FRONT)) as usize];
+            if *front == 0 {
+                *front = (h & ((1 << (BITS - FRONT)) - 1)) << 16 | row;
+                continue;
+            }
+            let line = &mut back[(h >> (BITS - BACK)) as usize];
+            if let Some(e) = line.iter_mut().find(|e| **e == 0) {
+                *e = (h & ((1 << (BITS - BACK)) - 1)) << 16 | row;
+            }
+        }
+        t.back = back;
+        t
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn slow(&self, key: u32) -> u16 {
+        let k = canon(key);
+        self.all.binary_search_by_key(&k, |x| x.0).map_or(1, |i| self.all[i].1)
+    }
+
+    #[inline(always)]
+    fn row(&self, key: u32) -> u16 {
+        let h = scatter(key);
+        let e = self.front[(h >> (BITS - FRONT)) as usize];
+        if e >> 16 == h & ((1 << (BITS - FRONT)) - 1) && e != 0 {
+            return (e as u16).wrapping_sub(1);
+        }
+        self.behind(key, h)
+    }
+    #[inline(never)]
+    fn behind(&self, key: u32, h: u32) -> u16 {
+        let tag = h & ((1 << (BITS - BACK)) - 1);
+        for &e in &self.back[(h >> (BITS - BACK)) as usize] {
+            if e >> 16 == tag && e != 0 {
+                return (e as u16).wrapping_sub(1);
+            }
+        }
+        self.slow(key)
+    }
+
+    /// Fills `new.lines` from `old`'s and the squares `at` on which the two boards differ.
+    #[inline(always)]
+    pub(super) fn find(&self, b: &BoardBB, old: &Seen, at: u64, new: &mut Seen) {
+        new.lines = old.lines;
+        let mut touched = 0u64;
+        let mut x = at;
+        while x != 0 {
+            touched |= THROUGH[x.trailing_zeros() as usize];
+            x &= x - 1;
+        }
+        if old.mirror != new.mirror {
+            touched = (1 << N) - 1;
+        }
+        let p = &b.pieces;
+        let queens = p[0][4] | p[1][4];
+        let sliders = [p[0][3] | p[1][3] | queens, p[0][2] | p[1][2] | queens];
+        let kings = p[0][5] | p[1][5];
+        // Which of them have a slider along them: no branch for each.
+        let (mut on, mut x) = (0u64, touched);
+        while x != 0 {
+            let i = x.trailing_zeros() as usize;
+            x &= x - 1;
+            let s = &SHAPES[i];
+            on |= ((s.mask & sliders[s.diagonal as usize] != 0) as u64) << i;
+            for side in &mut new.lines.0 {
+                side[i] = 0;
+            }
+        }
+        while on != 0 {
+            let i = on.trailing_zeros() as usize;
+            on &= on - 1;
+            let s = &SHAPES[i];
+            let pow = |x: u64| POW[(s.pow as usize + ((x & s.mask).wrapping_mul(s.mult) >> s.shift) as usize)];
+            let (w, b) = (pow(b.occ[0]), pow(b.occ[1]));
+            let more = 2 * pow(sliders[s.diagonal as usize]) + 4 * pow(kings);
+            for (side, sum) in [w + 2 * b + more, b + 2 * w + more].into_iter().enumerate() {
+                let key = (sum >> s.turn[side][new.mirror[side] as usize]) as u32 + s.base;
+                let row = self.row(key);
+                new.lines.0[side][i] = row;
+                super::prefetch::<0, 1>(self.w[row as usize].0.as_ptr());
+            }
+        }
+        // For those that start from elsewhere, all lines are compared (`step`).
+    }
+
+    /// Takes the sums of perspective `p`, which stand for `old`, to `new`.
+    ///
+    /// # Safety
+    /// `sum` is valid and nobody else's.
+    #[inline(always)]
+    pub(super) unsafe fn step(&self, old: &Seen, new: &Seen, p: usize, sum: *mut Extra) {
+        let (was, is) = (&old.lines.0[p], &new.lines.0[p]);
+        // Pairs of a row out and one in, either of which may be the row of nothing.
+        let mut list = [std::mem::MaybeUninit::<[u16; 2]>::uninit(); N + 1];
+        let mut n = 0;
+        let mut differ = differ(was, is);
+        while differ != 0 {
+            let i = differ.trailing_zeros() as usize;
+            differ &= differ - 1;
+            list[n].write([was[i], is[i]]);
+            n += 1;
+        }
+        if FORM == 2 {
+            std::hint::black_box(&list);
+            return;
+        }
+        // SAFETY: `n` were written; the sums have 64 lanes; rows are below the table's length.
+        unsafe {
+            let list = std::slice::from_raw_parts(list.as_ptr() as *const [u16; 2], n);
+            add(self.w.as_ptr() as *const u8, list, sum as *mut i16);
+        }
+    }
+}
+
+/// Which of the lines have another row.
+#[inline(always)]
+fn differ(a: &[u16; N * ON as usize], b: &[u16; N * ON as usize]) -> u64 {
+    #[cfg(target_feature = "avx2")]
+    // SAFETY: AVX2 is enabled for the whole build; 38 rows, the last 16 of them from 22 on.
+    unsafe {
+        use std::arch::x86_64::*;
+        let eq = |i: usize| {
+            let l = |x: *const u16| _mm256_loadu_si256(x.add(i) as *const __m256i);
+            _mm256_cmpeq_epi16(l(a.as_ptr()), l(b.as_ptr()))
+        };
+        let two = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packs_epi16(eq(0), eq(16)));
+        let low = !(_mm256_movemask_epi8(two) as u32) as u64;
+        let last = _mm_packs_epi16(_mm256_castsi256_si128(eq(22)), _mm256_extracti128_si256::<1>(eq(22)));
+        low | (!(_mm_movemask_epi8(last) as u32) as u64 & 0xFFFF) << 22
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    (0..N).fold(0, |m, i| m | ((a[i] != b[i]) as u64) << i)
+}
+
+/// `sum += in - out` for each pair of rows, 64 lanes. Both rows of a pair are kept alike (`WORDS`), so what is added to their bytes drops out.
+#[inline(always)]
+unsafe fn add(w: *const u8, list: &[[u16; 2]], sum: *mut i16) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    // SAFETY: per the caller.
+    unsafe {
+        use std::arch::x86_64::*;
+        let zero = _mm256_setzero_si256();
+        let (mut all, mut hi) = ([zero; 2], [zero; 2]);
+        for &[out, into] in list {
+            for q in 0..2 {
+                let l = |r: u16| _mm256_load_si256(w.add(64 * r as usize + 32 * q) as *const __m256i);
+                let (o, i) = (l(out), l(into));
+                all[q] = _mm256_add_epi16(all[q], _mm256_sub_epi16(i, o));
+                hi[q] = _mm256_add_epi16(hi[q], _mm256_sub_epi16(_mm256_srai_epi16::<8>(i), _mm256_srai_epi16::<8>(o)));
+            }
+        }
+        for q in 0..2 {
+            for (k, v) in [_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), hi[q]].into_iter().enumerate() {
+                let at = sum.add(16 * q + 32 * k) as *mut __m256i;
+                _mm256_store_si256(at, _mm256_add_epi16(v, _mm256_load_si256(at)));
+            }
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: per the caller.
+    unsafe {
+        use std::arch::aarch64::*;
+        let mut v: [int16x8_t; 8] = std::array::from_fn(|q| vld1q_s16(sum.add(8 * q)));
+        for &[out, into] in list {
+            for q in 0..4 {
+                let l = |r: u16| vld1q_s8(w.add(64 * r as usize + 16 * q) as *const i8);
+                let (o, i) = (l(out), l(into));
+                v[2 * q] = vaddq_s16(v[2 * q], vsubl_s8(vget_low_s8(i), vget_low_s8(o)));
+                v[2 * q + 1] = vaddq_s16(v[2 * q + 1], vsubl_high_s8(i, o));
+            }
+        }
+        for (q, v) in v.into_iter().enumerate() {
+            vst1q_s16(sum.add(8 * q), v);
+        }
+    }
+    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
+    // SAFETY: per the caller.
+    unsafe {
+        for &[out, into] in list {
+            for c in 0..64 {
+                let l = |r: u16| *w.add(64 * r as usize + c) as i8 as i16;
+                *sum.add(c) += l(into) - l(out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::Board;
+
+    /// The rows of a board's lines for perspective `p`, by walking over its squares as `p` sees them.
+    pub(crate) fn by_walking(t: &Table, b: &Board, p: usize) -> Vec<u16> {
+        let king = b.bb.pieces[p][5].trailing_zeros() as usize;
+        let flip = if p == 1 { 56 } else { 0 } ^ if king & 7 >= 4 { 7 } else { 0 };
+        let mut out = Vec::new();
+        for (kind, dirs) in [(0, &[(0i32, 1i32)][..]), (1, &[(1, 0)]), (2, &[(1, 1), (-1, 1)])] {
+            for &(df, dr) in dirs {
+                for start in 0..64i32 {
+                    let (f, r) = (start % 8, start / 8);
+                    let on = |f: i32, r: i32| (0..8).contains(&f) && (0..8).contains(&r);
+                    if on(f - df, r - dr) {
+                        continue;
+                    }
+                    let mut d = Vec::new();
+                    let (mut g, mut q) = (f, r);
+                    while on(g, q) {
+                        d.push(b.squares[(q * 8 + g) as usize ^ flip].map_or(0, |x| {
+                            let (other, k) = ((x.color as usize != p) as u32, x.kind as usize);
+                            other + if k == 4 || k == if kind == 2 { 2 } else { 3 } { 3 } else if k == 5 { 5 } else { 1 }
+                        }));
+                        (g, q) = (g + df, q + dr);
+                    }
+                    if d.len() >= 3 && d.iter().any(|&x| x == 3 || x == 4) {
+                        let key = BASES[d.len()][kind] + d.iter().rev().fold(0, |x, d| x * 7 + d);
+                        out.push(t.slow(key));
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// What `step` adds to sums of zero for these rows.
+    pub(crate) fn sum_of(t: &Table, rows: &[u16]) -> Vec<i16> {
+        let mut v = vec![0i16; 64];
+        for &r in rows {
+            for c in 0..64 {
+                let p = super::super::place(c);
+                v[c] += (t.w[r as usize].0[p] ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 }) as i8 as i16;
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn numbers_and_tables() {
+        if !ON {
+            return;
+        }
+        let t = Table::new();
+        let mut x = 5;
+        let most = BASES[8][2] + 7u32.pow(8);
+        assert!(most < 1 << BITS);
+        for _ in 0..300_000 {
+            let k = (crate::tt::splitmix64(&mut x) % most as u64) as u32;
+            assert_eq!(t.row(k), t.slow(k));
+            assert_eq!(canon(canon(k)), canon(k));
+        }
+        for c in include_bytes!("../../research/lines/raw.voc").chunks_exact(4) {
+            let k = u32::from_le_bytes(c.try_into().unwrap());
+            assert_eq!(t.row(k), t.slow(k));
+        }
+        let many = t.front.iter().filter(|&&e| e != 0).count();
+        eprintln!("front {many}, behind {}", t.back.iter().flatten().filter(|&&e| e != 0).count());
+    }
+}
