@@ -10,7 +10,7 @@ B="--pawn-pairs near --pair-cols 64 --hot files --hot-side right"; A=${*#"$B"}
 case "$A" in " --ap "*) ;; *) echo "CHECKS FAILED: switches $*"; exit 1;; esac
 clean() { for x in off0 off1 host list one two cpu card; do for e in "" .e1; do rm -f chk/net-$x$e.bin chk/net-$x$e.bin.rel chk/net-$x$e.bin.ap; done; done; }
 bad() { clean; echo "CHECKS FAILED: $*"; exit 1; }
-t() { local g=$1 o=$2; shift 2; timeout ${LIMIT:-400} $N $g train $C "$@" --out "chk/net-$o.bin" > "chk/$o.log" 2>&1 || bad "$o: $(grep -v '^progress' "chk/$o.log" | tail -1 | cut -c1-200)"; }
+t() { local g=$1 o=$2; shift 2; timeout --foreground ${LIMIT:-240} $N $g train $C "$@" --out "chk/net-$o.bin" > "chk/$o.log" 2>&1 || bad "$o: $(grep -v '^progress' "chk/$o.log" | tail -1 | cut -c1-200)"; }
 # Every stage that the host has done again: the facts (an error ends the trainer), the sums, m, v, rows and groups.
 # Of the values of the rows that took a step at most 1 in 1,000 may lie more than 2% of a step off (slopes near zero).
 host() { python3 - "$1" "$(sed -E "s/.* --ap ([0-9]+).*/\1/" <<< "$A")" <<'P' || bad "host check $1"
@@ -39,7 +39,7 @@ for x in one two; do NNUE_CUDA_PROF=1 t $NEW $x $S $B $A --max-batches 400; done
 for e in "" .rel .ap; do cmp chk/net-one.e1.bin$e chk/net-two.e1.bin$e || bad "two runs differ ($e)"; done; echo "SAME twice"
 echo "SPEED $(grep -oE '[0-9]+ pos/s ->' chk/two.log | tail -1 | cut -d' ' -f1)"; grep "prof" chk/two.log | tail -1
 # 4. Against the CPU trainer, small batches at a high rate: the rows agree closely, and the loss.
-for x in cpu card; do g=$NEW; [ $x = cpu ] && g=$CPU; LIMIT=1500 t $g $x --batch 4096 --lr 1e-3 --lr-end 1e-3 $B $A --max-batches 40; done
+for x in cpu card; do g=$NEW; [ $x = cpu ] && g=$CPU; LIMIT=600 t $g $x --batch 4096 --lr 1e-3 --lr-end 1e-3 $B $A --max-batches 40; done
 python3 - <<'P' || bad "against the CPU"
 import array, re
 a, b = (array.array('b', open(f'chk/net-{x}.e1.bin.ap', 'rb').read()) for x in ('cpu', 'card'))
