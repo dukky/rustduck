@@ -29,14 +29,14 @@
 //! here and in the CUDA trainer sees rows of one width, and only the columns of
 //! these differ.
 
-use super::{attacks::*, batch::{par_units, Pool}, pairs, Sample, CLIP, QA};
+use super::{attacks::*, batch::{par_units, Pool}, hot, pairs, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// Relations and triples kept per perspective (more only in positions nobody
 /// reaches).
 pub const MOST: usize = 192;
 /// With the 120 pairs that 16 pawns can form.
-pub const MAX: usize = MOST + 120;
+pub const MAX: usize = MOST + 120 + hot::MOST;
 /// `--xray`.
 static XRAYS: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
@@ -148,13 +148,17 @@ pub fn rows() -> usize {
     match mode() {
         0 => 0,
         1 => KINDS,
-        _ => FULL + if xray() { XRAY } else { pairs::rows() },
+        _ => hot_base() + hot::rows(),
     }
+}
+/// First of the hot rows (`hot.rs`), which follow all others.
+pub fn hot_base() -> usize {
+    FULL + if xray() { XRAY } else { pairs::rows() }
 }
 /// Whether row `f` lies on the right columns.
 #[inline(always)]
 pub fn right(f: usize) -> bool {
-    pairs::on() && f >= FULL
+    pairs::on() && f >= FULL && f < hot_base()
 }
 
 /// The triple's row among those behind the relation rows: slider, blocker and
@@ -185,9 +189,11 @@ pub struct Rels {
     pub f: [[u32; MAX]; 2],
     pub n: usize,
     pub cut: usize,
+    /// The first hot row, before `cut`.
+    pub hot: usize,
 }
 impl Rels {
-    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, cut: 0 };
+    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, cut: 0, hot: 0 };
 }
 
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
@@ -195,6 +201,12 @@ pub fn fill(s: &Sample, out: &mut Rels) {
     out.n = 0;
     if mode() != 0 {
         relations(s, out);
+    }
+    out.hot = out.n;
+    if hot::rows() > 0 {
+        let at = out.n;
+        let [a, b] = &mut out.f;
+        out.n += hot::fill(&s.rec, hot_base(), &mut [&mut a[at..], &mut b[at..]]);
     }
     out.cut = out.n;
     if pairs::on() {
@@ -323,8 +335,7 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let wd = width(h);
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
-    for (of, first) in [(0..r.cut, 0), (r.cut..r.n, wd / 2)] {
-        let cols = if first > 0 { pairs::cols(wd / 2) } else { wd / 2 };
+    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, 0, hot::cols(wd / 2)), (r.cut..r.n, wd / 2, pairs::cols(wd / 2))] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;

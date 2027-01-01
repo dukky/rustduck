@@ -75,6 +75,7 @@ pub mod ahead;
 pub mod batch;
 pub mod packed;
 pub mod attacks;
+pub mod hot;
 mod outfit;
 pub mod pairs;
 pub mod pawns;
@@ -985,6 +986,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         }
         s.n += 1;
     }
+    hot::push(r, &mut s);
     if rel::mode() != 0 {
         (s.rec, s.mirror, s.kflip) = (*r, mirror, [ctx[0].1 as u8, ctx[1].1 as u8]);
     }
@@ -998,7 +1000,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     if rows_mode() & 6 != 0 {
         pawns::push(r, mirror, rows_mode() & 2 != 0, &mut s);
     }
-    s.bucket = out_bucket(s.n, buckets);
+    s.bucket = match hot::opt().heads {
+        0 => out_bucket(s.n, buckets),
+        _ => out_bucket(s.n, buckets / 2) + if hot::second(r) { buckets / 2 } else { 0 },
+    };
     let mut wdl = r[26] as f32 / 2.0;
     let mut sc = score;
     if stm_black {
@@ -1010,6 +1015,10 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         Some(t) => if stm_black { 1.0 - t } else { t }, // `--ahead-blend`
     };
     s.target = lambda * wdl + (1.0 - lambda) * p;
+    if hot::opt().plant != 0.0 {
+        let t = s.target.clamp(1e-4, 1.0 - 1e-4);
+        s.target = sigmoid((t / (1.0 - t)).ln() + hot::planted(r));
+    }
     s
 }
 
@@ -3642,13 +3651,19 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
         assert!(set > 0 && [32, 64, 128].contains(&n), "--pair-cols 32|64|128 goes with --pawn-pairs");
         pairs::set_cols(n);
     }
+    // `--hot ...` (`hot.rs`).
+    hot::take(val);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
     rel::set_xray(xray);
     assert!(set == 0 || mode == 2 && width > 0 && !xray, "--pawn-pairs needs --rel full, --rel-width of half the columns, and no --xray");
     pairs::set(set);
-    set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
+    assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
+    let small = (hot::opt().sets != 0 && hot::opt().small) as u8;
+    assert!(small == 0 || on.is_empty(), "--hot-into s goes without other rows into the first layer");
+    // Bit 5: no more than that such rows exist.
+    set_rows(on.iter().fold(small << 5, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     assert!(rows_mode() & 24 != 24, "--pawns-direct and --wide exclude each other");
     rest
@@ -3677,6 +3692,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "stream" => stream::cmd_stream(rest),
         "stream-plan" => stream::cmd_stream_plan(rest),
         "teacher-score" => teacher::cmd_teacher_score(rest),
+        "holdout" => hot::cmd_holdout(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
@@ -3701,7 +3717,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:p2"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3715,8 +3731,15 @@ mod tests {
     #[ignore = "run by relations_gradients_and_files in a child process"]
     fn relations_child() {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
+        // h: all hot rows, on so many columns (0: all).
+        let (m, hot) = m.split_once(":h").map_or((&m[..], None), |(m, n)| (m, Some(n.to_string())));
+        hot::take(|name| match (name, &hot) {
+            ("--hot", Some(_)) => Some("files,king,mob,loose,ctrl".into()),
+            ("--hot-cols", Some(n)) => Some(n.clone()),
+            _ => None,
+        });
         // p1 near, p2 files.
-        let (m, kind) = m.split_once(":p").map_or((&m[..], 0), |(m, k)| (m, k.parse::<u32>().unwrap()));
+        let (m, kind) = m.split_once(":p").map_or((m, 0), |(m, k)| (m, k.parse::<u32>().unwrap()));
         pairs::set(kind);
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
@@ -3729,7 +3752,7 @@ mod tests {
                 let mut x = rel::Rels::NONE;
                 rel::fill(&decode(&r, 0.5, 8, false, KingLayout::by_name("kb64-a")), &mut x);
                 for p in 0..2 {
-                    let mut got: Vec<usize> = x.f[p][..x.n].iter().filter(|&&f| f as usize >= rel::FULL).map(|&f| f as usize - rel::FULL).collect();
+                    let mut got: Vec<usize> = x.f[p][..x.n].iter().filter(|&&f| (rel::FULL..rel::hot_base()).contains(&(f as usize))).map(|&f| f as usize - rel::FULL).collect();
                     got.sort();
                     let want: Vec<usize> = parts[2 * kind as usize - 1 + p].split_whitespace().map(|x| x.parse().unwrap()).collect();
                     assert_eq!(got, want, "{line}, side {p}");
@@ -3771,7 +3794,7 @@ mod tests {
         ];
         want.iter_mut().for_each(|v| v.sort());
         let got = list(&decode(&r, 0.5, 8, false, NO_BUCKETS));
-        assert_eq!(got.map(|v| v.into_iter().filter(|&f| !pairs::on() || (f as usize) < rel::FULL).collect::<Vec<_>>()), want);
+        assert_eq!(got.map(|v| v.into_iter().filter(|&f| !(pairs::on() || hot.is_some()) || (f as usize) < rel::FULL).collect::<Vec<_>>()), want);
         // A position and its colour-swapped, rank-flipped twin (the other side to move) agree;
         // a file-mirrored board gives the same under a mirroring layout with the king on the other half.
         for (a, b) in [
@@ -3822,6 +3845,8 @@ mod tests {
                 let mut some = on[..20].to_vec();
                 some.extend(on.iter().filter(|&&i| rel::right((i - ro) / rel::width(h))).take(20));
                 assert_eq!(some.len(), if pairs::on() { 40 } else { 20 });
+                some.extend(on.iter().filter(|&&i| (i - ro) / rel::width(h) >= rel::hot_base()).take(20));
+                assert_eq!(some.len(), 20 + 20 * pairs::on() as usize + 20 * hot.is_some() as usize);
                 for &i in &some {
                     let (mut a, mut b) = (p.clone(), p.clone());
                     a[i] += 4e-3;

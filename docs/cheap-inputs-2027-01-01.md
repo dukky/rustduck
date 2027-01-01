@@ -93,3 +93,11 @@ AVX-512 makes finding the facts faster (rotates, VPTERNLOG, VPOPCNTQ), not the l
 | **MARGINAL** | everything else; described as a candidate for a bundle |
 
 **Expected (guesses):** `files-M` passes with 35%; `ctrl-M64` 15%; `king-M` 12%; `mob-M` 10%; heads 7% each; the S forms 5%.
+
+### Changes before any result (1 January, 01:20 UTC; two wishes of the coordinator, and the data)
+
+- **The cheapest form of each idea, and all of them together.** New form **L**: as M, but the rows feed an eighth of the relation columns: 64 of 512, one line a row (16 of 64 in the 128-column nets, a quarter there, or too little would be left to see). Arms `files-L`, `king-L`, `mob-L`, `loose-L`, `ctrl-L` and **`bundle-L`** (all five). `mob-M` is dropped for `mob-L`.
+  A verdict of its own for the cheap ones: **BUNDLE** if the point estimate is above 1.1 times the measured cost in percent and its control gains nothing; they are recommended only together, and the bundle arm must itself meet PASS or beat its cost with the lower end.
+- `heads16`: 16 heads by number of men alone, the control for `wings-H` and `rams-H`. `pairs+files-M`: whether file facts still add something where pawn pairs are in.
+- **Data:** about 250 million positions, 54% Lc0 (January, February, April, May, June 2024) and 46% our own (`ci9`, `local`), the shares of the production list without its shuffled old pool, as whole chunks (each ends where a game ends) spread evenly over each file.
+- **Held out by game:** other chunks of the same files, less every position that is also in the training part or occurs twice. All choices between variants use this set (**H**); **val-g13** (**V**) judges only what was chosen on H. Bars apply to both: PASS needs H and V, CLOSED the upper end on both.
