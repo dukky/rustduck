@@ -37,3 +37,4 @@ So both lie near the price at twice the cost. Speed work has to come from not so
 The tables of `skip-guide-0101` keep 57% at 7% passed on their own set, at a tenth of the speed; not comparable one to one, but no reason to add them now.
 Games: margins 30, 15, 0 at 25,000 counted nodes on madrid; margin 15 on the clock (10+0.1) on OpenBench, 8,000 games. Review: two small faults in the sifting, both repaired, play with the switches off unchanged.
 R alone: +3.5 [-12.9, +19.9], 600 games: dropped as a part of its own unless the timed K leaves room for it.
+Note: a pawn's capture still teaches the gains (the test is "clock at 0 and not a pawn", so that pawn moves do); OpenBench 241 plays this form. Added to the plan: time a node against the base in side-by-side pairs (`timing.py`), to choose the margin if 241 ends near zero.
