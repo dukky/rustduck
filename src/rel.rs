@@ -866,8 +866,9 @@ const LIST: usize = 8 * 64;
 const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
-    fn new() -> Box<Self> {
-        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, first: 0, more: [0; 2], work: chosen::Work::EMPTY, through: xray::Narrow::EMPTY })
+    fn new() -> HugeBuf<Self> {
+        // SAFETY: all-zero is valid, and is an empty list.
+        unsafe { if chosen::ON { crate::nnue::head::hot_table(1) } else { HugeBuf::zeroed(1) } }
     }
 }
 
@@ -877,7 +878,8 @@ pub(crate) struct State {
     plies: HugeBuf<Ply>,
     /// `[perspective][king on files e-h]`: the last position the side was rebuilt for, and its sums.
     entries: Box<[[(Extra, Seen); 2]; 2]>,
-    lists: Box<Lists>,
+    /// One. In a huge page, as it lies on many small ones.
+    lists: HugeBuf<Lists>,
 }
 
 impl Clone for State {
@@ -963,7 +965,7 @@ impl State {
             }
         }
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
-        let l = &mut *self.lists;
+        let l = &mut self.lists[0];
         let pairs = if chosen::ON { rows.chosen() } else { None };
         let alone = pairs.is_some_and(|c| c.alone);
         if let Some(c) = pairs {

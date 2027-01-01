@@ -50,12 +50,24 @@ const CLASSES: u32 = 29;
 /// Where in `Side` the lists of rows with a pass of their own meet.
 const OWN: usize = 3 * MORE + super::ROOM;
 
+/// The small tables that an update reads, together in one huge page with the men and, behind them, their partners' numbers:
+/// on virtual servers small pages read at random cost more than their instructions.
+#[repr(C, align(64))]
+struct Tables {
+    /// For perspectives whose king is on files a-d, then for the others: by code without its gaps, and square.
+    men: [Man; 2 * MEN],
+    lines: Lines,
+    along: [u8; 128],
+    steps: [u64; 8],
+    man: [u16; 16],
+    /// By code, the codes of the other man: kinds with any pair whose class the list asks for.
+    lined: [u16; 16],
+}
+
 #[derive(Clone)]
 pub(crate) struct Chosen {
-    /// For perspectives whose king is on files a-d, then for the others: by code without its gaps, and square.
-    men: HugeBuf<Man>,
-    /// By man and partner, one more at the end.
-    number: HugeBuf<u32>,
+    /// `Tables`, and by man and partner their pairs' numbers, one more at the end.
+    tables: HugeBuf<Line>,
     /// Bytes of a row, and lanes it feeds: 64, 128, 256 or `COLS`.
     width: usize,
     /// The rows if they feed fewer columns than the relations; else they are behind theirs in `Rows::w`.
@@ -64,8 +76,6 @@ pub(crate) struct Chosen {
     first: u32,
     /// The pairs across a square that was filled or emptied which the list can tell apart (bits as `near`'s).
     across: u64,
-    /// By code, the codes of the other man: kinds with any such pair.
-    lined: [u16; 16],
     /// A great part of the pairs on a board are in the list.
     dense: bool,
     /// 3, or 0 if a pair counts whatever stands between the two: then every id is one of class 0.
@@ -204,10 +214,10 @@ fn aligned(a: usize, b: usize) -> bool {
 
 /// The squares between two on a common line; none for others. `a < b`.
 #[inline(always)]
-fn between(a: usize, b: usize) -> u64 {
+fn between(tables: &Tables, a: usize, b: usize) -> u64 {
     let wide = |s: usize| s + (s & 56);
-    let line = ALONG[wide(b).wrapping_sub(wide(a)) & 127] as usize & 7;
-    STEPS[line] << (a & 63) & !(!0 << (b & 63))
+    let line = tables.along[wide(b).wrapping_sub(wide(a)) & 127] as usize & 7;
+    tables.steps[line] << (a & 63) & !(!0 << (b & 63))
 }
 
 /// The nearest two men on either side of a square, by line: up as they are, down upside down.
@@ -222,14 +232,14 @@ struct Near {
 /// A rank is turned into a file first, so that on each line every rank has one square: then bytes in reverse order are the
 /// squares in reverse order, and the nearest below is found as the one above.
 #[inline(always)]
-fn near(s: usize, on: u64, out: &mut Near) -> u64 {
+fn near(lines: &Lines, s: usize, on: u64, out: &mut Near) -> u64 {
     #[cfg(all(target_feature = "avx2", target_feature = "bmi2"))]
     // SAFETY: the features are enabled for the whole build; `LINES` and `out` are aligned.
     return unsafe {
         use std::arch::x86_64::*;
         let file = _pdep_u64(on >> (s & 56), 0x0101_0101_0101_0101);
         let one = |all: __m256i, first: u64| _mm256_blend_epi32::<0b11>(all, _mm256_castsi128_si256(_mm_cvtsi64_si128(first as i64)));
-        let all = _mm256_and_si256(one(_mm256_set1_epi64x(on as i64), file), _mm256_load_si256(LINES.0[s & 63].as_ptr() as *const __m256i));
+        let all = _mm256_and_si256(one(_mm256_set1_epi64x(on as i64), file), _mm256_load_si256(lines.0[s & 63].as_ptr() as *const __m256i));
         let bit = one(_mm256_set1_epi64x(1i64 << s), 1u64 << (8 * (s & 7)));
         let zero = _mm256_setzero_si256();
         let least = |x| _mm256_and_si256(x, _mm256_sub_epi64(zero, x));
@@ -251,7 +261,7 @@ fn near(s: usize, on: u64, out: &mut Near) -> u64 {
     return {
         let mut is = 0;
         for i in 0..4 {
-            let on = on & if i == 0 { 0xFF << (s & 56) } else { LINES.0[s & 63][i] };
+            let on = on & if i == 0 { 0xFF << (s & 56) } else { lines.0[s & 63][i] };
             let least = |x: u64| x & x.wrapping_neg();
             let (up, down) = (on & !0 << s, (on & !(!0 << s)).reverse_bits());
             let (u0, d0) = (least(up), least(down));
@@ -406,14 +416,20 @@ impl Chosen {
         }
         v.sort_unstable();
         // SAFETY (all): all-zero is valid.
-        let mut men = unsafe { crate::nnue::head::hot_table::<Man>(2 * MEN) };
-        let mut number = unsafe { crate::nnue::head::hot_table::<u32>(v.len() + 1) };
+        let mut buf = unsafe { crate::nnue::head::hot_table::<Line>((std::mem::size_of::<Tables>() + 4 * (v.len() + 1)).div_ceil(64)) };
+        // SAFETY: the buffer is that long, and aligned; all-zero is valid.
+        let (tables, number) = unsafe {
+            let t = buf.as_mut_ptr() as *mut Tables;
+            (&mut *t, std::slice::from_raw_parts_mut(t.add(1) as *mut u32, v.len() + 1))
+        };
+        (tables.lines, tables.along, tables.steps, tables.man, tables.lined) = (Lines(LINES.0), ALONG, STEPS, MAN, lined);
+        let men = &mut tables.men;
         for (i, &(a, b, x)) in v.iter().enumerate() {
             men[a as usize][b as usize / 384].with[b as usize / 64 % 6] |= 1 << (b % 64);
             number[i] = x;
         }
         let mut k = 0;
-        for half in men.iter_mut().take(2 * MEN).flatten() {
+        for half in men.iter_mut().flatten() {
             half.first = k;
             let mut before = 0;
             for k in 0..6 {
@@ -424,7 +440,7 @@ impl Chosen {
         }
         let n = n as usize;
         let rows = unsafe { if width == COLS { HugeBuf::<Line>::zeroed(0) } else { crate::nnue::head::hot_table::<Line>(n * width / 64) } };
-        let mut c = Chosen { men, number, width, rows, first, across, lined, dense: n > 40_000, classed: if plain { 0 } else { 3 }, soon: false, alone: false, stop: 0, n, from };
+        let mut c = Chosen { tables: buf, width, rows, first, across, dense: n > 40_000, classed: if plain { 0 } else { 3 }, soon: false, alone: false, stop: 0, n, from };
         if width != COLS {
             c.fill(&mut [], |_, _| 0);
         }
@@ -438,6 +454,17 @@ impl Chosen {
         for (r, to) in to.chunks_exact_mut(self.width / 64).take(self.n).enumerate() {
             write_row(to, |c| self.from[r].map_or(0, |r| value(r as usize, c)));
         }
+    }
+
+    #[inline(always)]
+    fn tables(&self) -> &Tables {
+        // SAFETY: `new` made it so.
+        unsafe { &*(self.tables.as_ptr() as *const Tables) }
+    }
+    #[inline(always)]
+    fn numbers(&self) -> *const u32 {
+        // SAFETY: as above.
+        unsafe { (self.tables.as_ptr() as *const Tables).add(1) as *const u32 }
     }
 
     /// The place of the number of the pair of a man, `half` of whose block it is, and another of kind `k` on `t`, and whether
@@ -455,7 +482,7 @@ impl Chosen {
     #[cfg(test)]
     fn of(&self, half: &Half, k: usize, t: usize) -> (u32, bool) {
         let (at, on) = Self::place(half, k, t);
-        (self.number[at], on)
+        (unsafe { *self.numbers().add(at) }, on)
     }
 
     /// Starts to load what `prepare` will read if the next position is the one after this move of the man `code`, taking
@@ -466,8 +493,8 @@ impl Chosen {
             return;
         }
         for p in 0..1 + (mirror[0] != mirror[1]) as usize {
-            let men = self.men.as_ptr().wrapping_add(mirror[p] as usize * MEN);
-            let man = |code: usize, s: usize| prefetch::<0, 2>(men.wrapping_add(MAN[code & 15] as usize + s) as *const u8);
+            let men = self.tables().men.as_ptr().wrapping_add(mirror[p] as usize * MEN);
+            let man = |code: usize, s: usize| prefetch::<0, 2>(men.wrapping_add(self.tables().man[code & 15] as usize + s) as *const u8);
             man(code, from);
             man(code, to);
             man(taken.unwrap_or(code), to);
@@ -481,7 +508,8 @@ impl Chosen {
         if MEASURE && self.stop == 1 {
             return;
         }
-        let men = self.men.as_ptr();
+        let tb = self.tables();
+        let men = tb.men.as_ptr();
         let all = want[0] as usize | (want[1] as usize) << 1;
         // One look for both sides if their kings are on the same half, else one for each.
         let apart = (mirror[0] != mirror[1] && all == 3) as usize;
@@ -497,7 +525,7 @@ impl Chosen {
                 x &= x - 1;
                 // Without the men dealt with before: a pair of two counts once.
                 done |= 1 << s;
-                let man = MAN[board.codes[s] as usize & 15] as usize + s;
+                let man = tb.man[board.codes[s] as usize & 15] as usize + s;
                 for i in 0..1 + apart {
                     let m = halves[i] + man;
                     // SAFETY: a place in the table; two for each of at most 64 men on either board.
@@ -521,10 +549,10 @@ impl Chosen {
                 let (s, came) = (byte(16), byte(32) & 1);
                 let board = *boards.get_unchecked(came);
                 let t = left.trailing_zeros() as usize;
-                let class = (between(s.min(t), s.max(t)) & board.occ).count_ones().min(2) & self.classed;
+                let class = (between(tb, s.min(t), s.max(t)) & board.occ).count_ones().min(2) & self.classed;
                 let code = board.codes[t] as usize;
                 let (at, _) = Self::place(&(*men.add(who as usize & 0xFFFF))[code >> 3 & 1], code & 7, t);
-                prefetch::<0, 1>(self.number.as_ptr().wrapping_add(at) as *const u8);
+                prefetch::<0, 1>(self.numbers().wrapping_add(at) as *const u8);
                 *work.hits.get_unchecked_mut(n) = at as u64 | (byte(24) as u64) << 32 | (came as u64) << 40 | (class as u64) << 48;
                 n += 1;
                 left &= left - 1;
@@ -545,7 +573,7 @@ impl Chosen {
                 x &= x - 1;
                 squares[i] = s as u8;
                 // SAFETY: `near` only writes, and all of it.
-                pairs |= (near(s, stay, unsafe { &mut *around[i].as_mut_ptr() }) & self.across) << (16 * i);
+                pairs |= (near(&tb.lines, s, stay, unsafe { &mut *around[i].as_mut_ptr() }) & self.across) << (16 * i);
                 if x == 0 {
                     break;
                 }
@@ -556,13 +584,13 @@ impl Chosen {
                 let s = squares[e >> 4 & 3] as usize;
                 // SAFETY: written above, as it has a pair.
                 let (a, b) = unsafe { around[e >> 4 & 3].assume_init_ref() }.pair(s, e & 15);
-                let between = between(a, b);
+                let between = between(tb, a, b);
                 let class = |board: &Seen| (between & board.occ).count_ones().min(2) as usize;
                 let (was, is) = (class(old), class(new));
                 let (ka, kb) = (new.codes[a & 63] as usize & 15, new.codes[b & 63] as usize & 15);
                 // At the first such square only.
-                let on = (was != is) & ((between & toggled).trailing_zeros() as usize == s) & (self.lined[ka] >> kb & 1 == 1);
-                let man = MAN[ka] as usize + a;
+                let on = (was != is) & ((between & toggled).trailing_zeros() as usize == s) & (tb.lined[ka] >> kb & 1 == 1);
+                let man = tb.man[ka] as usize + a;
                 for i in 0..1 + apart {
                     let half = 2 * (halves[i] + man) + (kb >> 3);
                     let line = (men as *const Half).wrapping_add(half);
@@ -612,14 +640,14 @@ impl Chosen {
         // SAFETY: `prepare` wrote the first `n` hits and `m` pairs, all places in the tables; there is one number more than pairs.
         // There is room in the lists.
         unsafe {
-            let number = self.number.as_ptr();
+            let number = self.numbers();
             for i in 0..work.n {
                 let h = *work.hits.get_unchecked(i);
                 out.put::<LOAD>(byte(h, 32), byte(h, 40) & 1, *number.add(h as u32 as usize), byte(h, 48) as u32);
             }
             for i in 0..work.m {
                 let m = *work.moved.get_unchecked(i);
-                let (at, has) = Self::place(&*(self.men.as_ptr() as *const Half).add(m as usize & 0xFFFF), byte(m, 16), byte(m, 24));
+                let (at, has) = Self::place(&*(self.tables().men.as_ptr() as *const Half).add(m as usize & 0xFFFF), byte(m, 16), byte(m, 24));
                 if !DENSE && !has {
                     continue;
                 }
@@ -690,7 +718,7 @@ impl Chosen {
             let white = |m: usize| (if p == 1 { (m ^ 56) + 384 } else { m }) % MEN ^ 7 * half;
             let rows = [(a, c), (c, a)].map(|(a, c)| {
                 let (a, c) = (white(a), white(c));
-                let (x, on) = self.of(&self.men[half * MEN + a][c / 384], c / 64 % 6, c % 64);
+                let (x, on) = self.of(&self.tables().men[half * MEN + a][c / 384], c / 64 % 6, c % 64);
                 let classes = x >> CLASSES;
                 (on && classes >> (id % 3) & 1 == 1).then(|| ((x & !(!0 << CLASSES)) + 2 * (classes & !(!0 << (id % 3))).count_ones()) ^ p as u32)
             });
