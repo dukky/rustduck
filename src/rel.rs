@@ -942,11 +942,14 @@ impl State {
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
                         unsafe { h.step(old, new, p, &raw mut (*ply).sum[p]) };
                     }
-                    if let (true, Some(x)) = (lines::ON, &rows.lines) {
+                    if let (true, Some(x), false) = (lines::ON, &rows.lines, same[1 - p]) {
                         unsafe { x.step(&mut l.lines, p, &raw mut (*ply).sum[p]) };
                     }
                 }
             }
+        }
+        if let (true, Some(x), [true, true]) = (lines::ON, &rows.lines, same) {
+            unsafe { x.both(&mut l.lines, &raw mut (*ply).sum) };
         }
         for p in 0..2 {
             if !same[p] {

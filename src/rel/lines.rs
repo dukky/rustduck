@@ -432,6 +432,48 @@ impl Table {
         unsafe { add(self.w.as_ptr() as *const u8, of, p, sum as *mut i16) }
     }
 
+    /// `step` for both sides, in one walk over the rows.
+    ///
+    /// # Safety
+    /// As `step`.
+    #[inline(always)]
+    pub(super) unsafe fn both(&self, list: &mut List, sum: *mut [Extra; 2]) {
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        if W == 64 && FORM == 1 {
+            let n = list.n;
+            list.of[n..n + 4].fill([0; 2]);
+            let of = &list.of[..n.next_multiple_of(4)];
+            // SAFETY: rows are below the table's length, the sums have 64 lanes; AVX2 is enabled for the whole build.
+            unsafe {
+                use std::arch::x86_64::*;
+                let w = self.w.as_ptr() as *const u8;
+                let zero = _mm256_setzero_si256();
+                let (mut all, mut hi) = ([zero; 4], [zero; 4]);
+                for four in of.chunks_exact(4) {
+                    for &[out, into] in four {
+                        for q in 0..4 {
+                            let l = |r: u32| _mm256_load_si256(w.add(64 * half(r, q / 2) as usize + 32 * (q % 2)) as *const __m256i);
+                            let (o, i) = (l(out), l(into));
+                            all[q] = _mm256_add_epi16(all[q], _mm256_sub_epi16(i, o));
+                            hi[q] = _mm256_add_epi16(hi[q], _mm256_sub_epi16(_mm256_srai_epi16::<8>(i), _mm256_srai_epi16::<8>(o)));
+                        }
+                    }
+                }
+                for q in 0..4 {
+                    for (k, v) in [_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), hi[q]].into_iter().enumerate() {
+                        let at = (&raw mut (*sum)[q / 2] as *mut i16).add(16 * (q % 2) + 32 * k) as *mut __m256i;
+                        _mm256_store_si256(at, _mm256_add_epi16(v, _mm256_load_si256(at)));
+                    }
+                }
+            }
+            return;
+        }
+        for p in 0..2 {
+            // SAFETY: per the caller.
+            unsafe { self.step(list, p, &raw mut (*sum)[p]) };
+        }
+    }
+
     /// The same from any other position.
     ///
     /// # Safety
