@@ -892,6 +892,8 @@ struct MovePicker {
     prev_move: Option<Move>,
     /// Pawn-structure history slot (`pawn_slot`), None when that history is off.
     pawn_slot: Option<usize>,
+    /// Whose preference for squares counts (`quiet_squares`): none unless the node asks.
+    squares: usize,
 }
 
 impl Drop for MovePicker {
@@ -944,6 +946,7 @@ impl MovePicker {
             counter_move,
             prev_move,
             pawn_slot,
+            squares: crate::quiet_squares::NO_SIDE,
         };
 
         let b = &mut **picker.bufs;
@@ -1013,6 +1016,7 @@ impl MovePicker {
         // Squares a lesser enemy piece attacks, by mover (none for pawns and
         // the king; `threatened` holds none of those either).
         let lesser = [0, maps.pawn, maps.pawn, maps.minor, maps.rook, 0, 0, 0];
+        let (squares, squares_weight) = (&crate::quiet_squares::SQUARES[self.squares], crate::tunables::quiet_squares_1024());
         let PickerBufs { priority_quiets, quiets, unscored_quiets, .. } = &mut **self.bufs;
         #[cfg(target_arch = "x86_64")]
         if pawn_slot.is_none() && kernel != Kernel::Scalar {
@@ -1030,6 +1034,8 @@ impl MovePicker {
                 escape,
                 refutations: [(raw(killers[0]), 30_000), (raw(counter_move), 20_000), (raw(killers[1]), 10_000)],
                 kind_bonus: [plain, value(PieceType::Knight), value(PieceType::Bishop), value(PieceType::Rook), value(PieceType::Queen), plain, plain + 10, plain],
+                squares,
+                squares_weight,
             };
             // SAFETY: `vector_lists` covers the features, and quiets are moves
             // of the side to move's pieces.
@@ -1080,10 +1086,11 @@ impl MovePicker {
             // As `threat_escape_bonus`, without a branch.
             let esc = escape * ((threatened >> from) & !(lesser[kind] >> to) & 1) as i32;
             debug_assert_eq!(esc, threat_escape_bonus(board, maps, threatened, mv, escape));
+            let like = crate::quiet_squares::preference(squares, kind, from, to) * squares_weight >> 10;
             let priority = refutation | (h > 0) | (ch > 0);
             // The list is an index, not a branch.
             let list = !priority as usize;
-            lists[list].put(n[list], mv, if priority { score } else { score.max(h) } + esc);
+            lists[list].put(n[list], mv, if priority { score } else { score.max(h) } + esc + like);
             n[list] += 1;
         }
         lists[0].set_len(n[0]);
@@ -2514,6 +2521,9 @@ fn negamax_body(
     );
 
     prefetch_captures(key, board, &picker, engine);
+    if !in_check && crate::tunables::quiet_squares_1024() != 0 {
+        picker.squares = color_index(board.side_to_move);
+    }
 
     let threats = picker.threats;
     let mut best = -INF;
@@ -4731,6 +4741,8 @@ mod tests {
                     let lists = Kernel::all().into_iter().map(|kernel| {
                         board.generate_legal_moves(false, &mut buf);
                         let mut p = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, Some(node_threat_maps(&board, &engine.search_params)), &mut buf);
+                        // Sometimes none, as in check.
+                        p.squares = [color_index(board.side_to_move), crate::quiet_squares::NO_SIDE][scored % 2];
                         p.score_quiets_with(&board, &engine, kernel);
                         let raw = |v: &QuietList| (0..v.len()).map(|i| (v.mv(i).raw(), v.score(i))).collect::<Vec<_>>();
                         (raw(&p.bufs.priority_quiets), raw(&p.bufs.quiets), p.bufs.unscored_quiets.len())
@@ -5176,7 +5188,8 @@ mod tests {
             let refutation = [(killers[0], 30_000), (counter, 20_000), (killers[1], 10_000)].iter().find(|r| r.0 == Some(mv)).map(|r| r.1);
             let promotion = mv.promotion().map_or(0, piece_value) - piece_value(PieceType::Pawn);
             let score = h + ch + refutation.unwrap_or(0) + if mv.is_castle() { 10 } else { 0 } + promotion;
-            let esc = threat_escape_bonus(board, &maps, threatened, mv, escape);
+            let liked = crate::quiet_squares::preference(&crate::quiet_squares::SQUARES[color_index(side)], mover_kind(board, mv), mv.from() as usize, mv.to() as usize);
+            let esc = threat_escape_bonus(board, &maps, threatened, mv, escape) + (liked * crate::tunables::quiet_squares_1024() >> 10);
             if refutation.is_some() || h > 0 || ch > 0 {
                 first.push((mv, score + esc));
             } else {
@@ -5246,6 +5259,7 @@ mod tests {
                             for kernel in Kernel::all() {
                                 let mut picker = MovePicker::new(&board, &engine, tt, counter, prev, &killers, None, maps, &mut moves.clone());
                                 quiets += (kernel == Kernel::Scalar) as usize * picker.bufs.unscored_quiets.len();
+                                picker.squares = color_index(board.side_to_move);
                                 picker.score_quiets_with(&board, &engine, kernel);
                                 let got: Vec<Move> = std::iter::from_fn(|| picker.next(&board, &engine)).map(|p| p.0).collect();
                                 assert!(got == want, "{fen} captures_only={captures_only} {kernel:?} mode={mode}");

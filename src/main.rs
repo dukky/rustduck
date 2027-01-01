@@ -11,6 +11,7 @@ mod hugemem;
 mod movegen;
 mod nnue;
 mod picklist;
+mod quiet_squares;
 mod psqt;
 mod rel;
 mod search;

@@ -2,6 +2,8 @@
 //! them and pick from them. Every kernel gives the lists, order included,
 //! that the scalar loops give.
 
+#[cfg(target_arch = "x86_64")]
+use crate::quiet_squares::{Squares, FROM_ROW};
 use crate::Move;
 
 /// Most moves a picker list can hold: the generator's own limit. Illegal
@@ -120,7 +122,8 @@ const _: () = assert!(PICK_CAP == 1 << POS_BITS);
 
 /// Largest size of a quiet's score: what is left above the position. The
 /// largest possible one is two histories (i16), a refutation bonus, the escape
-/// bonus and a promotion, together below a quarter of this.
+/// bonus, a promotion and the preference for squares (at most 17,000, times 3 at
+/// its largest weight), together below a quarter of this.
 const QUIET_SCORE_MAX: i32 = (1 << (31 - POS_BITS)) - 1;
 
 impl Default for QuietList {
@@ -254,6 +257,9 @@ pub(crate) struct QuietInputs<'a> {
     pub(crate) refutations: [(u16, i32); 3],
     /// Added per move kind (`Move` bits 12..15) and to every move.
     pub(crate) kind_bonus: [i32; 8],
+    /// The preference for squares, and its weight (1024 = 1).
+    pub(crate) squares: &'a Squares,
+    pub(crate) squares_weight: i32,
 }
 
 /// How the quiets are scored. Every kernel gives the same lists.
@@ -334,7 +340,7 @@ pub(crate) mod avx2 {
         // from inside the vector's allocation. Whatever a lane past the end
         // holds, its squares are below 64 and its piece kind below 6 (`pieces`
         // are disjoint), so the history indices are below 4 * 4096 and 6 * 64,
-        // the sizes of the two tables. Fewer than `len` entries precede a
+        // the sizes of the two tables (the squares have 6 rows after the first, and one for `from`). Fewer than `len` entries precede a
         // store of eight, and the lists have 16 more than the most quiets.
         unsafe {
             let bytes = |set: u64| _mm256_set1_epi64x(set as i64);
@@ -376,6 +382,13 @@ pub(crate) mod avx2 {
                     _mm256_set_m128i(_mm_set_epi16(e(15), e(14), e(13), e(12), e(11), e(10), e(9), e(8)), low)
                 };
                 let (h, ch) = (read(hist, &his.0), read(row, &cis.0));
+                // At most 13,450 and 2,600 in size, so the sum fits.
+                let like = {
+                    let mut froms = Aligned([0u16; 16]);
+                    _mm256_store_si256(froms.0.as_mut_ptr() as *mut __m256i, from);
+                    let table = q.squares.as_ptr() as *const i16;
+                    _mm256_add_epi16(read(table.add(64), &cis.0), read(table.add(64 * FROM_ROW), &froms.0))
+                };
 
                 let refutation = _mm256_or_si256(
                     _mm256_or_si256(_mm256_cmpeq_epi16(m, refutations[0]), _mm256_cmpeq_epi16(m, refutations[1])),
@@ -415,6 +428,12 @@ pub(crate) mod avx2 {
                     let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
                     let s = _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority);
                     let s = _mm256_add_epi32(s, _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape)));
+                    let like = if q.squares_weight == 1024 {
+                        wide(like)
+                    } else {
+                        _mm256_srai_epi32::<10>(_mm256_mullo_epi32(wide(like), _mm256_set1_epi32(q.squares_weight)))
+                    };
+                    let s = _mm256_add_epi32(s, like);
                     let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
                     let live = if count - half * 8 >= 8 { 0xff } else { (1usize << (count - half * 8)) - 1 };
                     let take = _mm256_movemask_ps(_mm256_castsi256_ps(priority)) as usize;
@@ -514,13 +533,28 @@ pub(crate) mod avx512 {
             let safe = _mm512_testn_epi32_mask(_mm512_rorv_epi32(_mm512_permutexvar_epi32(word, lesser), to), one);
             let esc = _mm512_maskz_set1_epi32(safe & has(q.threatened, from_high, from), q.escape);
 
+            let squares = (q.squares.as_ptr() as *const i16).wrapping_sub(1) as *const i32;
+            let at = _mm512_add_epi32(_mm512_or_si512(_mm512_slli_epi32::<6>(kind), to), _mm512_set1_epi32(64));
+            // SAFETY: as above: rows 1 to 6, then row 7, of 8 rows of 64.
+            let (a, b) = unsafe {
+                (
+                    _mm512_mask_i32gather_epi32::<2>(zero, live, at, squares),
+                    _mm512_mask_i32gather_epi32::<2>(zero, live, _mm512_add_epi32(from, _mm512_set1_epi32(64 * FROM_ROW as i32)), squares),
+                )
+            };
+            let mut like = _mm512_add_epi32(_mm512_srai_epi32::<16>(a), _mm512_srai_epi32::<16>(b));
+            if q.squares_weight != 1024 {
+                like = _mm512_srai_epi32::<10>(_mm512_mullo_epi32(like, _mm512_set1_epi32(q.squares_weight)));
+            }
+            let late = _mm512_add_epi32(esc, like);
+
             let priority = refutation | _mm512_cmpgt_epi32_mask(h, zero) | _mm512_cmpgt_epi32_mask(ch, zero);
             for (list, n, take, s) in [
                 (&mut *first, &mut n_first, live & priority, score),
                 (&mut *second, &mut n_second, live & !priority, _mm512_max_epi32(score, h)),
             ] {
                 // Scores and positions as `QuietList::put` packs them.
-                let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, esc)));
+                let k = _mm512_maskz_compress_epi32(take, _mm512_slli_epi32::<{ POS_BITS }>(_mm512_add_epi32(s, late)));
                 let k = _mm512_or_si512(k, _mm512_sub_epi32(_mm512_set1_epi32((PICK_CAP - 1 - *n) as i32), lanes));
                 let v = _mm512_maskz_compress_epi32(take, m);
                 // SAFETY: fewer than `quiets.len()` entries precede this store

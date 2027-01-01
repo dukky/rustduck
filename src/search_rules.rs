@@ -656,7 +656,7 @@ fn a_stored_mate_keeps_its_distance_from_the_position() {
         // Black is mated next move whatever it does; then the same as a mate for White.
         for fen in ["k6n/8/8/8/8/8/1R6/2R4K b - - 0 1", "7k/8/5K2/8/8/8/8/R7 w - - 0 1"] {
             let mut rig = Rig::new(fen);
-            let near = rig.negamax(6, -INF, INF, 1);
+            let near = rig.negamax(8, -INF, INF, 1);
             assert!(near.abs() > MATE_NEAR, "{fen}: {near}");
             // The stored score answers for another ply.
             let bound = if near > 0 { near - 7 } else { near + 7 };

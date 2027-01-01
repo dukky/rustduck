@@ -136,6 +136,9 @@ tunables! {
     // table is then neither read nor written).
     pawn_hist_order_pct, "PawnHistOrderPct", 0, 0, 200;
     pawn_hist_coupled_pct, "PawnHistCoupledPct", 0, 0, 200;
+    // Order of quiets out of check: weight of the fixed preference for squares by kind of
+    // piece (quiet_squares.rs), 1024 = as fitted; 0 = off.
+    quiet_squares_1024, "QuietSquares1024", 1024, 0, 3072;
     // LMR for captures (not the TT move): the quiet table scaled by
     // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
     // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1
