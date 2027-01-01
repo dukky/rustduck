@@ -34,26 +34,52 @@ pub(super) fn prepare(n: &mut NodeBins) {
     n.fixed = BIAS + CELLS[n.base[1] as usize] as i32 + CELLS[n.base[11] as usize] as i32 + CELLS[n.base[12] as usize] as i32 + CELLS[n.base[18] as usize] as i32 + CELLS[n.base[19] as usize] as i32;
 }
 
+/// The terms that need neither the exchange nor attack sets, and the node's own.
 #[inline(always)]
-pub(super) fn sum(n: &NodeBins, m: &MoveBins) -> i32 {
+pub(super) fn cheap(n: &NodeBins, m: &MoveBins) -> i32 {
     let at = |i: usize| CELLS[i] as i32;
     n.fixed
         + at(n.base[0] as usize + m.class as usize + m.pos as usize * 5)
-        + at(n.base[2] as usize + m.class as usize + m.see as usize * 5)
-        + at(n.base[3] as usize + m.see as usize)
         + at(n.base[4] as usize + m.class as usize + m.hist as usize * 45)
         + at(n.base[5] as usize + m.class as usize + m.cont as usize * 45)
-        + at(n.base[6] as usize + m.to_state as usize + m.from_state as usize * 4 + m.kind as usize * 16)
-        + at(n.base[7] as usize + m.check as usize + m.victim as usize * 2 + m.kind as usize * 12)
-        + at(n.base[8] as usize + m.zone as usize + m.kind as usize * 6)
-        + at(n.base[9] as usize + m.others as usize + m.left as usize * 4)
         + at(n.base[10] as usize + m.pawn as usize + m.kind as usize * 16)
         + at(n.base[13] as usize + m.dist as usize + m.kind as usize * 8)
         + at(n.base[14] as usize + m.best as usize)
         + at(n.base[15] as usize + m.to as usize + m.kind as usize * 64)
         + at(n.base[16] as usize + m.fr as usize + m.kind as usize * 64)
         + at(n.base[17] as usize + m.cap as usize * 9 + m.class as usize * 81)
+}
+
+/// The others.
+#[inline(always)]
+pub(super) fn dear(n: &NodeBins, m: &MoveBins) -> i32 {
+    let at = |i: usize| CELLS[i] as i32;
+    0
+        + at(n.base[2] as usize + m.class as usize + m.see as usize * 5)
+        + at(n.base[3] as usize + m.see as usize)
+        + at(n.base[6] as usize + m.to_state as usize + m.from_state as usize * 4 + m.kind as usize * 16)
+        + at(n.base[7] as usize + m.check as usize + m.victim as usize * 2 + m.kind as usize * 12)
+        + at(n.base[8] as usize + m.zone as usize + m.kind as usize * 6)
+        + at(n.base[9] as usize + m.others as usize + m.left as usize * 4)
         + at(n.base[20] as usize + m.see as usize + m.check as usize * 99)
+}
+
+/// The most that new victims and the king's squares can add, by kind and check; that unguarded friends can, by how many others hang.
+pub(super) const RISE: [i32; 12] = [42, 114, 23, 115, 37, 145, 52, 132, 61, 127, 40, 23];
+pub(super) const LEFT: [i32; 4] = [31, -13, -38, -22];
+pub(super) const STATES: usize = 2672;
+/// Terms of the exchange alone.
+#[inline(always)]
+pub(super) fn exchange(n: &NodeBins, m: &MoveBins) -> i32 {
+    let at = |i: usize| CELLS[i] as i32;
+    0
+        + at(n.base[2] as usize + m.class as usize + m.see as usize * 5)
+        + at(n.base[3] as usize + m.see as usize)
+        + at(n.base[20] as usize + m.see as usize + m.check as usize * 99)
+}
+#[inline(always)]
+pub(super) fn states(kind: usize, from: usize, to: usize) -> i32 {
+    CELLS[STATES + (kind * 4 + from) * 4 + to] as i32
 }
 
 /// Log of what an error costs at this depth over what the move costs, 1/64 nat.

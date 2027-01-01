@@ -54,44 +54,69 @@ impl NodeFacts {
         Self { occ, own, them, them_occ: board.bb.occ[1 - us], once, twice, maps, king, zone: bb::king_attacks(king) | 1 << king, white, hanging }
     }
 
-    /// Small whole numbers, one for each fact.
-    pub(crate) fn of(&self, board: &Board, mv: Move) -> [i16; NF] {
+    /// The steps of a move's facts that need no attack sets; `to_state` is settled only where the square is not attacked,
+    /// or attacked by a lesser piece, else it is 1 (guarded) or 2, still open.
+    #[inline(always)]
+    fn cheap(&self, board: &Board, mv: Move, b: &mut MoveBins) -> bool {
         let (from, to, k) = (mv.from() as usize, mv.to() as usize, mover_kind(board, mv));
         let (f, t) = (1u64 << from, 1u64 << to);
-        let lesser = match k { 1 | 2 => self.maps.pawn, 3 => self.maps.minor, 4 => self.maps.rook, _ => 0 };
-        let level = |s: u64, guarded: bool| if lesser & s != 0 { 3 } else if self.maps.all & s == 0 { 0 } else if guarded { 1 } else { 2 };
-        let occ = self.occ & !f | t;
-        let before = attacks(k, from, self.white, self.occ);
-        let guarded_to = self.twice & t != 0 || (self.once & t != 0 && before & t == 0) || (k == 0 && self.once & t != 0);
-        let guarded_from = self.once & f != 0;
-        let now = attacks(k, to, self.white, occ);
-        // The best new victim: more than the mover, or not guarded by them.
-        let new = now & !before & self.them_occ & !t;
-        let mut victim = 0;
-        for v in (0..5).rev() {
-            let hit = new & self.them[v];
-            if hit != 0 && (v > k || hit & !self.maps.all != 0) && !(v == 2 && k == 1 && hit & !self.maps.all == 0) {
-                victim = v as i16 + 1;
-                break;
-            }
-        }
-        let zone = ((now & self.zone).count_ones() as i16 - (before & self.zone).count_ones() as i16).clamp(-2, 3);
-        let dist = |a: usize| ((a & 7) as i16 - (self.king & 7) as i16).abs().max(((a >> 3) as i16 - (self.king >> 3) as i16).abs());
-        let rank = if self.white { to >> 3 } else { 7 - (to >> 3) } as i16;
-        let pawn = if k != 0 {
+        let lesser = [0, self.maps.pawn, self.maps.pawn, self.maps.minor, self.maps.rook, 0, 0, 0][k & 7];
+        b.kind = k as u8;
+        b.from_state = if lesser & f != 0 { 3 } else if self.maps.all & f == 0 { 0 } else if self.once & f != 0 { 1 } else { 2 };
+        let open = lesser & t == 0 && self.maps.all & t != 0;
+        b.to_state = if lesser & t != 0 { 3 } else if open { 1 } else { 0 };
+        b.dist = ((to & 7) as i32 - (self.king & 7) as i32).abs().max(((to >> 3) as i32 - (self.king >> 3) as i32).abs()) as u8;
+        b.others = (self.hanging & !f).count_ones().min(3) as u8;
+        b.pawn = if k != 0 {
             0
         } else {
+            let rank = if self.white { to >> 3 } else { 7 - (to >> 3) } as u8;
             let file = 0x0101_0101_0101_0101u64 << (to & 7);
             let span = file | (file & !0x8080_8080_8080_8080) << 1 | (file & !0x0101_0101_0101_0101) >> 1;
             let ahead = if self.white { if to >= 56 { 0 } else { !0u64 << ((to | 7) + 1) } } else { (1u64 << (to & !7)) - 1 };
             rank + if span & ahead & self.them[0] == 0 { 8 } else { 0 }
         };
+        (b.to, b.fr) = if self.white { (to as u8, from as u8) } else { (to as u8 ^ 56, from as u8 ^ 56) };
+        open
+    }
+
+    /// The facts that need what the piece attacks before and after the move.
+    #[inline(always)]
+    fn dear(&self, mv: Move, b: &mut MoveBins) {
+        let (from, to, k) = (mv.from() as usize, mv.to() as usize, b.kind as usize);
+        let (f, t) = (1u64 << from, 1u64 << to);
+        let before = attacks(k, from, self.white, self.occ);
+        let now = attacks(k, to, self.white, self.occ & !f | t);
+        if b.to_state == 1 {
+            let guarded = self.twice & t != 0 || (self.once & t != 0 && before & t == 0) || (k == 0 && self.once & t != 0);
+            b.to_state = 2 - guarded as u8;
+        }
+        // The best new victim: more than the mover, or not guarded by them.
+        let new = now & !before & self.them_occ & !t;
+        b.victim = 0;
+        if new != 0 {
+            for v in (0..5).rev() {
+                let hit = new & self.them[v];
+                if hit != 0 && (v > k || hit & !self.maps.all != 0) && !(v == 2 && k == 1 && hit & !self.maps.all == 0) {
+                    b.victim = v as u8 + 1;
+                    break;
+                }
+            }
+        }
+        b.zone = (((now & self.zone).count_ones() as i32 - (before & self.zone).count_ones() as i32).clamp(-2, 3) + 2) as u8;
         // What this move leaves behind: our pieces that it guarded and that are attacked.
         let left = before & !now & self.maps.all & (self.own[0] | self.own[1] | self.own[2] | self.own[3] | self.own[4]) & !f;
-        let left = (left & !self.twice != 0) as i16 + (left != 0) as i16;
-        // Another piece hangs and stays so?
-        let others = (self.hanging & !f).count_ones().min(3) as i16;
-        [k as i16, level(f, guarded_from), level(t, guarded_to), victim, zone, dist(to), dist(to) - dist(from), pawn, left, others, if self.white { to } else { to ^ 56 } as i16, if self.white { from } else { from ^ 56 } as i16]
+        b.left = (left & !self.twice != 0) as u8 + (left != 0) as u8;
+    }
+
+    /// Small whole numbers, one for each fact (for the logs).
+    #[allow(dead_code)]
+    pub(crate) fn of(&self, board: &Board, mv: Move) -> [i16; NF] {
+        let mut b = MoveBins::default();
+        self.cheap(board, mv, &mut b);
+        self.dear(mv, &mut b);
+        let dist = |a: usize| ((a & 7) as i16 - (self.king & 7) as i16).abs().max(((a >> 3) as i16 - (self.king >> 3) as i16).abs());
+        [b.kind as i16, b.from_state as i16, b.to_state as i16, b.victim as i16, b.zone as i16 - 2, b.dist as i16, b.dist as i16 - dist(mv.from() as usize), b.pawn as i16, b.left as i16, b.others as i16, b.to as i16, b.fr as i16]
     }
 }
 
@@ -136,7 +161,6 @@ pub(crate) struct MoveIn {
     pub(crate) hist: i32,
     pub(crate) cont: i32,
     pub(crate) cap: i32,
-    pub(crate) see: i32,
     pub(crate) check: bool,
     pub(crate) best: i32,
 }
@@ -163,6 +187,8 @@ pub(crate) struct NodeBins {
     hanging: u8,
     base: [u16; 32],
     fixed: i32,
+    /// The most the exchange can add for a quiet that wins nothing, by class and check; 0 = not worked out.
+    top: std::cell::Cell<[i16; 10]>,
 }
 const _: () = assert!(full::TERMS <= 32 && plain::TERMS <= 32);
 #[derive(Default)]
@@ -220,35 +246,46 @@ impl NodeBins {
         b
     }
 
-    /// Log odds that the move matters, plus the log of what it protects over what it costs, 1/64 nat.
+    /// Log odds that the move matters, plus the log of what it protects over what it costs, 1/64 nat;
+    /// or something under `floor` once it is clear that it ends there. `see` is asked only if needed.
     #[inline(always)]
-    pub(crate) fn mark(&self, m: &MoveIn, f: &[i16; NF], plain: bool) -> i32 {
-        let b = MoveBins {
+    pub(crate) fn mark(&self, facts: &NodeFacts, board: &Board, mv: Move, m: &MoveIn, plain: bool, floor: i32, see: impl FnOnce() -> i32) -> i32 {
+        let mut b = MoveBins {
             pos: bin(m.pos as i32, &PLACES),
             class: m.class as u8 - 1,
-            see: bin(m.see, &[-800, -450, -300, -200, -90, -1, 0, 1, 100, 300]),
             hist: bin(m.hist, &HIST),
             cont: bin(m.cont, &HIST),
-            cap: bin(m.cap, &[-8000, -3000, -800, 0, 1, 800, 3000, 8000]),
+            cap: if m.class <= 2 { bin(m.cap, &[-8000, -3000, -800, 0, 1, 800, 3000, 8000]) } else { 4 },
             check: m.check as u8,
             best: bin(m.best, &[-600, -350, -200, -120, -60, -25, -8]),
-            kind: f[0] as u8,
-            from_state: f[1] as u8,
-            to_state: f[2] as u8,
-            victim: f[3] as u8,
-            zone: (f[4] + 2) as u8,
-            dist: f[5] as u8,
-            pawn: f[7] as u8,
-            left: f[8] as u8,
-            others: f[9] as u8,
-            to: f[10] as u8,
-            fr: f[11] as u8,
+            ..Default::default()
         };
+        let steps = |x: i32| bin(x, &[-800, -450, -300, -200, -90, -1, 0, 1, 100, 300]);
         if plain {
-            plain::sum(self, &b) + plain::worth(self, &b)
-        } else {
-            full::sum(self, &b) + full::worth(self, &b)
+            b.see = steps(see());
+            return plain::cheap(self, &b) + plain::dear(self, &b) + plain::worth(self, &b);
         }
+        let open = facts.cheap(board, mv, &mut b);
+        let sure = full::cheap(self, &b) + full::worth(self, &b);
+        // A quiet that does not promote gains nothing by exchange: SEE is at most 0, and 0 between squares they do not attack.
+        let plain_quiet = m.class >= 3 && mv.promotion().is_none();
+        if plain_quiet {
+            let (k, c) = (b.kind as usize, b.check as usize);
+            let i = (b.class * 2 + b.check) as usize;
+            let mut top = self.top.get();
+            if top[i] == 0 {
+                top[i] = (0..8).map(|e| full::exchange(self, &MoveBins { see: e, class: b.class, check: b.check, ..Default::default() })).max().unwrap() as i16 | 1;
+                self.top.set(top);
+            }
+            let states = if open { full::states(k, b.from_state as usize, 1).max(full::states(k, b.from_state as usize, 2)) } else { full::states(k, b.from_state as usize, b.to_state as usize) };
+            let most = sure + top[i] as i32 + 1 + states + full::RISE[k * 2 + c] + full::LEFT[b.others as usize];
+            if most < floor {
+                return most;
+            }
+        }
+        facts.dear(mv, &mut b);
+        b.see = if plain_quiet && b.to_state == 0 && b.from_state == 0 { 7 } else { steps(see()) };
+        sure + full::dear(self, &b)
     }
 }
 

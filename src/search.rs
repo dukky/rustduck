@@ -2831,14 +2831,15 @@ fn negamax_body(
                 hist: quiet_history,
                 cont: quiet_continuation,
                 cap: if quiet { 0 } else { capture_history_score(engine, side, board, mv) },
-                // An ordinary quiet between two squares they do not attack loses nothing and wins nothing.
-                see: if quiet && mv.promotion().is_none() && picker.maps.all != 0 && picker.maps.all & (1 << mv.from() | 1 << mv.to()) == 0 { 0 } else { see(board, mv) },
                 check: check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv),
                 best: best.max(-20000) - alpha,
             };
-            debug_assert_eq!(m.see, see(board, mv));
-            let f = facts.of(board, mv);
-            let mut z = node.mark(&m, &f, guide_mode == 2);
+            let threshold = -guide::SKIP.load(Ordering::Relaxed) - guide::SLOPE.load(Ordering::Relaxed) * depth;
+            // The logs and the shuffled control want every mark to the end.
+            let floor = if guiding && guide_mode != 3 && !m.check { threshold } else { i32::MIN };
+            #[cfg(feature = "limit")]
+            let floor = if lab.as_ref().is_some_and(|x| x.log()) { i32::MIN } else { floor };
+            let mut z = node.mark(facts, board, mv, &m, guide_mode == 2, floor, || see(board, mv));
             if guide_mode == 3 {
                 z = search.deal.swap(depth, class, pos, z);
             }
@@ -2848,7 +2849,7 @@ fn negamax_body(
             }
             let mut low = false;
             if guiding
-                && z < -guide::SKIP.load(Ordering::Relaxed) - guide::SLOPE.load(Ordering::Relaxed) * depth
+                && z < threshold
                 && (!m.check || guide::CHECKS.load(Ordering::Relaxed) != 0)
             {
                 low = true;

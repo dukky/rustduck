@@ -23,17 +23,44 @@ pub(super) fn prepare(n: &mut NodeBins) {
     n.fixed = BIAS + CELLS[n.base[1] as usize] as i32 + CELLS[n.base[5] as usize] as i32 + CELLS[n.base[9] as usize] as i32;
 }
 
+/// The terms that need neither the exchange nor attack sets, and the node's own.
 #[inline(always)]
-pub(super) fn sum(n: &NodeBins, m: &MoveBins) -> i32 {
+pub(super) fn cheap(n: &NodeBins, m: &MoveBins) -> i32 {
     let at = |i: usize| CELLS[i] as i32;
     n.fixed
         + at(n.base[0] as usize + m.class as usize + m.pos as usize * 5)
-        + at(n.base[2] as usize + m.class as usize + m.see as usize * 5)
         + at(n.base[3] as usize + m.class as usize + m.hist as usize * 45)
         + at(n.base[4] as usize + m.class as usize + m.cont as usize * 45)
         + at(n.base[6] as usize + m.cap as usize * 9 + m.class as usize * 81)
+}
+
+/// The others.
+#[inline(always)]
+pub(super) fn dear(n: &NodeBins, m: &MoveBins) -> i32 {
+    let at = |i: usize| CELLS[i] as i32;
+    0
+        + at(n.base[2] as usize + m.class as usize + m.see as usize * 5)
         + at(n.base[7] as usize + m.see as usize + m.check as usize * 99)
         + at(n.base[8] as usize + m.see as usize)
+}
+
+/// The most that new victims and the king's squares can add, by kind and check; that unguarded friends can, by how many others hang.
+pub(super) const RISE: [i32; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+pub(super) const LEFT: [i32; 4] = [0, 0, 0, 0];
+pub(super) const STATES: usize = 0;
+/// Terms of the exchange alone.
+#[inline(always)]
+pub(super) fn exchange(n: &NodeBins, m: &MoveBins) -> i32 {
+    let at = |i: usize| CELLS[i] as i32;
+    0
+        + at(n.base[2] as usize + m.class as usize + m.see as usize * 5)
+        + at(n.base[7] as usize + m.see as usize + m.check as usize * 99)
+        + at(n.base[8] as usize + m.see as usize)
+}
+#[inline(always)]
+pub(super) fn states(kind: usize, from: usize, to: usize) -> i32 {
+    let _ = (kind, from, to);
+    0
 }
 
 /// Log of what an error costs at this depth over what the move costs, 1/64 nat.
