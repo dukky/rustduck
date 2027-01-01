@@ -32,3 +32,8 @@ For a gain of twice the cost, a gate that keeps the share s of K's gain may cost
 **Gate G:** static value + lately gained by this piece on this square (768 entries, learnt from every child valued) + margin over alpha. Counted on the bench positions against the plain K: margin 0 asks 0.052 a node and acts 177 times instead of 306 (58%); margin 30 asks 0.092 and acts 249 times (81%). Expected share of the gain: about 0.5 and 0.75, if all survivors count the same.
 So both lie near the price at twice the cost. Speed work has to come from not sorting the moves that the gate refuses.
 **Bar for the gated form:** fixed 25,000 nodes, all nodes counted, at least half of the plain form's gain; then on the clock at least +3 with the lower end above 0 before it is proposed as a patch.
+
+**The gate improved by counts, before any of its games (15:20 UTC):** captures no longer teach the table of gains. Against the plain K (306 rescues on the bench): margin 0 asks 0.030 a node and acts 146 times (48%), 15 asks 0.051 and acts 208 (68%), 30 asks 0.073 and acts 231 (75%). Before: 175, 217 and 239 rescues for 0.052, 0.070 and 0.091. By the price above: 3% of time for half, 5% for two thirds.
+The tables of `skip-guide-0101` keep 57% at 7% passed on their own set, at a tenth of the speed; not comparable one to one, but no reason to add them now.
+Games: margins 30, 15, 0 at 25,000 counted nodes on madrid; margin 15 on the clock (10+0.1) on OpenBench, 8,000 games. Review: two small faults in the sifting, both repaired, play with the switches off unchanged.
+R alone: +3.5 [-12.9, +19.9], 600 games: dropped as a part of its own unless the timed K leaves room for it.

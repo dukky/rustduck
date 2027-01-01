@@ -91,7 +91,7 @@ pub(crate) fn learn(engine: &mut EngineState, slot: usize, gain: i32) {
 /// The node just valued was reached by `mv` from a parent of value `before` (its mover's view).
 #[inline(always)]
 pub(crate) fn arrived(board: &Board, engine: &mut EngineState, mv: Option<Move>, before: i32, value: i32) {
-    if get(&KEEP) != 0 && before != NO_EVAL {
+    if get(&KEEP) != 0 && before != NO_EVAL && (board.halfmove_clock != 0 || mv.is_some_and(|m| board.squares[m.to() as usize].is_some_and(|p| p.kind == PieceType::Pawn))) {
         if let Some((mv, p)) = mv.and_then(|m| board.squares[m.to() as usize].map(|p| (m, p))) {
             learn(engine, (color_index(p.color) * 6 + crate::bitboard::kind_index(p.kind)) * 64 + mv.to() as usize, -value - before);
         }
