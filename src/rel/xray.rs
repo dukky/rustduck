@@ -330,24 +330,34 @@ impl Narrow {
     }
 }
 
-/// The sliders of `b`.
+/// What slides on diagonals in `b`, and on files and ranks.
 #[inline(always)]
-pub(super) fn sliders(b: &BoardBB) -> u64 {
-    (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k])
+pub(super) fn sliders(b: &BoardBB) -> [u64; 2] {
+    let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
+    [both(2) | both(4), both(3) | both(4)]
 }
 
 /// The triples of `old` that `new` lacks, and the reverse, to both ends of the lists that hold the relations', or
-/// into their own (`JOINED`). `all`: the sliders of both boards. `at`: where the two boards differ.
+/// into their own (`JOINED`). `now`: `new.sliders`. `at`: where the two boards differ.
 #[inline(always)]
-pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, all: u64, at: u64, flip: [usize; 2], l: &mut Lists) {
+pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, now: [u64; 2], at: u64, flip: [usize; 2], l: &mut Lists) {
     let (w, first) = x.at(rows);
+    // The sliders in line with a changed square, three in five.
+    let here = [0, 1].map(|i| old.sliders[i] | now[i]);
+    let (mut all, mut y) = ((here[0] | here[1]) & at, at);
+    while y != 0 {
+        let to = crate::bitboard::lines(y.trailing_zeros() as usize);
+        all |= to[0] & here[0] | to[1] & here[1];
+        y &= y - 1;
+    }
     let (first, turn) = (first as u64 * BOTH, (flip[0] as u64 | (flip[1] as u64) << 32) * WIDTH as u64);
     #[cfg(target_arch = "x86_64")]
     if super::fast::enabled() {
         // SAFETY: the CPU features were checked.
+        let n = l.n;
         unsafe { diff512(w, first, turn, old, new, all, at, l) };
         if JOINED {
-            return l.listed(rows);
+            return l.listed(rows, n);
         }
         for row in &l.through.row {
             row[LIST..LIST + l.through.n].iter().for_each(|&at| (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(unsafe { &*w.wrapping_add(at as usize + 64 * i) })));
@@ -381,7 +391,7 @@ fn diff_plain<const LINES: usize>(w: *const u8, first: u64, turn: u64, old: &See
 /// The CPU has what `F512` says.
 #[inline(always)]
 unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, turn: u64, old: &Seen, new: &Seen, all: u64, at: u64, l: &mut Lists) {
-    // At most eight a slider on either board.
+    // At most eight a slider on either board, and one place more is written to.
     const { assert!(!ON || AHEAD == LIST) };
     assert!(ON && l.n <= ROOM - LIST - 8);
     let base = if JOINED { l.n } else { 0 };
@@ -412,27 +422,26 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
             }
             n += 8;
         }
-        let (g, c) = (was.count_ones() as usize, is.count_ones() as usize);
         #[cfg(target_arch = "x86_64")]
         if F512 {
+            let (g, c) = (was.count_ones() as usize, is.count_ones() as usize);
             // SAFETY: as above.
             unsafe { numbers512(&boards, old, new, was, is, all, [first, turn], to.map(|t| [t.sub(gone + g), t.add(base + came)])) };
             (gone, came) = (gone + g, came + c);
             continue;
         }
-        // First those that went. One loop: how often it turns is hard enough to predict once.
-        for i in 0..g + c {
-            let went = i < g;
-            let bit = if went { was } else { is };
-            (was, is) = (was & was.wrapping_sub(1), if went { is } else { is & is.wrapping_sub(1) });
-            let (seen, occ) = (if went { old } else { new }, &boards.0[!went as usize]);
-            // SAFETY: as above; `bit` is not zero, as one of its bits is the one for this turn.
+        // One loop for what went and what came, mostly on the same rays: both worked out and written, and what there was counted.
+        let mut u = was | is;
+        while u != 0 {
+            let i = u.trailing_zeros() as usize;
+            u &= u - 1;
+            // SAFETY: as above; for a ray without a triple `number` gives some row.
             unsafe {
-                let row = number(seen, occ, &of, bit.trailing_zeros() as usize, first, turn);
+                let (off, on) = (number(old, &boards.0[0], &of, i, first, turn), number(new, &boards.0[1], &of, i, first, turn));
                 for p in 0..2 {
-                    let row = (row >> (32 * p)) as u32;
-                    *(if went { to[p].sub(gone + g) } else { to[p].add(base + came).wrapping_sub(g) }).wrapping_add(i) = row;
-                    // Also for those that went, which are near: a branch would cost more.
+                    let row = (on >> (32 * p)) as u32;
+                    *to[p].sub(gone + 1) = (off >> (32 * p)) as u32;
+                    *to[p].add(base + came) = row;
                     let row = w.wrapping_add(row as usize);
                     if JOINED {
                         prefetch::<0, LINES>(row);
@@ -440,9 +449,9 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
                         (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*row.wrapping_add(64 * i)));
                     }
                 }
+                (gone, came) = (gone + (was >> i & 1) as usize, came + (is >> i & 1) as usize);
             }
         }
-        (gone, came) = (gone + g, came + c);
     }
     if JOINED {
         (l.ahead, l.n) = (gone, l.n + came);
@@ -548,7 +557,7 @@ const BOTH: u64 = 1 << 32 | 1;
 /// Where the rows start, for both sides, of a triple of the board `occ` (`Boards`): bit `i` of the rays of the sliders `of`.
 ///
 /// # Safety
-/// There is one; `of` holds squares.
+/// `of` holds squares. Where there is no triple, it is the number of some row.
 #[inline(always)]
 unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64, turn: u64) -> u64 {
     // SAFETY: `i` is below 64; a ray with two pieces has both on the board, and codes are masked.
@@ -559,7 +568,7 @@ unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64
         let less = |x: u64| x & x.wrapping_sub(1);
         // Without the slider.
         let on = less(RAYS.get_unchecked(s).0.get_unchecked(d) & occ.get_unchecked(d));
-        let (b, t) = (on.trailing_zeros() as usize ^ back, less(on).trailing_zeros() as usize ^ back);
+        let (b, t) = (on.trailing_zeros() as usize & 63 ^ back, less(on).trailing_zeros() as usize & 63 ^ back);
         let part = |k: usize, s: usize| *PARTS[k].get_unchecked(seen.code(s));
         // No half overflows: the table is smaller than 4 GB.
         first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * (BOTH * WIDTH as u64) ^ turn)

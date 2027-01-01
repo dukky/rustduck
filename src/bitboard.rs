@@ -227,6 +227,13 @@ static SQUARES: [Square; 64] = {
     t
 };
 
+/// The diagonals, and the file and rank, through a square, without it.
+#[inline(always)]
+pub(crate) fn lines(sq: usize) -> [u64; 2] {
+    let l = &SQUARES[sq & 63];
+    [l.diag | l.anti, l.file | 0xFF << (sq & 56) & !(1 << sq)]
+}
+
 #[inline(always)]
 pub(crate) fn knight_attacks(sq: usize) -> u64 {
     SQUARES[sq].knight

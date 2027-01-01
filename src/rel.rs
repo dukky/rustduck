@@ -785,8 +785,8 @@ struct Seen {
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
     hot: hot::Facts,
-    /// Bishops, rooks and queens, for the same nets.
-    sliders: u64,
+    /// For nets with inputs through a blocker: what slides on diagonals, and on files and ranks.
+    sliders: [u64; 2],
 }
 
 // The facts of files and the sliders fit where there was padding.
@@ -805,7 +805,7 @@ impl Seen {
         }
     }
 
-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
+    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: [0; 2] };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -950,8 +950,9 @@ impl State {
         }
         if let (true, Some(x)) = (xray::ON, &rows.xray) {
             // Not read back from `new`: a load with its neighbours would wait for the store.
-            new.sliders = xray::sliders(b);
-            xray::diff(rows, x, old, new, old.sliders | xray::sliders(b), at, flip, l);
+            let now = xray::sliders(b);
+            new.sliders = now;
+            xray::diff(rows, x, old, new, now, at, flip, l);
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
@@ -973,7 +974,7 @@ impl State {
                     hot::join(seen, new, l);
                 }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
-                    xray::diff(rows, x, seen, new, seen.sliders | new.sliders, changed(seen, new), flip, l);
+                    xray::diff(rows, x, seen, new, new.sliders, changed(seen, new), flip, l);
                 }
                 unsafe {
                     l.apply(rows, p, sum, sum);
@@ -1002,24 +1003,15 @@ impl Lists {
         }
     }
 
-    /// `listed`, if no triples come behind the relations: then it is called once for both (`xray::diff`).
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    fn listed_unless_more(&mut self, rows: &Rows) {
-        if !(xray::ON && xray::JOINED && rows.xray.is_some()) {
-            self.listed(rows);
-        }
-    }
-
-    /// Once the vector code has found the rows: starts loading those to add. Those to subtract were added not long ago:
+    /// Once the vector code has found the rows: starts loading those to add, from place `from` on. Those to subtract were added not long ago:
     /// 98% of them are among the last 512 rows used, against 70% of the others.
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
-    fn listed(&mut self, rows: &Rows) {
+    fn listed(&mut self, rows: &Rows, from: usize) {
         assert!(self.gone <= self.n && self.n <= ROOM);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
-            row[AHEAD + self.gone..AHEAD + self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
+            row[AHEAD + from..AHEAD + self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
         }
     }
 }
@@ -1037,7 +1029,7 @@ fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
         unsafe { fast::find(b, old, at, new, flip, l) };
-        return l.listed_unless_more(rows);
+        return l.listed(rows, l.gone);
     }
     let _ = b;
     let untouched = copy_untouched(&old.att, &mut new.att, at);
@@ -1101,7 +1093,7 @@ fn differences(old: &Seen, new: &mut Seen, flip: [usize; 2], l: &mut Lists, rows
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
         unsafe { fast::differences(old, new, at, flip, l) };
-        return l.listed_unless_more(rows);
+        return l.listed(rows, l.gone);
     }
     differences_plain::<false>(old, new, at, old.occ | new.occ, flip, l, rows);
 }
