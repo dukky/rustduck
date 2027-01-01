@@ -35,8 +35,8 @@ pub(crate) const PAIRS: usize = MEN * (MEN - 1) / 2;
 struct Man {
     /// By colour and kind of the other man.
     with: [u64; 12],
-    /// His pairs with the kinds before.
-    before: [u16; 12],
+    /// His pairs with the kinds before; for his own kind less the men of it below him, who own their pairs with him.
+    before: [i16; 12],
     /// Number of his first pair.
     first: u32,
 }
@@ -69,6 +69,8 @@ pub(crate) struct Chosen {
     /// Rows, and which row of the file each is.
     pub(crate) n: usize,
     from: Vec<Option<u32>>,
+    #[cfg(test)]
+    ids: Vec<u32>,
 }
 
 /// The two men of pair number `q`.
@@ -236,9 +238,15 @@ impl Chosen {
             man.with[twelve(b)] |= 1 << (b % 64);
             men[b].with[twelve(a)] |= 1 << (a % 64);
         }
+        for men in &mut tables[0].men {
+            for (a, man) in men.iter_mut().enumerate().filter(|m| m.0 / 64 % 8 < 6) {
+                let own = a / 512 * 6 + a / 64 % 8;
+                man.before[own] -= (man.with[own] & !(!0 << (a % 64))).count_ones() as i16;
+            }
+        }
         // SAFETY: all-zero is valid.
         let rows = unsafe { if width == COLS { HugeBuf::<Line>::zeroed(0) } else { crate::nnue::head::hot_table::<Line>(n * width / 64) } };
-        Ok(Chosen { tables, width, rows, first, alone: false, stop: 0, n, from })
+        Ok(Chosen { tables, width, rows, first, alone: false, stop: 0, n, from, #[cfg(test)] ids: ids.to_vec() })
     }
 
     /// Writes the rows; `value(row, c)`: lane `c` of those that a row of the file feeds. `w`: the relations' table, if they
@@ -272,7 +280,7 @@ impl Chosen {
             let man = &*men.add(owner);
             let k = (other >> 6) - 2 * (other >> 9);
             let with = *man.with.get_unchecked(k);
-            man.first + *man.before.get_unchecked(k) as u32 + (with & !(!0 << (other & 63))).count_ones()
+            man.first.wrapping_add_signed(*man.before.get_unchecked(k) as i32) + (with & !(!0 << (other & 63))).count_ones()
         }
     }
 
@@ -459,6 +467,10 @@ impl Chosen {
             if on[0] {
                 // SAFETY: places of men.
                 out.push(2 * unsafe { Self::number(t.men[half].as_ptr(), place(a), place(c)) } as usize + p);
+                // The row of this very pair, not only the same one each time.
+                assert_eq!(self.from[out[out.len() - 1]], self.ids.binary_search(&(id as u32)).ok().map(|i| i as u32));
+            } else {
+                assert!(self.ids.binary_search(&(id as u32)).is_err());
             }
         }
         out

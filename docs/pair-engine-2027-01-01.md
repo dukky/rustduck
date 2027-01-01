@@ -96,8 +96,43 @@ Broadwell, AVX2, 60 positions from whole games, 30,000 nodes each, the same tree
 - No training needed: with all rows in units of 2 the sums fit 8 bits. Loss of the shipped net: val-g19 0.018481 to 0.018486, val-g13 0.017958 to 0.017959. Cut off at 127 instead: 0.018504, 0.017979.
 - **Time on AVX2: -0.3 [-0.9, +0.6]%, so no gain shown**, against 1.5 to 1.8 expected. That form had no doubling yet, and left the second relation out only when rows are numbered. Not timed with AVX-512 or on ARM.
 
+## Pairs without classes (evening, 18:45 to 20:00 UTC)
+
+The nets settled it: without classes nothing is lost at 256 columns (`net-pairs-0101`). Everything about classes, lines and blockers is gone from the code (it is in the history up to 5961bc41).
+What an update does now (`src/rel/chosen.rs`):
+
+1. The twelve boards in three registers. Men that came are taken off one by one, men that left put back: each time the AND with the man's block gives his partners. A pair of two that both moved counts once by itself.
+2. **No table of row numbers.** Each pair has an owner, and his rows lie in the order of their other men: a row is found from his block, which is near. White's and black's row lie side by side. This takes four copies of the rows.
+3. Nothing is kept for each position.
+
+**Time a node, 95%** (rows of zeros, the same tree, 60 game positions, 21 rounds, three processes at once):
+
+| List | Rows changed an evaluation, both sides | AVX2, Broadwell | AVX-512, Zen 5 |
+|---|---|---|---|
+| a copy of the base | | -0.4 [-1.1, +0.3] | +0.2 [-0.4, +0.9] |
+| one pair | 0 | **+3.8 [3.0, 4.6]** | **+4.0 [3.5, 4.8]** |
+| 19,522 pairs, 64 columns | 5.8 | **+9.1 [8.3, 9.7]** | **+10.8 [10.2, 11.4]** |
+| 97,000 pairs, 64 columns | 25.2 | +19.4 [18.5, 20.1] | +21.7 [20.9, 22.6] |
+| 19,522 pairs, 128 columns | 5.8 | +10.9 [10.1, 11.6] | +11.8 [11.2, 12.5] |
+| 19,522 pairs, 512 columns | 5.8 | +15.9 [15.0, 16.7] | +16.1 [15.3, 16.9] |
+
+By version, AVX2 / AVX-512, one pair and 19,522 pairs on 64 columns: 4.5 and 11.3 / 3.7 and 13.4; 4.1 and 11.7 / 4.6 and 15.2; 4.1 and 10.1 / 4.2 and 11.7; 3.8 and 9.1 / 4.0 and 10.8.
+The ranges cover one build and one run. Another agent saw one unchanged build differ by 4 points between two days' runs on this server, so steps of a point between versions are not proven.
+
+**Price for choosing, 64 columns, from these points:** about 6% + 0.55% a changed row, from 5 rows on; below that about 4% + 0.9 to 1.2% a row. The lists are random: a trained list should have more of its rows near.
+
+**A fault, found and mended.** The versions of 19:08 and 19:13 UTC gave a pair of two men of one kind and colour the row of another pair. The engine's test did not see it, because its definition used the same function to number rows; the comparison with the trainer's own numbers did.
+Now the test looks each row up by the pair's id, and fails if the mending is taken out. The timings above are of the faulty version: the same rows in number, other places, and one sign extension less.
+Checked after the mending: all tests on ARM; trainer's rows (`--ap-flat`) on 2,000 positions for three lists. **Not yet run after it:** AVX2 and AVX-512 tests (they passed before it, with the weaker definition).
+
+**What stalls** (counters, Zen 5): with one pair 346 instructions more (baseline 8,970 an evaluation), no more wrong branches. A quarter of the function's time is the first load of a moving man's block. With 5.8 rows: 692 instructions, 2.4 wrong branches and about 2 lines from L3, which are slow there (70 ns).
+Time for games does not fall with longer searches (400,000 nodes a position: the same).
+
 ## Where to go on
 
-1. Time the last version on france (`send.sh france v11`, then `A.sh v11 7`), after its tests with AVX2 and AVX-512; the parity tool `chosen::tests::agreement` again.
-2. If the fixed cost is still above 6%: find what stalls, not what counts, with the desktop's counters by address; then AVX-512 on nuremberg.
-3. `relations-once-0101`: time the real form; its AVX-512 list does not leave the second relation out yet, so **that branch is wrong on AVX-512 until then**. Then the note for the coordinator.
+1. Tests with AVX2 and AVX-512 after the mending; timing of that version once.
+2. Time the real lists of `net-pairs-0101` (2.5, 5, 10 and 20 changed rows): only they show how near the rows are.
+3. The fixed cost, 3.8 to 4.0% against a floor of about 2.5%: the first line of a moving man's block requested when the move is made (gained nothing with the older form); the function inlined, as it takes ten arguments; AVX-512 form of the AND and OR.
+4. Each row: one loop in place of two (partners, then rows), which saves a wrong branch and an item written and read.
+5. The net file: ids and rows behind the relations' (`3 * pair_id`, little-endian u32, rising, twins together), and the 16-bit room of the shared columns. Not begun; today lists come from files, in measuring builds only.
+6. `relations-once-0101`: no gain shown in any run on AVX2 (-0.1, -0.3, -0.2, -0.3, each ±0.7 to 1) or with AVX-512 on another server (-0.1 ± 0.7, but there the code does not leave the second relation out, so that says nothing). To close it cleanly: AVX-512 list, then one timing on Zen 5 and ARM. **Until then that branch is wrong on AVX-512.**
