@@ -1717,6 +1717,12 @@ fn diff_rows<'a, 'b, R: FtRow>(
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const NEAR_ROWS: usize = 4;
 
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn near() -> usize { head::kernels::knob(3) }
+#[cfg(target_arch = "aarch64")]
+fn near() -> usize { NEAR_ROWS }
+
 /// Whether refreshes near their entry leave it: not timed on AArch64.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
@@ -1748,7 +1754,7 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
 ) -> Option<(i64, bool)> {
     let mut buf = [[const { std::mem::MaybeUninit::uninit() }; 64]; 2];
     let (adds, subs) = diff_rows::<R>(net, persp, k, bb, &e.bb, &mut buf);
-    let keep = !spares_entries() || adds.len() + subs.len() > NEAR_ROWS;
+    let keep = !spares_entries() || adds.len() + subs.len() > if cfg!(target_arch = "x86_64") { near() } else { NEAR_ROWS };
     let to = match (keep, store) {
         (false, _) => head::Dest::Ply,
         (true, false) => head::Dest::Entry,
@@ -2131,7 +2137,7 @@ impl<L: Layout> NnueState<L> {
                 prefetch_row(row);
                 #[cfg(target_arch = "x86_64")]
                 if ROWS_LATE {
-                    prefetch_row_tail(row, 512);
+                    prefetch_row_tail(row, head::kernels::knob(2));
                 }
             }
         }

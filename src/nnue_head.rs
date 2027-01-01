@@ -1544,6 +1544,20 @@ pub(crate) mod kernels {
         unsafe { update_pw_body::<false, false, NA, NS, 0, T>(std::ptr::null_mut(), src, adds, subs, &OutW::ZERO, rel, x, base, nnz, n).1 }
     }
 
+    /// Measurement only: RUSTDUCK_KNOBS=a:b:c:d, read once. 0: blocks a walk of a refresh (0 = today's); 1: its look-ahead in bytes;
+    /// 2: bytes of each piece row requested at an evaluation; 3: rows up to which a refresh leaves its entry.
+    #[inline(always)]
+    pub(crate) fn knob(i: usize) -> usize {
+        static K: std::sync::OnceLock<[usize; 4]> = std::sync::OnceLock::new();
+        K.get_or_init(|| {
+            let mut k = [0, 256, 512, 4];
+            if let Ok(s) = crate::env_var("KNOBS") {
+                s.split(':').zip(&mut k).for_each(|(s, k)| *k = s.parse().unwrap());
+            }
+            k
+        })[i]
+    }
+
     /// Whether to spare multiplications and cache lines at the price of more
     /// bookkeeping: input chunks merged by four, finny entries and
     /// accumulators written only when they look needed, finny entries
@@ -1940,7 +1954,20 @@ pub(crate) mod kernels {
         // implies the features of the 512-bit kernel. (Paired rows are laid
         // out for the 256-bit one.)
         Some(unsafe {
-            if T::PAIR == 0 && pw512() == 2 && nnz_compress() {
+            if T::PAIR == 0 && pw512() == 2 && nnz_compress() && knob(0) != 0 {
+                const { assert!(H == 768 || H == 1024) };
+                match (H, knob(0)) {
+                    (768, 3) => refresh_wide512::<DOT, ACT, 3, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n),
+                    (1024, 4) => refresh_wide512::<DOT, ACT, 4, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n),
+                    _ => refresh_wide512::<DOT, ACT, 2, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n),
+                }
+            } else if T::PAIR != 0 && H == 768 && knob(0) == 3 {
+                if knob(1) == 384 {
+                    refresh_wide256::<DOT, ACT, 384, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n)
+                } else {
+                    refresh_wide256::<DOT, ACT, 192, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n)
+                }
+            } else if T::PAIR == 0 && pw512() == 2 && nnz_compress() {
                 refresh_pw512::<DOT, ACT, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n)
             } else {
                 refresh_pw256::<DOT, ACT, T>(acc, out, to, adds, subs, w, rel, x, base, nnz, n)
@@ -2127,6 +2154,122 @@ pub(crate) mod kernels {
         }
     }
 
+    /// `refresh_pw256` for paired rows with 192 lanes a walk over them: `H` = 768.
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    unsafe fn refresh_wide256<const DOT: bool, const ACT: bool, const AHEAD: usize, T: FtRow>(
+        acc: &mut [i16; H],
+        out: &mut [i16; H],
+        to: Dest,
+        adds: &[&T],
+        subs: &[&T],
+        w: &OutW,
+        rel: &Extra,
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        mut n: usize,
+    ) -> (i64, usize) {
+        // SAFETY: AVX2 is enabled; lane offsets are <= H - 16, a row holds
+        // H bytes, and x (when ACT) holds HALF bytes.
+        unsafe {
+            let lo = _mm256_setzero_si256();
+            let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
+            // For one destination the same lines are stored to twice: no
+            // second copy of the loop, and that costs next to nothing.
+            let (kept, out) = match to {
+                Dest::Both => (acc, out),
+                Dest::Entry => (acc, acc),
+                Dest::Ply => (out, out),
+            };
+            let mut sum = [lo; 4];
+            // Paired rows (`I8x4Pair`): one list of (added, subtracted) rows, the
+            // shorter side filled up with the zero row, so each walk is one loop.
+            let mut pairs = [std::mem::MaybeUninit::<[*const u8; 2]>::uninit(); 64];
+            let m = if T::PAIR != 0 { adds.len().max(subs.len()) } else { 0 };
+            assert!(m <= pairs.len());
+            for (k, p) in pairs[..m].iter_mut().enumerate() {
+                let row = |r: &[&T]| r.get(k).map_or_else(|| T::zero_row() as *const T, |&r| r as *const T) as *const u8;
+                for &r in p.write([row(adds), row(subs)]).iter() {
+                    // The lines the look-ahead below is too late for.
+                    for o in (0..AHEAD).step_by(64) {
+                        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(o) as *const i8);
+                    }
+                }
+            }
+            let pairs = std::slice::from_raw_parts(pairs.as_ptr().cast::<[*const u8; 2]>(), m);
+            let by4 = _mm256_set1_epi16(i16::from_le_bytes([4, -4i8 as u8]));
+            // The `$q`-th 32 bytes of a pair of rows, as `ftp::x86::pairs256`.
+            // Written out for each `$q`: as a loop it was unrolled in some
+            // builds and kept the sums in memory in others.
+            macro_rules! pair {
+                ($d:ident, $a:ident, $s:ident, $($q:literal)*) => {$(
+                    let a = _mm256_load_si256($a.add(32 * $q) as *const __m256i);
+                    let s = _mm256_load_si256($s.add(32 * $q) as *const __m256i);
+                    $d[2 * $q] = _mm256_add_epi16($d[2 * $q], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, s), by4));
+                    $d[2 * $q + 1] = _mm256_add_epi16($d[2 * $q + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, s), by4));
+                )*};
+            }
+            // 128 lanes (64 pairs) per walk over the rows: as many sums as fit
+            // the registers, so the row loops run as few times as possible.
+            assert!(H % 192 == 0 && T::PAIR != 0);
+            for i in (0..HALF).step_by(96) {
+                let mut d = [lo; 12];
+                if T::PAIR != 0 {
+                    for &[a, s] in pairs {
+                        // Ask for each row's lines two steps ahead: with a dozen
+                        // rows at once the hardware prefetcher keeps up on Zen 5
+                        // but not on Intel servers. Not past the row's end:
+                        // that would fetch lines of a row nobody asked for.
+                        if 2 * i + AHEAD < H {
+                            for r in [a, s] {
+                                _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + AHEAD) as *const i8);
+                                _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + AHEAD + 64) as *const i8);
+                                _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(2 * i + AHEAD + 128) as *const i8);
+                            }
+                        }
+                        let (a, s) = (a.add(2 * i), s.add(2 * i));
+                        pair!(d, a, s, 0 1 2 3 4 5);
+                    }
+                }
+                for j in 0..3 {
+                    let v: [__m256i; 4] = {
+                        let mut v = [lo; 4];
+                        for (k, v) in v.iter_mut().enumerate() {
+                            let (o, mut x) = (2 * i + 64 * j + 16 * k, d[4 * j + k]);
+                            if T::SHL2 {
+                                x = _mm256_slli_epi16::<2>(x);
+                            }
+                            *v = _mm256_add_epi16(x, _mm256_loadu_si256(acc.add(o) as *const __m256i));
+                            _mm256_storeu_si256(kept.add(o) as *mut __m256i, *v);
+                            _mm256_storeu_si256(out.add(o) as *mut __m256i, *v);
+                            if ACT && o < LANES {
+                                *v = _mm256_add_epi16(*v, _mm256_loadu_si256(rel.0.as_ptr().add(o) as *const __m256i));
+                            }
+                        }
+                        v
+                    };
+                    if ACT {
+                        activate256!(DOT, 0, v[0], v[1], v[2], v[3], w, x, i + 32 * j, sum);
+                    }
+                }
+            }
+            if ACT {
+                n = list_chunks(x, base, nnz, n);
+            }
+            let mut total = 0i64;
+            if ACT && DOT {
+                // Each i32 lane sums at most 4 * HALF / 32 products of <= 255^2 * 127.
+                for s in sum {
+                    let mut l = [0i32; 8];
+                    _mm256_storeu_si256(l.as_mut_ptr() as *mut __m256i, s);
+                    total += l.iter().map(|&v| v as i64).sum::<i64>();
+                }
+            }
+            (total, n)
+        }
+    }
+
     /// `refresh_pw_t` with 512-bit vectors (the CPUs of `update_pw512_vnni_c`,
     /// whose activation steps it repeats).
     #[allow(clippy::too_many_arguments)]
@@ -2224,6 +2367,127 @@ pub(crate) mod kernels {
                     _mm256_storeu_si256(nnz.as_mut_ptr().add(n) as *mut __m256i, _mm256_maskz_compress_epi16(keep, bw));
                     n += keep.count_ones() as usize;
                     bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
+                }
+            }
+            let mut total = 0i64;
+            if ACT && DOT {
+                for s in sum {
+                    total += _mm512_reduce_add_epi64(_mm512_add_epi64(
+                        _mm512_cvtepi32_epi64(_mm512_castsi512_si256(s)),
+                        _mm512_cvtepi32_epi64(_mm512_extracti64x4_epi64::<1>(s)),
+                    ));
+                }
+            }
+            (total, n)
+        }
+    }
+
+    /// `refresh_pw512` with `P` blocks of 128 lanes a walk over the rows (the CPUs of `update_pw512_vnni_c`,
+    /// whose activation steps it repeats).
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni,avx512vbmi2,avx512vl")]
+    unsafe fn refresh_wide512<const DOT: bool, const ACT: bool, const P: usize, T: FtRow>(
+        acc: &mut [i16; H],
+        out: &mut [i16; H],
+        to: Dest,
+        adds: &[&T],
+        subs: &[&T],
+        w: &OutW,
+        rel: &Extra,
+        x: &mut [u8],
+        base: usize,
+        nnz: &mut [u16; NNZ_BUF],
+        mut n: usize,
+    ) -> (i64, usize) {
+        // SAFETY: the features are enabled; lane offsets are <= H - 32, a
+        // row holds H bytes, and x (when ACT) holds HALF bytes.
+        unsafe {
+            let (lo, hi) = (_mm512_setzero_si512(), _mm512_set1_epi16(255));
+            let (acc, out) = (acc.as_mut_ptr(), out.as_mut_ptr());
+            let (kept, out) = match to {
+                Dest::Both => (acc, out),
+                Dest::Entry => (acc, acc),
+                Dest::Ply => (out, out),
+            };
+            let order = _mm512_set_epi64(7, 3, 5, 1, 6, 2, 4, 0);
+            let mut sum = [lo; 4];
+            let mut bw = _mm256_add_epi16(
+                _mm256_set1_epi16(base as i16),
+                _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+            );
+            macro_rules! wide {
+                ($r:expr, $o:expr) => {
+                    _mm512_cvtepi8_epi16(_mm256_loadu_si256((*$r as *const T as *const u8).add($o) as *const __m256i))
+                };
+            }
+            // Every row of a list: loops of a few rounds, 12 times each, which
+            // the compiler would unroll behind a branch on their length.
+            macro_rules! each {
+                ($rows:expr, $r:ident, $body:block) => {
+                    let (mut p, end) = ($rows.as_ptr(), $rows.as_ptr().add($rows.len()));
+                    while p != end {
+                        let $r = &*p;
+                        $body
+                        p = own_pointer(p.add(1));
+                    }
+                };
+            }
+            assert!(H / 128 % P == 0);
+            // Lanes of a block in the order of its sums.
+            const O: [usize; 4] = [0, 64, 32, 96];
+            for from in (0..HALF).step_by(64 * P) {
+                let mut all = [[lo; 4]; P];
+                each!(adds, r, {
+                    for g in 0..P {
+                        for k in 0..4 {
+                            all[g][k] = _mm512_add_epi16(all[g][k], wide!(r, 2 * from + 128 * g + O[k]));
+                        }
+                    }
+                });
+                each!(subs, r, {
+                    for g in 0..P {
+                        for k in 0..4 {
+                            all[g][k] = _mm512_sub_epi16(all[g][k], wide!(r, 2 * from + 128 * g + O[k]));
+                        }
+                    }
+                });
+                for g in 0..P {
+                let i = from + 64 * g;
+                let o = [2 * i, 2 * i + 64, 2 * i + 32, 2 * i + 96]; // `lane` order
+                let mut d = all[g];
+                for k in 0..4 {
+                    if T::SHL2 {
+                        d[k] = _mm512_slli_epi16::<2>(d[k]);
+                    }
+                    let mut v = _mm512_add_epi16(d[k], _mm512_loadu_si512(acc.add(o[k]) as *const __m512i));
+                    _mm512_storeu_si512(kept.add(o[k]) as *mut __m512i, v);
+                    _mm512_storeu_si512(out.add(o[k]) as *mut __m512i, v);
+                    if ACT {
+                        if o[k] < LANES {
+                            v = _mm512_add_epi16(v, _mm512_loadu_si512(rel.0.as_ptr().add(o[k]) as *const __m512i));
+                        }
+                        // As in `update_pw512`: no lower clamp for the second lanes.
+                        d[k] = _mm512_min_epi16(v, hi);
+                        if DOT || k < 2 {
+                            d[k] = _mm512_max_epi16(d[k], lo);
+                        }
+                        if DOT {
+                            let cw = _mm512_mullo_epi16(d[k], _mm512_loadu_si512(w.w.as_ptr().add(o[k]) as *const __m512i));
+                            sum[k] = _mm512_dpwssd_epi32(sum[k], cw, d[k]);
+                        }
+                    }
+                }
+                if ACT {
+                    let x0 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(d[0]), d[2]);
+                    let x1 = _mm512_mulhrs_epi16(_mm512_slli_epi16::<6>(d[1]), d[3]);
+                    let v = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(x0, x1));
+                    _mm512_storeu_si512(x.as_mut_ptr().add(i) as *mut __m512i, v);
+                    let keep = _mm512_test_epi32_mask(v, v);
+                    debug_assert!(n + 16 <= NNZ_BUF);
+                    _mm256_storeu_si256(nnz.as_mut_ptr().add(n) as *mut __m256i, _mm256_maskz_compress_epi16(keep, bw));
+                    n += keep.count_ones() as usize;
+                    bw = _mm256_add_epi16(bw, _mm256_set1_epi16(16));
+                }
                 }
             }
             let mut total = 0i64;
@@ -3393,6 +3657,77 @@ mod permute {
             std::fs::write(&o, &out).unwrap();
             eprintln!("wrote {o}");
         }
+    }
+
+    /// The kernels with everything in the nearest cache, ns an evaluation (both sides): what is left of their share of a
+    /// search is waiting for memory. 8-bit rows as on this CPU.
+    /// `cargo test --release kernel_floors -- --ignored --nocapture`
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore]
+    fn kernel_floors() {
+        use super::super::{FtRow, I8x4, I8x4Pair, ROW_PAIR32};
+        use super::{kernels, Dest, OutW, Scratch, CHUNKS};
+        let net = Network::embedded();
+        fn run<R: FtRow>(net: &Network) {
+            let fens = crate::uci::BENCH_FENS;
+            let accs: Vec<(Accumulator, usize)> = fens.iter().take(8).map(|f| {
+                let mut b = Board::new();
+                b.set_fen(f);
+                (net.refresh_with_relations(&b), super::super::bucket(b.bb.occ_all().count_ones()))
+            }).collect();
+            let rows: Vec<&R> = (0..8).map(|i| R::get(net, 40 * 768 + 70 * i + 8)).collect();
+            let (mut out, mut entry, mut sc) = ([0i16; H], accs[0].0.v[0], Scratch::new());
+            const N: usize = 200_000;
+            let hx = CHUNKS * 2;
+            let mut time = |name: &str, f: &mut dyn FnMut(&Accumulator, usize, &mut Scratch)| {
+                let mut best = f64::MAX;
+                for _ in 0..15 {
+                    let t = std::time::Instant::now();
+                    for k in 0..N / 15 {
+                        let (a, b) = &accs[k % accs.len()];
+                        f(a, *b, &mut sc);
+                    }
+                    best = best.min(t.elapsed().as_nanos() as f64 / (N / 15) as f64);
+                }
+                eprintln!("H {H} {name}: {best:.1} ns");
+            };
+            for store in [false, true] {
+                if !store && !kernels::has_unstored::<R>() {
+                    continue;
+                }
+                time(if store { "update, stored" } else { "update, not stored" }, &mut |a, _, s| {
+                    s.n = 0;
+                    for p in 0..2 {
+                        let (x, nnz) = (&mut s.x.0[p * hx..(p + 1) * hx], &mut s.nnz);
+                        s.n = if store {
+                            kernels::update_pw_t::<false, R>(&mut out, &a.v[p], &rows[p..p + 1], &rows[4 + p..5 + p], &OutW::ZERO, &Extra::ZERO, x, p * hx / 4, nnz, s.n).1
+                        } else {
+                            kernels::update_unstored::<R>(&a.v[p], &rows[p..p + 1], &rows[4 + p..5 + p], &Extra::ZERO, x, p * hx / 4, nnz, s.n)
+                        };
+                    }
+                });
+            }
+            time("refresh of one side, 3 rows in, 3 out", &mut |_, _, s| {
+                s.n = kernels::refresh_pw_t::<false, true, R>(&mut entry, &mut out, Dest::Both, &rows[..3], &rows[3..6], &OutW::ZERO, &Extra::ZERO, &mut s.x.0[..hx], 0, &mut s.nnz, 0).unwrap().1;
+            });
+            let head = net.head.as_ref().unwrap();
+            let mut f = 0.0;
+            let full: Vec<(Box<Scratch>, usize)> = accs.iter().map(|(a, b)| {
+                let mut s = Box::new(Scratch::new());
+                let n = kernels::activate(&a.v[0], &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
+                s.n = kernels::activate(&a.v[1], &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
+                (s, *b)
+            }).collect();
+            let mut k = 0;
+            time("sparse first layer and the rest", &mut |_, _, _| {
+                let (s, _) = &full[k % 8];
+                k += 1;
+                f += head.l1_rest(3, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n);
+            });
+            eprintln!("nonzero chunks {:.1} {f}", full.iter().map(|(s, _)| s.n as f64).sum::<f64>() / 8.0);
+        }
+        if net.ft_kind() == ROW_PAIR32 { run::<I8x4Pair<32>>(&net) } else { run::<I8x4>(&net) }
     }
 
     /// Microbench of the head's parts on real accumulators (ns per eval).
