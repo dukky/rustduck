@@ -46,3 +46,50 @@ Path = the value would depend on how the position was reached, which spoils the 
 | 34 | Products of our columns with theirs, beside products within one side | S | no new input; a relation between both sides' views | no |
 | 35 | Learned masks over 8 boards at once with VPTERNLOG and VPOPCNTQ | S | as 1 | no |
 | 36 | Best capture by exchange value | S | sequences on a square | no |
+
+## 2. What the other branches already say (read after the list)
+
+- **Where an input enters matters more than what it says.** Pawn pairs straight into the small layer (S) kept 21% of what the same pairs gain on columns (`pawn-speed-0101`, one seed): facts are worth most multiplied with where the pieces are.
+- Counts of attackers, king ring and mobility (`wide`) added nothing on top of the relations in 256-column nets (0.025628 against 0.025605 to 0.025753, one seed). So 1 to 3 start with low odds **in form S**. On columns they were never tried.
+- Named pawn facts into S (`nets-pawn-inputs`, 22 December): 78% of the gain of the first threat rows, on nets WITHOUT relations; cost 1.5% (AVX2) to 2.7%; parked.
+- Output heads by material on top of material bands: rejected. Castling and en passant inputs: dead on diagnostics (22 December). Our training records hold neither, so 12 to 14 cannot be trained with today's data at all.
+- Learned masks (35, and 1 in its general form) belong to `bet-destinations-1231`; lines through a blocker (4 to 6) to `xray-inputs-1230`; states of pieces (7) to `piece-states-1231`. Not repeated here.
+
+**The design that follows: hot rows (form M).** A few hundred rows at most, without king blocks, added to sums that are loaded at every evaluation anyway: the relations' 512 columns. 100 rows of 512 bytes are 50 KB and stay in L2; with 64 columns 300 rows are 20 KB. Nothing is loaded for a fact that did not change, and no new array of sums is read or written.
+Limit: 16-bit room. Today's bound on the relation columns is 30,674 of 32,767, so such rows need a tighter limit than 127, or the bound must be made exact.
+
+## 3. What is measured, and prices by estimate (nothing measured yet)
+
+About 10,000 cycles an evaluation on AVX2, search included (`docs/pawn-pairs.md`), so **1% = 100 cycles an evaluation**. Assumed: 5 cycles a line from L2, 11 from the shared cache; changes an evaluation are guesses until counted.
+
+| Arm | Facts | Rows, columns | Changes an evaluation | Estimate |
+|---|---|---|---|---|
+| `files-M` | per file, for each side: passed pawn, isolated, doubled, no pawn; and a pair of blocked pawns. 9 by 8 | 72 x 512 | 0.8 | 1.0% |
+| `files-S` | the same | 72 x 16 | rebuilt | 0.6% |
+| `king-M` | for each king: squares round it that are attacked (0 to 8), attacked and not covered (0 to 8), queen reach among pawns only (16 steps), a safe check by knight, bishop, rook, queen | 76 x 512 | 2 | 2.2% |
+| `mob-M` | squares reached by each knight, bishop, rook, queen, not own, not covered by pawns | 256 x 512 | 4 | 4%; 1.2% on 64 columns |
+| `all-S` | files, king, mobility, loose pieces by kind | 444 x 16 | rebuilt | 2% |
+| `ctrl-M64` | each square: covered by own pawns, by theirs; attacked by pieces of one side only, the other only, both | 320 x 64 | 12 | 2% |
+| `wings-H` | second set of heads when the kings stand on different halves | 16 heads | | 0 to 1% |
+| `rams-H` | second set of heads with two or more blocked pawn pairs | 16 heads | | 0 to 1% |
+| calibration | no relations; relations (base); base + pawn pairs; base + through-blocker rows | | | known |
+
+AVX-512 makes finding the facts faster (rotates, VPTERNLOG, VPOPCNTQ), not the lines; all facts are exact bit operations, so the value is the same on AVX2 and NEON.
+
+## 4. Instrument and bars (fixed 1 January, before any result)
+
+**Nets:** `tools/nnue-trainer` from `pawn-speed-0101`, 128 columns, relations on half of them, head as in the engine, from nothing; same data, order, seed and steps in every arm; at least 2 seeds at first, 4 for whatever is recommended or closed. The best one or two again at 256 columns. Judged on val-g13 (never trained on) by the quantised loss at the end.
+**Error bars:** the differences arm less base, paired by seed; their spread over seeds pooled over all arms; 95%.
+**Scale:** Elo at equal nodes = 16.1 x (gain of the arm / gain of pawn pairs in the same nets). Checked with the through-blocker rows, which played +9.2, and the relations, +79.9. A factor of 2 either way is to be expected, and small nets favour facts that are quick to learn.
+**On the clock:** that less 1.1 a percent of time, measured in the engine on AVX2.
+
+**The instrument can see** if (a) relations beat no relations by at least 3%; (b) pawn pairs beat the base with the interval above 0; (c) a planted effect on the target, made from the `files` facts and sized like the pawn pairs' gain, is found to at least half by `files-M` and not by its shuffled twin. If (a) or (b) fails, only prices and designs are reported.
+**Control for every arm that gains:** the same facts taken from another position with the same number of pieces. Its gain is taken off the arm's.
+
+| Verdict | Rule |
+|---|---|
+| **PASS**, recommended for a 1/10 arm on the card | gain at least a third of the pawn pairs' (about +5 at equal nodes), lower end above a sixth, above its control; measured cost under 2%; sum above 0 on the clock |
+| **CLOSED** | upper end of the gain below a tenth of the pawn pairs' (under +2 at equal nodes), and the instrument can see |
+| **MARGINAL** | everything else; described as a candidate for a bundle |
+
+**Expected (guesses):** `files-M` passes with 35%; `ctrl-M64` 15%; `king-M` 12%; `mob-M` 10%; heads 7% each; the S forms 5%.
