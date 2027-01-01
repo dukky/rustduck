@@ -11,7 +11,7 @@ def args(a):
     assert parts[0] == 'base', a
     o += R
     for p in parts[1:]:
-        if p == 's8': continue  # less related data: see `cmd`
+        if p in ('s3', 's8'): continue  # less related data: see `cmd`
         if re.fullmatch(r'ap\d+', p): o += ['--ap', p[2:]]
         elif p == 'sh': o += ['--ap-shared']
         elif re.fullmatch(r'k\d+', p): o += ['--ap-ridge', str(10 ** int(p[1:]))]
@@ -30,7 +30,7 @@ for a in arms:
     for s in seeds:
         if (a, str(s), str(h), str(em)) in done: continue
         name = f"{a.replace('/', '_').replace(':', '-')}-s{s}-h{h}-{em}"; net = f'nets/{name}.bin'; last = net[:-4] + '.e1.bin'; t0 = time.time(); A = args(a)
-        cmd = [T, 'train', *(['--data', D + '/train8', '--stream-stride', '8'] if 's8' in a.split('+') else ['--data', D + '/train']), '--out', net, '--hidden', str(h), '--buckets', '8', '--king-buckets', 'kb8m', '--factorise', '--head', 'pairwise-skip', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
+        cmd = [T, 'train', *next((['--data', f'{D}/train{k}', '--stream-stride', k] for k in '38' if 's' + k in a.split('+')), ['--data', D + '/train']), '--out', net, '--hidden', str(h), '--buckets', '8', '--king-buckets', 'kb8m', '--factorise', '--head', 'pairwise-skip', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
                '--lr', '1e-3', '--lr-end', '1e-5', '--lambda', '0.5', '--wdl-skip', '4', '--seed', str(s), '--threads', N, '--shuffle-buffer', '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null'] + A
         with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
         if r.returncode: print('FAILED', a, s, open(net + '.log').read()[-500:], flush=True); continue
