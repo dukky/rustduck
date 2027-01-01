@@ -2,7 +2,7 @@
 # fetch.sh LOG, on the Mac: streams slices from the desktop straight to nuremberg (nothing is stored here), once, while the card trains. Terms of the coordinator, 1 January 14:45 UTC:
 # pf-s2 trains steadily; 8 MB/s; stop at the first reading below 85% of its speed or any error; 15 minutes at most. slice.py keeps to them on the desktop itself.
 V="$HOME/rustduck-data/vssh nuremberg"; D=$HOME/rustduck-data/dssh; R=/home/andreas/rustduck-data; S=$(base64 < "$(dirname "$0")/slice.py" | tr -d '\n'); LOG=$1
-L=$($D "grep -oE '[0-9.]+M pos/s .last' $LOG | tail -4 | cut -dM -f1 | tr '\n' ' '"); RATE=$(python3 -c "import sys; v=[float(x) for x in sys.argv[1].split()]; print(sorted(v)[1] if len(v)==4 and min(v)>0.95*max(v) else 0)" "$L")
+L=$($D "grep -oE '[0-9.]+M pos/s .last' $LOG | tail -10 | cut -dM -f1 | tr '\n' ' '"); RATE=$(python3 -c "import sys; v=[float(x) for x in sys.argv[1].split()]; m=sorted(v)[len(v)//2]; print(m if len(v)==10 and min(v)>0.85*m else 0)" "$L")
 echo "card before: $L-> $RATE"; [ "$RATE" != 0 ] || { echo "not steady: nothing copied"; exit 1; }
 END=$(( $(date +%s) + 900 )); $V 'mkdir -p ~/netpairs/data/train8'
 $D "echo $S | base64 -d > /dev/shm/slice-np.py"
