@@ -255,11 +255,40 @@ struct Lists {
     pow3: [u16; 256],
     pow: [u64; 504],
     masks: Masks,
+    /// What `find` puts above a line's bits: 0 for files, 4 for ranks, 8 and its length less 3 for diagonals; and for ranks the
+    /// bits of the kings' halves that count.
+    class: [u8; N],
+    rank: [u8; N],
     keep: [u8; 6561],
     /// The number in the high half, both rows in the low one; 0: none.
     front: [u64; 1 << FRONT],
     back: [u64; 1 << BACK],
 }
+/// Bits of `find`'s description of a line: four times eight squares and its class.
+const WHAT: u32 = 36;
+/// An odd number: multiplied with it, descriptions are shuffled without loss, so place and rest say exactly which one it is.
+const SPREAD: u64 = 0xB_58A7_1C4D;
+/// Places for descriptions met lately, each with both rows: 32 KB.
+const MEMO: u32 = 12;
+
+/// The bits of `x` that are in `mask`, moved together.
+#[inline(always)]
+fn bits_of(x: u64, mask: u64) -> u64 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "bmi2"))]
+    // SAFETY: BMI2 is enabled for the whole build.
+    return unsafe { std::arch::x86_64::_pext_u64(x, mask) };
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "bmi2")))]
+    {
+        let (mut out, mut m, mut i) = (0, mask, 0);
+        while m != 0 {
+            out |= (x >> m.trailing_zeros() & 1) << i;
+            m &= m - 1;
+            i += 1;
+        }
+        out
+    }
+}
+
 #[repr(C, align(32))]
 #[derive(Clone, Copy)]
 struct Masks([u64; 40]);
@@ -298,6 +327,8 @@ fn other_side(key: u32) -> u32 {
 
 /// What an evaluation changes: both sides' rows out and in, and how many.
 pub(super) struct List {
+    /// What was worked out lately: the rest of a description, its rows.
+    seen: HugeBuf<u64>,
     of: [[u32; 2]; N + 4],
     n: usize,
 }
@@ -311,6 +342,8 @@ impl Table {
         let (w, mut all) = unsafe { (crate::nnue::head::hot_table::<Line>((keys.len() + 2) * W / 64), crate::nnue::head::hot_table::<Lists>(1)) };
         let t = &mut all[0];
         (t.shapes, t.through, t.pow3, t.pow, t.keep) = (SHAPES, THROUGH, POW3, POW, KEEP);
+        t.class = std::array::from_fn(|i| if i < 8 { 0 } else if i < 16 { 4 } else { 5 + SHAPES[i].len });
+        t.rank = std::array::from_fn(|i| if (8..16).contains(&i) { 3 } else { 0 });
         t.masks = Masks(std::array::from_fn(|i| if i < N { SHAPES[i].mask } else { 0 }));
         let mut done = std::collections::HashSet::new();
         for &k in &keys {
@@ -352,6 +385,26 @@ impl Table {
     fn lists(&self) -> &Lists {
         // SAFETY: made with at least one.
         unsafe { self.t.get_unchecked(0) }
+    }
+
+    /// Both rows of a line, from the bits that `find` takes from it.
+    #[inline(never)]
+    fn worked_out(&self, what: u64) -> u32 {
+        if what == 0 {
+            return 0;
+        }
+        let t = self.lists();
+        let class = (what >> 32) as usize;
+        // Files, ranks by the kings' halves, diagonals by length: a line of that kind.
+        let (i, turn) = if class == 0 { (0, 0) } else if class >= 8 { (t.class.iter().position(|&c| c as usize == class).unwrap(), 0) } else { (8, class & 3) };
+        let (s, mirror) = (&t.shapes[i], [turn & 1, turn >> 1]);
+        let [men, white, sl, king] = [0, 8, 16, 24].map(|n| (what >> n & 255) as usize);
+        let keep = t.keep[(t.pow3[men] + t.pow3[sl]) as usize] as usize;
+        let pow = |x: usize| t.pow[s.pow as usize + x];
+        // White's men 1, others 2, sliders 2 more, kings 4 more.
+        let sum = pow(men & keep) + pow(men & !white & keep) + 2 * pow(sl) + 4 * pow(king & keep);
+        let number = (sum >> if i == 8 && mirror[0] == 1 { 32 } else { 0 }) as u32 + s.base + if i == 8 && mirror[0] != mirror[1] { s.apart } else { 0 };
+        self.rows(number)
     }
 
     /// Both rows of a line from white's number.
@@ -406,25 +459,24 @@ impl Table {
         let is = with_slider(&t.masks, sliders);
         new.lines = old.lines;
         new.lines.on.iter_mut().for_each(|x| *x = is);
-        let apart = ((new.mirror[0] != new.mirror[1]) as u32).wrapping_neg();
+        let turn = new.mirror[0] as u64 | (new.mirror[1] as u64) << 1;
         let mut n = 0;
         let mut x = touched & (is | old.lines.on.iter().fold(0, |a, x| a | x));
         while x != 0 {
             let i = x.trailing_zeros() as usize;
             x &= x - 1;
-            let s = &t.shapes[i];
-            // SAFETY: at most `len` bits, and `pow` is where the table for this length starts; `POW3` of men and of some of them is at most 6560.
-            let key = unsafe {
-                let on = |x: u64| ((x & s.mask).wrapping_mul(s.mult) >> s.shift) as usize;
-                let (men, sl) = (on(men), on(sliders[s.diagonal as usize]));
-                let keep = *t.keep.get_unchecked((*t.pow3.get_unchecked(men) + *t.pow3.get_unchecked(sl)) as usize) as usize;
-                let pow = |x: usize| *t.pow.get_unchecked(s.pow as usize + x);
-                // Own men 1, others 2, sliders 2 more, kings 4 more.
-                let others = pow(on(b.occ[1]) & keep) + 2 * pow(on(kings) & keep) + pow(sl);
-                ((pow(men & keep) + others + pow(sl) + 2 * pow(on(kings) & keep)) >> s.turn[new.mirror[0] as usize]) as u32 + s.base + (s.apart & apart)
-            };
-            // Number 0, an empty line, stands for a line without a slider; its place in front is kept free, which reads as no rows.
-            let rows = self.rows(key & ((is >> i & 1) as u32).wrapping_neg());
+            // Its squares from the lowest on, as bits: all men, white's, sliders along it, kings; above them what kind of line it is.
+            let mask = t.masks.0[i];
+            let on = |x: u64| bits_of(x, mask);
+            let what = on(men) | on(b.occ[0]) << 8 | on(sliders[(i >= 16) as usize]) << 16 | on(kings) << 24 | (t.class[i] as u64 | turn & t.rank[i] as u64) << 32;
+            // A line without a slider: number 0, which has no rows and finds place 0 as it was made.
+            let what = what & (is >> i & 1).wrapping_neg();
+            let h = what.wrapping_mul(SPREAD) & ((1 << WHAT) - 1);
+            let seen = &mut list.seen[(h >> (WHAT - MEMO)) as usize];
+            if *seen >> 32 != h & ((1 << (WHAT - MEMO)) - 1) {
+                *seen = (h & ((1 << (WHAT - MEMO)) - 1)) << 32 | self.worked_out(what) as u64;
+            }
+            let rows = *seen as u32;
             let kept = &mut new.lines.row[i];
             list.of[n] = [*kept, rows];
             *kept = rows;
@@ -512,7 +564,13 @@ impl Table {
     }
 }
 impl List {
-    pub(super) const EMPTY: List = List { of: [[0; 2]; N + 4], n: 0 };
+    pub(super) fn new() -> List {
+        // SAFETY: all-zero is valid.
+        let mut seen = unsafe { if ON { crate::nnue::head::hot_table::<u64>(1 << MEMO) } else { HugeBuf::zeroed(0) } };
+        // Place 0 holds description 0, which has no rows; the others nothing, as no rest has so many bits.
+        seen.iter_mut().skip(1).for_each(|x| *x = !0);
+        List { seen, of: [[0; 2]; N + 4], n: 0 }
+    }
 }
 
 /// Which lines have a slider along them.

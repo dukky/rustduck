@@ -823,7 +823,7 @@ const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY, lines: lines::List::EMPTY })
+        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY, lines: lines::List::new() })
     }
 }
 
