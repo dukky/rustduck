@@ -1,6 +1,6 @@
 //! The price of whole lines as inputs (docs/lines-2027-01-01.md): an evaluation finds the patterns on the ranks, files and
 //! diagonals that changed and adds their rows, all zero, to the first 64 lanes of the relations' sums. Only in builds with
-//! `LINES=1` (`LINES=2`: the numbers of the rows are found and nothing is added); with `LINES_RANDOM` rows of small numbers, for the tests.
+//! `LINES=1` (`LINES=2`: the numbers of the rows are found and nothing is added; 3: nothing is done, only the room is there); with `LINES_RANDOM` rows of small numbers, for the tests.
 //!
 //! A line with a slider moving along it has a row, one line of the cache, chosen by the men on it: empty, own or other man, own
 //! or other slider along the line, own or other king; only sliders and the first two men on each side of each of them
@@ -354,8 +354,11 @@ impl Table {
     }
 
     /// Fills `new.lines` from `old`'s and the squares `at` on which the two boards differ, and `list` with the rows that go and come.
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn find(&self, b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, list: &mut List) {
+        if FORM == 3 {
+            return;
+        }
         // Four squares without a branch: 64, for none, has no lines.
         let mut touched = 0u64;
         let mut x = at;
@@ -415,6 +418,9 @@ impl Table {
     #[inline(always)]
     pub(super) unsafe fn step(&self, list: &mut List, p: usize, sum: *mut Extra) {
         // In fours, so that the loop's end is more often foreseen: filled up with the row of nothing for itself.
+        if FORM == 3 {
+            return;
+        }
         let n = list.n;
         list.of[n..n + 4].fill([0; 2]);
         let of = &list.of[..n.next_multiple_of(4)];
