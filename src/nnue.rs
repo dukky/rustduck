@@ -1999,7 +1999,7 @@ impl<L: Layout> NnueState<L> {
         let m = &self.stack.get_mut()[self.top];
         m.strangers.set(0);
         if let (Some(rows), false) = (&self.net.rel, m.related.get()) {
-            self.rel.get_mut().update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
+            self.rel.get_mut().update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0), || ());
             m.related.set(true);
         }
     }
@@ -2136,7 +2136,12 @@ impl<L: Layout> NnueState<L> {
                 let row = rows.wrapping_add(d.row(pi, i, k) * stride);
                 prefetch_row(row);
                 #[cfg(target_arch = "x86_64")]
-                if ROWS_LATE {
+                if ROWS_LATE && knob_when() == 2 {
+                    for i in (PREFETCH_BYTES..head::kernels::knob(2)).step_by(64) {
+                        // SAFETY: a hint.
+                        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>(row.wrapping_add(i) as *const i8) };
+                    }
+                } else if ROWS_LATE {
                     prefetch_row_tail(row, head::kernels::knob(2));
                 }
             }
@@ -2196,10 +2201,15 @@ impl<L: Layout> NnueState<L> {
             let stack = self.stack.borrow();
             let m = &stack[self.top];
             if !m.related.get() {
-                if ROWS_LATE {
+                let when = knob_when();
+                if ROWS_LATE && when != 1 {
                     self.prefetch_pending();
                 }
-                rel.update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
+                rel.update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0), || {
+                    if ROWS_LATE && when == 1 {
+                        self.prefetch_pending();
+                    }
+                });
                 m.related.set(true);
                 if self.top > 0 && m.known != Some(self.top - 1) {
                     let below = &stack[self.top - 1].strangers;
@@ -2289,6 +2299,15 @@ impl<L: Layout> NnueState<L> {
             }
         }
     }
+}
+
+/// Measurement: 1 = the pieces' rows are requested after the relations are numbered, 2 = into the second-level cache.
+#[inline(always)]
+fn knob_when() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    return head::kernels::knob(1);
+    #[cfg(not(target_arch = "x86_64"))]
+    0
 }
 
 /// Both perspectives, as bits (`Slot::valid`, `pis` of `apply_delta_with`).

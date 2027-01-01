@@ -685,7 +685,7 @@ impl State {
     /// Works out ply `top`, whose board is `b`. `known`: the last ply below it whose sums are those of its board, if
     /// any. `mirror`: whether each perspective's king is on files e-h.
     #[inline(never)]
-    pub(crate) fn update(&mut self, rows: &Rows, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2]) {
+    pub(crate) fn update(&mut self, rows: &Rows, b: &BoardBB, squares: &[Option<Piece>; 64], top: usize, known: Option<usize>, mirror: [bool; 2], found: impl FnOnce()) {
         // One more than there are plies: `base` looks at the one above, too.
         if top + 1 >= self.plies.len() {
             self.grow(2 * (top + 2));
@@ -712,6 +712,7 @@ impl State {
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
+        found();
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             for p in 0..2 {
@@ -1607,7 +1608,7 @@ mod tests {
             known[top + 1..].fill(None);
             let below = (0..top).rev().find_map(|k| known[k]);
             let mirror = [0, 1].map(|p| b.bb.pieces[p][5].trailing_zeros() & 7 >= 4);
-            state.update(&rows, &b.bb, &b.squares, top, below, mirror);
+            state.update(&rows, &b.bb, &b.squares, top, below, mirror, || ());
             known[top] = Some(top);
             let want = from_scratch(&rows, &b);
             for p in 0..2 {
