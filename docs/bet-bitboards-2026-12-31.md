@@ -3,7 +3,7 @@
 ## Answer (1 January 2027, 07:50 UTC)
 **No leap. Sixteen uses got a first test; circuits often know a little that the engine's cheap signals do not, but none turned that into clear Elo. The one thing that plays better is something simpler, which a control found: today's move order lacks a fixed preference for squares by kind of piece, worth about +6 at 25,000 nodes a move.**
 
-Data: 12,000 games of our own, one 100,000-node search each, decisions logged with their truth from a private search. Information = loss taken off beyond trees on all cheap signals, held-out games, 95% by game. Planted gates were found (86 to 109%) and shuffled literals gave about nothing, except where said.
+Data: 12,000 games of our own, one 100,000-node search each, decisions logged with their truth from a private search. Information = loss taken off beyond trees on all cheap signals, held-out games, 95% by game. Planted gates were found (86% or more) and shuffled literals gave about nothing, except where said.
 
 | use | circuits beyond Cheap | all literals in trees | the use's own number | verdict |
 |---|---|---|---|---|
@@ -13,7 +13,7 @@ Data: 12,000 games of our own, one 100,000-node search each, decisions logged wi
 | 4 first guess for an empty history entry | +1.8% [0.8, 2.7] | +2.9% [1.9, 3.8] | | marginal; became the square preference |
 | 5 captures in quiescence | +5.9% [5.6, 6.1] | +8.1% | droppable at 1% lost 24.9 to 28.0%; played -10.8 [-30, +8], -8.5 [-27, +10] | passes offline, no gain seen in play |
 | 6 policy | +5.6% [5.4, 5.9] | +8.0% | right first time 18.7 to 21.8%, 23.8% at most | closed as a replacement for the net (not compared on the same positions) |
-| 7 quiet killer blow | +1.0% [0.7, 1.1] | +2.1% [1.7, 2.5] | 10% of nodes hold 14.8% of it at most | marginal, weak |
+| 7 quiet killer blow | +1.0% [0.7, 1.1] | +2.1% [1.7, 2.5] | the likeliest 10% of nodes hold 13% of the possible gain, with cheap signals 11% | marginal, weak |
 | 8 static cut safe? | +2.8% [2.1, 3.4] (24 gates) | +2.3% | | marginal |
 | 9 quiet enough to stand pat | +20% [18, 22] | +5% (counts only) | droppable at 1% lost 10 to 23% | passes offline; listing captures is 8% of all time, so at most about 1% speed; not played |
 | 10 verdict turns two plies later | +0.1% [-0.1, +0.3] | -0.8% | played +0.8 and -13 | **closed** |
@@ -44,9 +44,9 @@ Data: 12,000 games of our own, one 100,000-node search each, decisions logged wi
 
 **Price of the written-out order circuit** (32 gates, 43 additions, both sides' attack sets included): 54 to 84 ns with AVX-512, 71 to 130 ns with AVX2 on the same chip; adding a weight to the scores of 64 squares is one instruction with AVX-512. Needed at about a tenth of the nodes, so about 1% of time by calculation. The measurement inside the engine was spoiled when the games worker started again and settles nothing.
 
-**How circuits were best found:** choosing gates one by one beat gates trained by gradient (64 gates: 2.6% against 1.5%; 384 + 192 soft gates as trained 1.7%). Families of eight (same table, eight lanes) give per instruction more than free gates (8 instructions: 1.1 against 1.35% for order with 8 weights each, but 12.6 against 14.6% for 9 and 5.5 against 3.2% for 11), per answer less.
+**How circuits were best found:** choosing gates one by one beat gates trained by gradient (64 gates: 2.6% against 1.5%; 384 + 192 soft gates as trained 1.7%). Eight families of eight (same table, eight lanes, 64 answers) did no better than eight free gates: 1.1 against 1.35% for 1, 12.6 against 14.6% for 9, but 5.5 against 3.2% for 11. So there is no case for the families.
 
-**For bet 5 and the inputs through one blocker:** the gates that explain the net's remaining error on quiet nodes are a man of ours standing between our line piece and their king or queen (a discovered attack in hand), and a passed pawn whose way is blocked by a pinned man. Both are facts "through a blocker".
+**For bet 5 and the inputs through one blocker:** the gates that explain the net's remaining error on quiet nodes are a man of ours standing between our line piece and their king or queen (a discovered attack in hand), a man of theirs pinned to the king, and a passed pawn on the sixth rank. The first two are facts "through a blocker".
 
 **What deserves more:** the table in the next bundle (no agent needed). The filter before the net: one server-day, timed games, odds 15% of +3. Use 26, rules changed at random and judged by games on the card, was not killed and is the right answer to tonight's lesson: every offline label misled us again, and a control beat the thing it controlled. No card night for anything else here.
 
