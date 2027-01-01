@@ -2,6 +2,36 @@
 
 Research branch `limit-test-0101`, never merged. Hooks in `src/limit.rs` (cargo feature `limit`; without it the engine is main, bench 134095), tools in `research/limit-test-0101/`.
 
+## Answer (1 January, 14:10 UTC; games stopped early, the server was needed)
+**Between the bars.** Perfect yes/no answers on every move, in today's rule forms, are worth 1.7 times the nodes [1.5, 2.0] at 5,000 nodes a move; at the plausible accuracy 1.4 times [1.3, 1.6]. Nearly all of the latter comes with one decision: which moves to skip, and which pruned moves to keep.
+
+| arm, 5,000 counted nodes, against the plain engine | games | Elo, 95% by pair | times the nodes |
+|---|---|---|---|
+| (a) hindsight: everything, first moves and root too | 300 | +417 [375, 468] | 7.8 |
+| (b) exact, today's rule forms | 300 | +163 [131, 197] | 1.73 [1.53, 1.99] |
+| (b) without depth limits, stopped at 186 | 186 | +188 [148, 234] | 1.9 [1.6, 2.4] |
+| (c) d' 1.8: strong / middle / mild use | 300 each | **+117 [87, 148]** / +99 / +94 | **1.44 [1.31, 1.63]** / 1.35 / 1.33 |
+| d' 1.8, skipping and rescuing alone | 220 | **+131 [100, 164]** | 1.52 [1.36, 1.74] |
+| order alone | 220 | +70 [39, 103] | 1.24 [1.13, 1.37] |
+| reductions alone | 220 | +54 [25, 84] | 1.18 [1.08, 1.30] |
+| captures in quiescence alone (stopped) | 214 | +18 [-13, 49] | 1.06 [0.96, 1.16] |
+| reducing first moves alone (new form) | 220 | -5 [-40, 30] | 1.0 |
+| control: d' 0 | 400 | -23 [-45, -1] | 0.93 |
+| control: shuffled labels, d' 2 | 200 | -920 | - |
+| planted waste, no oracle | 500 | -31 [-53, -9] | 0.91 |
+
+- **Bars.** PRIZE REAL is missed: 2.0 times lies above the interval at the plausible accuracy. NO LEAP is not met: exact is over 1.4.
+- **The kinds overlap**: alone they add up to far more than all together (+273 against +117). Together is not better than skipping alone. Skipping and rescuing were not separated.
+- **Not measured**: re-searches, root, null move and ProbCut, singular alone; the other accuracies; 25,000 nodes; whether the oracle wins the planted waste back. So the planted control is unfinished, and the split by kind rests on the other two controls.
+- The d' 0 control is inside its limit of 25 but slightly negative: drawing up the whole move list at once changes when quiet moves are scored (not proven to be the cause). If that is a cost of the instrument, the arms are up to 20 Elo better than shown; the plausible arm would then be about 1.6.
+- The strong use is the best of three on the same games: slightly flattering. All answers look 2 plies deeper than the engine, also flattering. Self-play against the same engine.
+
+**What a guide may cost.** From the logs: 1.77 move decisions for each counted node, but only 0.18 nodes with a move loop. Skipping is worth 1.52 times the nodes if free, so a guide eats the whole prize at 0.29 node-times a move, or 3 node-times for each node with a move loop. To keep half the Elo (1.22 times): 0.14 a move, or 1.4 for each such node, all moves together. One net evaluation for each move after
+making it (the "instant" predictor, d' 1.41) is therefore too dear; one pass for the whole move list could be paid. Accuracy needed: d' 1.8 beside the table, that is ranking right above wrong in about 95% of pairs (the table alone 84%, everything known at the node 89%, with the net after the move 94%, with a 100-node search 98%).
+At 55 Elo a doubling (the project's figure for longer games) 1.44 to 1.52 times is about +29 to +33 Elo if free, +16 after such costs; that the multiple holds at depth is an assumption.
+
+**Still worth playing** (about 2.5 hours on one server of four cores): skipping alone at 25,000 nodes with its scale (35 minutes), everything at 25,000 (45), skipping without rescuing and the reverse, skipping at d' 1.4 and 0.8 (20), the planted waste (5), the four missing kinds (20). None can turn the verdict into PRIZE REAL, which already failed at 5,000 nodes; the first decides whether a guide for skipping is worth building at all.
+
 # Rules, written before any result (1 January, before the first run on the server)
 
 ## The oracle
