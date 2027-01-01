@@ -72,3 +72,32 @@ evaluation. With all of them in L2, half overlapped, and 350 instructions: 85 + 
 | 13 | AVX-512: 128 bytes of a man in one AND, hits by compress | 0.5 to 1 | |
 | 14 | Fewer evaluations that start from far: 3.1 men is more than a move's 2.3 | 0.5 | |
 | 15 | Rows of today's relations as pairs: two men that attack each other are one row, not two | 2 to 3, for the relations | needs training |
+
+## Measured so far (1 January, 16:10 UTC)
+
+Broadwell, AVX2, 60 positions from whole games, 30,000 nodes each, the same tree by replayed evaluations, one process, rows of zeros, 95%. `pairbench` in src/pairbench.rs, scripts in research/pair-engine.
+
+| Version | No row in use | 2.1 rows changed, 64 columns (20,000 pairs) | 20 rows, 64 columns |
+|---|---|---|---|
+| first | +12.9 [11.5, 14.7] | +24.4 (random list, no twins) | +50.5 |
+| no hard branches, words read as written | +8.9 [7.5, 10.4] | +18.1 [16.4, 19.6] | |
+| twins at once | +8.6 [7.5, 9.5] | +16.4 [15.0, 17.5] | |
+| numbers early, tables in one huge page | +9.2 [8.5, 9.8] | +17.9 [17.1, 18.7]; **without classes +15.2 [14.6, 15.9]** (5.8 rows changed) | +40.2 [39.3, 41.1] |
+| rows added one by one, lines by square, no second function | not timed | | |
+
+- **Without classes the fixed cost is +5.8 [5.1, 6.5] instead of +9.2.**
+- Columns (first version, 21.3 rows changed): 64, 128, 256, 512 cost +50, +57, +62, +73.
+- **No gain:** requesting a move's men when it is made (17.5 against 17.9), the tables in one huge page, 300 instructions fewer in the version before the last (9.3 against 8.6). So neither instructions alone nor any single table explains the cost; the server runs about 0.9 instructions a cycle in the whole search.
+- Checks: equal to a rebuild from nothing on ARM, AVX2 and AVX-512 (random boards, lists of 1 to all 883,584 ids, all widths, without classes) up to the version in one huge page; the version after it on ARM only. Row numbers equal to the trainer's on 2,000 positions for five lists, last checked when a pair and its twin got one number.
+
+### One row for two relations that come and go together (branch `relations-once-0101`)
+
+- 12.72 relation rows an evaluation today, 11.29 with one row: 11% fewer, on the same 60 positions.
+- No training needed: with all rows in units of 2 the sums fit 8 bits. Loss of the shipped net: val-g19 0.018481 to 0.018486, val-g13 0.017958 to 0.017959. Cut off at 127 instead: 0.018504, 0.017979.
+- **Time on AVX2: -0.3 [-0.9, +0.6]%, so no gain shown**, against 1.5 to 1.8 expected. That form had no doubling yet, and left the second relation out only when rows are numbered. Not timed with AVX-512 or on ARM.
+
+## Where to go on
+
+1. Time the last version on france (`send.sh france v11`, then `A.sh v11 7`), after its tests with AVX2 and AVX-512; the parity tool `chosen::tests::agreement` again.
+2. If the fixed cost is still above 6%: find what stalls, not what counts, with the desktop's counters by address; then AVX-512 on nuremberg.
+3. `relations-once-0101`: time the real form; its AVX-512 list does not leave the second relation out yet, so **that branch is wrong on AVX-512 until then**. Then the note for the coordinator.

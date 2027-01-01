@@ -432,7 +432,8 @@ impl Rows {
         // SAFETY: all-zero is valid.
         let more = if hot::JOINED { hot::ROWS } else { 0 };
         let first_xray = (has.xray && xray::JOINED).then_some(rows + more);
-        let first_chosen = rows + more + if first_xray.is_some() { xray::ROWS } else { 0 };
+        // Even: black's row of a pair is the other one of two.
+        let first_chosen = (rows + more + if first_xray.is_some() { xray::ROWS } else { 0 }).next_multiple_of(2);
         let lists = chosen::measured();
         let mut w = unsafe { crate::nnue::head::hot_table::<Line>((first_chosen + lists.iter().map(|l| if l.width == COLS { 2 * l.ids.len() } else { 0 }).sum::<usize>()) * COLS / 64) };
         // SAFETY (below): as many bytes were allocated.
@@ -843,7 +844,7 @@ struct Lists {
 struct Side {
     before: [u32; MORE],
     row: [u32; ROOM],
-    behind: [u32; 3 * MORE],
+    behind: [u32; MORE],
 }
 /// All pairs of 64 men, and one.
 const MORE: usize = if chosen::ON { 2017 } else { 0 };
@@ -970,7 +971,7 @@ impl State {
         let alone = pairs.is_some_and(|c| c.alone);
         if let Some(c) = pairs {
             chosen::boards(b, &mut new.boards);
-            c.prepare(old, new, at, [0, 1].map(|p| old.mirror[p] == mirror[p]), mirror, &mut l.work);
+            c.prepare(rows.w.as_ptr() as *const u8, old, new, at, [0, 1].map(|p| old.mirror[p] == mirror[p]), mirror, &mut l.work);
         }
         if alone {
             find::<false>(b, old, at, new, flip, l, rows);
@@ -991,7 +992,7 @@ impl State {
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             if let Some(c) = pairs {
-                c.diff(rows.w.as_ptr() as *const u8, l);
+                c.join(l);
             }
             for p in 0..2 {
                 if same[p] {
@@ -1002,12 +1003,8 @@ impl State {
                 }
             }
             // After the relations' for both sides: these rows are on their way from memory meanwhile.
-            if let Some(c) = pairs.filter(|c| !c.joined()) {
-                for p in 0..2 {
-                    if same[p] {
-                        unsafe { c.apply(l, p, &raw mut (*ply).sum[p]) };
-                    }
-                }
+            if let Some(c) = pairs {
+                unsafe { c.add(&l.work, [0, 1].map(|p| &raw mut (*ply).sum[p])) };
             }
         }
         for p in 0..2 {
@@ -1020,8 +1017,8 @@ impl State {
                     differences(seen, new, flip, l, rows);
                 }
                 if let Some(c) = pairs {
-                    c.prepare(seen, new, changed(seen, new), [p == 0, p == 1], mirror, &mut l.work);
-                    c.diff(rows.w.as_ptr() as *const u8, l);
+                    c.prepare(rows.w.as_ptr() as *const u8, seen, new, changed(seen, new), [p == 0, p == 1], mirror, &mut l.work);
+                    c.join(l);
                 }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
                     xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
@@ -1031,8 +1028,9 @@ impl State {
                 }
                 unsafe {
                     l.apply(rows, p, sum, sum);
-                    if let Some(c) = pairs.filter(|c| !c.joined()) {
-                        c.apply(l, p, sum);
+                    if let Some(c) = pairs {
+                        let sum: *mut Extra = sum;
+                        c.add(&l.work, [sum, sum]);
                     }
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
                         h.step(seen, new, p, sum);
