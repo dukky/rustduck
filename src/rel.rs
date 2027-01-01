@@ -987,13 +987,21 @@ impl State {
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
             if let Some(c) = pairs {
-                c.diff(rows.w.as_ptr() as *const u8, old, new, l);
+                c.diff(rows.w.as_ptr() as *const u8, l);
             }
             for p in 0..2 {
                 if same[p] {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
                         unsafe { h.step(old, new, p, &raw mut (*ply).sum[p]) };
+                    }
+                }
+            }
+            // After the relations' for both sides: these rows are on their way from memory meanwhile.
+            if let Some(c) = pairs.filter(|c| !c.joined()) {
+                for p in 0..2 {
+                    if same[p] {
+                        unsafe { c.apply(l, p, &raw mut (*ply).sum[p]) };
                     }
                 }
             }
@@ -1009,7 +1017,7 @@ impl State {
                 }
                 if let Some(c) = pairs {
                     c.prepare(seen, new, changed(seen, new), [p == 0, p == 1], mirror, &mut l.work);
-                    c.diff(rows.w.as_ptr() as *const u8, seen, new, l);
+                    c.diff(rows.w.as_ptr() as *const u8, l);
                 }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
                     xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
@@ -1019,6 +1027,9 @@ impl State {
                 }
                 unsafe {
                     l.apply(rows, p, sum, sum);
+                    if let Some(c) = pairs.filter(|c| !c.joined()) {
+                        c.apply(l, p, sum);
+                    }
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
                         h.step(seen, new, p, sum);
                     }
@@ -1050,10 +1061,7 @@ impl Lists {
         }
         // SAFETY: per the caller.
         unsafe { rows.sum(from, to, Found { subs, adds }) };
-        if let Some(c) = c.filter(|c| !c.joined()) {
-            // SAFETY: as above.
-            unsafe { c.apply(self, p, to) };
-        }
+
         if let (true, false, Some(x)) = (xray::ON, xray::JOINED, &rows.xray) {
             // SAFETY: as above.
             unsafe { self.through.apply(x, p, to) };

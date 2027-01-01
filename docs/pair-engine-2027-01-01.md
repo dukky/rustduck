@@ -46,3 +46,29 @@ Delayed, skipped and sideways updates, null moves and undone moves need nothing 
 | Columns of their own instead of the relations' (sums read and written) | 0.6 / 1.2 / 2.4 / 4.8 | |
 
 Earlier paper prices for such inputs were 2 to 6 times too low, because loops of unpredictable length were left out; hence the margin.
+
+## Ideas for the fixed cost, with guesses made before trying (1 January, 15:10 UTC)
+
+What an evaluation looks at, counted over 60 positions from whole games (30,000 nodes each, 0.513 evaluations a node): 3.1 men that left or came (3.8 looks, as a third of them need one for each side), 2.4 squares filled or emptied,
+about 3.7 pairs across them. First measured price of the mechanism: +12.9%, then +8.9% (Broadwell).
+
+**The floor by cache lines, at best:** 3.8 x 2 lines of men, 2.4 of first men across a square, 4 of boards, for each pair found half a line of numbers and its rows. So 14 lines without any row. On Broadwell one costs 12 cycles from L2, 50 to 70 from L3; 1% is 120 cycles an
+evaluation. With all of them in L2, half overlapped, and 350 instructions: 85 + 200 cycles and two wrong guesses of a branch, 40: **2.7%**. With every second line in L3: 4%.
+
+| # | Idea | Guess | State |
+|---|---|---|---|
+| 1 | No branches on the lists; all partners of all men in one loop | 4 | done |
+| 2 | Four lines across a square at once (AVX2) | 1 | done |
+| 3 | Words read as they were written (store queue) | 2 | done |
+| 4 | One look for both sides: pairs with their twins | 3 | done |
+| 5 | Numbers requested before the relations are found, rows before the relations' sums are added | 2 | done |
+| 6 | A pair's row and its twin's side by side, one number for both | 1 | done |
+| 7 | Kinds of men that the list never pairs on a line are not looked up | 0.5 | done |
+| 8 | The men of a move requested when it is made | 1 | |
+| 9 | **Pairs without classes**: a chosen pair counts whatever stands between. Then nothing across a square changes: part 3 of the update is gone, and its rows | 3 | needs the trainer |
+| 10 | A mask of one line a man (own kind groups, or only squares he can be in pairs with) | 0.5 | |
+| 11 | Partners kept for each position and updated, not looked up | 0 | men that move have no kept mask; the others need none |
+| 12 | From the relations' work: nearest men on lines are in the attack sets | 0.5 | only of sliders |
+| 13 | AVX-512: 128 bytes of a man in one AND, hits by compress | 0.5 to 1 | |
+| 14 | Fewer evaluations that start from far: 3.1 men is more than a move's 2.3 | 0.5 | |
+| 15 | Rows of today's relations as pairs: two men that attack each other are one row, not two | 2 to 3, for the relations | needs training |

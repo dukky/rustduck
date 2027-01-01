@@ -2009,6 +2009,13 @@ impl<L: Layout> NnueState<L> {
         if crate::rel::ON && self.stack.get_mut()[self.top].strangers.get() >= 2 {
             self.relate_for_more(board);
         }
+        if crate::rel::chosen::ON {
+            if let Some(c) = self.net.rel.as_ref().and_then(|r| r.chosen()) {
+                let code = |s: u8| board.squares[s as usize].map(|p| p.color as usize * 8 + p.kind as usize);
+                let m = &self.stack.get_mut()[self.top];
+                c.soon(code(mv.from()).unwrap_or(0), mv.from() as usize, mv.to() as usize, code(mv.to()), [0, 1].map(|p| m.ctx[p].flip != 0));
+            }
+        }
         let stack = self.stack.get_mut();
         self.top += 1;
         if self.top == stack.len() {
