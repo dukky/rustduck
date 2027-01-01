@@ -22,6 +22,8 @@ refresh) part refresh 480 n=n null=n a192=n$K=3:192:512:4 a384=n$K=3:384:512:4;;
 rows) part rows 600 n=n null=n p256=n$K=0:256:256:4 p384=n$K=0:256:384:4 p768=n$K=0:256:768:4;; # bytes of a piece row requested ahead
 near) part near 420 n=n null=n k2=n$K=0:256:512:2 k6=n$K=0:256:512:6;;                        # refreshes that leave the entry
 wide) part wide 600 w=w null=w p256=w$K=0:256:256:4 p768=w$K=0:256:768:4 p1024=w$K=0:256:1024:4;;
+when) part when 600 n2=n2 null=n2 late=n2$K=0:1:512:4 l2=n2$K=0:2:512:4 late768=n2$K=0:1:768:4;; # piece rows requested after the relations are numbered, or into the second cache
+when1024) part when1024 600 w2=w2 null=w2 late=w2$K=0:1:512:4 l2=w2$K=0:2:512:4 late1024=w2$K=0:1:1024:4;;
 split) echo "== split $(date -u +%T)"; { while read -r f; do printf 'ucinewgame\nposition fen %s\ngo nodes 60000\n' "$f"; done < g60.txt; echo quit; } > in
   for r in 1 2 3 4; do for e in w n; do
     sudo taskset -c 1 ./perf record -q -F 2000 -e cpu-clock:u -o split-$e-$r.data ./$e < in > /dev/null 2>&1
