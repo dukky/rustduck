@@ -219,8 +219,68 @@ pub fn each(sets: u8, bb: &[[u64; 6]; 2], mut f: impl FnMut(usize)) {
     }
 }
 
+/// `--twin FILE --twin-for hot|rel|xray|pairs`: the facts of that family come from a position of the file with the same
+/// material and king blocks as the side to move sees them, else the same material, else as many men; one that shares most of
+/// its men's squares is refused, so that no position of the same game stands in.
+pub struct Twin {
+    pub of: u8,
+    recs: Vec<Rec>,
+    by: [std::collections::HashMap<u64, Vec<u32>>; 3],
+}
+static TWIN: OnceLock<Twin> = OnceLock::new();
+/// How often each of the three matches was used, and how often none was found.
+pub static TWINS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+fn twin_keys(r: &Rec) -> [u64; 3] {
+    let (a, b) = (seen(r, 0), seen(r, 1));
+    let men = a.iter().flatten().fold(0u64, |k, b| k * 11 + b.count_ones() as u64);
+    // Four ranks' zones by two halves of files a-d for each king.
+    let zone = |b: u64| {
+        let s = b.trailing_zeros() as u64 & 63;
+        (s / 8).min(3) * 2 + (s % 8) / 2
+    };
+    let mix = |x: u64| (x ^ x >> 31).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    [mix(men) ^ mix(1 + zone(a[0][5]) * 8 + zone(b[0][5])).rotate_left(23), mix(men), a.iter().flatten().map(|b| b.count_ones() as u64).sum()]
+}
+pub fn take_twin(file: &str, of: &str) {
+    let recs: Vec<Rec> = std::fs::read(file).expect("--twin").chunks_exact(32).map(|r| r.try_into().unwrap()).collect();
+    let mut by: [std::collections::HashMap<u64, Vec<u32>>; 3] = Default::default();
+    for (i, r) in recs.iter().enumerate() {
+        for (m, k) in by.iter_mut().zip(twin_keys(r)) {
+            m.entry(k).or_default().push(i as u32);
+        }
+    }
+    let of = 1 + ["hot", "rel", "xray", "pairs"].iter().position(|x| *x == of).expect("--twin-for hot|rel|xray|pairs") as u8;
+    let _ = TWIN.set(Twin { of, recs, by });
+}
+/// The record that facts of family `of` (1 hot, 2 relations, 3 through one man, 4 pawn pairs) come from.
+pub fn twin(r: &Rec, of: u8) -> &Rec {
+    let Some(t) = TWIN.get().filter(|t| t.of == of) else { return r };
+    let set = |r: &Rec| seen(r, 0);
+    let me = set(r);
+    let n = me.iter().flatten().map(|b| b.count_ones()).sum::<u32>();
+    let occ = u64::from_le_bytes(r[..8].try_into().unwrap()) ^ u64::from_le_bytes(r[8..16].try_into().unwrap()).rotate_left(23);
+    let h = (occ ^ occ >> 32).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    for (l, k) in twin_keys(r).into_iter().enumerate() {
+        let Some(v) = t.by[l].get(&k) else { continue };
+        for j in 0..6u64 {
+            let d = &t.recs[v[((h ^ h >> 29).wrapping_add(j * 0x9E37_79B9) % v.len() as u64) as usize] as usize];
+            let same: u32 = me.iter().flatten().zip(set(d).iter().flatten()).map(|(a, b)| (a & b).count_ones()).sum();
+            // In the opening most men stand where they stood; later, more than two thirds means the same game.
+            if same * 3 <= n * 2 || n >= 28 && same + 4 <= n {
+                TWINS[l].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return d;
+            }
+        }
+    }
+    TWINS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    &t.recs[h as usize % t.recs.len()]
+}
+
 /// The record that the facts of `r` are taken from.
 pub fn source(r: &Rec) -> &Rec {
+    if TWIN.get().is_some() {
+        return twin(r, 1);
+    }
     let d = &opt().donors;
     if d.is_empty() {
         return r;

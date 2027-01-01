@@ -1020,7 +1020,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let plant = discover::PLANT.get();
     if hot::opt().plant != 0.0 || plant.is_some() {
         let t = s.target.clamp(1e-4, 1.0 - 1e-4);
-        let add = if let Some(&p) = plant { discover::planted(r, p) } else { hot::planted(r) };
+        let add = if let Some(p) = plant { discover::planted(r, p) } else { hot::planted(r) };
         s.target = sigmoid((t / (1.0 - t)).ln() + add);
     }
     s
@@ -2626,6 +2626,7 @@ fn cmd_eval(args: &[String]) {
 /// The output scale `f` minimising validation loss (evals multiplied by `f`,
 /// as `rescale --factor f` does up to rounding), and that loss. Comparing
 /// nets at their own best scale measures quality with scale profiled out.
+#[allow(dead_code)]
 fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize) -> (f64, f64) {
     best_scale_blocks(p, sh, kl, val, lambda, threads, None)
 }
@@ -2644,7 +2645,7 @@ fn best_scale_blocks(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda:
                     part.iter()
                         .map(|r| {
                             let s = decode(r, lambda, sh.buckets, false, kl);
-                            (forward(p, sh, &s, &mut acc) + oracle.map_or(0.0, |&q| discover::planted(r, q)), s.target)
+                            (forward(p, sh, &s, &mut acc) + oracle.map_or(0.0, |q| discover::planted(r, q)), s.target)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -3706,6 +3707,9 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     if let Some(v) = val("--only") {
         ONLY.store(1 + ["new", "head"].iter().position(|m| *m == v).expect("--only new|head") as u8, std::sync::atomic::Ordering::Relaxed);
     }
+    if let Some(f) = val("--twin") {
+        hot::take_twin(&f, &val("--twin-for").expect("--twin needs --twin-for"));
+    }
     found::take(file, rest.iter().position(|a| a == "--rel-mute").map(|i| rest.remove(i)).is_some());
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
@@ -3751,8 +3755,14 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "sieve" => discover::cmd_sieve(rest),
         "pick" => discover::cmd_pick(rest),
         "heads" => discover::cmd_heads(rest),
+        "donors" => discover::cmd_donors(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
+    }
+    let t: Vec<u64> = hot::TWINS.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    if t.iter().sum::<u64>() > 0 {
+        let all = t.iter().sum::<u64>() as f64;
+        println!("twins: material and kings {:.1}%, material {:.1}%, men {:.1}%, none {:.2}%", 100.0 * t[0] as f64 / all, 100.0 * t[1] as f64 / all, 100.0 * t[2] as f64 / all, 100.0 * t[3] as f64 / all);
     }
 }
 

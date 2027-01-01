@@ -1,7 +1,7 @@
 """fits.py MODE NET SAMPLES(M) ARM...: predicted gain of new rows, from the base net alone. MODE new (B: only the new rows train), all (B2: everything trains).
 NET small|wide. Loss blocks on H and V to blocks/, a line a fit to fits.tsv. What is there is not done again."""
 import os, subprocess, sys, time, re
-T = os.path.expanduser('~/disc/target/release/nnue-trainer'); os.chdir(os.path.expanduser('~/disc'))
+T = os.path.expanduser(os.environ.get('DT', '~/disc/target/release/nnue-trainer')); os.chdir(os.path.expanduser('~/disc'))
 mode, size, m, arms = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 wide = size == 'wide'; H = 1024 if wide else 128
 low = 128 if wide else 16; quarter = 128 if wide else 8
@@ -19,12 +19,15 @@ A = {'rel': ('pst', R), 'xray': ('base', R + ['--xray']), 'pairs': ('base', R + 
 for k in list(A):
     if '--hot' in A[k][1]: A['shuf-' + k] = (A[k][0], A[k][1] + ['--hot-donor', 'data/donor.bin'])
 if wide: A = {k: ('wide-ctl' if b == 'base' else b, f) for k, (b, f) in A.items()}
+for k, of in [('rel', 'rel'), ('xray', 'xray'), ('pairs', 'pairs')] + [(k, 'hot') for k in A if '--hot' in A[k][1]]:  # the same facts from a position with the same material and kings
+    if not k.startswith('shuf-'): A['twin-' + k] = (A[k][0], A[k][1] + ['--twin', 'data/twins.bin', '--twin-for', of])
 for a in arms:  # found:BASE:FILE[:right|:mute]
     if a.startswith('found:'):
         _, b, f, *x = a.split(':'); fl = list(R)
         if 'pairs' in b: fl += ['--pawn-pairs', 'near']
         if 'right' in x: fl += ['--hot-side', 'right']
         if 'mute' in x: fl += ['--rel-mute']
+        if 'twin' in x: fl += ['--twin', 'data/twins.bin', '--twin-for', 'hot']
         A[a] = (b, fl + FP(f))
 env = os.environ.get('PLANT', ''); plant = ['--plant-at', env] if env else []; tag = '-plant' + env if env else ''
 done = {tuple(l.split('\t')[:5]) for l in open('fits.tsv')} if os.path.exists('fits.tsv') else set()

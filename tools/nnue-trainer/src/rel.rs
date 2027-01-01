@@ -201,7 +201,15 @@ impl Rels {
 pub fn fill(s: &Sample, out: &mut Rels) {
     out.n = 0;
     if mode() != 0 && !found::mute() {
-        relations(s, out);
+        let (a, b) = (hot::twin(&s.rec, 2), hot::twin(&s.rec, 3));
+        if xray() && !std::ptr::eq(b, &s.rec) {
+            relations(s, out, true, false);
+            relations(&of_rec(b), out, false, true);
+        } else if !std::ptr::eq(a, &s.rec) {
+            relations(&of_rec(a), out, true, true);
+        } else {
+            relations(s, out, true, true);
+        }
     }
     out.hot = out.n;
     if hot::rows() > 0 && !hot::opt().right {
@@ -212,6 +220,9 @@ pub fn fill(s: &Sample, out: &mut Rels) {
     out.cut = out.n;
     if pairs::on() {
         let at = out.n;
+        let d = hot::twin(&s.rec, 4);
+        let t;
+        let s = if std::ptr::eq(d, &s.rec) { s } else { t = of_rec(d); &t };
         out.n += pairs::each(s, flips(s), |k, r| {
             for p in 0..2 {
                 out.f[p][at + k] = (FULL + r[p]) as u32;
@@ -233,7 +244,17 @@ pub(crate) fn flips(s: &Sample) -> [usize; 2] {
     [0, 1].map(|p| (if stm ^ p == 1 { 56 } else { 0 }) ^ files ^ s.kflip[p] as usize)
 }
 
-fn relations(s: &Sample, out: &mut Rels) {
+/// As much of a sample as relations and pairs read, for a record of its own (each side's king on files a-d).
+fn of_rec(r: &super::Rec) -> Sample {
+    let mut s = Sample::BLANK;
+    s.rec = *r;
+    let bb = boards(r);
+    let stm = (r[27] == 1) as usize;
+    s.kflip = [stm, 1 - stm].map(|c| if bb[c][5] & 0xF0F0_F0F0_F0F0_F0F0 != 0 { 7 } else { 0 });
+    s
+}
+
+fn relations(s: &Sample, out: &mut Rels, near: bool, far: bool) {
     let r = &s.rec;
     let full = mode() == 2;
     let bb = boards(r);
@@ -252,7 +273,7 @@ fn relations(s: &Sample, out: &mut Rels) {
     }
     let flip = flips(s);
     let victims = occ & !(bb[0][5] | bb[1][5]);
-    for c in 0..2 {
+    for c in 0..if near { 2 } else { 0 } {
         for k in 0..6 {
             let mut x = bb[c][k];
             while x != 0 {
@@ -271,7 +292,7 @@ fn relations(s: &Sample, out: &mut Rels) {
             }
         }
     }
-    if !(full && xray()) {
+    if !(full && xray() && far) {
         return;
     }
     for c in 0..2 {
@@ -538,6 +559,16 @@ pub(crate) mod tests {
                     assert!(l[..r.n] == r.f[0][..r.n] && l[r.n..] == r.f[1][..r.n]);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_record_by_itself_gives_the_same_relations() {
+        let kl = crate::KingLayout::by_name("kb8m");
+        for fen in ["r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w - - 0 1", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 b - - 0 1", "4k2r/8/8/3q4/8/2B5/8/1K5R b - - 0 1"] {
+            let r = crate::encode(&format!("{fen} | 0 | 0.5")).unwrap();
+            let s = crate::decode(&r, 0.5, 8, false, kl);
+            assert_eq!(super::of_rec(&r).kflip, [0, 1].map(|p| { let k = s.f[p][..s.n].iter().find(|&&f| f % 768 / 64 == 5).unwrap() % 64; let bb = boards(&r); let own = bb[((r[27] == 1) as usize) ^ p][5].trailing_zeros() as u16; if (own ^ k) & 7 == 7 { 7 } else { 0 } }), "{fen}");
         }
     }
 

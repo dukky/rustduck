@@ -8,7 +8,8 @@
 //! `sieve --net N --buckets 8 --king-buckets L [rows' flags] --data F.. --stride S --positions M --space 1|2|4 --out O`
 //! writes, for each fact seen at least `--least` times, 32 bytes: id, n, effective n, G1.G1, G2.G2, G1.G2 (f32), two zeros.
 //! `pick ... --rows IDS --out O`: the G of the listed facts and how often they occur together; then chooses facts one after
-//! the other by what each adds to those already chosen (half 1 chooses, half 2 judges, and the other way round).
+//! the other by what each adds to those already chosen; choice and reported gain both use G1.G2, so the gain of a chosen set is
+//! flattered and only a fit on other positions counts.
 
 use super::*;
 use found::{CTRL, PAIRS, TRI};
@@ -31,10 +32,12 @@ struct Opts {
     least: u32,
     threads: usize,
     donor: bool,
+    /// Chunks of the drawn order that are passed over: those that earlier runs used.
+    skip: usize,
 }
 
 fn options(args: &[String]) -> Opts {
-    let mut o = Opts { net: PathBuf::new(), kl: NO_BUCKETS, buckets: 8, data: vec![], stride: 4, positions: 1 << 24, k: 128, ridge: 0.3, space: 1, out: String::new(), rows: String::new(), least: 200, threads: 4, donor: false };
+    let mut o = Opts { net: PathBuf::new(), kl: NO_BUCKETS, buckets: 8, data: vec![], stride: 4, positions: 1 << 24, k: 128, ridge: 0.3, space: 1, out: String::new(), rows: String::new(), least: 200, threads: 4, donor: false, skip: 0 };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| panic!("missing value for {a}")).clone();
@@ -54,34 +57,41 @@ fn options(args: &[String]) -> Opts {
             "--threads" => o.threads = v().parse().unwrap(),
             // Facts of another position with as many men (`--hot-donor` gives the file).
             "--shuffled" => o.donor = true,
+            "--skip-chunks" => o.skip = v().parse().unwrap(),
             other => panic!("unknown option {other}"),
         }
     }
     o
 }
 
-/// `--plant-at`: as `plant_arg` reads it.
-pub static PLANT: std::sync::OnceLock<(usize, usize, i32, i32, f32)> = std::sync::OnceLock::new();
-/// `kind own,kind enemy,files,ranks,size`: adds size * (own pairs at that offset - the other side's) to the target's logit.
-pub fn plant_arg(s: &str) -> (usize, usize, i32, i32, f32) {
-    let v: Vec<f32> = s.split(',').map(|x| x.parse().expect("--plant-at k1,k2,df,dr,size")).collect();
-    (v[0] as usize, v[1] as usize, v[2] as i32, v[3] as i32, v[4])
+type Plant = (usize, usize, i32, i32, f32);
+/// `--plant-at`: `kind own,kind enemy,files,ranks,size`, more of them after semicolons: each adds size * (own pairs at that
+/// offset - the other side's) to the target's logit.
+pub static PLANT: std::sync::OnceLock<Vec<Plant>> = std::sync::OnceLock::new();
+pub fn plant_arg(s: &str) -> Vec<Plant> {
+    s.split(';')
+        .map(|s| {
+            let v: Vec<f32> = s.split(',').map(|x| x.parse().expect("--plant-at k1,k2,df,dr,size;...")).collect();
+            (v[0] as usize, v[1] as usize, v[2] as i32, v[3] as i32, v[4])
+        })
+        .collect()
 }
 /// Pairs (own man of kind k1, enemy one of kind k2) with the enemy `df` files and `dr` ranks away, or mirrored.
-fn plant_count(bb: &[[u64; 6]; 2], p: (usize, usize, i32, i32, f32)) -> f32 {
+fn plant_count(bb: &[[u64; 6]; 2], p: Plant) -> f32 {
     let (mut x, mut n) = (bb[0][p.0], 0);
     while x != 0 {
         let s = x.trailing_zeros() as i32;
         x &= x - 1;
-        for df in [p.2, -p.2] {
+        for df in [p.2, -p.2].into_iter().take(if p.2 == 0 { 1 } else { 2 }) {
             let (f, r) = (s % 8 + df, s / 8 + p.3);
             n += ((0..8).contains(&f) && (0..8).contains(&r) && bb[1][p.1] >> (r * 8 + f) & 1 == 1) as i32;
         }
     }
     n as f32
 }
-pub fn planted(r: &Rec, p: (usize, usize, i32, i32, f32)) -> f32 {
-    p.4 * (plant_count(&hot::seen(r, 0), p) - plant_count(&hot::seen(r, 1), p))
+pub fn planted(r: &Rec, ps: &[Plant]) -> f32 {
+    let (a, b) = (hot::seen(r, 0), hot::seen(r, 1));
+    ps.iter().map(|&p| p.4 * (plant_count(&a, p) - plant_count(&b, p))).sum()
 }
 
 /// The net's slopes for one position: y, g, c, J (2 H).
@@ -113,7 +123,7 @@ impl Net<'_> {
         let n = sh.head_in() * H1;
         let t = &self.w1t[s.bucket * n..(s.bucket + 1) * n];
         let mut scr = [0.0; HS];
-        let y = head_fwd_acc(self.p, sh, s.bucket, acc, Some(t), &mut scr, &s.t[..s.nt]);
+        let y = self.p[sh.out_b() + s.bucket] + head_fwd_acc(self.p, sh, s.bucket, acc, Some(t), &mut scr, &s.t[..s.nt]);
         head_backward(self.p, sh, s.bucket, 1.0, &mut scr);
         let dz: [f32; H1] = scr[H1 + H2..2 * H1 + H2].try_into().unwrap();
         let half = h / 2;
@@ -198,7 +208,7 @@ fn walk(o: &Opts, net: &Net, proj: &[f32], mut f: impl FnMut(&[Ready])) -> (usiz
     let files: Vec<PackedFile> = stream::expand(&o.data).iter().map(|p| PackedFile::open(p).unwrap()).collect();
     let mut order: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(i, p)| (0..p.chunks.len()).map(move |c| (i, c))).collect();
     shuffle(&mut order, &mut Rng::new(77));
-    let (mut used, mut loss, mut at) = (0, 0.0, 0);
+    let (mut used, mut loss, mut at) = (0, 0.0, o.skip);
     let (h, k) = (net.sh.h, o.k);
     while used < o.positions && at < order.len() {
         let part = &order[at..(at + o.threads * 2).min(order.len())];
@@ -255,6 +265,7 @@ fn walk(o: &Opts, net: &Net, proj: &[f32], mut f: impl FnMut(&[Ready])) -> (usiz
         loss += v.iter().map(|x| x.loss).sum::<f64>();
         at += part.len();
     }
+    println!("chunks {} to {at} of {}", o.skip, order.len());
     (used, loss)
 }
 
@@ -648,6 +659,21 @@ pub fn cmd_pick(args: &[String]) {
     }
     std::fs::write(&o.out, text).unwrap();
     println!("chosen: {} facts, {:.4e} a case -> {}", taken.iter().filter(|&&x| x).count(), total[0], o.out);
+}
+
+/// `donors OUT EVERY FILE...`: every EVERYth record, as 32-byte records, for `--twin`.
+pub fn cmd_donors(a: &[String]) {
+    let (every, mut n, mut out) = (a[1].parse::<u64>().unwrap(), 0u64, vec![]);
+    for f in &a[2..] {
+        packed::for_each_record(f, |r| {
+            n += 1;
+            if n % every == 0 {
+                out.extend_from_slice(r);
+            }
+        });
+    }
+    std::fs::write(&a[0], &out).unwrap();
+    println!("donors: {} of {n}", out.len() / 32);
 }
 
 /// `heads IN OUT KING-BUCKETS count|twice`: a net of 8 heads as one of 16 that plays the same: split further by number of men, or
