@@ -4,6 +4,8 @@
 use super::*;
 use crate::hugebox::HugeBox;
 use std::io::Write;
+#[path = "excl_prior.rs"]
+mod excl_prior;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 macro_rules! opts {
@@ -25,6 +27,9 @@ opts! {
     MAX "ExMaxDepth" 99;
     PLIES "ExPlies" 1;     // mode 2
     SHUF "ExShuffle" 0;    // control: answers of other nodes of the same depth, kind and margin band
+    ACC "ExAcc" 9999;      // strength d' * 100 of a blurred answer on top of the prior table; 9000 and more = exact, 0 = the table alone
+    CUTOFF "ExCutoff" 300; // blurred: "no other" when the log odds of another winner are below -this / 100
+    SEED "ExSeed" 1;
     SAMPLE "ExSample" 0;   // log mode: every move checked on its own at one parent in so many
 }
 
@@ -72,6 +77,20 @@ fn mix(k: u64) -> u64 {
     let x = (k ^ (k >> 31)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let x = (x ^ (x >> 29)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^ (x >> 32)
+}
+
+fn gauss(k: u64) -> f32 {
+    let f = |x: u64| ((x >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+    let a = mix(k ^ (SEED.load(Relaxed) as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+    ((-2.0 * f(a).ln()).sqrt() * (std::f64::consts::TAU * f(mix(a ^ 0x1234_5678_9ABC))).cos()) as f32
+}
+
+/// Log odds that another move wins, from what the node knows (cells as in prior.py).
+fn prior(depth: i32, cut: bool, margin: i32, tt: Option<crate::tt::TTEntry>) -> f32 {
+    let m = [-400, -300, -200, -140, -100, -60, -30, 0, 30, 60, 100, 150, 250].iter().filter(|&&x| margin > x).count();
+    let t = tt.map_or(0, |t| if t.bound == Bound::Upper { 2 } else { 1 });
+    let d = depth.clamp(3, 11) as usize - 3;
+    excl_prior::PRIOR[((d * 2 + cut as usize) * 3 + t) * 14 + m] as f32 / 100.0
 }
 
 pub(crate) fn new_game(e: &mut EngineState) {
@@ -205,7 +224,9 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
         r.row = Some(Row { start: search.nodes, text });
     }
     if mode & 6 != 0 {
-        let mut none = l.others(board, p.mv, key, rep, depth + DEEP.load(Relaxed), alpha, ply, prev, cut) <= alpha;
+        let acc = ACC.load(Relaxed);
+        // The table alone needs no second search.
+        let mut none = acc != 0 && l.others(board, p.mv, key, rep, depth + DEEP.load(Relaxed), alpha, ply, prev, cut) <= alpha;
         if SHUF.load(Relaxed) != 0 {
             l.rng = mix(l.rng.wrapping_add(0x9E37_79B9));
             let i = (l.rng % 64) as usize;
@@ -216,6 +237,13 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
             } else {
                 none = std::mem::replace(&mut ring[i], none);
             }
+        }
+        if acc < 9000 {
+            let d = acc as f32 / 100.0;
+            // The noise is fixed for a position and a failed move, so asking again does not wash it out.
+            let noise = gauss(key ^ ((p.mv.from() as u64) << 6 | p.mv.to() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let said = d * ((if none { -d } else { d }) / 2.0 + noise);
+            none = prior(depth, cut, p.se - alpha, e.tt.probe(key)) + said < CUTOFF.load(Relaxed) as f32 / -100.0;
         }
         l.n[1] += none as u64;
         r.skip = none && mode & 4 != 0;
