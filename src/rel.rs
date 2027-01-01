@@ -1128,6 +1128,9 @@ fn changed(old: &Seen, new: &Seen) -> u64 {
     m & (old.occ & new.occ) | (old.occ ^ new.occ)
 }
 
+/// For prices alone (`REL_DROP=1` when built, a net with rows of zeros, `NO_AVX512=1`): no rows for what bishops, rooks and queens attack.
+const DROP: bool = option_env!("REL_DROP").is_some();
+
 /// `look`: the squares of all pieces whose relations may differ. `SETS`: works out their attack sets first.
 #[inline(always)]
 fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
@@ -1148,8 +1151,12 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
             let far = if slides & 1 != 0 { bishop_attacks(s, new.occ) } else { 0 } | if slides & 2 != 0 { rook_attacks(s, new.occ) } else { 0 };
             new.att[s] = far | STEPS[code][s];
         }
-        let was = old.att[s] & old.victims & on(old.occ);
-        let is = new.att[s] & new.victims & on(new.occ);
+        let mut was = old.att[s] & old.victims & on(old.occ);
+        let mut is = new.att[s] & new.victims & on(new.occ);
+        if DROP {
+            was &= ((SLIDES[old.codes[s] as usize & 15] == 0) as u64).wrapping_neg();
+            is &= ((SLIDES[new.codes[s] as usize & 15] == 0) as u64).wrapping_neg();
+        }
         let stays = was & is & !at & on(!at);
         gone.add(was ^ stays, old.codes[s], s);
         lost += (was ^ stays).count_ones() as usize;
