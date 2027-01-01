@@ -231,3 +231,21 @@ Price beside `pairs4` (60 rounds, a copy -1.1% [-2.2, +2.4]): `files-M` in the r
 
 **A third form, added after these results (so it starts as an afterthought): `pairs4+files-Q`**, file facts on the same quarter of the columns as the pairs. Both depend on the pawns and the kings' halves alone, so their sums can lie together in the pairs' table: nothing more to load, a few rows of two lines when a structure is new. Expected price under 0.5%.
 It is judged by the same rule, needs its own shuffled twin and a second seed that agrees, and my guess is that it keeps half of what `files-R` gains.
+
+### King zone, mobility and loose pieces again. Bar, 13:25 UTC, before any of these nets
+
+The owner's rule of today: no input is dropped for its time before real speed work, or at least a worked-out floor of that time. These three were set aside at 128 columns for prices of a first version (+6.5, +6.8 and +4.4%). Square control stays closed: its gain itself was too small.
+
+- **Base:** `pairs4+files-R` at 256 columns, the form of tonight's arm. Each of the three, and all three together.
+- **Where the rows go:** first on the free columns beside the file facts, where file facts gained most (0.53 against 0.30). What gains there is trained on the relations' columns too, where its rows cost no pass of their own.
+- **Worth** = 16.1 x plain gain over this base / 1.26 (the pawn pairs' gain in percent at 256, H): 0.1% is 1.3 Elo.
+- **What an input must gain to be worth speed work.** A floor cannot be under 1% for facts that change with most moves (they must be found and compared at every evaluation; file facts alone took about 1 to 1.5), and the work itself should leave something:
+
+| Gain, H, mean of two seeds | Verdict |
+|---|---|
+| **0.25% or more** (3.2 Elo); all three together **0.45%** or more (5.8 Elo); V above 0; the shuffled twin gains nothing | a floor is worked out. Engine code only if the worth exceeds 1.1 x the floor in percent by at least 1 Elo |
+| 0.10 to 0.25% (0.20 to 0.45%) | marginal: kept as a candidate for a bundle, with its floor written down |
+| under 0.10% (0.20%) | closed **for its gain**, not its price |
+
+- One seed first. Under 0.05% in the first seed: no second one. The noise of a seed is taken from the second seeds now running, and if it is larger than 0.1% these limits cannot be told apart and I say so.
+- **Expected (guesses):** mobility 0.25%, loose pieces 0.2%, king zone 0.15%, all three 0.4%. Chance that at least one passes: 45%; that one is worth its real time in the end: 15%.

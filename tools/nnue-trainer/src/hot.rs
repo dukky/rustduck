@@ -36,13 +36,17 @@ pub struct Opt {
     pub right: bool,
     /// With `right`: on the very columns of the pairs.
     pub shared: bool,
+    /// Sets that stay on the relations' columns although `right` is given.
+    pub left: u8,
+    /// Sets whose facts come from the donors, if there are any.
+    pub broken: u8,
     pub heads: u8,
     pub plant: f32,
     /// By piece count.
     pub donors: Vec<Vec<Rec>>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, shared: false, heads: 0, plant: 0.0, donors: Vec::new() };
+static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, shared: false, left: 0, broken: 31, heads: 0, plant: 0.0, donors: Vec::new() };
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -58,6 +62,9 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
         "m" => false,
         _ => panic!("--hot-into m|s"),
     });
+    let mask = |v: Option<String>, none: u8| v.map_or(none, |v| v.split(',').map(|s| 1 << NAMES.iter().position(|n| *n == s).expect("a set of --hot")).sum());
+    o.left = mask(val("--hot-left"), 0);
+    o.broken = mask(val("--hot-donor-sets"), 31);
     let side = val("--hot-side");
     o.shared = side.as_deref() == Some("pairs");
     o.right = o.shared || side.as_deref() == Some("right");
@@ -235,14 +242,17 @@ fn source(r: &Rec) -> &Rec {
 
 /// Form M: the rows of both perspectives, `base` on. Returns how many: facts can differ in number between the two, and
 /// the shorter list is filled with `pad`, a row that stays zero.
-pub fn fill(r: &Rec, base: usize, out: &mut [&mut [u32]; 2]) -> usize {
-    let r = source(r);
+pub fn fill(r: &Rec, base: usize, sets: u8, out: &mut [&mut [u32]; 2]) -> usize {
     let mut n = [0; 2];
     for p in 0..2 {
-        each(opt().sets, &seen(r, p), |x| {
-            out[p][n[p]] = (base + x) as u32;
-            n[p] += 1;
-        });
+        for (r, sets) in [(r, sets & !broken()), (source(r), sets & broken())] {
+            if sets != 0 {
+                each(sets, &seen(r, p), |x| {
+                    out[p][n[p]] = (base + x) as u32;
+                    n[p] += 1;
+                });
+            }
+        }
     }
     assert!(n[0] == n[1], "a fact holds for one side only");
     n[0]
@@ -260,6 +270,25 @@ pub fn push(r: &Rec, s: &mut Sample) {
             s.nt += 1;
         }
     });
+}
+
+fn broken() -> u8 {
+    if opt().donors.is_empty() { 0 } else { opt().broken }
+}
+/// The sets on the relations' columns.
+pub fn on_left() -> u8 {
+    if opt().right { opt().sets & opt().left } else { opt().sets }
+}
+/// The set that hot row `x` belongs to, as a bit.
+pub fn set_of(x: usize) -> u8 {
+    let mut end = 0;
+    for (i, n) in [FILES, KING, MOB, LOOSE, CTRL].into_iter().enumerate() {
+        end += n;
+        if x < end {
+            return 1 << i;
+        }
+    }
+    unreachable!("no hot row {x}")
 }
 
 /// The second set of heads?

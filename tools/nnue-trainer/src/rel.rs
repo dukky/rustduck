@@ -158,7 +158,7 @@ pub fn hot_base() -> usize {
 /// Whether row `f` lies on the right columns.
 #[inline(always)]
 pub fn right(f: usize) -> bool {
-    pairs::on() && f >= FULL && f < hot_base() || hot::opt().right && f >= hot_base()
+    pairs::on() && f >= FULL && f < hot_base() || f >= hot_base() && hot::set_of(f - hot_base()) & hot::on_left() == 0
 }
 
 /// The triple's row among those behind the relation rows: slider, blocker and
@@ -204,10 +204,10 @@ pub fn fill(s: &Sample, out: &mut Rels) {
         relations(s, out);
     }
     out.hot = out.n;
-    if hot::rows() > 0 && !hot::opt().right {
+    if hot::rows() > 0 && hot::on_left() != 0 {
         let at = out.n;
         let [a, b] = &mut out.f;
-        out.n += hot::fill(&s.rec, hot_base(), &mut [&mut a[at..], &mut b[at..]]);
+        out.n += hot::fill(&s.rec, hot_base(), hot::on_left(), &mut [&mut a[at..], &mut b[at..]]);
     }
     out.cut = out.n;
     if pairs::on() {
@@ -219,10 +219,10 @@ pub fn fill(s: &Sample, out: &mut Rels) {
         });
     }
     out.hot2 = out.n;
-    if hot::rows() > 0 && hot::opt().right {
+    if hot::rows() > 0 && hot::opt().sets & !hot::on_left() != 0 {
         let at = out.n;
         let [a, b] = &mut out.f;
-        out.n += hot::fill(&s.rec, hot_base(), &mut [&mut a[at..], &mut b[at..]]);
+        out.n += hot::fill(&s.rec, hot_base(), hot::opt().sets & !hot::on_left(), &mut [&mut a[at..], &mut b[at..]]);
     }
 }
 

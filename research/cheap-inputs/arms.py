@@ -17,6 +17,11 @@ A = {'pst': [], 'base': R, 'pairs': R + ['--pawn-pairs', 'near'], 'xray': R + ['
      'pairs4': R + P4, 'pairs4+files-R': R + P4 + ['--hot', 'files', '--hot-side', 'right'], 'pairs4+bundle-R': R + P4 + ['--hot', ALL, '--hot-side', 'right'], 'files-R': M('files') + ['--hot-side', 'right'], 'pairs4+files-M': R + P4 + ['--hot', 'files'], 'pairs4+files-Q': R + P4 + ['--hot', 'files', '--hot-side', 'pairs'], 'shuf-pairs4+files-Q': R + P4 + ['--hot', 'files', '--hot-side', 'pairs'] + don, 'shuf-pairs4+files-R': R + P4 + ['--hot', 'files', '--hot-side', 'right'] + don, 'shuf-pairs4+files-M': R + P4 + ['--hot', 'files'] + don, 'plant-base': R + pl, 'plant-files-M': M('files') + pl, 'plant-files-L': L('files') + pl, 'plant-shuf': M('files') + pl + don}
 for k in list(A):
     if '-' in k and k[-1] in 'MLS' and 'plant' not in k and '+' not in k: A['shuf-' + k] = A[k] + don
+# Beside narrow pawn pairs and file facts on the free columns (F): more sets there (+) or on the relations' columns (<); their shuffled twins leave pairs and file facts alone.
+F = R + P4 + ['--hot-side', 'right']
+for n, x in (('king', 'king'), ('mob', 'mob'), ('loose', 'loose'), ('three', 'king,mob,loose')):
+    A['F+' + n], A['F<' + n] = F + ['--hot', 'files,' + x], F + ['--hot', 'files,' + x, '--hot-left', x]
+    for c in '+<': A[f'shuf-F{c}{n}'] = A[f'F{c}{n}'] + don + ['--hot-donor-sets', x]
 done = {tuple(l.split('\t')[:4]) for l in open('results.tsv')} if os.path.exists('results.tsv') else set()
 for s in seeds:
     for a in arms:
