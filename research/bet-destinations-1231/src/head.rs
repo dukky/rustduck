@@ -47,6 +47,7 @@ pub fn run(a: &[String]) {
             std::thread::scope(|sc| for (q, g) in gs.iter_mut().enumerate() { let (w, items, pos, lab, arm, plant) = (&w, &items, &pos, &lab, &arm, &plant); sc.spawn(move || { let mut c = vec![0f32; nc]; for i in B * q / th..B * (q + 1) / th { let p = &pos[b * B + i]; arm.extra(p, &mut c); pass(w, nc, &items[i], &c, sg(lab[b * B + i] / 294.0 + plant(p)), Some(g)); } }); });
             let lr = 2e-4 * (0.5 + 0.5 * (std::f32::consts::PI * step as f32 / steps as f32).cos()).max(0.01) * (step as f32 / 100.0).min(1.0); step += 1; let (c1, c2) = (1.0 / (1.0 - 0.9f32.powi(step)), 1.0 / (1.0 - 0.999f32.powi(step))); let (g0, more) = gs.split_first_mut().unwrap();
             for o in more.iter_mut() { for (a, b) in g0.iter_mut().zip(o.iter_mut()) { *a += *b; *b = 0.0 } }
+            if env("SHARE", 0) > 0 { for j in old..s { let q: f32 = (0..8).map(|b| g0[b * s + j]).sum(); for b in 0..8 { g0[b * s + j] = q } } } // one set of count weights for all eight sets of layers
             for (((w, g), m), v) in w.iter_mut().zip(g0.iter_mut()).zip(&mut m1).zip(&mut m2) { let d = *g / B as f32; *g = 0.0; *m = 0.9 * *m + 0.1 * d; *v = 0.999 * *v + 0.001 * d * d; *w -= lr * *m * c1 / ((*v * c2).sqrt() + 1e-8) }
         } }
         finish(&w, "end");
