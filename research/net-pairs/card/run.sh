@@ -6,7 +6,9 @@ export LD_LIBRARY_PATH=$HOME/cuda-12.8/targets/x86_64-linux/lib:/usr/lib/wsl/lib
 D=~/rustduck-data; N="nice -n 19 ionice -c 3 taskset -c 4-7"; ND=~/agent-runs/net-data; G=bin16/nnue-trainer-cuda; CTL=~/agent-runs/pairs-files/run/pf-s2
 # The recipe of pf-s2, word for word
 R="--epochs 4 --epoch-size 1707750000 --stream-stride 4 --loader-threads 0 --hidden 1024 --buckets 8 --threads 2 --head pairwise-skip --batch 16384 --king-buckets kb64-a --factorise --lr 2e-4 --lr-end 1e-6 --wdl-skip 4 --lambda 0.5 --half --init $HOME/agent-runs/rel-full/warm1024/net/net.bin --rel full --rel-clip 127"
-say() { echo "$(date -u +%FT%TZ) $*" | tee -a run.log; }
+# A rehearsal without a card has made-up host checks: it has a log of its own and never goes on to the arm.
+LOG=run.log W=; [ -n "$REHEARSE" ] && LOG=rehearsal.log W="REHEARSAL, NOT A RESULT: " CHECKONLY=1 CHECKED=
+say() { echo "$(date -u +%FT%TZ) $W$*" | tee -a $LOG; }
 die() { say "FAILED: $*"; say NP_END; exit 1; }
 inputs() { awk -v a="$1" '$1 == a { s = $2; $1 = $2 = ""; print "--seed " s $0; ok = 1 } END { exit !ok }' arms.txt; }
 avail() { df --output=avail -BM / | tail -1 | tr -dc 0-9; }

@@ -5,7 +5,7 @@
 cd ~/agent-runs/net-pairs || exit 1
 export LD_LIBRARY_PATH=$HOME/cuda-12.8/targets/x86_64-linux/lib:/usr/lib/wsl/lib NNUE_CUDA_HEAD_CH=1024 NNUE_CUDA_REL=f,a
 D=~/rustduck-data N="nice -n 19 taskset -c 4-7" OLD=~/agent-runs/pairs-files/bin16/nnue-trainer-cuda NEW=bin16/nnue-trainer-cuda CPU=bin16/nnue-trainer FEW=60 MANY=400 SIX=6 FORTY=40
-[ -n "$REHEARSE" ] && OLD=$CPU NEW=$CPU FEW=2 MANY=2 SIX=1 FORTY=2
+[ -n "$REHEARSE" ] && echo "REHEARSAL, NOT A RESULT: no card, host checks made up" && OLD=$CPU NEW=$CPU FEW=2 MANY=2 SIX=1 FORTY=2
 C="--data $D/ci9/s95.rfp --epochs 1 --epoch-size 6830000000 --stream-stride 4 --loader-threads 0 --hidden 1024 --buckets 8 --threads 2 --head pairwise-skip --king-buckets kb64-a --factorise --wdl-skip 4 --lambda 0.5 --seed 1 --checkpoint /dev/null --val $HOME/agent-runs/net-inputs/sm.dat --init $HOME/agent-runs/rel-full/warm1024/net/net.bin --shuffle-buffer 1048576 --rel full --rel-width 512 --half --rel-clip 127"
 S="--batch 16384 --lr 2e-4 --lr-end 1e-6"
 B="--pawn-pairs near --pair-cols 64 --hot files --hot-side right"; X="$*"; A=${X#"$B"}
