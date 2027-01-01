@@ -79,7 +79,13 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
 
 /// Rows behind the relations' (form M).
 pub fn rows() -> usize {
-    if opt().sets != 0 && !opt().small { ROWS } else { 0 }
+    match opt().sets {
+        0 => 0,
+        _ if opt().small => 0,
+        // The first set alone: the file holds no rows that nothing uses.
+        1 => FILES,
+        _ => ROWS,
+    }
 }
 /// Of the `half` relation columns in each half, how many the rows feed.
 pub fn cols(half: usize) -> usize {

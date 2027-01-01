@@ -155,6 +155,20 @@ pub fn rows() -> usize {
 pub fn hot_base() -> usize {
     FULL + if xray() { XRAY } else { pairs::rows() }
 }
+/// Which of the `half` columns in each half row `f` feeds. The others start at zero and get no gradient.
+pub fn fed(f: usize, half: usize) -> std::ops::Range<usize> {
+    if f < FULL {
+        0..half
+    } else if f < hot_base() {
+        0..if pairs::on() { pairs::cols(half) } else { half }
+    } else if hot::opt().right {
+        // Behind the columns of the pairs, if there are pairs.
+        let past = if pairs::on() { pairs::cols(half) % half } else { 0 };
+        past..past + hot::cols(half - past)
+    } else {
+        0..hot::cols(half)
+    }
+}
 /// Whether row `f` lies on the right columns.
 #[inline(always)]
 pub fn right(f: usize) -> bool {
@@ -342,9 +356,8 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let wd = width(h);
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
-    // The hot rows on the right start behind the columns of the pairs, if there are pairs.
-    let past = if pairs::on() { pairs::cols(wd / 2) % (wd / 2) } else { 0 };
-    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, 0, hot::cols(wd / 2)), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + past, hot::cols(wd / 2 - past))] {
+    let hot = fed(hot_base(), wd / 2);
+    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + hot.start, hot.len())] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;
