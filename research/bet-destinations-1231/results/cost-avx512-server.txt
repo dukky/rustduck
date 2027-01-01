@@ -1,0 +1,14 @@
+haswell hand6-4 time +12.37% +-2.35, 97 ns a node, n=83
+haswell norel time -33.97% +-1.68, -288 ns a node, n=83
+haswell w1-4 time +3.88% +-2.38, 24 ns a node, n=83
+haswell w2-4 time +5.53% +-2.46, 38 ns a node, n=83
+haswell w6-1 time +1.89% +-2.54, 8 ns a node, n=83
+haswell w6-3 time +10.19% +-2.76, 75 ns a node, n=83
+haswell w6-4 time +17.64% +-3.12, 139 ns a node, n=83
+znver5 hand6-4 time +14.10% +-2.64, 91 ns a node, n=82
+znver5 norel time -32.94% +-1.43, -226 ns a node, n=83
+znver5 w1-4 time +8.70% +-2.14, 56 ns a node, n=83
+znver5 w2-4 time +9.00% +-2.54, 57 ns a node, n=83
+znver5 w6-1 time +4.76% +-2.10, 30 ns a node, n=83
+znver5 w6-3 time +9.96% +-2.33, 63 ns a node, n=82
+znver5 w6-4 time +13.55% +-2.25, 88 ns a node, n=82

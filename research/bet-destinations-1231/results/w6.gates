@@ -1,0 +1,7 @@
+6 families, 48 boards; gates on registers of 8: 122 of two inputs, about 83 of three; longest chain 17 / 15
+!Xocc XF U[ Xall !Y2 Yocc N[ !YR Xpass ] ]
+XF K[ Xpass !XF D[ XP ] ]
+!XB Ymin K[ !XN U[ XK Yocc YF ] ]
+!XF N[ !XP !Xpass Ypass U[ Xall Ymin Yocc ] ]
+!XP Xpass XF N[ XN !N[ XB Xmin !YN !YF ] ]
+XF K[ Xpass XF D[ XP ] ]

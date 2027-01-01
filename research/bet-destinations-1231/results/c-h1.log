@@ -1,0 +1,12 @@
+bucket 0: bias -0.1523, 98% within 0.0036
+bucket 1: bias -0.0727, 98% within 0.0036
+bucket 2: bias -0.0828, 98% within 0.0037
+bucket 3: bias -0.1252, 98% within 0.0037
+bucket 4: bias -0.1604, 98% within 0.0036
+bucket 5: bias -0.1296, 98% within 0.0037
+bucket 6: bias -0.1178, 98% within 0.0036
+bucket 7: bias -0.1201, 98% within 0.0036
+base: 0 counts, 88 s
+mob: 96 counts, 112 s
+fixed: 288 counts, 128 s
+HEAD1DONE

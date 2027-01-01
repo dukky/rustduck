@@ -1,0 +1,12 @@
+fit 19902053 test 390677
+  pst 1/4: test x1e4 164.6357, 100 s
+  pst 2/4: test x1e4 151.4228, 199 s
+  pst 3/4: test x1e4 144.5445, 298 s
+  pst 4/4: test x1e4 142.3258, 396 s
+fit 19902053 test 390677
+  rel 1/4: test x1e4 169.5243, 309 s
+  rel 2/4: test x1e4 147.9651, 646 s
+  rel 3/4: test x1e4 141.7125, 1000 s
+  rel 4/4: test x1e4 139.7790, 1363 s
+  0 taken 0.0233% of the label's rest
+  1 taken 0.1645% of the label's rest  XP Xpass !XF

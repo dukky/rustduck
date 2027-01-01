@@ -1,0 +1,30 @@
+bucket 0: bias -0.1523, 98% within 0.0036
+bucket 1: bias -0.0727, 98% within 0.0036
+bucket 2: bias -0.0828, 98% within 0.0037
+bucket 3: bias -0.1252, 98% within 0.0037
+bucket 4: bias -0.1604, 98% within 0.0036
+bucket 5: bias -0.1296, 98% within 0.0037
+bucket 6: bias -0.1178, 98% within 0.0036
+bucket 7: bias -0.1201, 98% within 0.0036
+  0 taken 0.0019% of the label's rest
+  1 taken 0.4547% of the label's rest  XR !YN Rays
+  2 taken 0.5362% of the label's rest  !XK Ymin D[ !Xpush K[ XR !YN Ymin !Yover ] ]
+  3 taken 0.6204% of the label's rest  XR YP Rays !Ypass
+  4 taken 0.6464% of the label's rest  !XP XQ !Yocc U[ Yall K[ Y2 Ypass ] ]
+  5 taken 0.6896% of the label's rest  !X2 !YN YQ XnoPF
+  6 taken 0.7810% of the label's rest  XR !YN YB Rays
+  7 taken 0.8142% of the label's rest  YP !YR D[ Ypass !S[ YN Xpass ] ]
+  8 taken 0.8418% of the label's rest  !Yp N[ Yocc Yp Ypass S[ !YN E ] ]
+base: 0 counts, 774 s
+bucket 0: bias -0.1523, 98% within 0.0036
+bucket 1: bias -0.0727, 98% within 0.0036
+bucket 2: bias -0.0828, 98% within 0.0037
+bucket 3: bias -0.1252, 98% within 0.0037
+bucket 4: bias -0.1604, 98% within 0.0036
+bucket 5: bias -0.1296, 98% within 0.0037
+bucket 6: bias -0.1178, 98% within 0.0036
+bucket 7: bias -0.1201, 98% within 0.0036
+file=pl-sdeep: 96 counts, 127 s
+broken=pl-sdeep: 96 counts, 315 s
+mob: 96 counts, 121 s
+PLANTDONE

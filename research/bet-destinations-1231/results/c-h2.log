@@ -1,0 +1,54 @@
+bucket 0: bias -0.1523, 98% within 0.0036
+bucket 1: bias -0.0727, 98% within 0.0036
+bucket 2: bias -0.0828, 98% within 0.0037
+bucket 3: bias -0.1252, 98% within 0.0037
+bucket 4: bias -0.1604, 98% within 0.0036
+bucket 5: bias -0.1296, 98% within 0.0037
+bucket 6: bias -0.1178, 98% within 0.0036
+bucket 7: bias -0.1201, 98% within 0.0036
+  0 taken 0.0019% of the label's rest
+  1 taken 0.0295% of the label's rest  !XnoPF D[ !YQ N[ Kr Xpass ] ]
+  2 taken 0.0514% of the label's rest  X2 Yover S[ !XK K[ Y2 ] ]
+  3 taken 0.0724% of the label's rest  !YR N[ !YR Yover U[ !Ymin Xpass ] ]
+  4 taken 0.0969% of the label's rest  XQ U[ Yall K[ Y2 Ypass ] ]
+  5 taken 0.1238% of the label's rest  !Ypass !Ypush S[ !XR D[ !YP Y2 Xpass ] ]
+  6 taken 0.1478% of the label's rest  !XN Xall Yocc K[ YR Yspan D[ XB Xall !Kb !Xover ] ]
+  7 taken 0.1705% of the label's rest  Xpush D[ Rays !XnoPF YnoPF U[ !Yspan Rays ] ]
+  8 taken 0.1978% of the label's rest  !Yp N[ Yocc Yp Ypass S[ !YN E ] ]
+  9 taken 0.2256% of the label's rest  !Xall YP Xspan !Xpush S[ Xpass ]
+  10 taken 0.2485% of the label's rest  Xall YR YQ !Xspan K[ Kb ]
+  11 taken 0.2707% of the label's rest  X2 !YK !Ymin N[ !YR YQ Ypass N[ YB ] ]
+  12 taken 0.2876% of the label's rest  !XB !Yspan !Yover K[ Xp Xspan U[ Xmin E !XnoPF Xpush ] ]
+  13 taken 0.3130% of the label's rest  Ypass U[ X2 Yspan Ypass K[ XK !YP ] ]
+  14 taken 0.3348% of the label's rest  YQ Ymin !Ypush S[ !XR D[ !YP Y2 Xpass ] ]
+  15 taken 0.3592% of the label's rest  !Xall Xspan !Ypass XnoPF D[ !Kn Kb !Xover D[ !XB Yover ] ]
+  16 taken 0.3833% of the label's rest  XB !YN !Kn K[ Xall Ypass Ypush ]
+  17 taken 0.4057% of the label's rest  Xpass K[ Y2 !Rays !YnoPF !D[ YR !Y2 Kn ] ]
+  18 taken 0.4281% of the label's rest  XP E S[ !Yspan !Kn Rays Xpass D[ YQ ] ]
+  19 taken 0.4525% of the label's rest  !XnoPF D[ X2 !Xpass N[ Kr Xpass ] ]
+  20 taken 0.4728% of the label's rest  X2 !Yover U[ Xall YQ Y2 S[ YR ] ]
+  21 taken 0.4978% of the label's rest  XB D[ Rays !XnoPF YnoPF U[ !Yspan Rays ] ]
+  22 taken 0.5192% of the label's rest  !X2 !YK Xocc !Yspan S[ XQ !Y2 Kr ]
+  23 taken 0.5392% of the label's rest  Xall !Yocc Ypass N[ Xspan Kr YnoPF ]
+  24 taken 0.5588% of the label's rest  !XN X2 D[ !XP Kr Xover ]
+  0 taken 0.0019% of the label's rest
+  1 taken 0.0788% of the label's rest  !Xocc XF U[ Xall !Y2 Yocc N[ !YR Xpass ] ]
+  2 taken 0.1560% of the label's rest  XF K[ Xpass !XF D[ XP ] ]
+  3 taken 0.2332% of the label's rest  !XB Ymin K[ !XN U[ XK Yocc YF ] ]
+  4 taken 0.3019% of the label's rest  !XF N[ !XP !Xpass Ypass U[ Xall Ymin Yocc ] ]
+  5 taken 0.3777% of the label's rest  !XP Xpass XF N[ XN !N[ XB Xmin !YN !YF ] ]
+  6 taken 0.4528% of the label's rest  XF K[ Xpass XF D[ XP ] ]
+base: 0 counts, 3441 s
+bucket 0: bias -0.1523, 98% within 0.0036
+bucket 1: bias -0.0727, 98% within 0.0036
+bucket 2: bias -0.0828, 98% within 0.0037
+bucket 3: bias -0.1252, 98% within 0.0037
+bucket 4: bias -0.1604, 98% within 0.0036
+bucket 5: bias -0.1296, 98% within 0.0037
+bucket 6: bias -0.1178, 98% within 0.0036
+bucket 7: bias -0.1201, 98% within 0.0036
+file=sdeep: 288 counts, 139 s
+broken=sdeep: 288 counts, 336 s
+file=swide: 288 counts, 140 s
+broken=swide: 288 counts, 316 s
+HEAD2DONE

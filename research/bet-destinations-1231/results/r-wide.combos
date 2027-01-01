@@ -1,0 +1,24 @@
+!Xall Xocc YN
+!Xall Xocc YB
+!Xall Xocc YR
+!Xall Xocc YQ
+!Yocc N[ Xmin Xall XN N[ XP Yocc !Yp ] ]
+!Yocc N[ Xmin Xall XB N[ XP Yocc !Yp ] ]
+!Yocc N[ Xmin Xall XR N[ XP Yocc !Yp ] ]
+!Yocc N[ Xmin Xall XQ N[ XP Yocc !Yp ] ]
+!Xspan Ypass !XN D[ YP ]
+!Xspan Ypass !XB D[ YP ]
+!Xspan Ypass !XR D[ YP ]
+!Xspan Ypass !XQ D[ YP ]
+Ymin Xocc XnoPF YN !D[ !Ymin Xp XnoPF XN ]
+Ymin Xocc XnoPF YB !D[ !Ymin Xp XnoPF XB ]
+Ymin Xocc XnoPF YR !D[ !Ymin Xp XnoPF XR ]
+Ymin Xocc XnoPF YQ !D[ !Ymin Xp XnoPF XQ ]
+X2 !YP !Xocc !YN K[ Yocc !D[ XP Xspan Xover XN ] ]
+X2 !YP !Xocc !YB K[ Yocc !D[ XP Xspan Xover XB ] ]
+X2 !YP !Xocc !YR K[ Yocc !D[ XP Xspan Xover XR ] ]
+X2 !YP !Xocc !YQ K[ Yocc !D[ XP Xspan Xover XQ ] ]
+XP Xp YN
+XP Xp YB
+XP Xp YR
+XP Xp YQ
