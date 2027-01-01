@@ -16,6 +16,8 @@ const fn number(s: Option<&str>) -> u32 {
 pub(crate) const SETS: u32 = number(option_env!("HOT_SETS"));
 pub(crate) const FORM: u32 = number(option_env!("HOT_FORM"));
 pub(crate) const ON: bool = SETS != 0 && super::ON;
+/// Form 5: as M, but the rows lie behind the relations' and go through the same pass over the sums. Not for `mob`.
+pub(crate) const JOINED: bool = ON && FORM == 5;
 
 const FILES: usize = 72;
 const KING: usize = 76;
@@ -163,6 +165,54 @@ pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
     }
 }
 
+/// Rows of zeros as the kernels read them.
+/// (`HOT_RANDOM`: of small numbers, for the tests that compare updated sums with fresh ones.)
+pub(super) fn zero(w: &mut [Line]) {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for line in w {
+        for p in 0..64 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let v = if option_env!("HOT_RANDOM").is_some() { (x >> 40) as u8 % 9 } else { 0 };
+            line.0[p] = v ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+        }
+    }
+}
+
+/// Puts the rows of what changed into the relations' lists, both sides at once: a fact holds for both or for neither, so
+/// the lists stay equally long.
+#[inline(always)]
+pub(super) fn join(old: &Seen, new: &Seen, l: &mut super::Lists) {
+    let base = super::first_hot() as u32;
+    let map = [0, 1].map(|p| &ROW[p][new.mirror[p] as usize]);
+    assert!(l.gone <= l.n && l.n <= super::LIST);
+    for w in 0..N {
+        if SETS as usize & WORDS_OF[w] == 0 {
+            continue;
+        }
+        let is = new.hot.bits[w];
+        let mut x = is ^ old.hot.bits[w];
+        while x != 0 {
+            let i = x.trailing_zeros() as usize;
+            x &= x - 1;
+            let came = is >> i & 1 == 1;
+            for p in 0..2 {
+                let (r, row) = (&mut l.row[p], (base + map[p][w * 64 + i] as u32) * COLS as u32);
+                if came {
+                    r[l.n] = row;
+                } else {
+                    // What goes takes the place of the first that came, which moves to the end.
+                    r[l.n] = r[l.gone];
+                    r[l.gone] = row;
+                }
+            }
+            l.gone += !came as usize;
+            l.n += 1;
+        }
+    }
+}
+
 /// The rows, zero, in each form's storage.
 #[derive(Clone)]
 pub(crate) struct Table {
@@ -173,11 +223,7 @@ impl Table {
     pub(crate) fn zero() -> Self {
         // SAFETY: all-zero is valid.
         let (mut w, l) = unsafe { (crate::nnue::head::hot_table::<Line>(ROWS * COLS / 64), crate::nnue::head::hot_table::<Line>(ROWS)) };
-        for line in w[..ROWS * COLS / 64].iter_mut() {
-            for p in 0..64 {
-                line.0[p] = if WORDS && p % 2 == 0 { 0x80 } else { 0 };
-            }
-        }
+        zero(&mut w[..ROWS * COLS / 64]);
         let _ = place(0);
         Table { m: Rows { w, hot: None }, l }
     }
@@ -188,6 +234,9 @@ impl Table {
     /// `sum` is valid and nobody else's.
     #[inline(always)]
     pub(crate) unsafe fn step(&self, old: &Seen, new: &Seen, p: usize, sum: *mut Extra) {
+        if JOINED {
+            return;
+        }
         if FORM == 3 {
             if p == 0 {
                 self.small(new);

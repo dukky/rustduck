@@ -245,6 +245,15 @@ fn own_order() -> bool {
     fast::enabled()
 }
 
+/// The first of the hot rows in `Rows` (`hot::JOINED`).
+fn first_hot() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if own_order() {
+        return fast::ROWS;
+    }
+    ROWS
+}
+
 /// Where a relation's row is in `Rows`.
 fn row(code: usize, a: usize, victim: usize, v: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
@@ -287,10 +296,14 @@ impl Rows {
         #[cfg(not(target_arch = "x86_64"))]
         let rows = ROWS;
         // SAFETY: all-zero is valid.
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(rows * COLS / 64) };
-        // SAFETY: as many bytes were allocated.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, rows * COLS) };
+        let more = if hot::JOINED { hot::ROWS } else { 0 };
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((rows + more) * COLS / 64) };
+        // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
+        if hot::JOINED {
+            hot::zero(&mut w[rows * COLS / 64..(rows + more) * COLS / 64]);
+        }
+        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, rows * COLS) };
         for (code, reaches) in FROM.iter().enumerate() {
             for (a, f) in reaches.iter().enumerate() {
                 for v in (0..64).filter(|v| f.reach >> v & 1 == 1) {
@@ -694,6 +707,9 @@ impl State {
         find(b, old, at, new, flip, l, rows);
         if hot::ON {
             hot::facts(b, new);
+            if hot::JOINED {
+                hot::join(old, new, l);
+            }
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
@@ -711,6 +727,9 @@ impl State {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l, rows);
+                if hot::JOINED {
+                    hot::join(seen, new, l);
+                }
                 unsafe {
                     l.apply(rows, p, sum, sum);
                     if let (true, Some(h)) = (hot::ON, &rows.hot) {
@@ -1381,6 +1400,23 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
     for (p, out) in out.iter_mut().enumerate() {
         let king = b.bb.pieces[p][5].trailing_zeros() as usize;
         let flip = if p == 1 { 56 } else { 0 } ^ if king & 7 >= 4 { 7 } else { 0 };
+        if hot::JOINED {
+            assert!(hot::SETS == 1, "only the facts of files are defined here");
+            let is = |own: bool, f: i32, r: i32| (0..8).contains(&f) && (0..8).contains(&r) && at((r * 8 + f) as usize ^ flip) == Some((if own { p } else { 1 - p }, 0));
+            for f in 0..8 {
+                let some = |own: bool, f: i32| (0..8).filter(|&r| is(own, f, r)).count();
+                let passed = |own: bool, d: i32| (0..8).any(|r| is(own, f, r) && !(0..8).any(|q| (q - r) * d > 0 && (-1..2).any(|g| is(!own, f + g, q))));
+                let alone = |own: bool| some(own, f) > 0 && some(own, f - 1) + some(own, f + 1) == 0;
+                let facts = [passed(true, 1), passed(false, -1), alone(true), alone(false), some(true, f) > 1, some(false, f) > 1, some(true, f) == 0, some(false, f) == 0,
+                    (0..7).any(|r| is(true, f, r) && is(false, f, r + 1))];
+                for (i, _) in facts.iter().enumerate().filter(|x| *x.1) {
+                    let src = *out;
+                    let one = Found { subs: &[], adds: &[((first_hot() + i * 8 + f as usize) * COLS) as u32] };
+                    // SAFETY: two valid sums.
+                    unsafe { sum_plain(rows.w.as_ptr() as *const u8, &src, out, one) };
+                }
+            }
+        }
         for a in 0..64 {
             let Some((c, k)) = at(a) else { continue };
             // By walking.
