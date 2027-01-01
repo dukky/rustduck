@@ -813,7 +813,8 @@ mod tests {
             assert!(g[BIAS].chunks(2 * opt().c).chain(g[LEAF].chunks(2 * opt().c)).all(|g| size(g) > 0.0));
             // Then with a part that matters more.
             for i in [INTO, COLS] {
-                st.t[i].w.iter_mut().for_each(|x| *x *= 3.0);
+                let a = if opt().head { 3.0 } else { 15.0 };
+                st.t[i].w.iter_mut().for_each(|x| *x *= a);
             }
             let base = loss(&p);
             let f = fwd(&p, true);
