@@ -54,3 +54,27 @@ So in short runs most of this gain is faster learning of plain piece-square fact
 - **Between:** one change of my choice, as before.
 - **Free values.** `fac1` and `lin1` store the same 98,304 numbers (768 men x 64 lanes x 2, b of pawns fixed at zero). In `lin1` only their sum counts, so it has 49,152 that matter. `fac2` stores twice as many; a plain form with as many parts would hold the same 49,152 sums, so `lin1r3` stands beside `fac2r3` too. The two parts of `lin1` move together, so its sum learns at up to twice the stated rate: that favours the control.
 - **By-product.** `lin1` holds nothing that the piece rows cannot hold. If it still gains at 100 million positions, our piece rows learn too slowly: a line of its own for the big nets' recipe.
+
+### 22:27 UTC, three times the rate, seed 1, 100 million positions: between the bars
+
+Gain over the control, and the share of the pairs' gain. Intervals are for the positions only, not for the luck of a training.
+
+| | H | V | Share H / V | H over `lin1r3` | V over `lin1r3` |
+|---|---|---|---|---|---|
+| all pairs, table | +1.63% [+1.44, +1.84] | +1.60% [+1.02, +2.12] | 100% | | |
+| `fac2r3` | +0.94% [+0.77, +1.11] | +0.77% [+0.33, +1.21] | 57 / 48% | +0.24 [+0.09, +0.40] | +0.17 [-0.24, +0.59] |
+| `fac1r3` | +0.68% [+0.52, +0.84] | +0.43% [+0.00, +0.86] | 42 / 27% | -0.01 [-0.17, +0.14] | -0.17 [-0.57, +0.21] |
+| `lin1r3`, no product | +0.69% [+0.53, +0.87] | +0.60% [+0.19, +0.98] | 42 / 37% | | |
+
+| Gain by men, H3 | 3 to 12 | 13 to 24 | 25 to 32 |
+|---|---|---|---|
+| all pairs, table | +4.07% | +1.75% | +0.51% |
+| `fac2r3` | +1.54% | +1.23% | +0.37% |
+| `fac1r3` | +1.05% | +0.97% | +0.22% |
+| `lin1r3` | +1.89% | +0.80% | +0.08% |
+
+- **No pass:** the best arm keeps 57 and 48%, the bar is 70%. **Not closed:** `fac2r3` keeps over 35% and leads its control on H.
+- **Most of the gain is not pairs.** One product adds nothing over the control without it. Two add 0.24 points on H, a seventh of what the table gains, with one seed; `fac2` also has twice the numbers.
+- **The piece rows learn too slowly** at this length: `lin1r3` holds nothing that they cannot hold, and gains 0.69 / 0.60% after 100 million positions. Nothing here says it lasts at the length of a full net.
+- This may touch the pairs' table too: part of its 1.6% could be the same faster learning. Its twin (pairs of another position) lost loss, which speaks against, but the twin cannot carry facts about single pieces either, so it does not test this.
+- **The one change:** ten times the rate, `fac2r10` with `lin1r10`, after `w288`.
