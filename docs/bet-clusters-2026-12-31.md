@@ -1,6 +1,59 @@
 # Bet 6: training on the neighbourhood of mistakes (31 December 2026)
 
-Status: rules only, no result yet.
+## Answer (1 January 2027)
+**No go. Mistakes do cluster in ordinary positions, but weakly, and teaching their families did not beat ordinary positions, even with the families given free.** The bar was 5% less error on mistakes from other games; the families gave 4.9% [0.7, 10.0] *more*, and 3.1% [1.0, 5.4] more on quiet turns. Twins were no better than no twins there (-0.8% [-4.3, +2.8]).
+*How far the "no" reaches:* closed for a correction on today's net. For training a full net it is a strong hint and not a proof, because in this instrument **no** kind of data improved the mistakes once the scale of the value was right.
+
+### 1. Do they cluster? Marginal (bar 3, lower end 2)
+| share that are mistakes (5 hundredths, 250,000 nodes) | near a mistake | near a matched ordinary turn | ratio |
+|---|---|---|---|
+| **middle game, 197 mistakes** | 7.2% | 2.7% | **2.6 [1.9, 3.9]** |
+| endings, 141 | 6.0% | 2.2% | 2.7 [1.8, 4.7] |
+| middle game, against turns that offer a real choice | 7.2% | 3.7% | 1.9 [1.3, 2.9] |
+| middle game at 5,000 nodes | 26% | 17% | 1.5 [1.3, 1.8] |
+| the same position again (ceiling), middle game | 50% | 1.0% | 49 [19, -] |
+
+- Nothing like the 30 to 46 times of the five and six piece study. Two edits away the ratio is 3.2 [1.6, 8.2], four away 1.4 [0.6, 2.9]. **One own turn earlier or later in the game it is gone: 1.1 [0.6, 2.5].**
+- Of 114 bad neighbours in the middle game only 32 repeat the same wrong move, 17 also the same better one. A family is mostly a difficult neighbourhood, seldom one misunderstanding.
+- **Disagreement is as dense and needs no known mistake:** where a 5,000-node look and Rustduck 1.1 at 25,000 differ, 5.3% [3.8, 7.1] of middle game turns are mistakes (all turns 3.6%); where Rustduck 1.1 and the 250,000-node search differ, 6.9% [5.3, 8.7]. Where all three agree: 1.2%.
+
+### 2. Inside and outside? Yes, everywhere
+- 86 +-5% of the middle game's mistakes have a near twin in which the original move is right (bar 30%), 93% another inside. Of the neighbours where both moves are legal about half stay inside and a third flip. Our mistakes hang on details.
+- **Today's net partly tells them apart.** Inside ranked above outside, area in the middle game: static value 0.66 [0.62, 0.70], its inner numbers alone 0.61 [0.57, 0.66], both 0.68; 25,000 nodes of search 0.88; one judge against the other 0.95; shuffled 0.48.
+  So new inputs are not a *precondition*, but a large part of the difference is not in the value. The gap between 0.66 and 0.88 is what search adds; this test cannot say how much of it inputs could hold.
+
+### 3. Do they teach? No
+8,750 mistakes to teach from, 160,000 boards; half of each arm its own, half ordinary. Less error than the ordinary arm (positive = better):
+
+| arm, 60,000 units | mistakes of other games | their neighbours | quiet turns | inside search trees |
+|---|---|---|---|---|
+| families with twins | **-4.9 [-10.0, -0.7]** | -1.0 [-5.8, +3.4] | **-3.1 [-5.4, -1.0]** | +1.0 [+0.1, +2.0] |
+| families, no twins | -4.1 [-9.1, +0.5] | -3.7 [-8.8, +0.5] | -1.9 [-4.2, +0.3] | +1.4 [+0.5, +2.4] |
+| single mistakes | -2.8 [-6.9, +0.8] | -1.6 [-4.0, +0.6] | -2.1 [-3.7, -0.7] | -0.3 [-0.9, +0.2] |
+| disagreement | -0.8 [-4.2, +2.5] | -3.1 [-5.2, -1.0] | -1.9 [-3.5, -0.5] | -0.7 [-1.3, -0.1] |
+
+- *At a third of the size* (20,000 units) twins win on the neighbours, +6.8 [+3.8, +10.0], and against no twins there, +4.5 [0.0, +9.4]; on the mistakes themselves -4.2 [-10.1, +0.3], quiet turns -5.2 [-7.2, -3.1]. The gain on edited boards is gone at 60,000. With a quarter in place of half: -2.4 [-6.0, +0.9] and -0.4 [-1.8, +1.0].
+- **Much of the difference is scale** (checked after the fact): families teach larger corrections. With each arm's scale taken out twins are level with ordinary: mistakes -0.7 [-3.8, +2.1], quiet +0.5 [-1.6, +2.4], trees +1.8 [+0.7, +2.8]. Nowhere 5%.
+- **Charged, it is worse still:** finding and making a family costs about 2.2 million nodes and gives under six usable rows, some eleven times the price of an ordinary row.
+
+### Controls
+- Planted misunderstanding: 5.9 of 8 hundredths learned from families, 5.7 from ordinary rows. The learner sees.
+- Shuffled labels: far worse than ordinary on quiet turns (-32%). Shuffled families: 0.99 [0.69, 1.44]; halves of the controls: 1.00 [0.65, 1.59].
+- **Two of my rules disagree.** By the one of 20:30 UTC (upper end under 2%, plant learned) test 3 is *closed*. By the older one (ordinary positions at four times the cost must move the instrument by 5%) it is *inconclusive*: they moved the mistakes by +1.7% [-2.8, +6.0]. I report both; the first answer above is worded to fit both.
+
+### Doubts
+1. A correction on a frozen net is not training. After the scale, ordinary rows improve mistakes by +0.6% [-6.0, +7.3]: what is left there may be out of reach of any static value.
+2. 198 mistakes carry the main test; an effect under about 3% cannot be seen.
+3. The mistakes taught are 5,000-node ones confirmed by our own deeper search; most of them vanish in a normal search (the challenger found 3 to 5% left at 250,000 nodes). Those tested are 250,000-node ones.
+4. Only quiet boards were taught. On noisy ones the outcome is not known, and teaching those cost 64 Elo in `captures-s1`.
+5. "The same position again" repeats the mistake in half the cases only (other move counters and hash size, judged afresh), so single labels are noisy in all arms.
+
+### What follows
+- **No arm at a tenth of the scale; I ask for no card hours.** My odds that one would give 3 Elo or more: 3%. The study that started this trained a net on up to 40 million such finds an epoch: fewer blunders on them, +1.9 +-3.7 Elo.
+- Worth keeping: if hard positions are ever mixed into training, take them by disagreement (cheap, as dense) and put the flipped twins beside them; twins were ahead of no twins on the neighbours in most forms, by 1 to 5%. As a place for the repeated positions: no evidence for it. Too small for a bundle of its own.
+- For the bets on inputs: inside against outside of 304 families is a ready test of whether a new input sees *why* a decision changes (today 0.66, search 0.88). `an2.py`, raw data `bet-clusters-1231-data.tgz` in the laptop's data folder.
+
+About 8.5 server hours with the match worker stopped. Code and outputs: `research/bet-clusters-1231/`.
 
 ---
 # Rules, written before any result

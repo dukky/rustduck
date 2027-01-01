@@ -1,0 +1,137 @@
+U 60000 share 0.25 most ordinary rows are 1.36 times U; 8750 mistakes to teach from; quiet rows {'ord': 81593, 'dis': 70186, 'out': 18338, 'sgl': 12269, 'mid': 10113, 'in': 31159}
+boards 127938 tests Counter({'tree': 10039, 'quiet turns': 2659, 'mist': 396, 'mist, neighbours': 385, 'mist, noisy': 100})
+ordinary               rows 60000 alpha 316
+families, twins        rows 60000 alpha 316
+families, no twins     rows 60000 alpha 1000
+single mistakes        rows 46500 alpha 316
+disagreement           rows 60000 alpha 316
+ordinary, all or 4 x   rows 81593 alpha 316
+shuffled labels        rows 60000 alpha 31623
+== form mean
+  mist: untouched net 165.5e-4
+    ordinary               less error than the untouched net +8.9% [-3.7, +19.6]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +6.8% [-6.7, +19.2]; than ordinary -2.4% [-6.0, +0.9]; twins against no twins +2.1% [-1.5, +5.9]
+    families, no twins     less error than the untouched net +4.7% [-8.6, +16.8]; than ordinary -4.6% [-8.3, -1.1]
+    single mistakes        less error than the untouched net +8.5% [-3.4, +19.2]; than ordinary -0.4% [-3.5, +2.0]
+    disagreement           less error than the untouched net +8.6% [-3.3, +19.3]; than ordinary -0.3% [-2.8, +1.9]
+    ordinary, all or 4 x   less error than the untouched net +8.7% [-3.6, +20.1]; than ordinary -0.2% [-2.1, +1.7]
+    shuffled labels        less error than the untouched net -3.4% [-10.3, +3.1]; than ordinary -13.5% [-24.2, -4.1]
+  mist, noisy: untouched net 499.0e-4
+    ordinary               less error than the untouched net +45.8% [+26.2, +60.5]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +44.1% [+25.5, +56.8]; than ordinary -3.2% [-12.9, +5.4]; twins against no twins +2.0% [-2.4, +6.1]
+    families, no twins     less error than the untouched net +42.9% [+22.0, +56.4]; than ordinary -5.3% [-12.7, +2.6]
+    single mistakes        less error than the untouched net +44.8% [+24.4, +59.1]; than ordinary -1.9% [-5.3, +1.4]
+    disagreement           less error than the untouched net +44.0% [+25.0, +57.3]; than ordinary -3.3% [-8.4, +1.3]
+    ordinary, all or 4 x   less error than the untouched net +46.6% [+26.2, +61.4]; than ordinary +1.5% [-1.8, +4.9]
+    shuffled labels        less error than the untouched net +13.9% [+8.6, +18.2]; than ordinary -58.9% [-112.9, -17.7]
+  mist, neighbours: untouched net 561.9e-4
+    ordinary               less error than the untouched net +32.5% [+26.6, +38.6]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +32.3% [+26.2, +38.2]; than ordinary -0.3% [-2.9, +2.2]; twins against no twins +1.4% [-0.9, +3.9]
+    families, no twins     less error than the untouched net +31.3% [+24.9, +36.8]; than ordinary -1.7% [-4.8, +0.8]
+    single mistakes        less error than the untouched net +32.0% [+25.8, +38.1]; than ordinary -0.7% [-2.0, +0.2]
+    disagreement           less error than the untouched net +30.7% [+24.4, +36.7]; than ordinary -2.6% [-4.3, -1.1]
+    ordinary, all or 4 x   less error than the untouched net +32.3% [+25.9, +38.4]; than ordinary -0.3% [-2.0, +1.3]
+    shuffled labels        less error than the untouched net +15.0% [+12.7, +17.4]; than ordinary -25.8% [-36.4, -16.4]
+  quiet turns: untouched net 104.0e-4
+    ordinary               less error than the untouched net +12.2% [+7.2, +16.7]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +11.9% [+7.1, +16.8]; than ordinary -0.4% [-1.8, +1.0]; twins against no twins +1.5% [+0.1, +2.7]
+    families, no twins     less error than the untouched net +10.6% [+5.6, +15.2]; than ordinary -1.9% [-3.3, -0.4]
+    single mistakes        less error than the untouched net +11.3% [+6.3, +15.8]; than ordinary -1.1% [-2.1, -0.0]
+    disagreement           less error than the untouched net +11.5% [+6.8, +16.1]; than ordinary -0.8% [-1.8, +0.2]
+    ordinary, all or 4 x   less error than the untouched net +12.8% [+7.8, +17.5]; than ordinary +0.6% [-0.2, +1.5]
+    shuffled labels        less error than the untouched net -11.0% [-14.7, -7.8]; than ordinary -26.5% [-31.6, -21.7]
+  tree: untouched net 416.3e-4
+    ordinary               less error than the untouched net +29.4% [+27.6, +31.2]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +29.8% [+28.1, +31.5]; than ordinary +0.6% [-0.1, +1.2]; twins against no twins -0.6% [-1.0, -0.1]
+    families, no twins     less error than the untouched net +30.2% [+28.5, +31.8]; than ordinary +1.1% [+0.6, +1.7]
+    single mistakes        less error than the untouched net +29.2% [+27.4, +30.9]; than ordinary -0.4% [-0.7, -0.0]
+    disagreement           less error than the untouched net +29.1% [+27.4, +30.8]; than ordinary -0.4% [-0.8, -0.0]
+    ordinary, all or 4 x   less error than the untouched net +29.6% [+27.7, +31.3]; than ordinary +0.2% [-0.0, +0.5]
+    shuffled labels        less error than the untouched net +13.8% [+13.3, +14.3]; than ordinary -22.2% [-25.0, -19.2]
+  better move put first by value alone: untouched 48.8%, ordinary 50.0, families, twins 46.4, families, no twins 47.2, single mistakes 48.4, disagreement 48.4, ordinary, all or 4 x 50.4, shuffled labels 48.8  (n 248)
+== form ridge
+  mist: untouched net 165.5e-4
+    ordinary               less error than the untouched net +7.7% [-3.9, +18.3]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +6.3% [-6.6, +17.9]; than ordinary -1.5% [-4.2, +1.0]; twins against no twins +0.7% [-2.3, +3.7]
+    families, no twins     less error than the untouched net +5.7% [-6.2, +16.8]; than ordinary -2.2% [-4.9, +0.2]
+    single mistakes        less error than the untouched net +7.9% [-3.5, +18.5]; than ordinary +0.2% [-1.4, +1.6]
+    disagreement           less error than the untouched net +7.7% [-4.7, +18.2]; than ordinary -0.1% [-1.6, +1.6]
+    ordinary, all or 4 x   less error than the untouched net +7.8% [-3.9, +18.6]; than ordinary +0.0% [-1.1, +1.3]
+    shuffled labels        less error than the untouched net -3.7% [-10.7, +3.0]; than ordinary -12.4% [-21.2, -4.8]
+  mist, noisy: untouched net 499.0e-4
+    ordinary               less error than the untouched net +43.2% [+26.8, +55.2]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +41.7% [+26.2, +53.3]; than ordinary -2.8% [-7.6, +2.1]; twins against no twins +3.0% [-0.0, +6.1]
+    families, no twins     less error than the untouched net +39.9% [+23.5, +50.7]; than ordinary -6.0% [-12.0, -0.6]
+    single mistakes        less error than the untouched net +42.4% [+26.7, +54.2]; than ordinary -1.4% [-3.6, +0.9]
+    disagreement           less error than the untouched net +41.5% [+24.4, +53.3]; than ordinary -3.1% [-6.0, -0.3]
+    ordinary, all or 4 x   less error than the untouched net +44.0% [+27.4, +56.6]; than ordinary +1.4% [-0.6, +3.6]
+    shuffled labels        less error than the untouched net +13.3% [+8.2, +17.7]; than ordinary -52.8% [-88.8, -20.2]
+  mist, neighbours: untouched net 561.9e-4
+    ordinary               less error than the untouched net +30.9% [+25.5, +36.0]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +31.6% [+25.9, +36.7]; than ordinary +1.0% [-0.8, +2.4]; twins against no twins +2.4% [+0.9, +4.1]
+    families, no twins     less error than the untouched net +29.9% [+24.2, +34.8]; than ordinary -1.5% [-3.4, -0.0]
+    single mistakes        less error than the untouched net +30.5% [+24.8, +35.9]; than ordinary -0.6% [-1.5, +0.3]
+    disagreement           less error than the untouched net +30.0% [+24.2, +35.4]; than ordinary -1.4% [-2.6, -0.4]
+    ordinary, all or 4 x   less error than the untouched net +31.1% [+25.4, +36.5]; than ordinary +0.2% [-0.9, +1.4]
+    shuffled labels        less error than the untouched net +14.7% [+12.6, +17.2]; than ordinary -23.5% [-32.0, -15.2]
+  quiet turns: untouched net 104.0e-4
+    ordinary               less error than the untouched net +9.9% [+5.1, +14.4]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +9.3% [+4.4, +13.8]; than ordinary -0.7% [-1.7, +0.4]; twins against no twins +0.4% [-0.6, +1.4]
+    families, no twins     less error than the untouched net +8.9% [+4.5, +13.2]; than ordinary -1.1% [-2.2, -0.1]
+    single mistakes        less error than the untouched net +9.6% [+4.6, +14.1]; than ordinary -0.4% [-1.0, +0.2]
+    disagreement           less error than the untouched net +9.3% [+4.8, +13.8]; than ordinary -0.7% [-1.4, -0.0]
+    ordinary, all or 4 x   less error than the untouched net +10.0% [+5.1, +14.6]; than ordinary +0.1% [-0.4, +0.7]
+    shuffled labels        less error than the untouched net -11.6% [-15.1, -8.4]; than ordinary -23.9% [-28.2, -19.8]
+  tree: untouched net 416.3e-4
+    ordinary               less error than the untouched net +28.7% [+27.2, +30.2]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +29.2% [+27.9, +30.6]; than ordinary +0.7% [+0.3, +1.1]; twins against no twins +0.4% [+0.1, +0.8]
+    families, no twins     less error than the untouched net +28.9% [+27.6, +30.2]; than ordinary +0.3% [-0.2, +0.7]
+    single mistakes        less error than the untouched net +28.6% [+27.2, +30.0]; than ordinary -0.2% [-0.4, +0.1]
+    disagreement           less error than the untouched net +28.4% [+27.0, +29.8]; than ordinary -0.4% [-0.7, -0.1]
+    ordinary, all or 4 x   less error than the untouched net +29.0% [+27.4, +30.4]; than ordinary +0.4% [+0.2, +0.5]
+    shuffled labels        less error than the untouched net +13.7% [+13.2, +14.2]; than ordinary -21.1% [-23.4, -18.9]
+  better move put first by value alone: untouched 48.8%, ordinary 47.6, families, twins 47.2, families, no twins 45.6, single mistakes 47.6, disagreement 48.4, ordinary, all or 4 x 48.8, shuffled labels 49.2  (n 248)
+== form net
+  mist: untouched net 165.5e-4
+    ordinary               less error than the untouched net +9.0% [-3.7, +20.1]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +5.9% [-9.0, +18.6]; than ordinary -3.4% [-8.5, +1.2]; twins against no twins +4.1% [-0.7, +9.6]
+    families, no twins     less error than the untouched net +1.8% [-13.7, +14.4]; than ordinary -7.9% [-13.8, -2.6]
+    single mistakes        less error than the untouched net +8.1% [-4.3, +18.9]; than ordinary -1.0% [-6.0, +2.6]
+    disagreement           less error than the untouched net +8.5% [-4.0, +19.6]; than ordinary -0.5% [-4.1, +2.8]
+    ordinary, all or 4 x   less error than the untouched net +8.7% [-5.4, +20.5]; than ordinary -0.3% [-3.3, +2.3]
+    shuffled labels        less error than the untouched net -3.3% [-10.6, +3.4]; than ordinary -13.5% [-25.6, -2.9]
+  mist, noisy: untouched net 499.0e-4
+    ordinary               less error than the untouched net +46.1% [+20.7, +63.6]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +45.2% [+26.2, +59.4]; than ordinary -1.7% [-16.2, +9.7]; twins against no twins +3.3% [-4.6, +9.8]
+    families, no twins     less error than the untouched net +43.3% [+19.8, +59.4]; than ordinary -5.3% [-16.8, +5.2]
+    single mistakes        less error than the untouched net +45.0% [+19.0, +61.6]; than ordinary -2.2% [-7.4, +2.7]
+    disagreement           less error than the untouched net +45.1% [+23.3, +60.6]; than ordinary -1.9% [-9.1, +4.2]
+    ordinary, all or 4 x   less error than the untouched net +47.0% [+21.3, +63.7]; than ordinary +1.6% [-3.6, +7.2]
+    shuffled labels        less error than the untouched net +14.4% [+8.4, +19.2]; than ordinary -58.9% [-127.2, -13.0]
+  mist, neighbours: untouched net 561.9e-4
+    ordinary               less error than the untouched net +33.2% [+26.8, +39.2]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +32.3% [+25.7, +38.6]; than ordinary -1.4% [-5.2, +2.6]; twins against no twins +1.4% [-2.3, +5.8]
+    families, no twins     less error than the untouched net +31.4% [+23.6, +37.5]; than ordinary -2.8% [-8.5, +1.5]
+    single mistakes        less error than the untouched net +32.7% [+25.9, +39.1]; than ordinary -0.8% [-2.5, +0.7]
+    disagreement           less error than the untouched net +30.9% [+24.4, +36.7]; than ordinary -3.5% [-6.0, -1.5]
+    ordinary, all or 4 x   less error than the untouched net +32.8% [+25.9, +39.1]; than ordinary -0.6% [-3.4, +1.5]
+    shuffled labels        less error than the untouched net +15.3% [+13.1, +17.8]; than ordinary -26.8% [-39.0, -15.4]
+  quiet turns: untouched net 104.0e-4
+    ordinary               less error than the untouched net +12.9% [+7.4, +18.5]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +12.8% [+7.4, +17.5]; than ordinary -0.2% [-2.1, +1.8]; twins against no twins +3.5% [+1.6, +5.4]
+    families, no twins     less error than the untouched net +9.6% [+3.7, +14.8]; than ordinary -3.8% [-6.0, -1.7]
+    single mistakes        less error than the untouched net +11.7% [+6.2, +16.7]; than ordinary -1.4% [-3.1, +0.2]
+    disagreement           less error than the untouched net +12.4% [+7.4, +17.4]; than ordinary -0.7% [-2.0, +0.7]
+    ordinary, all or 4 x   less error than the untouched net +14.0% [+8.9, +18.6]; than ordinary +1.2% [-0.2, +2.5]
+    shuffled labels        less error than the untouched net -10.7% [-14.3, -7.6]; than ordinary -27.2% [-33.2, -21.4]
+  tree: untouched net 416.3e-4
+    ordinary               less error than the untouched net +28.6% [+26.3, +30.6]; than ordinary +0.0% [+0.0, +0.0]
+    families, twins        less error than the untouched net +29.4% [+27.5, +31.3]; than ordinary +1.1% [+0.2, +2.1]; twins against no twins -0.4% [-1.1, +0.4]
+    families, no twins     less error than the untouched net +29.6% [+27.5, +31.7]; than ordinary +1.5% [+0.6, +2.4]
+    single mistakes        less error than the untouched net +28.3% [+26.2, +30.4]; than ordinary -0.3% [-0.9, +0.2]
+    disagreement           less error than the untouched net +28.6% [+26.6, +30.5]; than ordinary +0.0% [-0.6, +0.6]
+    ordinary, all or 4 x   less error than the untouched net +28.7% [+26.6, +30.9]; than ordinary +0.2% [-0.2, +0.7]
+    shuffled labels        less error than the untouched net +13.9% [+13.3, +14.4]; than ordinary -20.6% [-24.2, -16.9]
+  better move put first by value alone: untouched 48.8%, ordinary 50.4, families, twins 48.4, families, no twins 46.4, single mistakes 47.6, disagreement 50.0, ordinary, all or 4 x 51.2, shuffled labels 47.6  (n 248)
+planted (8 hundredths where the mover has a pawn on its 6th or 7th; 7% of boards): families, twins: learned 5.7 of 8.0
+planted (8 hundredths where the mover has a pawn on its 6th or 7th; 7% of boards): ordinary: learned 5.7 of 8.0
