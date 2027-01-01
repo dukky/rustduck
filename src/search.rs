@@ -403,6 +403,9 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// The move that last reached beta in negamax's move loop at this ply; the parent clears
+    /// it before each of its moves. Kept only for `lmr_reply_*`.
+    cut_move: [Option<Move>; MAX_PLY + 1],
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (`root_node_index`) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -449,6 +452,7 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
+            cut_move: [None; MAX_PLY + 1],
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
@@ -746,6 +750,8 @@ struct LateQuiet {
     improving: bool,
     /// The move's static result already reaches (nearly) alpha.
     near_alpha: bool,
+    /// Whether it meets the reply that refuted an earlier move here, if one is known.
+    meets_reply: Option<bool>,
 }
 
 impl LateQuiet {
@@ -772,6 +778,8 @@ impl LateQuiet {
         r += when(!self.improving, p.lmr_not_improving * t::LMR_ONE + t::lmr_not_improving_1024());
         // This is where a reduction hides a fail high.
         r -= when(self.near_alpha, t::lmr_child_eval_1024());
+        r += when(self.meets_reply == Some(false), t::lmr_reply_off_1024());
+        r -= when(self.meets_reply == Some(true), t::lmr_reply_on_1024());
         r
     }
 }
@@ -783,6 +791,51 @@ fn whole_plies(r: i32, depth: i32) -> i32 {
     (r + crate::tunables::lmr_round_1024())
         .div_euclid(crate::tunables::LMR_ONE)
         .clamp(0, (depth - 2).max(0))
+}
+
+#[inline(always)]
+fn lmr_by_reply() -> bool {
+    crate::tunables::lmr_reply_off_1024() != 0 || crate::tunables::lmr_reply_on_1024() != 0
+}
+
+/// The squares a move uses: both ends and those between.
+fn squares_of(mv: Move) -> u64 {
+    use crate::bitboard::{bishop_attacks, rook_attacks};
+    let (f, t) = (mv.from() as usize, mv.to() as usize);
+    let (from, to) = (1u64 << f, 1u64 << t);
+    let mut squares = from | to;
+    if rook_attacks(f, 0) & to != 0 {
+        squares |= rook_attacks(f, to) & rook_attacks(t, from);
+    } else if bishop_attacks(f, 0) & to != 0 {
+        squares |= bishop_attacks(f, to) & bishop_attacks(t, from);
+    }
+    squares
+}
+
+/// Whether the quiet `mv`, just made on `board`, starts from, goes to or newly
+/// attacks one of `squares`. Lines it opens for others are left out.
+fn meets(board: &Board, mv: Move, squares: u64) -> bool {
+    use crate::bitboard::{bishop_attacks, king_attacks, knight_attacks, pawn_attackers, rook_attacks};
+    let (f, t) = (mv.from() as usize, mv.to() as usize);
+    let (from, to) = (1u64 << f, 1u64 << t);
+    if (from | to) & squares != 0 {
+        return true;
+    }
+    let after = board.bb.occ_all();
+    let before = after & !to | from;
+    let new = match board.squares[t].map(|p| p.kind) {
+        // Its new squares can hold none that it attacked before.
+        Some(PieceType::Pawn) => pawn_attackers(color_index(board.side_to_move), t),
+        Some(PieceType::Knight) => knight_attacks(t),
+        Some(PieceType::King) => king_attacks(t) & !king_attacks(f),
+        Some(PieceType::Bishop) => bishop_attacks(t, after) & !bishop_attacks(f, before),
+        Some(PieceType::Rook) => rook_attacks(t, after) & !rook_attacks(f, before),
+        Some(PieceType::Queen) => {
+            (bishop_attacks(t, after) | rook_attacks(t, after)) & !(bishop_attacks(f, before) | rook_attacks(f, before))
+        }
+        None => 0,
+    };
+    new & squares != 0
 }
 
 fn counter_move_for(engine: &EngineState, side: Color, prev_move: Option<Move>) -> Option<Move> {
@@ -2533,6 +2586,8 @@ fn negamax_body(
     picker.bufs.captures_tried.clear();
     let mut idx = 0usize;
     let mut check_info: Option<CheckInfo> = None;
+    // The last reply that refuted one of the moves here.
+    let mut reply: Option<Move> = None;
 
     // Move futility (below) with its default, history-free margin gives one
     // value for the whole node, and at a null window alpha is fixed too: once
@@ -2823,6 +2878,9 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        if lmr_by_reply() {
+            search.cut_move[ply + 1] = None;
+        }
 
         let mut score;
         if idx == 0 {
@@ -2875,6 +2933,9 @@ fn negamax_body(
                     // The child evaluates itself from the same cache entry anyway.
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
+                    meets_reply: reply
+                        .filter(|_| lmr_by_reply() && !pv_node && !gives_check)
+                        .map(|r| meets(board, mv, squares_of(r))),
                 };
                 whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
             } else if !quiet
@@ -2962,6 +3023,9 @@ fn negamax_body(
             return 0;
         }
 
+        if lmr_by_reply() && score <= alpha {
+            reply = search.cut_move[ply + 1].or(reply);
+        }
         if score > best {
             best = score;
             best_move = Some(mv);
@@ -2970,6 +3034,9 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if lmr_by_reply() {
+                search.cut_move[ply] = Some(mv);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -3883,7 +3950,40 @@ mod tests {
     const PLAIN: LateQuiet = LateQuiet {
         extra: false, gives_check: false, history: 0, cut_node: false,
         pv_node: false, was_pv: false, improving: true, near_alpha: false,
+        meets_reply: None,
     };
+
+    #[test]
+    fn a_move_meets_the_squares_it_touches_or_newly_attacks() {
+        let sq = |s: &str| (s.as_bytes()[0] - b'a') as usize + 8 * (s.as_bytes()[1] - b'1') as usize;
+        let set = |s: &[&str]| s.iter().fold(0u64, |a, s| a | 1 << sq(s));
+        let fen = "r2qk2r/8/8/8/8/8/1P6/R2QK1N1 w - - 0 1";
+        let mut board = Board::new();
+        board.set_fen(fen);
+        let reply = parse_uci_move(&mut board, "d1d4").unwrap();
+        assert_eq!(squares_of(reply), set(&["d1", "d2", "d3", "d4"]));
+        let reply = parse_uci_move(&mut board, "d1a4").unwrap();
+        assert_eq!(squares_of(reply), set(&["d1", "c2", "b3", "a4"]));
+        let reply = parse_uci_move(&mut board, "g1f3").unwrap();
+        assert_eq!(squares_of(reply), set(&["g1", "f3"]));
+        for (mv, square, want) in [
+            ("g1f3", "g1", true), ("g1f3", "f3", true), ("g1f3", "d4", true), ("g1f3", "d5", false),
+            ("b2b3", "c4", true), ("b2b3", "c2", false), ("b2b3", "c3", false),
+            // Along its own file a rook attacks nothing new, across it it does.
+            ("a1a4", "a7", false), ("a1a4", "h4", true), ("d1d3", "d7", false), ("d1d3", "h7", true),
+            ("e1f2", "g3", true), ("e1f2", "e2", false),
+        ] {
+            board.set_fen(fen);
+            let mv_ = parse_uci_move(&mut board, mv).unwrap();
+            board.make_move(mv_);
+            assert_eq!(meets(&board, mv_, set(&[square])), want, "{mv} {square}");
+        }
+        // A black pawn attacks downwards.
+        board.set_fen("4k3/3p4/8/8/8/8/8/4K3 b - - 0 1");
+        let push = parse_uci_move(&mut board, "d7d6").unwrap();
+        board.make_move(push);
+        assert!(meets(&board, push, set(&["e5"])) && !meets(&board, push, set(&["e7"])));
+    }
 
     #[test]
     fn fullness_counts_the_pieces_of_both_sides() {
@@ -3962,6 +4062,8 @@ mod tests {
             assert_eq!(r(LateQuiet { was_pv: true, ..PLAIN }), -t::tt_pv_lmr_1024());
             assert_eq!(r(LateQuiet { improving: false, ..PLAIN }), p.lmr_not_improving * 1024 + t::lmr_not_improving_1024());
             assert_eq!(r(LateQuiet { near_alpha: true, ..PLAIN }), -t::lmr_child_eval_1024());
+            assert_eq!(r(LateQuiet { meets_reply: Some(false), ..PLAIN }), t::lmr_reply_off_1024());
+            assert_eq!(r(LateQuiet { meets_reply: Some(true), ..PLAIN }), -t::lmr_reply_on_1024());
         }
     }
 

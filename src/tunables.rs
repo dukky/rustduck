@@ -139,6 +139,11 @@ tunables! {
     // Order of quiets out of check: weight of the fixed preference for squares by kind of
     // piece (quiet_squares.rs), 1024 = as fitted; 0 = off.
     quiet_squares_1024, "QuietSquares1024", 1024, 0, 3072;
+    // LMR of quiets by the last reply that refuted an earlier move at the node (the squares it
+    // used): more for a move that neither touches nor newly attacks one of them, less for one
+    // that does, 1/1024 ply each; both 0 = off.
+    lmr_reply_off_1024, "LmrReplyOff1024", 1024, 0, 2048;
+    lmr_reply_on_1024, "LmrReplyOn1024", 1024, 0, 2048;
     // LMR for captures (not the TT move): the quiet table scaled by
     // LmrCapture1024 / 1024, plus the cut-node term, minus the check term.
     // 0 = captures are never reduced (the old rule). LmrCaptureBadOnly = 1

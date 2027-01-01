@@ -1359,3 +1359,20 @@ fn root_move_of<'a>(nodes: &'a [Node], mut n: &'a Node) -> Option<Move> {
     }
     None
 }
+
+/// Reductions read the reply that refuted the last move: it must be the move
+/// that reached beta at this node, and gone once the next move is tried.
+#[test]
+fn the_refuting_reply_is_left_for_the_parent() {
+    big_stack(|| {
+        // The queen hangs, and a window of more than one keeps the static cuts out.
+        let mut rig = Rig::new("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1");
+        assert!(rig.negamax(4, -600, -500, 2) >= -500);
+        assert_eq!(rig.search.cut_move[2].map(move_to_uci).as_deref(), Some("e4d5"));
+        // With Black to move no reply to the last of its moves here reaches beta.
+        rig.set("4k3/8/8/8/8/8/8/Q3K3 b - - 0 1");
+        rig.search.cut_move[3] = Some(Move::from_raw(0x8000 | 1));
+        rig.negamax(3, -INF, INF, 2);
+        assert_ne!(rig.search.cut_move[3].map(Move::raw), Some(0x8001));
+    });
+}
