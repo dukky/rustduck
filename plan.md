@@ -59,7 +59,7 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Now (31 December, 11:35 UTC; replaces older "running" notes below)
 
-[Bounded NNUE correction, 1 January](docs/bounded-nnue-2027-01-01.md) — train a cheap value with a guaranteed interval around a deferred attack correction. Price the certificate on real search windows before training. Proposal only.
+[Bounded NNUE correction, 1 January](docs/bounded-nnue-2027-01-01.md) — train a cheap value with a guaranteed interval around a deferred attack correction. Price the certificate on real search windows before training. **Taken up 1 Jan (owner):** the price only (`bounded-nnue-0101`); a training screen waits for its result.
 
 [Teach shallow search what deeper search discovered, 1 January](docs/search-discoveries-2027-01-01.md) — 62 substantial improvements and one regression in 98 retained switches with a rising score. Test whether changing the two short lines' leaf evaluations actually recovers the move before training. Proposal only.
 
