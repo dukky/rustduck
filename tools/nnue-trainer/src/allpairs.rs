@@ -120,6 +120,8 @@ pub struct Opt {
     pub shared: bool,
     /// Keeps the relation rows out, so that the pairs stand alone.
     pub mute: bool,
+    /// `--ap-flat`: a pair counts whatever stands between its men: always class 0.
+    pub flat: bool,
     pub lambda: f32,
     pub ridge: f32,
     price: Vec<f32>,
@@ -130,7 +132,7 @@ pub struct Opt {
     plant: Vec<(u32, f32)>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, lambda: 0.0, ridge: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
+static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, flat: false, lambda: 0.0, ridge: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
 impl Opt {
     pub fn twin(&self) -> bool {
         self.twin.is_some()
@@ -189,7 +191,7 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
         o.plant = s.split(',').map(|x| x.split_once(':').expect("--ap-plant GROUP:SIZE,...")).map(|(g, z)| (g.parse().unwrap(), z.parse().unwrap())).collect();
     }
     let mut flag = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.remove(i)).is_some();
-    (o.shared, o.mute) = (flag("--ap-shared"), flag("--ap-mute-rel"));
+    (o.shared, o.mute, o.flat) = (flag("--ap-shared"), flag("--ap-mute-rel"), flag("--ap-flat"));
     let _ = OPT.set(o);
 }
 
@@ -284,7 +286,7 @@ pub fn rows_of(r: &Rec, out: &mut [[u32; MOST]; 2]) -> [usize; 2] {
     let mut n = [0; 2];
     for p in 0..2 {
         each(&super::hot::seen(r, p), |id| {
-            let x = o.row[id];
+            let x = o.row[if o.flat { id - id % 3 } else { id }];
             out[p][n[p]] = x;
             n[p] += (x != NONE) as usize;
         });

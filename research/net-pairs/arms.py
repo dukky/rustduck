@@ -17,6 +17,7 @@ def args(a):
         elif re.fullmatch(r'k\d+', p): o += ['--ap-ridge', str(10 ** int(p[1:]))]
         elif p.startswith('l') and p[1:].replace('.', '').replace('e-', '').isdigit(): o += ['--ap-lambda', p[1:]]
         elif p == 'twin': o += ['--ap-twin', D + '/donor.bin']
+        elif p == 'flat': o += ['--ap-flat']
         elif p == 'norel': o += ['--ap-mute-rel']
         elif p == 'left': o += ['--ap-at', '0']
         elif p.startswith('list:'): o += ['--ap-list', p[5:]]
