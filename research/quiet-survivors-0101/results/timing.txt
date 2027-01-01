@@ -1,0 +1,7 @@
+ 15:11:12 up 9 days, 21:12,  6 users,  load average: 2.18, 3.12, 4.30
+base again   time a node +1.0% [-0.4, +1.7] median of 96
+K margin 0   time a node +3.3% [+2.1, +4.4] median of 96
+K margin 15  time a node +5.7% [+3.8, +7.4] median of 96
+K margin 30  time a node +5.9% [+4.3, +6.9] median of 96
+K plain      time a node +62.1% [+54.9, +68.4] median of 96
+ 15:12:30 up 9 days, 21:13,  6 users,  load average: 3.30, 3.30, 4.26

@@ -8,20 +8,22 @@ def eng(o):
     p=subprocess.Popen(['./survg'],stdin=-1,stdout=-1,text=True)
     for x in ('Hash=64 '+o).split(): p.stdin.write('setoption name %s value %s\n'%tuple(x.split('=')))
     p.stdin.flush(); return p
-def go(p,q):
+def go(p,q,o):
+    for x in ('SurvKeep=0 SurvGate=10000 '+o).split(): p.stdin.write('setoption name %s value %s\n'%tuple(x.split('=')))
     p.stdin.write(f'ucinewgame\nisready\n'); p.stdin.flush()
     while p.stdout.readline().strip()!='readyok': pass
     p.stdin.write(f'position fen {q}\ngo nodes 400000\n'); p.stdin.flush(); t=time.perf_counter(); n=0
     while not (l:=p.stdout.readline()).startswith('bestmove'):
+        if not l: raise SystemExit('engine died')
         w=l.split()
         if 'nodes' in w: n=int(w[w.index('nodes')+1])
     return (time.perf_counter()-t)/max(n,1)
 def run(w):
-    E={'base':eng('')}|{k:eng(o) for k,o in ARMS.items()}; out={k:[] for k in ARMS}
+    E={'base':''}|ARMS; e=eng(''); out={k:[] for k in ARMS}
     for r in range(int(sys.argv[1])):
-        q=P[(w*24+r)%96]; ks=list(E); ks=ks if r%2 else ks[::-1]; t={k:go(E[k],q) for k in ks}
+        q=P[(w*24+r)%96]; ks=list(E); ks=ks if r%2 else ks[::-1]; t={k:go(e,q,E[k]) for k in ks}
         for k in ARMS: out[k].append(t[k]/t['base'])
-    for p in E.values(): p.stdin.write('quit\n'); p.stdin.flush()
+    e.stdin.write('quit\n'); e.stdin.flush()
     return out
 with T(4) as t: O=list(t.map(run,range(4)))
 for k in ARMS:
