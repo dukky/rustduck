@@ -2571,6 +2571,8 @@ fn cmd_eval(args: &[String]) {
     let mut best_scale = false;
     // `--blocks F`: the summed loss at the best scale of each 512 positions in a row (f64), for paired intervals.
     let mut blocks = None::<PathBuf>;
+    // `--dump F`: for each position the net's output (a logit) and what `--ap-plant` adds to its target, f32 each; nothing else.
+    let mut dump = None::<PathBuf>;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -2581,6 +2583,7 @@ fn cmd_eval(args: &[String]) {
             "--lambda" => lambda = it.next().unwrap().parse().unwrap(),
             "--threads" => threads = it.next().unwrap().parse().unwrap(),
             "--best-scale" => best_scale = true,
+            "--dump" => dump = Some(PathBuf::from(it.next().unwrap())),
             "--oracle" => ORACLE.store(true, std::sync::atomic::Ordering::Relaxed),
             "--blocks" => blocks = Some(PathBuf::from(it.next().unwrap())),
             other => panic!("unknown option {other}"),
@@ -2590,6 +2593,21 @@ fn cmd_eval(args: &[String]) {
     let (p, sh) = load_net(&net, buckets, kl.kb());
     allpairs::load(&net, false);
     let val = read_recs(&val.expect("--val"));
+    if let Some(f) = dump {
+        let chunk = val.len().div_ceil(threads.max(1));
+        let out: Vec<Vec<u8>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = val.chunks(chunk).map(|part| {
+                let p = &p;
+                sc.spawn(move || {
+                    let mut acc = vec![0.0f32; 2 * sh.h];
+                    part.iter().flat_map(|r| [forward(p, sh, &decode(r, lambda, sh.buckets, false, kl), &mut acc), allpairs::planted(r)]).flat_map(f32::to_le_bytes).collect()
+                })
+            }).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        std::fs::write(f, out.concat()).unwrap();
+        return;
+    }
     let (l, e) = validate(&p, sh, kl, &val, lambda, threads);
     print!("H={} buckets={} ", sh.h, sh.buckets);
     if kl.id() != 0 {
