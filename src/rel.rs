@@ -24,6 +24,7 @@
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
 
+pub(crate) mod chosen;
 pub(crate) mod direct;
 pub(crate) mod pairs;
 pub(crate) mod xray;
@@ -92,6 +93,8 @@ const PAIRS: usize = 3752;
 pub(crate) const ROWS: usize = 2 * PAIRS * 10;
 /// The rows of the embedded file: those and, in some nets, others behind them (pawn pairs, or the facts of files, `hot`).
 const FILE_ROWS: usize = if EMBEDDED.len() < HEADER { ROWS } else { EMBEDDED[8] as usize | (EMBEDDED[9] as usize) << 8 | (EMBEDDED[10] as usize) << 16 };
+/// Chosen pairs in the embedded file (`chosen`).
+const CHOSEN: usize = 0;
 /// What the embedded file holds.
 const HAS: Kinds = match kinds(FILE_ROWS) {
     Some(k) => k,
@@ -342,6 +345,8 @@ pub(crate) struct Rows {
     pub(crate) pairs: Option<pairs::Pairs>,
     /// Those that feed the first layer.
     pub(crate) direct: Option<Box<direct::Direct>>,
+    /// Chosen pairs, if the net has them; for measuring several lists.
+    pub(crate) chosen: Vec<chosen::Chosen>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -369,6 +374,15 @@ fn row(code: usize, a: usize, victim: usize, v: usize) -> usize {
 }
 
 impl Rows {
+    /// The list of chosen pairs in use.
+    #[inline(always)]
+    pub(crate) fn chosen(&self) -> Option<&chosen::Chosen> {
+        if chosen::MEASURE {
+            return self.chosen.get(crate::pairbench::list());
+        }
+        self.chosen.first()
+    }
+
     /// From a file of rows, which must belong to `net`. `slot(q)`: the place of the file's pair `q` in the engine's order.
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         // Rows of a narrow build are not for a wide one, nor the reverse: a file with pawn pairs says so.
@@ -418,7 +432,9 @@ impl Rows {
         // SAFETY: all-zero is valid.
         let more = if hot::JOINED { hot::ROWS } else { 0 };
         let first_xray = (has.xray && xray::JOINED).then_some(rows + more);
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((rows + more + if first_xray.is_some() { xray::ROWS } else { 0 }) * COLS / 64) };
+        let first_chosen = rows + more + if first_xray.is_some() { xray::ROWS } else { 0 };
+        let lists = chosen::measured();
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((first_chosen + lists.iter().map(|l| if l.width == COLS { l.ids.len() } else { 0 }).sum::<usize>()) * COLS / 64) };
         // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
         if hot::JOINED {
@@ -469,6 +485,7 @@ impl Rows {
             None if has.xray => Some(xray::Triples::narrow(&b[ROWS * COLS..][..xray::ROWS * COLS], slot_ref)?),
             None => None,
         };
+        let chosen = chosen::compile(lists, &mut w, first_chosen)?;
         let (b, more) = if direct { b.split_at(ROWS * COLS) } else { (b, &[][..]) };
         if direct && !direct::ON {
             return Err("this engine was built without pawn pairs for the first layer, which the net has: build it with this net (make EVALFILE=...)".into());
@@ -481,7 +498,7 @@ impl Rows {
         } else {
             return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
         };
-        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray, pairs, direct })
+        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray, pairs, direct, chosen })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -683,7 +700,7 @@ unsafe fn sum_neon<const C: usize>(w: *const u8, src: *const i16, dst: *mut i16,
             let mut v: [int16x8_t; 16] = std::array::from_fn(|q| if o + 8 * q < C { vld1q_s16(src.add(o + 8 * q)) } else { vdupq_n_s16(0) });
             for &r in l.adds {
                 let r = w.add(r as usize);
-                for q in 0..const { if C >= 128 { 8 } else { 4 } } {
+                for q in 0..const { if C >= 128 { 8 } else { C / 16 } } {
                     let b = vld1q_s8(r.add(o + 16 * q) as *const i8);
                     v[2 * q] = vaddw_s8(v[2 * q], vget_low_s8(b));
                     v[2 * q + 1] = vaddw_high_s8(v[2 * q + 1], b);
@@ -691,7 +708,7 @@ unsafe fn sum_neon<const C: usize>(w: *const u8, src: *const i16, dst: *mut i16,
             }
             for &r in l.subs {
                 let r = w.add(r as usize);
-                for q in 0..const { if C >= 128 { 8 } else { 4 } } {
+                for q in 0..const { if C >= 128 { 8 } else { C / 16 } } {
                     let b = vld1q_s8(r.add(o + 16 * q) as *const i8);
                     v[2 * q] = vsubw_s8(v[2 * q], vget_low_s8(b));
                     v[2 * q + 1] = vsubw_high_s8(v[2 * q + 1], b);
@@ -776,13 +793,15 @@ struct Seen {
     hot: hot::Facts,
     /// Bishops, rooks and queens, for the same nets.
     sliders: u64,
+    /// For nets with chosen pairs: the men as both perspectives see them.
+    views: chosen::Views,
 }
 
 // The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
-const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
+const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 } + if chosen::ON { 192 } else { 0 });
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
+    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0, views: chosen::NONE };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -807,18 +826,45 @@ impl Ply {
 /// and as many triples through a blocker.
 struct Lists {
     /// Per perspective: `gone` rows to subtract, then up to `n` those to add.
-    row: [[u32; ROOM]; 2],
+    row: [Side; 2],
     gone: usize,
     n: usize,
+    /// How many of chosen pairs go before them and come after them, per perspective.
+    more: [[usize; 2]; 2],
     /// Those of triples that feed fewer columns, as the bytes in their own table.
     through: xray::Narrow,
 }
+/// One perspective's list, with room for chosen pairs on either side of the others, so that one pass takes them all, and
+/// for those with a pass of their own behind.
+#[repr(C)]
+struct Side {
+    before: [u32; MORE],
+    row: [u32; ROOM],
+    behind: [u32; 3 * MORE],
+}
+/// All pairs of 64 men, and one.
+const MORE: usize = if chosen::ON { 2017 } else { 0 };
+
+impl std::ops::Deref for Side {
+    type Target = [u32; ROOM];
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.row
+    }
+}
+impl std::ops::DerefMut for Side {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.row
+    }
+}
+
 const LIST: usize = 8 * 64;
 const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY })
+        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, more: [[0; 2]; 2], through: xray::Narrow::EMPTY })
     }
 }
 
@@ -915,7 +961,17 @@ impl State {
         }
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
-        find(b, old, at, new, flip, l, rows);
+        let pairs = if chosen::ON { rows.chosen() } else { None };
+        let alone = pairs.is_some_and(|c| c.alone);
+        if alone {
+            find::<false>(b, old, at, new, flip, l, rows);
+            (l.gone, l.n) = (0, 0);
+        } else {
+            find::<true>(b, old, at, new, flip, l, rows);
+        }
+        if pairs.is_some() {
+            chosen::views(b, mirror, &mut new.views);
+        }
         if let (true, Some(x)) = (xray::ON, &rows.xray) {
             xray::sliders(b, new);
             xray::diff(rows, x, old, new, at, flip, l);
@@ -928,6 +984,9 @@ impl State {
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
+            if let Some(c) = pairs {
+                c.diff(rows.w.as_ptr() as *const u8, old, new, at, same, flip, l);
+            }
             for p in 0..2 {
                 if same[p] {
                     unsafe { l.apply(rows, p, &raw const (*from).sum[p], &raw mut (*ply).sum[p]) };
@@ -941,7 +1000,14 @@ impl State {
             if !same[p] {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
-                differences(seen, new, flip, l, rows);
+                if alone {
+                    (l.gone, l.n) = (0, 0);
+                } else {
+                    differences(seen, new, flip, l, rows);
+                }
+                if let Some(c) = pairs {
+                    c.diff(rows.w.as_ptr() as *const u8, seen, new, changed(seen, new), [p == 0, p == 1], flip, l);
+                }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
                     xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
                 }
@@ -967,8 +1033,24 @@ impl Lists {
     #[inline(always)]
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
         let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        let c = if chosen::ON { rows.chosen() } else { None };
+        let (mut subs, mut adds) = (subs, adds);
+        if let Some(c) = c.filter(|c| c.joined()) {
+            let [gone, came] = self.more[p];
+            assert!(gone <= MORE && came <= MORE);
+            let row = &raw const self.row[p] as *const u32;
+            // SAFETY: both lie in `Side`, and `diff` wrote them.
+            unsafe {
+                subs = std::slice::from_raw_parts(row.add(MORE - gone), gone + self.gone);
+                adds = std::slice::from_raw_parts(row.add(MORE + self.gone), self.n - self.gone + came);
+            }
+        }
         // SAFETY: per the caller.
         unsafe { rows.sum(from, to, Found { subs, adds }) };
+        if let Some(c) = c.filter(|c| !c.joined()) {
+            // SAFETY: as above.
+            unsafe { c.apply(self, p, to) };
+        }
         if let (true, false, Some(x)) = (xray::ON, xray::JOINED, &rows.xray) {
             // SAFETY: as above.
             unsafe { self.through.apply(x, p, to) };
@@ -983,7 +1065,7 @@ impl Lists {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
-            row[self.gone..self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
+            row.row[self.gone..self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
         }
     }
 }
@@ -996,16 +1078,19 @@ const NOT_H: u64 = !0x8080_8080_8080_8080;
 /// Fills `new.att` (see there) on the way: a set can only have changed if it held a square that did, so the others are
 /// copied, and their pieces have the same relations.
 #[inline(always)]
-fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
+fn find<const LIST: bool>(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
     #[cfg(target_arch = "x86_64")]
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
-        unsafe { fast::find(b, old, at, new, flip, l) };
-        return l.listed(rows);
+        unsafe { fast::find::<LIST>(b, old, at, new, flip, l) };
+        if LIST {
+            l.listed(rows);
+        }
+        return;
     }
     let _ = b;
     let untouched = copy_untouched(&old.att, &mut new.att, at);
-    differences_plain::<true>(old, new, at, old.occ & !untouched | at, flip, l, rows);
+    differences_plain::<true, LIST>(old, new, at, old.occ & !untouched | at, flip, l, rows);
 }
 
 /// `new = old`, sets by square, both 32-byte aligned; returns the squares whose set holds none of `at`.
@@ -1067,7 +1152,7 @@ fn differences(old: &Seen, new: &mut Seen, flip: [usize; 2], l: &mut Lists, rows
         unsafe { fast::differences(old, new, at, flip, l) };
         return l.listed(rows);
     }
-    differences_plain::<false>(old, new, at, old.occ | new.occ, flip, l, rows);
+    differences_plain::<false, true>(old, new, at, old.occ | new.occ, flip, l, rows);
 }
 
 /// One bit for each of 64 bytes that are all ones or all zeros.
@@ -1113,7 +1198,7 @@ fn changed(old: &Seen, new: &Seen) -> u64 {
 
 /// `look`: the squares of all pieces whose relations may differ. `SETS`: works out their attack sets first.
 #[inline(always)]
-fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
+fn differences_plain<const SETS: bool, const LIST: bool>(old: &Seen, new: &mut Seen, at: u64, look: u64, flip: [usize; 2], l: &mut Lists, rows: &Rows) {
     // What went and what came, by attacker. Branches on whether something did, or on the kind of a piece, are hard to
     // predict: appended always and counted if so, and one way for all kinds.
     let (mut gone, mut came, mut lost) = (Changes::new(), Changes::new(), 0);
@@ -1131,12 +1216,18 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
             let far = if slides & 1 != 0 { bishop_attacks(s, new.occ) } else { 0 } | if slides & 2 != 0 { rook_attacks(s, new.occ) } else { 0 };
             new.att[s] = far | STEPS[code][s];
         }
+        if !LIST {
+            continue;
+        }
         let was = old.att[s] & old.victims & on(old.occ);
         let is = new.att[s] & new.victims & on(new.occ);
         let stays = was & is & !at & on(!at);
         gone.add(was ^ stays, old.codes[s], s);
         lost += (was ^ stays).count_ones() as usize;
         came.add(is ^ stays, new.codes[s], s);
+    }
+    if !LIST {
+        return;
     }
     // What came first: its rows load while the numbers of the others are worked out.
     l.n = if in_steps() { came.rows::<STEP>(&new.codes, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }>(&new.codes, flip, l, lost, rows) };
@@ -1329,7 +1420,7 @@ mod fast {
 
     /// `super::find`, eight pieces at a time.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
-    pub(super) unsafe fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &mut Lists) {
+    pub(super) unsafe fn find<const LIST: bool>(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &mut Lists) {
         // SAFETY: the features are enabled; the tables and the sets are 64-byte aligned, squares are below 64.
         unsafe {
             let load = |p: *const u8| _mm512_load_si512(p as *const __m512i);
@@ -1408,7 +1499,9 @@ mod fast {
                 crate::cold_path();
                 squares = _mm512_alignr_epi64::<1>(squares, squares);
             }
-            list(sets, any, old, new, flip, l);
+            if LIST {
+                list(sets, any, old, new, flip, l);
+            }
         }
     }
 
@@ -1642,6 +1735,12 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
         if let Some(x) = &rows.xray {
             x.add_by_walking(rows, b, p, out);
         }
+        if let Some(c) = rows.chosen() {
+            c.add_by_walking(rows.w.as_ptr() as *const u8, b, p, out);
+            if c.alone {
+                continue;
+            }
+        }
         for a in 0..64 {
             let Some((c, k)) = at(a) else { continue };
             // By walking.
@@ -1856,7 +1955,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn updates(n: usize) {
+    pub(super) fn updates(n: usize) {
         let rows = Rows::from_bytes(&file_of(n, b"", |r, c| value(r, c, 127)), b"", |q| q).unwrap();
         let mut state = State::new(true);
         let mut x = 11u64;

@@ -1953,6 +1953,13 @@ impl<L: Layout> NnueState<L> {
         s
     }
 
+    /// For measuring: no sums are known.
+    #[allow(dead_code)]
+    pub(crate) fn forget_relations(&mut self) {
+        *self.rel.get_mut() = crate::rel::State::new(true);
+        self.stack.get_mut().iter().for_each(|m| m.related.set(false));
+    }
+
     /// Whether this state evaluates with `net`.
     pub(crate) fn uses(&self, net: &Arc<Network>) -> bool {
         Arc::ptr_eq(&self.net, net)
@@ -2214,7 +2221,8 @@ impl<L: Layout> NnueState<L> {
         let rel = rel.sums(self.top);
         let adds = Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] }));
         let first = first.map_or(std::ptr::null(), |(rows, p, flips)| self.direct.borrow_mut().sums(rows, &p, flips, stm as usize));
-        self.evaluate_with(stm, pieces, adds, first)
+        let e = self.evaluate_with(stm, pieces, adds, first);
+        if crate::rel::chosen::MEASURE { crate::pairbench::tape(e) } else { e }
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
