@@ -56,6 +56,11 @@ Plain `.bin` files without `--shuffle-buffer` still use the old pool feed.
   RNG stream (from `--seed`), so the run is deterministic and shuffle /
   mirror draws are unchanged; `seen` and `--epoch-size` count kept
   positions. The epoch line logs the dropped fraction.
+- `--data-weight W` after a `--data`: that source's chunks are visited W times
+  per pass (default 1; needs `--epoch-size`). Unread chunks and records come
+  first, so nothing repeats before the source is used up. Without the option
+  the stream is unchanged. `stream-plan` (same options, `--read N`) prints
+  each source's share and repeats without training.
 - `buckets --data D... [--source LABEL] [--max-per-file N] [--wdl-skip 1,2,4]
   [--threads N]`: the distribution over the 8 output (material) buckets per
   file, per source and overall (the trainer's bucket function), with the
@@ -312,3 +317,17 @@ than one unit from `f*w`. `--plain` disables this.
 per 1% on val17x2, the size of typical candidate gains), so a fixed-scale
 comparison is only as good as the normaliser. `eval --best-scale` profiles
 the scale out instead (loss at the loss-optimal factor).
+
+## Extra inputs (off by default; `docs/net-inputs-1226.md`)
+
+- `--threats`, `--pawns`, `--wide`: sparse features whose rows (H1 values) are added to the head's first layer; rows in `<net>.thr`.
+- `--rel full|kinds` with `--rel-width W`: relation inputs (which piece attacks or defends which) into `W` of the accumulator's columns; rows in `<net>.rel`, i16 at 255.
+  `--rel-clip C` (off by default) keeps the exported rows within `+-C` by clamping them after every AdamW step; 127 makes them fit an i8.
+
+Give the same flags to `train`, `eval` and `fen-eval`. A net without its rows file loads with zero rows. In the CUDA trainer `NNUE_CUDA_THR_CHECK=N` and `NNUE_CUDA_REL_CHECK=N` compare the kernels with the host every N batches.
+
+## Pawn pairs (`--pawn-pairs near|files`)
+
+With `--rel full --rel-width` of half the columns: one more row for each pair of pawns on the same or neighbouring files, on the columns that the
+relations leave free, in the box of `--rel-clip` (`src/pairs.rs`, `docs/pawn-pairs.md`). They follow the relation rows in `<net>.rel`. Off by default;
+without it nothing changes.
