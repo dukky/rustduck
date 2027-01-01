@@ -1241,6 +1241,9 @@ struct EngineState {
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
+    /// What a quiet move of each piece to each square lately added to the static
+    /// value, up at once and down slowly (`search::keep`).
+    gains: [i16; 768],
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1316,6 +1319,7 @@ impl EngineState {
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
             net_state: None,
+            gains: [0; 768],
         }
     }
 
@@ -1361,6 +1365,7 @@ impl EngineState {
         self.pawn_history.iter_mut().for_each(|s| *s = [[0; 64]; 12]);
         self.capture_history = [[[[0; 6]; 64]; 6]; 2];
         self.corr.clear();
+        self.gains = [0; 768];
         self.searches_since_decay = 0;
     }
 
@@ -1445,6 +1450,7 @@ impl EngineState {
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
             net_state: None,
+            gains: [0; 768],
         }
     }
 

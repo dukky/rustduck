@@ -1199,6 +1199,9 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
     }
 }
 
+#[path = "keep.rs"]
+mod keep;
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -2272,6 +2275,9 @@ fn negamax_body(
         .map(|(raw, ci)| engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params)));
     let static_eval = corr_eval.map(|ce| tt_refine_eval(tt_entry, ce, ply, board.halfmove_clock));
     search.static_evals[ply] = static_eval.unwrap_or(NO_EVAL);
+    if let (Some(v), true) = (corr_eval, ply > 0 && excluded.is_none()) {
+        keep::arrived(board, engine, prev_move, search.static_evals[ply - 1], v);
+    }
     // Improving: our static eval beats the one from our previous move (two plies up).
     let improving = match static_eval {
         Some(se) if ply >= 2 && search.static_evals[ply - 2] != NO_EVAL => {
@@ -2529,9 +2535,45 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
+    // What a quiet about to be pruned must add to the static value to be asked
+    // about (`keep`); None once a move was kept, or where the rule is off.
+    let mut keep_need = if !in_check && beta - alpha <= 1 && depth <= keep::MAX_DEPTH && excluded.is_none() {
+        keep::needed(static_eval, alpha)
+    } else {
+        None
+    };
+    // The quiets left hold none that the gate refuses.
+    let mut sifted = false;
 
     loop {
-        if futile_node && idx > 0 && picker.quiets_next() {
+        if let (true, false, Some(need)) = (futile_node && idx > 0 && picker.quiets_next(), sifted, keep_need) {
+            // As below, but the moves to ask about stay too.
+            sifted = true;
+            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
+            let before = picker.bufs.unscored_quiets.len();
+            let mut asks = false;
+            let maps = picker.maps;
+            picker.bufs.unscored_quiets.retain(|&mv| {
+                let m = Some(mv);
+                if keep::gate(board, &engine.gains, &maps, mv, need) {
+                    asks = true;
+                    return true;
+                }
+                m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
+            });
+            if !asks {
+                keep_need = None;
+            }
+            let lmp_limit = match depth {
+                1 => engine.search_params.lmp_limit_d1,
+                2 => engine.search_params.lmp_limit_d2,
+                3 => engine.search_params.lmp_limit_d3,
+                _ => usize::MAX,
+            };
+            if picker.bufs.unscored_quiets.len() < before && (best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1)) {
+                best = best.max(node_futility);
+            }
+        } else if futile_node && idx > 0 && keep_need.is_none() && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
@@ -2662,6 +2704,7 @@ fn negamax_body(
                 0
             };
 
+        let mut kept = false;
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2690,10 +2733,27 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 {
-                    picker.bufs.quiets.clear();
+                if let (Some(need), Some(se)) = (keep_need, static_eval) {
+                    let maps = picker.maps;
+                    if !sifted && crate::tunables::lmp_hist_mul_16() == 0 {
+                        sifted = true;
+                        picker.bufs.quiets.sift(|mv| keep::gate(board, &engine.gains, &maps, mv, need));
+                    }
+                    kept = keep::gate(board, &engine.gains, &maps, mv, need)
+                        && keep::survives(board, search, engine, rep_stack, key, mv, alpha, ply, se);
+                    if search.stop {
+                        return 0;
+                    }
+                    if !kept {
+                        continue;
+                    }
+                    keep_need = None;
+                } else {
+                    if crate::tunables::lmp_hist_mul_16() == 0 {
+                        picker.bufs.quiets.clear();
+                    }
+                    continue;
                 }
-                continue;
             }
         }
 
@@ -2707,6 +2767,7 @@ fn negamax_body(
             && beta - alpha <= 1
             && depth <= crate::tunables::futility_max_depth()
             && idx > 0
+            && !kept
         {
             // Good history widens the margin (harder to prune), bad history narrows it.
             // FutilityHistMul cp per HIST_UNIT.
@@ -2721,8 +2782,20 @@ fn negamax_body(
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
+                    if let (Some(need), Some(se)) = (keep_need, static_eval) {
+                        kept = keep::gate(board, &engine.gains, &picker.maps, mv, need)
+                            && keep::survives(board, search, engine, rep_stack, key, mv, alpha, ply, se);
+                        if search.stop {
+                            return 0;
+                        }
+                        if kept {
+                            keep_need = None;
+                        }
+                    }
+                }
+                if !kept && !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
-                    if futile_node {
+                    if futile_node && keep_need.is_none() {
                         futile_node = false;
                         picker.retain_quiets(|mv| {
                             let m = Some(mv);
@@ -2743,6 +2816,7 @@ fn negamax_body(
             && !in_check
             && beta - alpha <= 1
             && idx > 0
+            && !kept
             && depth <= crate::tunables::see_quiet_max_depth()
             && best > -(MATE_SCORE - 1000)
         {

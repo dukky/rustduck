@@ -159,6 +159,19 @@ impl QuietList {
         self.ahead = DEAD;
     }
 
+    /// Leave only the moves for which `keep` is true, in their order.
+    pub(crate) fn sift(&mut self, mut keep: impl FnMut(Move) -> bool) {
+        let mut n = 0;
+        for i in 0..self.len {
+            let (mv, score) = (self.mv(i), self.score(i));
+            if keep(mv) {
+                self.put(n, mv, score);
+                n += 1;
+            }
+        }
+        self.set_len(n);
+    }
+
     #[inline(always)]
     pub(crate) fn mv(&self, i: usize) -> Move {
         Move::from_raw(self.moves[i] as u16 | 0x8000)
