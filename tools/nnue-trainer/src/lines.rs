@@ -6,10 +6,11 @@
 //! SPEC: an alphabet, `a5` (empty, own and other man, own and other slider along the line), `a7` (and the kings), `a9` (and pawns
 //! apart from pieces) or `a13` (every kind), then `+seen` (only sliders and the first two men on each side of each of them,
 //! the others read as empty), `+where` (which file, rank or diagonal it is), `+mix` (the control: the men on a line
-//! put in another order, the same for both perspectives).
+//! put in another order, the same for both perspectives) or `+draw` (the better control, docs section 5: the pattern of some line of the same kind
+//! and length with the same men on it, drawn as often as it is met: so from the same vocabulary, with the same counts).
 //!
 //! `+two`: not one row for a line but one for each pair of men on it: both digits and places, the length, the kind, and none, one or
-//! more men between them. `--lines-plant D` moves the target's logit by D times a fixed sum of signs, one for each whole pattern.
+//! more men between them; for a slider alone on its line one with itself. `--lines-plant D` moves the target's logit by D times a fixed sum of signs, one for each whole pattern.
 //!
 //! The rows are those of the patterns in the vocabulary (`lines-count` makes it), and row 0 for all others.
 //! They feed the columns that relations leave, behind those of the pawn pairs; `--lines-cols N` only the first N there of each half.
@@ -30,6 +31,7 @@ pub struct Spec {
     pub place: bool,
     pub mix: bool,
     pub two: bool,
+    pub draw: bool,
 }
 impl Spec {
     pub fn of(s: &str) -> Spec {
@@ -41,7 +43,8 @@ impl Spec {
                 "where" => o.place = true,
                 "mix" => o.mix = true,
                 "two" => o.two = true,
-                _ => panic!("--lines a5|a7|a9|a13[+seen][+where][+mix][+two]"),
+                "draw" => o.draw = true,
+                _ => panic!("--lines a5|a7|a9|a13[+seen][+where][+mix|+draw][+two]"),
             }
         }
         assert!(o.alphabet > 0, "--lines: no alphabet");
@@ -172,6 +175,18 @@ pub fn each(spec: Spec, r: &Rec, mut f: impl FnMut(usize, [u64; 2])) {
             let back = if l.kind == 1 { right } else { true };
             key[1] |= (digit(spec.alphabet, a, other) as u64) << (4 * if back { n - 1 - j } else { j });
         }
+        if let Some(d) = draws().filter(|_| spec.draw) {
+            let full = key[0] | (n as u64) << 32 | (l.kind as u64) << 36;
+            let k = d.other(full, mix(bb.iter().flatten().fold(i as u64, |h, &b| mix(h ^ b))));
+            key[0] = k & 0xFFFF_FFFF;
+            // The other side's view of that pattern: colours exchanged, and read from the other end as above.
+            key[1] = 0;
+            for j in 0..n {
+                let a = key[0] >> (4 * j) & 15;
+                let back = if l.kind == 1 { right } else { true };
+                key[1] |= (if a == 0 { 0 } else { (a - 1 ^ 1) + 1 }) << (4 * if back { n - 1 - j } else { j });
+            }
+        }
         let head = (n as u64) << 32 | (l.kind as u64) << 36;
         let mut of = [0u64; 2];
         if spec.place {
@@ -196,6 +211,11 @@ pub fn each(spec: Spec, r: &Rec, mut f: impl FnMut(usize, [u64; 2])) {
             let at = |j: usize| key[p] >> (4 * j) & 15;
             count = 0;
             for a in (0..n).filter(|&a| at(a) > 0) {
+                // A slider alone on its line.
+                if (0..n).filter(|&b| at(b) > 0).count() == 1 {
+                    pairs[p][count] = at(a) << (4 * a) | head | of[p] << 40;
+                    count += 1;
+                }
                 let mut between = 0;
                 for b in (a + 1..n).filter(|&b| at(b) > 0) {
                     pairs[p][count] = at(a) << (4 * a) | at(b) << (4 * b) | head | of[p] << 40 | between.min(2) << 56;
@@ -251,6 +271,38 @@ impl Vocab {
     }
 }
 
+/// The patterns of the vocabulary by length, kind and men, with how often each was met, added up (`+draw`).
+pub struct Draws(HashMap<(u64, u64), Vec<(f64, u64)>>);
+static DRAWS: OnceLock<Option<Draws>> = OnceLock::new();
+fn draws() -> Option<&'static Draws> {
+    DRAWS.get().and_then(|d| d.as_ref())
+}
+/// Length and kind, and the men in order of their digits.
+fn men_of(k: u64) -> (u64, u64) {
+    let mut d: [u64; 8] = std::array::from_fn(|j| k >> (4 * j) & 15);
+    d.sort_unstable();
+    (k >> 32, d.iter().fold(0, |x, d| x << 4 | d))
+}
+impl Draws {
+    /// `keys` and, in the same order, how often each was met.
+    fn new(keys: &[u64], met: &[u64]) -> Self {
+        assert!(keys.len() <= met.len());
+        let mut m: HashMap<_, Vec<(f64, u64)>> = HashMap::new();
+        for (&k, &c) in keys.iter().zip(met) {
+            let v = m.entry(men_of(k)).or_default();
+            let sum = v.last().map_or(0.0, |x| x.0);
+            v.push((sum + c as f64, k));
+        }
+        Draws(m)
+    }
+    /// A pattern with the men of `k`, by the random number `h`; `k` itself if the vocabulary has none.
+    fn other(&self, k: u64, h: u64) -> u64 {
+        let Some(v) = self.0.get(&men_of(k)) else { return k };
+        let at = (h >> 11) as f64 / (1u64 << 53) as f64 * v.last().unwrap().0;
+        v[v.partition_point(|x| x.0 <= at).min(v.len() - 1)].1
+    }
+}
+
 pub struct Opt {
     pub spec: Spec,
     pub vocab: Vocab,
@@ -285,7 +337,13 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
     let [spec, vocab, cols, into, enc] = ["--lines", "--lines-vocab", "--lines-cols", "--lines-into", "--lines-encoder"].map(&mut val);
     let _ = OPT.set(spec.map(|s| {
         let small = into.is_some_and(|i| i == "s" || i != "m" && panic!("--lines-into m|s"));
-        let mut vocab = Vocab::read(&vocab.expect("--lines needs --lines-vocab"));
+        let file = vocab.expect("--lines needs --lines-vocab");
+        let mut vocab = Vocab::read(&file);
+        let _ = DRAWS.set(Spec::of(&s).draw.then(|| {
+            // `lines-count` writes it beside the vocabulary.
+            let b = std::fs::read(format!("{file}.met")).unwrap_or_else(|e| panic!("{file}.met: {e}"));
+            Draws::new(&vocab.keys, &b.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>())
+        }));
         if small && vocab.keys.len() >= super::wide::FEATURES {
             // No more rows there; the first are those met most.
             vocab = Vocab::new(vocab.keys[..super::wide::FEATURES - 1].to_vec());
@@ -555,7 +613,7 @@ pub(crate) fn cmd_rank(a: &[String]) {
 // ---------------------------------------------------------------- counts
 
 /// `lines-count SPEC N OUT EVERY FILE... --held FILE...`: the patterns of every EVERYth position of the first files, the N met
-/// most into OUT; what share of those in the held files they cover, and how many lines change with a move there.
+/// most into OUT (how often into OUT.met); what share of those in the held files they cover, and how many lines change with a move there.
 pub(crate) fn cmd_count(a: &[String]) {
     let (spec, n, out, every) = (Spec::of(&a[0]), a[1].parse::<usize>().unwrap(), &a[2], a[3].parse::<usize>().unwrap());
     let cut = a.iter().position(|x| x == "--held").unwrap_or(a.len());
@@ -580,6 +638,7 @@ pub(crate) fn cmd_count(a: &[String]) {
     println!("{}: {used} positions, {:.2} lines each, {} patterns, {} met once", a[0], all as f64 / used as f64 / 2.0, v.len(), v.iter().filter(|x| x.0 == 1).count());
     let keys: Vec<u64> = v.iter().take(n).map(|x| x.1).collect();
     std::fs::write(out, keys.iter().flat_map(|k| k.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    std::fs::write(format!("{out}.met"), v.iter().take(n).flat_map(|x| x.0.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     let rank: HashMap<u64, usize> = v.iter().enumerate().map(|(i, x)| (x.1, i)).collect();
     for p in a.iter().skip(cut + 1) {
         let sizes = [1 << 10, 1 << 11, 1 << 12, 1 << 13, 1 << 14, 1 << 15, 1 << 16, 1 << 17, 1 << 18, usize::MAX];
@@ -726,6 +785,62 @@ mod tests {
             each(Spec::of("a5"), &a, |i, k| x.push((i, k.map(sorted))));
             each(b, &a, |i, k| y.push((i, k.map(sorted))));
             assert_eq!(x, y);
+        }
+    }
+
+    #[test]
+    fn pairs_of_a_line() {
+        // Rook a1 alone on its rank and with pawn a3 and queen a8 on the file; the queen alone on rank 8 and the long diagonal.
+        let v = all("a7+seen+two", &rec(&[(0, 3), (11, 5), (16, 0), (56, 12), (29, 13)], false));
+        let (file, rank) = (8u64 << 32, 8u64 << 32 | 1 << 36);
+        // As the side to move sees it: king d2, so nothing is mirrored.
+        let want = [3 | 1 << 8 | file, 3 | 4 << 28 | file | 1 << 56, 1 << 8 | 4 << 28 | file, 3 | rank, 4 | rank];
+        for w in &want {
+            assert!(v[0].contains(w), "{w:x} not in {:x?}", v[0]);
+        }
+        assert_eq!(v[0].len(), v[1].len());
+    }
+
+    /// The drawn control keeps kind, length and men of each line, draws from the vocabulary with the frequencies given, and both sides see the same.
+    #[test]
+    fn drawn_control() {
+        apart("lines::tests::draw_child");
+    }
+    #[test]
+    #[ignore = "run by drawn_control"]
+    fn draw_child() {
+        if std::env::var("NNUE_LINES_CHILD").is_err() {
+            return;
+        }
+        let mut rng = crate::Rng::new(21);
+        let recs: Vec<Rec> = (0..20_000).map(|i| rec(&random(&mut rng), i % 2 == 1)).collect();
+        let mut met: HashMap<u64, u64> = HashMap::new();
+        let real = Spec::of("a7+seen");
+        recs.iter().for_each(|r| each(real, r, |_, k| k.iter().for_each(|k| *met.entry(*k).or_default() += 1)));
+        let (keys, counts): (Vec<u64>, Vec<u64>) = met.iter().map(|(k, c)| (*k, *c)).unzip();
+        let _ = DRAWS.set(Some(Draws::new(&keys, &counts)));
+        let (mut drawn, mut same, mut all_of) = (HashMap::<u64, u64>::new(), 0, 0);
+        for r in &recs {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            each(real, r, |i, k| a.push((i, k)));
+            each(Spec::of("a7+seen+draw"), r, |i, k| b.push((i, k)));
+            assert_eq!(a.len(), b.len());
+            for ((i, x), (j, y)) in a.iter().zip(&b) {
+                assert!(i == j && (0..2).all(|p| men_of(x[p]) == men_of(y[p])), "{x:x?} {y:x?}");
+                assert!(met.contains_key(&y[0]));
+                *drawn.entry(y[0]).or_default() += 1;
+                *drawn.entry(y[1]).or_default() += 1;
+                same += (x == y) as usize;
+                all_of += 1;
+            }
+        }
+        assert!(same * 2 < all_of, "{same} of {all_of} unchanged");
+        // The commonest patterns come as often as they did.
+        let mut by: Vec<_> = met.iter().collect();
+        by.sort_by_key(|x| std::cmp::Reverse(*x.1));
+        for (k, c) in by.iter().take(40) {
+            let d = drawn.get(*k).copied().unwrap_or(0) as f64;
+            assert!((d - **c as f64).abs() < 6.0 * (**c as f64).sqrt() + 0.02 * **c as f64, "{k:x}: {c} became {d}");
         }
     }
 
