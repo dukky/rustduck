@@ -112,6 +112,9 @@ Kinds of position, fixed in `prep.py`: a pinned guard; a piece that is the only 
 - **Plant**, 4M positions without a warm start: share found `r1` 0.63, `r2` 0.72, `mix` 0.41: short of its bar. With the noise taken out and equal starts (`toyplant.py`, accumulator 128, batches of 2,048), `r2` leads by 0.081 after 1,500 steps, **0.143 after 6,000** at twice the rate (`r1` 0.644, `mix` 0.644, `r2` 0.787; highest lead 0.168 half way). So the night takes 6,000 steps, of eight times the batch. The room over 0.10 is modest, and a wider accumulator may let `r1` find more of it by itself; only a negative verdict needs it.
 - A move touches 4.5 to 5 pieces and changes 5.3 to 5.8 relations in each view, in stored games.
 
+- **The card test of 1 January** stopped because `r3`'s loss rose from 0.075 to 0.217 in its second step. The CPU gives the same numbers (0.0751, 0.2170, 0.1681 ... 0.1063 at step 12), `r2` a milder form (0.156, then 0.071). Cause: that test starts from random weights at the full rate at once.
+  The night starts from a trained pieces-only net and raises the rate over 1% of the steps. So the run-away rule is off in the memory test only and unchanged in the night; the card test now also compares single steps with the CPU's (`steps.py`, at most 5% apart).
+
 ## Files and how to start
 
 `feed/` stored positions to arrays (Rust, on the trainer's stream); `net.py` the arms; `prep.py` judged positions and kinds; `run.py` the night; `analyse.py` the verdict; `check.py`, `rows/`, `toy.py` and `toyplant.py` checks; `run.sh`, `arm.sh`.

@@ -7,5 +7,5 @@ S=src/research/piece-states-1231; N="nice -n 19 taskset -c 4-7"; export PATH=$HO
 ln -sfn ~/agent-runs/xray/src/tools/nnue-trainer $S/trainer
 for d in feed rows; do (cd $S/$d && $N cargo build --release 2>&1 | tail -1); done
 [ -s judged.npz ] || $N python3 $S/prep.py ps-m0-sample.tsv.gz ps-m2-sample.tsv.gz judged.npz || exit 1
-sha256sum $S/{net,run,analyse,check,prep}.py $S/run.sh tgt/release/{libfeed.so,rows} judged.npz ~/agent-runs/net-data/arms/control ~/agent-runs/net-data/counts.txt > inputs.sha
+sha256sum $S/{net,run,analyse,check,prep}.py $S/run.sh tgt/release/{libfeed.so,rows} judged.npz steps-ref.json steps.cases $([ -e steps-warm.pt ] && echo steps-warm.pt) $S/steps.py ~/agent-runs/net-data/arms/control ~/agent-runs/net-data/counts.txt > inputs.sha
 echo "BUILD_END $(wc -l < inputs.sha) files pinned"

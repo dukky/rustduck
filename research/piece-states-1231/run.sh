@@ -33,7 +33,9 @@ fi
 [ -e /dev/dxg ] || die "no card"
 exec 9<> "$HOME"/agent-runs/nets-gpu.lock; flock -w 1800 9 || die "nets-gpu.lock"
 if [ -n "$CARDTEST" ]; then
-  mkdir -p memtest $KEEP; cp judged.npz memtest/; timeout 420 $PY $S/run.py memtest --only memory --data $A --lib $LIB --keep $KEEP --val $VAL --buffer 1000000 > cardtest.log 2>&1 9>&-; c=$?
+  mkdir -p memtest $KEEP; cp judged.npz memtest/; cp steps-ref.json steps-card.json || exit 1; timeout 420 $PY $S/run.py memtest --only memory --data $A --lib $LIB --keep $KEEP --val $VAL --buffer 1000000 > cardtest.log 2>&1 9>&-; c=$?
+  # single steps against the CPU's (steps.json): the cold start of 1 January, the plant's and the night's schedule from a warm start
+  [ $c = 0 ] && { timeout 300 $PY $S/steps.py cuda steps-card.json $(cat steps.cases) >> cardtest.log 2>&1 9>&-; c=$?; }
   [ $c = 0 ] && echo CARDTEST_OK >> cardtest.log || echo "CARDTEST_FAILED, code $c" >> cardtest.log; tail -1 cardtest.log; exit $c
 fi
 mkdir -p night $KEEP; cp -n judged.npz night/; say "starts, $HRS h, $(avail /) MB free on /, $(avail /mnt/e) on E"

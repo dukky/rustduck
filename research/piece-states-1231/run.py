@@ -105,7 +105,7 @@ def warm(seed, steps):
         except (OSError, RuntimeError) as e: say('warm start not kept:', e)
     else: WARM[seed] = torch.load(f, map_location='cpu', weights_only=True)
     return WARM[seed]
-def train(arm, seed, steps, get, tag, target=None, marks=(), ck=None, every=1800, start=None, rates=(5e-4, 1e-5)):
+def train(arm, seed, steps, get, tag, target=None, marks=(), ck=None, every=1800, start=None, rates=(5e-4, 1e-5), guard=True):
     clean(); net = N.Net(arm, seed=seed, dev=dev, **SZ)
     if start: assert not net.load_state_dict(start, strict=False).unexpected_keys
     op = N.adam(net); i0 = 0; tl = 0.; tc = time.time(); hist = []; m = max(1, steps // 40)
@@ -121,7 +121,8 @@ def train(arm, seed, steps, get, tag, target=None, marks=(), ck=None, every=1800
         tl = tl + one_step(net, op, get(), target, N.rate(i, steps, *rates), i)
         if (i + 1) % m == 0:
             l = float(tl) / m; tl = 0.
-            if not (np.isfinite(l) and l < .2): die(f'{tag}: the loss ran away: {l}')
+            # guard=False only in memory(): 12 steps from a random start at full rate at once overshoot, on the CPU as on the card (0.075, 0.217, 0.168 ... 0.106)
+            if not (np.isfinite(l) and (l < .2 or not guard)): die(f'{tag}: the loss ran away: {l}')
             say(f'{tag} {i + 1}/{steps} {(i + 1) * BN / 1e6:.0f}M positions, train {l:.5f}, ends in {(time.time() - t0) / (i + 1 - i0) * (steps - i - 1) / 60:.0f} min')
         if i + 1 in marks:
             e = 1e3 * float(((analyse.scaled(values(net, each(jr))[:len(J['t0'])], J['t0']) - J['t0']) ** 2).mean()); hist.append([i + 1, {arm: e}]); say(f'{tag} step {i + 1}: M0 error {e:.3f}')
@@ -189,8 +190,8 @@ def memory():
     """The card test: every arm at full size to its peak, then the two largest as in the night: steps with the plant, a mark, held-out values, a checkpoint written and read."""
     get = data(9); ms = speed(get, 4)
     for k in ('r3', 'r2'):
-        free = clean(); had = held(); ck = f'{a.keep}/state-memory.pt'; n, _ = train(k, 1, 12, get, f'memory {k}', lambda b: b.target + SHIFT * N.planted(b, 2), marks={12}, start=None); values(n, each(VS[0][:50000])); op = N.adam(n); save(ck, n, op, 12, 24, [])
-        n, _ = train(k, 1, 24, lambda: X, f'memory {k} again', ck=ck) if (X := get()) else None; os.unlink(ck); p = 0 if a.cpu else torch.cuda.max_memory_allocated() / 2 ** 30; n = op = None; after = clean(); say(f'memory {k}: peak {p:.1f} GB, free {free:.1f} before, {after:.1f} after; {had:.2f} -> {held():.2f} held by us')
+        free = clean(); had = held(); ck = f'{a.keep}/state-memory.pt'; n, _ = train(k, 1, 12, get, f'memory {k}', lambda b: b.target + SHIFT * N.planted(b, 2), marks={12}, guard=False); values(n, each(VS[0][:50000])); op = N.adam(n); save(ck, n, op, 12, 24, [])
+        n, _ = train(k, 1, 24, lambda: X, f'memory {k} again', ck=ck, guard=False) if (X := get()) else None; os.unlink(ck); p = 0 if a.cpu else torch.cuda.max_memory_allocated() / 2 ** 30; n = op = None; after = clean(); say(f'memory {k}: peak {p:.1f} GB, free {free:.1f} before, {after:.1f} after; {had:.2f} -> {held():.2f} held by us')
         if held() > had + .1 : die('memory is not given back')
     get.close(); say(f'MEMORY OK in {time.time() - T0:.0f} s')
 
