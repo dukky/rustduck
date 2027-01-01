@@ -101,3 +101,6 @@ AVX-512 makes finding the facts faster (rotates, VPTERNLOG, VPOPCNTQ), not the l
 - `heads16`: 16 heads by number of men alone, the control for `wings-H` and `rams-H`. `pairs+files-M`: whether file facts still add something where pawn pairs are in.
 - **Data:** about 250 million positions, 54% Lc0 (January, February, April, May, June 2024) and 46% our own (`ci9`, `local`), the shares of the production list without its shuffled old pool, as whole chunks (each ends where a game ends) spread evenly over each file.
 - **Held out by game:** other chunks of the same files, less every position that is also in the training part or occurs twice. All choices between variants use this set (**H**); **val-g13** (**V**) judges only what was chosen on H. Bars apply to both: PASS needs H and V, CLOSED the upper end on both.
+
+- **Castling rights, corrected (01:30 UTC).** "Cannot be trained" in section 2 is wrong: the files are in game order, so a right is gone once king or rook was seen away from home earlier in the game. Rule, fixed by the coordinator before the count:
+  first count how often the board hides a lost right (king and rook at home, right gone), over all positions and by men on the board; **under about 1% of positions: dropped.**
