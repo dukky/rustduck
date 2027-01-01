@@ -177,6 +177,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         return;
     }
 
+    if n.starts_with("surv") && crate::search::survive::set(&n, value.trim().parse().unwrap_or(0)) {
+        return;
+    }
     if n == "ftstore" {
         engine.ft_store = match value.trim().to_ascii_lowercase().as_str() {
             "i16" => crate::nnue::ROW_I16,

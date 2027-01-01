@@ -1563,6 +1563,7 @@ fn uci_main() {
             println!("id name Rustduck {version}");
             println!("id author dukky");
             print!("{}", uci_options(cfg!(feature = "tune")));
+            print!("{}", search::survive::options());
             println!("uciok");
             flush_stdout();
             continue;

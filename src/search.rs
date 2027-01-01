@@ -1199,6 +1199,9 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
     }
 }
 
+#[path = "survive.rs"]
+pub(crate) mod survive;
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -1634,6 +1637,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    survive::report();
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -2529,9 +2533,16 @@ fn negamax_body(
         se + crate::tunables::futility_base() + by_fullness(engine.search_params.futility_margin_d1 * depth / 2, full)
     });
     futile_node &= node_futility <= alpha;
+    // Research: quiets this node may still keep although a rule prunes them, and whether its survivor has had its ply.
+    let mut keep_left = if !in_check && beta - alpha <= 1 && excluded.is_none() && depth >= survive::get(&survive::KEEP_DEPTH) {
+        survive::get(&survive::KEEP)
+    } else {
+        0
+    };
+    let mut ply_given = false;
 
     loop {
-        if futile_node && idx > 0 && picker.quiets_next() {
+        if futile_node && idx > 0 && keep_left == 0 && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
@@ -2662,6 +2673,7 @@ fn negamax_body(
                 0
             };
 
+        let mut kept = false;
         // Not while every move searched so far is mated (as for the SEE
         // prunes below): the fail-soft upper bound would then be a mate
         // score that the pruned moves never had a chance to refute.
@@ -2687,6 +2699,19 @@ fn negamax_body(
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
             if idx >= limit.max(1) {
+                if keep_left > 0 {
+                    if !survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) {
+                        if search.stop {
+                            return 0;
+                        }
+                        continue;
+                    }
+                    keep_left -= 1;
+                    kept = survive::get(&survive::SIGN) != 2;
+                    if !kept {
+                        continue;
+                    }
+                } else {
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
@@ -2694,6 +2719,7 @@ fn negamax_body(
                     picker.bufs.quiets.clear();
                 }
                 continue;
+                }
             }
         }
 
@@ -2707,6 +2733,7 @@ fn negamax_body(
             && beta - alpha <= 1
             && depth <= crate::tunables::futility_max_depth()
             && idx > 0
+            && !kept
         {
             // Good history widens the margin (harder to prune), bad history narrows it.
             // FutilityHistMul cp per HIST_UNIT.
@@ -2721,8 +2748,17 @@ fn negamax_body(
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
+                    if keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply) {
+                        keep_left -= 1;
+                        kept = survive::get(&survive::SIGN) != 2;
+                    }
+                    if search.stop {
+                        return 0;
+                    }
+                }
+                if !kept && !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
-                    if futile_node {
+                    if futile_node && keep_left == 0 {
                         futile_node = false;
                         picker.retain_quiets(|mv| {
                             let m = Some(mv);
@@ -2743,6 +2779,7 @@ fn negamax_body(
             && !in_check
             && beta - alpha <= 1
             && idx > 0
+            && !kept
             && depth <= crate::tunables::see_quiet_max_depth()
             && best > -(MATE_SCORE - 1000)
         {
@@ -2857,7 +2894,30 @@ fn negamax_body(
                     near_alpha: !gives_check
                         && -engine.eval_cache.eval(board, child_key) > alpha - crate::tunables::lmr_child_eval_margin(),
                 };
-                whole_plies(late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params), depth)
+                let mut r = late.reduction(engine.lmr_table[d][m] + crate::tunables::lmr_full_1024() * full / FULL_SPAN, depth, &engine.search_params);
+                let (back, refuted) = (survive::get(&survive::BACK), survive::get(&survive::REFUTED));
+                if back + refuted != 0
+                    && !pv_node
+                    && !gives_check
+                    && excluded.is_none()
+                    && depth >= survive::get(&survive::BACK_DEPTH)
+                    && (back != 0 && !ply_given && whole_plies(r, depth) >= 1 || refuted != 0 && late.near_alpha)
+                {
+                    let word = survive::ask(board, search, engine, rep_stack, child_key, mv, alpha, ply, 0);
+                    if word == survive::Word::Survives && back != 0 && !ply_given {
+                        ply_given = true;
+                        survive::count(0);
+                        if survive::get(&survive::SIGN) != 2 {
+                            r -= back;
+                        }
+                    } else if word == survive::Word::Refuted && refuted != 0 && late.near_alpha {
+                        survive::count(2);
+                        if survive::get(&survive::SIGN) != 2 {
+                            r += refuted;
+                        }
+                    }
+                }
+                whole_plies(r, depth)
             } else if !quiet
                 && crate::tunables::lmr_capture_1024() > 0
                 && !in_check
