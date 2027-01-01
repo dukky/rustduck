@@ -68,6 +68,10 @@ Share E = (gain of arm − gain of its random control) / gain of T.
 
 "All switches" is reported with the same arms and the gain times how often they occur.
 
+**Added 14:40 UTC, after a smoke test of the code on four games (24 switches, 1 selected, no judges) and before any result.** There 0 of 17 single-board plants of −200 at the good move's leaf made
+the search go wrong: one leaf seldom carries a choice, so that plant may give too few cases to grade the instrument. A *thick* plant is added: lower the good move's current leaf again and again (up to 12 times) until the move is dropped, then run the repeated
+repair (I, 8 rounds) blind. The instrument's fourth condition may be met by either plant: at least half of the wrong choices repaired, and more than with random leaves.
+
 ## 4. If it lives
 
 Smallest honest training test: fine-tune only the small layers of the present net from mined pairs, games at fixed nodes between nets; rivals at equal

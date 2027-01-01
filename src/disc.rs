@@ -477,25 +477,29 @@ mod on {
         say(o, "da", &da);
         say(o, "db", &db);
         // Again and again at the leaves that now hold the scores.
-        for (nm, random) in [("I", false), ("IR", true)] {
-            let mut v: Vec<(u64, i32)> = Vec::new();
-            let (mut rounds, mut ok, mut last) = (0, 0, a);
-            for k in 0..=8 {
-                let Some(it) = lab.short(&[Shift::Keys(v.clone())], &[], SHORT) else { break };
-                last = it.mv;
-                if it.mv == b { ok = 1; break }
-                if k == 8 { break }
-                rounds = k + 1;
-                for (m, d) in [(it.mv, -100), (b, 100)] {
-                    let Some(r) = lab.replay(m, it.d, &[Shift::Keys(v.clone())], 400_000, random) else { continue };
-                    let l = if random { lab.random_leaf(&r, rng) } else { r.leaf.clone() };
-                    let Some(l) = l else { continue };
-                    let x = if l.same { d } else { -d };
-                    match v.iter_mut().find(|e| e.0 == l.key) { Some(e) => e.1 = (e.1 + x).clamp(-300, 300), None => v.push((l.key, x)) }
-                }
+        for (nm, random) in [("I", false), ("IR", true)] { again(lab, nm, random, a, b, &[], rng, o) }
+    }
+
+    /// Up to 8 rounds: where the short search (under `base`) does not play `b`, move the leaf of what it plays down and that of `b` up.
+    fn again(lab: &mut Lab, nm: &str, random: bool, a: Move, b: Move, base: &[Shift], rng: &mut u64, o: &mut String) {
+        let with = |v: &Vec<(u64, i32)>| { let mut s = base.to_vec(); s.push(Shift::Keys(v.clone())); s };
+        let mut v: Vec<(u64, i32)> = Vec::new();
+        let (mut rounds, mut ok, mut last) = (0, 0, a);
+        for k in 0..=8 {
+            let Some(it) = lab.short(&with(&v), &[], SHORT) else { break };
+            last = it.mv;
+            if it.mv == b { ok = 1; break }
+            if k == 8 { break }
+            rounds = k + 1;
+            for (m, d) in [(it.mv, -100), (b, 100)] {
+                let Some(r) = lab.replay(m, it.d, &with(&v), 400_000, random) else { continue };
+                let l = if random { lab.random_leaf(&r, rng) } else { r.leaf.clone() };
+                let Some(l) = l else { continue };
+                let x = if l.same { d } else { -d };
+                match v.iter_mut().find(|e| e.0 == l.key) { Some(e) => e.1 = (e.1 + x).clamp(-300, 300), None => v.push((l.key, x)) }
             }
-            o.push_str(&format!(" {nm}={}:{ok}:{rounds}:{}", move_to_uci(last), v.len()));
         }
+        o.push_str(&format!(" {nm}={}:{ok}:{rounds}:{}", move_to_uci(last), v.len()));
     }
 
     fn planted(lab: &mut Lab, m: Move, d: i32, rng: &mut u64, o: &mut String) {
@@ -519,6 +523,26 @@ mod on {
             }
             let r = lab.short(&[plant.clone()], &[(it.mv, -100), (m, 100)], SHORT); put(o, &format!("{nm}push100"), r);
         }
+        thick(lab, m, rng, o);
+    }
+
+    /// A thick plant: the good move's leaf lowered by 200, again and again, until the short search leaves the move; then the repeated repair, blind.
+    fn thick(lab: &mut Lab, m: Move, rng: &mut u64, o: &mut String) {
+        let mut v: Vec<(u64, i32)> = Vec::new();
+        for _ in 0..12 {
+            let base = [Shift::Keys(v.clone())];
+            let Some(it) = lab.short(&base, &[], SHORT) else { return };
+            if it.mv != m {
+                o.push_str(&format!(" iplant={}:{}:{} iboards={}", move_to_uci(it.mv), it.score, it.d, v.len()));
+                again(lab, "iI", false, it.mv, m, &base, rng, o);
+                again(lab, "iR", true, it.mv, m, &base, rng, o);
+                return;
+            }
+            let Some(l) = lab.replay(m, it.d, &base, 400_000, false).and_then(|r| r.leaf) else { return };
+            let x = if l.same { -200 } else { 200 };
+            match v.iter_mut().find(|e| e.0 == l.key) { Some(e) => e.1 += x, None => v.push((l.key, x)) }
+        }
+        o.push_str(" iplant=- iboards=99");
     }
 
     pub(crate) fn command(cmd: &str) {
