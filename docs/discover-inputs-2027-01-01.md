@@ -102,3 +102,29 @@ One fact updated costs about 45 ns of one thread; today's pairs are some 550 a p
 Guards: halves split by game, a shuffled twin of every family in the same pass size, confirmation by B on H and V, and the rank by gain for each row changed by a move. For each proposal: whether public prose already describes it.
 - **Second round, conditions (coordinator, after 12:32 UTC):** 12 more hours on the server, straight after the first 14, **if** (1) the blind prediction (test 3) reaches its bar and (2) an independent reviewer finds nothing that must be mended first.
   Order: pairs without squares, other atoms, triples with the through-blocker test, learned terms last; path facts only as last move and last capture. Missed parts of the bars are reported as missed.
+
+## 6. After the independent review (`input-search-review-0101`, a1f91124): CHANGE COURSE
+
+**By the letter of section 3 the method has not passed.** Test 4 asked for the planted step among the first three; it came 7th. Test 1a asked for an AUC of 0.75; it is 0.707. "Passed as a whole" needs both, and "useful with limits" needs test 4:
+so what section 3 calls *failed* applies. The second round was to start only after a pass; the 12 hours granted on easier conditions (section 4, last point) are withdrawn. Anything done beyond this point is an exception, for the reasons and under the bars below, and not a pass.
+
+**What I have seen of stage 1, and when.** Relations +4.2% (08:50, my own check of the fit, both nets on H). Then, on reading the review, in a line that my masking of numbers missed: **pawn pairs +1.51% and file facts +1.12% at 128 columns**, and masks by destination 7%.
+So three of the ten single families (relations, pawn pairs, `files-M`) are not blind for me. The other seven are. The predictions are the output of a job that was queued at 09:21, with the measure fixed at 08:44 (B, gain on H), and I change neither. The comparison is done by the reviewer, not by me.
+
+### Rules for the repair, written before any of it was run
+
+**Predictions.** For all arms: B (gain on H, in % of the base's loss), raw, as fixed in section 3. Beside it, as second and third column: B less the head's own retraining, and B less the family's twin. Judged on the **ten single families**: relations, pawn pairs, through-blocker rows, `files-M`, `files-L`, `files-S`, `king-L`, `mob-L`, `loose-L`, `ctrl-L`.
+Rivals, committed in the same file: active facts a side, rows, rows times columns. The method must have a higher rank correlation with the trained gains than every rival, on the ten; also shown on the seven that were blind. If it does not: **closed**.
+
+**New test of sensitivity.** Why the old plant was too weak: the price rises with the square of the size. The plant's root price went from 1.32 to 2.82 (in 0.001), that is 1.51 for 0.05 of a logit; the third real step of knight and bishop stands at 4.1, so nothing under **0.093** could have come among the first three, however good the sieve. The bar was impossible, not merely missed.
+New: twelve plants at once, drawn by a random generator (seed 20270101) among the steps of an own and an enemy man that are no attacks, are not in line through one man, and have 50,000 cases or more; each 0.10 of a logit, signs drawn too; on positions of games that no sieve has used. Each is looked up among the steps of its two men, on the pieces-only net and on the net with pawn pairs.
+**Bar: at least 9 of 12 among the first three on both nets, and at most 2 of 12 in the same run without plants.** Missed: closed.
+
+**Rivals of equal frequency.** On the same fresh positions: groups in 20 equal classes by cases; of the best 2% by price in each class at least 35% are attacks on the pieces-only net (their share is 12%; frequency alone gives 12% by construction).
+And a test that frequency cannot pass, on a net I have not looked at with the sieve: on the trained net with **through-blocker rows**, the price of facts through one man must be at least 50% lower than on the net with relations, and that of pawn pairs and of the rest must fall by less than half as much.
+(The review found the like for relations, -76%, and pawn pairs, -66%; those are known now and prove nothing new by being repeated.)
+
+**Equal active facts.** Relations have about 20 active facts a side. The machine's set again, by price for each case until 20 facts a side are active, at most 75,040 rows; its rival: the most frequent pairs with as many active. Bar, trained from nothing: at least 70% of the gain of the relations, and above its rival. The 20,000 pairs of 12:32 had **137 active a side** and held nearly all pawn pairs: that they equal the relations says nothing about a net one could pay for.
+
+**Zero lines.** Every family gets a twin: the same facts from a position of another game with the same material and king blocks (then the same material, then as many men; positions that share most squares are refused). A gain counts only beyond its twin.
+**Code:** the output bias was missing in the slopes (0.018 to 0.048 of a logit); the head of `discover.rs` described `pick` wrongly.
