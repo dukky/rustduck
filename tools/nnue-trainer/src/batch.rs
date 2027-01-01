@@ -402,7 +402,8 @@ impl BatchTrainer {
             self.import(p, opt);
         }
         let c = adam_consts(opt, lr, wd, 1.0 / recs.len() as f32);
-        let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
+        let ft = if crate::only() == 0 { c.clone() } else { AdamC { lr: 0.0, decay: 1.0, ..c } };
+        let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&ft));
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
         let rest = self.sh.len() - ftb;
@@ -427,6 +428,7 @@ impl BatchTrainer {
                 active: std::ptr::null(),
                 gen: 0,
                 half: false,
+                only: crate::trained(self.sh),
             };
             adam_dispatch(self.isa, &c, &a);
         }
@@ -764,11 +766,11 @@ impl BatchTrainer {
             let a = if u < ft_units {
                 let (f0, f1) = (u * AB, ((u + 1) * AB).min(units_rows));
                 let (p, m, v, g, wt, active) = (pp.get(), mp.get(), vp.get(), gft.get(), wt.get(), active.get());
-                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0, f1, flat: 0, nrel: 0, n, fl, kb, active, gen, half }
+                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0, f1, flat: 0, nrel: 0, n, fl, kb, active, gen, half, only: [(0, usize::MAX), (0, 0)] }
             } else {
                 let (p, m, v) = (pp.get().add(ftb), mp.get().add(ftb), vp.get().add(ftb));
                 let (g, wt, active) = (grest.get(), wt.get(), std::ptr::null());
-                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0: 0, f1: 0, flat: rest, nrel: self.sh.rel_len(), n, fl, kb, active, gen: 0, half }
+                AdamArgs { p, m, v, g, wt, tf, h, rows, tiles, f0: 0, f1: 0, flat: rest, nrel: self.sh.rel_len(), n, fl, kb, active, gen: 0, half, only: [(0, usize::MAX), (0, 0)] }
             };
             adam_dispatch(isa, &c, &a);
         });
@@ -1241,6 +1243,7 @@ unsafe fn bwd_head_batch<V: Simd>(a: &BwdArgs) {
     }
 }
 
+#[derive(Clone, Copy)]
 struct AdamC {
     c1: f32,
     c2: f32,
@@ -1253,6 +1256,8 @@ struct AdamC {
 }
 
 struct AdamArgs {
+    /// `trained`.
+    only: [(usize, usize); 2],
     p: *mut f32,
     m: *mut f32,
     v: *mut f32,
@@ -1430,6 +1435,19 @@ unsafe fn adam_impl<V: Simd>(c: &AdamC, a: &AdamArgs) {
 
 #[inline(always)]
 unsafe fn adam_rows<V: Simd>(c: &AdamC, a: &AdamArgs) {
+    if a.flat > 0 && a.only[0].1 != usize::MAX {
+        // `--only`: the parameters outside the trained ranges keep their values.
+        let off = a.n - a.flat;
+        let zero = AdamC { lr: 0.0, decay: 1.0, ..*c };
+        let mut at = 0;
+        for (x, y) in a.only.iter().map(|&(x, y)| (x.max(off) - off, y.max(off) - off)).filter(|r| r.0 < r.1).chain([(a.flat, a.flat)]) {
+            let clip = if x >= a.flat - a.nrel { rel::clip() } else { CLIP };
+            adam_run(&zero, 1.0, f32::INFINITY, a.p.add(at), a.m.add(at), a.v.add(at), a.g.add(at), x - at);
+            adam_run(c, c.decay, clip, a.p.add(x), a.m.add(x), a.v.add(x), a.g.add(x), y - x);
+            at = y;
+        }
+        return;
+    }
     if a.flat > 0 {
         let k = a.flat - a.nrel;
         adam_run(c, c.decay, CLIP, a.p, a.m, a.v, a.g, k);

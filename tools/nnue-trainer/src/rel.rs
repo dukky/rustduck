@@ -29,14 +29,14 @@
 //! here and in the CUDA trainer sees rows of one width, and only the columns of
 //! these differ.
 
-use super::{attacks::*, batch::{par_units, Pool}, hot, pairs, Sample, CLIP, QA};
+use super::{attacks::*, batch::{par_units, Pool}, found, hot, pairs, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// Relations and triples kept per perspective (more only in positions nobody
 /// reaches).
 pub const MOST: usize = 192;
 /// With the 120 pairs that 16 pawns can form.
-pub const MAX: usize = MOST + 120 + hot::MOST;
+pub const MAX: usize = MOST + 120 + hot::MOST + found::MOST;
 /// `--xray`.
 static XRAYS: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
@@ -200,7 +200,7 @@ impl Rels {
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
 pub fn fill(s: &Sample, out: &mut Rels) {
     out.n = 0;
-    if mode() != 0 {
+    if mode() != 0 && !found::mute() {
         relations(s, out);
     }
     out.hot = out.n;
@@ -341,6 +341,7 @@ pub fn add(w: &[f32], h: usize, r: &Rels, acc: &mut [f32]) {
 pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize, n: usize) {
     let wd = width(h);
     let q = c0 % (h / 2);
+    let pad = if found::get().is_some() { rows() - 1 } else { usize::MAX };
     // The left rows and their first column of a half, then the right ones.
     // The hot rows on the right start behind the columns of the pairs, if there are pairs.
     let past = if pairs::on() { pairs::cols(wd / 2) % (wd / 2) } else { 0 };
@@ -353,6 +354,9 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
         for side in 0..2 {
             let d = std::slice::from_raw_parts(dacc.add(side * h + c0 + a - q), e - a);
             for &f in &r.f[side][of.clone()] {
+                if f as usize == pad {
+                    continue;
+                }
                 let o = std::slice::from_raw_parts_mut(g.add(f as usize * wd + at), e - a);
                 for (x, y) in o.iter_mut().zip(d) {
                     *x += *y;

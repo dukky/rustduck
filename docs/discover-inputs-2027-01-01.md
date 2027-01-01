@@ -23,3 +23,38 @@ J(p) is the slope of y with respect to the accumulator (one vector for each poin
 
 Choice before reading: A as the wide sieve, B as the judge of sets, D to grow, all with the training target. Expected weak
 point: the frozen net. New inputs also change what the OLD weights learn, and first-order prices cannot see that.
+
+## 2. After reading the earlier attempts
+
+- `input-discovery-1229` used method A's slopes too (64 directions) but judged positions, and ridge for families. It was short of positions by a factor of 100 or more, and its errors were those
+  against deep searches. `bet-destinations-1231` showed that a readout on the frozen net's OUTPUT is blind, and that training the small layers on sees far more. Rows on the accumulator lie between the two: they
+  multiply with the columns as they are, but the columns do not move. Whether that is enough is what tests 1 to 3 ask.
+- Halves are split by game (whole chunks), not by position: the label holds the game's result, which neighbours in a game share, and a rare fact that lives through one game would otherwise look good in both halves.
+
+## 3. The method, fixed before any result (1 January, 09:20 UTC)
+
+**Facts.** No chess in them but the board: every pair of men (own or enemy, kind, square), split by what stands between them (nothing or no line, one man, more): 883,584 facts, seen from each side as the net sees them.
+Then man and empty square by who attacks it, and triples grown from the best pairs.
+**Sieve (A).** `nnue-trainer sieve`: u = M^-1/2 J, M the mean of c J J' plus 0.3 of its mean eigenvalue; gain of a row = 2 G1.G2 / n over two halves of the games. Two versions of n: plain, and what is left of the cases once
+the net's own rows for the two men are taken out (**used for ranking**). Positions: one in four to one in sixteen of whole files, 20 million or more.
+**Groups.** Facts with the same two men, the same step between them (files without sign, ranks with sign, seen from the own side) and the same class are one group; the sum of their gains ranks it. This too needs no chess.
+**Sets (B).** `train --only new` from the base net: the new rows start at zero and alone are trained, 12 million positions, rate 1e-3 to 1e-5, same data, order and seed for all. Gain = loss taken off the held-out set H, at the best scale.
+For heads: the base's heads copied twice, `--only head`, less the same for the undivided heads. **B2**, second opinion: the same start, all weights training, less the base trained on in the same way.
+**Choice (pick).** From the best 8,000 facts, one after the other by what each adds to those already chosen (Cholesky on how often they hold together).
+
+**Labels for judging only.** A group is an *attack* if one of its men attacks or guards the other on an open line; *through one man* if that is so behind one man; *pawn pair* if both are pawns on the same or neighbouring files.
+
+| Test | Passed if |
+|---|---|
+| 1a. Pieces-only net, sieve | of the 100 best groups at least half are attacks, and at least three times their share among all groups (groups with 5,000 cases or more); and within the same two men, gain a case puts attacks above other steps with a probability (AUC) of 0.75 or more, mean over the kinds of attacker |
+| 1b. Pieces-only net, sets | relations first, before pawn pairs, through one man, square control and the other families; order of relations, pawn pairs, through one man as played |
+| 1c. Chosen by the machine | pieces plus the machine's choice of at most 20,000 pairs, trained from nothing (128 columns, 100 million), gains at least 70% of what the 75,040 relation rows gain |
+| 2. Net with relations | pawn pairs (B) before square control, second heads, king, mobility and loose pieces; and pawn pairs hold at least three times their share among the 100 best groups of the sieve |
+| 3. Calibration, blind | rank correlation of B with the 17 trained nets at least 0.6, lower end of its 95% range (bootstrap over arms) above 0.2; and relations > pawn pairs > through one man |
+| 4. Controls | facts of another position with as many men: sum of gains under 5% of the real one, and no group of them among the best 1,000; a planted step (own knight, enemy bishop three files and one rank on; 0.05 of a logit) comes among the first three groups of its two men, and B finds at least half of what the same rows gain when fitted against the truth |
+| 5. Wide net | reported: the same families on the 1/10-scale control (1,024 columns, relations) and whether their order changes. Trusted for proposals only where small and wide agree, or the wide one alone says yes |
+
+**Passed as a whole:** 1a, 1b or 1c, 2 and 4, and 3 at 0.6. **Useful with limits:** 4 and at least two of the others; it is then said for what. **Failed:** anything less.
+A proposal must show a gain in B on the wide net above its shuffled twin with the lower end above zero, and is given with rows, changes a move and cost; at most three.
+
+I have not read stage 1 of `cheap-inputs` (its table stands in the file of my branch; I stopped at the line above it), nor the results of its order check.

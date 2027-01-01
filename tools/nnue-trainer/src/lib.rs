@@ -76,6 +76,8 @@ pub mod batch;
 pub mod packed;
 pub mod attacks;
 pub mod hot;
+pub mod found;
+pub mod discover;
 mod outfit;
 pub mod pairs;
 pub mod pawns;
@@ -1015,9 +1017,11 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         Some(t) => if stm_black { 1.0 - t } else { t }, // `--ahead-blend`
     };
     s.target = lambda * wdl + (1.0 - lambda) * p;
-    if hot::opt().plant != 0.0 {
+    let plant = discover::PLANT.get();
+    if hot::opt().plant != 0.0 || plant.is_some() {
         let t = s.target.clamp(1e-4, 1.0 - 1e-4);
-        s.target = sigmoid((t / (1.0 - t)).ln() + hot::planted(r));
+        let add = if let Some(&p) = plant { discover::planted(r, p) } else { hot::planted(r) };
+        s.target = sigmoid((t / (1.0 - t)).ln() + add);
     }
     s
 }
@@ -1208,6 +1212,22 @@ pub fn pw_dacc(x: f32, lin: f32, dp: f32, cp: f32) -> f32 {
         lin + dp * cp
     } else {
         0.0
+    }
+}
+
+/// `--only new`: of a net gone on from `--init`, only the rows behind those that the file had train (`NEW`, first such
+/// index of the parameters; S rows too if the file had none); `--only head`: only the head. All else stays as it is.
+pub static ONLY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub static NEW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+pub fn only() -> u8 {
+    ONLY.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// The parameters that train, as up to two ranges.
+pub fn trained(sh: Shape) -> [(usize, usize); 2] {
+    match only() {
+        0 => [(0, usize::MAX), (0, 0)],
+        1 => [(sh.threat_off(), sh.rel_off()), (NEW.load(std::sync::atomic::Ordering::Relaxed).max(sh.rel_off()), sh.len())],
+        _ => [(sh.head_off(), sh.file_len()), (0, 0)],
     }
 }
 
@@ -2098,8 +2118,18 @@ fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
                 eprintln!("relations: rows from {}", side_path(path, "rel").display());
                 p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / QA));
             }
+            // `--only` or `--grow`: new rows behind the file's start at zero.
+            Ok(t) if t.len() < 2 * sh.rel_len() && t.len() % (2 * rel::width(sh.h)) == 0 => {
+                eprintln!("relations: rows from {}, {} new ones at zero", side_path(path, "rel").display(), (2 * sh.rel_len() - t.len()) / 2 / rel::width(sh.h));
+                NEW.store(sh.rel_off() + t.len() / 2, std::sync::atomic::Ordering::Relaxed);
+                p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / QA));
+                p.resize(sh.len(), 0.0);
+            }
             Ok(t) => panic!("{}: {} bytes, not the {} of this --rel", side_path(path, "rel").display(), t.len(), 2 * sh.rel_len()),
-            _ => p.resize(sh.len(), 0.0),
+            _ => {
+                NEW.store(sh.rel_off(), std::sync::atomic::Ordering::Relaxed);
+                p.resize(sh.len(), 0.0)
+            }
         }
     }
     (p, sh)
@@ -3652,7 +3682,16 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
         pairs::set_cols(n);
     }
     // `--hot ...` (`hot.rs`).
-    hot::take(val);
+    hot::take(&mut val);
+    // `--found FILE`, `--rel-mute` (`found.rs`) and `--only new|head` (`set_only`).
+    let file = val("--found");
+    if let Some(v) = val("--plant-at") {
+        let _ = discover::PLANT.set(discover::plant_arg(&v));
+    }
+    if let Some(v) = val("--only") {
+        ONLY.store(1 + ["new", "head"].iter().position(|m| *m == v).expect("--only new|head") as u8, std::sync::atomic::Ordering::Relaxed);
+    }
+    found::take(file, rest.iter().position(|a| a == "--rel-mute").map(|i| rest.remove(i)).is_some());
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
@@ -3694,6 +3733,8 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
+        "sieve" => discover::cmd_sieve(rest),
+        "pick" => discover::cmd_pick(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }

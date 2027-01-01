@@ -79,6 +79,9 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
 
 /// Rows behind the relations' (form M).
 pub fn rows() -> usize {
+    own() + super::found::rows()
+}
+fn own() -> usize {
     if opt().sets != 0 && !opt().small { ROWS } else { 0 }
 }
 /// Of the `half` relation columns in each half, how many the rows feed.
@@ -217,7 +220,7 @@ pub fn each(sets: u8, bb: &[[u64; 6]; 2], mut f: impl FnMut(usize)) {
 }
 
 /// The record that the facts of `r` are taken from.
-fn source(r: &Rec) -> &Rec {
+pub fn source(r: &Rec) -> &Rec {
     let d = &opt().donors;
     if d.is_empty() {
         return r;
@@ -234,14 +237,17 @@ fn source(r: &Rec) -> &Rec {
 pub fn fill(r: &Rec, base: usize, out: &mut [&mut [u32]; 2]) -> usize {
     let r = source(r);
     let mut n = [0; 2];
+    let bb = [seen(r, 0), seen(r, 1)];
     for p in 0..2 {
-        each(opt().sets, &seen(r, p), |x| {
+        each(if own() > 0 { opt().sets } else { 0 }, &bb[p], |x| {
             out[p][n[p]] = (base + x) as u32;
             n[p] += 1;
         });
     }
     assert!(n[0] == n[1], "a fact holds for one side only");
-    n[0]
+    let at = n[0];
+    let [a, b] = out;
+    at + super::found::fill(&bb, base + own(), &mut [&mut a[at..], &mut b[at..]])
 }
 
 /// Form S: appends to `s.t`.
