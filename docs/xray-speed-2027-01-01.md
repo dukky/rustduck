@@ -84,3 +84,44 @@ Time a node over the engine without the input; game positions, two builds. The f
 | now, 64 columns, without the weak third | +5.7 | |
 | pawn pairs on 64 columns with the facts of files | +4.5 | |
 | with the triples beside them | 8 more, 6.5 without the weak third | |
+
+## 5. Where it stands (1 January, paused at the coordinator's word; AVX2 server not measured yet)
+
+**The finding alone** (updates from 60 game positions in random order, desktop under load, counts of its clock, 30 are about 1% of time; repeats within 5%):
+
+| | AVX-512 | 256-bit |
+|---|---|---|
+| this morning's form | 264 | 264 |
+| now | 132 | 127 |
+| of a slightly older form (138 and 152): which sliders are in line, their rays, numbers, requests for rows | 15, 44, 41, 40 | 16, 52, 53, 32 |
+
+**Whole searches on Zen 5** (shared machine, other matches on the same cores, so +-1 point; an identical copy read between -0.9 and +1.2):
+
+| | AVX-512 |
+|---|---|
+| this morning's form | +11.5 to +12.7% |
+| n8: nothing kept, one comparison a ray | +10.3 to +10.9% |
+| of it: rays 4.5, numbers 2.0, rows 4.2 | |
+| n11, n13: loops not unrolled, fewer constants | +9.6 to +9.9% |
+| last form (two plain loops in place of one) | running when paused |
+
+So whole searches gained 2 to 3 points where the finding alone gained 4: code, tables and rows have to come back from the second cache at each call, which the floor did not count. My floor of 5.4 was too low by what that costs; I have not put a number on it.
+
+**What carries the gain** (`xray-s1`, rows set to zero, no training after; val-g13 and val-g19, loss as trained 0.018126 and 0.018724):
+
+| Left out | Share of changed triples | Loss |
+|---|---|---|
+| all | 100% | +0.000346, +0.000398 |
+| own piece behind own piece | 37% | +0.000069, +0.000092 |
+| enemy piece behind own (discovered attack) | 29% | +0.000104, +0.000146 |
+| own behind enemy (defence) | 8% | +0.000002, +0.000012 |
+| enemy behind enemy | 26% | +0.000151, +0.000131 |
+| **defence, and own behind own unless the blocker is a bishop, rook or queen (`--xray-lean`)** | **32%** | **+0.000038, +0.000067** |
+| the slider's kind (rows averaged) | none | +0.000103, +0.000120 |
+| all but the first 128, 64 columns of each half | none | +0.000111 and +0.000127; +0.000223 and +0.000246 |
+
+Zeroing says what this net would lose, not what a net trained without them loses. `--xray-lean` is a hint and needs an arm.
+
+**Next step, not started:** one 1/10 arm with `--xray --xray-lean` beside the net's other new inputs, about 3 h of card and 4,000 games at 100,000 nodes. Engine and both trainers' lists are ready; engine and CPU trainer agree on 2,000 positions (mean 0.25 centipawns, most 0.50). CUDA not run.
+
+**Measurement ready:** `research/xray-speed/bark.sh`; results are read with `mq2.py --report main`.

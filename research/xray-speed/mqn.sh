@@ -1,0 +1,3 @@
+# mqn.sh SECS OUT ENV NODES NAME...
+cd ~/agent-runs/xray-speed; t=$1; o=$2; e=$3; n=$4; shift 4; l=(); for b in "$@"; do l+=("$b=v/$b"); done
+~/agent-runs/speed/slot.sh bash -c "python3 mq2.py --cpu \$(taskset -pc \$\$ | sed 's/.*: //') --nodes $n --max $t ${e:+--env $e} --json $o.json g60.txt ${l[*]} > $o.out 2>&1"

@@ -449,26 +449,29 @@ unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, t
             (gone, came) = (gone + listed[0], came + listed[1]);
             continue;
         }
-        // One loop for what went and what came, mostly on the same rays: both worked out and written, and what there was counted.
-        let mut u = was | is;
-        while u != 0 {
-            let i = u.trailing_zeros() as usize;
-            u &= u - 1;
-            // SAFETY: as above; for a ray without a triple `number` gives some row.
+        while was != 0 {
+            let i = was.trailing_zeros() as usize;
+            was &= was - 1;
+            // SAFETY: as above.
             unsafe {
-                let ((off, off_counts), (on, on_counts)) = (number(old, &boards.0[0], &of, i, first, turn), number(new, &boards.0[1], &of, i, first, turn));
+                let (row, counts) = number(old, &boards.0[0], &of, i, first, turn);
+                for p in 0..2 { *to[p].sub(gone + 1) = (row >> (32 * p)) as u32; }
+                gone += counts as usize;
+            }
+        }
+        while is != 0 {
+            let i = is.trailing_zeros() as usize;
+            is &= is - 1;
+            // SAFETY: as above.
+            unsafe {
+                let (row, counts) = number(new, &boards.0[1], &of, i, first, turn);
                 for p in 0..2 {
-                    let row = (on >> (32 * p)) as u32;
-                    *to[p].sub(gone + 1) = (off >> (32 * p)) as u32;
+                    let row = (row >> (32 * p)) as u32;
                     *to[p].add(base + came) = row;
                     let row = w.wrapping_add(row as usize);
-                    if JOINED {
-                        prefetch::<0, LINES>(row);
-                    } else {
-                        (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*row.wrapping_add(64 * i)));
-                    }
+                    if JOINED { prefetch::<0, LINES>(row); } else { (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*row.wrapping_add(64 * i))); }
                 }
-                (gone, came) = (gone + (was >> i & off_counts) as usize, came + (is >> i & on_counts) as usize);
+                came += counts as usize;
             }
         }
     }
