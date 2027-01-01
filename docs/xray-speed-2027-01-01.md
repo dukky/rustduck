@@ -59,3 +59,13 @@ These are estimates to about a point. At 1.1 Elo a percent the floor is 6 Elo wi
 | Leave out the largest class, own piece behind own piece (37% of changes) | no | -1.5, if the loss allows |
 | The king's pins from the search | yes | 0: 5% of the triples |
 | Sums of 64 or 128 columns | no | -1.5 to -2.5 |
+
+## 3. Learned on the way (useful for any input that is found again at each position)
+
+- **Keep nothing per position that can be worked out from the two boards.** Copying 512 bytes into each new position and testing them took 160 instructions but 160 cycles on Zen 5 (4 points of time): both copies live beyond the first-level cache. Two boards, the squares that differ and a small table per square (4 KB in all) say the same.
+- **Ask about all items the same way, without "did this one change?" branches.** Instructions are cheap (2 to 4 a cycle); a mispredicted branch costs 15 to 30 cycles, as it is only found out at the end of a long chain.
+- **One loop with a hard-to-guess length is better than three.** Collect bits in one 64-bit mask, count them, then one loop over the set bits. With AVX-512 none at all: up to eight items are numbered at once whether there are any or not.
+- **Both sides' row numbers in one 64-bit sum:** tables of (white's part, black's part in the high half), three lookups and additions, one multiplication for the square.
+- **Loads of fresh stores:** a 32- or 64-byte load of something just written in smaller pieces waits for all of it. It cost 7% of the function's time in one place, where the compiler had joined two 8-byte loads into one of 16. Pass such values on in registers.
+- **Lists for the common pass:** new kinds of rows go in front of the rows to subtract and behind the rows to add. No swapping, and no second pass.
+- One comparison says "a second piece on the ray, and a change not behind it" (`Boards::rays` in `src/rel/xray.rs`).

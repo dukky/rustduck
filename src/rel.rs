@@ -721,7 +721,7 @@ fn prefetch<const FROM: usize, const TO: usize>(p: *const u8) {
     let _ = p;
 }
 
-/// By square: colour * 8 + kind; anything where there is no piece.
+/// By square: colour * 8 + kind; where there is no piece, in builds with inputs through a blocker 0, else anything.
 type Codes = [u8; 64];
 const _: () = assert!(std::mem::size_of::<Option<Piece>>() == 2 && std::mem::offset_of!(Piece, color) == 0 && std::mem::offset_of!(Piece, kind) == 1);
 
@@ -740,7 +740,14 @@ fn codes(b: &BoardBB, squares: &[Option<Piece>; 64], out: &mut Codes) {
         let k = _mm256_set1_epi16(i16::from_le_bytes([8, 1]));
         let two = |i: usize| _mm256_maddubs_epi16(_mm256_loadu_si256((squares.as_ptr() as *const __m256i).add(i)), k);
         for i in 0..2 {
-            let v = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi16(two(2 * i), two(2 * i + 1)));
+            let mut v = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi16(two(2 * i), two(2 * i + 1)));
+            if xray::ON {
+                // A byte of the board for each rank, its bits one by one.
+                let ranks = _mm256_setr_epi64x(0, 0x0101_0101_0101_0101, 0x0202_0202_0202_0202, 0x0303_0303_0303_0303);
+                let bit = _mm256_set1_epi64x(0x8040_2010_0804_0201u64 as i64);
+                let on = _mm256_and_si256(_mm256_shuffle_epi8(_mm256_set1_epi32(((b.occ[0] | b.occ[1]) >> (32 * i)) as i32), ranks), bit);
+                v = _mm256_and_si256(v, _mm256_cmpeq_epi8(on, bit));
+            }
             _mm256_storeu_si256((out.as_mut_ptr() as *mut __m256i).add(i), v);
         }
     }
@@ -750,7 +757,13 @@ fn codes(b: &BoardBB, squares: &[Option<Piece>; 64], out: &mut Codes) {
         use std::arch::aarch64::*;
         for i in 0..4 {
             let v = vld2q_u8((squares.as_ptr() as *const u8).add(32 * i));
-            vst1q_u8(out.as_mut_ptr().add(16 * i), vmlaq_u8(v.1, v.0, vdupq_n_u8(8)));
+            let mut v = vmlaq_u8(v.1, v.0, vdupq_n_u8(8));
+            if xray::ON {
+                let ranks = ((b.occ[0] | b.occ[1]) >> (16 * i)) as u16;
+                let bit = vreinterpretq_u8_u64(vdupq_n_u64(0x8040_2010_0804_0201));
+                v = vandq_u8(v, vtstq_u8(vcombine_u8(vdup_n_u8(ranks as u8), vdup_n_u8((ranks >> 8) as u8)), bit));
+            }
+            vst1q_u8(out.as_mut_ptr().add(16 * i), v);
         }
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
@@ -780,6 +793,18 @@ struct Seen {
 const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == 640);
 
 impl Seen {
+    /// # Safety
+    /// `s` is a square.
+    #[inline(always)]
+    unsafe fn code(&self, s: usize) -> usize {
+        // SAFETY: per the caller; no code is beyond a byte's low half (`codes`).
+        unsafe {
+            let c = *self.codes.get_unchecked(s) as usize;
+            std::hint::assert_unchecked(c < 16);
+            c
+        }
+    }
+
     const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
 }
 
@@ -924,8 +949,9 @@ impl State {
             }
         }
         if let (true, Some(x)) = (xray::ON, &rows.xray) {
-            xray::sliders(b, new);
-            xray::diff(rows, x, old, new, at, flip, l);
+            // Not read back from `new`: a load with its neighbours would wait for the store.
+            new.sliders = xray::sliders(b);
+            xray::diff(rows, x, old, new, old.sliders | xray::sliders(b), at, flip, l);
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
@@ -947,7 +973,7 @@ impl State {
                     hot::join(seen, new, l);
                 }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
-                    xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
+                    xray::diff(rows, x, seen, new, seen.sliders | new.sliders, changed(seen, new), flip, l);
                 }
                 unsafe {
                     l.apply(rows, p, sum, sum);
@@ -976,12 +1002,21 @@ impl Lists {
         }
     }
 
+    /// `listed`, if no triples come behind the relations: then it is called once for both (`xray::diff`).
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    fn listed_unless_more(&mut self, rows: &Rows) {
+        if !(xray::ON && xray::JOINED && rows.xray.is_some()) {
+            self.listed(rows);
+        }
+    }
+
     /// Once the vector code has found the rows: starts loading those to add. Those to subtract were added not long ago:
     /// 98% of them are among the last 512 rows used, against 70% of the others.
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     fn listed(&mut self, rows: &Rows) {
-        assert!(self.gone <= self.n && self.n <= 2 * LIST);
+        assert!(self.gone <= self.n && self.n <= ROOM);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
             row[AHEAD + self.gone..AHEAD + self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
@@ -1002,7 +1037,7 @@ fn find(b: &BoardBB, old: &Seen, at: u64, new: &mut Seen, flip: [usize; 2], l: &
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
         unsafe { fast::find(b, old, at, new, flip, l) };
-        return l.listed(rows);
+        return l.listed_unless_more(rows);
     }
     let _ = b;
     let untouched = copy_untouched(&old.att, &mut new.att, at);
@@ -1066,7 +1101,7 @@ fn differences(old: &Seen, new: &mut Seen, flip: [usize; 2], l: &mut Lists, rows
     if fast::enabled() {
         // SAFETY: the CPU features were checked.
         unsafe { fast::differences(old, new, at, flip, l) };
-        return l.listed(rows);
+        return l.listed_unless_more(rows);
     }
     differences_plain::<false>(old, new, at, old.occ | new.occ, flip, l, rows);
 }
@@ -1264,6 +1299,7 @@ mod fast {
             crate::nnue::avx512::enabled()
                 && is_x86_feature_detected!("avx512bw")
                 && is_x86_feature_detected!("avx512vl")
+                && is_x86_feature_detected!("avx512cd")
                 && is_x86_feature_detected!("avx512vbmi")
                 && is_x86_feature_detected!("avx512vbmi2")
                 && is_x86_feature_detected!("gfni")
@@ -1275,7 +1311,7 @@ mod fast {
 
     #[repr(C, align(64))]
     pub(super) struct A<T>(pub(super) T);
-    static SQ: A<[u8; 64]> = {
+    pub(super) static SQ: A<[u8; 64]> = {
         let mut t = [0; 64];
         let mut i = 0;
         while i < 64 {

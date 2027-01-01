@@ -65,67 +65,76 @@ const PARTS: [[u64; 16]; 3] = {
     t
 };
 
-/// By square: the squares north, north-east, north-west and east of it, so those of higher numbers.
-#[repr(align(32))]
-struct Rays([u64; 4]);
+/// By square: it and the squares north, north-east, north-west and east of it, so those of higher numbers; then the same
+/// from the square where the board turned by 180 degrees has it, so those of the other four rays, turned.
+#[repr(align(64))]
+struct Rays([u64; 8]);
 static RAYS: [Rays; 64] = {
-    let mut t = [const { Rays([0; 4]) }; 64];
+    let mut t = [const { Rays([0; 8]) }; 64];
     let mut i = 0;
-    while i < 256 {
-        let (s, d) = (i / 4, i % 4);
-        let (df, dr) = [(0, 1), (1, 1), (-1, 1), (1, 0)][d];
-        let (mut f, mut r) = ((s % 8) as i32 + df, (s / 8) as i32 + dr);
+    while i < 512 {
+        let (s, d) = (i / 8, i % 8);
+        let s = if d < 4 { s } else { 63 - s };
+        let (df, dr) = [(0, 1), (1, 1), (-1, 1), (1, 0)][d % 4];
+        let (mut f, mut r) = ((s % 8) as i32, (s / 8) as i32);
         while f >= 0 && f < 8 && r < 8 {
-            t[s].0[d] |= 1 << (8 * r + f);
+            t[i / 8].0[d] |= 1 << (8 * r + f);
             (f, r) = (f + df, r + dr);
         }
         i += 1;
     }
     t
 };
-/// Which of the rays of `RAYS`, and whether those of the turned board, a bit of `Boards::rays` stands for: the order in which vectors give them.
-const RAY: [(usize, bool); 8] = if cfg!(target_feature = "avx2") {
-    [(0, false), (1, false), (0, true), (1, true), (2, false), (3, false), (2, true), (3, true)]
-} else {
-    [(0, false), (1, false), (2, false), (3, false), (0, true), (1, true), (2, true), (3, true)]
-};
-#[inline(always)]
-fn ray(i: usize) -> (usize, bool) {
-    let r = if cfg!(target_feature = "avx2") { (i & 1 | i >> 1 & 2, i & 2 != 0) } else { (i & 3, i & 4 != 0) };
-    debug_assert!(r == RAY[i]);
-    r
-}
-/// By code: the bits of the rays a piece slides on.
-const SLIDES: [u8; 16] = {
-    let mut t = [0; 16];
+/// By code: the rays a piece slides on, and the same in the order in which the AVX2 code of `Boards::rays` gives them.
+const SLIDES: [[u8; 16]; 2] = {
+    let mut t = [[0; 16]; 2];
     let mut i = 0;
     while i < 8 {
-        let bit = 1 << i;
-        let own = if matches!(RAY[i].0, 1 | 2) { bit } else { 0 };
-        t[2] |= own;
-        t[3] |= bit ^ own;
-        t[4] |= bit;
+        let d = PLACE[i] as usize;
+        let own = matches!(d % 4, 1 | 2);
+        let mut c = 0;
+        while c < 16 {
+            let k = c % 8;
+            if k == 4 || k == 2 && own || k == 3 && !own {
+                t[0][c] |= 1 << d;
+                t[1][c] |= 1 << i;
+            }
+            c += 1;
+        }
         i += 1;
     }
-    (t[10], t[11], t[12]) = (t[2], t[3], t[4]);
     t
 };
+/// That order.
+const PLACE: [u8; 8] = [0, 1, 4, 5, 2, 3, 6, 7];
 
-/// The pieces of two positions and the squares where they differ, and all three turned by 180 degrees.
-struct Boards {
-    /// Of the old position and the new one, each also turned.
-    occ: [[u64; 2]; 2],
-    #[cfg(target_feature = "avx2")]
-    v: [[std::arch::x86_64::__m256i; 2]; 3],
-    #[cfg(not(target_feature = "avx2"))]
-    at: [u64; 2],
-}
+/// The pieces of two positions and the squares where they differ, for each of the rays of `RAYS`: as they are, or turned.
+#[repr(C, align(64))]
+struct Boards([[u64; 8]; 3]);
 
 impl Boards {
+    /// # Safety
+    /// As `rays`.
     #[inline(always)]
-    fn new(old: u64, new: u64, at: u64) -> Self {
+    unsafe fn new<const F512: bool>(old: u64, new: u64, at: u64) -> Self {
+        #[cfg(target_arch = "x86_64")]
+        if F512 {
+            // Not by halves: loads of the whole would wait for both stores.
+            // SAFETY: per the caller; the array holds three vectors.
+            return unsafe {
+                use std::arch::x86_64::*;
+                let order = _mm512_broadcast_i32x4(_mm_setr_epi8(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8));
+                let mut b = std::mem::MaybeUninit::<Boards>::uninit();
+                for (i, x) in [old, new, at].into_iter().enumerate() {
+                    let x = _mm512_set1_epi64(x as i64);
+                    let t = _mm512_gf2p8affine_epi64_epi8::<0>(_mm512_shuffle_epi8(x, order), _mm512_set1_epi64(0x8040_2010_0804_0201u64 as i64));
+                    _mm512_store_si512((b.as_mut_ptr() as *mut __m512i).add(i), _mm512_mask_mov_epi64(t, 0x0F, x));
+                }
+                b.assume_init()
+            };
+        }
         #[cfg(target_feature = "avx2")]
-        // SAFETY: AVX2 is enabled for the whole build.
+        // SAFETY: AVX2 is enabled for the whole build; the array holds six vectors.
         return unsafe {
             use std::arch::x86_64::*;
             let all = _mm256_set_epi64x(0, at as i64, new as i64, old as i64);
@@ -136,72 +145,89 @@ impl Boards {
             let t = _mm256_shuffle_epi8(all, order);
             let (lo, hi) = (_mm256_shuffle_epi8(bits, _mm256_and_si256(t, low)), _mm256_shuffle_epi8(bits, _mm256_and_si256(_mm256_srli_epi16::<4>(t), low)));
             let turned = _mm256_or_si256(_mm256_slli_epi16::<4>(lo), hi);
-            let v = [
-                [_mm256_permute4x64_epi64::<0>(all), _mm256_permute4x64_epi64::<0>(turned)],
-                [_mm256_permute4x64_epi64::<0b01_01_01_01>(all), _mm256_permute4x64_epi64::<0b01_01_01_01>(turned)],
-                [_mm256_permute4x64_epi64::<0b10_10_10_10>(all), _mm256_permute4x64_epi64::<0b10_10_10_10>(turned)],
-            ];
-            let x = _mm256_castsi256_si128(turned);
-            Boards { occ: [[old, _mm_cvtsi128_si64(x) as u64], [new, _mm_extract_epi64::<1>(x) as u64]], v }
+            let mut b = std::mem::MaybeUninit::<Boards>::uninit();
+            let to = b.as_mut_ptr() as *mut __m256i;
+            for (i, x) in [all, turned].into_iter().enumerate() {
+                _mm256_store_si256(to.add(i), _mm256_permute4x64_epi64::<0>(x));
+                _mm256_store_si256(to.add(2 + i), _mm256_permute4x64_epi64::<0b01_01_01_01>(x));
+                _mm256_store_si256(to.add(4 + i), _mm256_permute4x64_epi64::<0b10_10_10_10>(x));
+            }
+            b.assume_init()
         };
         #[cfg(not(target_feature = "avx2"))]
-        return Boards { occ: [[old, old.reverse_bits()], [new, new.reverse_bits()]], at: [at, at.reverse_bits()] };
+        return Boards([old, new, at].map(|x| {
+            let t = x.reverse_bits();
+            [x, x, x, x, t, t, t, t]
+        }));
     }
 
-    /// The rays from `s` with at least two pieces and a changed square up to the second of them, on the old board and on
-    /// the new one; and those with two pieces, whatever changed.
+    /// The rays from `s` with at least two pieces and a changed square up to the second of them, `s` included, on the old
+    /// board and on the new one; anything for a board without a piece on `s`.
+    ///
+    /// The pieces less the lowest bit, twice, are those from the second one behind the slider on. Of the lowest bit `1 << t` of
+    /// these, the squares below it are the number `2^t - 1`, and -1 if there is none; of the lowest changed square `a` on the
+    /// ray, half as many, and the greatest number if there is none. So one comparison says both: there is a second piece, and
+    /// `a` is not behind it. `F512`: with AVX-512, which the caller checked.
+    ///
+    /// # Safety
+    /// The CPU has what `F512` says; `s` is a square.
     #[inline(always)]
-    fn rays(&self, s: usize) -> [(u8, u8); 2] {
-        let from = [&RAYS[s & 63], &RAYS[s & 63 ^ 63]];
+    unsafe fn rays<const F512: bool>(&self, s: usize) -> [u8; 2] {
         #[cfg(target_feature = "avx2")]
-        // SAFETY: AVX2 is enabled for the whole build; the rays of a square are 32 aligned bytes.
+        // SAFETY: AVX2 is enabled for the whole build, AVX-512F per the caller; all loads are of aligned arrays.
         return unsafe {
             use std::arch::x86_64::*;
-            let (ones, zero) = (_mm256_set1_epi64x(-1), _mm256_setzero_si256());
-            let from = from.map(|r| _mm256_load_si256(r.0.as_ptr() as *const __m256i));
-            let at = [_mm256_and_si256(self.v[2][0], from[0]), _mm256_and_si256(self.v[2][1], from[1])];
-            let bits = |x: [__m256i; 2]| !_mm256_movemask_ps(_mm256_shuffle_ps::<0b10_00_10_00>(_mm256_castsi256_ps(x[0]), _mm256_castsi256_ps(x[1]))) as u8;
-            [0, 1].map(|b| {
-                // The pieces without the first; what lies up to the second.
-                let behind = [0, 1].map(|h| {
-                    let on = _mm256_and_si256(self.v[b][h], from[h]);
-                    _mm256_and_si256(on, _mm256_add_epi64(on, ones))
-                });
-                let changed = [0, 1].map(|h| _mm256_and_si256(at[h], _mm256_xor_si256(behind[h], _mm256_add_epi64(behind[h], ones))));
-                let two = bits(behind.map(|x| _mm256_cmpeq_epi64(x, zero)));
-                (two & bits(changed.map(|x| _mm256_cmpeq_epi64(x, zero))), two)
-            })
+            let from = RAYS.get_unchecked(s).0.as_ptr();
+            if F512 {
+                let (ones, from) = (_mm512_set1_epi64(-1), _mm512_load_si512(from as *const __m512i));
+                let board = |b: usize| _mm512_load_si512(self.0[b].as_ptr() as *const __m512i);
+                let less = |x| _mm512_and_si512(x, _mm512_add_epi64(x, ones));
+                let below = |x| _mm512_andnot_si512(x, _mm512_add_epi64(x, ones));
+                let first = _mm512_srli_epi64::<1>(below(_mm512_and_si512(from, board(2))));
+                let beyond = less(from);
+                [0, 1].map(|b| _mm512_cmpgt_epi64_mask(below(less(_mm512_and_si512(beyond, board(b)))), first))
+            } else {
+                let ones = _mm256_set1_epi64x(-1);
+                let from = [0, 1].map(|h| _mm256_load_si256(from.add(4 * h) as *const __m256i));
+                let board = |b: usize, h: usize| _mm256_load_si256(self.0[b].as_ptr().add(4 * h) as *const __m256i);
+                let less = |x| _mm256_and_si256(x, _mm256_add_epi64(x, ones));
+                let below = |x| _mm256_andnot_si256(x, _mm256_add_epi64(x, ones));
+                let first = [0, 1].map(|h| _mm256_srli_epi64::<1>(below(_mm256_and_si256(from[h], board(2, h)))));
+                let beyond = from.map(less);
+                [0, 1].map(|b| {
+                    let [x, y] = [0, 1].map(|h| _mm256_castsi256_ps(_mm256_cmpgt_epi64(below(less(_mm256_and_si256(beyond[h], board(b, h)))), first[h])));
+                    _mm256_movemask_ps(_mm256_shuffle_ps::<0b10_00_10_00>(x, y)) as u8
+                })
+            }
         };
         #[cfg(target_arch = "aarch64")]
-        // SAFETY: NEON is baseline.
+        // SAFETY: NEON is baseline; all loads are of arrays of eight.
         return unsafe {
             use std::arch::aarch64::*;
-            let ones = vdupq_n_u64(!0);
-            let load = |i: usize| vld1q_u64(from[i / 2].0.as_ptr().add(i % 2 * 2));
+            let (ones, from) = (vdupq_n_u64(!0), RAYS.get_unchecked(s).0.as_ptr());
             let weights = vld1q_u16([1, 2, 4, 8, 16, 32, 64, 128].as_ptr());
-            let bits = |x: [uint64x2_t; 4]| vaddvq_u16(vandq_u16(vuzp1q_u16(vreinterpretq_u16_u32(vuzp1q_u32(vreinterpretq_u32_u64(x[0]), vreinterpretq_u32_u64(x[1]))), vreinterpretq_u16_u32(vuzp1q_u32(vreinterpretq_u32_u64(x[2]), vreinterpretq_u32_u64(x[3])))), weights)) as u8;
+            let less = |x| vandq_u64(x, vaddq_u64(x, ones));
+            let below = |x| vbicq_u64(vaddq_u64(x, ones), x);
+            let board = |b: usize, i: usize| vdupq_n_u64(self.0[b][4 * (i / 2)]);
+            let from = [0, 1, 2, 3].map(|i| vld1q_u64(from.add(2 * i)));
+            let first = [0, 1, 2, 3].map(|i| vreinterpretq_s64_u64(vshrq_n_u64::<1>(below(vandq_u64(from[i], board(2, i))))));
+            let beyond = from.map(less);
             [0, 1].map(|b| {
-                let behind = [0, 1, 2, 3].map(|i| {
-                    let on = vandq_u64(vdupq_n_u64(self.occ[b][i / 2]), load(i));
-                    vandq_u64(on, vaddq_u64(on, ones))
-                });
-                let changed = [0, 1, 2, 3].map(|i| vtstq_u64(vandq_u64(vdupq_n_u64(self.at[i / 2]), load(i)), veorq_u64(behind[i], vaddq_u64(behind[i], ones))));
-                let two = bits(behind.map(|x| vtstq_u64(x, x)));
-                (two & bits(changed), two)
+                let x = [0, 1, 2, 3].map(|i| vreinterpretq_u32_u64(vcgtq_s64(vreinterpretq_s64_u64(below(less(vandq_u64(beyond[i], board(b, i))))), first[i])));
+                let x = vuzp1q_u16(vreinterpretq_u16_u32(vuzp1q_u32(x[0], x[1])), vreinterpretq_u16_u32(vuzp1q_u32(x[2], x[3])));
+                vaddvq_u16(vandq_u16(x, weights)) as u8
             })
         };
         #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
         return [0, 1].map(|b| {
-            let (mut changed, mut two) = (0, 0);
-            for i in 0..8 {
-                let (d, turned) = ray(i);
-                let (line, h) = (from[turned as usize].0[d], turned as usize);
-                let on = line & self.occ[b][h];
-                let behind = on & on.wrapping_sub(1);
-                two |= ((behind != 0) as u8) << i;
-                changed |= ((line & self.at[h] & (behind ^ behind.wrapping_sub(1)) != 0) as u8) << i;
-            }
-            (changed & two, two)
+            (0..8).fold(0, |m, d| {
+                let line = RAYS[s].0[d];
+                let on = line & self.0[b][d];
+                let less = |x: u64| x & x.wrapping_sub(1);
+                let behind = less(less(on));
+                let changed = line & self.0[2][d] & (behind ^ behind.wrapping_sub(1)) != 0;
+                m | ((behind != 0 && changed) as u8) << d
+            })
         });
     }
 }
@@ -304,69 +330,119 @@ impl Narrow {
     }
 }
 
-/// Notes the sliders of `b` in `s`, before `diff`.
+/// The sliders of `b`.
 #[inline(always)]
-pub(super) fn sliders(b: &BoardBB, s: &mut Seen) {
-    s.sliders = (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k]);
+pub(super) fn sliders(b: &BoardBB) -> u64 {
+    (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k])
 }
 
 /// The triples of `old` that `new` lacks, and the reverse, to both ends of the lists that hold the relations', or
-/// into their own (`JOINED`). `at`: where the two boards differ.
+/// into their own (`JOINED`). `all`: the sliders of both boards. `at`: where the two boards differ.
+#[inline(always)]
+pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, all: u64, at: u64, flip: [usize; 2], l: &mut Lists) {
+    let (w, first) = x.at(rows);
+    let (first, turn) = (first as u64 * BOTH, (flip[0] as u64 | (flip[1] as u64) << 32) * WIDTH as u64);
+    #[cfg(target_arch = "x86_64")]
+    if super::fast::enabled() {
+        // SAFETY: the CPU features were checked.
+        unsafe { diff512(w, first, turn, old, new, all, at, l) };
+        if JOINED {
+            return l.listed(rows);
+        }
+        for row in &l.through.row {
+            row[LIST..LIST + l.through.n].iter().for_each(|&at| (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(unsafe { &*w.wrapping_add(at as usize + 64 * i) })));
+        }
+        return;
+    }
+    if in_steps() {
+        diff_plain::<STEP>(w, first, turn, old, new, all, at, l);
+    } else {
+        diff_plain::<{ COLS / 64 }>(w, first, turn, old, new, all, at, l);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512cd,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
 #[inline(never)]
-pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
-    let ((w, first), steps) = (x.at(rows), in_steps());
-    let (olds, news) = (old.sliders, new.sliders);
+unsafe fn diff512(w: *const u8, first: u64, turn: u64, old: &Seen, new: &Seen, all: u64, at: u64, l: &mut Lists) {
+    // SAFETY: per the caller.
+    unsafe { work::<true, { COLS / 64 }>(w, first, turn, old, new, all, at, l) };
+}
+
+#[inline(never)]
+fn diff_plain<const LINES: usize>(w: *const u8, first: u64, turn: u64, old: &Seen, new: &Seen, all: u64, at: u64, l: &mut Lists) {
+    // SAFETY: the build's own features are enough.
+    unsafe { work::<false, LINES>(w, first, turn, old, new, all, at, l) };
+}
+
+/// `LINES`: how many of a whole row that comes are requested.
+///
+/// # Safety
+/// The CPU has what `F512` says.
+#[inline(always)]
+unsafe fn work<const F512: bool, const LINES: usize>(w: *const u8, first: u64, turn: u64, old: &Seen, new: &Seen, all: u64, at: u64, l: &mut Lists) {
     // At most eight a slider on either board.
     const { assert!(!ON || AHEAD == LIST) };
-    assert!(ON && (l.gone <= l.n) && l.n + LIST <= ROOM);
-    // SAFETY: the places behind the lists' middle; at most `LIST` rows are written on either side of it, in an array with room for as many.
-    let to: [*mut u32; 2] = unsafe { if JOINED { l.row.each_mut().map(|r| r.as_mut_ptr().add(AHEAD)) } else { l.through.row.each_mut().map(|r| r.as_mut_ptr().add(LIST)) } };
+    assert!(ON && l.n <= ROOM - LIST - 8);
     let base = if JOINED { l.n } else { 0 };
-    let boards = Boards::new(old.occ, new.occ, at);
-    let (first, turn) = (first as u64 * BOTH, flip[0] as u64 | (flip[1] as u64) << 32);
+    // SAFETY: at most `LIST` rows are written on either side of these places, and there is room for as many.
+    let to: [*mut u32; 2] = unsafe { if JOINED { l.row.each_mut().map(|r| r.as_mut_ptr().add(AHEAD)) } else { l.through.row.each_mut().map(|r| r.as_mut_ptr().add(LIST)) } };
+    // SAFETY: per the caller.
+    let boards = unsafe { Boards::new::<F512>(old.occ, new.occ, at) };
+    let slides = &SLIDES[(cfg!(target_feature = "avx2") && !F512) as usize];
     let (mut gone, mut came) = (0, 0);
-    let mut x = olds | news;
+    let mut x = all;
     while x != 0 {
         // Of eight sliders: which of their rays had and have triples that changed.
         let (mut was, mut is, mut of, mut n) = (0u64, 0u64, [0u8; 8], 0);
+        #[cfg(target_arch = "x86_64")]
+        let all = x;
         while x != 0 && n < 64 {
-            let s = x.trailing_zeros() as usize & 63;
+            let s = x.trailing_zeros() as usize;
             x &= x - 1;
-            let on = |board: u64| (board >> s & 1).wrapping_neg() as u8;
-            let moved = on(at);
-            let [(gone, before), (came, after)] = boards.rays(s);
-            was |= ((gone | before & moved) & SLIDES[old.codes[s] as usize & 15] & on(olds)) as u64 * (1 << n);
-            is |= ((came | after & moved) & SLIDES[new.codes[s] as usize & 15] & on(news)) as u64 * (1 << n);
-            of[n / 8] = s as u8;
-            n += 8;
-        }
-        while was != 0 {
-            let i = was.trailing_zeros() as usize;
-            was &= was - 1;
-            let row = numbers(old, &boards.occ[0], of[i / 8] as usize, i % 8, first, turn);
-            gone += 1;
-            // SAFETY: as above.
-            unsafe { (0..2).for_each(|p| *to[p].sub(gone) = (row >> (32 * p)) as u32) };
-        }
-        while is != 0 {
-            let i = is.trailing_zeros() as usize;
-            is &= is - 1;
-            let row = numbers(new, &boards.occ[1], of[i / 8] as usize, i % 8, first, turn);
-            for p in 0..2 {
-                let row = (row >> (32 * p)) as u32;
-                // SAFETY: as above.
-                unsafe { *to[p].add(base + came) = row };
-                let row = w.wrapping_add(row as usize);
-                if !JOINED {
-                    (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(unsafe { &*row.wrapping_add(64 * i) }));
-                } else if steps {
-                    prefetch::<0, STEP>(row);
-                } else {
-                    prefetch::<0, { COLS / 64 }>(row);
+            // SAFETY: per the caller; codes are below 16, and 0 where there is no piece.
+            unsafe {
+                let [gone, came] = boards.rays::<F512>(s);
+                let mine = |seen: &Seen| *slides.get_unchecked(seen.code(s));
+                was |= ((gone & mine(old)) as u64) << n;
+                is |= ((came & mine(new)) as u64) << n;
+                if !F512 {
+                    *of.get_unchecked_mut(n / 8) = s as u8;
                 }
             }
-            came += 1;
+            n += 8;
         }
+        let (g, c) = (was.count_ones() as usize, is.count_ones() as usize);
+        #[cfg(target_arch = "x86_64")]
+        if F512 {
+            // SAFETY: as above.
+            unsafe { numbers512(&boards, old, new, was, is, all, [first, turn], to.map(|t| [t.sub(gone + g), t.add(base + came)])) };
+            (gone, came) = (gone + g, came + c);
+            continue;
+        }
+        // First those that went. One loop: how often it turns is hard enough to predict once.
+        for i in 0..g + c {
+            let went = i < g;
+            let bit = if went { was } else { is };
+            (was, is) = (was & was.wrapping_sub(1), if went { is } else { is & is.wrapping_sub(1) });
+            let (seen, occ) = (if went { old } else { new }, &boards.0[!went as usize]);
+            // SAFETY: as above; `bit` is not zero, as one of its bits is the one for this turn.
+            unsafe {
+                let row = number(seen, occ, &of, bit.trailing_zeros() as usize, first, turn);
+                for p in 0..2 {
+                    let row = (row >> (32 * p)) as u32;
+                    *(if went { to[p].sub(gone + g) } else { to[p].add(base + came).wrapping_sub(g) }).wrapping_add(i) = row;
+                    // Also for those that went, which are near: a branch would cost more.
+                    let row = w.wrapping_add(row as usize);
+                    if JOINED {
+                        prefetch::<0, LINES>(row);
+                    } else {
+                        (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*row.wrapping_add(64 * i)));
+                    }
+                }
+            }
+        }
+        (gone, came) = (gone + g, came + c);
     }
     if JOINED {
         (l.ahead, l.n) = (gone, l.n + came);
@@ -375,20 +451,119 @@ pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &Seen, at: u64, fl
     }
 }
 
+/// `PARTS` for white.
+#[repr(align(64))]
+struct Parts([[u32; 16]; 3]);
+static WHITE: Parts = {
+    let mut t = [[0; 16]; 3];
+    let mut i = 0;
+    while i < 48 {
+        t[i / 16][i % 16] = PARTS[i / 16][i % 16] as u32;
+        i += 1;
+    }
+    Parts(t)
+};
+
+/// `number` of all triples `was` and `is` of the first eight sliders `all`, eight at a time, and their rows to the places `to`: by
+/// perspective those that went and those that came.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,avx512f,avx512bw,avx512vl,avx512dq,avx512cd,avx512vbmi,avx512vbmi2,gfni,bmi1,bmi2,popcnt,lzcnt")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn numbers512(boards: &Boards, old: &Seen, new: &Seen, mut was: u64, mut is: u64, all: u64, [first, turn]: [u64; 2], to: [[*mut u32; 2]; 2]) {
+    use std::arch::x86_64::*;
+    // SAFETY: the features are enabled; squares and rays index the tables; the stores are masked.
+    unsafe {
+        let set = |x: u64| _mm512_set1_epi64(x as i64);
+        let load = |p: *const u8| _mm512_loadu_si512(p as *const __m512i);
+        let squares = load(super::fast::SQ.0.as_ptr());
+        let of = _mm512_cvtepu8_epi64(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(all, squares)));
+        let (mut g_at, mut c_at) = (0, 0);
+        loop {
+            // The next bits, those that went first.
+            let (g, c) = (was.count_ones().min(8), is.count_ones());
+            let went = _bzhi_u32(0xFF, g) as u8;
+            let come = (_bzhi_u32(0xFF, c) << g) as u8;
+            let i = _mm_mask_expand_epi8(
+                _mm512_castsi512_si128(_mm512_maskz_compress_epi8(was, squares)),
+                come as u16,
+                _mm512_castsi512_si128(_mm512_maskz_compress_epi8(is, squares)),
+            );
+            let i = _mm512_cvtepu8_epi64(i);
+            let d = _mm512_and_si512(i, set(7));
+            let s = _mm512_permutexvar_epi64(_mm512_srli_epi64::<3>(i), of);
+            let ray = _mm512_i64gather_epi64::<8>(_mm512_add_epi64(_mm512_slli_epi64::<3>(s), d), RAYS.as_ptr() as *const _);
+            let board = |b: usize| _mm512_load_si512(boards.0[b].as_ptr() as *const __m512i);
+            let occ = _mm512_mask_permutexvar_epi64(_mm512_permutexvar_epi64(d, board(1)), went, d, board(0));
+            let less = |x| _mm512_and_si512(x, _mm512_add_epi64(x, set(!0)));
+            // The square of the lowest bit, turned back.
+            let up = _mm512_cmplt_epi64_mask(d, set(4));
+            let square = |x| {
+                let z = _mm512_lzcnt_epi64(_mm512_and_si512(x, _mm512_sub_epi64(_mm512_setzero_si512(), x)));
+                _mm512_mask_xor_epi64(z, up, z, set(63))
+            };
+            let blocker = less(_mm512_and_si512(ray, occ));
+            let (b, t) = (square(blocker), square(less(blocker)));
+            // Three codes in a lane, for both sides.
+            let three = _mm512_or_si512(_mm512_or_si512(s, _mm512_slli_epi64::<8>(b)), _mm512_slli_epi64::<16>(t));
+            let code = _mm512_mask_permutexvar_epi8(_mm512_permutexvar_epi8(three, load(new.codes.as_ptr())), bytes(went), three, load(old.codes.as_ptr()));
+            let both = |x| _mm512_broadcast_i64x4(_mm512_cvtepi64_epi32(x));
+            let halves = |x: u64| _mm512_mask_set1_epi32(_mm512_set1_epi32(x as i32), 0xFF00, (x >> 32) as i32);
+            let code = _mm512_xor_si512(both(code), halves(0x08_0808 << 32));
+            let part = |k: usize, c| _mm512_permutexvar_epi32(c, _mm512_load_si512(WHITE.0[k].as_ptr() as *const __m512i));
+            let parts = _mm512_add_epi32(_mm512_add_epi32(part(0, code), part(1, _mm512_srli_epi32::<8>(code))), part(2, _mm512_srli_epi32::<16>(code)));
+            let b = _mm512_xor_si512(_mm512_slli_epi32::<{ WIDTH.trailing_zeros() }>(both(b)), halves(turn));
+            let row = _mm512_add_epi32(_mm512_add_epi32(parts, b), halves(first));
+            for (p, row) in [_mm512_castsi512_si256(row), _mm512_extracti64x4_epi64::<1>(row)].into_iter().enumerate() {
+                _mm256_mask_storeu_epi32(to[p][0].add(g_at) as *mut i32, went, row);
+                _mm256_mask_storeu_epi32(to[p][1].add(c_at).wrapping_sub(g as usize) as *mut i32, come, row);
+            }
+            if (was | is).count_ones() <= 8 && was.count_ones() + is.count_ones() <= 8 {
+                break;
+            }
+            crate::cold_path();
+            let listed = c.min(8 - g);
+            (g_at, c_at) = (g_at + g as usize, c_at + listed as usize);
+            (0..g).for_each(|_| was &= was - 1);
+            (0..listed).for_each(|_| is &= is - 1);
+            if was | is == 0 {
+                break;
+            }
+        }
+    }
+}
+
+/// Eight bytes of ones for each bit.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn bytes(m: u8) -> u64 {
+    // Only the low three bytes of a lane are looked at.
+    // SAFETY: only called with BMI2 (`numbers512`).
+    unsafe { std::arch::x86_64::_pdep_u64(m as u64, 0x0101_0101_0101_0101) * 0xFF }
+}
+
 /// One in both halves.
 const BOTH: u64 = 1 << 32 | 1;
 
-/// Where the rows start, for both sides, of the triple of the slider on `s` along ray `i` (`RAY`), which has one. `occ`: the
-/// board, also turned.
+/// Where the rows start, for both sides, of a triple of the board `occ` (`Boards`): bit `i` of the rays of the sliders `of`.
+///
+/// # Safety
+/// There is one; `of` holds squares.
 #[inline(always)]
-fn numbers(seen: &Seen, occ: &[u64; 2], s: usize, i: usize, first: u64, turn: u64) -> u64 {
-    let (d, turned) = ray(i);
-    let back = if turned { 63 } else { 0 };
-    let on = RAYS[(s ^ back) & 63].0[d] & occ[turned as usize];
-    let (b, t) = (on.trailing_zeros() as usize ^ back, (on & on.wrapping_sub(1)).trailing_zeros() as usize ^ back);
-    let part = |k: usize, s: usize| PARTS[k][seen.codes[s & 63] as usize & 15];
-    // No half overflows: the table is smaller than 4 GB.
-    first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * BOTH ^ turn) * WIDTH as u64
+unsafe fn number(seen: &Seen, occ: &[u64; 8], of: &[u8; 8], i: usize, first: u64, turn: u64) -> u64 {
+    // SAFETY: `i` is below 64; a ray with two pieces has both on the board, and codes are masked.
+    unsafe {
+        let (s, d) = (*of.get_unchecked(i / 8) as usize, i % 8);
+        let d = if cfg!(target_feature = "avx2") { *PLACE.get_unchecked(d) as usize } else { d };
+        let back = (d >> 2) * 63;
+        let less = |x: u64| x & x.wrapping_sub(1);
+        // Without the slider.
+        let on = less(RAYS.get_unchecked(s).0.get_unchecked(d) & occ.get_unchecked(d));
+        let (b, t) = (on.trailing_zeros() as usize ^ back, less(on).trailing_zeros() as usize ^ back);
+        let part = |k: usize, s: usize| *PARTS[k].get_unchecked(seen.code(s));
+        // No half overflows: the table is smaller than 4 GB.
+        first + part(0, s) + part(1, b) + part(2, t) + (b as u64 * (BOTH * WIDTH as u64) ^ turn)
+    }
 }
 
 /// The definition: the rows of the triples of `b` for perspective `p`, found by walking the rays.
