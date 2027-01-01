@@ -402,7 +402,19 @@ impl BatchTrainer {
             self.import(p, opt);
         }
         let c = adam_consts(opt, lr, wd, 1.0 / recs.len() as f32);
+        // `--lines-encoder`: the rows of whole lines are worked out from the encoder.
+        let ro = self.sh.rel_off();
+        let coded = self.sh.rel_len() > 0 && crate::lines::encoded();
+        if coded {
+            crate::lines::start(pool, &mut p[ro..self.sh.len()], rel::width(self.sh.h));
+        }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
+        if coded {
+            let at = ro - self.sh.ft_b();
+            // SAFETY: the gradient of the relation rows, which nothing else uses now.
+            let g = unsafe { std::slice::from_raw_parts_mut(self.grest.ptr().get().add(at), self.sh.rel_len()) };
+            crate::lines::learn(pool, &mut p[ro..self.sh.len()], g, rel::width(self.sh.h), lr, c.inv_batch);
+        }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
         let rest = self.sh.len() - ftb;

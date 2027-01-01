@@ -30,14 +30,14 @@
 //! here and in the CUDA trainer sees rows of one width, and only the columns of
 //! these differ.
 
-use super::{attacks::*, batch::{par_units, Pool}, hot, pairs, Sample, CLIP, QA};
+use super::{attacks::*, batch::{par_units, Pool}, hot, lines, pairs, Sample, CLIP, QA};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// Relations and triples kept per perspective (more only in positions nobody
 /// reaches).
 pub const MOST: usize = 192;
 /// With the 120 pairs that 16 pawns can form.
-pub const MAX: usize = MOST + 120 + hot::MOST;
+pub const MAX: usize = MOST + 120 + hot::MOST + lines::LINES;
 /// `--xray`.
 static XRAYS: AtomicBool = AtomicBool::new(false);
 /// 0 off, 1 kinds, 2 full; and the width (0 = H).
@@ -161,7 +161,7 @@ pub fn rows() -> usize {
     match mode() {
         0 => 0,
         1 => KINDS,
-        _ => hot_base() + hot::rows(),
+        _ => line_base() + lines::rows(),
     }
 }
 /// First of the rows of the pawn pairs, behind the relations' and those through a blocker.
@@ -172,6 +172,10 @@ pub fn pair_base() -> usize {
 pub fn hot_base() -> usize {
     pair_base() + pairs::rows()
 }
+/// First of the rows of whole lines (`lines.rs`), which follow all others.
+pub fn line_base() -> usize {
+    hot_base() + hot::rows()
+}
 /// Which of the `half` columns in each half row `f` feeds. The others start at zero and get no gradient.
 pub fn fed(f: usize, half: usize) -> std::ops::Range<usize> {
     if f < FULL {
@@ -180,6 +184,9 @@ pub fn fed(f: usize, half: usize) -> std::ops::Range<usize> {
         0..xray_cols(half)
     } else if f < hot_base() {
         0..pairs::cols(half)
+    } else if f >= line_base() {
+        let past = if pairs::on() { pairs::cols(half) % half } else { 0 };
+        past..past + lines::cols(half - past)
     } else if hot::opt().right {
         // Behind the columns of the pairs, if there are pairs.
         let past = if pairs::on() { pairs::cols(half) % half } else { 0 };
@@ -191,7 +198,7 @@ pub fn fed(f: usize, half: usize) -> std::ops::Range<usize> {
 /// Whether row `f` lies on the right columns.
 #[inline(always)]
 pub fn right(f: usize) -> bool {
-    f >= pair_base() && f < hot_base() || hot::opt().right && f >= hot_base()
+    f >= pair_base() && f < hot_base() || hot::opt().right && f >= hot_base() || f >= line_base()
 }
 
 /// The triple's row among those behind the relation rows: slider, blocker and
@@ -227,9 +234,11 @@ pub struct Rels {
     /// The first hot row: on the left columns (before `cut`), and on the right ones (`--hot-side right`, at the end).
     pub hot: usize,
     pub hot2: usize,
+    /// The first row of a whole line (right columns).
+    pub line: usize,
 }
 impl Rels {
-    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, tri: 0, cut: 0, hot: 0, hot2: 0 };
+    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, tri: 0, cut: 0, hot: 0, hot2: 0, line: 0 };
 }
 
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
@@ -258,6 +267,12 @@ pub fn fill(s: &Sample, out: &mut Rels) {
         let at = out.n;
         let [a, b] = &mut out.f;
         out.n += hot::fill(&s.rec, hot_base(), &mut [&mut a[at..], &mut b[at..]]);
+    }
+    out.line = out.n;
+    if lines::rows() > 0 {
+        let at = out.n;
+        let [a, b] = &mut out.f;
+        out.n += lines::fill(s, line_base(), &mut [&mut a[at..], &mut b[at..]]);
     }
 }
 
@@ -379,7 +394,8 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
     let hot = fed(hot_base(), wd / 2);
-    for (of, first, cols) in [(0..r.tri, 0, wd / 2), (r.tri..r.hot, 0, xray_cols(wd / 2)), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + hot.start, hot.len())] {
+    let line = fed(line_base(), wd / 2);
+    for (of, first, cols) in [(0..r.tri, 0, wd / 2), (r.tri..r.hot, 0, xray_cols(wd / 2)), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.line, wd / 2 + hot.start, hot.len()), (r.line..r.n, wd / 2 + line.start, line.len())] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;

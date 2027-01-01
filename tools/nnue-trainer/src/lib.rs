@@ -76,6 +76,7 @@ pub mod batch;
 pub mod packed;
 pub mod attacks;
 pub mod hot;
+pub mod lines;
 mod outfit;
 pub mod pairs;
 pub mod pawns;
@@ -987,6 +988,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         s.n += 1;
     }
     hot::push(r, &mut s);
+    lines::push(r, &mut s);
     if rel::mode() != 0 {
         (s.rec, s.mirror, s.kflip) = (*r, mirror, [ctx[0].1 as u8, ctx[1].1 as u8]);
     }
@@ -2562,6 +2564,8 @@ fn cmd_eval(args: &[String]) {
     let mut kl = NO_BUCKETS;
     let mut threads = threads_default();
     let mut best_scale = false;
+    // `--dump FILE`: each position's squared error at the best scale, as f32.
+    let mut dump = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -2572,6 +2576,7 @@ fn cmd_eval(args: &[String]) {
             "--lambda" => lambda = it.next().unwrap().parse().unwrap(),
             "--threads" => threads = it.next().unwrap().parse().unwrap(),
             "--best-scale" => best_scale = true,
+            "--dump" => dump = it.next().map(PathBuf::from),
             other => panic!("unknown option {other}"),
         }
     }
@@ -2584,7 +2589,10 @@ fn cmd_eval(args: &[String]) {
     }
     println!("val positions {} loss {:.6} mean|eval| {:.1}cp", val.len(), l, e);
     if best_scale {
-        let (f, lf) = best_scale_loss(&p, sh, kl, &val, lambda, threads);
+        let (f, lf, err) = best_scale_loss(&p, sh, kl, &val, lambda, threads);
+        if let Some(d) = dump {
+            std::fs::write(d, err.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+        }
         println!("best scale x{f:.4}: loss {lf:.6} mean|eval| {:.1}cp", e * f);
     }
 }
@@ -2592,7 +2600,7 @@ fn cmd_eval(args: &[String]) {
 /// The output scale `f` minimising validation loss (evals multiplied by `f`,
 /// as `rescale --factor f` does up to rounding), and that loss. Comparing
 /// nets at their own best scale measures quality with scale profiled out.
-fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize) -> (f64, f64) {
+fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize) -> (f64, f64, Vec<f32>) {
     let chunk = val.len().div_ceil(threads.max(1));
     let ot: Vec<(f32, f32)> = std::thread::scope(|sc| {
         let hs: Vec<_> = val
@@ -2631,7 +2639,7 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
         }
     }
     let f = (a + b) / 2.0;
-    (f, loss(f))
+    (f, loss(f), ot.iter().map(|&(o, t)| (sigmoid((o as f64 * f) as f32) - t).powi(2)).collect())
 }
 
 /// Least-squares slope of `score` on `eval` through the origin
@@ -3654,7 +3662,9 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // `--xray-cols N`: the triples on N columns of each half only.
     let narrow = val("--xray-cols").map(|n| n.parse().expect("--xray-cols"));
     // `--hot ...` (`hot.rs`).
-    hot::take(val);
+    hot::take(&mut val);
+    // `--lines SPEC ...` (`lines.rs`).
+    lines::take(val);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
@@ -3666,7 +3676,8 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     assert!(set == 0 || mode == 2 && width > 0, "--pawn-pairs needs --rel full and --rel-width of half the columns");
     pairs::set(set);
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
-    let small = (hot::opt().sets != 0 && hot::opt().small) as u8;
+    assert!(lines::rows() == 0 || mode == 2, "--lines needs --rel full");
+    let small = (hot::opt().sets != 0 && hot::opt().small || lines::small()) as u8;
     assert!(small == 0 || on.is_empty(), "--hot-into s goes without other rows into the first layer");
     // Bit 5: no more than that such rows exist.
     set_rows(on.iter().fold(small << 5, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
@@ -3700,6 +3711,8 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
+        "lines-count" => lines::cmd_count(rest),
+        "lines-rank" => lines::cmd_rank(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
@@ -3724,7 +3737,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:1:p1", "2:32:127:1:p1", "2:32:0:1:p1c8", "2:32:0:8", "2:32:127:8:p1c8", "2:32:0:1:p2:h16", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:1:p1", "2:32:127:1:p1", "2:32:0:1:p1c8", "2:32:0:8", "2:32:127:8:p1c8", "2:32:0:1:p2:h16", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r", "2:32:0:l0", "2:32:127:p1c8:l5", "2:32:0:1:p1c8:h0r:l0"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3738,8 +3751,25 @@ mod tests {
     #[ignore = "run by relations_gradients_and_files in a child process"]
     fn relations_child() {
         let Ok(m) = std::env::var("NNUE_REL_CHILD") else { return };
+        // l: whole lines on so many columns; their vocabulary: half of what the tests' positions hold.
+        let (m, lined) = m.split_once(":l").map_or((&m[..], None), |(m, n)| (m, Some(n.to_string())));
+        if let Some(n) = &lined {
+            let mut keys = std::collections::BTreeSet::new();
+            let (mut recs, _) = test_recs(301);
+            recs.push(encode("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4 | 35 | 1.0").unwrap());
+            recs.iter().for_each(|r| lines::each(lines::Spec::of("a7"), r, |_, k| keys.extend(k)));
+            let f = std::env::temp_dir().join(format!("lines-test-{}.voc", std::process::id()));
+            std::fs::write(&f, keys.iter().step_by(2).flat_map(|k| k.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            lines::take(|name| match name {
+                "--lines" => Some("a7".into()),
+                "--lines-vocab" => Some(f.display().to_string()),
+                "--lines-cols" => Some(n.clone()),
+                _ => None,
+            });
+            std::fs::remove_file(f).unwrap();
+        }
         // h: all hot rows, on so many columns (0: all).
-        let (m, hot) = m.split_once(":h").map_or((&m[..], None), |(m, n)| (m, Some(n.to_string())));
+        let (m, hot) = m.split_once(":h").map_or((m, None), |(m, n)| (m, Some(n.to_string())));
         hot::take(|name| match (name, &hot) {
             ("--hot", Some(_)) => Some("files,king,mob,loose,ctrl".into()),
             ("--hot-cols", Some(n)) => Some(n.trim_end_matches('r').into()),
@@ -3862,14 +3892,18 @@ mod tests {
                 // The largest of all, and with pawn pairs of theirs.
                 let mut some = on[..20].to_vec();
                 some.extend(on.iter().filter(|&&i| rel::right((i - ro) / rel::width(h))).take(20));
-                assert_eq!(some.len(), if pairs::on() { 40 } else { 20 });
+                assert_eq!(some.len(), if pairs::on() || lined.is_some() { 40 } else { 20 });
                 some.extend(on.iter().filter(|&&i| (i - ro) / rel::width(h) >= rel::hot_base()).take(20));
-                assert_eq!(some.len(), 20 + 20 * pairs::on() as usize + 20 * hot.is_some() as usize);
+                assert_eq!(some.len(), 20 + 20 * (pairs::on() || lined.is_some()) as usize + 20 * (hot.is_some() || lined.is_some()) as usize);
+                some.extend(on.iter().filter(|&&i| (i - ro) / rel::width(h) >= rel::line_base()).take(20));
+                assert!(lined.is_none() || some.len() >= 70);
                 for &i in &some {
                     let (mut a, mut b) = (p.clone(), p.clone());
-                    a[i] += 4e-3;
-                    b[i] -= 4e-3;
-                    let num = (loss(&a) - loss(&b)) / 8e-3;
+                    // The row of unknown patterns counts once for each of them, so a step takes it further, past a bend.
+                    let by = if lined.is_some() { 1e-3 } else { 4e-3 };
+                    a[i] += by;
+                    b[i] -= by;
+                    let num = (loss(&a) - loss(&b)) / (2.0 * by as f64);
                     assert!((num - g[i] as f64).abs() < 1e-4 + 3e-2 * num.abs(), "row param {}: {num} vs {}", i - ro, g[i]);
                 }
                 NO_QAT.with(|c| c.set(false));
