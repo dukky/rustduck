@@ -317,6 +317,8 @@ pub(crate) fn cmd_rights(args: &[String]) {
         let (mut all, mut games, mut home, mut lost, mut home_any, mut lost_any) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
         // By men on the board: 32 to 29, 28 to 25, 24 to 17, fewer. All positions, and those with a right lost unseen.
         let mut by = [[0u64; 2]; 4];
+        // Lost for the first record's sake: king or rook away from home there, back later.
+        let (mut away, mut early) = ([false; 4], 0u64);
         crate::packed::for_each_record(path, |r| {
             let bb = boards(r);
             let at = [0, 1, 2, 3].map(|i| {
@@ -325,6 +327,7 @@ pub(crate) fn cmd_rights(args: &[String]) {
             });
             if prev.is_none_or(|p| crate::packed::starts_game(&p, r)) {
                 right = [true; 4];
+                away = at.map(|a| !a);
                 games += 1;
             }
             let (mut h, mut l) = (0, 0);
@@ -338,12 +341,15 @@ pub(crate) fn cmd_rights(args: &[String]) {
             lost += l;
             home_any += (h > 0) as u64;
             lost_any += (l > 0) as u64;
+            let later = (0..4).any(|i| at[i] && !right[i] && !away[i]);
+            early += (l > 0 && !later) as u64;
             let b = match bb.iter().flatten().map(|b| b.count_ones()).sum::<u32>() { 29.. => 0, 25.. => 1, 17.. => 2, _ => 3 };
             by[b][0] += 1;
             by[b][1] += (l > 0) as u64;
             prev = Some(*r);
         });
         println!("{path}: {all} positions, {games} games; at home {home} ({home_any} positions), of these the right lost {lost} ({lost_any} positions, {:.3}%)", 100.0 * lost_any as f64 / all as f64);
+        println!("  of them already away from home in the game's first record: {early} ({:.3}% of all positions)", 100.0 * early as f64 / all as f64);
         for (name, [n, l]) in ["29-32", "25-28", "17-24", "2-16"].into_iter().zip(by) {
             println!("  {name} men: {n} positions, lost unseen {l} ({:.3}% of these, {:.3}% of all)", 100.0 * l as f64 / n.max(1) as f64, 100.0 * l as f64 / all as f64);
         }

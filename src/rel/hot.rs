@@ -89,7 +89,8 @@ fn files(x: u64) -> u64 {
 
 /// The facts of a board; `att`: its attack sets by square.
 #[inline(always)]
-pub(crate) fn facts(b: &BoardBB, s: &Seen, f: &mut Facts) {
+pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
+    let (f, att) = (&mut s.hot, &s.att);
     let p = &b.pieces;
     let (o, e) = (p[0][0], p[1][0]);
     if SETS & 1 != 0 {
@@ -117,7 +118,7 @@ pub(crate) fn facts(b: &BoardBB, s: &Seen, f: &mut Facts) {
             while x != 0 {
                 let q = x.trailing_zeros() as usize;
                 x &= x - 1;
-                let a = s.att[q];
+                let a = att[q];
                 hit[c][k] |= a;
                 if SETS & 4 != 0 {
                     f.mob[q] = (a & free).count_ones() as u8;
@@ -197,47 +198,51 @@ impl Table {
             std::hint::black_box(&new.hot.bits);
             return;
         }
-        let (mut adds, mut subs) = ([0u32; 300], [0u32; 300]);
+        // No branch for each word: most changes are none. Both lists grow in one array of their own, never cleared.
         let (mut na, mut ns) = (0, 0);
+        let mut diff = [0u64; N];
+        let mut any = 0;
+        for w in 0..N {
+            if SETS as usize & WORDS_OF[w] != 0 {
+                diff[w] = new.hot.bits[w] ^ old.hot.bits[w];
+                any |= diff[w];
+            }
+        }
+        let mob = if SETS & 4 != 0 { mob_changed(old, new) } else { 0 };
+        if any | mob == 0 {
+            return;
+        }
+        let mut adds: [std::mem::MaybeUninit<u32>; 400] = [const { std::mem::MaybeUninit::uninit() }; 400];
+        let mut subs: [std::mem::MaybeUninit<u32>; 400] = [const { std::mem::MaybeUninit::uninit() }; 400];
         let unit = if FORM == 1 { COLS } else { 64 } as u32;
         let map = &ROW[p][new.mirror[p] as usize];
         for w in 0..N {
-            if SETS as usize & WORDS_OF[w] == 0 {
-                continue;
-            }
-            let (a, b) = (new.hot.bits[w], old.hot.bits[w]);
-            let mut came = a & !b;
-            while came != 0 {
-                adds[na] = map[w * 64 + came.trailing_zeros() as usize] as u32 * unit;
-                na += 1;
-                came &= came - 1;
-            }
-            let mut gone = b & !a;
-            while gone != 0 {
-                subs[ns] = map[w * 64 + gone.trailing_zeros() as usize] as u32 * unit;
-                ns += 1;
-                gone &= gone - 1;
-            }
-        }
-        if SETS & 4 != 0 {
-            let mut x = mob_changed(old, new);
+            let (mut x, is) = (diff[w], new.hot.bits[w]);
             while x != 0 {
-                let s = x.trailing_zeros() as usize;
+                let i = x.trailing_zeros() as usize;
                 x &= x - 1;
-                let row = |code: u8, m: u8| {
-                    let (c, k) = ((code >> 3) as usize & 1 ^ p, (code & 7) as usize);
-                    (FILES + KING + c * 128 + (k.max(1) - 1 & 3) * 32 + (m & 31) as usize) as u32 * unit
-                };
-                if new.hot.mob[s] != 255 {
-                    adds[na] = row(new.codes[s], new.hot.mob[s]);
-                    na += 1;
-                }
-                if old.hot.mob[s] != 255 {
-                    subs[ns] = row(old.codes[s], old.hot.mob[s]);
-                    ns += 1;
-                }
+                let (row, came) = (map[w * 64 + i] as u32 * unit, (is >> i & 1) as usize);
+                adds[na].write(row);
+                subs[ns].write(row);
+                na += came;
+                ns += 1 - came;
             }
         }
+        let mut x = mob;
+        while x != 0 {
+            let s = x.trailing_zeros() as usize;
+            x &= x - 1;
+            let row = |code: u8, m: u8| {
+                let (c, k) = ((code >> 3) as usize & 1 ^ p, (code & 7) as usize);
+                (FILES + KING + c * 128 + (k.max(1) - 1 & 3) * 32 + (m & 31) as usize) as u32 * unit
+            };
+            adds[na].write(row(new.codes[s], new.hot.mob[s]));
+            na += (new.hot.mob[s] != 255) as usize;
+            subs[ns].write(row(old.codes[s], old.hot.mob[s]));
+            ns += (old.hot.mob[s] != 255) as usize;
+        }
+        // SAFETY: the first `na` and `ns` were written.
+        let (adds, subs) = unsafe { (std::slice::from_raw_parts(adds.as_ptr() as *const u32, na), std::slice::from_raw_parts(subs.as_ptr() as *const u32, ns)) };
         if option_env!("HOT_COUNT").is_some() {
             use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
             static C: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -253,18 +258,18 @@ impl Table {
         }
         if FORM == 1 {
             // SAFETY: per the caller; the rows are in the table.
-            unsafe { self.m.sum(sum, sum, Found { subs: &subs[..ns], adds: &adds[..na] }) };
+            unsafe { self.m.sum(sum, sum, Found { subs, adds }) };
         } else {
             // SAFETY: per the caller.
             let to: &mut [i16; 64] = (unsafe { &mut (&mut (*sum).0)[..64] }).try_into().unwrap();
             let mut v = *to;
-            for &r in &adds[..na] {
+            for &r in adds {
                 let row = &self.l[r as usize / 64].0;
                 for i in 0..64 {
                     v[i] = v[i].wrapping_add(row[i] as i8 as i16);
                 }
             }
-            for &r in &subs[..ns] {
+            for &r in subs {
                 let row = &self.l[r as usize / 64].0;
                 for i in 0..64 {
                     v[i] = v[i].wrapping_sub(row[i] as i8 as i16);

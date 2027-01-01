@@ -679,7 +679,6 @@ impl State {
         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
         codes(b, squares, &mut new.codes);
         new.mirror = mirror;
-        let mut new_hot = hot::Facts::EMPTY;
         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
         let (mut from, mut old) = unsafe { (ply as *const Ply, &(*ply).seen[(*ply).last & 1]) };
         let mut at = changed(old, new);
@@ -694,8 +693,7 @@ impl State {
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
         if hot::ON {
-            hot::facts(b, new, &mut new_hot);
-            new.hot = new_hot;
+            hot::facts(b, new);
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {
