@@ -2581,6 +2581,7 @@ fn cmd_eval(args: &[String]) {
             "--lambda" => lambda = it.next().unwrap().parse().unwrap(),
             "--threads" => threads = it.next().unwrap().parse().unwrap(),
             "--best-scale" => best_scale = true,
+            "--oracle" => ORACLE.store(true, std::sync::atomic::Ordering::Relaxed),
             "--blocks" => blocks = Some(PathBuf::from(it.next().unwrap())),
             other => panic!("unknown option {other}"),
         }
@@ -2604,6 +2605,8 @@ fn cmd_eval(args: &[String]) {
 /// The output scale `f` minimising validation loss (evals multiplied by `f`,
 /// as `rescale --factor f` does up to rounding), and that loss. Comparing
 /// nets at their own best scale measures quality with scale profiled out.
+/// `eval --oracle`: what `--ap-plant` adds to the target's logit is added to the net's output too.
+static ORACLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize, blocks: Option<&Path>) -> (f64, f64) {
     let chunk = val.len().div_ceil(threads.max(1));
     let ot: Vec<(f32, f32)> = std::thread::scope(|sc| {
@@ -2615,7 +2618,7 @@ fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f
                     part.iter()
                         .map(|r| {
                             let s = decode(r, lambda, sh.buckets, false, kl);
-                            (forward(p, sh, &s, &mut acc), s.target)
+                            (forward(p, sh, &s, &mut acc) + if ORACLE.load(std::sync::atomic::Ordering::Relaxed) { allpairs::planted(r) } else { 0.0 }, s.target)
                         })
                         .collect::<Vec<_>>()
                 })
