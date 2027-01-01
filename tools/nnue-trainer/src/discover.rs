@@ -534,7 +534,9 @@ pub fn cmd_pick(args: &[String]) {
     // Together: counts of pairs of facts, lower triangle; sums of each half.
     let both: Vec<AtomicU64> = (0..m * (m + 1) / 2 / 2 + 1).map(|_| AtomicU64::new(0)).collect();
     let mut g = vec![0.0f32; m * 2 * k];
-    let gp = SendPtr(g.as_mut_ptr());
+    let mut by = vec![0u32; m * CLASSES];
+    let (mut off, mut offn) = (vec![0.0f64; CLASSES * k], vec![0.0f64; CLASSES]);
+    let (gp, bp) = (SendPtr(g.as_mut_ptr()), SendPtr(by.as_mut_ptr()));
     let (used, _) = walk(&o, &net, &proj, |rs| {
         std::thread::scope(|sc| {
             for t in 0..o.threads {
@@ -553,7 +555,9 @@ pub fn cmd_pick(args: &[String]) {
                                     }
                                 });
                                 let u = &r.u[(2 * i + side) * k..(2 * i + side + 1) * k];
+                                let class = class_of(&bb[side], r.half, side);
                                 for &x in l[..n].iter().filter(|&&x| x as usize % th == t) {
+                                    unsafe { *bp.at(x as usize * CLASSES + class) += 1 };
                                     let s = unsafe { std::slice::from_raw_parts_mut(gp.at((x as usize * 2 + r.half) * k), k) };
                                     s.iter_mut().zip(u).for_each(|(a, b)| *a += b);
                                     for &y in l[..n].iter().filter(|&&y| y <= x) {
@@ -567,7 +571,23 @@ pub fn cmd_pick(args: &[String]) {
                 });
             }
         });
+        for r in rs {
+            for (i, bb) in r.bb.iter().enumerate() {
+                for (side, b) in bb.iter().enumerate() {
+                    let c = class_of(b, r.half, side);
+                    offn[c] += 1.0;
+                    off[c * k..(c + 1) * k].iter_mut().zip(&r.u[(2 * i + side) * k..]).for_each(|(a, b)| *a += *b as f64);
+                }
+            }
+        }
     });
+    // The offsets, as in `sieve`.
+    for x in 0..m {
+        for c in 0..CLASSES {
+            let n = by[x * CLASSES + c] as f64 / offn[c].max(1.0);
+            g[(x * 2 + (c & 1)) * k..][..k].iter_mut().zip(&off[c * k..]).for_each(|(a, b)| *a -= (n * b) as f32);
+        }
+    }
     let count = |x: usize, y: usize| {
         let (x, y) = (x.max(y), x.min(y));
         let c = x * (x + 1) / 2 + y;
