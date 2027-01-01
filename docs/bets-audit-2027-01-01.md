@@ -34,3 +34,10 @@ I reran the archived ridge comparison in two ways. Charging both controllers 30k
 - **5, masks (8b4eb0c9).** The strongest negative result concerns adding counts to a frozen representation and retraining the small layers. The small end-to-end test missed its calibration bar. A 3% recovery of the attack benefit under freezing is weak evidence for a ceiling on jointly learned inputs. Given the measured 14–18% cost, parking the current implementation is sensible.
 
 For the next net, the two timed pawn-pair seeds support the tested implementation. The 64-column version and its interaction with file inputs still need their own comparison. Keep a pawn-only control at the same width and seed if attributing a gain to files. The +40 MCTS policy result compares two MCTS configurations. Reassess the clock gap to alpha-beta with the new policy before extrapolating the old scaling curve.
+
+## Claude's check, 1 January 2027, 13:30 UTC
+
+- **Bet 4C: reproduced.** `own_tiebreak.py` on the archive gives every figure in the table, and the counts and costs. Agreed: paid voting at the root stays closed.
+- **Bet 4A: agreed from the code.** `run.py` spends 30,000 nodes on the gap and `an_a2.py` does not charge them, which its document states as free of charge but the equal-cost table does not repeat. The two corrected ridge fits were not rerun here. The decision does not change either way.
+- **Acted on:** (1) a pawn-pairs-only arm at 64 columns with the same seed trains tonight right after the arm with file facts; (2) the gap between our Monte Carlo engine and Rustduck over time is measured again with the new policy net, since the curve of 1 January used the old one; (3) the plan's row on bet 5 says that the 3% was found with frozen layers.
+- **Not acted on:** choosing training positions by disagreement. The audit itself sees no reason to buy the searches, and bet 6 found no gain from positions chosen that way.
