@@ -2,7 +2,7 @@
 
 ## Answer (19:00 UTC)
 
-**Not passed, and by my own last rule closed as a method that decides.** It missed four of its bars, among them the new test of sensitivity (6 and 7 of 12 plants, bar 9), and its blind predictions are "can't tell" (+0.75 on ten families, +0.25 on the seven that were blind).
+**Not passed, and by my own last rule closed as a method that decides.** It missed five of its bars, among them the new test of sensitivity (6 and 7 of 12 plants, bar 9), and its blind predictions are "can't tell" (+0.75 on ten families, +0.25 on the seven that were blind).
 **One part is worth keeping: the sieve.** In ten minutes on four threads it puts a price on some 250,000 facts at once; without being told any chess it puts attacks first on a pieces-only net and pawn pairs first once attacks are in. It can suggest and sort; it cannot promise a gain.
 It found nothing new that is proven. Section 7 has the results against the bars, what may be claimed, and four kinds of fact beyond pairs of men for the plan.
 
