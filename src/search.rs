@@ -1206,6 +1206,8 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
 pub(crate) mod limit;
 #[path = "guide.rs"]
 pub(crate) mod guide;
+#[path = "late.rs"]
+pub(crate) mod late;
 #[path = "survive.rs"]
 pub(crate) mod survive;
 
@@ -2590,14 +2592,18 @@ fn negamax_body(
     let guiding = guide_mode != 0 && !in_check && beta - alpha <= 1 && (guide::MIND.load(Ordering::Relaxed)..=guide::MAXD.load(Ordering::Relaxed)).contains(&depth)
         && (excluded.is_none() || guide::VERIFY.load(Ordering::Relaxed) != 0)
         && !(futile_node && node_futility + guide::BAND.load(Ordering::Relaxed) <= alpha);
-    futile_node &= !guiding;
-    sifted |= guiding;
+    // Part 4 speaks last, only of moves that today's rules let through: their short cuts stay.
+    let speaks_last = guide::PART.load(Ordering::Relaxed) == 4;
+    futile_node &= !guiding || speaks_last;
+    sifted |= guiding && !speaks_last;
     #[cfg(feature = "limit")]
     let marking = guiding || lab.as_ref().is_some_and(|x| x.log());
     #[cfg(not(feature = "limit"))]
     let marking = guiding;
     let mut guide_facts: Option<(guide::NodeFacts, guide::NodeBins)> = None;
     let mut pos = 0usize;
+    let late_on = late::SKIP.load(Ordering::Relaxed) != 0 && !in_check && beta - alpha <= 1 && excluded.is_none() && depth <= late::MAX_DEPTH;
+    let mut late_node: Option<late::Late> = None;
 
     loop {
         if futile_node && idx > 0 && keep_left > 0 && !sifted && picker.quiets_next() {
@@ -2814,7 +2820,9 @@ fn negamax_body(
         // Part 3: the guide's word on whether a quiet that today's rules drop may ask for the captures.
         let mut pass: Option<bool> = None;
         let mut guided = guiding && part == 0;
-        if marking && idx > 0 && class > 0 && best > -(MATE_SCORE - 1000) {
+        // The guide's word: is the move marked under the threshold?
+        macro_rules! marked_low {
+            () => {{
             let (facts, node) = guide_facts.get_or_insert_with(|| {
                 let facts = guide::NodeFacts::new(board, &picker.maps);
                 let n = guide::NodeIn {
@@ -2858,11 +2866,16 @@ fn negamax_body(
             {
                 low = true;
             }
+            low
+            }};
+        }
+        if marking && !speaks_last && idx > 0 && class > 0 && best > -(MATE_SCORE - 1000) {
+            let low = marked_low!();
             guided |= guiding && part == 1 && !low;
             if guiding && part == 3 {
                 pass = Some(!low);
             }
-            if low && part == 0 && quiet && !m.check && keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, None, &light) {
+            if low && part == 0 && quiet && keep_left > 0 && survive::keep(board, search, engine, rep_stack, key, mv, alpha, ply, static_eval, None, &light) {
                 keep_left -= 1;
                 kept = true;
                 guided = true;
@@ -2935,7 +2948,7 @@ fn negamax_body(
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
-                if crate::tunables::lmp_hist_mul_16() == 0 && !(guiding && part != 3) {
+                if crate::tunables::lmp_hist_mul_16() == 0 && !(guiding && part < 3) {
                     picker.bufs.quiets.clear();
                 }
                 #[cfg(feature = "limit")]
@@ -3058,6 +3071,25 @@ if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 3, 0, ply, Non
             #[cfg(feature = "limit")]
 if lab.as_ref().is_some_and(|x| x.log()) { limit::verdict(engine, 4, 0, ply, None); }
             continue;
+        }
+
+        if speaks_last && guiding && !kept && idx > 0 && class > 0 && best > -(MATE_SCORE - 1000) {
+            pos -= 1;
+            let low = marked_low!();
+            pos += 1;
+            if low {
+                continue;
+            }
+        }
+
+        // `pos` already counts this move.
+        if late_on && idx > 0 && class > 0 && !kept && best > -(MATE_SCORE - 1000) {
+            let l = late_node.get_or_insert_with(|| {
+                late::Late::new(&picker.maps, depth_asked, static_eval.unwrap_or(0) - alpha, cut_node, tt_entry.map(|t| (t.depth as i32, t.score - alpha)))
+            });
+            if l.skips(board, mv, pos - 1, class - 1) && !check_info.get_or_insert_with(|| CheckInfo::new(board)).gives_check(board, mv) {
+                continue;
+            }
         }
 
         // Let the next quiet's entries arrive while this move is searched: the

@@ -184,6 +184,10 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
     if n.starts_with("guide") && crate::search::guide::set(&n, value.trim().parse().unwrap_or(0)) {
         return;
     }
+    if n == "lateskip" {
+        crate::search::late::SKIP.store(value.trim().parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     if n.starts_with("surv") && crate::search::survive::set(&n, value.trim().parse().unwrap_or(0)) {
         return;
     }

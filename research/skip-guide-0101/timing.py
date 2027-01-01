@@ -1,7 +1,7 @@
 # timing.py ENGINE PAIRS PROCESSES "opts" ... : time a node of each setting against the switches off: the settings in turn on the same position in the same process, order reversed every round
 import subprocess,sys,time,random
 from concurrent.futures import ThreadPoolExecutor as T
-eng_,R,W=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); ARMS=sys.argv[4:]; OFF='SurvKeep=0 SurvGate=10000 Guide=0 GuidePart=0 GuideSkip=180 GuideSkipMore=100000 GuideBand=25'
+eng_,R,W=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); ARMS=sys.argv[4:]; OFF='SurvKeep=0 SurvGate=10000 Guide=0 GuidePart=0 GuideSkip=180 GuideSkipMore=100000 GuideBand=25 LateSkip=0 SurvLight=0'
 P=[l.rstrip('\n').split(';')[4] for l in open('pos.txt')]; random.seed(5); P=random.sample(P[7000:],96)
 def go(p,q,o):
     for x in (OFF+' '+o).split(): p.stdin.write('setoption name %s value %s\n'%tuple(x.split('=')))
