@@ -86,31 +86,73 @@ pub(crate) const fn pair_id(a: usize, b: usize) -> usize {
     a * (2 * MEN - 1 - a) / 2 + b - a - 1
 }
 
-/// The men of `b` that `m` is in pairs with, as squares.
-#[inline(always)]
-fn partners(m: &Man, b: &BoardBB) -> u64 {
-    const _: () = assert!(std::mem::offset_of!(BoardBB, pieces) == 0);
-    #[cfg(target_feature = "avx2")]
-    // SAFETY: AVX2 is enabled for the whole build; both start with twelve words.
-    return unsafe {
-        use std::arch::x86_64::*;
-        let (m, b) = (m as *const Man as *const __m256i, b as *const BoardBB as *const __m256i);
-        let and = |i: usize| _mm256_and_si256(_mm256_load_si256(m.add(i)), _mm256_loadu_si256(b.add(i)));
-        let all = _mm256_or_si256(_mm256_or_si256(and(0), and(1)), and(2));
-        let two = _mm_or_si128(_mm256_castsi256_si128(all), _mm256_extracti128_si256::<1>(all));
-        _mm_cvtsi128_si64(_mm_or_si128(two, _mm_unpackhi_epi64(two, two))) as u64
-    };
-    #[cfg(target_arch = "aarch64")]
-    // SAFETY: NEON is baseline; both start with twelve words.
-    return unsafe {
-        use std::arch::aarch64::*;
-        let (m, b) = (m as *const Man as *const u64, b as *const BoardBB as *const u64);
-        let and = |i: usize| vandq_u64(vld1q_u64(m.add(2 * i)), vld1q_u64(b.add(2 * i)));
-        let all = vorrq_u64(vorrq_u64(vorrq_u64(and(0), and(1)), and(2)), vorrq_u64(vorrq_u64(and(3), and(4)), and(5)));
-        vgetq_lane_u64::<0>(all) | vgetq_lane_u64::<1>(all)
-    };
-    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    return (0..12).fold(0, |h, k| h | m.with[k] & b.pieces[k / 6][k % 6]);
+/// The men of a board in registers.
+#[cfg(target_feature = "avx2")]
+#[derive(Clone, Copy)]
+struct Men([std::arch::x86_64::__m256i; 3]);
+#[cfg(not(target_feature = "avx2"))]
+#[derive(Clone, Copy)]
+struct Men([u64; 12]);
+
+/// By colour and kind: all ones in its word.
+#[repr(C, align(32))]
+struct Words([[u64; 12]; 12]);
+static WORD: Words = {
+    let mut t = [[0; 12]; 12];
+    let mut k = 0;
+    while k < 12 {
+        t[k][k] = !0;
+        k += 1;
+    }
+    Words(t)
+};
+
+impl Men {
+    #[inline(always)]
+    fn of(b: &BoardBB) -> Self {
+        const _: () = assert!(std::mem::offset_of!(BoardBB, pieces) == 0);
+        #[cfg(target_feature = "avx2")]
+        // SAFETY: AVX2 is enabled for the whole build; a board starts with twelve words.
+        return Men([0, 1, 2].map(|i| unsafe { std::arch::x86_64::_mm256_loadu_si256((b as *const BoardBB as *const std::arch::x86_64::__m256i).add(i)) }));
+        #[cfg(not(target_feature = "avx2"))]
+        return Men(std::array::from_fn(|k| b.pieces[k / 6][k % 6]));
+    }
+
+    /// With the man of colour and kind `k` on `s`, or without him if he was there.
+    #[inline(always)]
+    fn turn(&mut self, k: usize, s: usize) {
+        #[cfg(target_feature = "avx2")]
+        // SAFETY: as above; `k` is below 12, and the table aligned.
+        unsafe {
+            use std::arch::x86_64::*;
+            let (bit, word) = (_mm256_set1_epi64x(1i64 << s), WORD.0.get_unchecked(k).as_ptr() as *const __m256i);
+            for i in 0..3 {
+                self.0[i] = _mm256_xor_si256(self.0[i], _mm256_and_si256(bit, _mm256_load_si256(word.add(i))));
+            }
+        }
+        #[cfg(not(target_feature = "avx2"))]
+        {
+            let _ = &WORD;
+            self.0[k % 12] ^= 1 << s;
+        }
+    }
+
+    /// Those that `m` is in pairs with, as squares.
+    #[inline(always)]
+    fn partners(&self, m: &Man) -> u64 {
+        #[cfg(target_feature = "avx2")]
+        // SAFETY: AVX2 is enabled for the whole build; a man is aligned and starts with twelve words.
+        return unsafe {
+            use std::arch::x86_64::*;
+            let m = m as *const Man as *const __m256i;
+            let and = |i: usize| _mm256_and_si256(_mm256_load_si256(m.add(i)), self.0[i]);
+            let all = _mm256_or_si256(_mm256_or_si256(and(0), and(1)), and(2));
+            let two = _mm_or_si128(_mm256_castsi256_si128(all), _mm256_extracti128_si256::<1>(all));
+            _mm_cvtsi128_si64(_mm_or_si128(two, _mm_unpackhi_epi64(two, two))) as u64
+        };
+        #[cfg(not(target_feature = "avx2"))]
+        return (0..12).fold(0, |h, k| h | m.with[k] & self.0[k]);
+    }
 }
 
 /// Rows that go and come: all pairs of 64 men on either board, for each perspective.
@@ -120,9 +162,9 @@ pub(super) struct Work {
     /// The byte where white's row starts; black's is the next one. Then the signs for white and black, -1, 0 or 1, 16 bits
     /// each.
     items: [u64; ITEMS],
-    /// While they are found: men that left or came, their partners among those that stayed, as squares; and his place, and
-    /// the signs.
-    men: [[u64; 2]; 4 * 64 + 1],
+    /// While they are found: men that left or came, their partners, as squares; and his place, 1 << 16 if he came,
+    /// and the signs.
+    men: [[u64; 2]; 4 * 64 + 2],
     n: usize,
     /// Whether an item is for one perspective only.
     apart: bool,
@@ -265,7 +307,9 @@ impl Chosen {
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn find<const LOAD: usize>(men: *const Man, w: *const u8, pair: u32, b: &BoardBB, seen: [&Seen; 2], at: u64, sides: usize, work: &mut Work) {
-        let stay = (b.occ[0] | b.occ[1]) & !at;
+        // The board goes back from the new one: without those that came, one after the other, then with those that left. So a
+        // pair of two that both came or both left counts once, when the later one comes or the earlier one leaves.
+        let mut board = Men::of(b);
         let place = |codes: &super::Codes, s: usize| (codes[s & 63] as usize & 15) << 6 | s & 63;
         let mut n = 0;
         let mut m = work.n;
@@ -273,38 +317,23 @@ impl Chosen {
         // theirs, for either perspective; codes of men are below 14.
         unsafe {
             let (found, items) = (work.men.as_mut_ptr(), work.items.as_mut_ptr());
-            let mut put = |number: u32, signs: u64| {
-                let byte = (number as u64) << pair;
-                *items.add(m) = byte | signs << 32;
-                m += 1;
-                prefetch::<0, LOAD>(w.wrapping_add(byte as usize));
-                prefetch::<0, LOAD>(w.wrapping_add(byte as usize + 64 * LOAD));
-            };
-            for (came, seen) in seen.into_iter().enumerate() {
-                let mut left = seen.occ & at;
-                let signs = SIGNS[came][sides];
-                // Pairs of two men that both left, or both came: seldom any men but one.
-                if left & left.wrapping_sub(1) != 0 {
-                    let mut x = left;
-                    while x != 0 {
-                        let a = place(&seen.codes, x.trailing_zeros() as usize);
-                        x &= x - 1;
-                        let mut y = x;
-                        while y != 0 {
-                            let b = place(&seen.codes, y.trailing_zeros() as usize);
-                            y &= y - 1;
-                            if (*men.add(a)).with[(b >> 6) - 2 * (b >> 9)] >> (b & 63) & 1 == 1 {
-                                put(Self::number(men, a, b), signs);
-                            }
-                        }
-                    }
-                }
-                // And those with men that stayed.
+            for came in [1, 0] {
+                let now = seen[came];
+                let mut left = now.occ & at;
+                let signs = SIGNS[came][sides & 3] << 32 | (came as u64) << 16;
                 while left != 0 {
-                    let a = place(&seen.codes, left.trailing_zeros() as usize);
+                    let s = left.trailing_zeros() as usize;
+                    let a = place(&now.codes, s);
+                    let k = (a >> 6) - 2 * (a >> 9);
                     left &= left - 1;
-                    let with = partners(&*men.add(a), b) & stay;
-                    *found.add(n) = [with, a as u64 | signs << 32];
+                    if came == 1 {
+                        board.turn(k, s);
+                    }
+                    let with = board.partners(&*men.add(a));
+                    if came == 0 {
+                        board.turn(k, s);
+                    }
+                    *found.add(n) = [with, a as u64 | signs];
                     n += (with != 0) as usize;
                 }
             }
@@ -314,11 +343,17 @@ impl Chosen {
             while with != 0 {
                 let who = (*e)[1];
                 let s = with.trailing_zeros() as usize;
-                put(Self::number(men, who as u32 as usize, place(&seen[1].codes, s)), who >> 32);
+                let now = *seen.get_unchecked((who >> 16) as usize & 1);
+                let byte = (Self::number(men, who as usize & 0xFFFF, place(&now.codes, s)) as u64) << pair;
+                *items.add(m) = byte | who >> 32 << 32;
+                m += 1;
+                prefetch::<0, LOAD>(w.wrapping_add(byte as usize));
+                prefetch::<0, LOAD>(w.wrapping_add(byte as usize + 64 * LOAD));
                 with &= with - 1;
-                // On to the next man, without a branch.
-                e = e.add((with == 0) as usize);
-                with |= (*e)[0] & ((with == 0) as u64).wrapping_neg();
+                // On to the next man. Not a branch: when is hard to predict.
+                let next = e.add(1);
+                e = std::hint::select_unpredictable(with == 0, next, e);
+                with = std::hint::select_unpredictable(with == 0, (*next)[0], with);
             }
         }
         work.n = m;
