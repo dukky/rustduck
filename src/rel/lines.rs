@@ -243,10 +243,26 @@ const BACK: u32 = 17;
 #[derive(Clone)]
 pub(crate) struct Table {
     w: HugeBuf<Line>,
-    /// The number in the high half, both rows in the low one; 0: none.
-    front: Box<[u64; 1 << FRONT]>,
-    back: HugeBuf<u64>,
+    t: HugeBuf<Lists>,
 }
+/// All that `find` reads, side by side in a huge page: each of these tables is small, but on a virtual server the way to a page that was
+/// not used lately costs as much as a few dozen instructions.
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+struct Lists {
+    shapes: [Shape; N],
+    through: [u64; 65],
+    pow3: [u16; 256],
+    pow: [u64; 504],
+    masks: Masks,
+    keep: [u8; 6561],
+    /// The number in the high half, both rows in the low one; 0: none.
+    front: [u64; 1 << FRONT],
+    back: [u64; 1 << BACK],
+}
+#[repr(C, align(32))]
+#[derive(Clone, Copy)]
+struct Masks([u64; 40]);
 #[inline(always)]
 fn scatter(key: u32) -> u32 {
     key.wrapping_mul(0x9E37_79B1)
@@ -292,8 +308,10 @@ impl Table {
         let keys: Vec<u32> = include_bytes!("../../research/lines/seen.voc").chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
         let row: std::collections::HashMap<u32, u32> = keys.iter().enumerate().map(|(i, &k)| (k, i as u32 + 2)).collect();
         // SAFETY (both): all-zero is valid.
-        let (w, back) = unsafe { (crate::nnue::head::hot_table::<Line>((keys.len() + 2) * W / 64), crate::nnue::head::hot_table::<u64>(1 << BACK)) };
-        let mut t = Table { w, front: Box::new([0; 1 << FRONT]), back };
+        let (w, mut all) = unsafe { (crate::nnue::head::hot_table::<Line>((keys.len() + 2) * W / 64), crate::nnue::head::hot_table::<Lists>(1)) };
+        let t = &mut all[0];
+        (t.shapes, t.through, t.pow3, t.pow, t.keep) = (SHAPES, THROUGH, POW3, POW, KEEP);
+        t.masks = Masks(std::array::from_fn(|i| if i < N { SHAPES[i].mask } else { 0 }));
         let mut done = std::collections::HashSet::new();
         for &k in &keys {
             // What white sees so, what black does, and the same for ranks between kings on different halves.
@@ -320,21 +338,27 @@ impl Table {
         }
         assert!(done.len() < 3 << (BACK - 2));
         let rows = (keys.len() + 2) * W / 64;
-        super::hot::zero(&mut t.w[..rows]);
+        let mut w = w;
+        super::hot::zero(&mut w[..rows]);
         if option_env!("LINES_RANDOM").is_some() {
             let mut x = 1;
-            for (i, l) in t.w[..rows].iter_mut().enumerate() {
+            for (i, l) in w[..rows].iter_mut().enumerate() {
                 l.0 = std::array::from_fn(|p| if i < W / 64 { 0 } else { (crate::tt::splitmix64(&mut x) % 19) as u8 ^ 0xF8 } ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 });
             }
         }
-        t
+        Table { w, t: all }
+    }
+    #[inline(always)]
+    fn lists(&self) -> &Lists {
+        // SAFETY: made with at least one.
+        unsafe { self.t.get_unchecked(0) }
     }
 
     /// Both rows of a line from white's number.
     #[inline(always)]
     fn rows(&self, key: u32) -> u32 {
         let h = scatter(key);
-        let e = self.front[(h >> (32 - FRONT)) as usize];
+        let e = self.lists().front[(h >> (32 - FRONT)) as usize];
         if (e >> 32) as u32 == key { e as u32 } else { self.behind(key, h) }
     }
     #[inline(always)]
@@ -342,7 +366,7 @@ impl Table {
         let mut at = (h >> (32 - BACK)) as usize;
         loop {
             // SAFETY: below the table's `1 << BACK` places.
-            let e = unsafe { *self.back.as_ptr().add(at) };
+            let e = unsafe { *self.lists().back.get_unchecked(at) };
             if (e >> 32) as u32 == key {
                 return e as u32;
             }
@@ -359,15 +383,16 @@ impl Table {
         if FORM == 3 {
             return;
         }
+        let t = self.lists();
         // Four squares without a branch: 64, for none, has no lines.
         let mut touched = 0u64;
         let mut x = at;
         for _ in 0..4 {
-            touched |= THROUGH[x.trailing_zeros() as usize];
+            touched |= t.through[x.trailing_zeros() as usize];
             x &= x.wrapping_sub(1);
         }
         while x != 0 {
-            touched |= THROUGH[x.trailing_zeros() as usize];
+            touched |= t.through[x.trailing_zeros() as usize];
             x &= x - 1;
         }
         if old.mirror != new.mirror {
@@ -378,7 +403,7 @@ impl Table {
         let sliders = [p[0][3] | p[1][3] | queens, p[0][2] | p[1][2] | queens];
         let kings = p[0][5] | p[1][5];
         let men = b.occ[0] | b.occ[1];
-        let is = with_slider(sliders);
+        let is = with_slider(&t.masks, sliders);
         new.lines = old.lines;
         new.lines.on.iter_mut().for_each(|x| *x = is);
         let apart = ((new.mirror[0] != new.mirror[1]) as u32).wrapping_neg();
@@ -387,13 +412,13 @@ impl Table {
         while x != 0 {
             let i = x.trailing_zeros() as usize;
             x &= x - 1;
-            let s = &SHAPES[i];
+            let s = &t.shapes[i];
             // SAFETY: at most `len` bits, and `pow` is where the table for this length starts; `POW3` of men and of some of them is at most 6560.
             let key = unsafe {
                 let on = |x: u64| ((x & s.mask).wrapping_mul(s.mult) >> s.shift) as usize;
                 let (men, sl) = (on(men), on(sliders[s.diagonal as usize]));
-                let keep = *KEEP.get_unchecked((*POW3.get_unchecked(men) + *POW3.get_unchecked(sl)) as usize) as usize;
-                let pow = |x: usize| *POW.get_unchecked(s.pow as usize + x);
+                let keep = *t.keep.get_unchecked((*t.pow3.get_unchecked(men) + *t.pow3.get_unchecked(sl)) as usize) as usize;
+                let pow = |x: usize| *t.pow.get_unchecked(s.pow as usize + x);
                 // Own men 1, others 2, sliders 2 more, kings 4 more.
                 let others = pow(on(b.occ[1]) & keep) + 2 * pow(on(kings) & keep) + pow(sl);
                 ((pow(men & keep) + others + pow(sl) + 2 * pow(on(kings) & keep)) >> s.turn[new.mirror[0] as usize]) as u32 + s.base + (s.apart & apart)
@@ -492,17 +517,7 @@ impl List {
 
 /// Which lines have a slider along them.
 #[inline(always)]
-fn with_slider(sliders: [u64; 2]) -> u64 {
-    #[repr(align(32))]
-    struct Masks([u64; 40]);
-    static MASKS: Masks = {
-        let (mut t, mut i) = ([0; 40], 0);
-        while i < N {
-            t[i] = SHAPES[i].mask;
-            i += 1;
-        }
-        Masks(t)
-    };
+fn with_slider(masks: &Masks, sliders: [u64; 2]) -> u64 {
     #[cfg(target_feature = "avx2")]
     // SAFETY: AVX2 is enabled for the whole build; ten vectors are the 40 masks.
     unsafe {
@@ -511,7 +526,7 @@ fn with_slider(sliders: [u64; 2]) -> u64 {
         let zero = _mm256_setzero_si256();
         // Dwords of all ones for the lines without, in pairs of vectors.
         let two = |i: usize| {
-            let one = |i: usize| _mm256_castsi256_ps(_mm256_cmpeq_epi64(_mm256_and_si256(_mm256_load_si256(MASKS.0.as_ptr().add(4 * i) as *const __m256i), s[(i >= 4) as usize]), zero));
+            let one = |i: usize| _mm256_castsi256_ps(_mm256_cmpeq_epi64(_mm256_and_si256(_mm256_load_si256(masks.0.as_ptr().add(4 * i) as *const __m256i), s[(i >= 4) as usize]), zero));
             // 0 1 4 5 | 2 3 6 7.
             _mm256_castps_si256(_mm256_shuffle_ps::<0b10_00_10_00>(one(i), one(i + 1)))
         };
@@ -520,7 +535,7 @@ fn with_slider(sliders: [u64; 2]) -> u64 {
         !none & ((1 << N) - 1)
     }
     #[cfg(not(target_feature = "avx2"))]
-    (0..N).fold(0, |m, i| m | ((MASKS.0[i] & sliders[(i >= 16) as usize] != 0) as u64) << i)
+    (0..N).fold(0, |m, i| m | ((masks.0[i] & sliders[(i >= 16) as usize] != 0) as u64) << i)
 }
 
 /// `sum += in - out` for each pair of rows, `W` lanes. Both rows of a pair are kept alike (`WORDS`), so what is added to their bytes drops out.
@@ -655,7 +670,7 @@ pub(super) mod tests {
                 assert_eq!(half(rows, 0), half(t.rows(plain(k)), 0));
             }
         }
-        eprintln!("{} in front, {} behind", t.front.iter().filter(|e| **e != 0).count(), t.back.iter().filter(|e| **e != 0).count());
+        eprintln!("{} in front, {} behind", t.lists().front.iter().filter(|e| **e != 0).count(), t.lists().back.iter().filter(|e| **e != 0).count());
         let most = ALL;
         let mut x = 5;
         for _ in 0..100_000 {
