@@ -3219,6 +3219,7 @@ fn quiescence(
         let stand_pat = stand_pat + bitord::value(board, prev_move, stand_pat, bitord::QS.get());
         if beta - alpha == 1 && beta.abs() < 20_000 && (bitlog::pick(key, 4, 1501) || stand_pat < beta && stand_pat > beta - 300 && bitlog::pick(key, 6, 41) && !bitlog::noisy(board)) {
             let ce = engine.corr.apply(&corr_idx.unwrap(), scale_static_eval(board, raw_static_eval.unwrap(), &engine.search_params));
+            bitlog::DENSE.set(!bitlog::pick(key, 4, 1501));
             bitlog::value(board, 0, alpha, beta, beta, ply, stand_pat, ce, raw_static_eval.unwrap(), search, prev_move, false, tt_entry);
         }
         if stand_pat >= beta {

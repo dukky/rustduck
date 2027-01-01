@@ -8,6 +8,8 @@ use std::io::Write;
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
     static LOG: RefCell<Option<Box<Log>>> = const { RefCell::new(None) };
+    /// The next position comes from the dense sample of quiet nodes just under beta.
+    pub(super) static DENSE: Cell<bool> = const { Cell::new(false) };
     /// How the last finished node ended: 0 move loop, 1 reverse futility, 2 null move, 3 razoring, 4 hash.
     pub(super) static EXIT: Cell<u8> = const { Cell::new(0) };
 }
@@ -120,7 +122,7 @@ pub(super) fn value(b: &mut Board, depth: i32, alpha: i32, beta: i32, thr: i32, 
     });
     let hand = { let mut c = b.clone(); c.attach_nnue(None); crate::eval::eval_for_side(&c) };
     let up = |k: usize| if ply >= k { search.static_evals[ply - k] } else { NO_EVAL };
-    write(b'V', b, prev, &[depth, alpha, beta, thr, se, ce, raw, up(1), up(2), improving as i32, q, t, noisy as i32, tt.map_or(-1, |e| e.depth as i32), ply as i32, hand], &[]);
+    write(b'V', b, prev, &[depth, alpha, beta, thr, se, ce, raw, up(1), up(2), improving as i32, q, t, noisy as i32, tt.map_or(-1, |e| e.depth as i32), ply as i32, hand, DENSE.replace(false) as i32], &[]);
 }
 
 pub(super) fn noisy(b: &mut Board) -> bool { let mut m = Vec::new(); b.generate_legal_moves(true, &mut m); m.iter().any(|&m| see_ge(b, m, 0)) }

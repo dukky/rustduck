@@ -190,7 +190,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect(); let task = a[0].as_str(); let max = a.get(2).map_or(usize::MAX, |v| v.parse().unwrap());
     let want = match if task != "eval" { task.trim_start_matches('e') } else { task } { "order" | "blank" | "late" | "none" | "first" => b'M', "policy" => b'P', "qcap" => b'C', "turn" | "null" => b'N', "draw" => b'G', _ => b'V' };
     let clock = std::time::Instant::now();
-    let recs: Vec<Rec> = if want == b'G' { draws(&a[1], max) } else { a[1].split(',').flat_map(|f| read(f, want, max)).collect() };
+    let recs: Vec<Rec> = if want == b'G' { draws(&a[1], max) } else { a[1].split(',').flat_map(|f| read(f, want, max, if want != b'V' { 2 } else { (task == "blow") as i32 })).collect() };
     // `e` before a task: the base is what the engine reads today, a linear sum of its tables, and gates stay on one square.
     let apart = task.starts_with('e') && task != "eval"; let task = if apart { &task[1..] } else { task };
     let Task { mut y, cheap, src, shuf, lits, steps, w, rank, today, cost } = build(task, &recs);

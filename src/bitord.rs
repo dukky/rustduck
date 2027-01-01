@@ -90,6 +90,8 @@ opts! {
     LMR "bitlmr" 0;
     // Value: share of the predicted error added at stand pat and at reverse futility, percent.
     QS "bitqs" 0; RFP "bitrfp" 0;
+    // 1 = only where nothing sound can be captured.
+    CALM "bitcalm" 0;
     // Verdicts: score (x100) from which a node is searched a ply deeper, and below which a ply less.
     HI "bithi" 100000; LO "bitlo" -100000;
     // Captures in quiescence: skipped below this log odds (x100).
@@ -98,8 +100,9 @@ opts! {
 type C = Option<&'static Circuit>;
 thread_local! { static ORDER: Cell<C> = const { Cell::new(None) }; static VALUE: Cell<C> = const { Cell::new(None) }; static TURN: Cell<C> = const { Cell::new(None) }; static CAP: Cell<C> = const { Cell::new(None) }; }
 /// Predicted error of the static value in centipawns (the circuit speaks in tenths of expected score).
-pub(super) fn value(board: &Board, last: Option<Move>, se: i32, share: i32) -> i32 {
+pub(super) fn value(board: &mut Board, last: Option<Move>, se: i32, share: i32) -> i32 {
     let (Some(c), true) = (VALUE.get(), share != 0) else { return 0 };
+    if CALM.get() != 0 && bitlog::noisy(board) { return 0 }
     let p = 1.0 / (1.0 + (-se as f32 / 180.0).exp());
     let d = position(c, board, last) / 10.0 / (p * (1.0 - p)).max(0.05) * 180.0;
     (d.clamp(-200.0, 200.0) * share as f32 / 100.0) as i32

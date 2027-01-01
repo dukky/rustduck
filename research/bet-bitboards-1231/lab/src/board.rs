@@ -111,7 +111,8 @@ pub const STEPS: [&str; 6] = ["", "U", "D", "S", "K", "N"];
 pub fn step(t: u8, m: u64) -> u64 { match t { 0 => m, 1 => m << 8, 2 => m >> 8, 3 => (m & !A) >> 1 | (m & !H) << 1, 4 => king(m), _ => knight(m) } }
 
 pub struct Rec { pub kind: u8, pub root: u32, pub p: Pos, pub x: [i32; 24], pub items: Vec<[i16; 12]> }
-pub fn read(path: &str, want: u8, max: usize) -> Vec<Rec> {
+/// `dense`: 0 or 1 = only records with that mark (V), 2 = all.
+pub fn read(path: &str, want: u8, max: usize, dense: i32) -> Vec<Rec> {
     use std::io::Read;
     let mut f = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(path).unwrap());
     let mut out = vec![]; let mut h = [0u8; 8 + 96 + 4 + 48]; let mut it = [0u8; 24];
@@ -127,7 +128,7 @@ pub fn read(path: &str, want: u8, max: usize) -> Vec<Rec> {
         let mut items = vec![];
         for _ in 0..h[2] { if f.read_exact(&mut it).is_err() { return out } let mut y = [0i16; 12]; for i in 0..12 { y[i] = i16::from_le_bytes([it[2 * i], it[2 * i + 1]]) }
             let m = y[0] as u16; let (fr, to) = ((m & 63) ^ flip as u16, (m >> 6 & 63) ^ flip as u16); y[0] = (fr | to << 6 | m & 0x7000) as i16; items.push(y) }
-        if h[0] == want { out.push(Rec { kind: h[0], root: u32::from_le_bytes(h[4..8].try_into().unwrap()), p: Pos { b, last }, x, items }) }
+        if h[0] == want && (dense == 2 || x[16] == dense) { out.push(Rec { kind: h[0], root: u32::from_le_bytes(h[4..8].try_into().unwrap()), p: Pos { b, last }, x, items }) }
     }
     out
 }
