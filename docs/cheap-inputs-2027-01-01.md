@@ -302,3 +302,22 @@ Seed 2: 0.40 / 0.19, seed 1: 0.30 / 0.52, mean **0.35 / 0.36** at 256 columns (5
 | `files-M`, in the relations' pass | +4.5 / +3.7 | 1.3% [-0.3, +2.9] (bench) = 1.4 | +3.1 / +2.3 |
 
 On the clock the two are not told apart: the weaker form is also the cheaper one, and the two prices come from different servers and positions. `files-R` stays the choice for the arm, whose first games are at equal nodes. If it gains there and falls short on the clock, `files-M` is the next thing to try.
+
+### Do these inputs memorise? Training against held-out gain (15:20 UTC; asked for after a finding of net-pairs-0101)
+
+Finished nets of 256 columns on a million of their own training positions and a million held-out ones, both drawn with the trainer's filter (`gap.py`). Gain in percent over the control:
+
+| Arm over its control | Training | Held out | Training less held out |
+|---|---|---|---|
+| `files-M` over base | 0.95 | 0.96 | -0.01 |
+| `pairs` over base | 1.44 | 1.92 | -0.47 |
+| `pairs4` over base | 0.96 | 1.56 | -0.60 |
+| **`files-R` over `pairs4`**, seeds 1, 2 | 0.58, 0.76 | 0.54, 0.82 | **+0.04, -0.05** |
+| `files-M` over `pairs4`, seeds 1, 2 | 0.62, 0.78 | 0.20, 0.78 | +0.42, +0.01 |
+| `files-Q` over `pairs4` | 0.21 | 0.09 | +0.11 |
+
+No arm gains clearly more in training than held out: 72 rows that are met all the time leave nothing to learn by heart. The one wide gap (`files-M`, seed 1) is not there in seed 2, so a gap under about 0.4 is noise of a seed. No repeat on the less related mix is needed. The held-out sample is filtered as in training, so its gains differ a little from those on H, which is the whole set.
+
+### `files-Q`, file facts on the pairs' own quarter of the columns (14:55 UTC)
+
+0.15 / 0.22% over `pairs4`, one seed: a quarter of `files-R`'s gain, not the half I guessed. Worth about 2 Elo for next to no time, and no engine was built. No second net, as agreed: `files-R` in the same table does more. Where a fact goes matters again: columns already full of pairs have little room for it.
