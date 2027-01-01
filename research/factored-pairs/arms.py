@@ -6,7 +6,8 @@ Arms: base; fac1, fac2 (products a lane); lin1 (the numbers of fac1 without the 
 weights as fac2, twice those of fac1); flat (only `old`: the finished net with all pairs, judged by this build). `old:ARM` judges old/ARM.e1.bin, trains nothing."""
 import os, re, subprocess, sys, time
 T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4')
-VAL = (('H', L + '/H.bin'), ('H3', L + '/H3.bin'), ('V', L + '/val-g13.bin'))
+VAL = [('H', L + '/H.bin'), ('H3', L + '/H3.bin'), ('V', L + '/val-g13.bin'), ('H8', L + '/H8.bin')]
+VAL = [(v, f) for v, f in VAL if os.path.exists(f) and (v in os.environ.get('VALS', 'H H3 V H8').split())]  # H8: H without the positions in train8
 R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right']
 A = {'base': (256, []), 'fac1': (256, ['--fac', '1']), 'fac2': (256, ['--fac', '2']), 'lin1': (256, ['--fac', '1', '--fac-plain']), 'w288': (288, []),
      'flat': (256, ['--ap', '32', '--ap-shared', '--ap-flat'])}
@@ -21,10 +22,11 @@ bad = 0
 for s in seeds:
     for a in arms:
         if (a, str(s), str(em)) in done: continue
-        k = a.split(':')[-1]; h, more = A[k]; name = f"{a.replace(':', '-')}-s{s}-{em}"; net = f'nets/{name}.bin'; last = f'nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
+        k = a.split(':')[-1]; h, more = A[k.split('+')[0]]; d = '8' if k.endswith('+s8') else '3'  # +s8: train8, one in eight
+         name = f"{a.replace(':', '-')}-s{s}-{em}"; net = f'nets/{name}.bin'; last = f'nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
         if a.startswith('old:'): last = f'old/{k}.e1.bin'
         else:
-            cmd = [T, 'train', '--data', L + '/train3', '--stream-stride', '3', '--out', net, '--hidden', str(h), '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
+            cmd = [T, 'train', '--data', L + '/train' + d, '--stream-stride', d, '--out', net, '--hidden', str(h), '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
                    '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', str(s), '--shuffle-buffer', '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null'] + S + R + more
             with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
             t = open(net + '.log').read(); m = re.search(r'^epoch 1 .* train ([0-9.]+)', t, re.M)
@@ -39,7 +41,7 @@ for s in seeds:
             if o.returncode or not m or len(b) != 3: break
             out.append(m.group(1))
             if v == 'H3': men = b
-        if len(out) != 3: print('FAILED eval', a, s, (o.stdout + o.stderr)[-500:], flush=True); bad = 1; continue
-        with open('results.tsv', 'a') as f: f.write('\t'.join([a, str(s), str(em), loss] + out + men + [str(int(time.time() - t0))]) + '\n')
+        if len(out) != len(VAL): print('FAILED eval', a, s, (o.stdout + o.stderr)[-500:], flush=True); bad = 1; continue
+        with open('results.tsv', 'a') as f: f.write('\t'.join([a, str(s), str(em), loss] + out[:3] + men + out[3:] + [str(int(time.time() - t0))]) + '\n')
         print(a, s, loss, *out, *men, int(time.time() - t0), 's', flush=True)
 sys.exit(bad)
