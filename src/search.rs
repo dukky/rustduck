@@ -2904,7 +2904,7 @@ fn negamax_body(
                     && (back != 0 && !ply_given && whole_plies(r, depth) >= 1 || refuted != 0 && late.near_alpha)
                 {
                     let word = survive::ask(board, search, engine, rep_stack, child_key, mv, alpha, ply, 0);
-                    if word == survive::Word::Survives && back != 0 && !ply_given {
+                    if word == survive::Word::Survives && back != 0 && !ply_given && whole_plies(r, depth) >= 1 {
                         ply_given = true;
                         survive::count(0);
                         if survive::get(&survive::SIGN) != 2 {
