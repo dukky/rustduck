@@ -2,7 +2,7 @@
 
 Research branch `limit-test-0101`, never merged. Hooks in `src/limit.rs` (cargo feature `limit`; without it the engine is main, bench 134095), tools in `research/limit-test-0101/`.
 
-## Answer (1 January, 14:10 UTC; games stopped early, the server was needed)
+## Answer (1 January, 13:56 UTC; games stopped early, the server was needed)
 **Between the bars.** Perfect yes/no answers on every move, in today's rule forms, are worth 1.7 times the nodes [1.5, 2.0] at 5,000 nodes a move; at the plausible accuracy 1.4 times [1.3, 1.6]. Nearly all of the latter comes with one decision: which moves to skip, and which pruned moves to keep.
 
 | arm, 5,000 counted nodes, against the plain engine | games | Elo, 95% by pair | times the nodes |
