@@ -132,3 +132,19 @@ nohup setsid bash src/research/piece-states-1231/arm.sh > arm.out 2>&1 < /dev/nu
 Stops by itself: a changed file, disk under 25 GB, card and CPU disagree, a loss that runs away, relations without gain at half way, 40 minutes without a log line, two hours over time (`run.sh`).
 PyTorch 2.7.1 for CUDA 12.6 is the version used: its builds still carry the kernels for this card (`sm_60`), those for 12.8 do not. It lies on the overflow drive (5 GB), as do checkpoints and nets.
 The first minutes compare the card with the CPU for every arm and stop if they differ; on 31 December they agreed (values to 2e-7).
+
+## Result of the first night (1 January 2027, 592M positions an arm, one seed; `verdict-night1.txt`)
+
+**By the rule: NO VERDICT. In effect: a small gain, far under the bar, so no second night is planned.**
+
+| over `r1` | M0 | V | bar on M0 |
+|---|---|---|---|
+| `r2`, the bet | +1.5% [0.0, 2.9] | +0.65% [0.56, 0.73] | 10%, closed under 5% |
+| `mix`, the control | -0.2% [-1.1, 0.8] | +0.04% [-0.02, 0.09] | |
+| `small`, buildable | +1.1% [-0.2, 2.4] | +0.44% [0.36, 0.53] | 7% |
+
+- The test sees relations: `r1` over `r0` +19.4% [16.8, 22.2].
+- The gain is probably real (the control gains nothing, V agrees) but is about a tenth of the relations' step.
+- CLOSED is not allowed because the planted effect missed its bar: shares found `r1` 0.79, `mix` 0.80, `r2` 0.88, a lead of 0.085 where 0.10 was asked. `r1` alone finds most of it, as feared above, so little room was left.
+- `code8`, `r3` and seed 2 were not trained, by the rule. Intervals hold positions only, not seeds.
+- Decision after the result, not a registered rule: the plant is not repeated (2.6 card-hours), since finding it would only turn "no verdict" into "closed".
