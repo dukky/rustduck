@@ -77,4 +77,25 @@ Gain over the control, and the share of the pairs' gain. Intervals are for the p
 - **Most of the gain is not pairs.** One product adds nothing over the control without it. Two add 0.24 points on H, a seventh of what the table gains, with one seed; `fac2` also has twice the numbers.
 - **The piece rows learn too slowly** at this length: `lin1r3` holds nothing that they cannot hold, and gains 0.69 / 0.60% after 100 million positions. Nothing here says it lasts at the length of a full net.
 - This may touch the pairs' table too: part of its 1.6% could be the same faster learning. Its twin (pairs of another position) lost loss, which speaks against, but the twin cannot carry facts about single pieces either, so it does not test this.
-- **The one change:** ten times the rate, `fac2r10` with `lin1r10`, after `w288`.
+- **The one change** would have been ten times the rate; the coordinator dropped it (22:30 UTC, the product itself adds too little). It was not run.
+
+### 22:45 UTC, the linear control folded into the ordinary piece rows (no training; the check proposed in `docs/codex-progress-2027-01-01.md`)
+
+`fold.py` adds the extra part L of `lin1r3` to the same man's row in each of the eight king buckets, on the same 64 lanes, in whole numbers. The result is an ordinary net. Before anything is cut it gives the same output, byte for byte, on all 709,695 positions of V. So side, orientation and lanes are right, and L is indeed nothing but piece rows.
+
+| Loss (control: 0.025902 / 0.025966 / 0.021743) | H | H3 | V |
+|---|---|---|---|
+| `lin1r3`, folded, 16 bits, nothing cut | 0.025723 | 0.025785 | 0.021612 |
+| cut to +-127, as the engine's bytes need | 0.031631 | 0.031753 | 0.027827 |
+| cut, but queens in 16 bits | | | 0.022406 |
+| cut, but queens, rooks, bishops, knights in 16 bits | | | 0.021616 |
+
+- **The gain does not survive the cut**: a fifth to a quarter more loss than the control. 15.9% of the numbers on these lanes leave the byte, up to 381: 42 to 47% for queens, 12 to 19% for rooks, bishops and knights, under 3% for pawns and kings.
+- All of it is kept if only the rows of queens, rooks, bishops and knights may be larger than a byte on these 64 lanes.
+- The control itself hardly touches the limit: under 0.5% of any kind's numbers stand at 127 on these lanes. Its weights are simply smaller (mean 25 to 45). So either it learns too slowly to get there, or these sizes only pay beyond the limit. That is what the next net asks.
+- A net trained inside the limit may do better than one cut afterwards: this table does not say that bytes cannot hold the gain.
+
+**`fast3`** (one net, seed 1): no extra numbers. The shared piece rows F step seven times as far on these lanes (pawns four times): as far as F and both parts of `lin1r3` together, whose slopes are the same. It differs from `lin1r3` only in the ordinary limit and in a step in every batch.
+Read, fixed before it runs: it gains at least 70% of `lin1r3`'s 0.69% on H (+0.48%) with V of the same sign: the learning rate. Under 35% (+0.24%): the freedom beyond the limit. Between: both.
+
+Aliasing fault in the trainer (workers took the whole state exclusively): mended, same bytes as before for `fac2r3` and for the switch off. `allpairs.rs` has the same pattern and is untouched.
