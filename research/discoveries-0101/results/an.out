@@ -1,0 +1,124 @@
+
+== rise: 432 roots; zero shift same choice 1.000
+  replays done 1.0 leaf is an evaluation 0.9791666666666666 source value = score among them 1.0
+  choices without a judge 0
+  both leaves 0.9583333333333334 ; replay already has B at least level 0.7657004830917874
+  value of B over A                     9.99 [8.65, 11.29]
+  P50                          gain   0.52 [0.24, 0.82]  plays B 0.039  leaves A 0.076
+  P100                         gain   0.57 [0.27, 0.91]  plays B 0.056  leaves A 0.088
+  P200                         gain   0.56 [0.27, 0.88]  plays B 0.062  leaves A 0.102
+  P400                         gain   0.62 [0.23, 1.04]  plays B 0.069  leaves A 0.106
+  R50                          gain   0.02 [-0.01, 0.09]  plays B 0.005  leaves A 0.005
+  R100                         gain   0.08 [0.02, 0.14]  plays B 0.008  leaves A 0.012
+  R200                         gain   0.11 [-0.04, 0.33]  plays B 0.014  leaves A 0.016
+  R400                         gain   0.10 [-0.05, 0.32]  plays B 0.014  leaves A 0.021
+  S100 (leaves in the search)  gain   2.98 [2.11, 3.90]  plays B 0.220  leaves A 0.359
+  H100                         gain   4.67 [3.62, 5.70]  plays B 0.384  leaves A 0.623
+  HR100                        gain   4.63 [3.81, 5.46]  plays B 0.369  leaves A 0.623
+  H200                         gain   4.69 [3.46, 6.01]  plays B 0.421  leaves A 0.683
+  HR200                        gain   4.32 [3.20, 5.47]  plays B 0.329  leaves A 0.641
+  N100                         gain   3.99 [3.00, 5.12]  plays B 0.361  leaves A 0.537
+  NR100                        gain   3.93 [3.19, 4.74]  plays B 0.336  leaves A 0.510
+  T50                          gain   8.31 [7.10, 9.50]  plays B 0.870  leaves A 0.979
+  T100                         gain   9.43 [8.20, 10.84]  plays B 0.968  leaves A 1.000
+  T200                         gain   9.95 [8.68, 11.29]  plays B 0.998  leaves A 1.000
+  T400                         gain   9.99 [8.73, 11.35]  plays B 1.000  leaves A 1.000
+  E of P100, % of the root push         5.16 [2.23, 8.59]
+  E of H100, % of the root push         0.49 [-9.05, 10.33]
+  E of N100, % of the root push         0.66 [-9.27, 10.22]
+  E of S100, % of the root push        30.73 [22.93, 38.93]
+  E of P200, % of the root push         4.51 [1.00, 8.05]
+  E of P400, % of the root push         5.14 [0.89, 9.58]
+  E of H200, % of the root push         3.74 [-6.83, 14.69]
+  A overrated at its leaf: median -9, quartiles -113 82, >=25 0.375 of all, >=50 0.331, <=-25 0.440
+  B underrated at its leaf: median 27, quartiles -89 168, >=25 0.498 of all, >=50 0.421, <=-25 0.370
+  either leaf wrong by 25+ as needed 0.6990740740740741  sum of both >= 50: 0.4375
+  either wrong by 25+ the OTHER way 0.6597222222222222
+  LT: B at 100k 0.993; gain 9.94; B at 100k where its short twin chose B 0.998
+  LP: B at 100k 0.845; gain 9.58; B at 100k where its short twin chose B 0.917
+  LH: B at 100k 0.627; gain 8.44; B at 100k where its short twin chose B 0.867
+  LR: B at 100k 0.977; gain 9.87; B at 100k where its short twin chose B 1.0
+  LHR: B at 100k 0.646; gain 8.33; B at 100k where its short twin chose B 0.89
+  long line of B against its short line: {'new reply of the opponent': 0.646, 'new move of ours': 0.336, 'short line is the start of the long one': 0.019} first differing ply, median 3
+  B rises on deep replay by (mean) 23.4 , A falls by 79.8 ; B rises 25+ 0.431
+  I: plays B within 8 rounds 0.183; rounds [0, 23, 16, 17, 4, 7, 3, 3, 6] boards moved where it worked 6.1 gain 1.73
+  IR: plays B within 8 rounds 0.058; rounds [0, 7, 2, 1, 4, 1, 2, 3, 5] boards moved where it worked 8.4 gain 0.31
+
+== fall: 23 roots; zero shift same choice 1.000
+  replays done 1.0 leaf is an evaluation 0.9782608695652174 source value = score among them 1.0
+  choices without a judge 24
+  both leaves 0.9565217391304348 ; replay already has B at least level 0.2727272727272727
+  value of B over A                    -0.68 [-2.84, 1.13]
+  P50                          gain  -0.05 [-0.16, 0.00]  plays B 0.087  leaves A 0.130
+  P100                         gain  -0.06 [-0.17, 0.00]  plays B 0.087  leaves A 0.174
+  P200                         gain  -0.05 [-0.16, 0.00]  plays B 0.087  leaves A 0.130
+  P400                         gain  -0.06 [-0.17, 0.00]  plays B 0.087  leaves A 0.174
+  R50                          gain   0.00 [0.00, 0.00]  plays B 0.000  leaves A 0.000
+  R100                         gain   0.04 [0.00, 0.13]  plays B 0.011  leaves A 0.022
+  R200                         gain   0.00 [0.00, 0.00]  plays B 0.000  leaves A 0.043
+  R400                         gain   0.00 [0.00, 0.00]  plays B 0.000  leaves A 0.087
+  S100 (leaves in the search)  gain   0.43 [0.00, 1.16]  plays B 0.130  leaves A 0.304
+  H100                         gain   0.22 [-0.12, 0.76]  plays B 0.130  leaves A 0.261
+  HR100                        gain  -0.03 [-0.86, 0.74]  plays B 0.185  leaves A 0.337
+  H200                         gain   0.47 [-0.61, 1.66]  plays B 0.261  leaves A 0.435
+  HR200                        gain  -0.24 [-1.49, 0.62]  plays B 0.174  leaves A 0.391
+  N100                         gain  -0.05 [-1.46, 1.15]  plays B 0.261  leaves A 0.391
+  NR100                        gain   0.33 [-0.50, 1.18]  plays B 0.283  leaves A 0.435
+  T50                          gain   0.51 [-1.14, 2.06]  plays B 0.783  leaves A 0.870
+  T100                         gain  -0.70 [-2.98, 1.10]  plays B 0.913  leaves A 0.913
+  T200                         gain  -0.68 [-2.96, 1.12]  plays B 1.000  leaves A 1.000
+  T400                         gain  -0.68 [-2.96, 1.12]  plays B 1.000  leaves A 1.000
+  E of P100, % of the root push        14.16 [-119.00, 153.75]
+  E of H100, % of the root push       -36.52 [-335.67, 418.16]
+  E of N100, % of the root push        54.86 [-594.66, 719.15]
+  E of S100, % of the root push       -54.54 [-618.64, 507.80]
+  E of P200, % of the root push         7.79 [-53.70, 90.10]
+  E of P400, % of the root push         8.16 [-56.66, 90.10]
+  E of H200, % of the root push      -104.58 [-1197.84, 1158.34]
+  A overrated at its leaf: median 113, quartiles -24 235, >=25 0.522 of all, >=50 0.478, <=-25 0.217
+  B underrated at its leaf: median -11, quartiles -144 86, >=25 0.391 of all, >=50 0.348, <=-25 0.478
+  either leaf wrong by 25+ as needed 0.6521739130434783  sum of both >= 50: 0.43478260869565216
+  either wrong by 25+ the OTHER way 0.6086956521739131
+
+== flat: 341 roots; zero shift same choice 1.000
+  replays done 1.0 leaf is an evaluation 0.9457478005865103 source value = score among them 1.0
+  choices without a judge 621
+  both leaves 0.9090909090909091 ; replay already has B at least level 0.5838709677419355
+  value of B over A                     1.96 [1.18, 2.78]
+  P50                          gain   0.14 [0.05, 0.24]  plays B 0.056  leaves A 0.088
+  P100                         gain   0.11 [0.01, 0.20]  plays B 0.056  leaves A 0.094
+  P200                         gain   0.13 [0.03, 0.23]  plays B 0.070  leaves A 0.123
+  P400                         gain   0.14 [0.05, 0.24]  plays B 0.065  leaves A 0.106
+  R50                          gain   0.04 [-0.01, 0.10]  plays B 0.015  leaves A 0.023
+  R100                         gain   0.00 [-0.03, 0.02]  plays B 0.012  leaves A 0.028
+  R200                         gain   0.03 [-0.01, 0.07]  plays B 0.012  leaves A 0.029
+  R400                         gain   0.03 [-0.01, 0.08]  plays B 0.023  leaves A 0.041
+  S100 (leaves in the search)  gain   0.43 [0.09, 0.81]  plays B 0.173  leaves A 0.305
+  H100                         gain   1.29 [0.68, 1.92]  plays B 0.246  leaves A 0.639
+  HR100                        gain   1.00 [0.62, 1.48]  plays B 0.260  leaves A 0.602
+  H200                         gain   1.27 [0.57, 2.12]  plays B 0.273  leaves A 0.672
+  HR200                        gain   1.47 [0.70, 2.40]  plays B 0.240  leaves A 0.672
+  N100                         gain   0.75 [0.05, 1.41]  plays B 0.264  leaves A 0.578
+  NR100                        gain   1.09 [0.68, 1.55]  plays B 0.282  leaves A 0.551
+  T50                          gain   1.90 [1.14, 2.67]  plays B 0.953  leaves A 0.982
+  T100                         gain   1.91 [1.14, 2.72]  plays B 0.997  leaves A 1.000
+  T200                         gain   1.96 [1.29, 2.78]  plays B 1.000  leaves A 1.000
+  T400                         gain   1.96 [1.29, 2.78]  plays B 1.000  leaves A 1.000
+  E of P100, % of the root push         5.56 [0.39, 13.28]
+  E of H100, % of the root push        15.21 [-8.99, 48.23]
+  E of N100, % of the root push       -17.91 [-59.65, 12.30]
+  E of S100, % of the root push        22.43 [6.51, 43.80]
+  E of P200, % of the root push         5.10 [0.72, 11.91]
+  E of P400, % of the root push         5.37 [1.33, 12.52]
+  E of H200, % of the root push       -10.35 [-49.00, 29.06]
+  A overrated at its leaf: median 4, quartiles -24 56, >=25 0.337 of all, >=50 0.252, <=-25 0.229
+  B underrated at its leaf: median 0, quartiles -35 32, >=25 0.255 of all, >=50 0.191, <=-25 0.258
+  either leaf wrong by 25+ as needed 0.4750733137829912  sum of both >= 50: 0.26392961876832843
+  either wrong by 25+ the OTHER way 0.41348973607038125
+
+== no switch: 340; normal error at such a leaf: median size 32, 75% 107, mean 104.7, rms 3818
+  plant k: 7 of 308 go wrong; same leaf found again 0.00; repaired: {'fix100': 0.29, 'fix200': 0.14, 'rnd100.0': 0.14, 'rnd100.1': 0.0, 'push100': 1.0} cost of the plant 2.0
+  plant h: 103 of 308 go wrong; same leaf found again 0.00; repaired: {'fix100': 0.33, 'fix200': 0.25, 'rnd100.0': 0.24, 'rnd100.1': 0.21, 'push100': 0.98} cost of the plant -2.0
+  thick plant: 31 of 268 go wrong, boards [1, 1, 1, 2, 3, 4, 5, 6, 8, 10, 11] repaired within 8 rounds {'iI': 0.61, 'iR': 0.1}
+
+== 22075 eligible roots, switches 0.244, selected 0.0196; gain of a switch: selected 9.99, others 1.80; selected hold 0.327 of the gain of all switches

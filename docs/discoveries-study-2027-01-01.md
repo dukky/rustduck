@@ -1,6 +1,48 @@
 # Does the short search go wrong at two leaves? Test of "search discoveries"
 
 1 January 2027, branch `discoveries-0101`. Proposal: [search-discoveries](search-discoveries-2027-01-01.md).
+
+## Answer (18:50 UTC)
+**The proposal as registered fails its own test and is parked. No net was trained.** Moving the two leaves of the replayed short lines brings 5% [2, 9] of what a push at the root brings, above random leaves (bar 20%). Made the way a net's
+last layer would make it, the lesson works no better at those leaves than at random positions under the same two moves: 0.5% [-9, +10].
+**One question stays open.** A side arm with the leaves the *normal* search used gave 31% [23, 39], against an easy control. The stricter second test written below at 16:25 **never ran** (its launch was stopped and the server's window closed), so nothing here confirms or closes it.
+
+### The test
+1,400 fresh own games, 22,075 eligible roots, 432 selected (2.0%), each choice judged by two outside engines. The later move B is worth +10.0 [8.7, 11.3] points in 100 over the old one, A. Intervals by game.
+
+| short search again, with | gain, points | plays B | share of the root push above random |
+|---|---|---|---|
+| the two replay leaves moved 100 each | 0.57 [0.27, 0.91] | 6% | **5% [2, 9]** |
+| the same, 400 each | 0.62 [0.23, 1.04] | 7% | 5% [1, 10] |
+| random positions of the replays, 100 | 0.08 [0.02, 0.14] | 1% | |
+| last-layer change for the two leaves | 4.67 [3.62, 5.70] | 38% | **0.5% [-9, +10]** |
+| last-layer change for random positions | 4.63 [3.81, 5.46] | 37% | |
+| all boards within 8 squares' difference, fading | 3.99 [3.00, 5.12] | 36% | 1% [-9, +10] |
+| leaves of the normal search (side arm) | 2.98 [2.11, 3.90] | 22% | 31% [23, 39], easy control |
+| leaves moved again, up to 8 rounds | 1.73 | 18% (random 6%) | |
+| push at the root | 9.43 [8.20, 10.84] | 97% | 100% |
+
+- **The full-window line is not what misled the search.** In 77% of selected roots the replay at the short depth already has B level or better. The normal search refuted B on another, reduced line.
+- **Spread makes the leaf irrelevant.** A last-layer change does gain, but any position under A and B does as well. That is an ordinary lesson about the two moves, which deep labels already give. It also disturbs: with 100k nodes B is still played in 63%, against 99% with the root push.
+- **New replies.** The long line of B leaves the short one by a new reply of the opponent in 65%, by a new move of ours in 34%; median third ply.
+- **Were the leaves wrong?** By 25 or more in the needed direction at one of them in 70%, but in the *other* direction in 66%: large errors, hardly a bias. Middle half of the errors: A -113 to +82, B -89 to +168. Normal size at a no-switch leaf: 32 (median). So a shift of 100 is three times the usual error.
+- **Ceiling.** Selected roots hold 33% of the gain of all switches here (the others from a sample; no interval). Four times the nodes at 76 Elo a doubling is about 150 Elo, so perfect capture is about 50, and 5% of that is 2 to 3. An order of size, not a measurement.
+
+### Did the instrument see?
+Zero shift 100% the same choice. Every attributed source equalled its score; 98% of replays had one. Root push 97%. Thick planted errors: 61% repaired, 10% with random leaves, but only 31 of 268 roots could be made to err at all with up to 12 leaves lowered by 200.
+Single plants failed as a grader: 7 of 308 went wrong, 2 repaired; of 103 last-layer plants 33% were repaired against 21 to 24% at random. The fourth condition is met by the thick plant alone, which was added at 14:29 before results.
+
+### Doubts
+1. The last layer stands in for training. A full training step may be more local; how far it spreads was not measured.
+2. Judging the non-selected switches covered A and B only, so their other arms have no result (the printed zeros for them mean little).
+3. Budgets of 25k and 100k nodes only, empty tables.
+
+### What is left
+No small improvement to hand over: nothing here is a patch. To settle the side arm: `research/discoveries-0101/run2.sh`, two cores for about 1.5 hours, rules already fixed below. My guess is one in eight that a spreading form passes, since the spreading forms tested were level with random.
+Raw data: `discoveries-0101-data.tgz` in the laptop's data folder; printed results in `research/discoveries-0101/results/an.out`.
+
+---
+# Rules, written before the results they govern
 Sections 1 to 4 were written and committed before any result, and before reading the related branches.
 
 ## 1. What the proposal needs to be true
@@ -72,7 +114,7 @@ Share E = (gain of arm − gain of its random control) / gain of T.
 the search go wrong: one leaf seldom carries a choice, so that plant may give too few cases to grade the instrument. A *thick* plant is added: lower the good move's current leaf again and again (up to 12 times) until the move is dropped, then run the repeated
 repair (I, 8 rounds) blind. The instrument's fourth condition may be met by either plant: at least half of the wrong choices repaired, and more than with random leaves.
 
-**Added 16:25 UTC, after the answer of the registered test (P 5%, H 0.5% of the root push: failed) and before the second one.** Side arm S, the leaves that held the scores in the *normal* search, gave 31% [23, 39]. But its control
+**[This second test was not run.] Added 16:25 UTC, after the answer of the registered test (P 5%, H 0.5% of the root push: failed) and before the second one.** Side arm S, the leaves that held the scores in the *normal* search, gave 31% [23, 39]. But its control
 came from the replay, whose positions the normal search may never visit, and S was one of several arms. Second test, on fresh games (seed 20270102):
 - leaves of A and B in the last finished iteration of the normal search; control: four draws from positions evaluated in that same iteration under the same root move, same side to move, like ply;
 - the same 100 each way, from the most local to the most general lesson: single board; boards within 4 squares' difference, fading; within 8; last layer;
