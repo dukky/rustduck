@@ -20,6 +20,7 @@ Research branch `limit-test-0101`, never merged. Hooks in `src/limit.rs` (cargo 
 | control: shuffled labels, d' 2 | 200 | -920 | - |
 | planted waste, no oracle | 500 | -31 [-53, -9] | 0.91 |
 
+- **Added 15:50 UTC, madrid, 25,000 nodes: skipping and rescuing alone at d' 1.8 is worth +117 [91, 145] (240 games), 1.75 times the nodes [1.5, 2.0]**; the scale there: 1.4 times +76 [57, 96], 2 times +142 [122, 163] (400 games each). So this prize does not shrink with depth up to here; at 5,000 it was 1.52 [1.36, 1.74]. The bar at 5,000 nodes stays missed.
 - **Bars.** PRIZE REAL is missed: 2.0 times lies above the interval at the plausible accuracy. NO LEAP is not met: exact is over 1.4.
 - **The kinds overlap**: alone they add up to far more than all together (+273 against +117). Together is not better than skipping alone. Skipping and rescuing were not separated.
 - **Not measured**: re-searches, root, null move and ProbCut, singular alone; the other accuracies; 25,000 nodes; whether the oracle wins the planted waste back. So the planted control is unfinished, and the split by kind rests on the other two controls.
