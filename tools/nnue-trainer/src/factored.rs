@@ -57,7 +57,7 @@ pub fn fast(f: usize, col: usize, h: usize) -> f32 {
 /// Takes the switches out of the command line. `free`: first column of a half that relations do not feed.
 pub fn take(rest: &mut Vec<String>, free: usize) {
     if let Some(i) = rest.iter().position(|a| a == "--fast-rows") {
-        assert!(free % 16 == 0 && rest.iter().any(|a| a == "--factorise"), "--fast-rows needs --factorise and --rel-width");
+        assert!(free % 16 == 0, "--fast-rows needs --rel-width");
         let _ = FAST.set((rest.drain(i..i + 2).nth(1).unwrap().parse().expect("--fast-rows R"), free));
     }
     let rate = rest.iter().position(|a| a == "--fac-rate").map(|i| rest.drain(i..i + 2).nth(1).unwrap().parse::<f32>().expect("--fac-rate"));

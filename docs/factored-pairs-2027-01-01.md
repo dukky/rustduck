@@ -1,5 +1,9 @@
 # Factored pairs (1 January 2027)
 
+**Verdict (23:35 UTC): no pass; parked.** Two products a lane keep 57% (H) and 48% (V) of what a table of all pairs gains; the bar was 70%. By the letter this lies between the bars, and the coordinator chose not to spend the one change allowed there.
+About three quarters of even that gain is not pairs: the same numbers without a product gain 0.69 / 0.60%, and no extra numbers at all, just larger steps for the piece rows, 0.61 / 0.46%. One seed throughout.
+**The find:** in our 256-column test nets the shared piece rows learn too slowly. Larger steps are free in the engine. In the big nets this is unlikely to be worth as much: see the last section.
+
 Branch `factored-pairs-0101`, from `net-pairs-0101`. The idea is the one in `docs/bets-review-pairs-2027-01-01.md`, "Next architecture experiment"; the nets to compare with are in `docs/net-pairs-2027-01-01.md`.
 
 **Question.** Every pair of men as an input gains 1.6% of held-out loss in a small net, but its table costs 9 to 20% of time. Does a form that only touches the men that moved keep that gain?
@@ -99,3 +103,38 @@ Gain over the control, and the share of the pairs' gain. Intervals are for the p
 Read, fixed before it runs: it gains at least 70% of `lin1r3`'s 0.69% on H (+0.48%) with V of the same sign: the learning rate. Under 35% (+0.24%): the freedom beyond the limit. Between: both.
 
 Aliasing fault in the trainer (workers took the whole state exclusively): mended, same bytes as before for `fac2r3` and for the switch off. `allpairs.rs` has the same pattern and is untouched.
+
+### 23:30 UTC, `w288` and `fast3`, seed 1; the end
+
+| Gain over the control | H | V | H3: 3 to 12 men | 13 to 24 | 25 to 32 |
+|---|---|---|---|---|---|
+| all pairs, table | +1.63% [+1.44, +1.84] | +1.60% [+1.02, +2.12] | +4.07% | +1.75% | +0.51% |
+| `fac2r3` | +0.94% [+0.77, +1.11] | +0.77% [+0.33, +1.21] | +1.54% | +1.23% | +0.37% |
+| `fac1r3` | +0.68% [+0.52, +0.84] | +0.43% [+0.00, +0.86] | +1.05% | +0.97% | +0.22% |
+| `lin1r3` | +0.69% [+0.53, +0.87] | +0.60% [+0.19, +0.98] | +1.89% | +0.80% | +0.08% |
+| **`fast3`**, larger steps only | **+0.61%** [+0.45, +0.80] | **+0.46%** [+0.08, +0.84] | +1.59% | +0.77% | +0.04% |
+| `w288` | +0.01% [-0.16, +0.20] | +0.05% [-0.45, +0.51] | +0.26% | +0.09% | -0.18% |
+
+- **`fast3` keeps 88% of `lin1r3`'s gain on H** (bar fixed before: 70%), V of the same sign: by that rule it is the learning rate. `lin1r3` leads it by 0.08 [-0.04, +0.21] on H: no sign that the room beyond the byte matters in these nets. The net is an ordinary one, all within bytes.
+- So cutting `lin1r3` afterwards lost the gain, and training inside the limit keeps most of it.
+- Thirty-two more columns gave nothing: these nets are not short of width at this length.
+- **Over `fast3`** the product of `fac2r3` is worth 0.32 [+0.15, +0.50] on H and 0.31 [-0.15, +0.75] on V; the pairs' table 1.02 [+0.83, +1.21] and 1.14 [+0.64, +1.63]. So up to a third of the table's gain could be this faster learning. Not measured: the table on top of `fast3`.
+  Any small-net test of an input that overlaps with the piece rows should use a control that has learnt them properly.
+- `fast3` was scored on the Mac with the same build; its evaluation on the server stopped at a check of mine that asked for `--factorise` (removed).
+
+### What it means for the big nets' recipe
+
+They train differently: 6.83 billion positions at 1/10 scale instead of 0.1, from a warm start, at 2e-4 instead of 1e-3. Positions times rate is some 14 times as much. Sizes of the piece weights (share at the byte's limit of 127):
+
+| Net | Queens | Rooks, bishops, knights | Pawns, kings |
+|---|---|---|---|
+| 256 columns, control (the 64 lanes) | 0.1 to 0.3% | under 0.1% | 0 to 0.1% |
+| 256 columns, `fast3` (the same lanes) | 2.5 to 3.6% | 0.2 to 1.0% | 0.1 to 0.2% |
+| 1,024 columns, `pf-s2` | 10 to 20% | 2 to 8% | 2 to 6% |
+
+The big net's piece rows have already gone further than `fast3`'s, so slow learning is probably not their trouble, and for queens the byte itself may be. Both are readings of weight sizes, not tests.
+
+**Proposal**, cheapest first:
+1. No card: control and `fast3` on `madrid`, four times as long (400 million positions, `train8`'s data for it), about 3.5 hours for both. If the gain halves or worse, leave the big recipe alone.
+2. Only if it lasts: one arm at 1/10 scale on the card, the shared piece rows at three times the step on all columns, everything else and the seed as `pf-s2`, which is its control: about 2.8 hours and a small switch in the CUDA trainer. Final loss decides; a lead after the first epoch does not count, as faster learning always leads early.
+3. Separate, for the byte's limit: no-training check first, the share of evaluations in which a queen's row at the limit feeds an unclipped lane. Wider queen rows would cost the engine something only when a queen moves, is taken or the king changes its block.
