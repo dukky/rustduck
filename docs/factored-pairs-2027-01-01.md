@@ -90,7 +90,7 @@ Gain over the control, and the share of the pairs' gain. Intervals are for the p
 | cut, but queens in 16 bits | | | 0.022406 |
 | cut, but queens, rooks, bishops, knights in 16 bits | | | 0.021616 |
 
-- **The gain does not survive the cut**: a fifth to a quarter more loss than the control. 15.9% of the numbers on these lanes leave the byte, up to 381: 42 to 47% for queens, 12 to 19% for rooks, bishops and knights, under 3% for pawns and kings.
+- **The gain does not survive the cut**: 22% (H) to 28% (V) more loss than the control. 15.9% of the numbers on these lanes leave the byte, up to 381: 42 to 47% for queens, 12 to 19% for rooks, bishops and knights, under 3% for pawns and kings.
 - All of it is kept if only the rows of queens, rooks, bishops and knights may be larger than a byte on these 64 lanes.
 - The control itself hardly touches the limit: under 0.5% of any kind's numbers stand at 127 on these lanes. Its weights are simply smaller (mean 25 to 45). So either it learns too slowly to get there, or these sizes only pay beyond the limit. That is what the next net asks.
 - A net trained inside the limit may do better than one cut afterwards: this table does not say that bytes cannot hold the gain.
