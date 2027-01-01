@@ -1,5 +1,5 @@
 """slice.py FILE.rfp N HELD OFFSET > out: N chunks spread evenly over a packed file (chunks end at a game's end).
-HELD 0: the training slice; 1: the chunks right after every 12th of these, for the held-out set. Reads only what it prints."""
+HELD 0: the training slice; 1: the chunks right after every 100th of these, for the held-out set. Reads only what it prints."""
 import os, struct, sys
 path, n, held, off = sys.argv[1], int(sys.argv[2]), sys.argv[3] == '1', int(sys.argv[4])
 f = open(path, 'rb', buffering=0)
@@ -13,7 +13,7 @@ while at < size:
 step = len(chunks) / n
 assert step >= 3, (len(chunks), n)
 pick = [int(i * step) + off for i in range(n)]
-if held: pick = [i + 1 for i in pick[::12]]
+if held: pick = [i + 1 for i in pick[::100]]
 out = sys.stdout.buffer; out.write(b'RFPACK1\0')
 for i in pick:
     f.seek(chunks[i][0]); out.write(f.read(chunks[i][1]))

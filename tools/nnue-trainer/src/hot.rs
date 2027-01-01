@@ -305,6 +305,40 @@ pub(crate) fn cmd_holdout(args: &[String]) {
     std::fs::write(&args[0], out).unwrap();
 }
 
+/// `rights <file>...` (game order): how often a king and a rook stand at home although one of them has moved before in this
+/// game, so that the board does not show that the right to castle is gone. A right is taken to exist where both stand at
+/// home in a game's first record.
+pub(crate) fn cmd_rights(args: &[String]) {
+    for path in args {
+        let (mut prev, mut right) = (None::<Rec>, [false; 4]);
+        let (mut all, mut games, mut home, mut lost, mut home_any, mut lost_any) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+        crate::packed::for_each_record(path, |r| {
+            let bb = boards(r);
+            let at = [0, 1, 2, 3].map(|i| {
+                let (c, k) = (i / 2, 4 + 56 * (i / 2));
+                bb[c][5] >> k & 1 == 1 && bb[c][3] >> (if i % 2 == 0 { k + 3 } else { k - 4 }) & 1 == 1
+            });
+            if prev.is_none_or(|p| crate::packed::starts_game(&p, r)) {
+                right = [true; 4];
+                games += 1;
+            }
+            let (mut h, mut l) = (0, 0);
+            for i in 0..4 {
+                right[i] &= at[i];
+                h += at[i] as u64;
+                l += (at[i] && !right[i]) as u64;
+            }
+            all += 1;
+            home += h;
+            lost += l;
+            home_any += (h > 0) as u64;
+            lost_any += (l > 0) as u64;
+            prev = Some(*r);
+        });
+        println!("{path}: {all} positions, {games} games; at home {home} ({home_any} positions), of these the right lost {lost} ({lost_any} positions, {:.3}%)", 100.0 * lost_any as f64 / all as f64);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

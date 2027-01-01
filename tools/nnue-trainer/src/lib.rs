@@ -3693,6 +3693,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "stream-plan" => stream::cmd_stream_plan(rest),
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
+        "rights" => hot::cmd_rights(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),
     }
