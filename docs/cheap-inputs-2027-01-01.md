@@ -261,3 +261,16 @@ Hit rate per evaluation of the net in real searches: `bench 14` (917,504 evaluat
 | 16,384 | 92.9 to 95.3% | **99.0 to 99.4%** | 0.011 to 0.021 | 99.1 to 99.5% |
 
 48 to 52% of evaluations see all pawns as the one before; a single wing 67 to 74%. The bar was 96%: cleared at every size. At half a node a miss, 4,096 entries cost 0.9 to 1.4% of a node an evaluation, before lookups and mixing. It says nothing about what such an encoder would gain.
+
+### Beside pawn pairs: second seed at 256, shuffled twin at 512 (14:08 UTC). Gain over `pairs4`, H / V
+
+| | 256, seed 1 | 256, seed 2 | mean | 512, seed 1 |
+|---|---|---|---|---|
+| **`files-R`** | 0.53 / 1.02 | 0.52 / 0.70 | **0.53 / 0.86** | 0.57 / 0.85 |
+| its shuffled twin | -0.26 / -0.05 | | | +0.08 / +0.14 |
+| `files-M` | 0.30 / 0.52 | training | | 0.30 / 0.55 |
+
+**Gain side of the rule for `files-R`: met.** Worth at 256 columns, plain gain: 6.7 Elo on H, 9.0 on V (pawn pairs = 16.1); at 512 it is 6.9 and 8.7. The twin gains nothing at 256 and 0.08 / 0.14 at 512, a seventh of the arm's gain. So it stands as long as it costs under about 6% of time.
+The price of the form now in the engine (in the pawn pairs' table, branch `pairs-xray-0101`) is the other agent's to measure; the rule is applied in full when it is known.
+The two seeds differ by 0.02 on H and 0.3 on V: H, with four times the positions, is the steadier of the two.
+The remaining 512-column nets (second seeds, twin of `files-M`) were dropped: `madrid` was needed for another study.
