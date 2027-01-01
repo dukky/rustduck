@@ -28,7 +28,7 @@ for s in seeds:
         with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
         if r.returncode: print('FAILED', a, s, open(net + '.log').read()[-500:], flush=True); continue
         out = [re.search(r'^epoch 1 .* train ([0-9.]+)', open(net + '.log').read(), re.M).group(1)]
-        for v in ('H', 'val-g13'):
+        for v in ('H3', 'val-g13'):
             o = subprocess.run([T, 'eval', '--net', net[:-4] + '.e1.bin', '--val', f'{D}/{v}.bin', '--best-scale', '--dump', f'err/{name}.{v}'] + shape + A[a], capture_output=True, text=True)
             m = re.search(r'best scale x[0-9.]+: loss ([0-9.]+)', o.stdout)
             out.append(m.group(1) if m else 'ERR ' + (o.stdout + o.stderr)[-300:].replace('\n', ' '))
