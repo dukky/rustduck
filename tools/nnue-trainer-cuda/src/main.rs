@@ -1492,10 +1492,10 @@ impl Backend for GpuTrainer {
         if let (Some(r), Some(x), true) = (&self.rel, &sl.rel, self.rel.as_ref().is_some_and(|r| r.how.lazy)) {
             let half = rw as usize / 2;
             let (pair, hot) = (if pairs::on() { rel::fed(rel::pair_base(), half) } else { 0..half }, rel::fed(rel::hot_base(), half));
-            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip()), I(rel::pair_base() as i32), I(pair.end as i32), I(rel::hot_base() as i32), I(hot.start as i32), I(hot.end as i32)]);
+            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip()), I(rel::FULL as i32), I(rel::xray_cols(half) as i32), I(rel::pair_base() as i32), I(pair.end as i32), I(rel::hot_base() as i32), I(hot.start as i32), I(hot.end as i32)]);
         } else if let Some(r) = &self.rel {
             let half = rw as usize / 2;
-            assert!((rel::FULL..rel::rows()).all(|f| rel::fed(f, half) == (0..half)), "--pair-cols, --hot-cols and --hot-side need NNUE_CUDA_REL with a");
+            assert!((rel::FULL..rel::rows()).all(|f| rel::fed(f, half) == (0..half)), "--xray-cols, --pair-cols, --hot-cols and --hot-side need NNUE_CUDA_REL with a");
             launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32), F(rel::clip())]);
         }
         mark(12);

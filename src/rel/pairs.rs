@@ -25,7 +25,7 @@ pub(crate) const ON: bool = super::HAS.pairs > 0 || cfg!(test);
 pub(super) const RIGHT: usize = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
 /// Neurons of a half of the accumulator that pawn pairs feed: all that relations do not, or only the first of them (nets
 /// trained with `--pair-cols`).
-pub(crate) const NEURONS: usize = if super::EMBEDDED_NARROW == 0 { COLS / 2 } else { 32 * super::EMBEDDED_NARROW as usize };
+pub(crate) const NEURONS: usize = if super::EMBEDDED_NARROW & 15 == 0 { COLS / 2 } else { 32 * (super::EMBEDDED_NARROW & 15) as usize };
 // Not fewer: some kernels ask once for 128 lanes (`Adds::step`).
 const _: () = assert!(NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
 /// Lanes of a sum, and bytes of a row as kept here.
@@ -493,7 +493,7 @@ pub(crate) mod tests {
         let before = (rows.len() - HEADER) / COLS;
         let mut x = 77;
         rows.extend((0..PAIRS[files as usize] * COLS).map(|i| if i % (COLS / 2) < NEURONS { ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8 } else { 0 }));
-        rows[5] = crate::rel::EMBEDDED_NARROW;
+        rows[5] |= crate::rel::EMBEDDED_NARROW & 15;
         rows[8..12].copy_from_slice(&((before + PAIRS[files as usize]) as u32).to_le_bytes());
         seal(&mut rows, net);
         [net, &rows].concat()

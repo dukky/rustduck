@@ -3651,12 +3651,18 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
         assert!(set > 0 && n > 0 && n % 4 == 0, "--pair-cols 32|64|128 goes with --pawn-pairs");
         pairs::set_cols(n);
     }
+    // `--xray-cols N`: the triples on N columns of each half only.
+    let narrow = val("--xray-cols").map(|n| n.parse().expect("--xray-cols"));
     // `--hot ...` (`hot.rs`).
     hot::take(val);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
     rel::set_xray(xray);
+    if let Some(n) = narrow {
+        assert!(xray && n > 0 && n % 4 == 0, "--xray-cols 64|128 goes with --xray");
+        rel::set_xray_cols(n);
+    }
     assert!(set == 0 || mode == 2 && width > 0, "--pawn-pairs needs --rel full and --rel-width of half the columns");
     pairs::set(set);
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
@@ -3718,7 +3724,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:1:p1", "2:32:127:1:p1", "2:32:0:1:p1c8", "2:32:0:1:p2:h16", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:1:p1", "2:32:127:1:p1", "2:32:0:1:p1c8", "2:32:0:8", "2:32:127:8:p1c8", "2:32:0:1:p2:h16", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3753,7 +3759,9 @@ mod tests {
         }
         let v: Vec<u32> = m.split(':').map(|x| x.parse().unwrap()).collect();
         rel::set(v[0], v[1] as usize);
+        // 1: the triples on all relation columns, more: on so many of each half.
         rel::set_xray(v.len() > 3);
+        rel::set_xray_cols(v.get(3).map_or(0, |&n| if n > 1 { n as usize } else { 0 }));
         if kind > 0 {
             // The pawn pairs of the fixture, which the engine's test reads too.
             for line in include_str!("../../../scripts/diag/pawn-pairs/fixture.txt").lines() {

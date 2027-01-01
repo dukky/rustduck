@@ -2,20 +2,35 @@
 //! (S, B, T) where S is a bishop, rook or queen, B the first piece it meets on a ray and T the next piece behind B. So
 //! pins, skewers, discovered attacks and batteries. By S's colour and kind, B's colour and kind, T's colour and kind
 //! (kings included, unlike in the relations) and B's square. The rows follow the relation rows in the same file and add
-//! to the same columns; a file without them leaves all of this unused.
+//! to the same columns, or only to the first of them (`NEURONS`); a file without them leaves all of this unused.
+//!
+//! On all of these columns their rows lie behind the relations' and go through the same pass over the sums. On fewer they
+//! have a table and a pass of their own, over the same sums.
 //!
 //! What a slider reaches once its first blockers are gone is one more lookup from its attack set, which the relations
 //! keep, and is kept beside it (`Seen::ext`). Its triples can only differ between two positions if it stands on a
 //! changed square, or one of the squares it reached that way changed: otherwise both rays are as they were up to the
 //! second piece, and nothing is looked up.
 
-use super::{copy_untouched, in_steps, prefetch, Lists, Rows, Seen, COLS, HAS, ROOM, STEP};
+use super::{copy_untouched, in_steps, place, prefetch, sum, Extra, Found, Line, Lists, Rows, Seen, COLS, EMBEDDED_NARROW, HAS, ROOM, STEP, WORDS};
 use crate::bitboard::{BoardBB, BETWEEN};
+use crate::hugemem::HugeBuf;
+use crate::nnue::head::lane;
+use crate::nnue::H;
 #[cfg(not(target_feature = "avx2"))]
 use crate::bitboard::{bishop_attacks, rook_attacks};
 
 /// Whether this build knows them: the embedded net has them (tests always do).
 pub(super) const ON: bool = HAS.xray || cfg!(test);
+
+/// Neurons of a half of the accumulator that the triples feed: all that relations do, or only the first of them (nets
+/// trained with `--xray-cols`).
+pub(crate) const NEURONS: usize = if EMBEDDED_NARROW >> 4 == 0 { COLS / 2 } else { 32 * (EMBEDDED_NARROW >> 4) as usize };
+const _: () = assert!(NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
+/// Bytes of a row, and lanes.
+const WIDTH: usize = 2 * NEURONS;
+/// Whether the rows are among the relations' (`Rows::w`), and their lists.
+pub(super) const JOINED: bool = WIDTH == COLS;
 
 /// 2 colours x 3 kinds of slider, 12 blockers, 12 targets, 64 squares of the blocker.
 pub(crate) const ROWS: usize = 2 * 3 * 12 * 12 * 64;
@@ -42,7 +57,7 @@ const PARTS: [[[u32; 2]; 16]; 3] = {
         // Black sees the other colour.
         let (c, k) = ((code >> 3) ^ p, code & 7);
         if k < 6 {
-            let width = 64 * COLS as u32;
+            let width = 64 * WIDTH as u32;
             if k >= 2 && k < 5 {
                 t[0][code][p] = (c * 3 + k - 2) as u32 * 144 * width;
             }
@@ -64,20 +79,123 @@ fn attacks(s: usize, code: u8, occ: u64) -> u64 {
     return if slides & 1 != 0 { bishop_attacks(s, occ) } else { 0 } | if slides & 2 != 0 { rook_attacks(s, occ) } else { 0 };
 }
 
+/// Where a net's rows are.
+#[derive(Clone)]
+pub(super) enum Triples {
+    /// In `Rows::w` from this row on.
+    Joined(usize),
+    /// In a table of their own: for the first neurons of both halves, each byte at its `place`.
+    Narrow(HugeBuf<Line>),
+}
+
+impl Triples {
+    /// `b`: the file's rows, `COLS` bytes each. `slot(q)`: the place of the file's pair `q` of neurons in the engine's order.
+    pub(super) fn narrow(b: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
+        assert_eq!(b.len(), ROWS * COLS);
+        let mut to = [None; COLS];
+        for (j, to) in to.iter_mut().enumerate() {
+            // On x86 the first neurons of both halves are the first lanes; elsewhere the two halves are apart.
+            *to = match Extra::at(lane(j / (COLS / 2) * (H / 2) + slot(j % (COLS / 2)))) {
+                Some(c) if cfg!(target_arch = "x86_64") => (c < WIDTH).then(|| place(c)),
+                Some(c) => (c % (COLS / 2) < NEURONS).then(|| place(c / (COLS / 2) * NEURONS + c % (COLS / 2))),
+                None => return Err("the neuron order takes a relation column out of its half's first".into()),
+            };
+        }
+        // SAFETY: all-zero is valid.
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(ROWS * WIDTH / 64) };
+        for (to_row, src) in w.chunks_exact_mut(WIDTH / 64).zip(b.chunks_exact(COLS)) {
+            for (&x, &p) in src.iter().zip(&to) {
+                match p {
+                    _ if x as i8 == i8::MIN => return Err("inputs through a blocker: a value beyond -127 to 127".into()),
+                    Some(p) => to_row[p / 64].0[p % 64] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 },
+                    None if x == 0 => (),
+                    None => return Err("inputs through a blocker: a value in a column that the header says is unused".into()),
+                }
+            }
+        }
+        Ok(Triples::Narrow(w))
+    }
+
+    /// Where the rows start, and the byte of the first.
+    #[inline(always)]
+    fn at(&self, rows: &Rows) -> (*const u8, u32) {
+        match self {
+            Triples::Joined(first) => (rows.w.as_ptr() as *const u8, (first * COLS) as u32),
+            Triples::Narrow(w) => (w.as_ptr() as *const u8, 0),
+        }
+    }
+
+    /// Adds the rows of `b` by the definition to the sums of perspective `p`.
+    #[cfg(test)]
+    pub(super) fn add_by_walking(&self, rows: &Rows, b: &crate::Board, p: usize, out: &mut Extra) {
+        let (w, first) = self.at(rows);
+        for i in by_walking(b, p) {
+            let of = [first + (i * WIDTH) as u32];
+            // SAFETY: a row of the table, and a valid sum.
+            unsafe { step(w, out, Found { subs: &[], adds: &of }) };
+        }
+    }
+}
+
+/// Takes `l`, rows of `WIDTH` bytes at `w`, from and to the lanes they feed.
+///
+/// # Safety
+/// As `sum`.
+#[inline(always)]
+unsafe fn step(w: *const u8, to: *mut Extra, l: Found) {
+    let to = to as *mut i16;
+    // SAFETY: per the caller; the lanes lie in the sum.
+    unsafe {
+        if cfg!(target_arch = "x86_64") || JOINED {
+            sum::<WIDTH>(w, to, to, l);
+        } else {
+            sum::<NEURONS>(w, to, to, l);
+            sum::<NEURONS>(w.add(NEURONS), to.add(COLS / 2), to.add(COLS / 2), l);
+        }
+    }
+}
+
+/// The lists of the triples if they have a pass of their own, by perspective; first the rows to subtract.
+pub(super) struct Narrow {
+    row: [[u32; if ON && !JOINED { ROOM } else { 0 }]; 2],
+    gone: usize,
+    n: usize,
+}
+
+impl Narrow {
+    pub(super) const EMPTY: Narrow = Narrow { row: [[0; if ON && !JOINED { ROOM } else { 0 }]; 2], gone: 0, n: 0 };
+
+    /// # Safety
+    /// `to` is a valid sum, and `diff` filled the lists with rows of `x`.
+    #[inline(always)]
+    pub(super) unsafe fn apply(&self, x: &Triples, p: usize, to: *mut Extra) {
+        let (Triples::Narrow(w), true) = (x, self.n > 0) else { return };
+        let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
+        // SAFETY: per the caller.
+        unsafe { step(w.as_ptr() as *const u8, to, Found { subs, adds }) };
+    }
+}
+
 /// Notes the sliders of `b` in `s`, before `diff`.
 #[inline(always)]
 pub(super) fn sliders(b: &BoardBB, s: &mut Seen) {
     s.sliders = (2..5).fold(0, |m, k| m | b.pieces[0][k] | b.pieces[1][k]);
 }
 
-/// The triples of `old` that `new` lacks, and the reverse, into the lists that hold the relations' already; `first`: the
-/// number of these rows' first. `at`: where the two boards differ; `new.att` is filled, `new.ext` is filled here.
+/// The triples of `old` that `new` lacks, and the reverse, into the lists that hold the relations' already, or
+/// into their own (`JOINED`). `at`: where the two boards differ; `new.att` is filled, `new.ext` is filled here.
 #[inline(never)]
-pub(super) fn diff(rows: &Rows, first: usize, old: &Seen, new: &mut Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
-    let (first, w, steps) = ((first * COLS) as u32, rows.w.as_ptr() as *const u8, in_steps());
+pub(super) fn diff(rows: &Rows, x: &Triples, old: &Seen, new: &mut Seen, at: u64, flip: [usize; 2], l: &mut Lists) {
+    let ((w, first), steps) = (x.at(rows), in_steps());
+    let (row, l_gone, l_n) = if JOINED {
+        (l.row.each_mut().map(|r| r.as_mut_ptr()), &mut l.gone, &mut l.n)
+    } else {
+        (l.through.gone, l.through.n) = (0, 0);
+        (l.through.row.each_mut().map(|r| r.as_mut_ptr()), &mut l.through.gone, &mut l.through.n)
+    };
     let (olds, news) = (old.sliders, new.sliders);
     // At most eight a slider on either board.
-    assert!(ON && l.gone <= l.n && l.n + 8 * (olds.count_ones() + news.count_ones()) as usize <= ROOM);
+    assert!(ON && *l_gone <= *l_n && *l_n + 8 * (olds.count_ones() + news.count_ones()) as usize <= ROOM);
     // A slider's triples can only have changed if it stands on a changed square or saw one.
     // SAFETY: the builds that come here keep all 64 (`ON`).
     let untouched = unsafe { copy_untouched(&*(&raw const old.ext as *const [u64; 64]), &mut *(&raw mut new.ext as *mut [u64; 64]), at) };
@@ -105,24 +223,25 @@ pub(super) fn diff(rows: &Rows, first: usize, old: &Seen, new: &mut Seen, at: u6
             let rows = numbers(first, old, s, t, flip);
             for p in 0..2 {
                 // What goes takes the place of the first relation that came, which moves to the end.
-                let list = l.row.get_unchecked_mut(p);
-                *list.get_unchecked_mut(l.n) = *list.get_unchecked(l.gone);
-                *list.get_unchecked_mut(l.gone) = rows[p];
+                *row[p].add(*l_n) = *row[p].add(*l_gone);
+                *row[p].add(*l_gone) = rows[p];
             }
-            l.gone += 1;
-            l.n += 1;
+            *l_gone += 1;
+            *l_n += 1;
         });
         came.each(|s, t| {
             let rows = numbers(first, new, s, t, flip);
             for p in 0..2 {
-                *l.row.get_unchecked_mut(p).get_unchecked_mut(l.n) = rows[p];
-                if steps {
+                *row[p].add(*l_n) = rows[p];
+                if !JOINED {
+                    (0..WIDTH / 64).for_each(|i| crate::tt::prefetch_line(&*w.wrapping_add(rows[p] as usize + 64 * i)));
+                } else if steps {
                     prefetch::<0, STEP>(w.wrapping_add(rows[p] as usize));
                 } else {
                     prefetch::<0, { COLS / 64 }>(w.wrapping_add(rows[p] as usize));
                 }
             }
-            l.n += 1;
+            *l_n += 1;
         });
     }
 }
@@ -133,7 +252,7 @@ fn numbers(first: u32, seen: &Seen, s: usize, t: usize, flip: [usize; 2]) -> [u3
     let b = (BETWEEN[s & 63][t & 63] & seen.occ).trailing_zeros() as usize & 63;
     let part = |k: usize, s: usize| &PARTS[k][seen.codes[s & 63] as usize & 15];
     let (slider, blocker, target) = (part(0, s), part(1, b), part(2, t));
-    [0, 1].map(|p| first + slider[p] + blocker[p] + target[p] + ((b ^ flip[p]) * COLS) as u32)
+    [0, 1].map(|p| first + slider[p] + blocker[p] + target[p] + ((b ^ flip[p]) * WIDTH) as u32)
 }
 
 /// Sets of targets, none empty, each with its slider's square.
@@ -244,7 +363,7 @@ mod tests {
                         // What `diff` adds up, from both sides.
                         for p in 0..2 {
                             let part = |k: usize, c: usize| PARTS[k][c ^ 8 * p][p] as usize;
-                            assert_eq!(part(0, s) + part(1, x) + part(2, t) + b * COLS, i * COLS);
+                            assert_eq!(part(0, s) + part(1, x) + part(2, t) + b * WIDTH, i * WIDTH);
                         }
                     }
                 }

@@ -52,10 +52,12 @@ const _: () = {
 
 /// `ORDER` as it is used. The columns relations add to (`crate::rel`) must be their half's first; a fit to a net
 /// that has them leaves them there (`netloop.py`), another one, built with some net by EVALFILE, is sorted here. Behind
-/// them come those that pawn pairs add to, if these are not all others.
+/// them come those that pawn pairs add to, if these are not all others. If inputs through a blocker add to fewer of the
+/// relations' columns, these are the very first.
 pub(super) const SLOTS: [usize; ORDER.len()] = {
     let first = if crate::rel::EMBEDDED.is_empty() { 0 } else { crate::rel::COLS / 2 };
-    let ends = [first, if crate::rel::EMBEDDED.is_empty() { 0 } else { first + crate::rel::pairs::NEURONS }, ORDER.len()];
+    let most = if crate::rel::xray::NEURONS < first { crate::rel::xray::NEURONS } else { first };
+    let ends = [most, first, if crate::rel::EMBEDDED.is_empty() { 0 } else { first + crate::rel::pairs::NEURONS }, ORDER.len()];
     let mut to = [0; ORDER.len()];
     let (mut n, mut k, mut from) = (0, 0, 0);
     while k < ends.len() {

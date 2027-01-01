@@ -42,7 +42,7 @@ REL_WIDTHS = (256, 512)
 THREAT_ROWS = 14616
 DIRECT_AT = 2 * 16 * (768 + 1048)
 DIRECT_BYTES = 2 * 16 * 2 * PAIR_ROWS["near"]
-REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, columns of pawn pairs / 32 (0: all), columns, rows, Adler-32 of the net and the rows
+REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, columns of pawn pairs / 32 (0: all) + 16 x the same of triples through a blocker, columns, rows, Adler-32 of the net and the rows
 
 
 def direct_rows(thr):
@@ -52,9 +52,16 @@ def direct_rows(thr):
     return thr[DIRECT_AT : DIRECT_AT + DIRECT_BYTES]
 
 
-def rows_to_engine(raw, net, direct=b"", pair_cols=256):
+def only_first(rows, half, n, what):
+    """The header's number for rows on the first `n` columns of each half only; the others must be empty."""
+    if n not in (64, 128) or any(any(rows[i + n : i + half]) for i in range(0, len(rows), half)):
+        raise ValueError(f"{what} on more than {n} columns")
+    return n // 32
+
+
+def rows_to_engine(raw, net, direct=b"", pair_cols=256, xray_cols=256):
     """The engine's file of relation rows from the trainer's i16 values, for the net file `net` (bytes); behind them
-    `direct_rows`, if any. `pair_cols`: the trainer's --pair-cols."""
+    `direct_rows`, if any. `pair_cols`, `xray_cols`: the trainer's --pair-cols and --xray-cols."""
     shape = [(n, c) for n in REL_ROW_COUNTS for c in REL_WIDTHS if len(raw) == 2 * n * c]
     if not shape:
         raise ValueError(f"{len(raw)} bytes are not {' or '.join(map(str, REL_ROW_COUNTS))} relation rows of {' or '.join(map(str, REL_WIDTHS))} i16")
@@ -72,10 +79,9 @@ def rows_to_engine(raw, net, direct=b"", pair_cols=256):
     first, n = KINDS[count]
     if n and pair_cols != 256:
         # The engine then keeps these columns only; the others must be empty.
-        half, pairs = cols // 2, v[first * cols : (first + n) * cols]
-        if pair_cols not in (64, 128) or any(any(pairs[i + pair_cols : i + half]) for i in range(0, len(pairs), half)):
-            raise ValueError(f"pawn pairs on more than {pair_cols} columns")
-        narrow = pair_cols // 32
+        narrow = only_first(v[first * cols : (first + n) * cols], cols // 2, pair_cols, "pawn pairs")
+    if first > REL_ROWS and xray_cols != 256:
+        narrow |= only_first(v[REL_ROWS * cols : first * cols], cols // 2, xray_cols, "triples through a blocker") << 4
     return REL_HEADER.pack(REL_MAGIC, 1, narrow, cols, count, zlib.adler32(body, zlib.adler32(net))) + body
 
 
@@ -83,7 +89,7 @@ def rows_to_trainer(rows, net):
     """The reverse; checks that they belong to `net`."""
     magic, version, narrow, cols, n, check = REL_HEADER.unpack_from(rows)
     body = rows[REL_HEADER.size:]
-    if (magic, version) != (REL_MAGIC, 1) or narrow not in (0, 2, 4) or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
+    if (magic, version) != (REL_MAGIC, 1) or not {narrow & 15, narrow >> 4} <= {0, 2, 4} or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
         raise ValueError("not a file of relation rows")
     if zlib.adler32(body, zlib.adler32(net)) != check:
         raise ValueError("these relation rows belong to another net")
@@ -129,6 +135,7 @@ def main():
     ap.add_argument("--unpack", action="store_true")
     ap.add_argument("--rel", help="write the relation rows here, not behind the net (empty file: there are none)")
     ap.add_argument("--pair-cols", type=int, default=256, help="of a net trained with this switch")
+    ap.add_argument("--xray-cols", type=int, default=256, help="of a net trained with this switch")
     ap.add_argument("--direct", metavar="THR", help="the trainer's `.thr` file of a net trained with --pawns-direct: its rows follow the relation rows")
     a = ap.parse_args()
     try:
@@ -142,7 +149,7 @@ def main():
         rel = b""
         if rows is not None and not a.unpack:
             try:
-                rel = rows_to_engine(rows, net, direct_rows(open(a.direct, "rb").read()) if a.direct else b"", a.pair_cols)
+                rel = rows_to_engine(rows, net, direct_rows(open(a.direct, "rb").read()) if a.direct else b"", a.pair_cols, a.xray_cols)
             except ValueError as e:
                 sys.exit(f"{a.src}: {e}")
         with open(a.dst, "wb") as f:

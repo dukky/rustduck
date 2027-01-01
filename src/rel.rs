@@ -14,7 +14,7 @@
 //! The rows have a file of their own, `net/rel.bin` (empty for a net without relations; `scripts/net_pack.py` writes
 //! it), all integers little-endian:
 //!
-//! - `RDRL`, a version byte (1), a zero byte, the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
+//! - `RDRL`, a version byte (1), a byte for inputs on fewer columns (`EMBEDDED_NARROW`), the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
 //!   Adler-32 of its `nnue.bin` followed by the row bytes as u32: so no other net's rows are taken;
 //! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order; behind them, in this order, those the net
 //!   was trained with: `--xray` (`xray`), `--pawn-pairs` (`pairs`), the facts of files (`hot`). Their number tells which
@@ -26,7 +26,7 @@
 
 pub(crate) mod direct;
 pub(crate) mod pairs;
-mod xray;
+pub(crate) mod xray;
 
 use crate::bitboard::{king_attacks, BoardBB};
 #[cfg(not(target_feature = "avx2"))]
@@ -55,7 +55,8 @@ pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 /// The trainer's `--rel-width`: the embedded rows'.
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
 const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && known_len(EMBEDDED.len(), COLS), "net/rel.bin: not relation rows, or cut short");
-/// Header byte 5 of the embedded rows: 0, or how many times 32 products the pawn pairs feed, if not all that relations leave.
+/// Header byte 5 of the embedded rows. Its low half: 0, or how many times 32 products the pawn pairs feed, if not all that
+/// relations leave; the high half the same for the triples through a blocker, if not all that relations feed.
 const EMBEDDED_NARROW: u8 = if EMBEDDED.is_empty() { 0 } else { EMBEDDED[5] };
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
@@ -334,8 +335,8 @@ pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
     hot: Option<Box<hot::Table>>,
-    /// The number of the first row for triples through one blocker, if the net has them.
-    xray: Option<usize>,
+    /// The rows for triples through one blocker, if the net has them.
+    xray: Option<xray::Triples>,
     /// Those of the pawn pairs, if the net has them.
     pub(crate) pairs: Option<pairs::Pairs>,
     /// Those that feed the first layer.
@@ -371,7 +372,7 @@ impl Rows {
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         // Rows of a narrow build are not for a wide one, nor the reverse: a file with pawn pairs says so.
         let int = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        if !is_rows(b) || b[4] != 1 || b[5] != 0 && b[5] != EMBEDDED_NARROW {
+        if !is_rows(b) || b[4] != 1 || [15, 15 << 4].iter().any(|m| b[5] & m != 0 && b[5] & m != EMBEDDED_NARROW & m) {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
@@ -385,7 +386,10 @@ impl Rows {
                 return Err(format!("this engine was built without {what}, which the net has: build it with this net (make EVALFILE=...)"));
             }
         }
-        if has.pairs > 0 && pairs::ON && b[5] != EMBEDDED_NARROW {
+        if has.xray && b[5] >> 4 != EMBEDDED_NARROW >> 4 {
+            return Err("inputs through a blocker on another number of columns than this engine was built for: build it with this net (make EVALFILE=...)".into());
+        }
+        if has.pairs > 0 && pairs::ON && b[5] & 15 != EMBEDDED_NARROW & 15 {
             return Err("pawn pairs on another number of columns than this engine was built for: build it with this net (make EVALFILE=...)".into());
         }
         if !ON || cols != COLS {
@@ -396,6 +400,7 @@ impl Rows {
             return Err("relation rows: the checksum is not that of this net and these rows".into());
         }
         let b = &b[HEADER..];
+        let slot_ref = &slot;
         // Where each byte of a row comes from.
         let mut from = [0usize; COLS];
         for j in 0..COLS {
@@ -411,8 +416,8 @@ impl Rows {
         let rows = ROWS;
         // SAFETY: all-zero is valid.
         let more = if hot::JOINED { hot::ROWS } else { 0 };
-        let first_xray = has.xray.then_some(rows + more);
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((rows + more + has.before_pairs()) * COLS / 64) };
+        let first_xray = (has.xray && xray::JOINED).then_some(rows + more);
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((rows + more + if first_xray.is_some() { xray::ROWS } else { 0 }) * COLS / 64) };
         // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
         if hot::JOINED {
@@ -458,6 +463,11 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
+        let xray = match first_xray {
+            Some(first) => Some(xray::Triples::Joined(first)),
+            None if has.xray => Some(xray::Triples::narrow(&b[ROWS * COLS..][..xray::ROWS * COLS], slot_ref)?),
+            None => None,
+        };
         let (b, more) = if direct { b.split_at(ROWS * COLS) } else { (b, &[][..]) };
         if direct && !direct::ON {
             return Err("this engine was built without pawn pairs for the first layer, which the net has: build it with this net (make EVALFILE=...)".into());
@@ -470,7 +480,7 @@ impl Rows {
         } else {
             return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
         };
-        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray: first_xray, pairs, direct })
+        Ok(Rows { w, hot: hot::ON.then(|| Box::new(hot::Table::zero())), xray, pairs, direct })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -799,13 +809,15 @@ struct Lists {
     row: [[u32; ROOM]; 2],
     gone: usize,
     n: usize,
+    /// Those of triples that feed fewer columns, as the bytes in their own table.
+    through: xray::Narrow,
 }
 const LIST: usize = 8 * 64;
 const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0 })
+        Box::new(Lists { row: [[0; ROOM]; 2], gone: 0, n: 0, through: xray::Narrow::EMPTY })
     }
 }
 
@@ -903,9 +915,9 @@ impl State {
         let flip = [0, 1].map(|p| if mirror[p] { 7 } else { 0 } ^ if p == 1 { 56 } else { 0 });
         let l = &mut *self.lists;
         find(b, old, at, new, flip, l, rows);
-        if let (true, Some(first)) = (xray::ON, rows.xray) {
+        if let (true, Some(x)) = (xray::ON, &rows.xray) {
             xray::sliders(b, new);
-            xray::diff(rows, first, old, new, at, flip, l);
+            xray::diff(rows, x, old, new, at, flip, l);
         }
         if hot::ON {
             hot::facts(b, new);
@@ -929,8 +941,8 @@ impl State {
                 crate::cold_path();
                 let (sum, seen) = &mut self.entries[p][mirror[p] as usize];
                 differences(seen, new, flip, l, rows);
-                if let (true, Some(first)) = (xray::ON, rows.xray) {
-                    xray::diff(rows, first, seen, new, changed(seen, new), flip, l);
+                if let (true, Some(x)) = (xray::ON, &rows.xray) {
+                    xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
                 }
                 if hot::JOINED {
                     hot::join(seen, new, l);
@@ -955,7 +967,11 @@ impl Lists {
     unsafe fn apply(&self, rows: &Rows, p: usize, from: *const Extra, to: *mut Extra) {
         let (subs, adds) = self.row[p][..self.n].split_at(self.gone);
         // SAFETY: per the caller.
-        unsafe { rows.sum(from, to, Found { subs, adds }) }
+        unsafe { rows.sum(from, to, Found { subs, adds }) };
+        if let (true, false, Some(x)) = (xray::ON, xray::JOINED, &rows.xray) {
+            // SAFETY: as above.
+            unsafe { self.through.apply(x, p, to) };
+        }
     }
 
     /// Once the vector code has found the rows: starts loading those to add. Those to subtract were added not long ago:
@@ -1630,11 +1646,8 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
                 }
             }
         }
-        for i in rows.xray.iter().flat_map(|first| xray::by_walking(b, p).into_iter().map(move |i| first + i)) {
-            let src = *out;
-            let one = Found { subs: &[], adds: &[(i * COLS) as u32] };
-            // SAFETY: two valid sums.
-            unsafe { sum_plain::<COLS>(rows.w.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), one) };
+        if let Some(x) = &rows.xray {
+            x.add_by_walking(rows, b, p, out);
         }
         for a in 0..64 {
             let Some((c, k)) = at(a) else { continue };
@@ -1691,12 +1704,15 @@ pub(crate) mod tests {
 
     fn file_of(rows: usize, net: &[u8], value: impl Fn(usize, usize) -> i8) -> Vec<u8> {
         let mut b = MAGIC.to_vec();
-        b.extend([1, 0]);
+        let through = kinds(rows).is_some_and(|k| k.xray);
+        // As many columns as this build has for triples through a blocker.
+        b.extend([1, if through { EMBEDDED_NARROW & 15 << 4 } else { 0 }]);
+        let none = |r: usize, c: usize| through && (ROWS..ROWS + xray::ROWS).contains(&r) && c % (COLS / 2) >= xray::NEURONS;
         b.extend((COLS as u16).to_le_bytes());
         b.extend((rows as u32).to_le_bytes());
         b.extend([0; 4]);
         for r in 0..rows {
-            b.extend((0..COLS).map(|c| value(r, c) as u8));
+            b.extend((0..COLS).map(|c| if none(r, c) { 0 } else { value(r, c) as u8 }));
         }
         seal(&mut b, net);
         b

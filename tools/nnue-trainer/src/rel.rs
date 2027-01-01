@@ -21,7 +21,8 @@
 //! them for the triples (S, B, T): a bishop, rook or queen S, the first piece B
 //! on one of its rays and the next piece T behind B (docs/xray-inputs.md).
 //! Kings count as B and as T. A row is S's colour and kind, B's, T's and B's
-//! square: 2 x 3 x 12 x 12 x 64 = 55,296.
+//! square: 2 x 3 x 12 x 12 x 64 = 55,296. `--xray-cols N`: only on the first N
+//! of the relations' columns in each half.
 //!
 //! `--pawn-pairs` (with `--rel full --rel-width H/2`) puts
 //! the rows of the pawn pairs behind these (`pairs.rs`), on the
@@ -140,6 +141,18 @@ pub const XRAY: usize = 2 * 3 * 12 * 12 * 64;
 pub fn set_xray(on: bool) {
     XRAYS.store(on, Relaxed);
 }
+/// `--xray-cols N`: the triples feed only the first N of the columns of each half that relations feed (0: all).
+static XRAY_COLS: AtomicU32 = AtomicU32::new(0);
+pub fn set_xray_cols(n: usize) {
+    XRAY_COLS.store(n as u32, Relaxed);
+}
+/// Of the `half` relation columns in each half, how many the triples feed.
+pub fn xray_cols(half: usize) -> usize {
+    match XRAY_COLS.load(Relaxed) as usize {
+        0 => half,
+        n => n.min(half),
+    }
+}
 pub fn xray() -> bool {
     XRAYS.load(Relaxed)
 }
@@ -161,8 +174,10 @@ pub fn hot_base() -> usize {
 }
 /// Which of the `half` columns in each half row `f` feeds. The others start at zero and get no gradient.
 pub fn fed(f: usize, half: usize) -> std::ops::Range<usize> {
-    if f < pair_base() {
+    if f < FULL {
         0..half
+    } else if f < pair_base() {
+        0..xray_cols(half)
     } else if f < hot_base() {
         0..pairs::cols(half)
     } else if hot::opt().right {
@@ -207,17 +222,19 @@ pub struct Rels {
     pub f: [[u32; MAX]; 2],
     pub n: usize,
     pub cut: usize,
+    /// The first triple through a blocker.
+    pub tri: usize,
     /// The first hot row: on the left columns (before `cut`), and on the right ones (`--hot-side right`, at the end).
     pub hot: usize,
     pub hot2: usize,
 }
 impl Rels {
-    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, cut: 0, hot: 0, hot2: 0 };
+    pub const NONE: Rels = Rels { f: [[0; MAX]; 2], n: 0, tri: 0, cut: 0, hot: 0, hot2: 0 };
 }
 
 /// The relations of sample `s` (its record, mirrored if it says so), into `out`.
 pub fn fill(s: &Sample, out: &mut Rels) {
-    out.n = 0;
+    (out.n, out.tri) = (0, 0);
     if mode() != 0 {
         relations(s, out);
     }
@@ -289,6 +306,7 @@ fn relations(s: &Sample, out: &mut Rels) {
             }
         }
     }
+    out.tri = out.n;
     if !(full && xray()) {
         return;
     }
@@ -361,7 +379,7 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
     let hot = fed(hot_base(), wd / 2);
-    for (of, first, cols) in [(0..r.hot, 0, wd / 2), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + hot.start, hot.len())] {
+    for (of, first, cols) in [(0..r.tri, 0, wd / 2), (r.tri..r.hot, 0, xray_cols(wd / 2)), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + hot.start, hot.len())] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;

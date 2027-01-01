@@ -3,7 +3,7 @@
 (same evaluations: the time they take) or of random values (checks); with --xray N also rows for triples through one blocker, random up to N (0: zeros). Run from the
 repository root.
 
-    python3 scripts/diag/pawn-pairs/make_net.py OUT [--most N] [--set near|files|none] [--cols N] [--xray N] [--trainer]
+    python3 scripts/diag/pawn-pairs/make_net.py OUT [--most N] [--set near|files|none] [--cols N] [--xray N [--xray-cols N]] [--trainer]
 
 OUT is one file for EvalFile or `make EVALFILE=`; with --trainer the trainer's two files, OUT and OUT.rel."""
 import argparse, array, os, random, sys
@@ -19,6 +19,7 @@ ap.add_argument("--cols", type=int, default=256, help="how many of the 256 colum
 ap.add_argument("--set", choices=("near", "files", "none"), default="near")
 ap.add_argument("--trainer", action="store_true")
 ap.add_argument("--xray", type=int, metavar="N", help="rows for triples through one blocker, up to N")
+ap.add_argument("--xray-cols", type=int, default=256, help="how many of the relations' 256 columns of each half they have values on")
 a = ap.parse_args()
 net = open("net/nnue.bin", "rb").read()
 # The relations' alone: the embedded net may have been made here.
@@ -31,7 +32,7 @@ new = array.array("h", (unit * rng.randint(-a.most // unit, a.most // unit) if a
 if a.xray is not None:
     assert not a.direct
     few, size = random.Random(2), net_pack.XRAY_ROWS * 512
-    rel += array.array("h", (few.randint(-a.xray, a.xray) for _ in range(size)) if a.xray else bytes(2 * size)).tobytes()
+    rel += array.array("h", (few.randint(-a.xray, a.xray) if i % 256 < a.xray_cols else 0 for i in range(size)) if a.xray else bytes(2 * size)).tobytes()
 if not a.direct:
     rel += new
 if a.trainer:
@@ -46,4 +47,4 @@ if a.trainer:
         t[net_pack.DIRECT_AT : net_pack.DIRECT_AT + len(new)] = new
         open(a.out + ".thr", "wb").write(t)
 else:
-    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b"", 0 if a.direct else a.cols))
+    open(a.out, "wb").write(net + net_pack.rows_to_engine(rel, net, new if a.direct else b"", 256 if a.direct or a.set == "none" else a.cols, a.xray_cols))
