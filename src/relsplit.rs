@@ -69,17 +69,22 @@ pub(crate) fn run(cmd: &str, board: &mut Board, engine: &mut EngineState) {
             n.forget_relations();
         }
         let t = cpu_ns();
-        crate::search::handle_go(&format!("go depth {depth}"), board, engine);
+        crate::search::handle_go(&if depth > 1000 { format!("go nodes {depth}") } else { format!("go depth {depth}") }, board, engine);
         (cpu_ns() - t, engine.last_search_nodes)
     };
     let mut seed = std::process::id() as u64 * 2654435761 + 1;
     let trace = crate::env_var("RELTRACE").ok();
     let mut out = String::new();
+    // RELPOS: a file of positions in place of the bench ones, each searched for DEPTH nodes if that is above 1,000.
+    let fens: Vec<String> = match crate::env_var("RELPOS") {
+        Ok(f) => std::fs::read_to_string(f).unwrap().lines().map(String::from).collect(),
+        _ => crate::uci::BENCH_FENS.iter().map(|f| f.to_string()).collect(),
+    };
     unsafe {
         if trace.is_some() {
             TRACE = Some(Vec::new());
         }
-        for (i, fen) in crate::uci::BENCH_FENS.iter().enumerate() {
+        for (i, fen) in fens.iter().enumerate() {
             (V, MASK, MODE) = (0, !0, 1);
             TAPE.clear();
             if let Some(t) = &mut TRACE {

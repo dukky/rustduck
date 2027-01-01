@@ -326,11 +326,11 @@ impl Rows {
     /// Both must be valid; they may be the same.
     #[inline(always)]
     unsafe fn sum(&self, src: *const Extra, dst: *mut Extra, l: Found) {
-        let w = if matches!(crate::relsplit::v(), 1..=3) { self.zero.as_ptr() } else { self.w.as_ptr() } as *const u8;
+        let w = if matches!(crate::relsplit::v(), 1..=3 | 22) { self.zero.as_ptr() } else { self.w.as_ptr() } as *const u8;
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
         // SAFETY: the rows are `COLS` bytes each (`Lists`), and the CPU features are checked or the build's.
         unsafe {
-            if crate::relsplit::v() == 9 {
+            if matches!(crate::relsplit::v(), 9 | 23) {
                 return if crate::nnue::head::kernels::pw512() != 0 { sum4_512(self.four.as_ptr() as *const u8, src, dst, l) } else { sum4(self.four.as_ptr() as *const u8, src, dst, l) };
             }
             if crate::nnue::head::kernels::pw512() != 0 {
@@ -467,7 +467,7 @@ unsafe fn walk256<const FROM: usize, const N: usize>(w: *const u8, src: *const E
                 row!(r, _mm256_add_epi16)
             });
             each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
-        } else if crate::relsplit::v() == 20 && FROM < 11 {
+        } else if matches!(crate::relsplit::v(), 20 | 22) && FROM < 11 {
             each!(w, l.adds, r, {
                 if FROM == 0 {
                     _mm_prefetch::<_MM_HINT_T0>(r.add(192) as *const i8);
@@ -556,6 +556,7 @@ pub(crate) unsafe fn sum4(w: *const u8, src: *const Extra, dst: *mut Extra, l: F
     use std::arch::x86_64::*;
     unsafe {
         let (mut a, mut s, mut src) = (l.adds, l.subs, src);
+        let steps = crate::relsplit::v() == 23;
         loop {
             // At most 15 a turn: then the sums fit a byte.
             let na = a.len().min(15);
@@ -580,6 +581,10 @@ pub(crate) unsafe fn sum4(w: *const u8, src: *const Extra, dst: *mut Extra, l: F
                     let (mut p, end) = (list.as_ptr(), list.as_ptr().add(list.len()));
                     while p != end {
                         let r = w.add((*p & crate::relsplit::MASK) as usize / 2);
+                        if o == 0 && add && steps {
+                            _mm_prefetch::<_MM_HINT_T0>(r.add(128) as *const i8);
+                            _mm_prefetch::<_MM_HINT_T0>(r.add(192) as *const i8);
+                        }
                         if add { row!(r, _mm256_add_epi8) } else { row!(r, _mm256_sub_epi8) }
                         p = p.add(1);
                         std::arch::asm!("/* {0} */", inout(reg) p, options(pure, nomem, nostack, preserves_flags));
@@ -697,8 +702,8 @@ pub(crate) fn check4() {
 #[inline(always)]
 fn hint(w: *const u8, four: *const u8, at: usize) {
     #[cfg(target_arch = "x86_64")]
-    if crate::relsplit::v() == 9 {
-        for i in 0..4 {
+    if matches!(crate::relsplit::v(), 9 | 23) {
+        for i in 0..if crate::relsplit::v() == 23 { 2 } else { 4 } {
             // SAFETY: a hint.
             unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(four.wrapping_add(at / 2 + 64 * i) as *const i8) };
         }
@@ -712,7 +717,7 @@ fn hint(w: *const u8, four: *const u8, at: usize) {
             unsafe {
                 if crate::relsplit::v() == 14 {
                     std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T1 }>(w.wrapping_add(at + 64 * i) as *const i8)
-                } else if i < if matches!(crate::relsplit::v(), 18 | 20 | 21) { 3 } else { 4 } {
+                } else if i < if matches!(crate::relsplit::v(), 18 | 20 | 21 | 22) { 3 } else { 4 } {
                     std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(w.wrapping_add(at + 64 * i) as *const i8)
                 }
             };
@@ -990,7 +995,7 @@ impl Lists {
             return;
         }
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
-        let w = if matches!(crate::relsplit::v(), 1..=3) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
+        let w = if matches!(crate::relsplit::v(), 1..=3 | 22) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
         let mask = unsafe { crate::relsplit::MASK };
         for row in &self.row {
             row[self.gone..self.n].iter().for_each(|&at| hint(w, rows.four.as_ptr() as *const u8, (at & mask) as usize));
@@ -1329,7 +1334,7 @@ impl Changes {
         assert!(n <= LIST);
         // Black sees the other colour, and the board turned.
         let seen = [flip[0], flip[1] | 8 << 6];
-        let w = if matches!(crate::relsplit::v(), 1..=3) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
+        let w = if matches!(crate::relsplit::v(), 1..=3 | 22) { rows.zero.as_ptr() } else { rows.w.as_ptr() } as *const u8;
         let mask = unsafe { crate::relsplit::MASK };
         let no = crate::relsplit::v() == 8;
         // SAFETY: the first `self.n` entries were written, and entry `self.n` is written here, `self.n` being at most 64. A
