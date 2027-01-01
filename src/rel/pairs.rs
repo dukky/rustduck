@@ -93,6 +93,11 @@ const fn count(all: bool) -> usize {
 /// Pairs of the sets `near` and `files`.
 pub(super) const PAIRS: [usize; 2] = [count(false), count(true)];
 
+/// The pairs of a set, in the order of the file: ascending by the smaller of the two pawns, then by the other.
+pub(super) fn numbered(all: bool) -> Vec<(usize, usize)> {
+    (0..PAWNS).flat_map(|a| (a + 1..PAWNS).filter(move |&b| counts(a, b, all)).map(move |b| (a, b))).collect()
+}
+
 /// The set of a file with `rows` rows behind those of the relations: 0 `near`, 1 `files`.
 pub(super) const fn set_of(rows: usize) -> Option<usize> {
     if rows == PAIRS[0] {
@@ -101,6 +106,45 @@ pub(super) const fn set_of(rows: usize) -> Option<usize> {
         Some(1)
     } else {
         None
+    }
+}
+
+/// Where the rows are kept: for the smaller pawn of a pair, 18 places for the other one of its own colour and, if it is one
+/// of our own, 33 for the enemy's; most of them empty. Worked out, not looked up: a table of the numbers was hardly ever
+/// near, and a new structure waited for it pawn by pawn.
+pub(super) const PLACES: usize = 48 * 51 + 48 * 18;
+/// The place of two pawns of one colour, `a` and `b` their squares less 8 in either order.
+#[inline(always)]
+pub(super) const fn place_same(a: usize, b: usize, own: bool) -> usize {
+    let (lo, d) = if a < b { (a, b - a + 1) } else { (b, a - b + 1) };
+    // Ranks apart and files apart, -1 to 1.
+    (if own { lo * 51 } else { 48 * 51 + lo * 18 }) + (d >> 3) * 3 + (d & 7)
+}
+/// Of one of our own at `a` and an enemy one at `b`.
+#[inline(always)]
+pub(super) const fn place_cross(a: usize, b: usize) -> usize {
+    let d = b + 41 - a;
+    a * 51 + 18 + (d >> 3) * 3 + (d & 7)
+}
+/// Of pair `a` < `b`.
+pub(super) const fn place_of(a: usize, b: usize) -> usize {
+    if a < 48 && b >= 48 { place_cross(a, b - 48) } else { place_same(a % 48, b % 48, a < 48) }
+}
+
+/// The squares with which a pawn of colour `c` on `s` makes pairs: for pawns of its own colour, or of the other (`cross`).
+#[inline(always)]
+pub(super) const fn partners(s: usize, c: usize, cross: bool, all: bool) -> u64 {
+    let (file, r) = (0x0101_0101_0101_0101u64 << (s & 7), s & 56);
+    let beside = (file & super::NOT_A) >> 1 | (file & super::NOT_H) << 1;
+    if all {
+        file | beside
+    } else if !cross {
+        // At most two ranks apart.
+        file | beside & ((0xFF_FFFF_FFFFu128 << r) >> 16) as u64
+    } else if c == 0 {
+        (file | beside) & (!0 << 8) << r
+    } else {
+        (file | beside) & !(!0 << r)
     }
 }
 
@@ -131,13 +175,10 @@ impl Lists {
 
 #[derive(Clone)]
 pub(crate) struct Pairs {
-    /// The rows, `WIDTH` bytes each, for the lanes of a `Part` in order, each at its `place`.
+    /// The rows by `place_of`, `WIDTH` bytes each, for the lanes of a `Part` in order, each at its `place`.
     w: HugeBuf<Line>,
-    /// Number of each pair, in either order: ascending by the smaller of its two pawns, then by the other.
-    row: Box<[[u16; PAWNS]; PAWNS]>,
-    /// By square: those of the pawns of its colour that it makes pairs with; a white pawn's black ones; a black one's
-    /// white ones.
-    near: [[u64; 64]; 3],
+    /// Whether the set is `files`.
+    files: bool,
 }
 
 impl Pairs {
@@ -145,26 +186,8 @@ impl Pairs {
     /// engine's order.
     pub(super) fn from_bytes(b: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         let files = set_of(b.len() / COLS).ok_or("pawn pairs: not as many rows as any set has")? == 1;
-        // As White sees them.
-        let near = std::array::from_fn(|k| {
-            std::array::from_fn(|s| {
-                let on = |t: &usize| match k {
-                    _ if !(8..56).contains(&s) => false,
-                    0 => counts(s.min(*t) - 8, s.max(*t) - 8, files),
-                    1 => counts(s - 8, t - 8 + 48, files),
-                    _ => counts(t - 8, s - 8 + 48, files),
-                };
-                (8..56).filter(on).fold(0u64, |m, t| m | 1 << t)
-            })
-        });
-        let (mut row, mut n) = (Box::new([[0u16; PAWNS]; PAWNS]), 0);
-        for x in 0..PAWNS {
-            for y in (x + 1..PAWNS).filter(|&y| counts(x, y, files)) {
-                (row[x][y], row[y][x]) = (n as u16, n as u16);
-                n += 1;
-            }
-        }
-        assert_eq!(n * COLS, b.len());
+        let pairs = numbered(files);
+        assert_eq!(pairs.len() * COLS, b.len());
         if b.iter().any(|&x| x as i8 == i8::MIN) {
             return Err("pawn pairs: a value beyond -127 to 127".into());
         }
@@ -178,10 +201,11 @@ impl Pairs {
             *to = Part::at(l).map(place);
         }
         // SAFETY: all-zero is valid.
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(n * WIDTH / 64) };
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(PLACES * WIDTH / 64) };
         // SAFETY: as many bytes were allocated.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, n * WIDTH) };
-        for (src, dst) in b.chunks_exact(COLS).zip(bytes.chunks_exact_mut(WIDTH)) {
+        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, PLACES * WIDTH) };
+        for (src, &(x, y)) in b.chunks_exact(COLS).zip(&pairs) {
+            let dst = &mut bytes[place_of(x, y) * WIDTH..][..WIDTH];
             for (&x, &p) in src.iter().zip(&to) {
                 match p {
                     Some(p) => dst[p] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 },
@@ -190,27 +214,27 @@ impl Pairs {
                 }
             }
         }
-        Ok(Pairs { w, row, near })
+        Ok(Pairs { w, files })
     }
 
     /// The pairs that go and come when the pawns `before` become those of `after`, into `l`, their rows on the way from
     /// memory; each side's squares mirrored by its `flips` (0 or 7).
     fn find(&self, before: &Pawns, after: &Pawns, flips: [u8; 2], l: &mut Lists) {
         let turn = [flips[0] as usize, flips[1] as usize ^ 56];
-        let code = |side: usize, c: usize, s: usize| (s ^ turn[side]) - 8 + if c == side { 0 } else { 48 };
         let w = self.w.as_ptr() as *const u8;
         let mut now = *before;
         let list = &mut l.row;
         // A pair counts for both sides or for neither, so it is looked for once.
         let mut pairs = |now: &Pawns, c: usize, s: usize, list_of: usize, mut n: usize| {
-            let of = [0, 1].map(|side| &self.row[code(side, c, s)]);
+            let me = [0, 1].map(|side| (s ^ turn[side]) - 8);
             for (d, pawns) in now.iter().enumerate() {
-                let mut m = pawns & self.near[if c == d { 0 } else { 1 + c }][s];
+                let mut m = pawns & partners(s, c, c != d, self.files);
                 while m != 0 {
                     let t = m.trailing_zeros() as usize;
                     m &= m - 1;
                     for side in 0..2 {
-                        let at = of[side][code(side, d, t)] as usize * WIDTH;
+                        let (a, b) = (me[side], (t ^ turn[side]) - 8);
+                        let at = WIDTH * if c == d { place_same(a, b, c == side) } else if c == side { place_cross(a, b) } else { place_cross(b, a) };
                         request::<WIDTH>(w.wrapping_add(at));
                         list[side][list_of][n] = at as u32;
                     }
@@ -260,10 +284,12 @@ impl Pairs {
         let p = pawns(&b.bb);
         let on: Vec<(usize, usize)> = (0..128).filter(|x| p[x / 64] >> (x % 64) & 1 == 1).map(|x| (x / 64, x % 64)).collect();
         let code = |(c, s): (usize, usize)| (s ^ turn) - 8 + if c == persp { 0 } else { 48 };
+        let all = numbered(self.files);
         let mut v = Vec::new();
         for (i, &x) in on.iter().enumerate() {
-            for &y in on[..i].iter().filter(|y| self.near[if x.0 == y.0 { 0 } else { 1 + x.0 }][x.1] >> y.1 & 1 == 1) {
-                v.push(self.row[code(x)][code(y)] as usize);
+            for &y in on[..i].iter().filter(|y| partners(x.1, x.0, x.0 != y.0, self.files) >> y.1 & 1 == 1) {
+                let (x, y) = (code(x), code(y));
+                v.push(all.iter().position(|p| *p == (x.min(y), x.max(y))).unwrap());
             }
         }
         v
@@ -282,6 +308,7 @@ const KEPT: usize = 4096;
 /// How many of the structures used last are looked at for a start: the best of 16 is 5.9 rows away on average, the last
 /// one 8.2.
 const RECENT: usize = 16;
+const GONE: usize = usize::MAX;
 
 /// The sums of the pawn structures seen lately.
 pub(crate) struct Cache {
@@ -289,7 +316,7 @@ pub(crate) struct Cache {
     keys: Box<[Key]>,
     /// The sums of its pairs, by side. Both are empty for a net without pawn pairs.
     sums: HugeBuf<[Part; 2]>,
-    /// The structures used last, each change in the place of the oldest, and their entries (which may hold others by now).
+    /// The structures used last, each change in the place of the oldest, and their entries (`GONE` once they hold others).
     recent: [(Key, usize); RECENT],
     next: usize,
     /// The rows that make the sums of the last structure asked for from those of entry `from` (none: from nothing), if
@@ -371,14 +398,19 @@ impl Cache {
     fn work_out(&mut self, rows: &Pairs, key: Key, at: usize) {
         let p = &key.pawns;
         let changes = |old: &Pawns| (old[0] ^ p[0]).count_ones() + (old[1] ^ p[1]).count_ones();
-        let (mut from, mut least) = (None, changes(&[0; 2]));
+        let (mut from, mut before, mut least) = (None, [0; 2], changes(&[0; 2]));
         for (old, i) in &self.recent {
             let n = changes(&old.pawns);
-            if n < least && old.flips == key.flips && self.keys[*i] == *old {
-                (from, least) = (Some(*i), n);
+            if n < least && old.flips == key.flips && *i != GONE {
+                (from, before, least) = (Some(*i), old.pawns, n);
             }
         }
-        let before = from.map_or([0; 2], |i| self.keys[i].pawns);
+        // Entry `at` is about to hold another.
+        for (_, i) in &mut self.recent {
+            if *i == at {
+                *i = GONE;
+            }
+        }
         rows.find(&before, p, key.flips, &mut self.lists);
         (self.from, self.open, self.keys[at]) = (from, true, key);
     }
@@ -495,6 +527,27 @@ pub(crate) mod tests {
         assert_eq!((PAIRS, set_of(0), set_of(906), set_of(1488)), ([906, 1488], None, Some(0), Some(1)));
         for files in [false, true] {
             assert_eq!(listed(files).len(), PAIRS[files as usize]);
+        }
+    }
+
+    /// The arithmetic that updates use against `counts`, and no two pairs in one place.
+    #[test]
+    fn places_and_partners() {
+        for all in [false, true] {
+            let mut seen = vec![false; PLACES];
+            for (a, b) in numbered(all) {
+                assert!(!std::mem::replace(&mut seen[place_of(a, b)], true), "{a} {b}");
+            }
+            for s in 8..56usize {
+                for t in (8..56usize).filter(|&t| t != s) {
+                    for c in 0..2 {
+                        assert_eq!(partners(s, c, false, all) >> t & 1 == 1, counts(s.min(t) - 8, s.max(t) - 8, all), "{s} {t}");
+                        // As White sees them: its pawn is the smaller number.
+                        let (white, black) = if c == 0 { (s, t) } else { (t, s) };
+                        assert_eq!(partners(s, c, true, all) >> t & 1 == 1, counts(white - 8, black - 8 + 48, all), "{s} {t} {c}");
+                    }
+                }
+            }
         }
     }
 

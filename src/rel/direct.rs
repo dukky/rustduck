@@ -8,7 +8,7 @@
 //! In the file they follow the relation rows: i16, little-endian, in 1/8192 (multiples of 1/64), in the order of the pairs, those for
 //! kings on the same half first.
 
-use super::pairs::{counts, Pawns, PAWNS};
+use super::pairs::{numbered, partners, place_cross, place_of, place_same, Pawns, PLACES};
 use crate::nnue::head::{H1, HEAD_Q};
 
 const PAIRS: usize = super::pairs::PAIRS[0];
@@ -36,30 +36,19 @@ struct Entry {
 
 #[derive(Clone)]
 pub(crate) struct Direct {
-    /// `[own half is the other king's or not][pair]`.
-    rows: Box<[[Sum; PAIRS]; 2]>,
-    /// Number of each pair, in either order, and by pawn those it makes pairs with, as squares of its own colour and of
-    /// the other.
-    row: Box<[[u16; PAWNS]; PAWNS]>,
-    near: [[u64; 2]; PAWNS],
+    /// `[own half is the other king's or not]`, by `place_of`.
+    rows: Box<[[Sum; PLACES]; 2]>,
 }
 
 impl Direct {
     pub(super) fn from_bytes(b: &[u8]) -> Self {
         assert_eq!(b.len(), BYTES);
-        let mut d = Direct { rows: vec![[[0; H1]; PAIRS]; 2].try_into().unwrap(), row: Box::new([[0; PAWNS]; PAWNS]), near: [[0; 2]; PAWNS] };
+        let mut d = Direct { rows: vec![[[0; H1]; PLACES]; 2].try_into().unwrap() };
+        let pairs = numbered(false);
         for (i, x) in b.chunks_exact(2).enumerate() {
             let x = i16::from_le_bytes([x[0], x[1]]) as f32 / HEAD_Q * 64.0;
-            d.rows[i / H1 / PAIRS][i / H1 % PAIRS][i % H1] = x.round() as i16;
-        }
-        let mut n = 0;
-        for a in 0..PAWNS {
-            for b in (a + 1..PAWNS).filter(|&b| counts(a, b, false)) {
-                (d.row[a][b], d.row[b][a]) = (n, n);
-                n += 1;
-                d.near[a][b / 48] |= 1 << (b % 48 + 8);
-                d.near[b][a / 48] |= 1 << (a % 48 + 8);
-            }
+            let (a, b) = pairs[i / H1 % PAIRS];
+            d.rows[i / H1 / PAIRS][place_of(a, b)][i % H1] = x.round() as i16;
         }
         d
     }
@@ -72,14 +61,15 @@ impl Direct {
             for c in 0..2 {
                 let mut m = set[c] & !(if away { now } else { was })[c];
                 while m != 0 {
-                    let a = m.trailing_zeros() as usize - 8 + 48 * c;
+                    let a = m.trailing_zeros() as usize;
                     if away {
                         left[c] ^= m & m.wrapping_neg();
                     }
                     for o in 0..2 {
-                        let mut x = left[o] & self.near[a][o];
+                        let mut x = left[o] & partners(a, c, c != o, false);
                         while x != 0 {
-                            let r = &rows[self.row[a][x.trailing_zeros() as usize - 8 + 48 * o] as usize];
+                            let (a, b) = (a - 8, x.trailing_zeros() as usize - 8);
+                            let r = &rows[if c == o { place_same(a, b, c == 0) } else if c == 0 { place_cross(a, b) } else { place_cross(b, a) }];
                             for (s, &r) in sum.iter_mut().zip(r) {
                                 *s = if away { s.wrapping_sub(r) } else { s.wrapping_add(r) };
                             }
@@ -174,7 +164,8 @@ pub(crate) fn from_scratch(d: &Direct, b: &crate::Board) -> Sum {
     let flips = [0, 1].map(|p| if b.bb.pieces[p][5].trailing_zeros() & 7 >= 4 { 7 } else { 0 });
     let mut sum: Sum = [0; H1];
     for r in super::pairs::tests::defined(b, b.side_to_move, false) {
-        for (s, &r) in sum.iter_mut().zip(&d.rows[(flips[0] != flips[1]) as usize][r]) {
+        let (x, y) = numbered(false)[r];
+        for (s, &r) in sum.iter_mut().zip(&d.rows[(flips[0] != flips[1]) as usize][place_of(x, y)]) {
             *s = s.wrapping_add(r);
         }
     }
