@@ -1,0 +1,1 @@
+pieces-s2 2 --rel-width 512 --pawn-pairs near --pair-cols 64 --hot files,king,mob,loose --hot-side right
