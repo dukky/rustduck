@@ -19,8 +19,8 @@ for f in sorted(glob.glob('gen.[0-9]')):
             if not quiet(q[1], q[3]): continue
             t = q[0] if q[0] != 'fam' else 'in' if q[6] >= .03 else 'out' if q[6] <= -.01 else 'mid'; P[t].append((q[1], q[2], r['i']))
 for t in P: P[t] = [P[t][i] for i in g.permutation(len(P[t]))]
-print(nm, 'mistakes to teach from; quiet rows', {t: len(x) for t, x in P.items()}); own = int(U * SH); base = P['ord'][:U - own]; rest = P['ord'][U - own:]
-A = {'ordinary': base + rest[:own], 'families, twins': base + P['in'][:own // 2] + P['out'][:own - own // 2], 'families, no twins': base + P['in'][-own:], 'single mistakes': base + P['sgl'][:own // 10], 'disagreement': base + P['dis'][:own], 'ordinary, 4 times': P['ord'][:4 * U]}
+print('U', U, 'share', SH, 'most ordinary rows are %.2f times U;' % (min(4 * U, len(P['ord'])) / U), nm, 'mistakes to teach from; quiet rows', {t: len(x) for t, x in P.items()}); own = int(U * SH); base = P['ord'][:U - own]; rest = P['ord'][U - own:]
+A = {'ordinary': base + rest[:own], 'families, twins': base + P['in'][:own // 2] + P['out'][:own - own // 2], 'families, no twins': base + P['in'][-own:], 'single mistakes': base + P['sgl'][:own // 10], 'disagreement': base + P['dis'][:own], 'ordinary, all or 4 x': P['ord'][:4 * U]}
 A['shuffled labels'] = A['families, twins']
 # ---- tests
 POS = {int(l.split('\t')[0]): l.rstrip('\n').split('\t') for l in open('mist/pos.tsv')}; T = []   # (set, board, truth for the side to move, game group, pair id)
