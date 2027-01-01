@@ -1,0 +1,337 @@
+57437 children, scale of logits for the judges 1.32
+46042 quiet children
+
+== judges: mean error x 10,000 (each seed)
+  events    1/1  weight 0.1    433.71   432.51 432.67 435.94
+  events    1/1  weight 0.3    435.12   434.76 435.05 435.56
+  events    1/1  weight 1.0    440.16   440.01 442.50 437.95
+  events    1/1  weight 3.0    447.09   446.12 450.12 445.01
+  events    1/4  weight 3.0    562.57   561.25 560.75 565.70
+  events    1/16 weight 3.0    666.45   665.59 669.21 664.56
+  plbits    1/1  weight 1.0    463.11   461.23 462.34 465.77
+  plscore   1/1  weight 0.0    456.96   455.60 454.93 460.35
+  ppbits    1/1  weight 0.3    456.15   456.57 451.29 460.57
+  ppbits    1/1  weight 1.0    466.69   465.55 465.51 469.02
+  ppbits    1/4  weight 0.3    587.44   584.64 590.45 587.22
+  ppbits    1/4  weight 1.0    598.84   594.77 598.01 603.73
+  ppbits    1/16 weight 0.3    709.39   707.02 711.94 709.22
+  ppbits    1/16 weight 1.0    712.92   722.55 715.48 700.72
+  ppscore   1/1  weight 0.0    445.60   440.42 446.06 450.33
+  ppscore   1/4  weight 0.0    579.12   572.95 582.47 581.94
+  ppscore   1/16 weight 0.0    729.20   725.43 743.80 718.37
+  ppshuf    1/1  weight 0.3    446.37   447.02 444.96 447.12
+  ppshuf    1/1  weight 1.0    446.36   447.50 444.78 446.81
+  ppshuf    1/4  weight 0.3    579.09   569.61 586.40 581.25
+  ppshuf    1/4  weight 1.0    574.97   577.50 574.41 572.99
+  ppshuf    1/16 weight 0.3    716.63   717.44 721.42 711.03
+  ppshuf    1/16 weight 1.0    715.57   724.24 712.08 710.38
+  present   1/1  weight 0.1    434.14   431.96 433.90 436.55
+  present   1/1  weight 0.3    438.70   441.92 437.79 436.39
+  present   1/1  weight 1.0    450.33   449.46 451.58 449.95
+  present   1/4  weight 1.0    569.74   567.69 566.93 574.61
+  present   1/16 weight 1.0    674.78   673.36 675.94 675.04
+  score     1/1  weight 0.0    434.92   431.35 439.22 434.21
+  score     1/4  weight 0.0    569.77   568.95 570.66 569.71
+  score     1/16 weight 0.0    720.63   713.34 725.64 722.91
+  shuffled  1/1  weight 0.1    433.43   432.56 432.39 435.34
+  shuffled  1/1  weight 0.3    435.41   436.87 437.93 431.44
+  shuffled  1/1  weight 1.0    438.98   439.74 436.38 440.83
+  shuffled  1/1  weight 3.0    442.45   442.20 442.10 443.04
+  shuffled  1/4  weight 3.0    556.16   555.62 550.82 562.05
+  shuffled  1/16 weight 3.0    668.53   669.74 669.13 666.73
+  weight taken: events:1/16:3.0 events:1/4:3.0 events:1/1:0.3 shuffled:1/16:3.0 shuffled:1/4:3.0 shuffled:1/1:0.1 present:1/16:1.0 present:1/4:1.0 present:1/1:0.1 plbits:1/1:1.0 ppbits:1/16:0.3 ppbits:1/4:0.3 ppbits:1/1:0.3 ppshuf:1/16:1.0 ppshuf:1/4:1.0 ppshuf:1/1:0.3
+  score, 1/4 to all (two doublings): +23.67% [+22.81, +24.53]
+  score, 1/16 to 1/4 (two doublings): +20.93% [+20.04, +21.81]
+  1/16 events over score: +7.52% [+6.80, +8.22]
+  1/16 events over shuffled: +0.31% [-0.06, +0.68]
+  1/16 events over present: +1.23% [+0.70, +1.79]
+  1/16 present over score: +6.36% [+5.64, +7.06]
+  1/16 shuffled over score: +7.23% [+6.52, +7.94]
+  1/16 ppbits over ppscore: +2.72% [+2.14, +3.28]
+  1/16 ppbits over ppshuf: +0.86% [+0.34, +1.39]
+  1/16 ppshuf over ppscore: +1.87% [+1.24, +2.48]
+  1/4 events over score: +1.26% [+0.49, +2.03]
+  1/4 events over shuffled: -1.15% [-1.68, -0.60]
+  1/4 events over present: +1.26% [+0.70, +1.84]
+  1/4 present over score: +0.01% [-0.81, +0.79]
+  1/4 shuffled over score: +2.39% [+1.70, +3.02]
+  1/4 ppbits over ppscore: -1.44% [-2.16, -0.71]
+  1/4 ppbits over ppshuf: -2.17% [-2.86, -1.47]
+  1/4 ppshuf over ppscore: +0.72% [+0.07, +1.38]
+  1/1 events over score: -0.05% [-0.62, +0.56]
+  1/1 events over shuffled: -0.39% [-0.91, +0.15]
+  1/1 events over present: -0.23% [-0.76, +0.29]
+  1/1 present over score: +0.18% [-0.35, +0.74]
+  1/1 shuffled over score: +0.34% [-0.15, +0.85]
+  1/1 plbits over plscore: -1.35% [-2.06, -0.66]
+  1/1 ppbits over ppscore: -2.37% [-3.03, -1.73]
+  1/1 ppbits over ppshuf: -2.19% [-2.86, -1.54]
+  1/1 ppshuf over ppscore: -0.17% [-0.69, +0.35]
+
+== quiet: mean error x 10,000 (each seed)
+  events    1/1  weight 0.1    366.02   366.74 363.69 367.63
+  events    1/1  weight 0.3    367.46   366.35 367.10 368.94
+  events    1/1  weight 1.0    370.81   370.92 372.83 368.69
+  events    1/1  weight 3.0    377.00   375.66 380.13 375.21
+  events    1/4  weight 3.0    486.46   483.91 484.59 490.89
+  events    1/16 weight 3.0    608.19   614.52 609.32 600.73
+  plbits    1/1  weight 1.0    392.62   391.16 391.61 395.09
+  plscore   1/1  weight 0.0    389.51   389.58 387.29 391.66
+  ppbits    1/1  weight 0.3    395.92   396.24 391.86 399.67
+  ppbits    1/1  weight 1.0    404.28   402.50 403.61 406.72
+  ppbits    1/4  weight 0.3    525.01   521.94 529.13 523.97
+  ppbits    1/4  weight 1.0    538.44   535.10 537.52 542.70
+  ppbits    1/16 weight 0.3    661.74   659.88 664.47 660.86
+  ppbits    1/16 weight 1.0    665.89   674.85 670.20 652.62
+  ppscore   1/1  weight 0.0    387.54   383.71 387.71 391.21
+  ppscore   1/4  weight 0.0    519.68   513.01 524.29 521.75
+  ppscore   1/16 weight 0.0    681.01   676.91 694.99 671.11
+  ppshuf    1/1  weight 0.3    388.32   390.93 385.17 388.87
+  ppshuf    1/1  weight 1.0    386.92   388.29 384.02 388.46
+  ppshuf    1/4  weight 0.3    516.99   510.72 521.30 518.95
+  ppshuf    1/4  weight 1.0    512.01   511.45 512.83 511.76
+  ppshuf    1/16 weight 0.3    666.90   667.26 672.81 660.63
+  ppshuf    1/16 weight 1.0    664.12   676.27 658.84 657.23
+  present   1/1  weight 0.1    366.95   365.61 365.73 369.52
+  present   1/1  weight 0.3    370.64   373.56 369.43 368.95
+  present   1/1  weight 1.0    380.77   379.96 381.66 380.67
+  present   1/4  weight 1.0    494.37   489.52 492.44 501.15
+  present   1/16 weight 1.0    611.56   611.66 616.79 606.24
+  score     1/1  weight 0.0    367.76   365.92 371.15 366.22
+  score     1/4  weight 0.0    498.76   498.74 498.66 498.86
+  score     1/16 weight 0.0    663.41   659.58 666.81 663.84
+  shuffled  1/1  weight 0.1    365.57   365.87 363.09 367.76
+  shuffled  1/1  weight 0.3    368.38   369.35 369.42 366.35
+  shuffled  1/1  weight 1.0    370.38   371.59 366.95 372.61
+  shuffled  1/1  weight 3.0    373.61   374.03 372.91 373.89
+  shuffled  1/4  weight 3.0    482.37   479.95 479.96 487.20
+  shuffled  1/16 weight 3.0    606.55   604.45 610.39 604.81
+  weight taken: events:1/16:3.0 events:1/4:3.0 events:1/1:0.3 shuffled:1/16:3.0 shuffled:1/4:3.0 shuffled:1/1:0.1 present:1/16:1.0 present:1/4:1.0 present:1/1:0.1 plbits:1/1:1.0 ppbits:1/16:0.3 ppbits:1/4:0.3 ppbits:1/1:0.3 ppshuf:1/16:1.0 ppshuf:1/4:1.0 ppshuf:1/1:0.3
+  score, 1/4 to all (two doublings): +26.26% [+25.28, +27.23]
+  score, 1/16 to 1/4 (two doublings): +24.82% [+23.85, +25.72]
+  1/16 events over score: +8.32% [+7.53, +9.12]
+  1/16 events over shuffled: -0.27% [-0.69, +0.15]
+  1/16 events over present: +0.55% [-0.10, +1.20]
+  1/16 present over score: +7.82% [+7.04, +8.63]
+  1/16 shuffled over score: +8.57% [+7.80, +9.36]
+  1/16 ppbits over ppscore: +2.83% [+2.20, +3.49]
+  1/16 ppbits over ppshuf: +0.36% [-0.25, +0.95]
+  1/16 ppshuf over ppscore: +2.48% [+1.78, +3.20]
+  1/4 events over score: +2.46% [+1.57, +3.37]
+  1/4 events over shuffled: -0.85% [-1.51, -0.18]
+  1/4 events over present: +1.60% [+0.89, +2.33]
+  1/4 present over score: +0.88% [-0.05, +1.84]
+  1/4 shuffled over score: +3.29% [+2.51, +4.09]
+  1/4 ppbits over ppscore: -1.03% [-1.90, -0.17]
+  1/4 ppbits over ppshuf: -2.54% [-3.35, -1.74]
+  1/4 ppshuf over ppscore: +1.48% [+0.68, +2.24]
+  1/1 events over score: +0.08% [-0.63, +0.78]
+  1/1 events over shuffled: -0.52% [-1.15, +0.14]
+  1/1 events over present: -0.14% [-0.77, +0.50]
+  1/1 present over score: +0.22% [-0.40, +0.88]
+  1/1 shuffled over score: +0.60% [-0.03, +1.23]
+  1/1 plbits over plscore: -0.80% [-1.62, +0.06]
+  1/1 ppbits over ppscore: -2.16% [-2.94, -1.36]
+  1/1 ppbits over ppshuf: -1.96% [-2.80, -1.13]
+  1/1 ppshuf over ppscore: -0.20% [-0.84, +0.45]
+
+== own: mean error x 10,000 (each seed)
+  events    1/1  weight 0.1    306.06   305.16 305.22 307.80
+  events    1/1  weight 0.3    306.80   306.54 306.87 306.99
+  events    1/1  weight 1.0    310.28   310.35 311.66 308.84
+  events    1/1  weight 3.0    315.47   314.42 317.25 314.74
+  events    1/4  weight 3.0    395.86   395.68 392.69 399.20
+  events    1/16 weight 3.0    468.70   467.34 471.20 467.55
+  plbits    1/1  weight 1.0    337.11   335.58 336.59 339.18
+  plscore   1/1  weight 0.0    332.90   331.85 331.64 335.22
+  ppbits    1/1  weight 0.3    326.66   326.55 323.88 329.55
+  ppbits    1/1  weight 1.0    335.52   333.92 334.85 337.80
+  ppbits    1/4  weight 0.3    426.78   424.18 427.40 428.76
+  ppbits    1/4  weight 1.0    438.69   436.34 437.17 442.56
+  ppbits    1/16 weight 0.3    525.38   525.33 526.71 524.11
+  ppbits    1/16 weight 1.0    533.36   536.08 533.95 530.06
+  ppscore   1/1  weight 0.0    317.48   313.85 317.30 321.29
+  ppscore   1/4  weight 0.0    418.39   414.92 419.96 420.28
+  ppscore   1/16 weight 0.0    535.52   535.50 542.15 528.91
+  ppshuf    1/1  weight 0.3    318.27   319.17 317.19 318.45
+  ppshuf    1/1  weight 1.0    318.21   318.63 317.64 318.36
+  ppshuf    1/4  weight 0.3    418.27   413.80 421.55 419.46
+  ppshuf    1/4  weight 1.0    414.78   415.50 413.18 415.65
+  ppshuf    1/16 weight 0.3    527.03   529.01 529.72 522.35
+  ppshuf    1/16 weight 1.0    525.01   531.17 522.48 521.40
+  present   1/1  weight 0.1    305.95   304.42 305.84 307.59
+  present   1/1  weight 0.3    309.29   311.62 308.32 307.92
+  present   1/1  weight 1.0    317.38   316.62 318.15 317.36
+  present   1/4  weight 1.0    399.88   398.60 397.26 403.77
+  present   1/16 weight 1.0    474.90   472.54 475.88 476.28
+  score     1/1  weight 0.0    306.61   303.75 309.81 306.28
+  score     1/4  weight 0.0    400.29   400.71 398.54 401.64
+  score     1/16 weight 0.0    507.29   501.16 510.80 509.92
+  shuffled  1/1  weight 0.1    305.78   305.18 304.76 307.40
+  shuffled  1/1  weight 0.3    307.09   308.43 308.72 304.14
+  shuffled  1/1  weight 1.0    309.13   309.26 307.38 310.75
+  shuffled  1/1  weight 3.0    312.10   311.80 311.96 312.54
+  shuffled  1/4  weight 3.0    391.43   391.13 386.60 396.57
+  shuffled  1/16 weight 3.0    469.79   469.41 470.97 469.00
+  weight taken: events:1/16:3.0 events:1/4:3.0 events:1/1:0.3 shuffled:1/16:3.0 shuffled:1/4:3.0 shuffled:1/1:0.1 present:1/16:1.0 present:1/4:1.0 present:1/1:0.1 plbits:1/1:1.0 ppbits:1/16:0.3 ppbits:1/4:0.3 ppbits:1/1:0.3 ppshuf:1/16:1.0 ppshuf:1/4:1.0 ppshuf:1/1:0.3
+  score, 1/4 to all (two doublings): +23.40% [+22.52, +24.28]
+  score, 1/16 to 1/4 (two doublings): +21.09% [+20.18, +22.00]
+  1/16 events over score: +7.61% [+6.89, +8.28]
+  1/16 events over shuffled: +0.23% [-0.13, +0.58]
+  1/16 events over present: +1.31% [+0.80, +1.85]
+  1/16 present over score: +6.39% [+5.69, +7.05]
+  1/16 shuffled over score: +7.39% [+6.70, +8.09]
+  1/16 ppbits over ppscore: +1.89% [+1.33, +2.43]
+  1/16 ppbits over ppshuf: -0.07% [-0.57, +0.43]
+  1/16 ppshuf over ppscore: +1.96% [+1.36, +2.54]
+  1/4 events over score: +1.11% [+0.36, +1.84]
+  1/4 events over shuffled: -1.13% [-1.65, -0.60]
+  1/4 events over present: +1.00% [+0.47, +1.56]
+  1/4 present over score: +0.10% [-0.67, +0.87]
+  1/4 shuffled over score: +2.21% [+1.54, +2.84]
+  1/4 ppbits over ppscore: -2.01% [-2.71, -1.32]
+  1/4 ppbits over ppshuf: -2.89% [-3.55, -2.24]
+  1/4 ppshuf over ppscore: +0.86% [+0.23, +1.50]
+  1/1 events over score: -0.06% [-0.62, +0.52]
+  1/1 events over shuffled: -0.33% [-0.85, +0.19]
+  1/1 events over present: -0.28% [-0.80, +0.22]
+  1/1 present over score: +0.22% [-0.31, +0.76]
+  1/1 shuffled over score: +0.27% [-0.22, +0.78]
+  1/1 plbits over plscore: -1.26% [-1.93, -0.62]
+  1/1 ppbits over ppscore: -2.89% [-3.54, -2.25]
+  1/1 ppbits over ppshuf: -2.64% [-3.30, -2.00]
+  1/1 ppshuf over ppscore: -0.25% [-0.76, +0.25]
+
+== gap: mean error x 10,000 (each seed)
+  events    1/1  weight 0.1    265.89   260.58 267.77 269.30
+  events    1/1  weight 0.3    263.34   263.86 264.15 262.01
+  events    1/1  weight 1.0    266.67   267.46 267.21 265.32
+  events    1/1  weight 3.0    266.38   267.48 265.68 265.96
+  events    1/4  weight 3.0    288.32   281.37 276.72 306.88
+  events    1/16 weight 3.0    273.22   268.74 273.01 277.92
+  plbits    1/1  weight 1.0    292.72   293.93 291.27 292.95
+  plscore   1/1  weight 0.0    294.38   290.55 291.88 300.70
+  ppbits    1/1  weight 0.3    270.49   272.36 269.90 269.22
+  ppbits    1/1  weight 1.0    273.16   273.85 269.86 275.78
+  ppbits    1/4  weight 0.3    313.26   328.77 301.21 309.80
+  ppbits    1/4  weight 1.0    312.44   313.34 305.34 318.65
+  ppbits    1/16 weight 0.3    294.70   289.45 292.96 301.68
+  ppbits    1/16 weight 1.0    292.30   317.58 293.96 265.35
+  ppscore   1/1  weight 0.0    270.47   266.40 270.71 274.29
+  ppscore   1/4  weight 0.0    311.14   303.94 309.83 319.64
+  ppscore   1/16 weight 0.0    304.13   293.00 319.28 300.10
+  ppshuf    1/1  weight 0.3    269.21   270.10 267.83 269.69
+  ppshuf    1/1  weight 1.0    269.72   269.09 270.59 269.47
+  ppshuf    1/4  weight 0.3    303.83   302.47 300.82 308.20
+  ppshuf    1/4  weight 1.0    316.06   321.19 324.96 302.03
+  ppshuf    1/16 weight 0.3    296.38   293.43 295.76 299.96
+  ppshuf    1/16 weight 1.0    303.81   316.29 294.42 300.72
+  present   1/1  weight 0.1    265.56   263.51 266.06 267.10
+  present   1/1  weight 0.3    265.17   266.45 264.10 264.97
+  present   1/1  weight 1.0    262.99   263.10 263.81 262.07
+  present   1/4  weight 1.0    286.75   281.47 304.67 274.11
+  present   1/16 weight 1.0    281.41   298.14 273.35 272.75
+  score     1/1  weight 0.0    268.38   266.14 268.00 271.01
+  score     1/4  weight 0.0    291.34   296.79 289.71 287.52
+  score     1/16 weight 0.0    273.59   282.30 277.66 260.81
+  shuffled  1/1  weight 0.1    267.05   264.01 266.16 270.97
+  shuffled  1/1  weight 0.3    264.57   264.16 266.20 263.34
+  shuffled  1/1  weight 1.0    267.55   269.95 266.31 266.39
+  shuffled  1/1  weight 3.0    265.40   264.26 264.98 266.95
+  shuffled  1/4  weight 3.0    287.69   277.21 310.41 275.46
+  shuffled  1/16 weight 3.0    278.26   287.33 269.50 277.95
+  weight taken: events:1/16:3.0 events:1/4:3.0 events:1/1:0.3 shuffled:1/16:3.0 shuffled:1/4:3.0 shuffled:1/1:0.1 present:1/16:1.0 present:1/4:1.0 present:1/1:0.1 plbits:1/1:1.0 ppbits:1/16:0.3 ppbits:1/4:0.3 ppbits:1/1:0.3 ppshuf:1/16:1.0 ppshuf:1/4:1.0 ppshuf:1/1:0.3
+  score, 1/4 to all (two doublings): +7.88% [+6.42, +9.34]
+  score, 1/16 to 1/4 (two doublings): -6.49% [-7.92, -5.02]
+  1/16 events over score: +0.13% [-0.87, +1.14]
+  1/16 events over shuffled: +1.81% [+1.36, +2.29]
+  1/16 events over present: +2.91% [+2.21, +3.59]
+  1/16 present over score: -2.86% [-3.84, -1.85]
+  1/16 shuffled over score: -1.71% [-2.71, -0.75]
+  1/16 ppbits over ppscore: +3.10% [+2.30, +3.88]
+  1/16 ppbits over ppshuf: +3.00% [+2.27, +3.73]
+  1/16 ppshuf over ppscore: +0.10% [-0.69, +0.90]
+  1/4 events over score: +1.04% [+0.09, +1.97]
+  1/4 events over shuffled: -0.22% [-0.93, +0.49]
+  1/4 events over present: -0.55% [-1.35, +0.25]
+  1/4 present over score: +1.57% [+0.58, +2.55]
+  1/4 shuffled over score: +1.25% [+0.36, +2.11]
+  1/4 ppbits over ppscore: -0.68% [-1.61, +0.23]
+  1/4 ppbits over ppshuf: +0.89% [-0.06, +1.79]
+  1/4 ppshuf over ppscore: -1.58% [-2.49, -0.70]
+  1/1 events over score: +1.88% [+1.04, +2.75]
+  1/1 events over shuffled: +1.39% [+0.61, +2.18]
+  1/1 events over present: +0.84% [+0.09, +1.58]
+  1/1 present over score: +1.05% [+0.25, +1.88]
+  1/1 shuffled over score: +0.50% [-0.29, +1.29]
+  1/1 plbits over plscore: +0.56% [-0.40, +1.52]
+  1/1 ppbits over ppscore: -0.01% [-0.99, +0.93]
+  1/1 ppbits over ppshuf: -0.48% [-1.42, +0.44]
+  1/1 ppshuf over ppscore: +0.46% [-0.31, +1.23]
+
+== choice: mean error x 10,000 (each seed)
+  events    1/1  weight 0.1    266.97   266.75 267.31 266.85
+  events    1/1  weight 0.3    266.32   265.66 267.34 265.96
+  events    1/1  weight 1.0    267.13   266.12 268.04 267.22
+  events    1/1  weight 3.0    267.13   269.83 263.86 267.72
+  events    1/4  weight 3.0    272.72   273.16 270.46 274.55
+  events    1/16 weight 3.0    278.33   278.09 278.26 278.65
+  plbits    1/1  weight 1.0    324.70   325.35 322.65 326.12
+  plscore   1/1  weight 0.0    323.68   321.80 322.60 326.64
+  ppbits    1/1  weight 0.3    225.40   226.19 223.24 226.77
+  ppbits    1/1  weight 1.0    226.54   221.24 226.63 231.74
+  ppbits    1/4  weight 0.3    243.21   243.19 240.95 245.50
+  ppbits    1/4  weight 1.0    251.60   247.81 251.41 255.58
+  ppbits    1/16 weight 0.3    260.15   259.97 257.85 262.62
+  ppbits    1/16 weight 1.0    268.96   275.78 267.34 263.75
+  ppscore   1/1  weight 0.0    223.00   220.46 224.28 224.26
+  ppscore   1/4  weight 0.0    233.98   231.62 234.94 235.37
+  ppscore   1/16 weight 0.0    256.69   260.05 256.40 253.63
+  ppshuf    1/1  weight 0.3    222.71   221.88 223.06 223.20
+  ppshuf    1/1  weight 1.0    222.19   220.82 221.05 224.69
+  ppshuf    1/4  weight 0.3    237.76   241.06 233.70 238.53
+  ppshuf    1/4  weight 1.0    239.13   243.11 238.50 235.77
+  ppshuf    1/16 weight 0.3    259.21   260.64 257.77 259.22
+  ppshuf    1/16 weight 1.0    257.41   257.09 257.33 257.80
+  present   1/1  weight 0.1    268.49   267.73 268.43 269.30
+  present   1/1  weight 0.3    266.40   268.04 266.72 264.44
+  present   1/1  weight 1.0    269.35   268.89 270.74 268.42
+  present   1/4  weight 1.0    275.91   277.09 279.59 271.06
+  present   1/16 weight 1.0    278.36   281.80 275.78 277.49
+  score     1/1  weight 0.0    268.57   269.78 268.22 267.70
+  score     1/4  weight 0.0    275.92   278.63 274.01 275.12
+  score     1/16 weight 0.0    279.10   280.99 280.07 276.25
+  shuffled  1/1  weight 0.1    268.73   267.90 267.55 270.74
+  shuffled  1/1  weight 0.3    266.26   267.97 264.09 266.73
+  shuffled  1/1  weight 1.0    267.92   270.41 265.87 267.47
+  shuffled  1/1  weight 3.0    269.96   273.22 268.95 267.72
+  shuffled  1/4  weight 3.0    275.11   273.19 275.19 276.95
+  shuffled  1/16 weight 3.0    279.69   281.89 279.93 277.26
+  weight taken: events:1/16:3.0 events:1/4:3.0 events:1/1:0.3 shuffled:1/16:3.0 shuffled:1/4:3.0 shuffled:1/1:0.1 present:1/16:1.0 present:1/4:1.0 present:1/1:0.1 plbits:1/1:1.0 ppbits:1/16:0.3 ppbits:1/4:0.3 ppbits:1/1:0.3 ppshuf:1/16:1.0 ppshuf:1/4:1.0 ppshuf:1/1:0.3
+  score, 1/4 to all (two doublings): +2.66% [+1.06, +4.34]
+  score, 1/16 to 1/4 (two doublings): +1.14% [-0.47, +2.69]
+  1/16 events over score: +0.28% [-1.14, +1.69]
+  1/16 events over shuffled: +0.49% [-0.54, +1.50]
+  1/16 events over present: +0.01% [-1.19, +1.19]
+  1/16 present over score: +0.27% [-1.11, +1.66]
+  1/16 shuffled over score: -0.21% [-1.69, +1.16]
+  1/16 ppbits over ppscore: -1.35% [-2.84, +0.07]
+  1/16 ppbits over ppshuf: -1.06% [-2.51, +0.34]
+  1/16 ppshuf over ppscore: -0.28% [-1.67, +1.09]
+  1/4 events over score: +1.16% [-0.33, +2.64]
+  1/4 events over shuffled: +0.87% [-0.40, +2.11]
+  1/4 events over present: +1.16% [-0.22, +2.51]
+  1/4 present over score: +0.00% [-1.47, +1.43]
+  1/4 shuffled over score: +0.29% [-1.06, +1.64]
+  1/4 ppbits over ppscore: -3.95% [-5.69, -2.29]
+  1/4 ppbits over ppshuf: -1.71% [-3.27, -0.16]
+  1/4 ppshuf over ppscore: -2.20% [-3.76, -0.64]
+  1/1 events over score: +0.84% [-0.52, +2.16]
+  1/1 events over shuffled: +0.90% [-0.39, +2.21]
+  1/1 events over present: +0.81% [-0.52, +2.15]
+  1/1 present over score: +0.03% [-1.40, +1.40]
+  1/1 shuffled over score: -0.06% [-1.37, +1.22]
+  1/1 plbits over plscore: -0.32% [-1.70, +0.97]
+  1/1 ppbits over ppscore: -1.08% [-2.71, +0.56]
+  1/1 ppbits over ppshuf: -1.21% [-2.90, +0.42]
+  1/1 ppshuf over ppscore: +0.13% [-1.33, +1.66]

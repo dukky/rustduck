@@ -2,6 +2,58 @@
 
 The first choice of [the note](search-and-next-leap-2026-12-31.md): "paired futures". Research branch, never merged. Code: `research/bet-futures-1231/`.
 
+# Answer (1 January 2027)
+
+**Closed. What happens to the pieces adds nothing to a move choice beyond quiescence, and learning it teaches a net no more than learning present facts, far below the bar.**
+
+### Test 1: 30,403 pairs of moves, 8,722 own games, judged by two outside engines
+Share of the lost score of the baseline (1.63 hundredths a pair) that an arm removes, 95% by game:
+
+| arm | removed | bar |
+|---|---|---|
+| true events | **+0.4% [-2.6, +3.5]** | 20% |
+| events of another, like child (control) | -4.0% [-6.5, -1.4] | |
+| foretold events | **-4.3% [-7.1, -1.6]** | 5% |
+| foretold score and events over foretold score | -4.8% [-7.5, -2.3] | above 0 |
+| value of one 10,000-node search after each move | +83.2% [+81.0, +85.3] | |
+| values of all four searches of the line | +90.4% [+88.5, +92.4] | |
+| the same and the true events, over the four values | **-0.9% [-1.8, -0.1]** | 5% |
+| one search of equal cost (40,000) | +96.3% [+94.5, +98.1] | |
+| planted pointer | +33.8% [+31.2, +36.3] | 10%: found |
+
+- **Why the events are worth so little: quiescence has them.** Material won in two plies goes with *deep value less static value* (+0.23), not with *deep value less quiescence* (-0.01). What stays wrong after quiescence is not told by which piece falls, loses a guard or comes into line within four plies.
+- It is not only the number of features: 18 summed events instead of 120 give +0.6% [-1.9, +3.1], over shuffled ones +1.5% [-1.1, +4.2] (after the fact).
+- The note's worry was the opposite, a large headroom that only means "deeper search". The plain values of the same searches show that one: 83 to 96%.
+- The events can be foretold: today's net's 1,024 numbers save 20% of the log loss for captures within two plies, 6.5% for lost guards. The bare board with present facts saves more (32% and 17%). Lines to the king (0.5% of pieces) were foretold worse than by their plain rate.
+
+### Test 2: tiny nets, up to 893,000 positions, 57,437 judged children
+Less squared error, percent, 95% by game. One doubling of data is worth about 12.6%.
+
+| `events` over | 1/16 | 1/4 | all | all, 4 times as wide |
+|---|---|---|---|---|
+| score alone | +7.5 [+6.8, +8.2] | +1.3 [+0.5, +2.0] | **-0.1 [-0.6, +0.6]** | +2.7 [+1.9, +3.4] |
+| shuffled events | +0.3 [-0.1, +0.7] | -1.2 [-1.7, -0.6] | -0.4 [-0.9, +0.1] | +1.3 [+0.7, +2.0] |
+| present facts | +1.2 [+0.7, +1.8] | +1.3 [+0.7, +1.8] | -0.2 [-0.8, +0.3] | **+0.4 [-0.3, +1.0]** |
+
+- Bar: 0.6 doublings, about 7.8%. "Still useful" began at 0.3 doublings, about 4%. At the full size the upper ends are 0.6% (narrow) and, over present facts, 1.0% (wide): under 0.1 doublings. Quiet children say the same (+0.1 [-0.6, +0.8]; wide, over present facts, +0.1 [-0.7, +0.8]).
+- **Nearly all of the gain at small sizes is restraint against overfitting:** nonsense events help as much, and it is gone with more data. The wide net alone overfits again (best after 5 of 8 rounds), and there any second task helps.
+- The lost score of the nets' own choices did not change in any arm at the full size (+0.5% [-1.0, +2.1]; wide -0.3% [-2.0, +1.4]). The one hint: the difference between the two children, +1.9% [+1.0, +2.8] over score alone and +1.4% over shuffled, narrow net; not repeated in the wide one (+0.5% [-0.6, +1.6]).
+- On today's frozen 1,024 numbers: 1/4 +1.3% [+0.7, +1.9], all -0.1% [-0.6, +0.5], quiet children -0.8% [-1.5, -0.1].
+
+### Did the instrument see?
+Test 1: yes, clearly. **Test 2: only just.** Doublings of data are seen easily. The first planted world was missed (-1.4% [-2.1, -0.7]). The second, 60 pairs, was found at 1/16 (+2.7% over the plain label, +0.9% [+0.3, +1.4] over shuffled bits), which meets the rule as written, and *lost* at 1/4 and at all (-1.4% and -2.4%).
+So even bits that are part of the answer help a narrow net little, and then take its room. That is a finding about second tasks as well as a weakness of this test; I would not rest the verdict on test 2 alone. Test 1 had to pass too, and failed by far.
+
+### Doubts
+1. The intervals of test 2 are by game; seeds (three, wide net two) scatter by about 1%, so differences of 1% are not to be trusted either way.
+2. Tiny nets from nothing and one million positions are not our trainer and billions. The trend (gain falls as data grow) speaks against it, but is not a proof.
+3. Five kinds of events over four plies, chosen by the note. Longer plans (a pawn run, a regrouping) were not labelled; the mistakes study found those among the causes.
+4. The weights and the second planted world were changed after the first results of test 2; the first results are in `results/test2.txt`.
+
+### What could be kept
+Nothing for the net bundle: the restraint is only worth something where data are short. Worth knowing elsewhere: 10,000 nodes spent separately on each of the two first moves remove 83% of what the static chooser loses on them.
+Cost: 8.5 server hours. Next step: none proposed; my odds that a full training with this second task gives 5 Elo or more: 3%.
+
 # Rules, written before any result
 
 **The weakness of the note's test.** True future events come out of a search below the move. If they help a chooser, that may only say that deeper search helps. So every use of the events stands beside the same searches spent as plain numbers, and a second test asks the real question: from the same positions, does a small net learn *more about the score* if it must also learn the events?
