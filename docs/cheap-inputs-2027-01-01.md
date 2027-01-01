@@ -150,3 +150,34 @@ Rows on 64 columns hardly load anything, and still cost 2 to 7% beyond the facts
 | base (relations) | 0.027210 | 4.2% | 0.022919 | 4.7% | +79.9 |
 | base + pawn pairs | 0.026798 | 1.5% | 0.022557 | 1.6% | +16.1 |
 | base + through-blocker rows | 0.027143 | 0.25% | 0.022804 | 0.5% | +9.2 |
+
+### Stage 1: 128 columns, one seed, 100 million positions (08:27 UTC)
+
+Gain in percent of the base's loss. One seed: differences of a few tenths are not settled, and how much two seeds differ is not yet measured.
+
+| Arm | H | V | Price | |
+|---|---|---|---|---|
+| pawn pairs, all free columns | 1.51 | 1.58 | 8% (other study) | |
+| pawn pairs on a quarter (`pairs4`) | 1.14 | 1.40 | 3.5% (other study) | 76% and 88% of them |
+| **`files-M`** | **1.12** | **1.61** | 4.7% | |
+| `files-L` | 0.79 | 0.81 | 2.1% | |
+| `files-S` | 0.49 | 0.69 | 2.6% | dominated by `files-L` |
+| `bundle-L`, five sets | 2.00 | 2.47 | 21.7% | cannot pay: even at the pawn pairs' rate (10.7 Elo a percent at this width, too kind) +21 against -24 |
+| `all-S`, four sets | 1.39 | 1.59 | 10.4% | the same: +15 against -11 at a rate that is too kind |
+| `mob-L` | 0.73 | 0.83 | 6.8% | +8 against -7, the same |
+| `loose-L` | 0.68 | 0.63 | 4.4% | +7 against -5, the same |
+| `king-L` | 0.55 | 0.83 | 6.5% | below its price |
+| `ctrl-L` | 0.19 | 0.31 | 9.0% | far below its price |
+| `rams-H` | 0.11 | 0.71 | not priced | H and V disagree |
+| `wings-H` | -0.11 | 0.14 | | nothing beyond `heads16` |
+| `heads16`, control | 0.02 | 0.18 | | |
+| `pairs4+files-R` over `pairs4` | 0.39 | 0.53 | | file facts add a third of what they bring alone |
+
+### Stage 2: choice and expectation, before any net of it (08:35 UTC)
+
+**Chosen on H and price: `files-M`, `files-L`, and `pairs4+files-R`** (with `pairs4` as its base). `mob-L`, `loose-L` and `all-S` only break even at a rate known to flatter narrow nets, so they are not chosen.
+
+- `plumstead`: 256 columns, all of base, `pairs`, `files-M`, `files-L`, `pairs4`, `pairs4+files-R`; then the controls (`files-M` with another position's facts; the planted signal), a second seed at 128, and at 256 as the hours allow.
+- `madrid`: 512 columns, the same six nets. No comparison crosses machines. Same trainer source and data, by hash.
+- **Expected (guesses).** Pawn pairs 1.1% at 256 and 0.9% at 512 (0.74% at full width, known). `files-M` 0.7% and 0.45%, so its share of the pairs' gain falls from 74% to about 50%: at the edge of the rule. `files-L` 0.45% and 0.3%. File facts beside `pairs4` 0.25% and 0.15%.
+  Chance that `files-M` alone keeps its share within the rule: 40%; that file facts beside the pairs are worth more than they cost: 20%.
