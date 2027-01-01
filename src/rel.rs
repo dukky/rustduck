@@ -829,8 +829,8 @@ struct Lists {
     row: [Side; 2],
     gone: usize,
     n: usize,
-    /// How many of chosen pairs go before them and come after them, per perspective.
-    more: [[usize; 2]; 2],
+    /// How many of chosen pairs go before them, and come after them (<< 32), per perspective.
+    more: [u64; 2],
     work: chosen::Work,
     /// Those of triples that feed fewer columns, as the bytes in their own table.
     through: xray::Narrow,
@@ -865,7 +865,7 @@ const ROOM: usize = if xray::ON { 4 } else { 2 } * LIST + 32;
 
 impl Lists {
     fn new() -> Box<Self> {
-        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, more: [[0; 2]; 2], work: chosen::Work::EMPTY, through: xray::Narrow::EMPTY })
+        Box::new(Lists { row: [const { Side { before: [0; MORE], row: [0; ROOM], behind: [0; 3 * MORE] } }; 2], gone: 0, n: 0, more: [0; 2], work: chosen::Work::EMPTY, through: xray::Narrow::EMPTY })
     }
 }
 
@@ -1039,7 +1039,7 @@ impl Lists {
         let c = if chosen::ON { rows.chosen() } else { None };
         let (mut subs, mut adds) = (subs, adds);
         if let Some(c) = c.filter(|c| c.joined()) {
-            let [gone, came] = self.more[p];
+            let [gone, came] = [self.more[p] as u32 as usize, (self.more[p] >> 32) as usize];
             assert!(gone <= MORE && came <= MORE);
             let row = &raw const self.row[p] as *const u32;
             // SAFETY: both lie in `Side`, and `diff` wrote them.
