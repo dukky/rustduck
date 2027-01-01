@@ -15,13 +15,15 @@ const fn number(s: Option<&str>) -> u32 {
 }
 /// The embedded net has the rows for the facts of files.
 pub(crate) const HAVE: bool = super::FILE_ROWS == super::ROWS + FILES;
+/// Their number in the net's file.
+pub(super) const TAIL: usize = if HAVE { FILES } else { 0 };
 pub(crate) const SETS: u32 = if HAVE { 1 } else { number(option_env!("HOT_SETS")) };
 pub(crate) const FORM: u32 = if HAVE { 5 } else { number(option_env!("HOT_FORM")) };
 pub(crate) const ON: bool = SETS != 0 && super::ON;
 /// Form 5: as M, but the rows lie behind the relations' and go through the same pass over the sums. Not for `mob`.
 pub(crate) const JOINED: bool = ON && FORM == 5;
 
-const FILES: usize = 72;
+pub(super) const FILES: usize = 72;
 const KING: usize = 76;
 const MOB: usize = 256;
 const LOOSE: usize = 60;
@@ -233,7 +235,7 @@ impl Table {
         let (mut w, l) = unsafe { (crate::nnue::head::hot_table::<Line>(ROWS * COLS / 64), crate::nnue::head::hot_table::<Line>(ROWS)) };
         zero(&mut w[..ROWS * COLS / 64]);
         let _ = place(0);
-        Table { m: Rows { w, hot: None }, l }
+        Table { m: Rows { w, hot: None, pairs: None, direct: None }, l }
     }
 
     /// Takes the sums of perspective `p`, which stand for `old`, to `new`.

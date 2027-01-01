@@ -38,6 +38,9 @@ fn rows(net: &Network, b: &Board, persp: Color) -> String {
         }
     }
     piece.sort_unstable();
+    if let Some(pairs) = net.pairs() {
+        rel.extend(pairs.rows_of(b, p, ctx.flip).into_iter().map(|r| crate::rel::ROWS + r));
+    }
     rel.sort_unstable();
     let mut s = String::new();
     piece.iter().for_each(|r| write!(s, " {r}").unwrap());
@@ -48,11 +51,12 @@ fn rows(net: &Network, b: &Board, persp: Color) -> String {
 fn point(net: &Network, b: &Board) -> String {
     let st = b.nnue.as_ref().unwrap();
     let score = st.evaluate_board(b);
-    // What that left behind: accumulators by updates, and the relations' sums.
+    // What that left behind: accumulators by updates, and the relations' sums; the pawn pairs' ones once more.
     let mut acc = st.current();
     if net.rel.is_some() {
         let r = st.rel.borrow();
-        acc.v = [0, 1].map(|p| r.sums(st.top)[p].plus(&acc.v[p]));
+        let more = super::pairs::from_scratch(net.pairs(), b);
+        acc.v = [0, 1].map(|p| super::Adds::of(&r.sums(st.top)[p], &more[p]).plus(&acc.v[p]));
     }
     let stm = b.side_to_move as usize;
     let (us, them, k) = (&acc.v[stm], &acc.v[1 - stm], bucket(b.bb.occ_all().count_ones()));

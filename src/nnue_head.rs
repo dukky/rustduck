@@ -37,7 +37,7 @@
 //! - Final: `round(400 * (linear + head))` to the nearest centipawn.
 
 use super::{FtRow, BUCKETS, H, QA, QB, SCALE};
-use crate::rel::{Extra, LANES};
+use crate::rel::Adds;
 
 /// Nets from `--head pairwise-skip` (no linear output; L1 neuron 15 is
 /// the skip). Must match the net: the file sizes are the same.
@@ -52,7 +52,7 @@ const _: () = assert!(H1 == 16 || H1 == 32);
 #[allow(dead_code)]
 const NV: usize = H1 / 8;
 /// Export scale of every head parameter in the trainer's net file.
-const HEAD_Q: f32 = 8192.0;
+pub(crate) const HEAD_Q: f32 = 8192.0;
 /// Pairwise inputs per perspective, and in all.
 const HALF: usize = H / 2;
 const N_IN: usize = H;
@@ -259,12 +259,14 @@ pub(crate) struct Scratch {
     pub(crate) nnz: [u16; NNZ_BUF],
     pub(crate) n: usize,
     /// What the update adds to the accumulators' lanes before their activation, side to move first (`crate::rel`).
-    pub(crate) rel: [*const Extra; 2],
+    pub(crate) rel: [Adds; 2],
+    /// What the first layer adds to its sums, if anything (`direct`; null for nothing).
+    pub(crate) direct: *const [i16; H1],
 }
 
 impl Scratch {
     pub(crate) const fn new() -> Self {
-        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, rel: [&Extra::ZERO; 2] }
+        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, rel: [Adds::ZERO; 2], direct: std::ptr::null() }
     }
 }
 
@@ -273,6 +275,17 @@ thread_local! {
     // storage does not honour (a debug build panicked on the misaligned
     // deref); the heap allocation does.
     static SCRATCH: Box<std::cell::UnsafeCell<Scratch>> = Box::new(std::cell::UnsafeCell::new(Scratch::new()));
+}
+
+/// `z1` with what `Scratch::direct` adds.
+#[inline(always)]
+fn add_direct(z1: &mut [i32; H1], more: *const [i16; H1]) {
+    if crate::rel::direct::ON && !more.is_null() {
+        // SAFETY: not null, so an entry that stays as it is during this evaluation (`NnueState::evaluate_board`).
+        for (z, &x) in z1.iter_mut().zip(unsafe { &*more }) {
+            *z += crate::rel::direct::times_input(x as i32);
+        }
+    }
 }
 
 /// The f32 tables come first and every row of them is a whole number of
@@ -371,7 +384,7 @@ impl HeadNet {
             let s = unsafe { &mut *s.get() };
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
-            self.l1_rest(b, &s.x, &mut s.nnz, n)
+            self.l1_rest(b, &s.x, &mut s.nnz, n, s.direct)
         })
     }
 
@@ -379,18 +392,19 @@ impl HeadNet {
     #[inline]
     #[allow(dead_code)]
     pub(crate) fn forward_scratch(&self, b: usize, s: &mut Scratch) -> f32 {
-        self.l1_rest(b, &s.x, &mut s.nnz, s.n)
+        self.l1_rest(b, &s.x, &mut s.nnz, s.n, s.direct)
     }
 
     /// L1 on `x` (nonzero chunks `nnz[..n]`), then `rest`. On x86 one kernel
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
-    fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, more: *const [i16; H1]) -> f32 {
         #[cfg(target_arch = "x86_64")]
-        return kernels::l1_rest(self, b, x, nnz, n);
+        return kernels::l1_rest(self, b, x, nnz, n, more);
         #[cfg(not(target_arch = "x86_64"))]
         {
-            let z1 = kernels::l1(self, b, x, &nnz[..n]);
+            let mut z1 = kernels::l1(self, b, x, &nnz[..n]);
+            add_direct(&mut z1, more);
             self.rest_fast(b, &z1)
         }
     }
@@ -734,7 +748,7 @@ pub(crate) mod scalar {
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -752,7 +766,7 @@ pub(crate) mod scalar {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -850,7 +864,7 @@ pub(crate) mod kernels {
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -868,7 +882,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -909,7 +923,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -949,8 +963,8 @@ pub(crate) mod kernels {
                 }
                 vst1q_s16(o.add(at), v[0]);
                 vst1q_s16(o.add(at + 8), v[1]);
-                if let Some(r) = Extra::at(at) {
-                    let x = ld2(rel.0.as_ptr().add(r));
+                if let Some(p) = rel.at(at) {
+                    let x = ld2(p);
                     v = [vaddq_s16(v[0], x[0]), vaddq_s16(v[1], x[1])];
                 }
                 v
@@ -1011,7 +1025,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1039,7 +1053,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         base: usize,
         n: usize,
     ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
@@ -1210,26 +1224,28 @@ pub(crate) mod kernels {
 
     /// `net.rest(b, &l1(net, b, x, &nnz[..n]))`, one kernel per L1 flavour.
     #[inline(always)]
-    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, more: *const [i16; H1]) -> f32 {
         if !avx2() {
-            return net.rest(b, &scalar::l1(net, b, x, &nnz[..n]));
+            let mut z1 = scalar::l1(net, b, x, &nnz[..n]);
+            add_direct(&mut z1, more);
+            return net.rest(b, &z1);
         }
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available;
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
+                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n), more);
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
-                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n)),
-                _ => l1_rest_v0(net, b, x, nnz, n),
+                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n), more),
+                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n), more),
+                _ => l1_rest_v0(net, b, x, nnz, n, more),
             }
         }
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, more: *const [i16; H1]) -> f32 {
         // SAFETY: AVX2 is enabled.
         unsafe {
             let z1 = match net.merged.get(b) {
@@ -1237,28 +1253,44 @@ pub(crate) mod kernels {
                 Some(Some(m)) => l1_avx2_merged::<2>(&net.w1[BUCKETS + b].0, m, x, padded::<2>(nnz, n)),
                 _ => l1_avx2::<0, 2>(&net.w1[b].0, x, padded::<2>(nnz, n)),
             };
-            net.rest_avx2_v::<false>(b, z1)
+            net.rest_avx2_v::<false>(b, plus_direct(z1, more))
+        }
+    }
+
+    /// `add_direct` in registers.
+    #[inline(always)]
+    unsafe fn plus_direct(z1: [__m256i; NV], more: *const [i16; H1]) -> [__m256i; NV] {
+        if !crate::rel::direct::ON || more.is_null() {
+            return z1;
+        }
+        // SAFETY: AVX2 is enabled; not null, so valid.
+        unsafe {
+            std::array::from_fn(|q| {
+                let x = _mm256_cvtepi16_epi32(_mm_loadu_si128((more as *const __m128i).add(q)));
+                // `times_input`.
+                _mm256_add_epi32(z1[q], _mm256_sub_epi32(_mm256_slli_epi32::<7>(x), x))
+            })
         }
     }
 
     #[target_feature(enable = "avx2,avxvnni")]
-    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], more: *const [i16; H1]) -> f32 {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, plus_direct(l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz), more)) }
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
-    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], more: *const [i16; H1]) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, plus_direct(l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz), more)) }
     }
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
     /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
-    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], more: *const [i16; H1]) -> f32 {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
-        unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<true>(b, plus_direct(l1_avx512(&net.w1[b].0, x, nnz), more)) }
     }
 
     /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
@@ -1395,7 +1427,7 @@ pub(crate) mod kernels {
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1413,7 +1445,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1488,7 +1520,7 @@ pub(crate) mod kernels {
                 adds: &[&T],
                 subs: &[&T],
                 w: &OutW,
-                rel: &Extra,
+                rel: Adds,
                 x: &mut [u8],
                 base: usize,
                 nnz: &mut [u16; NNZ_BUF],
@@ -1513,7 +1545,7 @@ pub(crate) mod kernels {
     /// the L1 input and the list of its nonzero chunks. `has_unstored::<T>()`
     /// must hold.
     #[inline(always)]
-    pub(crate) fn update_unstored<T: FtRow>(src: &[i16; H], adds: &[&T], subs: &[&T], rel: &Extra, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
+    pub(crate) fn update_unstored<T: FtRow>(src: &[i16; H], adds: &[&T], subs: &[&T], rel: Adds, x: &mut [u8], base: usize, nnz: &mut [u16; NNZ_BUF], n: usize) -> usize {
         assert!(has_unstored::<T>());
         // SAFETY: AVX2 is available.
         unsafe {
@@ -1531,7 +1563,7 @@ pub(crate) mod kernels {
         src: &[i16; H],
         adds: &[&T],
         subs: &[&T],
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1643,7 +1675,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1678,11 +1710,12 @@ pub(crate) mod kernels {
                     v
                 }};
             }
-            // Lanes `o..o + 16` as the activation sees them: with the relations' part.
+            // Lanes `o..o + 16` as the activation sees them: with the part of the relations or the pawn pairs.
+            let mut part;
             macro_rules! plus {
                 ($v:expr, $o:expr) => {{
                     let (v, o): (__m256i, usize) = ($v, $o);
-                    if o < LANES { _mm256_add_epi16(v, ld!(rel.0.as_ptr().add(o))) } else { v }
+                    if part.is_null() { v } else { _mm256_add_epi16(v, ld!(part.add(o))) }
                 }};
             }
             macro_rules! delta {
@@ -1721,6 +1754,7 @@ pub(crate) mod kernels {
             macro_rules! step {
                 ($i:expr) => {{
                     let i: usize = $i;
+                    part = rel.step(2 * i);
                     let (a0, a1) = delta2!(2 * i, sp);
                     let (b0, b1) = delta2!(2 * i + 32, sp.add(32));
                     sp = own_pointer(sp.add(64));
@@ -1775,7 +1809,7 @@ pub(crate) mod kernels {
                 adds: &[&T],
                 subs: &[&T],
                 w: &OutW,
-                rel: &Extra,
+                rel: Adds,
                 x: &mut [u8],
                 base: usize,
                 nnz: &mut [u16; NNZ_BUF],
@@ -1793,7 +1827,7 @@ pub(crate) mod kernels {
                     // unless the output sum needs them: `a >= 0`, so with
                     // `b < 0` the rounded product is <= 0 and `packus` below
                     // makes it 0 all the same.
-                    let mut delta = |o: usize, second: bool| {
+                    let mut delta = |part: *const i16, o: usize, second: bool| {
                         let mut v = ld(src.as_ptr().add(o));
                         if T::NARROW {
                             v = _mm512_add_epi16(v, super::super::ftp::x86::delta512(&adds[..NA], &subs[..NS], o));
@@ -1807,8 +1841,8 @@ pub(crate) mod kernels {
                         }
 
                         _mm512_storeu_si512(out.as_mut_ptr().add(o) as *mut __m512i, v);
-                        if o < LANES {
-                            v = _mm512_add_epi16(v, ld(rel.0.as_ptr().add(o)));
+                        if !part.is_null() {
+                            v = _mm512_add_epi16(v, ld(part.add(o)));
                         }
                         let top = _mm512_min_epi16(v, hi);
                         if second && !DOT { top } else { _mm512_max_epi16(top, lo) }
@@ -1830,7 +1864,8 @@ pub(crate) mod kernels {
                     macro_rules! step {
                         ($i:expr) => {{
                             let o = 2 * $i;
-                            [delta(o, false), delta(o + 32, true), delta(o + 64, false), delta(o + 96, true)]
+                            let p = rel.step(o);
+                            [delta(p, o, false), delta(p, o + 32, true), delta(p, o + 64, false), delta(p, o + 96, true)]
                         }};
                     }
                     macro_rules! activate {
@@ -1923,7 +1958,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -1953,7 +1988,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         base: usize,
         n: usize,
     ) -> Vec<(&'static str, Box<[i16; H]>, Box<[i16; H]>, Vec<u8>, i64, Vec<u16>)> {
@@ -2003,7 +2038,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -2086,6 +2121,7 @@ pub(crate) mod kernels {
                         }
                     }
                 }
+                let part = rel.step(2 * i);
                 for j in 0..2 {
                     let v: [__m256i; 4] = {
                         let mut v = [lo; 4];
@@ -2097,8 +2133,8 @@ pub(crate) mod kernels {
                             *v = _mm256_add_epi16(x, _mm256_loadu_si256(acc.add(o) as *const __m256i));
                             _mm256_storeu_si256(kept.add(o) as *mut __m256i, *v);
                             _mm256_storeu_si256(out.add(o) as *mut __m256i, *v);
-                            if ACT && o < LANES {
-                                *v = _mm256_add_epi16(*v, _mm256_loadu_si256(rel.0.as_ptr().add(o) as *const __m256i));
+                            if ACT && !part.is_null() {
+                                *v = _mm256_add_epi16(*v, _mm256_loadu_si256(part.add(o) as *const __m256i));
                             }
                         }
                         v
@@ -2135,7 +2171,7 @@ pub(crate) mod kernels {
         adds: &[&T],
         subs: &[&T],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         x: &mut [u8],
         base: usize,
         nnz: &mut [u16; NNZ_BUF],
@@ -2189,6 +2225,7 @@ pub(crate) mod kernels {
                     d[2] = _mm512_sub_epi16(d[2], wide!(r, o[2]));
                     d[3] = _mm512_sub_epi16(d[3], wide!(r, o[3]));
                 });
+                let part = rel.step(2 * i);
                 for k in 0..4 {
                     if T::SHL2 {
                         d[k] = _mm512_slli_epi16::<2>(d[k]);
@@ -2197,8 +2234,8 @@ pub(crate) mod kernels {
                     _mm512_storeu_si512(kept.add(o[k]) as *mut __m512i, v);
                     _mm512_storeu_si512(out.add(o[k]) as *mut __m512i, v);
                     if ACT {
-                        if o[k] < LANES {
-                            v = _mm512_add_epi16(v, _mm512_loadu_si512(rel.0.as_ptr().add(o[k]) as *const __m512i));
+                        if !part.is_null() {
+                            v = _mm512_add_epi16(v, _mm512_loadu_si512(part.add(o[k]) as *const __m512i));
                         }
                         // As in `update_pw512`: no lower clamp for the second lanes.
                         d[k] = _mm512_min_epi16(v, hi);
@@ -2502,7 +2539,7 @@ pub(crate) mod kernels {
         adds: &[&[i16; H]],
         subs: &[&[i16; H]],
         w: &OutW,
-        rel: &Extra,
+        rel: Adds,
         base: usize,
         n0: usize,
     ) -> Vec<(&'static str, Vec<i16>, Vec<u8>, i64, Vec<u16>)> {
@@ -2515,7 +2552,7 @@ pub(crate) mod kernels {
                 }
             };
         }
-        type K2 = unsafe fn(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]], &OutW, &Extra, &mut [u8], usize, &mut [u16; NNZ_BUF], usize) -> (i64, usize);
+        type K2 = unsafe fn(&mut [i16; H], &[i16; H], &[&[i16; H]], &[&[i16; H]], &OutW, Adds, &mut [u8], usize, &mut [u16; NNZ_BUF], usize) -> (i64, usize);
         let mut ks: Vec<(&'static str, K2)> = Vec::new();
         if avx2() {
             ks.push(("avx2", pick!(update_pw_avx2)));
@@ -2670,6 +2707,12 @@ mod tests {
         out
     }
 
+    /// What relations and pawn pairs add, all zeros every fifth time.
+    fn random_adds(r: &mut impl FnMut() -> u64, t: usize) -> (crate::rel::Extra, crate::rel::pairs::Part) {
+        let mut one = |_| if t % 5 == 0 { 0 } else { (r() % 401) as i16 - 200 };
+        (crate::rel::Extra(std::array::from_fn(&mut one)), crate::rel::pairs::Part(std::array::from_fn(&mut one)))
+    }
+
     fn random_acc(r: &mut impl FnMut() -> u64, zero_frac: u64) -> [i16; H] {
         let mut a = [0i16; H];
         for x in a.iter_mut() {
@@ -2758,21 +2801,22 @@ mod tests {
             let (mut o1, mut o2) = ([0i16; H], [0i16; H]);
             let (mut x1, mut x2) = ([0u8; HALF], [0u8; HALF]);
             let (mut n1, mut n2) = ([0u16; NNZ_BUF], [0u16; NNZ_BUF]);
-            let rel = Extra(std::array::from_fn(|_| if t % 5 == 0 { 0 } else { (wr() % 401) as i16 - 200 }));
-            let r1 = scalar::update_pw::<true>(&mut o1, &src, &adds, &subs, &ow, &rel, &mut x1, 5, &mut n1, 2);
-            let r2 = kernels::update_pw::<true>(&mut o2, &src, &adds, &subs, &ow, &rel, &mut x2, 5, &mut n2, 2);
+            let (left, right) = random_adds(&mut wr, t);
+            let rel = Adds::of(&left, &right);
+            let r1 = scalar::update_pw::<true>(&mut o1, &src, &adds, &subs, &ow, rel, &mut x1, 5, &mut n1, 2);
+            let r2 = kernels::update_pw::<true>(&mut o2, &src, &adds, &subs, &ow, rel, &mut x2, 5, &mut n2, 2);
             assert_eq!(o1, o2);
             assert_eq!(x1, x2);
             assert_eq!((r1.0, r1.1, &n1[2..r1.1]), (r2.0, r2.1, &n2[2..r2.1]), "case {t}");
             #[cfg(target_arch = "x86_64")]
-            for (name, o, x, sum, nz) in kernels::update_pw_all::<true>(&src, &adds, &subs, &ow, &rel, 5, 2) {
+            for (name, o, x, sum, nz) in kernels::update_pw_all::<true>(&src, &adds, &subs, &ow, rel, 5, 2) {
                 assert_eq!((&o[..], &x[..], sum, &nz[..]), (&o1[..], &x1[..], r1.0, &n1[2..r1.1]), "{name} case {t}");
             }
             #[cfg(target_arch = "x86_64")]
-            for (name, o, x, sum, nz) in kernels::update_pw_all::<false>(&src, &adds, &subs, &ow, &rel, 5, 2) {
+            for (name, o, x, sum, nz) in kernels::update_pw_all::<false>(&src, &adds, &subs, &ow, rel, 5, 2) {
                 assert_eq!((&o[..], &x[..], sum, &nz[..]), (&o1[..], &x1[..], 0, &n1[2..r1.1]), "{name} nodot case {t}");
             }
-            let r3 = kernels::update_pw::<false>(&mut o2, &src, &adds, &subs, &ow, &rel, &mut x2, 5, &mut n2, 2);
+            let r3 = kernels::update_pw::<false>(&mut o2, &src, &adds, &subs, &ow, rel, &mut x2, 5, &mut n2, 2);
             assert_eq!((r3.0, r3.1), (0, r1.1));
             // The scalar twin is update + screlu_dot + activate.
             let mut x3 = [0u8; HALF];
@@ -2824,7 +2868,8 @@ mod tests {
             }
             let (mut x, mut nz) = ([0u8; HALF], [0u16; NNZ_BUF]);
             let (base, n0) = if t % 2 == 0 { (0, 0) } else { (HALF / 4, HALF / 4) };
-            let rel = Extra(std::array::from_fn(|_| if t % 5 == 0 { 0 } else { (r() % 401) as i16 - 200 }));
+            let (left, right) = random_adds(&mut r, t);
+            let rel = Adds::of(&left, &right);
             let seen = rel.plus(&want);
             let n = scalar::activate(&seen, &mut x, base, &mut nz, n0);
             let dot = crate::nnue::scalar::screlu_dot(&seen, &w);
@@ -2837,7 +2882,7 @@ mod tests {
                     }
                 }
             };
-            let all = kernels::refresh_pw_all::<true, true, T>(&acc, &adds, &subs, &ow, &rel, base, n0);
+            let all = kernels::refresh_pw_all::<true, true, T>(&acc, &adds, &subs, &ow, rel, base, n0);
             if t == 0 {
                 // A CPU without a kernel's features skips it: say which ran.
                 // RUSTDUCK_TEST_AVX512=1 fails where the 512-bit one did not.
@@ -2850,19 +2895,19 @@ mod tests {
             if matches!((na, ns), (1, 1) | (1, 2) | (2, 2)) {
                 // The per-move update with 8-bit rows (the CPU's own kernel).
                 let (mut o, mut gx, mut gn) = ([0i16; H], [0u8; HALF], [0u16; NNZ_BUF]);
-                let got = kernels::update_pw_t::<true, T>(&mut o, &acc, &adds, &subs, &ow, &rel, &mut gx, base, &mut gn, n0);
+                let got = kernels::update_pw_t::<true, T>(&mut o, &acc, &adds, &subs, &ow, rel, &mut gx, base, &mut gn, n0);
                 assert_eq!((got, o == want, gx == x, &gn[n0..n]), ((dot, n), true, true, &nz[n0..n]), "update, case {t}");
-                let got = kernels::update_pw_t::<false, T>(&mut o, &acc, &adds, &subs, &ow, &rel, &mut gx, base, &mut gn, n0);
+                let got = kernels::update_pw_t::<false, T>(&mut o, &acc, &adds, &subs, &ow, rel, &mut gx, base, &mut gn, n0);
                 assert_eq!((got, o == want, gx == x), ((0, n), true, true), "update without sum, case {t}");
                 #[cfg(target_arch = "x86_64")]
                 if kernels::has_unstored::<T>() {
                     let (mut gx, mut gn) = ([0u8; HALF], [0u16; NNZ_BUF]);
-                    let got = kernels::update_unstored::<T>(&acc, &adds, &subs, &rel, &mut gx, base, &mut gn, n0);
+                    let got = kernels::update_unstored::<T>(&acc, &adds, &subs, rel, &mut gx, base, &mut gn, n0);
                     assert_eq!((got, gx == x, &gn[n0..n]), (n, true, &nz[n0..n]), "update not stored, case {t}");
                 }
             }
-            same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &ow, &rel, base, n0));
-            same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &ow, &rel, base, n0));
+            same(true, 0, kernels::refresh_pw_all::<false, true, T>(&acc, &adds, &subs, &ow, rel, base, n0));
+            same(false, 0, kernels::refresh_pw_all::<false, false, T>(&acc, &adds, &subs, &ow, rel, base, n0));
         }
     }
 
@@ -3240,7 +3285,7 @@ mod fixture {
 #[cfg(test)]
 mod permute {
     use super::super::{net_bytes, Accumulator, Network, BUCKETS, HEAD, INPUTS, KB};
-    use super::{lane, Extra, BUCKET_WORDS, H, H1, HALF, N_IN};
+    use super::{lane, BUCKET_WORDS, H, H1, HALF, N_IN};
     use crate::Board;
 
     /// Per-pair activity over samples (position x perspective) as bitsets.
@@ -3457,7 +3502,7 @@ mod permute {
                 sc.n = 0;
                 for p in 0..2 {
                     let hx = CHUNKS * 2;
-                    let (s, n) = kernels::update_pw::<true>(&mut out, &a.v[p], &[add], &[sub], w0, &Extra::ZERO, &mut sc.x.0[p * hx..(p + 1) * hx], p * hx / 4, &mut sc.nnz, sc.n);
+                    let (s, n) = kernels::update_pw::<true>(&mut out, &a.v[p], &[add], &[sub], w0, crate::rel::Adds::ZERO, &mut sc.x.0[p * hx..(p + 1) * hx], p * hx / 4, &mut sc.nnz, sc.n);
                     sink += s;
                     sc.n = n;
                 }
@@ -3546,7 +3591,7 @@ mod permute {
         let t = std::time::Instant::now();
         for _ in 0..reps {
             for (j, s) in scs.iter().enumerate() {
-                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n);
+                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n, std::ptr::null());
             }
         }
         eprintln!("l1_rest: {:.1} ns {f}", t.elapsed().as_nanos() as f64 / n);
