@@ -85,10 +85,10 @@ Server `madrid`, 4 threads, 256 columns, data `train3`, one position in three, s
 Judged on H3 (H without the positions that are in the training data) and V; H beside them.
 
 **Changed after the review, before any net on the server (this replaces steps 1 and 2).** The reviewer trained nets of 12 million positions on a laptop (one seed, x3, Z = 4; gain on V / a held-out month): `d2` +3.7 / +1.4%, `q2` +2.0 / +0.9%, `n2` +1.0 / +0.7%,
-and `q1`, one read from a fixed question, +0.9 / +0.4%. `q1` is new: it folds into plain relation rows, so what it gains is faster learning of plain facts. So no short nets on the server. 100 million positions, all at x3 and Z = 4, in this order: `d2`, `q2`, `q1`, `n2`, then `d2` at x1, `d1`, `d0`.
+and `q1`, one read from a fixed question, +0.9 / +0.4%. `q1` is new: it folds into plain relation rows, so what it gains is faster learning of plain facts. So no short nets on the server. 100 million positions, all at x3 and Z = 4, in this order: `d2`, `q2`, `q1`, `n2`, then `d2` at x1, four reads `d4`, `d1`, `d0`.
 The price: the controls no longer get a rate of their own, and x10 is untried on chess. If `d2` leads a control by less than the rule asks, or only just, that control is trained at x1 and x10 before anything is concluded. `choose.py` is not used.
 
-**Promising:** `d2` gains at least 1.1% over the base on H3 and on V, **and** leads both `q2` and `n2` on both sets, the 95% interval of the difference on H3 above zero. Anything else chooses the next step and closes nothing:
+**Promising:** `d2` gains at least 1.1% over the base on H3 and on V, **and** leads `q2`, `q1` and `n2` on both sets, the 95% interval of the difference on H3 above zero. Anything else chooses the next step and closes nothing:
 
 | Outcome | Next |
 |---|---|
@@ -109,4 +109,4 @@ A tie is still a result: the board decides the connections through the matrices 
 
 **Hours on `madrid`** (from the control's 27 minutes of training for 100 million and the ratio measured on the Mac; the first net will correct it): short runs eleven of about 10 minutes, 1.8 h; long ones about 50 minutes, `n2` about 70, 4.5 h. In all **about 6.5 hours**.
 
-**Doubts known beforehand.** One seed: the intervals speak for the positions, not for the luck of a training. The table is four times as wide as the net's own relation rows; faster learning of plain facts can look like a gain (the factored pairs' lesson), which is why all controls hold the same table at their own best rate.
+**Doubts known beforehand.** Larger steps for the net's own piece rows alone gained 0.5 to 0.6% in the factored-pairs study. So the lead of `d2` over `q1` and `q2`, which hold the same table or its folded form at the same rate, is what counts, not the gain over the base. One seed: the intervals speak for the positions, not for the luck of a training. The table is four times as wide as the net's own relation rows; faster learning of plain facts can look like a gain (the factored pairs' lesson), which is why all controls hold the same table at their own best rate.

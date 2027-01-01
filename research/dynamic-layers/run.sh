@@ -11,5 +11,5 @@ trap back EXIT; trap 'kill -- -$P 2>/dev/null; exit 130' INT TERM HUP
 sudo systemctl stop ob-worker; sleep 2
 pgrep -x nnue-trainer > /dev/null && { say "FAILED: a trainer still runs"; exit 1; }
 train() { say "$*"; setsid python3 arms.py "$@" >> arms.log 2>&1 9>&- & P=$!; wait $P; say "ended $?"; }
-train 1 100 old:base d2x3z4 q2x3z4 q1x3z4 n2x3z4 d2x1z4 d1x3z4 d0x3z4
+train 1 100 old:base d2x3z4 q2x3z4 q1x3z4 n2x3z4 d2x1z4 d4x3z4 d1x3z4 d0x3z4
 say ALL DONE
