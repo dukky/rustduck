@@ -51,20 +51,23 @@ On the desktop, in `~/agent-runs/pairs-files`:
 3. Two forward and two backward kernels, and forced catch-ups: the same bytes.
 4. **The column mask, in the exported rows,** of a net after 400 steps and of two after 24 steps at a high rate, by the card and by the CPU: pairs exactly zero beyond column 64 of each half, facts exactly zero within the first 64, and all kinds of rows with weights.
 5. The exported net in this engine (AVX-512 and AVX2) against the trainer: 2,000 positions, at most 0.55 cp. The joined file is byte for byte what `net_pack.py` makes.
-6. CPU trainer against card: all rows, the pairs' by themselves, the facts' by themselves.
+6. CPU trainer against card: all rows, the pairs' by themselves, the facts' by themselves. Weak for the pairs (review): 75% of their values are always zero, so even swapped halves would pass, with 0.8125 within one unit against a limit of 0.8.
+   Checks 2, 4 and 5 stand beside it; a later run should gate on the values that are not zero.
 
 `check.sh` deletes each net when it is done with it, `net-*.e1.bin` too.
 
 ## Comparisons and bars (fixed before any training)
 
-**Loss,** val-g13 after the last epoch. Seed 2: control 0.018157, `pairs-s2` 0.018060, a gain of 0.000097.
+**Loss only flags** (changed after the review, before any result: the first bars, down to 0.000015, were finer than the noise; wide pairs gained 0.000135 with one seed and 0.000097 with the other).
+Both nets play their 4,000 games at 100,000 nodes whatever their loss, unless one ends above the control `ctl-s2`. Read on val-g13 after the last epoch; val-g19 by hand afterwards as a second reading, without a bar.
 
-| Question | Compared | Expected | Bar |
-|---|---|---|---|
-| What do the files bring? | `pf-s2` with `p64-s2` | 0.00003 to 0.00008 lower | `pf-s2` at least 0.000015 lower, or the files are out and `pf-s2` plays no games |
-| What does narrowing cost at full width? | `p64-s2` with `pairs-s2` | keeps 65 to 90% of the gain, so 0.01807 to 0.01809 | above 0.018110 (under half of the gain kept): `p64-s2` is closed without games |
-| Is the combination as good as wide pairs? | `pf-s2` with `pairs-s2` | 0.01804, ± 0.00003 | above 0.018080: closed without games |
-| Usual stop | each with the control at an epoch's end | | more than 2% above |
+| Question | Compared | Expected on val-g13 (control 0.018157, `pairs-s2` 0.018060) |
+|---|---|---|
+| What do the files bring? | `pf-s2` with `p64-s2` | 0.00003 to 0.00008 lower |
+| What does narrowing cost at full width? | `p64-s2` with `pairs-s2` | keeps 65 to 90% of the gain: 0.01807 to 0.01809 |
+| Is the combination as good as wide pairs? | `pf-s2` with `pairs-s2` | 0.01804, ± 0.00003 |
+
+The usual stop holds: more than 2% above the control at an epoch's end.
 
 **Games,** in this order, all nets in the same engine source, 4,000 games each:
 
