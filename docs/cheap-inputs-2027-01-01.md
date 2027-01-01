@@ -431,3 +431,16 @@ Over `pairs4+files-R` of the same width, H / V:
 ### The narrow form at 512 columns: bar, 22:28 UTC, before the net
 
 Asked for by the coordinator: the three on 32 of the 96 free columns of each half (a third, as 64 of 192 at full width), against the same 512 base (`pairs4+files-R`, 0.026220 / 0.021890), seed 1. **If it keeps two thirds of the full form's 2.09 / 2.25%, so at least 1.39 on H and 1.50 on V, it becomes the engine's second version and the next card arm.** Expected: 1.65 / 1.8, as at 256 columns (1.67 / 1.87).
+
+### The narrow form at 512 columns: passed (23:26 UTC)
+
+| Over `pairs4+files-R` | 256 columns | 512 columns | bar at 512 |
+|---|---|---|---|
+| the three on all free columns | 2.03 / 2.20, 2.15 / 2.22 | 2.09 / 2.25 | |
+| **on a third of them** | 1.67 / 1.87 | **1.89 / 2.08** | 1.39 / 1.50 |
+| share kept | 82 / 85% (seed 1) | **91 / 92%** | 67% |
+| mobility and loose pieces alone, all free columns | 1.46 / 1.55 | | |
+
+The wider net loses less by narrowing. So the engine's second version, and by the coordinator's rule the next card arm, is this form: 64 of the 192 free columns of each half at full width, rows of 128 bytes instead of 512. One seed at each width.
+
+**Card arm `pieces-s2` (the full form):** all checks on the card passed at 23:19 UTC (the control's trainer byte for byte with the new sets off, the new rows against the host, engine against trainer on 2,000 positions, 238 of 258 possible facts with weights and none of the impossible); training since then, end about 04:00 UTC.
