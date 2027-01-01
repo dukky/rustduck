@@ -4817,7 +4817,7 @@ mod tests {
     }
 
     /// `n` records cycling through a few positions with varied scores/results.
-    fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
+    pub(crate) fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
         let mut fens = RESCALE_FENS.to_vec();
         fens.push("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
         fens.push("8/8/8/4k3/8/8/2K5/8 w - - 0 1");

@@ -759,4 +759,200 @@ mod tests {
             assert!((want - g[i] as f64).abs() < 0.02 * want.abs().max(0.5), "{i}: {want} {}", g[i]);
         }
     }
+
+    /// Options are process-wide, so these two run in processes of their own.
+    fn apart(name: &str) {
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--test-threads", "1"])
+            .env("NNUE_LINES_CHILD", "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success() && log.contains("1 passed"), "{log}");
+    }
+
+    /// A batch with the encoder: its slopes and those of the free rows are those of the batch's loss, its step writes the rows that the new
+    /// encoder gives, and every other weight moves as without it.
+    #[test]
+    fn encoder_in_a_batch() {
+        apart("lines::tests::encoder_child");
+    }
+    #[test]
+    #[ignore = "run by encoder_in_a_batch"]
+    fn encoder_child() {
+        use crate::{batch::BatchTrainer, AVec, Adam, KingLayout, Shape};
+        if std::env::var("NNUE_LINES_CHILD").is_err() {
+            return;
+        }
+        // A panic inside the pool would leave its other threads waiting.
+        std::panic::set_hook(Box::new(|i| {
+            eprintln!("{i}");
+            std::process::exit(101);
+        }));
+        let (recs, mirror) = crate::tests::test_recs(96);
+        let mut keys = std::collections::BTreeSet::new();
+        recs.iter().for_each(|r| each(Spec::of("a7+seen"), r, |_, k| keys.extend(k)));
+        // Half of them known, and some patterns that no position has.
+        let mut keys: Vec<u64> = keys.into_iter().step_by(2).collect();
+        let known = keys.len();
+        keys.extend((1..20).map(|i| 3 << (4 * (i % 8)) | 8u64 << 32 | 1 << 36 | i << 8 & 0x700));
+        keys.sort_unstable();
+        keys.dedup();
+        let f = std::env::temp_dir().join(format!("lines-enc-{}.voc", std::process::id()));
+        std::fs::write(&f, keys.iter().flat_map(|k| k.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+        take(|n| match n {
+            "--lines" => Some("a7+seen".into()),
+            "--lines-vocab" => Some(f.display().to_string()),
+            "--lines-encoder" => Some("both".into()),
+            "--lines-cols" => Some("5".into()),
+            _ => None,
+        });
+        std::fs::remove_file(f).unwrap();
+        rel::set(2, 32);
+        crate::pairs::set(1);
+        crate::pairs::set_cols(8);
+        let kl = KingLayout::by_name("kb8m");
+        let sh = Shape { h: 64, buckets: 8, kb: kl.kb(), hd: 2 };
+        let (wd, ro, n) = (rel::width(64), sh.rel_off(), sh.len());
+        let mut rng = crate::Rng::new(5);
+        let mut p = crate::init_params(sh, &mut rng);
+        p[sh.ft_b()..sh.out_w()].fill(0.2);
+        p[ro..ro + rel::line_base() * wd].iter_mut().for_each(|x| *x = rng.uniform(0.05));
+        let row = |r: usize| ro + (rel::line_base() + r) * wd;
+        crate::batch::Pool::with(3, |pool| {
+            // Row 0 is its own; the others come from an encoder with weights in all layers.
+            start(pool, &mut p[ro..n], wd);
+            p[row(0)..row(1)].iter_mut().enumerate().for_each(|(i, x)| *x = if (8..13).contains(&(i % 16)) { 0.01 } else { 0.0 });
+            {
+                let mut e = ENC.lock().unwrap();
+                let e = e.as_mut().unwrap();
+                assert_eq!((e.a, e.k, e.free.len()), (8, 5, keys.len() * 10));
+                e.w[OUT..].iter_mut().for_each(|x| *x = rng.uniform(0.02));
+                e.free.iter_mut().for_each(|x| *x = rng.uniform(0.01));
+                e.write(pool, &mut p[ro..n], wd);
+            }
+            let count = recs.len() as f64;
+            let zero = || Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 };
+            let copy = |p: &[f32]| AVec::from(p.to_vec());
+            let loss = |p: &[f32]| {
+                let mut bt = BatchTrainer::new(sh, 32, true, 0, false);
+                bt.batch(pool, p, &recs, &mirror, 0.5, kl) / count
+            };
+            // The same step without the encoder.
+            let (mut plain, mut popt) = (copy(&p), zero());
+            let mut bt = BatchTrainer::new(sh, 32, true, 0, false);
+            bt.batch(pool, &plain, &recs, &mirror, 0.5, kl);
+            let slopes = bt.gradient();
+            bt.adam(pool, &mut plain, &mut popt, 1e-3, 0.0, 1.0 / recs.len() as f32);
+
+            let (mut q, mut opt) = (copy(&p), zero());
+            let mut bt = BatchTrainer::new(sh, 32, true, 0, false);
+            bt.step(pool, &mut q, &mut opt, &recs, &mirror, 0.5, kl, 1e-3, 0.0);
+            bt.export(&mut q, &mut opt);
+            assert!(bt.gradient()[ro..].iter().all(|g| *g == 0.0), "slopes left over");
+            // Everything but the encoder's rows as in the plain step, row 0 among it.
+            assert!((0..row(1)).all(|i| q[i].to_bits() == plain[i].to_bits()), "another weight moved otherwise");
+            let (mut e, moved) = {
+                let e = ENC.lock().unwrap().take().unwrap();
+                let moved = e.w.clone();
+                (e, moved)
+            };
+            let mut want = copy(&q);
+            want[row(1)..].fill(0.0);
+            e.write(pool, &mut want[ro..n], wd);
+            assert!((row(1)..n).all(|i| q[i] == want[i]), "rows are not those of the encoder");
+            assert!((row(1)..n).any(|i| q[i] != p[i]));
+            // Slopes: the first moment after one step is a tenth of them. Free rows: those of the batch itself.
+            let free = |i: usize, j: usize| row(i + 1) + j / 5 * wd / 2 + 8 + j % 5;
+            let mut some = 0;
+            for i in 0..keys.len() {
+                for j in 0..10 {
+                    let g = slopes[free(i, j)] / recs.len() as f32;
+                    assert!((e.m[1][i * 10 + j] * 10.0 - g).abs() <= 1e-6 * g.abs().max(1e-4), "{i} {j}");
+                    some += (g != 0.0) as usize;
+                }
+            }
+            assert!(some > known * 5, "{some} of {known} patterns' slopes");
+            // The encoder's: finite differences of the loss of the whole batch, from before the step.
+            let g: Vec<f32> = e.m[0].iter().map(|m| m * 10.0).collect();
+            e.w.iter_mut().zip(&moved).zip(&g).for_each(|((w, m), g)| *w = m + if *g == 0.0 { 0.0 } else { 1e-3 * g.signum() * (g.abs() / (g.abs() + 1e-8)) });
+            e.free.iter_mut().zip(&e.m[1]).for_each(|(w, m)| *w += if *m == 0.0 { 0.0 } else { 1e-3 * m.signum() * (m.abs() * 10.0 / (m.abs() * 10.0 + 1e-8)) });
+            let mut back = copy(&p);
+            e.write(pool, &mut back[ro..n], wd);
+            assert!((ro..n).all(|i| (back[i] - p[i]).abs() < 1e-4), "not back at the start");
+            let mut checked = 0;
+            for (from, to) in [(0, W2), (W2, OUT), (OUT, g.len())] {
+                let mut at: Vec<usize> = (from..to).collect();
+                at.sort_by(|a, b| g[*b].abs().total_cmp(&g[*a].abs()));
+                for &i in &at[..8] {
+                    let was = e.w[i];
+                    let mut of = |by: f32| {
+                        e.w[i] = was + by;
+                        e.write(pool, &mut back[ro..n], wd);
+                        loss(&back)
+                    };
+                    let num = (of(4e-3) - of(-4e-3)) / 8e-3;
+                    e.w[i] = was;
+                    assert!((num - g[i] as f64).abs() < 0.06 * num.abs() + 2e-6, "weight {i}: {num} against {}", g[i]);
+                    checked += (num.abs() > 1e-5) as usize;
+                }
+            }
+            assert!(checked >= 20, "only {checked} slopes large enough to say anything");
+        });
+    }
+
+    /// `--rel-drop`: exactly the relations of sliders, of the others, or all go; the rows behind them stay as they are.
+    #[test]
+    fn dropped_relations() {
+        apart("lines::tests::drop_child");
+    }
+    #[test]
+    #[ignore = "run by dropped_relations"]
+    fn drop_child() {
+        if std::env::var("NNUE_LINES_CHILD").is_err() {
+            return;
+        }
+        // A panic inside the pool would leave its other threads waiting.
+        std::panic::set_hook(Box::new(|i| {
+            eprintln!("{i}");
+            std::process::exit(101);
+        }));
+        rel::set(2, 32);
+        crate::pairs::set(1);
+        crate::pairs::set_cols(8);
+        // Rows of sliders, from the numbering itself.
+        let mut slides = std::collections::HashSet::new();
+        for (ca, ka) in [(0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4)] {
+            for a in 0..64 {
+                for v in (0..64).filter(|&v| crate::attacks::attacks(ka, a, 0) >> v & 1 == 1) {
+                    (0..10).for_each(|x| { slides.insert(rel::index(true, ca, ka, a, x / 5, x % 5, v) as u32); });
+                }
+            }
+        }
+        let mut rng = crate::Rng::new(9);
+        let mut recs: Vec<Rec> = (0..500).map(|i| rec(&random(&mut rng), i % 2 == 1)).collect();
+        // No pawns on the last ranks, which have no rows.
+        recs.retain(|r| { let b = crate::attacks::boards(r); (b[0][0] | b[1][0]) & 0xFF00_0000_0000_00FF == 0 });
+        recs.extend(crate::tests::test_recs(30).0);
+        let lists = || -> Vec<(Vec<Vec<u32>>, Vec<Vec<u32>>)> {
+            recs.iter().map(|r| {
+                let mut x = rel::Rels::NONE;
+                rel::fill(&crate::decode(r, 0.5, 8, false, crate::KingLayout::by_name("kb8m")), &mut x);
+                ((0..2).map(|p| x.f[p][..x.tri].to_vec()).collect(), (0..2).map(|p| x.f[p][x.cut..x.n].to_vec()).collect())
+            }).collect()
+        };
+        let full = lists();
+        let sliding = |f: &u32| slides.contains(f);
+        assert!(full.iter().any(|x| x.0[0].iter().any(sliding)) && full.iter().any(|x| x.0[0].iter().any(|f| !sliding(f))) && full.iter().any(|x| !x.1[0].is_empty()));
+        for what in ["sliders", "leapers", "all"] {
+            rel::set_drop(what);
+            for (got, was) in lists().iter().zip(&full) {
+                for p in 0..2 {
+                    let want: Vec<u32> = was.0[p].iter().copied().filter(|f| match what { "sliders" => !sliding(f), "leapers" => sliding(f), _ => false }).collect();
+                    assert_eq!(got.0[p], want, "{what}");
+                    assert_eq!(got.1[p], was.1[p], "{what}: rows behind");
+                }
+            }
+        }
+    }
 }
