@@ -1,0 +1,107 @@
+diff --git a/src/excl.rs b/src/excl.rs
+index d6aae778..839a2e89 100644
+--- a/src/excl.rs
++++ b/src/excl.rs
+@@ -36,6 +36,8 @@ opts! {
+ pub(crate) struct Ex {
+     e: HugeBox<EngineState>,
+     s: Search,
++    /// Quiescence after each other move, with an empty table of its own, so nothing leaks from the deeper answers.
++    q: HugeBox<EngineState>,
+     ring: Vec<Vec<bool>>,
+     rng: u64,
+     go: u64,
+@@ -47,6 +49,8 @@ pub(crate) struct Ex {
+ /// A parent being logged, from its first failure to the end of its loop.
+ pub(crate) struct Row {
+     start: u64,
++    /// Node counter when the fourth and the eighth further move began (0: never).
++    pub(crate) at: [u64; 2],
+     text: String,
+ }
+ 
+@@ -111,10 +115,14 @@ pub(crate) fn start(e: &mut EngineState) {
+         h.tt = crate::tt::TransTable::new(64);
+         h.clear_thread_tables();
+         h.syzygy = None;
++        let mut q = HugeBox::new(e.helper_clone());
++        q.tt = crate::tt::TransTable::new(1);
++        q.clear_thread_tables();
++        q.syzygy = None;
+         let out = crate::env_var("EXLOG").ok().map(|p| {
+             std::io::BufWriter::new(std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap())
+         });
+-        e.ex = Some(Box::new(Ex { e: h, s: Search::new(None), ring: vec![Vec::new(); 9 * 8 * 2], rng: 99, go: 0, out, n: [0; 4] }));
++        e.ex = Some(Box::new(Ex { e: h, q, s: Search::new(None), ring: vec![Vec::new(); 9 * 8 * 2], rng: 99, go: 0, out, n: [0; 4] }));
+     }
+     let l = e.ex.as_mut().unwrap();
+     l.e.prepare_for_search();
+@@ -211,6 +219,32 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
+         let tt = e.tt.probe(key);
+         let (tb, td, ts) = tt.map_or((0, -9, 0), |t| (match t.bound { Bound::Exact => 1, Bound::Lower => 2, Bound::Upper => 3 }, t.depth as i32, score_from_tt(t.score, ply) - alpha));
+         let inside = (0..ply).any(|i| search.excluded[i].is_some()) as u8;
++        // Quiescence of each other move, asked only where the net's value after the move does not rule it out.
++        let mut c = [0i64; 7]; // asked, survive, survive among quiets, nodes, best value after a move - alpha, best among quiets, same of those that survive
++        (c[4], c[5], c[6]) = (-9999, -9999, -9999);
++        if depth >= MIN.load(Relaxed) {
++            l.q.tt.clear();
++            let raw = e.eval_cache.eval(board, key);
++            for &m in moves.iter().filter(|&&m| m != p.mv) {
++                let quiet = !is_tactical_move(board, m);
++                let undo = board.make_move(m);
++                let ck = child_hash(key, board, m, undo, &l.e.zobrist);
++                let v = (-l.q.eval_cache.eval(board, ck) + p.se - raw - alpha) as i64;
++                c[4] = c[4].max(v);
++                if quiet { c[5] = c[5].max(v); }
++                if v > 0 || board.is_in_check(board.side_to_move) {
++                    c[0] += 1;
++                    rep.push(ck);
++                    let mut s = Search::new(None);
++                    s.null_idx = search.null_idx;
++                    let x = -quiescence(board, -alpha - 1, -alpha, &mut s, &mut l.q, rep, ck, ply + 1, None, Some(m));
++                    rep.pop();
++                    c[3] += s.nodes as i64;
++                    if x > alpha { c[1] += 1; c[2] += quiet as i64; c[6] = c[6].max(v); }
++                }
++                board.undo_move(m, undo);
++            }
++        }
+         // Columns: see research/excluded-value-0101/rows.py.
+         let text = [
+             l.go as i64, p.entry_nodes as i64, search.nodes as i64, depth as i64, ply as i64, cut as i64, inside as i64, p.stage as i64,
+@@ -220,8 +254,9 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
+             board.halfmove_clock as i64, alpha as i64, v0 as i64, v2 as i64, w[0] as i64, w[1] as i64, w[2] as i64, w[3] as i64,
+         ]
+         .map(|x| x.to_string())
+-        .join(" ");
+-        r.row = Some(Row { start: search.nodes, text });
++        .join(" ")
++            + &c.map(|x| format!(" {x}")).concat();
++        r.row = Some(Row { start: search.nodes, at: [0; 2], text });
+     }
+     if mode & 6 != 0 {
+         let acc = ACC.load(Relaxed);
+@@ -257,6 +292,6 @@ pub(crate) fn after_first(board: &mut Board, search: &Search, e: &mut EngineStat
+ pub(crate) fn close(e: &mut EngineState, row: Option<Row>, nodes: u64, idx: i32, stage: i32, before: u64) {
+     let (Some(l), Some(r)) = (e.ex.as_mut(), row) else { return };
+     if let Some(o) = l.out.as_mut() {
+-        writeln!(o, "P {} {} {idx} {stage} {}", r.text, nodes - r.start, before - r.start).unwrap();
++        writeln!(o, "P {} {} {idx} {stage} {} {} {}", r.text, nodes - r.start, before - r.start, r.at[0].max(r.start) - r.start, r.at[1].max(r.start) - r.start).unwrap();
+     }
+ }
+diff --git a/src/search.rs b/src/search.rs
+index e7e2ae0e..9296e5f7 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -2814,6 +2814,11 @@ fn negamax_body(
+         rep_stack.push(child_key);
+         let gives_check = board.is_in_check(board.side_to_move);
+         let ex_before = search.nodes;
++        if let Some(r) = ex.row.as_mut() {
++            if idx == 4 || idx == 8 {
++                r.at[idx / 8] = search.nodes;
++            }
++        }
+ 
+         let mut score;
+         if idx == 0 {

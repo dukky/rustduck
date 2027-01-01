@@ -105,3 +105,33 @@ about +10 at 65 Elo. The share of winners lost is about the same. So more skippi
 closes the real rule at every budget; a point of -5 or better keeps it alive** for 100,000 nodes and more.
 
 **On the spare server:** the real rule at 100,000 nodes, as many games as fit until 18:15 UTC (about 800, so only to within about 16 Elo). It can show a clear loss or a large gain, nothing finer; it is read together with 239.
+
+## Step 2, games (against main, 95% by pair)
+| arm | nodes a move | games | pairs 0 / 0.5 / 1 / 1.5 / 2 | Elo |
+|---|---|---|---|---|
+| 238 skip on the exact answer, 2 plies deeper, free | 25,000 | 1,024 | 0 25 166 276 45 | **+120.3 [108.5, 132.3]** |
+| 240 blurred, d' 1.6 over the table, free | 25,000 | 3,002 | 25 283 694 462 37 | **+23.5 [16.5, 30.6]** |
+| 239 real rule: the table alone, skip under 4.7% | 25,000 | 2,012 | 53 283 459 201 10 | **-29.1 [-38.2, -20.0]** |
+| the same, stopped at 300 games as a clear loss | 100,000 | 300 | 5 59 64 22 0 | **-54.9 [-76.5, -33.2]** |
+| softer real rule: one ply more under 11.9% | 25,000 | 4,000 | 51 474 939 490 46 | +0.5 [-5.7, +6.8] |
+
+- The ceiling is far over its bar (+20), the blurred arm over its own (+10). The real rule is closed at every budget by the rule above, and the forecast of 0 was wrong: losing 1.4% of the later winners costs far more than 5.8% of the nodes bring.
+- The softer rule is level. Its upper end is over +5, so "no patch" is not proven by the bar; a few Elo are not excluded.
+- **Not played**: the shuffled controls, the answer without extra depth (`ExDeep` 0) and the scale match. So how much of the +120 comes from looking two plies deeper instead of from saving is unknown, and there is no measured control that says no.
+
+## How good must a forecast be?
+d' is measured over the table of depth, kind, margin and table entry. All but the played points are estimates.
+- **At equal nodes, 25,000:** d' 0 gives -29 and d' 1.6 gives +23.5; a straight line between them puts zero at 0.9 and +10 at **1.2**. The line rests on two points and one cutoff.
+- **On the clock: about 1.4 to 2.0, if the forecast is free.** 1.4 if 60% of a gain at 25,000 nodes is left (assumed in the survivors study); 2.0 if every forecast loses as much from 25,000 to 100,000 nodes as the table did (26 Elo, give or take 23).
+- **Price:** 0.024 questions for each counted node at 25,000, 0.029 at 250,000. At 8.5 Elo for 10% of time (assumed there too) a question that costs one node-time takes 2 to 2.5 Elo, which is bearable.
+- **Best known: d' 0.6** (boosted trees on everything the node knows, held-out games). That is half of what +10 needs at equal nodes, and a third to under a half of what the clock needs.
+
+## Is there a cheap one left?
+- **The skip guide's tables**: they judge single moves from depth, history, exchange value and attacks. Most of that, in coarser form, is already in the 0.6. Not tested as an input here.
+- **The net's ready activations**: in the skip guide study a head on them added nothing to the ranking of moves (92.6% of pairs against 92.3 to 92.5%). It was not tried on this question.
+- **The captures test** is the best sign known, but it looks at each sibling. About 30 other moves at 0.024 parents a node are about 0.7 net calls for each counted node, before any captures: of the order of 35 Elo of time.
+  Asked of a few moves only, it becomes the survivors rule, which already plays and uses it in the safer direction, to keep a move instead of dropping the rest.
+  **Its d' here is not measured.** Logger and fit are ready (log-captures.patch, capfit.py; about 15 minutes of one core); they were not run for want of a machine.
+
+**Verdict: closed as a forecast to be built now.** The prize is real, but nothing cheap comes near the accuracy. This is a judgement from the numbers above, not a bar that was failed: 240 passed its bar.
+It opens again if a sign with d' 1.4 or more over the table is found at no more than about one node-time a parent.
