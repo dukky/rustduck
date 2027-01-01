@@ -435,7 +435,7 @@ impl Rows {
         // Even: black's row of a pair is the other one of two.
         let first_chosen = (rows + more + if first_xray.is_some() { xray::ROWS } else { 0 }).next_multiple_of(2);
         let lists = chosen::measured();
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((first_chosen + lists.iter().map(|l| if l.width == COLS { 2 * l.ids.len() } else { 0 }).sum::<usize>()) * COLS / 64) };
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>((first_chosen + lists.iter().map(|l| if l.width == COLS { 4 * l.ids.len() } else { 0 }).sum::<usize>()) * COLS / 64) };
         // SAFETY (below): as many bytes were allocated.
         let mut least = 0i8;
         if hot::JOINED {
@@ -794,15 +794,13 @@ struct Seen {
     hot: hot::Facts,
     /// Bishops, rooks and queens, for the same nets.
     sliders: u64,
-    /// For nets with chosen pairs: the men by code.
-    boards: chosen::Boards,
 }
 
 // The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
-const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 } + if chosen::ON { 128 } else { 0 });
+const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0, boards: chosen::NONE };
+    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -970,8 +968,7 @@ impl State {
         let pairs = if chosen::ON { rows.chosen() } else { None };
         let alone = pairs.is_some_and(|c| c.alone);
         if let Some(c) = pairs {
-            chosen::boards(b, &mut new.boards);
-            c.prepare(rows.w.as_ptr() as *const u8, old, new, at, [0, 1].map(|p| old.mirror[p] == mirror[p]), mirror, &mut l.work);
+            c.prepare(rows.w.as_ptr() as *const u8, b, old, new, at, [0, 1].map(|p| old.mirror[p] == mirror[p]), mirror, &mut l.work);
         }
         if alone {
             find::<false>(b, old, at, new, flip, l, rows);
@@ -1017,14 +1014,16 @@ impl State {
                     differences(seen, new, flip, l, rows);
                 }
                 if let Some(c) = pairs {
-                    c.prepare(rows.w.as_ptr() as *const u8, seen, new, changed(seen, new), [p == 0, p == 1], mirror, &mut l.work);
-                    c.join(l);
+                    c.prepare(rows.w.as_ptr() as *const u8, b, seen, new, changed(seen, new), [p == 0, p == 1], mirror, &mut l.work);
                 }
                 if let (true, Some(x)) = (xray::ON, &rows.xray) {
                     xray::diff(rows, x, seen, new, changed(seen, new), flip, l);
                 }
                 if hot::JOINED {
                     hot::join(seen, new, l);
+                }
+                if let Some(c) = pairs {
+                    c.join(l);
                 }
                 unsafe {
                     l.apply(rows, p, sum, sum);
