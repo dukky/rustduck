@@ -1,0 +1,2 @@
+ap32-s2 2 --rel-width 512 --pawn-pairs near --pair-cols 64 --hot files --hot-side right --ap 32 --ap-shared
+ap64-s2 2 --rel-width 512 --pawn-pairs near --pair-cols 64 --hot files --hot-side right --ap 64 --ap-shared
