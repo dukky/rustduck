@@ -71,3 +71,10 @@ The kill rule (upper end under 15%) does not fire, as predicted above; it says l
   (expected all, depth 6 and more) where the blanket reductions of 18 December lost 16 Elo.
 - The first failure adds little here too: 30.3% without it. Depth, kind and margin alone reach 29.0%.
 - Another move wins at 21.8% of the parents, the live search finds 59% of those, at depth 11 and more only 17%.
+
+## Added before any game result was read (1 January, 15:00 UTC): the real rule beside the free answer
+Because F passed its bar at 250,000 nodes, what the node knows is also played as a real rule, whatever arm (B) gives. It uses the small table of depth, kind, margin and table entry
+(src/excl_prior.rs, fitted to the 25,000-node games; no second search, costs nothing): `ExAcc` 0. Skip where the chance of another winner is under 4.7% (`ExCutoff` 300) or 1.8% (400), and the softer form,
+one ply more where it is under 11.9% (`ExMode` 2, `ExCutoff` 200). Blurred answers: `ExAcc` 60 (as good as the full forecast) and 160 (d' 1 better), skipping at 300.
+- A real rule whose lower end is above 0 at 25,000 nodes goes to 100,000 nodes, then to a timed test. Upper end of all three under +5: no patch of this form.
+- The table is the best of three settings on the same scale, so the winner has to repeat.
