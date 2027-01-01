@@ -1199,6 +1199,9 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
     }
 }
 
+#[path = "excl.rs"]
+pub(crate) mod excl;
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -1431,6 +1434,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     };
 
     engine.prepare_for_search();
+    excl::start(engine);
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
@@ -1634,6 +1638,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    excl::finish(engine, search.nodes);
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -2179,6 +2184,9 @@ fn negamax_body(
     known_in_check: Option<bool>,
     cut_node: bool,
 ) -> i32 {
+    let ex_entry = search.nodes;
+    let mut ex = excl::Verdict::default();
+    let mut ex_singular = NO_EVAL;
     // Children searched before the move loop (null move, ProbCut) inherit the
     // path's singular count; the move loop sets it per move.
     if ply + 1 < MAX_PLY {
@@ -2611,6 +2619,7 @@ fn negamax_body(
                     if search.stop {
                         return 0;
                     }
+                    ex_singular = s;
                     if s < singular_beta {
                         extension = singular_plies(singular_beta - s, pv_node);
                     } else if singular_beta >= beta && beta - alpha <= 1 {
@@ -2804,6 +2813,7 @@ fn negamax_body(
         }
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
+        let ex_before = search.nodes;
 
         let mut score;
         if idx == 0 {
@@ -2879,6 +2889,19 @@ fn negamax_body(
             } else {
                 0
             };
+            let reduction = if ex.plies != 0
+                && quiet
+                && !gives_check
+                && depth >= engine.search_params.lmr_min_depth
+                && idx >= engine.search_params.lmr_min_move_index
+            {
+                if let Some(x) = engine.ex.as_mut() {
+                    x.n[2] += 1;
+                }
+                (reduction + ex.plies).min(depth - 1).max(reduction)
+            } else {
+                reduction
+            };
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
@@ -2951,6 +2974,9 @@ fn negamax_body(
             alpha = score;
         }
         if alpha >= beta {
+            if ex.row.is_some() {
+                excl::close(engine, ex.row.take(), search.nodes, idx as i32, stage as i32, ex_before);
+            }
             let bonus = history_bonus(depth);
             // Update sizes in % of the bonus (all 100 by default, which is exact).
             let malus = bonus * crate::tunables::history_malus_pct() / 100;
@@ -3007,7 +3033,33 @@ fn negamax_body(
         } else if is_capture_move(board, mv) {
             picker.bufs.captures_tried.push(mv);
         }
+        if idx == 0 && engine.ex.is_some() && !in_check && !pv_node && excluded.is_none() {
+            let p = excl::Parent {
+                entry_nodes: ex_entry,
+                mv,
+                first_score: score,
+                stage: stage as i32,
+                history: quiet_history,
+                cont: quiet_continuation,
+                se: static_eval.unwrap_or(0),
+                corr_se: corr_eval.unwrap_or(0),
+                improving,
+                tt_pv,
+                extension,
+                singular: ex_singular,
+            };
+            ex = excl::after_first(board, search, engine, rep_stack, key, depth, alpha, ply, prev_move, cut_node, &p);
+            if ex.skip {
+                // Trusted: nothing else beats alpha. No correction update, and no claim below alpha.
+                engine.tt.store(key, depth, score_to_tt(alpha, ply), raw_static_eval, Bound::Upper, None, tt_pv);
+                return alpha;
+            }
+        }
         idx += 1;
+    }
+
+    if ex.row.is_some() {
+        excl::close(engine, ex.row.take(), search.nodes, -1, -1, search.nodes);
     }
 
     if excluded.is_some() {

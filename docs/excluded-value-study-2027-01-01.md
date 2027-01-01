@@ -1,0 +1,42 @@
+# When the first move fails, does any other move win? (1 January 2027)
+
+Research branch `excluded-value-0101`, never merged as it is. Proposal: `docs/excluded-value-2027-01-01.md`. Hooks in `src/excl.rs`
+(switches `Ex*`, all off: bench 134095), tools in `research/excluded-value-0101/`.
+
+# Rules, written before any result (1 January, 14:25 UTC)
+
+## Criticism of the proposal
+1. **The 15% rule can hardly fail.** In a null-window tree every second level consists of nodes where all moves must fail. The
+   work after the first move of such nodes, nested work counted once, is most of any alpha-beta tree by construction: the topmost such node
+   alone covers everything below it. A perfect answer there is not a shortcut inside the search, it IS the result of the search.
+   So the 15% is necessary but says little. What decides is how much of it can be had at a tolerable number of mistakes.
+2. **The archive replay does not test the parent's forecast.** Its good rows (55 and 49 misses) use a value for every alternative
+   move. That is a look at each sibling, exactly what the idea wants to avoid. Nothing there shows that the parent alone knows.
+3. **The question is close to one that the engine already asks**: after the first failure "does any other move win" equals "will this node
+   fail low", which null move, the static margins, the expected kind of node and the reductions all answer in part. New is only the
+   moment (one failure is known) and that one answer acts on all siblings.
+4. The blanket version (late moves at expected all-nodes reduced 2 plies more, 10 to 15% fewer nodes) lost 16 Elo at the long control, so a count of nodes
+   saved is never evidence of strength. The cost of the rare miss has to be counted beside it.
+
+## Step 1: counting
+Self-play games of main from UHO openings at 25,000 nodes a move (and a smaller set at 250,000), the engine as it plays, warm tables. At each null-window node
+outside check, not itself a singular verification, whose first move failed: the nodes spent on the rest as an interval of the
+node counter, so that any set of parents can be added up with nested work counted once; who beat alpha, if anybody did; what was known.
+Three judges of "no other move wins": the engine itself (live); an excluded search at the same alpha and depth by a second engine
+with its own tables; the same two plies deeper (this is called **verified**). On a sample every legal move is searched on its own,
+unreduced, at both depths. Intervals by bootstrap over games.
+- **S** = share of all nodes in the union of the rests of verified hopeless parents of depth 3 and more. **Upper end under 15%: no leap.**
+- **F** = the same for a forecast from what the node knows, fitted on half the games and read on the other half, when it loses
+  at most 2% of the later moves that beat alpha in the live search at depth 3 and more (5% also shown). **F under 5% of the nodes: only a better predictor than
+  today's knowledge could help. F of 15% and more: there is a patch without any net.** Between: a normal patch at best.
+- Controls: a random choice of parents and a forecast fitted to shuffled answers must save no more at the same loss than chance; the three judges
+  must agree with the single-move searches on the sample (agreement is reported; under 90% on hopeless ones the judge is not good enough).
+
+## Step 2: games with a free answer
+Same binary, 25,000 counted nodes a move, UHO openings in pairs, against main. Oracle: the excluded search two plies deeper, free. Depth 3 and more.
+Arms: (A) one ply more for the remaining quiets that the late-move rule covers, no checks; (B) skip the rest, return alpha as an upper bound, no correction update;
+(C) shuffled: (A) and (B) with the answer of another node of the same depth, kind and margin band.
+- **Upper end of (B) under +20: closed as a leap.** (C) must not gain (upper end under +10).
+- If (B) passes: answers blurred to the measured accuracy of step 1's forecast and to d' 1 and 2 above it, mistakes where the
+  forecast is unsure. **Upper end at the forecast's own accuracy plus d' 1 under +10: no predictor is trained.**
+- (B) also takes strength from looking two plies deeper, not only from saving: an arm with the answer at the node's own depth (`ExDeep` 0) separates the two.

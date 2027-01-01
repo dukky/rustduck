@@ -1241,6 +1241,8 @@ struct EngineState {
     helpers: Vec<hugebox::HugeBox<EngineState>>,
     /// A helper's net state between searches (see `clone_with_net_state`).
     net_state: Option<Box<nnue::NnueState>>,
+    /// Research only (src/excl.rs); None in play.
+    ex: Option<Box<search::excl::Ex>>,
 }
 
 /// The current net (`net/nnue.bin`), embedded so the engine is NNUE by
@@ -1316,6 +1318,7 @@ impl EngineState {
             syzygy_probe_limit: 5,
             helpers: Vec::new(),
             net_state: None,
+            ex: None,
         }
     }
 
@@ -1344,6 +1347,7 @@ impl EngineState {
     }
 
     fn clear_for_new_game(&mut self) {
+        search::excl::new_game(self);
         self.tt.clear();
         self.clear_thread_tables();
         for h in self.helpers.iter_mut() {
@@ -1445,6 +1449,7 @@ impl EngineState {
             syzygy_probe_limit: self.syzygy_probe_limit,
             helpers: Vec::new(),
             net_state: None,
+            ex: None,
         }
     }
 
@@ -1563,6 +1568,7 @@ fn uci_main() {
             println!("id name Rustduck {version}");
             println!("id author dukky");
             print!("{}", uci_options(cfg!(feature = "tune")));
+            print!("{}", search::excl::options());
             println!("uciok");
             flush_stdout();
             continue;

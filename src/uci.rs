@@ -115,6 +115,9 @@ pub(crate) fn handle_setoption(cmd: &str, engine: &mut EngineState) {
         engine.tt.clear();
         return;
     }
+    if n.starts_with("ex") && crate::search::excl::set(&n, value.trim().parse().unwrap_or(0)) {
+        return;
+    }
     if n == "syzygypath" {
         let v = value.trim();
         if v.is_empty() || v == "<empty>" {
