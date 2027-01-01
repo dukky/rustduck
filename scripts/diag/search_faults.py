@@ -159,6 +159,7 @@ FAULTS = [
     ("stop-unfinished-iteration-used", S, "            if !completed {\n                break;\n            }\n\n            let prev_score", "            let prev_score"),
     ("smp-helpers-not-stopped", S, "        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit", "        total >= smp.node_limit"),
     ("smp-node-limit-per-thread", S, "        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit", "        smp.stop.load(Ordering::Relaxed) || total >= smp.node_limit.saturating_mul(8)"),
+    ("root-work-of-promotions-shared", S, "        Some(PieceType::Rook) => 3,\n", ""),
     ("smp-restricted-root-lost", S, "    search.restricted_root = restricted_root;\n", ""),
 ]
 
