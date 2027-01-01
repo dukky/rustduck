@@ -407,7 +407,7 @@ impl BatchTrainer {
         }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         if allpairs::on() {
-            allpairs::finish(pool, recs.len(), lr);
+            allpairs::finish(pool, recs.len(), lr, &self.loss);
         }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();

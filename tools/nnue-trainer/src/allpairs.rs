@@ -124,6 +124,10 @@ pub struct Opt {
     pub flat: bool,
     pub lambda: f32,
     pub ridge: f32,
+    /// `--ap-score FILE` (with `train --init NET --lr 0`): nothing is trained; for each row what leaving it out would add to the
+    /// loss: by its occurrences, minus slope times row, plus the squared change of the output times its curvature. FILE: for
+    /// each row its occurrences (f64), the first sum, the second; then the number of positions.
+    pub score: Option<String>,
     price: Vec<f32>,
     /// Id -> row (NONE: no such row), and back.
     row: Vec<u32>,
@@ -132,7 +136,7 @@ pub struct Opt {
     plant: Vec<(u32, f32)>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, flat: false, lambda: 0.0, ridge: 0.0, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
+static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, flat: false, lambda: 0.0, ridge: 0.0, score: None, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
 impl Opt {
     pub fn twin(&self) -> bool {
         self.twin.is_some()
@@ -186,6 +190,7 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
         o.price = vec![1.0; o.ids.len()];
     }
     o.ridge = val("--ap-ridge").map_or(0.0, |v| v.parse().expect("--ap-ridge"));
+    o.score = val("--ap-score");
     o.twin = val("--ap-twin").map(|f| Twin::new(&f));
     if let Some(s) = val("--ap-plant") {
         o.plant = s.split(',').map(|x| x.split_once(':').expect("--ap-plant GROUP:SIZE,...")).map(|(g, z)| (g.parse().unwrap(), z.parse().unwrap())).collect();
@@ -344,6 +349,9 @@ pub struct State {
     /// Row -> its number in `used`.
     num: Vec<u32>,
     hist: Vec<Vec<u32>>,
+    /// `--ap-score`: for each row its three sums, and the positions.
+    sums: Vec<[f64; 3]>,
+    seen: u64,
     /// Slopes of every (sample, side).
     d: Vec<f32>,
 }
@@ -359,7 +367,7 @@ static TABLE: std::sync::RwLock<Vec<f32>> = std::sync::RwLock::new(Vec::new());
 unsafe fn state() -> &'static mut State {
     (*STATE.0.get()).get_or_insert_with(|| {
         let (o, r) = (opt(), opt().ids.len());
-        State { own: Rows::new(r, 2 * o.c), grp: o.shared.then(|| Rows::new(GROUPS, 2 * o.c)), step: 0, lr: 0.0, d2: 0.0, pull: 0.0, off: Vec::new(), list: Vec::new(), used: Vec::new(), first: Vec::new(), occ: Vec::new(), dense: Vec::new(), num: vec![NONE; r], hist: Vec::new(), d: Vec::new() }
+        State { own: Rows::new(r, 2 * o.c), grp: o.shared.then(|| Rows::new(GROUPS, 2 * o.c)), step: 0, lr: 0.0, d2: 0.0, pull: 0.0, off: Vec::new(), list: Vec::new(), used: Vec::new(), first: Vec::new(), occ: Vec::new(), dense: Vec::new(), num: vec![NONE; r], hist: Vec::new(), sums: Vec::new(), seen: 0, d: Vec::new() }
     })
 }
 
@@ -582,11 +590,33 @@ unsafe fn adam(h: &Hyper, w: &mut [f32], m: &mut [f32], v: &mut [f32], n: &mut u
 }
 
 /// The step of every row that occurred.
-pub fn finish(pool: &Pool, n: usize, lr: f32) {
+pub fn finish(pool: &Pool, n: usize, lr: f32, loss: &[f32]) {
     let o = opt();
     let wd = 2 * o.c;
     // SAFETY: see `state`.
     let st = unsafe { state() };
+    if o.score.is_some() {
+        assert!(lr == 0.0 && st.grp.is_none(), "--ap-score: with --lr 0 --lr-end 0 and no --ap-shared");
+        st.sums.resize(o.ids.len(), [0.0; 3]);
+        st.seen += n as u64;
+        let (used, first, occ, d, w, sums) = (&st.used, &st.first, &st.occ, &st.d, &st.own.w, P(st.sums.as_mut_ptr()));
+        par_units(pool, used.len().div_ceil(256), &|u| unsafe {
+            for i in u * 256..((u + 1) * 256).min(used.len()) {
+                let r = used[i] as usize;
+                let (w, s) = (&w[r * wd..(r + 1) * wd], &mut *sums.at(r));
+                for &x in &occ[first[i] as usize..first[i + 1] as usize] {
+                    let t = d[x as usize * wd..(x as usize + 1) * wd].iter().zip(w).map(|(a, b)| a * b).sum::<f32>() as f64;
+                    // The slope is 2 err p (1 - p) times the output's, so the output's own change is t / that, and the loss gains
+                    // (p (1 - p))^2 times its square: t^2 / (4 err^2).
+                    let e = loss[x as usize / 2] as f64;
+                    s[0] += 1.0;
+                    s[1] -= t;
+                    s[2] += if e > 1e-10 { t * t / (4.0 * e) } else { 0.0 };
+                }
+            }
+        });
+        return;
+    }
     st.step += 1;
     st.lr = lr;
     if o.ridge > 0.0 {
@@ -702,6 +732,11 @@ pub fn export(net: Option<&Path>) {
     let wd = 2 * o.c;
     // SAFETY: see `state`.
     let st = unsafe { state() };
+    if let Some(f) = &o.score {
+        std::fs::write(f, st.sums.iter().flatten().copied().chain([st.seen as f64]).flat_map(f64::to_le_bytes).collect::<Vec<u8>>()).unwrap();
+        println!("all pairs: scores of {} rows over {} positions", st.sums.len(), st.seen);
+        return;
+    }
     let mut t = TABLE.write().unwrap();
     t.resize(o.ids.len() * wd, 0.0);
     let mut zero = 0;
@@ -946,7 +981,7 @@ mod tests {
             }
             // A step lowers the loss.
             loss(&p);
-            finish(pool, recs.len(), 1e-3);
+            finish(pool, recs.len(), 1e-3, &[]);
             assert!(loss(&p) < base, "{} {base}", loss(&p));
         });
     }
