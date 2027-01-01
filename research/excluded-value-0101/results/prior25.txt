@@ -1,0 +1,8 @@
+log loss: table 0.3888, full forecast 0.3666
+  table + d' 0.50: 0.3736
+  table + d' 0.75: 0.3554
+  table + d' 1.00: 0.3316
+  table + d' 1.25: 0.3036
+  table + d' 1.50: 0.2729
+  table + d' 2.00: 0.2090
+  table + d' 3.00: 0.1001

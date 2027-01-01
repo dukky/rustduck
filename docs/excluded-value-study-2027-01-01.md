@@ -40,3 +40,26 @@ Arms: (A) one ply more for the remaining quiets that the late-move rule covers, 
 - If (B) passes: answers blurred to the measured accuracy of step 1's forecast and to d' 1 and 2 above it, mistakes where the
   forecast is unsure. **Upper end at the forecast's own accuracy plus d' 1 under +10: no predictor is trained.**
 - (B) also takes strength from looking two plies deeper, not only from saving: an arm with the answer at the node's own depth (`ExDeep` 0) separates the two.
+
+# Results
+
+## Step 1, games at 25,000 nodes (40 games, 2,536 searches, 63 million nodes, 1.54 million failed parents of depth 3 and more)
+| work after a failed first move, nested once | share of all nodes, 95% by game |
+|---|---|
+| no other move won in the live search | 53.2% [52.2, 54.3] |
+| **verified: none wins 2 plies deeper (S)** | **47.2% [46.3, 48.0]** |
+| verified, at depth 3 to 4 / 5 to 6 / 7 to 8 / 9 and more alone, and by kind | results/count25.txt |
+
+The kill rule (upper end under 15%) does not fire, as predicted above; it says little.
+
+- **Another move wins** at 24% of the parents: 47% at expected cut nodes, 16% at expected all-nodes. The live search finds 59% of those.
+- **F, what today's knowledge can get: 14.3% of the nodes [13.1, 15.6]** at 2% of the later winners lost, 9.3% at 1%, 24.6% at 5%. Between the two bars. 13.6 of the 14.3 sit at expected all-nodes. The same skips lose 6.9% of the verified winners.
+- **The first failure tells almost nothing.** Without its score, its history and its singular evidence the forecast gets 14.0%. How far the first move failed, alone: 1.1%, as much as chance
+  (1.9% for a random choice, 2.5% [1.8, 3.4] for shuffled answers). Depth, kind and margin alone: 8.8%. The new part of the proposal, asking again because a failure was observed, is the part that is empty.
+- **Even the excluded search itself, free, two plies deeper**, gets only 22.5% at 2% of the live winners: the live search also cuts on moves that the deeper one refutes (3.5% of parents).
+- **The other side.** Of the parents where others win, 40% have exactly one winner, 30% two or three, 30% four and more. The live search cuts at 43% of the first kind and about 65% of the others. Where it cuts, the winner is move 2 or 3
+  in 64 to 80% of cases and only 5.8% of all nodes [5.5, 6.0] went into losers before it. So the engine does not waste work there, it misses: the
+  winner is reduced or pruned and looks bad. The misses grow with depth (35% at depth 3, 69% at depth 8) and sit at expected all-nodes (61%, against 21% at expected cut nodes).
+- **Judge.** Where the excluded search +2 says none, single unreduced searches agree in 97.5%; 95.8% at +0. Where it says some they agree in 100%, but they
+  then read the same table entries, so that figure proves nothing. The +0 column is not clean either: the second engine keeps what it learned from the +2 searches. In step 2 `ExDeep` 0 is clean.
+- The forecast is worth about d' 0.6 on top of a table of depth, kind, margin and table entry (results/prior25.txt).
