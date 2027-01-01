@@ -1,18 +1,18 @@
-"""price.py ROUNDS CPU BASE NAME...: cpu time of bin/NAME against bin/BASE, 60 positions from whole games (g60.txt), 30,000 nodes each, engines in
+"""price.py ROUNDS CPU BASE NAME...: cpu time, without the start of the program, of bin/NAME against bin/BASE, 60 positions from whole games (g60.txt), 30,000 nodes each, engines in
 random order in each round; every answer must be the same. Median of the rounds' ratios, 95% by resampling rounds."""
-import os, random, re, resource, subprocess, sys
+import os, random, re, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
 rounds, cpu, names = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 fens = [l.strip() for l in open(here + '/g60.txt') if l.strip()]
-inp = 'setoption name Hash value 16\nisready\n' + ''.join(f'ucinewgame\nposition fen {f}\ngo nodes {os.environ.get("NODES", "30000")}\nisready\n' for f in fens)
 t, want = {n: [] for n in names}, None
 def one(n):
     global want
     p = subprocess.Popen(['taskset', '-c', cpu, 'bin/' + n], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-    a = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+    used = lambda: sum(int(open(f'/proc/{p.pid}/task/{t}/schedstat').read().split()[0]) for t in os.listdir(f'/proc/{p.pid}/task')) / 1e9
     got = []
     p.stdin.write('setoption name Hash value 16\nisready\n')
     while p.stdout.readline().strip() != 'readyok': pass
+    a = used()
     for f in fens:
         p.stdin.write(f'ucinewgame\nposition fen {f}\ngo nodes {os.environ.get("NODES", "30000")}\n')
         last = ''
@@ -21,10 +21,11 @@ def one(n):
             if l.startswith('bestmove'): break
             if ' score ' in l: last = re.sub(r' (nps|time|hashfull) \d+', '', l)
         got.append(last + l)
+    a = used() - a
     p.stdin.write('quit\n'); p.stdin.close(); p.wait()
     if want is None: want = got
     assert got == want, (n, [(a, b) for a, b in zip(got, want) if a != b][:1])
-    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - a
+    return a
 for n in names: one(n)
 random.seed(1)
 for r in range(rounds):
