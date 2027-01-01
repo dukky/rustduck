@@ -322,8 +322,10 @@ impl Rows {
         unsafe {
             if crate::nnue::head::kernels::pw512() != 0 {
                 sum512(w, src, dst, l)
+            } else if in_steps() {
+                sum256::<true>(w, src, dst, l)
             } else {
-                sum256(w, src, dst, l)
+                sum256::<false>(w, src, dst, l)
             }
         }
         #[cfg(target_arch = "aarch64")]
@@ -357,6 +359,20 @@ unsafe fn sum_plain(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) 
             }
         }
     }
+}
+
+/// Lines of a row in each walk of `sum256` over the rows.
+const STEP: usize = if COLS == 512 { 3 } else { 2 };
+
+/// Whether only the lines of the first walk over the new rows are requested while the relations are numbered, and each
+/// walk requests those of the next (`sum256`). Whole rows are more lines than a Broadwell core can wait for at once, and
+/// held up the numbers that follow: time a node -1.1 to -1.4%. On Zen 5 whole rows are better (+1.9% in steps).
+#[inline(always)]
+fn in_steps() -> bool {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    return crate::nnue::head::kernels::fewer_lines();
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    false
 }
 
 /// Every row of a list. The pointer's origin is hidden, so the loop is not unrolled behind a branch on its length.
@@ -411,16 +427,16 @@ unsafe fn sum512(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
 /// As wide walks over the rows as there are registers for: 16 vectors in three walks.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline(never)]
-unsafe fn sum256(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn sum256<const STEPS: bool>(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     // SAFETY: per the caller; together the walks cover the columns.
     unsafe {
         if COLS == 512 {
-            walk256::<0, 6>(w, src, dst, l);
-            walk256::<6, 5>(w, src, dst, l);
-            walk256::<11, 5>(w, src, dst, l);
+            walk256::<0, 6, STEPS>(w, src, dst, l);
+            walk256::<6, 5, STEPS>(w, src, dst, l);
+            walk256::<11, 5, STEPS>(w, src, dst, l);
         } else {
-            walk256::<0, 4>(w, src, dst, l);
-            walk256::<4, 4>(w, src, dst, l);
+            walk256::<0, 4, STEPS>(w, src, dst, l);
+            walk256::<4, 4, STEPS>(w, src, dst, l);
         }
     }
 }
@@ -428,7 +444,7 @@ unsafe fn sum256(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
 /// Bytes `32 * FROM` to `32 * (FROM + N)` of the rows.
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline(always)]
-unsafe fn walk256<const FROM: usize, const N: usize>(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+unsafe fn walk256<const FROM: usize, const N: usize, const STEPS: bool>(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     use std::arch::x86_64::*;
     // SAFETY: AVX2 is enabled for the whole build; offsets stay below `COLS`.
     unsafe {
@@ -444,7 +460,14 @@ unsafe fn walk256<const FROM: usize, const N: usize>(w: *const u8, src: *const E
                 }
             };
         }
-        each!(w, l.adds, r, { row!(r, _mm256_add_epi16) });
+        each!(w, l.adds, r, {
+            if STEPS && FROM == 0 {
+                prefetch::<STEP, { 2 * STEP }>(r);
+            } else if STEPS && FROM + N < COLS / 32 {
+                prefetch::<{ 2 * STEP }, { COLS / 64 }>(r);
+            }
+            row!(r, _mm256_add_epi16)
+        });
         each!(w, l.subs, r, { row!(r, _mm256_sub_epi16) });
         for q in 0..N {
             let lo = _mm256_sub_epi16(_mm256_sub_epi16(all[q], _mm256_slli_epi16::<8>(hi[q])), bias);
@@ -488,11 +511,11 @@ unsafe fn sum_neon(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
     }
 }
 
-/// Start loading a row. A hint.
+/// Start loading the lines `FROM` to `TO` of a row (elsewhere than on x86 always the whole row). A hint.
 #[inline(always)]
-fn prefetch(p: *const u8) {
+fn prefetch<const FROM: usize, const TO: usize>(p: *const u8) {
     #[cfg(target_arch = "x86_64")]
-    for i in 0..COLS / 64 {
+    for i in FROM..TO {
         // SAFETY: a hint.
         unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.wrapping_add(64 * i) as *const i8) };
     }
@@ -729,7 +752,7 @@ impl Lists {
         assert!(self.gone <= self.n && self.n <= 2 * LIST);
         let w = rows.w.as_ptr() as *const u8;
         for row in &self.row {
-            row[self.gone..self.n].iter().for_each(|&at| prefetch(w.wrapping_add(at as usize)));
+            row[self.gone..self.n].iter().for_each(|&at| prefetch::<0, { COLS / 64 }>(w.wrapping_add(at as usize)));
         }
     }
 }
@@ -878,8 +901,8 @@ fn differences_plain<const SETS: bool>(old: &Seen, new: &mut Seen, at: u64, look
         came.add(is ^ stays, new.codes[s], s);
     }
     // What came first: its rows load while the numbers of the others are worked out.
-    l.n = came.rows::<true>(&new.codes, flip, l, lost, rows);
-    gone.rows::<false>(&old.codes, flip, l, 0, rows);
+    l.n = if in_steps() { came.rows::<STEP>(&new.codes, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }>(&new.codes, flip, l, lost, rows) };
+    gone.rows::<0>(&old.codes, flip, l, 0, rows);
     l.gone = lost;
 }
 
@@ -952,9 +975,10 @@ impl Changes {
     }
 
     /// The rows (`file_row`) of all of them, from place `n` of the lists on; returns the place after them. `LOAD`: starts
-    /// loading them. A number at a time: vectors would have to wait for what is written here piece by piece.
+    /// loading so many lines of each (elsewhere than on x86 whole rows, if any). A number at a time: vectors would have to
+    /// wait for what is written here piece by piece.
     #[inline(always)]
-    fn rows<const LOAD: bool>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
+    fn rows<const LOAD: usize>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
         assert!(n <= LIST);
         // Black sees the other colour, and the board turned.
         let seen = [flip[0], flip[1] | 8 << 6];
@@ -973,8 +997,8 @@ impl Changes {
                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
                     let at = f.row + nth * 10 * COLS as u32 + victim[p];
                     *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
-                    if LOAD {
-                        prefetch(w.wrapping_add(at as usize));
+                    if LOAD != 0 {
+                        prefetch::<0, LOAD>(w.wrapping_add(at as usize));
                     }
                 }
                 n += 1;
