@@ -1935,6 +1935,11 @@ impl<L: Layout> NnueState<L> {
         s
     }
 
+    pub(crate) fn forget_relations(&mut self) {
+        *self.rel.get_mut() = crate::rel::State::new(true);
+        self.stack.get_mut().iter().for_each(|m| m.related.set(false));
+    }
+
     /// Whether this state evaluates with `net`.
     pub(crate) fn uses(&self, net: &Arc<Network>) -> bool {
         Arc::ptr_eq(&self.net, net)
@@ -1972,8 +1977,14 @@ impl<L: Layout> NnueState<L> {
     fn relate_for_more(&mut self, board: &Board) {
         let m = &self.stack.get_mut()[self.top];
         m.strangers.set(0);
+        if crate::relsplit::v() == 5 {
+            m.related.set(true);
+            return;
+        }
         if let (Some(rows), false) = (&self.net.rel, m.related.get()) {
+            unsafe { crate::relsplit::MORE = 1 };
             self.rel.get_mut().update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
+            unsafe { crate::relsplit::MORE = 0 };
             m.related.set(true);
         }
     }
@@ -1981,6 +1992,7 @@ impl<L: Layout> NnueState<L> {
     /// Called by `make_move` before the board changes.
     #[inline]
     pub(crate) fn push_move(&mut self, board: &Board, mv: Move) {
+        unsafe { crate::relsplit::PUSHES += 1 };
         if crate::rel::ON && self.stack.get_mut()[self.top].strangers.get() >= 2 {
             self.relate_for_more(board);
         }
@@ -2165,6 +2177,13 @@ impl<L: Layout> NnueState<L> {
         let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
         let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
+        static NONE: [crate::rel::Extra; 2] = [crate::rel::Extra::ZERO; 2];
+        if crate::relsplit::v() == 5 {
+            if ROWS_LATE {
+                self.prefetch_pending();
+            }
+            return crate::relsplit::tape(self.evaluate_with(stm, pieces, Some(&NONE)));
+        }
         let mut rel = self.rel.borrow_mut();
         {
             let stack = self.stack.borrow();
@@ -2181,13 +2200,15 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
-        self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
+        let sums = rel.sums(self.top);
+        debug_assert!(crate::relsplit::v() == 0 || sums.iter().all(|s| s.0 == [0; crate::rel::COLS]));
+        crate::relsplit::tape(self.evaluate_with(stm, pieces, Some(sums)))
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
     #[inline(always)]
     pub(crate) fn known_maps(&self, board: &Board, by: Color) -> Option<crate::movegen::ThreatMaps> {
-        if !crate::rel::ON || !self.stack.borrow()[self.top].related.get() {
+        if !crate::rel::ON || crate::relsplit::v() == 5 || !self.stack.borrow()[self.top].related.get() {
             return None;
         }
         Some(self.rel.borrow().maps(&board.bb, self.top, by as usize))
