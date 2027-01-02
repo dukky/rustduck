@@ -22,8 +22,8 @@
 use crate::hugemem::HugeBuf;
 use crate::nnue::BUCKETS;
 
-/// Codes a side: 128, or 64 in a build with `LANES_C=64` (to time the narrower form; `lanes_pack.py --width 64`).
-pub(crate) const C: usize = if let Some("64") = option_env!("LANES_C") { 64 } else { 128 };
+/// Codes a side: 128, or 64 in a build with `LANES_C=64` (set to anything; to time the narrower form, `lanes_pack.py --width 64`).
+pub(crate) const C: usize = if option_env!("LANES_C").is_some() { 64 } else { 128 };
 /// Sums a side: a code is the product of two.
 const SUMS: usize = 2 * C;
 const MEN: usize = 768;
