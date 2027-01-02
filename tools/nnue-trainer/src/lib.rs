@@ -84,6 +84,7 @@ mod outfit;
 pub mod pairs;
 pub mod pawns;
 pub mod rel;
+pub mod shared;
 mod remap;
 mod simd;
 pub mod stream;
@@ -1391,10 +1392,19 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
             }
         }
     }
+    let mut sums = Vec::new();
     if sh.rel_len() > 0 {
         let mut r = rel::Rels::NONE;
         rel::fill(s, &mut r);
-        rel::add(&p[sh.rel_off()..sh.len()], h, &r, acc);
+        if shared::on() {
+            let mut alone = vec![0.0; 2 * h];
+            rel::add(&p[sh.rel_off()..sh.len()], h, &r, &mut alone);
+            sums = vec![0.0; 2 * shared::width()];
+            shared::gather(h, &alone, &mut sums);
+            acc.iter_mut().zip(&alone).for_each(|(a, b)| *a += *b);
+        } else {
+            rel::add(&p[sh.rel_off()..sh.len()], h, &r, acc);
+        }
         if allpairs::on() {
             allpairs::value(&s.rec, h, acc);
         }
@@ -1412,7 +1422,7 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
     out += sum;
     if sh.hd > 0 {
         let mut scr = [0.0f32; HS];
-        let more = dynamic::on().then(|| dynamic::value(&s.rec, s.bucket));
+        let more = if shared::on() { Some(shared::value(&s.rec, s.bucket, &sums)) } else { dynamic::on().then(|| dynamic::value(&s.rec, s.bucket)) };
         out += head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr, &s.t[..s.nt], more.as_ref());
     }
     out
@@ -1615,6 +1625,7 @@ fn cmd_fen_eval(args: &[String]) {
     allpairs::load(&net, false);
     factored::load(&net, false);
     dynamic::load(&net, false);
+    shared::load(&net, false);
     let text = std::fs::read_to_string(fens.expect("--fens")).unwrap();
     let mut acc = vec![0.0f32; 2 * sh.h];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -2611,6 +2622,7 @@ fn cmd_eval(args: &[String]) {
     allpairs::load(&net, false);
     factored::load(&net, false);
     dynamic::load(&net, false);
+    shared::load(&net, false);
     let val = read_recs(&val.expect("--val"));
     if let Some(f) = dump {
         let chunk = val.len().div_ceil(threads.max(1));
@@ -3273,8 +3285,9 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         allpairs::load(i, true);
         factored::load(i, true);
         dynamic::load(i, true);
+        shared::load(i, true);
     }
-    assert!(!allpairs::on() && !factored::on() && !dynamic::on() || resume.is_none(), "--ap, --fac and --dyn keep no checkpoint");
+    assert!(!allpairs::on() && !factored::on() && !dynamic::on() && !shared::on() || resume.is_none(), "--ap, --fac, --dyn and --shared keep no checkpoint");
     let pm0 = if fac.on() { &merged[..] } else { &p[..] };
     let (vl, ve) = validate(pm0, sh, kl, &val, lambda, threads);
     let q0 = quantize(pm0, sh);
@@ -3408,6 +3421,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 allpairs::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 factored::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 dynamic::export(Some(&out.with_extension(format!("e{ep}.bin"))));
+                shared::export(Some(&out.with_extension(format!("e{ep}.bin"))));
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);
@@ -3754,6 +3768,8 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     assert!(!factored::on() || mode == 2, "--fac needs --rel full");
     dynamic::take(&mut rest);
     assert!(!dynamic::on() || mode == 2, "--dyn needs --rel full");
+    shared::take(&mut rest);
+    assert!(!shared::on() || mode == 2 && !dynamic::on(), "--shared needs --rel full, and goes without --dyn");
     links::take(&mut rest);
     assert!(hot::rows() == 0 || mode == 2, "--hot needs --rel full, or --hot-into s");
     let small = (hot::opt().sets != 0 && hot::opt().small) as u8;

@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{allpairs, decode, dynamic, factored, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{allpairs, decode, dynamic, factored, rel, shared, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -300,6 +300,8 @@ pub struct BatchTrainer {
     hsc: [ABuf; NACC],
     /// Pairwise heads: per accumulator slot, each sample's dLoss/dacc (2H).
     dac: [ABuf; NACC],
+    /// `--shared`: the same for the relations' rows, whose sums are read twice.
+    drl: [ABuf; NACC],
     /// `--head`: W1 of every output bucket transposed to `[2H][H1]` (rebuilt
     /// from `p` each batch; layout only, see `head_forward`).
     w1t: Vec<f32>,
@@ -361,6 +363,7 @@ impl BatchTrainer {
             acc: std::array::from_fn(|_| ABuf::new(sb * 2 * sh.h)),
             hsc: std::array::from_fn(|_| ABuf::new(if sh.hd > 0 { sb * HS } else { 0 })),
             dac: std::array::from_fn(|_| ABuf::new(if sh.pw() { sb * 2 * sh.h } else { 0 })),
+            drl: std::array::from_fn(|_| ABuf::new(if shared::on() { sb * 2 * sh.h } else { 0 })),
             w1t: vec![0.0; sh.buckets * if sh.hd > 0 { sh.head_in() * H1 } else { 0 }],
             samples: vec![blank; sb],
             rels: Vec::new(),
@@ -377,6 +380,10 @@ impl BatchTrainer {
         }
     }
 
+    #[cfg(test)]
+    pub fn grad_rest(&self) -> &[f32] {
+        self.grest.as_slice()
+    }
     pub fn sub_batch(&self) -> usize {
         self.sb
     }
@@ -411,6 +418,9 @@ impl BatchTrainer {
         if dynamic::on() {
             dynamic::begin(pool, recs);
         }
+        if shared::on() {
+            shared::begin(pool, recs);
+        }
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         if allpairs::on() {
             allpairs::finish(pool, recs.len(), lr, &self.loss);
@@ -420,6 +430,9 @@ impl BatchTrainer {
         }
         if dynamic::on() {
             dynamic::finish(pool, recs.len(), lr);
+        }
+        if shared::on() {
+            shared::finish(pool, recs.len(), lr);
         }
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
@@ -539,6 +552,7 @@ impl BatchTrainer {
         let accs: [Ptr; NACC] = std::array::from_fn(|i| self.acc[i].ptr());
         let hscs: [Ptr; NACC] = std::array::from_fn(|i| self.hsc[i].ptr());
         let dacs: [Ptr; NACC] = std::array::from_fn(|i| self.dac[i].ptr());
+        let drls: [Ptr; NACC] = std::array::from_fn(|i| self.drl[i].ptr());
         if self.sh.hd > 0 {
             let n2 = self.sh.head_in();
             for b in 0..self.sh.buckets {
@@ -672,7 +686,7 @@ impl BatchTrainer {
                     let len = sb_len(k);
                     let ss = std::slice::from_raw_parts(samples.get().add(k * sb), len);
                     let gr = std::slice::from_raw_parts(grad.get().add(k * sb), len);
-                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), rels: rels.at(k * sb), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
+                    let a = BwdArgs { sh, rows, p, ss, acc: accs[k % NACC].get(), hs: hscs[k % NACC].get(), dacc: dacs[k % NACC].get(), drel: if shared::on() { drls[k % NACC].get() } else { dacs[k % NACC].get() }, rels: rels.at(k * sb), grad: gr, gft: gft.get(), grest: grest.get(), c: u };
                     bwd_dispatch(isa, &a);
                     tile_k[u].store(k + 1, Ordering::Release);
                     bwd_done[k].fetch_add(1, Ordering::AcqRel);
@@ -718,6 +732,7 @@ impl BatchTrainer {
                         loss: loss.get().add(base + s0),
                         hs: hscs[k % NACC].get().add(s0 * HS),
                         dacc: if sh.pw() { dacs[k % NACC].get().add(s0 * 2 * sh.h) } else { std::ptr::null_mut() },
+                        drel: if shared::on() { drls[k % NACC].get().add(s0 * 2 * sh.h) } else { std::ptr::null_mut() },
                         w1t,
                         at: base + s0,
                     };
@@ -842,6 +857,8 @@ struct OutArgs<'a> {
     hs: *mut f32,
     /// Pairwise heads: the block's dLoss/dacc out (`ss.len() * 2H`).
     dacc: *mut f32,
+    /// `--shared`: the same for the relations' rows.
+    drel: *mut f32,
     w1t: &'a [f32],
     /// Number of the block's first sample in the batch.
     at: usize,
@@ -857,6 +874,8 @@ struct BwdArgs<'a> {
     hs: *const f32,
     /// Pairwise heads: the sub-batch's dLoss/dacc.
     dacc: *const f32,
+    /// The same for the relations' rows: `dacc` itself but with `--shared`.
+    drel: *const f32,
     /// `--rel`: the sub-batch's relations (null = off).
     rels: *const rel::Rels,
     grad: &'a [f32],
@@ -946,12 +965,22 @@ unsafe fn acc_impl<V: Simd>(a: &AccArgs) {
 unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
     let sh = a.sh;
     let h = sh.h;
+    // `--shared`: what the relations add alone, and their sums.
+    let (mut alone, mut sums) = (Vec::new(), vec![0.0f32; if shared::on() { 2 * shared::width() } else { 0 }]);
     for (j, s) in a.ss.iter().enumerate() {
         let acc = a.acc.add(j * 2 * h);
         if !a.rels.is_null() {
             let r = &mut *a.rels.add(j);
             rel::fill(s, r);
-            rel::add(&a.p[sh.rel_off()..sh.len()], h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
+            if shared::on() {
+                alone.clear();
+                alone.resize(2 * h, 0.0);
+                rel::add(&a.p[sh.rel_off()..sh.len()], h, r, &mut alone);
+                shared::gather(h, &alone, &mut sums);
+                std::slice::from_raw_parts_mut(acc, 2 * h).iter_mut().zip(&alone).for_each(|(a, b)| *a += *b);
+            } else {
+                rel::add(&a.p[sh.rel_off()..sh.len()], h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
+            }
             if allpairs::on() {
                 allpairs::add(a.at + j, h, std::slice::from_raw_parts_mut(acc, 2 * h));
             }
@@ -996,7 +1025,7 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         if sh.hd > 0 {
             let n_in = sh.head_in();
             let t = &a.w1t[s.bucket * n_in * H1..(s.bucket + 1) * n_in * H1];
-            let more = dynamic::on().then(|| dynamic::add(a.at + j, s.bucket));
+            let more = if shared::on() { Some(shared::add(a.at + j, s.bucket, &sums)) } else { dynamic::on().then(|| dynamic::add(a.at + j, s.bucket)) };
             out += head_fwd_acc(a.p, sh, s.bucket, std::slice::from_raw_parts(acc, 2 * h), Some(t), &mut scr, &s.t[..s.nt], more.as_ref());
         }
         let pred = sigmoid(out);
@@ -1008,6 +1037,9 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
             head_backward(a.p, sh, s.bucket, g, &mut scr);
             if dynamic::on() {
                 dynamic::keep(a.at + j, s.bucket, &scr[H1 + H2..2 * H1 + H2]);
+            }
+            if shared::on() {
+                shared::keep(a.at + j, s.bucket, &scr[H1 + H2..2 * H1 + H2], &mut sums);
             }
             std::ptr::copy_nonoverlapping(scr.as_ptr(), a.hs.add(j * HS), HS);
         }
@@ -1029,6 +1061,12 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                     e += dz[k] * t[pi * H1 + k];
                 }
                 *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e + l1, acc[partner].clamp(0.0, 1.0));
+            }
+            if shared::on() {
+                // `sums` holds their slopes by now.
+                let r = std::slice::from_raw_parts_mut(a.drel.add(j * 2 * h), 2 * h);
+                r.copy_from_slice(std::slice::from_raw_parts(d, 2 * h));
+                shared::scatter(h, &sums, r);
             }
             if allpairs::on() {
                 allpairs::keep(a.at + j, h, std::slice::from_raw_parts(d, 2 * h));
@@ -1155,7 +1193,7 @@ unsafe fn bwd_pw<V: Simd>(a: &BwdArgs) {
             }
         }
         if !a.rels.is_null() {
-            rel::back(a.grest.add(sh.rel_off() - sh.ft_b()), h, &*a.rels.add(j), a.dacc.add(j * 2 * h), col, TB);
+            rel::back(a.grest.add(sh.rel_off() - sh.ft_b()), h, &*a.rels.add(j), a.drel.add(j * 2 * h), col, TB);
         }
     }
 }

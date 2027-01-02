@@ -2,15 +2,18 @@
 three, then the losses at the best scale on H, H3 (H without the positions that are in the training data) and V, and by men on H3. A line a net in results.tsv:
 arm, seed, millions, training loss, H, H3, V, H3 by men (3-12, 13-24, 25-32), seconds. What is there is not done again. T = threads.
 Arms, [x = 1, 3, 10: rate of the new part, default 1]: base; d0 (16 more plain lanes a side, no read); d1, d2, d4 (reads; d4 uses the two matrices twice); q2, q1 (two reads, one read from
-a learned constant; q1 folds into plain rows); n2 (fixed network on the same sums); w2 (two reads, width 32). d2x3, d2x3z4 etc. (z = range of the clip). `old:base`, `old:flat`: judges old/ARM.e1.bin, trains nothing.
+a learned constant; q1 folds into plain rows); n2 (fixed network on the same sums); w2 (two reads, width 32); without a table, through the net's own relation sums (`shared.rs`): s2, f2, p2 as d2, q2, n2;
+s1, s4: one and four reads; t2, t4: two and four queries a side. d2x3, d2x3z4 etc. (z = range of the clip). `old:base`, `old:flat`: judges old/ARM.e1.bin, trains nothing.
 PLANT=chain:0.5 etc.: target = the plant alone (`links.rs`), judged on V only, results: loss, the share of the plant's variance that the net misses, and of pairs of boards
 that agree in men, attacks, defences and attacked men, the share that the net puts in the right order (50 = knows nothing); then V by men, seconds.
 All in runs/REV-DATA/ : REV = first word of the file REV (the trainer's commit), DATA = plants, or the variable DATA (train3)."""
 import os, re, subprocess, sys, time
 T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4'); PLANT = os.environ.get('PLANT')
-VAL = [(v, L + '/' + f) for v, f in (('H', 'H.bin'), ('H3', 'H3.bin'), ('V', 'val-g13.bin'), ('H8', 'H8.bin')) if v != 'H8' or os.path.exists(L + '/' + f)]  # H8: H without the positions in train8
+VAL = [(v, L + '/' + f) for v, f in (('H', 'H.bin'), ('H3', 'H3.bin'), ('V', 'val-g13.bin'), ('H8', 'H8.bin')) if os.path.exists(L + '/' + f)]  # H8: H without the positions in train8
 R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right']
 A = {'base': [], 'd0': ['--dyn', '0'], 'd1': ['--dyn', '1'], 'd2': ['--dyn', '2'], 'd4': ['--dyn', '4'], 'q1': ['--dyn', '1', '--dyn-query', 'fixed'], 'q2': ['--dyn', '2', '--dyn-query', 'fixed'], 'n2': ['--dyn', '2', '--dyn-fixed'],
+     's1': ['--shared', '1'], 's2': ['--shared', '2'], 's4': ['--shared', '4'], 'f2': ['--shared', '2', '--shared-query', 'fixed'], 'p2': ['--shared', '2', '--shared-plain'],
+     't2': ['--shared', '2', '--shared-queries', '2'], 't4': ['--shared', '2', '--shared-queries', '4'],  # only with +h512: the net's own relation columns as the matrix
      'w2': ['--dyn', '2', '--dyn-width', '32'], 'flat': ['--ap', '32', '--ap-shared', '--ap-flat']}
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N] + (['--plant', PLANT, '--plant-only'] if PLANT else [])
 PLAIN = ['--fac', '1', '--fac-plain', '--fac-rate', '3']  # +plain: faster learning of plain piece facts (lin1r3 of the factored pairs)
@@ -18,7 +21,8 @@ def args(a):
     if a == 'old:plain': return PLAIN
     a = a.removesuffix('+h512')  # 512 columns, half of them fed by relations, 32 of each half by pawn pairs
     # +s8: the larger data train8, one position in eight.
-    k, x, z = re.fullmatch(r'(\w\d?|base|flat)(?:x([0-9.]+))?(?:z([0-9.]+))?', a.split(':')[-1].removesuffix('+s8').removesuffix('+plain')).groups(); return A[k] + PLAIN * ('+plain' in a) + (['--dyn-rate', x] if x else []) + (['--dyn-range', z] if z else [])
+    w = '--shared' if a[0] in 'sfpt' else '--dyn'
+    k, x, z = re.fullmatch(r'(\w\d?|base|flat)(?:x([0-9.]+))?(?:z([0-9.]+))?', a.split(':')[-1].removesuffix('+s8').removesuffix('+plain')).groups(); return A[k] + PLAIN * ('+plain' in a) + ([w + '-rate', x] if x else []) + ([w + '-range', z] if z else [])
 OUT = f"runs/{open('REV').read().split()[0]}-{'plants' if PLANT else os.environ.get('DATA', 'train3')}"; TSV = OUT + '/results.tsv'; P = PLANT.replace(':', '-') + '-' if PLANT else ''
 seeds, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), sys.argv[3:]
 done = {tuple(l.split('\t')[:3]) for l in open(TSV)} if os.path.exists(TSV) else set()

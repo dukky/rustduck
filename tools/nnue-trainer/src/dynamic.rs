@@ -30,9 +30,9 @@ use std::path::Path;
 use std::sync::{OnceLock, RwLock};
 
 const REL: usize = rel::FULL;
-const MEN: usize = 768;
-const BUCKETS: usize = 8;
-const PARTS: usize = 8;
+pub(super) const MEN: usize = 768;
+pub(super) const BUCKETS: usize = 8;
+pub(super) const PARTS: usize = 8;
 /// Samples of a relation that are fetched ahead.
 const AHEAD: usize = 8;
 /// Units of q, of q0's rows, of the matrices, of U and A.
@@ -104,29 +104,29 @@ pub fn take(rest: &mut Vec<String>) {
 
 /// Rows of weights with their Adam moments; `n` steps of each row.
 #[derive(Default)]
-struct Table {
-    w: Vec<f32>,
-    m: Vec<f32>,
-    v: Vec<f32>,
+pub(super) struct Table {
+    pub(super) w: Vec<f32>,
+    pub(super) m: Vec<f32>,
+    pub(super) v: Vec<f32>,
     n: Vec<u32>,
-    wid: usize,
+    pub(super) wid: usize,
     clip: f32,
 }
 impl Table {
-    fn new(rows: usize, wid: usize, clip: f32) -> Self {
+    pub(super) fn new(rows: usize, wid: usize, clip: f32) -> Self {
         let n = rows * wid;
         Table { w: big(n), m: big(n), v: big(n), n: vec![0; rows], wid, clip }
     }
-    fn random(mut self, rng: &mut Rng, a: f32) -> Self {
+    pub(super) fn random(mut self, rng: &mut Rng, a: f32) -> Self {
         self.w.iter_mut().for_each(|x| *x = rng.uniform(a));
         self
     }
     /// Pointers to the rows, for steps of different rows at once.
-    fn open(&mut self) -> Open {
+    pub(super) fn open(&mut self) -> Open {
         Open { w: P(self.w.as_mut_ptr()), m: P(self.m.as_mut_ptr()), v: P(self.v.as_mut_ptr()), n: P(self.n.as_mut_ptr()), wid: self.wid, clip: self.clip }
     }
 }
-struct Open {
+pub(super) struct Open {
     w: P<f32>,
     m: P<f32>,
     v: P<f32>,
@@ -137,7 +137,7 @@ struct Open {
 impl Open {
     /// An Adam step of row `f` with the slope `g`.
     /// SAFETY: the table is borrowed for as long, and no two threads have one row.
-    unsafe fn step(&self, f: usize, g: &[f32], lr: f32) {
+    pub(super) unsafe fn step(&self, f: usize, g: &[f32], lr: f32) {
         let (w, m, v, n) = (self.w.s(f * self.wid, self.wid), self.m.s(f * self.wid, self.wid), self.v.s(f * self.wid, self.wid), &mut *self.n.at(f));
         *n += 1;
         let k = (*n).min(1 << 20) as i32;
@@ -240,7 +240,7 @@ unsafe fn state() -> &'static mut State {
 
 /// y += M x, for M by columns.
 #[inline(always)]
-fn mul<const W: usize>(m: &[f32], x: &[f32], y: &mut [f32]) {
+pub(super) fn mul<const W: usize>(m: &[f32], x: &[f32], y: &mut [f32]) {
     let (m, x, y): (&[f32], &[f32; W], &mut [f32; W]) = (&m[..W * W], x.try_into().unwrap(), y.try_into().unwrap());
     let mut a = *y;
     for j in 0..W {
@@ -298,7 +298,7 @@ fn axpy<const W: usize>(g: &mut [f32; W], d: &[f32; W], x: f32) {
 }
 /// y += M' d.
 #[inline(always)]
-fn mul_t<const W: usize>(m: &[f32], d: &[f32], y: &mut [f32]) {
+pub(super) fn mul_t<const W: usize>(m: &[f32], d: &[f32], y: &mut [f32]) {
     let (m, d, y): (&[f32], &[f32; W], &mut [f32; W]) = (&m[..W * W], d.try_into().unwrap(), y.try_into().unwrap());
     for (m, y) in m.chunks_exact(W).zip(y) {
         let m: &[f32; W] = m.try_into().unwrap();
@@ -307,32 +307,32 @@ fn mul_t<const W: usize>(m: &[f32], d: &[f32], y: &mut [f32]) {
 }
 /// The slope of M: g += d x'.
 #[inline(always)]
-fn outer<const W: usize>(g: &mut [f32], d: &[f32], x: &[f32]) {
+pub(super) fn outer<const W: usize>(g: &mut [f32], d: &[f32], x: &[f32]) {
     let (d, x): (&[f32; W], &[f32; W]) = (d.try_into().unwrap(), x.try_into().unwrap());
     for (g, x) in g[..W * W].chunks_exact_mut(W).zip(x) {
         axpy::<W>(g.try_into().unwrap(), d, *x);
     }
 }
 #[inline(always)]
-fn clip(x: f32) -> f32 {
+pub(super) fn clip(x: f32) -> f32 {
     x.clamp(-1.0, 1.0)
 }
 /// The slope of `clip` where it gave `y`.
 #[inline(always)]
-fn live(y: f32) -> f32 {
+pub(super) fn live(y: f32) -> f32 {
     if y.abs() < 1.0 { 1.0 } else { 0.0 }
 }
 macro_rules! by_width {
     ($f:ident($($a:expr),*)) => { if opt().w == 16 { $f::<16>($($a),*) } else { $f::<32>($($a),*) } };
 }
-fn part(n: usize, k: usize) -> usize {
+pub(super) fn part(n: usize, k: usize) -> usize {
     n * k / PARTS
 }
 
 // ---------------------------------------------------------------- the men and relations of a record
 
-/// Men (as `hot::seen`: colour, kind, square) and relations of both sides of a record.
-fn facts(r: &Rec, x: &mut rel::Rels, men: &mut [[u16; 32]; 2]) -> usize {
+/// Men of both sides of a record (as `hot::seen`: colour, kind, square), and how many.
+pub(super) fn men_of(r: &Rec, men: &mut [[u16; 32]; 2]) -> usize {
     let mut n = 0;
     for (p, men) in men.iter_mut().enumerate() {
         n = 0;
@@ -347,6 +347,11 @@ fn facts(r: &Rec, x: &mut rel::Rels, men: &mut [[u16; 32]; 2]) -> usize {
             }
         }
     }
+    n
+}
+/// Men and relations of both sides of a record.
+fn facts(r: &Rec, x: &mut rel::Rels, men: &mut [[u16; 32]; 2]) -> usize {
+    let n = men_of(r, men);
     (x.n, x.tri) = (0, 0);
     if opt().s() > 0 {
         let kings = super::attacks::boards(r).map(|b| b[5]);
@@ -728,7 +733,7 @@ fn finish_w<const W: usize>(pool: &Pool, n: usize, lr: f32) {
         }
     }
 }
-fn rms(v: &mut dyn Iterator<Item = f32>) -> f64 {
+pub(super) fn rms(v: &mut dyn Iterator<Item = f32>) -> f64 {
     let (s, n) = v.fold((0.0f64, 0u64), |a, x| (a.0 + (x * x) as f64, a.1 + 1));
     (s / n.max(1) as f64).sqrt()
 }
