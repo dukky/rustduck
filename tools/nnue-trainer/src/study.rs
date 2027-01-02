@@ -2,7 +2,8 @@
 //!
 //! `fit-groups --net N --king-buckets K --val F [--val F2] [--pair-labels FILE:NAMES]... [--threads 2] [--only NAME,NAME]`: what rows for a group of facts could take off the loss of the
 //! frozen net, each group alone: least squares in 64 directions of the free columns, fitted on four fifths of the positions of `--fit F` (each from another game), held back
-//! like K cases (K chosen on the last fifth), judged on all of `--val`. `shuffled`: the same with the facts of another position with as many men.
+//! like K cases (K chosen on the last fifth). `--val` is split by game: on one half the groups are ranked;
+//! with `--confirm NAMES` the named groups are fitted again and read on the other half, which nothing else looks at. Errors from whole games. `shuffled`: the same with the facts of another position with as many men.
 //!
 //! `rel-groups --net N --king-buckets K --val F [--val F2] --labels L --sets S [--every 8] [--threads 2]`: L: for each relation row a small number
 //! (u16); S: lines `name n n n ...`. What the net loses when the sums of these rows are replaced by their mean over all positions of the same side and output bucket.
@@ -216,7 +217,9 @@ pub fn cmd_fit_groups(args: &[String]) {
         last = count(r);
         game.push(id);
     }
-    let part = |i: usize| if i >= fits { 2u8 } else { (i % 5 == 4) as u8 };
+    let part = |i: usize| if i >= fits { 2 + (game[i].wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8 % 2 } else { (i % 5 == 4) as u8 };
+    let confirm: Option<Vec<String>> = a.get("--confirm").map(|x| x.split(';').map(String::from).collect());
+    let read = if confirm.is_some() { 3u8 } else { 2 };
     // The columns that relations do not feed, in both halves.
     let free: Vec<usize> = (0..h).filter(|i| i % (h / 2) >= rel::width(h) / 2).collect();
     let n = free.len();
@@ -228,7 +231,7 @@ pub fn cmd_fit_groups(args: &[String]) {
         (o, s.target)
     };
     let f = {
-        let some = threads((fits..recs.len()).step_by(23).collect(), nt, |v| v.into_iter().map(|i| { let s = decode(&recs[i], 0.5, 8, false, kl); (forward(&p, sh, &s, &mut vec![0.0; 2 * h]), s.target) }).collect::<Vec<_>>());
+        let some = threads((0..fits).filter(|&i| part(i) == 0).step_by(23).collect(), nt, |v| v.into_iter().map(|i| { let s = decode(&recs[i], 0.5, 8, false, kl); (forward(&p, sh, &s, &mut vec![0.0; 2 * h]), s.target) }).collect::<Vec<_>>());
         scale(&some.concat())
     };
     // The directions in which the output reacts most: orthogonal iteration on E[s^2 J J'], from positions of the fitting part.
@@ -275,8 +278,8 @@ pub fn cmd_fit_groups(args: &[String]) {
             Row { e: t - q, s: f * q * (1.0 - q), o, t, part: part(i), z }
         }).collect::<Vec<_>>()
     }).into_iter().flatten().collect();
-    let judged = rows.iter().filter(|r| r.part == 2).count();
-    let base = [1, 2].map(|k| rows.iter().filter(|r| r.part == k).map(|r| err(r.o, r.t, f)).sum::<f64>());
+    let judged = rows.iter().filter(|r| r.part == read).count();
+    let base = [1, read].map(|k| rows.iter().filter(|r| r.part == k).map(|r| err(r.o, r.t, f)).sum::<f64>());
     println!("{} positions, {judged} of them judged, {id} games in all, {fits} positions to fit on, loss {:.6} at scale {f}; {D} of {n} directions hold {:.1}% of the slopes", rows.len(), base[1] / judged as f64, 100.0 * kept / all);
     // Another position with as many men, at least 3,000 further on.
     let donor: Vec<u32> = {
@@ -323,7 +326,8 @@ pub fn cmd_fit_groups(args: &[String]) {
             groups.push((name.into(), Box::new(move |bb, out| allpairs::each(bb, |id| if t[id] as usize == g { out.push((id / 3) as u32) }))));
         }
     }
-    let only: Option<Vec<String>> = a.get("--only").map(|x| x.split(',').map(String::from).collect());
+    let only: Option<Vec<String>> = confirm.or_else(|| a.get("--only").map(|x| x.split(';').map(String::from).collect()));
+    only.iter().flatten().for_each(|n| assert!(groups.iter().any(|g| g.0 == *n), "no group {n}"));
     let shuffled = args.iter().any(|x| x == "shuffled");
     for (name, facts) in groups.iter().filter(|g| only.as_ref().is_none_or(|o| o.contains(&g.0))) {
         // Facts by position and side, numbered densely.
@@ -423,7 +427,12 @@ pub fn cmd_fit_groups(args: &[String]) {
             eprintln!("  {name} K {hold}: {:.3}% on the part that chooses", 100.0 * g);
         }
         let (tuned, hold, w) = best.unwrap();
-        let d: Vec<f64> = loss(&w, 2).chunks(1024).map(|c| c.iter().map(|x| x.0 - x.1).sum()).collect();
+        let d: Vec<f64> = {
+            let mut by: std::collections::BTreeMap<u64, f64> = Default::default();
+            let at = (0..rows.len()).filter(|&i| rows[i].part == read);
+            at.zip(loss(&w, read)).for_each(|(i, x)| *by.entry(game[i]).or_default() += x.0 - x.1);
+            by.into_values().collect()
+        };
         let (s, m) = (d.iter().sum::<f64>(), d.iter().sum::<f64>() / d.len() as f64);
         let e = d.iter().map(|x| (x - m).powi(2)).sum::<f64>().sqrt();
         println!("{name}\t{:.3}\t{:.3}\t{:.3}\t{hold}\t{k}\t{:.2}", 100.0 * s / base[1], 196.0 * e / base[1], 100.0 * tuned, list.len() as f64 / 2.0 / rows.len() as f64);
