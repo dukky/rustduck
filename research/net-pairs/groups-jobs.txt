@@ -1,0 +1,21 @@
+python3 arms.py 2 256 1 base+norel+s8
+python3 pool.py prep turnover2.bin && python3 pool.py calm turnover2.bin && EM=1 python3 pool.py learn turnover2.bin 0.0000001
+python3 arms.py 2 256 1 base+pool+sh+k5+list:lists/pool-learned.ids+s8
+rm lists/pool-learned.ids
+python3 arms.py 2 256 100 base+ap32+sh+k5+flat+list:lists/g-front1.ids+s8
+python3 arms.py 2 256 100 base+ap32+sh+k5+flat+list:lists/r-front1.ids+s8
+python3 arms.py 2 256 100 base+ap32+sh+k5+flat+list:lists/g-front.ids+s8
+python3 arms.py 2 256 100 base+ap32+sh+k5+flat+list:lists/r-front.ids+s8
+python3 arms.py 2 256 100 base+ap32+sh+k5+flat+list:lists/g-minor.ids+s8
+python3 arms.py 2 256 100 base+ap32+sh+k5+flat+list:lists/r-minor.ids+s8
+python3 judge.py 256 100 2 base+s8 base+ap32+sh+k5+flat+s8 base+ap32+sh+k5+flat+list:lists/g-front1.ids+s8 base+ap32+sh+k5+flat+list:lists/r-front1.ids+s8 base+ap32+sh+k5+flat+list:lists/g-front.ids+s8 base+ap32+sh+k5+flat+list:lists/r-front.ids+s8 base+ap32+sh+k5+flat+list:lists/g-minor.ids+s8 base+ap32+sh+k5+flat+list:lists/r-minor.ids+s8
+for g in front1 front minor; do python3 judge.py 256 100 2 base+ap32+sh+k5+flat+list:lists/r-$g.ids+s8 base+ap32+sh+k5+flat+list:lists/g-$g.ids+s8; done
+python3 arms.py 2 256 100 base+norel+s8
+python3 pool.py prep turnover2.bin && python3 pool.py calm turnover2.bin
+python3 arms.py 2 256 100 base+pool+sh+k5+list:lists/rel.ids+s8
+python3 pool.py learn turnover2.bin 0.001 0.002 0.0005
+[ -s lists/pool-learned.ids ] || { echo "FAILED: no learned list, no net"; exit 1; }; python3 arms.py 2 256 100 base+pool+sh+k5+list:lists/pool-learned.ids+s8
+python3 arms.py 2 256 100 base+pool+sh+k5+list:lists/pool-calm.ids+s8
+python3 judge.py 256 100 2 base+s8 base+norel+s8 base+pool+sh+k5+list:lists/rel.ids+s8 base+pool+sh+k5+list:lists/pool-calm.ids+s8 base+pool+sh+k5+list:lists/pool-learned.ids+s8
+python3 judge.py 256 100 2 base+pool+sh+k5+list:lists/rel.ids+s8 base+pool+sh+k5+list:lists/pool-learned.ids+s8
+STOP
