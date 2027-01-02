@@ -2,7 +2,7 @@
 
 Owner's question: a net may be slow if it only scores our training positions. Which net would that be, and would the fast net learn more from its scores than from today's labels?
 
-## 1. The free test of the ceiling. Rules, written 11:20 UTC, before any new number
+## 1. The free test of the ceiling. Rules, written 11:03 UTC, before any new number
 
 **Positions.** The 11,904 of `rescore-net-1226` with a search of one million nodes by release 1.0 (judge B): 7,936 of our own games (pool8, November seeds, D20xx, held-out val-g19), 3,968 of Lc0 (2024 and the held-out March). One a game.
 **Second judge, S:** Stockfish 19, 250,000 nodes, on the same positions. Third witness: the results of the games, on all 83,000 positions of that study, where a candidate has been computed there.
@@ -21,3 +21,9 @@ Other engines measure here; nothing of ours is trained on their output.
 - Anything between: said as such.
 
 **A second reading, no bar.** A student learns only what is systematic in its labels; noise averages out. So: which part of (truth - label) and of (teacher - label) can be foretold from simple facts of the position (material, phase, pawns, kings, main's value), fitted on one half of the positions and read on the other?
+
+**Added 11:45 UTC, after the first numbers for judge B on the list above, before any number of this part. One look, all moves, or a small search?** (The owner's question: does a teacher reopen the net that reasons over moves and replies?) Same positions, same way of reading, main's net everywhere:
+
+- (a) the net once; (b1) over all legal moves, best of them (about 30 evaluations), plain and with quiescence; (b2) over all moves and replies, minimax (about 1,000), plain and with quiescence; alpha-beta of 50, 200, 1,000 (and 300, 5,000) nodes;
+- (c) a fitted formula on what (b2) knows (best, second and third move, soft minima over moves, number of good moves) beside (a): the bound for a layer that looks at replies inside the net.
+- **No such layer is needed in a teacher if** 30 to 200 evaluations already bring at least two thirds of what 5,000 nodes bring over (a), blended with the label. **It has a reason again if** that takes thousands **and** (c) brings at least two thirds of it from two plies. If it takes thousands and (c) falls short, two plies are not enough for a layer either.
