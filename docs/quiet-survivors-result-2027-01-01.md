@@ -2,7 +2,44 @@
 
 Tests the proposal of `quiet-survivors-2027-01-01.md`. Branch `quiet-survivors-0101`; the rule is in `src/survive.rs`, off by default (bench 134095), without any oracle code. Tools in `research/quiet-survivors-0101/`.
 
-## Answer so far (1 January, 19:30 UTC)
+## Closing note (2 January 2027)
+**Closed by the rule fixed beforehand. The idea is real at fixed nodes, but no affordable form kept enough of it.** Form for depth 2 and 3 with the child's hash entry (1756812d): +4.0 [-1.6, 9.6] at 100,000 nodes, 4,024 games, where +9 was asked.
+
+| | 25,000 nodes | 100,000 nodes | 10+0.1 |
+|---|---|---|---|
+| asked about every pruned quiet | +25.4 [19.2, 31.6] | +15.9 [10.2, 21.5] | not played: 1.6 times the time |
+| the same from depth 2 on | +21.9 [14.7, 29.2] | **+19.8 [14.3, 25.4]** | not played |
+| first patch, caaf166b | +15.3 [9.1, 21.6] | +4.9 [-1.6, 11.5] | -3.5 [-8.3, 1.2] |
+| second patch, 1756812d | not played | **+4.0 [-1.6, 9.6]** | not played |
+
+### The puzzle: gates that find 42% and 68% of the good moves kept a quarter of the gain
+"Expected" is the share found times the ungated gain; the gap's interval counts the errors of both matches.
+
+| form | share found | expected | got | gap |
+|---|---|---|---|---|
+| first, 25,000 nodes | 43% | 10.9 | 15.3 | -4.4 +- 6.8 |
+| first, 100,000 | 42% | 6.7 | 4.9 | 1.8 +- 7.0 |
+| second, 100,000 | 68% | 13.5 | 4.0 | **9.5 +- 6.8** |
+
+So there is one unexplained case, not two: the first patch gave what its share foretold. In the second the gap is real unless the ungated figure was lucky.
+
+**Is the gain in the questions themselves? The data speak against it.** With the questions asked and the answer ignored (OB 237) the result was -7.3 [-16.0, 1.4]: warm table entries do not pay even for the nodes they cost. The values asked from the net do not touch the tree at all, apart from a cache of values that come out the same. So gated and ungated differ in which moves they keep, and in two things that I did not isolate:
+
+1. **A side effect of the gated forms, in the code.** To save time they throw out the refused moves in one pass and raise the node's upper bound (`best`) at that moment. Main, and the ungated form, go move by move and often leave that bound alone, because by then the move count prunes first. This happens at futile nodes where killers or checks are left to search, whether or not a question is asked. With a gate that never opens the tree of the first switch form was not main's (1,000,818 against 1,039,898 nodes on bench 13). I saw this, called it harmless, and never played it. Its worth in Elo is unknown, and it is in every gated form, those with a good result at 25,000 nodes too.
+2. **The label weighs all good moves alike.** A gate finds the moves whose value could be foreseen. Those it misses are the surprises, where the static value was furthest from the truth, and they may be worth more each. Also, at depth 2 and 3 "good" was checked only at the move's ordinary depth. This fits the gap but is not shown by any figure here.
+
+Not checked either: how often the second form really keeps a move in play, against the ungated one. The 68% comes from logs in which the table of gains had been taught by another gate, and its two thresholds were chosen on those same logs (576 good moves). For the first switch forms I did count this on the bench; for the two patches I did not. That was an omission.
+
+### What would have to be true for a reopening
+1. With the gate shut, the patch plays main's tree node for node (bench 134095), so the side effect is gone.
+2. In play, on the same positions, it keeps about two thirds of the moves that the ungated form keeps, as the logs say.
+3. After that it reaches +13 or more at 100,000 nodes, at no more than 4% of time; or a question to the net costs about a fifth of today's price, so that no gate is needed.
+
+Points 1 and 2 need no games: an hour or two of work. If either shows a fault, one match of 4,000 games at 100,000 nodes is fair. If both hold, the gain sits in the surprises and this way is closed for good. My guess: 15% that it ends in a patch.
+
+**Left over for others:** the truth file (`results/pruned-truth.txt.gz`), the loggers (`gatelog.patch`, `gatelog2.patch`), the gain table as a cheap sign (0.2 to 0.3% of time), and the child's hash entry, the best new sign found.
+
+## State on 1 January, 19:30 UTC
 **Keeping one pruned quiet that survives the captures (K) is worth about 25 Elo at fixed nodes, and this does not shrink with depth. On the clock the first gated form gives nothing yet: it kept about half of the gain and cost 5 to 6% of the time.** The bet stands or falls with the gate.
 
 | arm | nodes a move | games | Elo, 95% by pair | where |
