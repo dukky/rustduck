@@ -6,7 +6,7 @@ def load(a, k):
     p = f"blocks/{a.replace(':', '-')}-s{s}-{m}.{k}"; p = next(q for q in [f'{d}/{p}'] + [f'runs/{x}/{p}' for x in os.environ.get('FROM', '').split(',')] if os.path.exists(q))
     v = array.array('d', open(p, 'rb').read()); return [sum(v[i:i + 16]) for i in range(0, len(v), 16)]
 def ci(z): z = sorted(z); return f'[{z[25]:+.2f}, {z[974]:+.2f}]'
-for k in ('H3', 'V', 'H'):
+for k in ('H8' if base.endswith('+s8') else 'H3', 'V', 'H'):
     L = {a: load(a, k) for a in [base] + arms}; n = len(L[base]); r = random.Random(1); D = [[r.randrange(n) for _ in range(n)] for _ in range(1000)]
     B = {a: [sum(x[j] for j in i) for i in D] for a, x in L.items()}; g = {a: 100 * (1 - sum(L[a]) / sum(L[base])) for a in arms}
     G = {a: [100 * (1 - y / x) for x, y in zip(B[base], B[a])] for a in arms}

@@ -4,6 +4,7 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
+- 2 Jan, 15:05 UTC: agreed: no further try of the leaves, the tree parked with the conditions in J. One test armed on `nuremberg`: K.
 - 2 Jan, 15:00 UTC: H and I read (J). Plain lanes last to 512 columns (0.70 of the gain); leaves with attacks fail their rule; the tree is parked, not closed. Nothing runs.
 - 2 Jan, 08:25 UTC: agreed: review of G, then H and I on `nuremberg`, after the net pairs' and the memory study's turns there. Plans and rules below, written before the nets.
 - 2 Jan, 08:10 UTC: F: the tree stays by the rule, narrowly (+0.26% over `lanes128` on H3). G: attacks at both ends bring the plant to 37%, but the leaves do it alone, merging adds nothing. Nothing runs. Waiting for the second review and the word on chess nets with G.
@@ -309,3 +310,11 @@ The link that solves the plant is worth nothing measurable on chess at this leng
 
 **The tree: parked, not closed.** What speaks for it is the pair's +0.26 [0.11, 0.43] over `lanes128` on H3, not confirmed on V, at a far higher price. Not done of the list "before any closure": width 64, a geometry with diagonals, both ways in on chess, length.
 It reopens if the lanes last to 400 million and the pair then leads them on both sets with intervals above zero, or if a cheap form for its leaves and first merge turns up.
+
+## K. Do the plain lanes last? (written on 2 January, before the nets)
+
+400 million positions of `train8` (one in eight), 512 columns, `plain`, seed 1: `base+h512+s8` and `lanes128x3h+h512+s8`, the lanes into the head only, the one form an engine could afford. Judged on H8 (H without the positions in `train8`) and V, H beside them. Script `next400.sh`: waits for the memory study's timing, writes `verdict400.txt`.
+
+**Bar: at least +0.4% on H8 and on V, both 95% intervals above zero.** Then the price is measured in the engine before anything else. Below it the lanes stop here: what they gained at 100 million was mostly a head start, or sat in the columns' way.
+No 100 million net of this form at 512 exists (both ways in gave +0.83 / +0.80% there, other data), so a smaller gain mixes length, way in and data.
+Expected (guesses): +0.5% on H8, +0.6% on V; 50% that it goes on.
