@@ -2,6 +2,8 @@
 
 Tests the proposal of `quiet-survivors-2027-01-01.md`. Branch `quiet-survivors-0101`; the rule is in `src/survive.rs`, off by default (bench 134095), without any oracle code. Tools in `research/quiet-survivors-0101/`.
 
+**Closed again, 2 January:** the mended form had +8.1 [+2.5, +13.6] at 100,000 nodes (4,012 games) for 4.3 to 4.7% of time; the price cannot come down to 2% with the same trees, as the net part of the questions alone is 1.9%. Figures: docs/keep-survivor.md on `keep-survivor-fast-0102`.
+
 **Reopened for one match, 2 January 02:50 UTC:** points 1 and 2 of the closing note were checked. The side effect was a real fault (85 of 200 positions off main's tree with the gate shut) and is mended; the gate does keep 70% of the same moves in play. See docs/keep-survivor.md on `keep-survivor-exact-0102`.
 
 ## Closing note (2 January 2027)
