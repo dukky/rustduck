@@ -55,27 +55,33 @@ pub(super) fn arrived(board: &Board, engine: &mut EngineState, mv: Option<Move>,
     }
 }
 
-/// Is the move worth the question? `key` is the node's.
+/// The quiets near the gate, in the order they were shown to it.
+pub(super) struct Near {
+    n: usize,
+    next: usize,
+    moves: [std::mem::MaybeUninit<(Move, i32)>; CAP],
+}
+/// More than this many near the gate at one node has not been seen; those
+/// beyond wait for their hash entry one by one.
+const CAP: usize = 48;
+
+/// By how much the forecast clears alpha, where it comes near enough for the
+/// move's hash entry to matter.
 #[inline(always)]
-pub(super) fn gate(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Move, need: i32, alpha: i32) -> bool {
-    let Some(p) = board.squares[mv.from() as usize] else { return false };
+fn over(board: &Board, engine: &EngineState, maps: &ThreatMaps, mv: Move, need: i32) -> Option<i32> {
+    let p = board.squares[mv.from() as usize]?;
     let gain = (engine.gains[slot(p, mv.to())] as i32).clamp(-150, GAIN_MAX) / 2;
-    let sum = gain + ESCAPES * (maps.by_lesser(p.kind) >> mv.from() & 1) as i32;
-    sum + ATTACKS > need - LOOK && near(board, engine, maps, key, mv, p, sum - need, alpha)
+    let sum = gain + ESCAPES * (maps.by_lesser(p.kind) >> mv.from() & 1) as i32 - need;
+    if sum + ATTACKS <= -LOOK {
+        return None;
+    }
+    let sum = if sum <= 0 && attacks_anew(board, maps, mv, p) { sum + ATTACKS } else { sum };
+    (sum > -LOOK).then_some(sum)
 }
 
-/// The dearer part of the gate, for moves near it (`over`: by how much the
-/// forecast without a new attack clears it).
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-fn near(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Move, p: Piece, mut over: i32, alpha: i32) -> bool {
-    if over <= 0 && attacks_anew(board, maps, mv, p) {
-        over += ATTACKS;
-    }
-    if over <= -LOOK {
-        return false;
-    }
-    // Searched before, the move may have its answer in the hash table.
+/// The rest of the gate: what the hash table knows of the move, and its exchange.
+#[inline(always)]
+fn passes(board: &Board, engine: &EngineState, key: u64, mv: Move, over: i32, alpha: i32) -> bool {
     if let Some(e) = engine.tt.probe(approx_child_hash(key, board, mv, &engine.zobrist)) {
         match e.bound {
             Bound::Upper if -e.score > alpha => return true,
@@ -84,6 +90,51 @@ fn near(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Mo
         }
     }
     over > 0 && see_ge(board, mv, 0)
+}
+
+/// Is the move worth the question? `key` is the node's.
+#[inline(never)]
+pub(super) fn gate(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Move, need: i32, alpha: i32) -> bool {
+    over(board, engine, maps, mv, need).is_some_and(|o| passes(board, engine, key, mv, o, alpha))
+}
+
+impl Near {
+    /// First pass over the quiets about to be dropped: finds those near the
+    /// gate and requests their hash entries together, so that the second pass
+    /// (`keeps`) need not wait for each.
+    #[inline(always)]
+    pub(super) fn new(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, need: i32, moves: impl Iterator<Item = Move>) -> Self {
+        let mut s = Near { n: 0, next: 0, moves: [const { std::mem::MaybeUninit::uninit() }; CAP] };
+        for mv in moves {
+            if let Some(o) = over(board, engine, maps, mv, need) {
+                let child = approx_child_hash(key, board, mv, &engine.zobrist);
+                engine.tt.prefetch(child);
+                if o > 0 {
+                    engine.eval_cache.prefetch(child);
+                }
+                if s.n < CAP {
+                    s.moves[s.n].write((mv, o));
+                    s.n += 1;
+                }
+            }
+        }
+        s
+    }
+
+    /// `gate` for the moves of the first pass, shown in the same order.
+    #[inline(always)]
+    pub(super) fn keeps(&mut self, board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Move, need: i32, alpha: i32) -> bool {
+        if self.next < self.n {
+            // SAFETY: the first `n` were written.
+            let (m, o) = unsafe { self.moves[self.next].assume_init() };
+            if m != mv {
+                return false;
+            }
+            self.next += 1;
+            return passes(board, engine, key, mv, o, alpha);
+        }
+        self.n == CAP && gate(board, engine, maps, key, mv, need, alpha)
+    }
 }
 
 /// The piece attacks from its new square, and did not before, a dearer piece
@@ -118,10 +169,16 @@ pub(super) fn survives(
     rep_stack.push(child_key);
     let mut yes = false;
     if !board.is_in_check(board.side_to_move) {
+        // As for a move that is searched: load early what its value will read.
+        let ci = CorrIdx::new(board, Some(mv));
+        engine.corr.prefetch(&ci);
+        if let (false, Some(st)) = (crate::nnue::ROWS_LATE, board.nnue.as_deref()) {
+            st.prefetch_pending();
+        }
         // The value the opponent would stand pat on, as quiescence has it.
         let tt = engine.tt.probe(child_key);
         let raw = tt.and_then(|e| e.static_eval()).unwrap_or_else(|| engine.eval_cache.eval(board, child_key));
-        let v = engine.corr.apply(&CorrIdx::new(board, Some(mv)), scale_static_eval(board, raw, &engine.search_params));
+        let v = engine.corr.apply(&ci, scale_static_eval(board, raw, &engine.search_params));
         let value = -tt_refine_eval(tt, v, ply + 1, board.halfmove_clock);
         learn(engine, slot(p, mv.to()), value - static_eval);
         yes = value > alpha

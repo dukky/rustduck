@@ -25,3 +25,20 @@ Branch `keep-survivor-exact-0102`. Nothing was played before this was written.
    The moves it misses are the surprises: their static value lay 63 under alpha on average, that of the moves found 10.
 **Price:** +4.0% instructions a node (60 positions of 300,000 nodes; time not measured).
 **One match, bar as set in the closing note:** 100,000 nodes, 4,000 games against main. At +13 or more it goes to the clock (10+0.1, 8,000 games, +3 with the lower end above 0); under that the bet is closed for good. Expected from the share, 70% of the ungated +19.8: +14.
+
+# The price, last step (2 January 2027)
+OpenBench 255, the mended form at 100,000 nodes: +8.1 [+2.5, +13.6], 4,012 games. Under +13. One more step on speed only, trees unchanged; allowed on the clock if real time is at most 2% above main.
+**Result: 2% cannot be reached. Best form +4.3% [3.8, 4.9]. Closed.**
+Time on the Mac (M3), two workers, 200 positions of 300,000 nodes, each played A B B A (`pairs.py`; middle 80% of the pairs, 95% interval); instructions over 60 positions (`ipp.sh`). Forms that do part of the work and keep nothing play main's tree (`part.py`):
+
+| work done | instructions | time over main |
+|---|---|---|
+| table of gains, learnt at every valued node | +0.6% | +0.5% [0.3, 0.7] |
+| + cheap test on every quiet | +0.6% | +1.0% [0.8, 1.2] |
+| + new attack, hash entry, exchange | +1.3% | +2.3% [2.0, 2.5], repeat +2.5% [2.1, 2.8] |
+| + make the move | +1.8% | 0.2% [0.0, 0.5] more |
+| + its value | +3.9% | 1.9% [1.6, 2.3] more; in all +5.3% [4.9, 5.7] |
+| whole rule, 41b0b689 | +4.1% | **+4.7% [4.1, 5.4]** |
+
+**The floor.** The questions make 0.022 net calls a node, 4.4% of all net calls (0.51 a node), and the net is more than half of the time. That alone is 1.9%, with the moves made 2.2%, before any gate or table. The table must learn from every value, or the gate decides otherwise, so a cheaper bound cannot replace the value without changing trees. With the table and the cheap test as they are it is about 3%; I know no exact way below that.
+**Tried, trees equal on all 200 positions:** hash entries of the near moves requested together, weight rows and correction entries requested early (this branch): -0.3% [-0.7, +0.1]. A first pass without branches and a reach table ahead of the attack look-ups: -0.1% [-0.6, +0.4], dropped. The gate's own lines hold only about 0.7% of the profile; the rest of its time I could not place.

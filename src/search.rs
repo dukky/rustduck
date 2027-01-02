@@ -2561,7 +2561,8 @@ fn negamax_body(
                 sifted = true;
                 if let Some(need) = keep_need {
                     let maps = picker.maps;
-                    picker.bufs.unscored_quiets.retain(|&mv| keep::gate(board, engine, &maps, key, mv, need, alpha));
+                    let mut near = keep::Near::new(board, engine, &maps, key, need, picker.bufs.unscored_quiets.iter().copied());
+                    picker.bufs.unscored_quiets.retain(|&mv| near.keeps(board, engine, &maps, key, mv, need, alpha));
                     if picker.bufs.unscored_quiets.is_empty() {
                         keep_need = None;
                     }
@@ -2724,7 +2725,9 @@ fn negamax_body(
                     let maps = picker.maps;
                     if !asked_late && crate::tunables::lmp_hist_mul_16() == 0 {
                         asked_late = true;
-                        picker.bufs.quiets.sift(|mv| keep::gate(board, engine, &maps, key, mv, need, alpha));
+                        let list = &picker.bufs.quiets;
+                        let mut near = keep::Near::new(board, engine, &maps, key, need, (0..list.len()).map(|i| list.mv(i)));
+                        picker.bufs.quiets.sift(|mv| near.keeps(board, engine, &maps, key, mv, need, alpha));
                     }
                     kept = keep::gate(board, engine, &maps, key, mv, need, alpha)
                         && keep::survives(board, search, engine, rep_stack, key, mv, alpha, ply, se);
@@ -2786,14 +2789,16 @@ fn negamax_body(
                         futile_node = false;
                         let maps = picker.maps;
                         let mut asks = false;
+                        let b = &**picker.bufs;
+                        let left = [&b.priority_quiets, &b.quiets].into_iter().flat_map(|l| (0..l.len()).map(|i| l.mv(i)));
+                        let mut near = keep_need.map(|need| (keep::Near::new(board, engine, &maps, key, need, left), need));
                         picker.retain_quiets(|mv| {
                             let m = Some(mv);
-                            m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
-                                || keep_need.is_some_and(|need| {
-                                    let ask = keep::gate(board, engine, &maps, key, mv, need, alpha);
-                                    asks |= ask;
-                                    ask
-                                })
+                            let special = m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv);
+                            // Shown every move, as the first pass was.
+                            let ask = near.as_mut().is_some_and(|(near, need)| near.keeps(board, engine, &maps, key, mv, *need, alpha));
+                            asks |= ask && !special;
+                            special || ask
                         });
                         if !asks {
                             keep_need = None;
