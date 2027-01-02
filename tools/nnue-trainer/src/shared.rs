@@ -566,6 +566,24 @@ pub fn export(net: Option<&Path>) {
                 (a, b) = (a + (x * x) as f64, b + ((x - y) * (x - y)) as f64);
             }
         }
+        if opt().lean {
+            // `value` cuts a read at twice the clip before the factors a; training does not.
+            let (o, l) = (opt(), opt().k * W);
+            let (b, f) = (&st.t[BASE].w, &st.t[FACT].w);
+            let (mut past, mut all, mut most) = (0, 0, 0.0f32);
+            for q in 0..2 * m {
+                for r in 0..o.r {
+                    let (at, c) = (r % o.sm * WW, &f[r * 2 * W + W..][..W]);
+                    for x in st.x[(q * (o.r + 1) + r) * l..][..l].chunks_exact(W) {
+                        for i in 0..W {
+                            let y: f32 = (0..W).map(|j| c[j] * x[j] * (b[at + j * W + i] + T * sums[q * sw + at + j * W + i])).sum();
+                            (past, all, most) = (past + (y.abs() > 2.0) as u32, all + 1, most.max(y.abs()));
+                        }
+                    }
+                }
+            }
+            println!("shared: lean: {:.3}% of the reads' numbers past 2 before the factors, largest {most:.2}", 100.0 * past as f64 / all as f64);
+        }
         println!("shared: into the head {:.4}, rounding {:.5}", (a / (m * H1) as f64).sqrt(), (b / (m * H1) as f64).sqrt());
     }
 }
@@ -633,6 +651,7 @@ pub fn value(r: &Rec, bucket: usize, sums: &[f32]) -> [f32; H1] {
                         let c: [i32; W] = std::array::from_fn(|j| near(8 * q[j] * by[W + j] as i32, 15));
                         for i in 0..W {
                             // In 1/256 x 1/16256; cut to 16 bits at 1/16256, two times the clip.
+                            debug_assert!((0..W).map(|j| (base[at + j * W + i] as i32 + s[at + j * W + i]).unsigned_abs() as u64).sum::<u64>() <= 16 * 8192, "the sum needs more than 32 bits");
                             let y: i32 = (0..W).map(|j| short(base[at + j * W + i] as i32 + s[at + j * W + i]) * c[j]).sum();
                             q[i] = (q[i] + near(near(short(near(y, 8)) * by[i] as i32, 15), 3)).clamp(-2032, 2032);
                         }
