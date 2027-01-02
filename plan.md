@@ -61,7 +61,7 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 [Shared-network ensemble training, 2 January](https://github.com/dukky/rustduck/blob/ec236bc5/research/ensemble-0102/README.md) — **parked**. Extra supervision on two halves of the last layer worsened g19 loss on all three seeds (0.48% on average). Weaker supervision, distinct targets and separated paths missed too. Frozen champion features confirmed the direction on two training slices. Free independent averaging helped, leaving the question of how early the models must diverge. No GPU or games.
 
-[A small NNUE generated once per search, 2 January](docs/root-compiler-2027-01-02.md) — backlog after current bets. On 28 test roots, a linear table removed 29% of the squared error in nearby all-pairs changes. Keeping pair interactions with frozen blockers removed 86%. Check actual sibling scores before training. For nearer gains, continue shared rows and tune the winning net. No new jobs.
+[A small NNUE generated once per search, 2 January](docs/root-compiler-2027-01-02.md) — software ceiling on `root-compiler-ceiling`. On 40 held-out roots the full head with frozen blockers recovered 80.1% [76.7%, 83.4%] of the sibling error from pair ablation. The refitted ordinary output recovered 10.9% and both 32-product fits missed the 70% screen. A fit derived from the frozen pair table could reopen the compression question before generator training.
 
 [2 January progress audit](docs/codex-progress-2027-01-02.md) — check the lean export borrow and the disagreement budget calculation. Prioritise shared attack rows, measure the lean variant on its own, and check the outstanding OB 230 scale comparison.
 

@@ -1,6 +1,6 @@
 # Can one deep network build a small NNUE for this search?
 
-2 January 2027, after the [progress review](codex-progress-2027-01-02.md). Research backlog only. Keep the present training and architecture comparisons running.
+2 January 2027, after the [progress review](codex-progress-2027-01-02.md). The software-only ceiling is measured below.
 
 **My first choice for a leap is to put depth at the root and keep interactions at the leaves.** A slow network sees the starting position once per move. It writes a few thousand weights for a small incremental evaluator shared by the entire search. The evaluator still reads the actual position after each move. Its job is to score the consequences of departures, arrivals and exchanges in the context of this particular game.
 
@@ -54,6 +54,28 @@ On average there were 8.03 departures and 5.48 arrivals per view, including capt
 - **First, a software-only ceiling.** On fresh game-disjoint searches, substitute the frozen-blocker sum into the actual ap32h-s2 head. Measure score changes against the exact head on legal siblings and real search decisions. Include an ablated layer and an ordinary head refitted without the layer. If the ablation barely matters here, abandon this surrogate. Then fit small per-root products offline with privileged early samples. Aim to recover at least 70% of the ablation's sibling score-difference squared error on later unseen boards. This is a proposed screen, no mathematical upper bound.
 - **Test the reason for conditioning.** Compare the root-only generator with identical static products, shuffled roots matched on phase, ordinary extra lanes and the lean dynamic layer. Hold data, training budget and inference width fixed. Stop if correct roots do not reliably win across two seeds on fresh games. A static winner belongs in the existing factored-pairs study. Test a larger encoder before scaling up training. If no additional gain, drop the leap claim.
 - **Price everything.** At [571 ns per node](reply-cost-2027-01-01.md), 1% of 25k, 100k and 1M nodes allows 143 μs, 571 μs and 5.71 ms respectively for setup. These are budgets, unmeasured here. Time setup separately, then include table traffic, altered cache reuse and real time management. Compare at fixed nodes and equal clocks. At 76 Elo per doubling a 5% time increase costs roughly 5.3 Elo. I would reserve the leap programme for evidence of a path past +50 timed with increasing encoder size. Small wins can go through normal testing.
+
+### Software-only ceiling result
+
+The frozen blockers kept **80.1% [76.7%, 83.4%]** of the sibling score information lost by removing the layer. The two compact fits missed the proposed 70% recovery screen and had higher error than ablation. The pair information survives at the score level, but this fitting recipe did not compress it into a small evaluator.
+
+The replay took the joined `ap32h-s2` checkpoint used in OB 253 (`380fdfa5…`) and used its original engine source `5eb6d942`. Each root ran exact pairs, frozen blockers and ablation independently at 25,000 nodes, one thread and 16 MiB hash, clearing tables between runs. The frozen arm uses the root occupancy only for the between-square count. The current position still supplies the two pieces and the king orientation. Scores use the actual quantized head and the engine's static evaluation scale. Exact and frozen scores agreed at every root by construction and were checked in the runner.
+
+The 64 roots came from distinct opening setups in the tactical diagnostic archive, excluding the first 40 openings from the activation study. These are fresh replay searches of archived games. Twenty-four roots fit the ordinary head's final readout on the ablated activations, with a residual fitted to the exact scores. On the other 40 roots the first 128 cache misses supplied privileged labels for the products. Later cache misses supplied the parents of legal siblings. A child that matched an early or refit board was left out of the sibling comparison.
+
+The two compact fits used 32 signed products of additive piece-square edits, with offsets on both factors. The first fit per-root output weights over fixed projections. The second also updated the per-square factors on that root's early labels. Both predicted a residual on the ablated score. This is a small offline fit of the proposed form. The trained root encoder and quantized specialist remain unmeasured.
+
+| Arm | Sibling difference RMSE (engine score units) | Ablation error recovered | Picked an exact-head top move |
+|---|---:|---:|---:|
+| Ablated layer | 42.08 | 0% | 388 / 460 |
+| Frozen blockers | 18.75 | 80.1% [76.7%, 83.4%] | 429 / 460 |
+| Ordinary head, final readout refitted | 39.72 | 10.9% [8.9%, 13.0%] | 390 / 460 |
+| 32 products, readout fitted | 55.56 | −74.3% [−98.1%, −56.0%] | 364 / 460 |
+| 32 products, factors and readout fitted | 49.83 | −40.2% [−56.0%, −28.6%] | 365 / 460 |
+
+Sibling errors pool 240,998 differences over 14,483 children from 460 parents. Intervals resample whole roots. In the live searches frozen and ablated each picked a different move from exact in 14 of 40 roots. They differed from each other in 12. The exact evaluator is a fidelity reference. Move changes in this run have no independent strength judgment.
+
+Run `bash scripts/diag/root_compile/ceiling_run.sh AP32H_JOINED_BIN TACTICAL_RANK_DIR/judge.txt`. The runner checks the checkpoint identity and stores the root list, build log, search output and raw replay in a scratch directory. The first step supports the frozen-pair reference and gives no pass for the tested product fit. A compact fit tied directly to the frozen pair table would be a different approximation to screen before training a generator.
 
 ## The more dependable 10–20 Elo target
 
