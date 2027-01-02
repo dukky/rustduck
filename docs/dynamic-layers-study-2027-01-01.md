@@ -258,3 +258,20 @@ Judged as in section C, on H3 and V. Seed 2 for the control, the best read form 
 
 **So the paper's 1.5% was wrong by a factor of four to five.** A lean read costs about 1.4%; about 2.7% is there before the first read: the men's lanes, which here are updated apart from the accumulators with two rows from a table of their own, and the last matrix. Not measured apart yet; built into the accumulators the first should cost little. AVX-512 not measured.
 By the trend, 0.30% at 512 is 0.18% at 1,024, about 4.5 Elo at fixed nodes, against 6 Elo for 5.5% of time. **To leave 3 Elo at today's measured price the lean form needs about 0.6% at 512 columns; at 4% of time about 0.5%.**
+
+### The price by parts (`canada`, Broadwell, AVX2, 24 rounds, 2 January, 10:49 to 11:05 UTC)
+
+| Mode | Percent of time |
+|---|---|
+| null | -0.2 [-0.9, +0.4] |
+| the call and the made-up row numbers, no work | +0.0 [-0.7, +0.8] |
+| two lean reads alone, both sides | **+2.5 [+1.6, +3.4]** |
+| reads and the last matrix | +3.7 [+2.7, +4.7] |
+| reads and the men's lanes | +4.3 [+3.5, +5.2] |
+| all of the lean form (as on `madrid`: 5.5) | +5.4 [+4.3, +6.3] |
+| **lanes read from the accumulators, last matrix in bytes like the head's other inputs** | **+4.2 [+3.3, +5.1]** |
+| the form with its own A and B for each read (`s2`; `madrid`: 7.7) | +10.1 [+9.0, +11.2] |
+
+**What the 2.7% before the first read were:** the men's lanes kept apart from the accumulators (1.0 to 1.8%: a load, two rows, a store, and the reads wait for them) and the last matrix (1.1 to 1.2%). Nothing is lost in the call, in a second pass over the sums or in conversions.
+With the lanes as 16 more columns of the accumulators only their share of those updates is left (16 of 1,024 columns; not measured, of the order of 0.3%). Floor of this form: 2.5% for the reads; **believed when built in: 4 to 4.5% on AVX2**, 4.4 to 5 Elo. Building A_r x S + B_r for each read costs another 4 to 5 points: **only the lean form can go into an engine.**
+AVX-512 is not measured yet. The differences between modes are of the size of their intervals.
