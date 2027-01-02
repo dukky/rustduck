@@ -1,0 +1,3 @@
+query matches all 48 passes
+bridge matches all 48 passes
+863580 probes, max nonpawns 16

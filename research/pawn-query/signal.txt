@@ -1,0 +1,17 @@
+parents, comparisons 460 240998
+ablated      42.08 0.0 [0.0, 0.0] 388
+P-exact      34.21 33.9 [21.2, 46.7] 399
+P-query      34.02 34.6 [22.7, 47.3] 404
+P-no-block   35.13 30.3 [18.4, 43.2] 400
+N-exact      37.04 22.5 [17.0, 27.3] 399
+N-only       38.13 17.9 [11.6, 23.9] 397
+P-minor      42.74 -3.2 [-10.8, 4.5] 400
+P-king       42.44 -1.7 [-6.0, 1.6] 390
+P-heavy      37.54 20.4 [4.1, 36.6] 389
+split        20.36 76.6 [71.6, 81.9] 420
+P-query+N    11.91 92.0 [90.2, 93.8] 436
+frozen       18.75 80.1 [76.7, 83.4] 429
+P-query+N minus N-exact 69.5 pp [64.5, 75.1]
+P-query+N minus frozen 11.8 pp [9.9, 14.4]
+P-query minus P-exact 0.7 pp [-1.1, 2.7]
+split minus P-query 41.9 pp [33.7, 50.4]
