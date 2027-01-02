@@ -9,6 +9,7 @@
 
 use nnue_trainer::batch::{par_units, BatchTrainer, Pool};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+mod shared;
 use nnue_trainer::{decode, pairs, rel, threats_on, Adam, Backend, BackendCfg, KingLayout, Rec, Shape, CLIP, H1, HS, INPUTS, MAX_THREATS, THREAT_FEATURES};
 use std::ffi::{c_void, CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -656,7 +657,8 @@ impl GpuTrainer {
                 let how = RelHow::new(lazy, rel::width(h));
                 eprintln!("nnue-trainer-cuda: relation kernels: tiles {}, lazy {}", how.tiles, how.lazy);
                 let n = if how.lazy { rel::rows() } else { 0 };
-                RelState { p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0), how, last: vec![0; n], all: DBuf::new(2 * n) }
+                let shared = nnue_trainer::shared::on().then(|| shared::Shared::new(&get, b, rel::width(h), cfg.half));
+                RelState { shared, p: DBuf::new(nrel), m: DBuf::new(nrel), v: DBuf::new(nrel), g: DBuf::new(nrel), part: DBuf::new(0), how, last: vec![0; n], all: DBuf::new(2 * n) }
             }),
         }
     }
@@ -684,6 +686,9 @@ impl GpuTrainer {
         let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());
         if let Some(r) = &mut self.rel {
             r.last.fill(opt.step);
+            if let Some(s) = &mut r.shared {
+                s.up();
+            }
             for (dst, src) in [(&r.p, &p[ro..n]), (&r.m, &opt.m[ro..n]), (&r.v, &opt.v[ro..n])] {
                 dst.up(src);
             }
@@ -823,6 +828,8 @@ fn lazy_list(last: &mut [u64], t: u64, out: &mut [u32], want: impl Fn(usize) -> 
 /// `--rel`: the rows (S floats each) with their AdamW state and gradient, and
 /// the segments' partial gradients.
 struct RelState {
+    /// `--rel-shared`: the relations' group rows; the relations themselves are then stepped there.
+    shared: Option<shared::Shared>,
     p: DBuf<f32>,
     m: DBuf<f32>,
     v: DBuf<f32>,
@@ -863,11 +870,20 @@ fn rel_check(step: u64) -> bool {
 }
 
 impl RelState {
+    /// The first row that AdamW steps the ordinary way: with `--rel-shared` the first one behind the relations.
+    fn stepped_here(&self) -> usize {
+        if self.shared.is_some() { rel::FULL } else { 0 }
+    }
+
     /// The relation sums `rel_forward` left in `acc`, against `rel::add` (same rows and order).
     fn check_forward(&self, x: &RelSlot, acc: &DBuf<f32>, n: usize, h: usize) {
         let (mut p, mut a) = (vec![0.0f32; self.p.n], vec![0.0f32; n * 2 * h]);
         self.p.down_at(0, &mut p);
         acc.down_at(0, &mut a);
+        if let (Some(s), Some(g)) = (&self.shared, &x.groups) {
+            // SAFETY: the slot's own pinned rows, which nothing writes now.
+            s.check_merge(&mut p, unsafe { std::slice::from_raw_parts(x.hrows.ptr, g.own) });
+        }
         let (half, w) = (h / 2, if pairs::on() { h / 2 } else { rel::width(h) / 2 });
         let (mut worst, mut top) = (0.0f32, 0.0f32);
         for (j, r) in x.rels[..n].iter().enumerate() {
@@ -901,6 +917,8 @@ impl RelState {
 
 /// `--rel`: one batch's relations and what the kernels read of them (`rel::Plan`).
 struct RelSlot {
+    /// `--rel-shared`.
+    groups: Option<shared::Groups>,
     rels: Vec<rel::Rels>,
     hist: Vec<u32>,
     hoff: HBuf<u32>,
@@ -941,6 +959,7 @@ impl RelSlot {
         let (inc, rows) = (2 * b * if pairs::on() { 128 } else { 64 }, rel::rows());
         let segs = rows.min(inc) + inc / rel::RSEG + 1;
         RelSlot {
+            groups: nnue_trainer::shared::on().then(shared::Groups::new),
             rels: vec![rel::Rels::NONE; b],
             hist: Vec::new(),
             hoff: HBuf::new(b + 1),
@@ -976,6 +995,9 @@ impl RelSlot {
         });
         let o = rel::Plan { off: self.hoff.slice(), cut: self.hcut.slice(), list: self.hlist.slice(), pairs: self.hpairs.slice(), segs: self.hsegs.slice(), rows: self.hrows.slice() };
         (self.total, self.nseg, self.nrow) = rel::plan(pool, &self.rels[..n], o, &mut self.hist);
+        if let Some(g) = &mut self.groups {
+            g.prepare(&self.hrows.slice()[..self.nrow]);
+        }
     }
 
     fn up(&self, n: usize, cs: Handle) {
@@ -987,6 +1009,9 @@ impl RelSlot {
         self.pairs.up_async(&self.hpairs, self.total, cs);
         self.segs.up_async(&self.hsegs, self.nseg, cs);
         self.rows.up_async(&self.hrows, self.nrow + 1, cs);
+        if let Some(g) = &self.groups {
+            g.up(cs);
+        }
         if self.ncu > 0 {
             self.cu.up_async(&self.hcu, 2 * self.ncu, cs);
         }
@@ -1205,6 +1230,8 @@ impl Backend for GpuTrainer {
             if let (Some(r), Some(x)) = (self.rel.as_mut().filter(|r| r.how.lazy), sl.rel.as_mut()) {
                 assert!(wd == 0.0, "NNUE_CUDA_REL=a needs --wd 0");
                 x.ncu = 0;
+                // `--rel-shared`: the relations wait for nothing, they step only when they occur.
+                let from = r.stepped_here();
                 let cu = x.hcu.slice();
                 let mut one = |row: usize, l: &mut u64| {
                     if *l < t {
@@ -1214,9 +1241,9 @@ impl Backend for GpuTrainer {
                     }
                 };
                 if full {
-                    r.last.iter_mut().enumerate().for_each(|(row, l)| one(row, l));
+                    r.last.iter_mut().enumerate().skip(from).for_each(|(row, l)| one(row, l));
                 }
-                for &[row, _] in &x.hrows.slice()[..x.nrow] {
+                for &[row, _] in x.hrows.slice()[..x.nrow].iter().filter(|r| r[0] as usize >= from) {
                     one(row as usize, &mut r.last[row as usize]);
                     r.last[row as usize] = t + 1;
                 }
@@ -1355,11 +1382,19 @@ impl Backend for GpuTrainer {
         if let (Some(r), Some(x)) = (&self.rel, &sl.rel) {
             assert!(f2 && rw % 32 == 0, "--rel needs forward2");
             let (cut, parts) = if pairs::on() { (x.cut.ptr, 2) } else { (0, 1) };
+            if let (Some(s), Some(g)) = (&r.shared, &x.groups) {
+                s.merge(r.p.ptr, x.rows.ptr, g, st);
+            }
             for part in 0..parts {
+                // The relations (part 0) from the merged rows, if they have group rows.
+                let (wr, one, tiled) = match &r.shared {
+                    Some(s) if part == 0 => (s.weights(), s.forward(false), s.forward(true)),
+                    _ => (r.p.ptr, k.rel_forward, k.rel_forward_t),
+                };
                 if r.how.tiles {
-                    launch(k.rel_forward_t, ((2 * n as u32).div_ceil(4), rw as u32 / 128), 128, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), I(2 * n as i32), P(cut), I(part)]);
+                    launch(tiled, ((2 * n as u32).div_ceil(4), rw as u32 / 128), 128, st, &[P(wr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), I(2 * n as i32), P(cut), I(part)]);
                 } else {
-                    launch(k.rel_forward, (n as u32, 2), rw as u32 / 4, st, &[P(r.p.ptr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), P(cut), I(part)]);
+                    launch(one, (n as u32, 2), rw as u32 / 4, st, &[P(wr), P(x.off.ptr), P(x.list.ptr), P(self.acc.ptr), I(hi), I(rw), P(cut), I(part)]);
                 }
             }
             if rel_check(opt.step) {
@@ -1483,10 +1518,34 @@ impl Backend for GpuTrainer {
             ck(unsafe { cuStreamWaitEvent(st, join, 0) }, "wait event");
         }
         launch(k.adam_flat, (nrest.div_ceil(256) as u32, 1), 256, st, &[C(c), P(self.pr.ptr), P(self.mr.ptr), P(self.vr.ptr), P(self.gr.ptr), I(nrest as i32), F(CLIP)]);
+        // Rows of the batch, and of all, that `--rel-shared` steps; the others follow them in both.
+        let mut own = 0;
+        if let (Some(r), Some(x)) = (&mut self.rel, &sl.rel) {
+            if let (Some(mut s), Some(g)) = (r.shared.take(), &x.groups) {
+                let before = rel_check(opt.step).then(|| {
+                    ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                    s.before(r)
+                });
+                s.steps([r.p.ptr, r.m.ptr, r.v.ptr, r.part.ptr], x.rows.ptr, g, self.dacc.ptr, n, h, lr, st);
+                if let Some(b) = before {
+                    ck(unsafe { cuStreamSynchronize(st) }, "sync");
+                    // SAFETY: the slot's own pinned rows, which nothing writes now.
+                    s.check_step(b, r, unsafe { std::slice::from_raw_parts(x.hrows.ptr, g.own) }, &self.dacc, n, h, pool);
+                }
+                own = g.own;
+                r.shared = Some(s);
+            }
+        }
         if let (Some(r), Some(x), true) = (&self.rel, &sl.rel, self.rel.as_ref().is_some_and(|r| r.how.lazy)) {
-            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip())]);
+            if x.nrow > own {
+                launch(k.rel_adam, ((rw as u32).div_ceil(128), (x.nrow - own) as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr + 8 * own as u64), I(rw), F(rel::clip())]);
+            }
         } else if let Some(r) = &self.rel {
-            launch(k.adam_flat, (r.g.n.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.g.ptr), I(r.g.n as i32), F(rel::clip())]);
+            let from = r.stepped_here() * rw as usize;
+            let (at, left) = (4 * from as u64, r.g.n - from);
+            if left > 0 {
+                launch(k.adam_flat, (left.div_ceil(256) as u32, 1), 256, st, &[C(c), P(r.p.ptr + at), P(r.m.ptr + at), P(r.v.ptr + at), P(r.g.ptr + at), I(left as i32), F(rel::clip())]);
+            }
         }
         mark(12);
         ck(unsafe { cuMemcpyDtoHAsync_v2(sl.hloss.ptr as *mut c_void, sl.loss.ptr, n * 4, st) }, "loss download");
@@ -1524,7 +1583,8 @@ impl Backend for GpuTrainer {
             self.catch_up(self.cu_full.ptr, n, t, self.stream);
             if let Some(r) = self.rel.as_mut().filter(|r| r.how.lazy) {
                 let mut list = vec![0u32; r.all.n];
-                let n = lazy_list(&mut r.last, t, &mut list, |_| true);
+                let from = r.stepped_here();
+                let n = lazy_list(&mut r.last, t, &mut list, |row| row >= from);
                 r.all.up(&list[..2 * n]);
                 ck(unsafe { cuStreamSynchronize(std::ptr::null_mut()) }, "lazy list");
                 if n > 0 {
@@ -1539,6 +1599,9 @@ impl Backend for GpuTrainer {
             r.p.down_at(0, &mut p[ro..n]);
             r.m.down_at(0, &mut opt.m[ro..n]);
             r.v.down_at(0, &mut opt.v[ro..n]);
+            if let Some(s) = &r.shared {
+                s.down();
+            }
         }
         self.pw.down_at(0, &mut p[..ftb]);
         self.mw.down_at(0, &mut opt.m[..ftb]);

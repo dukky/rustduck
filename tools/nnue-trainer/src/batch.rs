@@ -37,7 +37,7 @@
 //! interleaved partial sums (float reassociation only).
 
 use crate::simd::{Isa, Portable, Simd};
-use crate::{decode, rel, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
+use crate::{decode, rel, shared, ft_clip, ft_l1, head_backward, head_fwd_acc, head_offs, head_small_grads, head_w1t, pw_at, pw_dacc, pw_lane, sigmoid, Adam, KingLayout, Rec, Sample, Shape, CLIP, H1, H2, HS, INPUTS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::Thread;
 
@@ -262,6 +262,17 @@ impl SPtr {
 }
 
 #[derive(Clone, Copy)]
+struct SqPtr(*mut f64);
+unsafe impl Send for SqPtr {}
+unsafe impl Sync for SqPtr {}
+impl SqPtr {
+    #[inline(always)]
+    fn get(self) -> *mut f64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy)]
 struct RPtr(*mut rel::Rels);
 unsafe impl Send for RPtr {}
 unsafe impl Sync for RPtr {}
@@ -306,6 +317,9 @@ pub struct BatchTrainer {
     /// The batch's decoded samples, and (`--rel`) their relations.
     samples: Vec<Sample>,
     rels: Vec<rel::Rels>,
+    /// `--rel-shared`: the rows that the forward pass reads, and per sample the squared slopes on the relations' columns.
+    srel: Vec<f32>,
+    sq: Vec<f64>,
     /// Per sub-batch, its `(sample << 1) | side` pairs stably sorted by the
     /// side's king bucket (`2 * sb` slots per sub-batch).
     pairs: Vec<u32>,
@@ -364,6 +378,8 @@ impl BatchTrainer {
             w1t: vec![0.0; sh.buckets * if sh.hd > 0 { sh.head_in() * H1 } else { 0 }],
             samples: vec![blank; sb],
             rels: Vec::new(),
+            srel: Vec::new(),
+            sq: Vec::new(),
             pairs: Vec::new(),
             grad: Vec::new(),
             loss: Vec::new(),
@@ -405,13 +421,19 @@ impl BatchTrainer {
         let loss = self.run(pool, p, recs, mirror, lambda, kl, Some(&c));
         // FT bias and output layer (all of their gradient is in by now).
         let ftb = self.sh.ft_b();
-        let rest = self.sh.len() - ftb;
-        unsafe {
+        // `--rel-shared`: the relations take steps of their own; the flat rest is then what lies before and behind them.
+        let own = if shared::on() { rel::FULL * rel::width(self.sh.h) } else { 0 };
+        if own > 0 {
+            self.shared_step(pool, p, opt, recs.len(), lr, wd);
+        }
+        let parts = if own > 0 { [(0, self.sh.rel_off() - ftb, 0), (self.sh.rel_off() + own - ftb, self.sh.rel_len() - own, self.sh.rel_len() - own)] } else { [(0, self.sh.len() - ftb, self.sh.rel_len()), (0, 0, 0)] };
+        for (at, rest, nrel) in parts.into_iter().filter(|x| x.1 > 0) { unsafe {
+            let ftb = ftb + at;
             let a = AdamArgs {
                 p: p.as_mut_ptr().add(ftb),
                 m: opt.m.as_mut_ptr().add(ftb),
                 v: opt.v.as_mut_ptr().add(ftb),
-                g: self.grest.ptr().get(),
+                g: self.grest.ptr().get().add(at),
                 wt: std::ptr::null_mut(),
                 tf: self.tf,
                 h: self.sh.h,
@@ -420,7 +442,7 @@ impl BatchTrainer {
                 f0: 0,
                 f1: 0,
                 flat: rest,
-                nrel: self.sh.rel_len(),
+                nrel,
                 n: self.sh.len(),
                 fl: self.fl,
                 kb: self.sh.kb,
@@ -429,8 +451,29 @@ impl BatchTrainer {
                 half: false,
             };
             adam_dispatch(self.isa, &c, &a);
-        }
+        } }
         loss
+    }
+
+    /// `--rel-shared`: the steps of the batch's relations and of their groups (`shared.rs`); clears those rows' slopes.
+    fn shared_step(&mut self, pool: &Pool, p: &mut [f32], opt: &mut Adam, n: usize, lr: f32, wd: f32) {
+        assert!(wd == 0.0, "--rel-shared: without --wd");
+        let w = rel::width(self.sh.h);
+        let at = self.sh.rel_off()..self.sh.rel_off() + rel::FULL * w;
+        let mut seen = vec![false; rel::FULL];
+        for r in &self.rels[..n] {
+            for f in r.f.iter().flat_map(|f| &f[..r.n]).filter(|&&f| (f as usize) < rel::FULL) {
+                seen[*f as usize] = true;
+            }
+        }
+        let square = self.sq[..n].iter().sum::<f64>() / (2 * n * w) as f64;
+        // SAFETY: this trainer's own gradient, and no thread is at work.
+        let g = unsafe { std::slice::from_raw_parts_mut(self.grest.ptr().get().add(at.start - self.sh.ft_b()), at.len()) };
+        shared::with(w, |st| {
+            st.begin(lr, square);
+            shared::step(pool, st, w, &mut p[at.clone()], &mut opt.m[at.clone()], &mut opt.v[at], g, &seen, 1.0 / n as f32);
+        });
+        g.fill(0.0);
     }
 
     fn ft_rows(&self) -> usize {
@@ -511,6 +554,14 @@ impl BatchTrainer {
         if !self.wt_ok {
             self.sync_weights(p);
         }
+        if shared::on() {
+            assert!(self.sh.pw(), "--rel-shared needs a pairwise head");
+            self.sq.resize(n, 0.0);
+            let w = rel::width(self.sh.h);
+            shared::with(w, |st| shared::merge(pool, &p[self.sh.rel_off()..self.sh.len()], w, st, &mut self.srel));
+        }
+        let prel = if shared::on() { &self.srel[..] } else { &p[self.sh.rel_off()..self.sh.len()] };
+        let sq = SqPtr(if shared::on() { self.sq.as_mut_ptr() } else { std::ptr::null_mut() });
         let (sh, rows, tiles, sb, isa, exact, tf) = (self.sh, self.rows, self.tiles, self.sb, self.isa, self.exact, self.tf);
         let half = self.half;
         let nsb = n.div_ceil(sb);
@@ -696,6 +747,8 @@ impl BatchTrainer {
                         ss,
                         acc: accs[k % NACC].get().add(s0 * 2 * sh.h),
                         rels: rels.at(base + s0),
+                        prel,
+                        sq: if sq.get().is_null() { sq.get() } else { sq.get().add(base + s0) },
                         grad: grad.get().add(base + s0),
                         loss: loss.get().add(base + s0),
                         hs: hscs[k % NACC].get().add(s0 * HS),
@@ -739,6 +792,7 @@ impl BatchTrainer {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn adam(&mut self, pool: &Pool, p: &mut [f32], opt: &mut Adam, lr: f32, wd: f32, inv_batch: f32) {
         assert!(!self.ft_live, "batch/adam after step: export first");
+        assert!(!shared::on(), "--rel-shared: `step` only");
         let c = adam_consts(opt, lr, wd, inv_batch);
         let (gen, half) = (self.gen, self.half);
         let (h, rows, tiles, ftb) = (self.sh.h, self.rows, self.tiles, self.sh.ft_b());
@@ -816,6 +870,9 @@ struct OutArgs<'a> {
     acc: *mut f32,
     /// `--rel`: the block's relations, filled here (null = off).
     rels: *mut rel::Rels,
+    /// The rows they read, and (`--rel-shared`, else null) the sums of their squared slopes out.
+    prel: &'a [f32],
+    sq: *mut f64,
     grad: *mut f32,
     loss: *mut f32,
     /// `--head`: the block's head scratch out (`ss.len() * HS`), and the
@@ -930,7 +987,7 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         if !a.rels.is_null() {
             let r = &mut *a.rels.add(j);
             rel::fill(s, r);
-            rel::add(&a.p[sh.rel_off()..sh.len()], h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
+            rel::add(a.prel, h, r, std::slice::from_raw_parts_mut(acc, 2 * h));
         }
         let ow = a.p.as_ptr().add(sh.out_w() + s.bucket * 2 * h);
         let sum = if EXACT {
@@ -998,6 +1055,10 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
                     e += dz[k] * t[pi * H1 + k];
                 }
                 *d.add(i) = pw_dacc(x, g * ow[i] * 2.0 * c, e + l1, acc[partner].clamp(0.0, 1.0));
+            }
+            if !a.sq.is_null() {
+                let (d, w) = (std::slice::from_raw_parts(d, 2 * h), rel::width(h) / 2);
+                *a.sq.add(j) = d.chunks(h / 2).flat_map(|q| &q[..w]).map(|x| (x * x) as f64).sum();
             }
         }
     }

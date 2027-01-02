@@ -136,6 +136,18 @@ pub const PAIRS: usize = BASE.1 as usize;
 pub const FULL: usize = 2 * PAIRS * 10;
 pub const KINDS: usize = 12 * 10 * 64;
 
+/// Calls `f((colour, kind, square) of the attacker, the same of its victim, row)` for every row of `full`.
+pub fn each_full(mut f: impl FnMut((usize, usize, usize), (usize, usize, usize), usize)) {
+    for (ca, ka, a) in (0..2).flat_map(|c| (0..6).flat_map(move |k| (0..64).map(move |a| (c, k, a)))) {
+        let m = REACH[if ca == 1 && ka == 0 { 6 } else { ka }][a];
+        for v in (0..64).filter(|v| m >> v & 1 == 1) {
+            for x in 0..10 {
+                f((ca, ka, a), (x / 5, x % 5, v), index(true, ca, ka, a, x / 5, x % 5, v));
+            }
+        }
+    }
+}
+
 pub const XRAY: usize = 2 * 3 * 12 * 12 * 64;
 pub fn set_xray(on: bool) {
     XRAYS.store(on, Relaxed);

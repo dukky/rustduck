@@ -66,6 +66,14 @@ __device__ __forceinline__ float add_threats(float z, const float *wthr, const u
     return z;
 }
 
+// Four columns of a row of f32 or fp16 weights.
+__device__ __forceinline__ float4 row4(const float *wt, size_t at) { return __ldg((const float4 *)(wt + at)); }
+__device__ __forceinline__ float4 row4(const __half *wt, size_t at) {
+    uint2 u = __ldg((const uint2 *)(wt + at));
+    float2 a = __half22float2(*(const __half2 *)&u.x), b = __half22float2(*(const __half2 *)&u.y);
+    return make_float4(a.x, a.y, b.x, b.y);
+}
+
 // --rel (nnue_trainer::rel): relation rows, S floats each, on the columns
 // 0..S/2 and H/2..H/2 + S/2 of the accumulators.
 __device__ __forceinline__ int rel_col(int q, int H, int S) { return q < S / 2 ? q : H / 2 + q - S / 2; }
@@ -81,8 +89,9 @@ __device__ __forceinline__ void rel_part(const uint32_t *cut, int part, int j, c
     uint32_t c = cut[j];
     if (part) { l += c; n -= c; } else n = c;
 }
-extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S,
-                                       const uint32_t *cut, int part) {
+template <typename W>
+__device__ __forceinline__ void rel_forward_impl(const W *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S,
+                                                 const uint32_t *cut, int part) {
     int j = blockIdx.x, side = blockIdx.y, q = threadIdx.x * 4;
     uint32_t o = off[j], n = off[j + 1] - o;
     const uint32_t *l = list + 2 * (size_t)o + side * n;
@@ -92,12 +101,12 @@ extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, con
     for (; i + 4 <= n; i += 4) {
         float4 w[4];
 #pragma unroll
-        for (int u = 0; u < 4; u++) w[u] = __ldg((const float4 *)(wr + (size_t)__ldg(l + i + u) * S + q));
+        for (int u = 0; u < 4; u++) w[u] = row4(wr, (size_t)__ldg(l + i + u) * S + q);
 #pragma unroll
         for (int u = 0; u < 4; u++) { a.x += w[u].x; a.y += w[u].y; a.z += w[u].z; a.w += w[u].w; }
     }
     for (; i < n; i++) {
-        float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
+        float4 w = row4(wr, (size_t)__ldg(l + i) * S + q);
         a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
     }
     *(float4 *)(acc + ((size_t)j * 2 + side) * H + rel_col(q, H, S) + part * S / 2) = a;
@@ -106,8 +115,9 @@ extern "C" __global__ void rel_forward(const float *wr, const uint32_t *off, con
 // The same sums, 128 columns of every pair before the next 128: neighbours in
 // time then read the same part of the popular rows, and more of it is in the
 // L2 cache. Block = 4 pairs, one a warp.
-extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S, int npairs,
-                                         const uint32_t *cut, int part) {
+template <typename W>
+__device__ __forceinline__ void rel_forward_t_impl(const W *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S, int npairs,
+                                                   const uint32_t *cut, int part) {
     int k = blockIdx.x * 4 + threadIdx.x / 32, q = blockIdx.y * 128 + threadIdx.x % 32 * 4;
     if (k >= npairs) return;
     int j = k / 2, side = k % 2;
@@ -119,16 +129,23 @@ extern "C" __global__ void rel_forward_t(const float *wr, const uint32_t *off, c
     for (; i + 4 <= n; i += 4) {
         float4 w[4];
 #pragma unroll
-        for (int u = 0; u < 4; u++) w[u] = __ldg((const float4 *)(wr + (size_t)__ldg(l + i + u) * S + q));
+        for (int u = 0; u < 4; u++) w[u] = row4(wr, (size_t)__ldg(l + i + u) * S + q);
 #pragma unroll
         for (int u = 0; u < 4; u++) { a.x += w[u].x; a.y += w[u].y; a.z += w[u].z; a.w += w[u].w; }
     }
     for (; i < n; i++) {
-        float4 w = __ldg((const float4 *)(wr + (size_t)__ldg(l + i) * S + q));
+        float4 w = row4(wr, (size_t)__ldg(l + i) * S + q);
         a.x += w.x; a.y += w.y; a.z += w.z; a.w += w.w;
     }
     *(float4 *)(acc + (size_t)k * H + rel_col(q, H, S) + part * S / 2) = a;
 }
+
+#define REL_ARGS(W) const W *wr, const uint32_t *off, const uint32_t *list, float *acc, int H, int S
+extern "C" __global__ void rel_forward(REL_ARGS(float), const uint32_t *cut, int part) { rel_forward_impl(wr, off, list, acc, H, S, cut, part); }
+extern "C" __global__ void rel_forward_t(REL_ARGS(float), int npairs, const uint32_t *cut, int part) { rel_forward_t_impl(wr, off, list, acc, H, S, npairs, cut, part); }
+// --rel-shared with --half: the merged rows are fp16.
+extern "C" __global__ void rel_forward_h(REL_ARGS(__half), const uint32_t *cut, int part) { rel_forward_impl(wr, off, list, acc, H, S, cut, part); }
+extern "C" __global__ void rel_forward_th(REL_ARGS(__half), int npairs, const uint32_t *cut, int part) { rel_forward_t_impl(wr, off, list, acc, H, S, npairs, cut, part); }
 
 // Row gradients. The host sorts the batch's (row, pair) incidences by row and
 // cuts each row's run into segments of up to RSEG pairs: one block of 128
@@ -203,12 +220,6 @@ __device__ __forceinline__ float ft_fq(float w, float fts) {
 
 // One block per sample (visited in `order`), H/2 threads: thread t owns
 // side t / (H/4) and four columns. Accumulators, output gradient, loss.
-__device__ __forceinline__ float4 row4(const float *wt, size_t at) { return __ldg((const float4 *)(wt + at)); }
-__device__ __forceinline__ float4 row4(const __half *wt, size_t at) {
-    uint2 u = __ldg((const uint2 *)(wt + at));
-    float2 a = __half22float2(*(const __half2 *)&u.x), b = __half22float2(*(const __half2 *)&u.y);
-    return make_float4(a.x, a.y, b.x, b.y);
-}
 
 template <typename W>
 __device__ __forceinline__ void forward_impl(const GSample *ss, const uint32_t *order, const W *wt, const float *rest,
@@ -1500,4 +1511,126 @@ extern "C" __global__ void __launch_bounds__(256) adam_catchup(AdamC *hist, int 
 extern "C" __global__ void to_half(const float *src, __half *dst, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) dst[i] = __float2half_rn(src[i]);
+}
+
+// ---------------------------------------------------------------- shared rows of the relations (--rel-shared, nnue_trainer::shared)
+
+// A relation's row in the forward pass is own row + row of its group (`of`), and each has Adam moments and a count of steps of
+// its own. A batch's relations are rows[0 .. nown] of the slot (sorted by row, so the pawn pairs come behind them), with
+// their slopes still in segments (`part`); its groups are gl[0 .. ng] = (group, first place in gm), one entry past the end,
+// gm = places in `rows`. Blocks: one row or one group, S / 4 threads of four columns (S a multiple of 128).
+//   shared_merge   before the forward pass: own + group row, for the rows of the batch
+//   shared_square, shared_pull   --rel-ridge: mean squared slope, and the pull that follows from it
+//   shared_own     the step of each own row; reads the group rows, so it runs before
+//   shared_group   the slopes of a group's rows added up (in a fixed order), and its step
+// One thread block alone writes a row and its counts, kernels of one stream run one after the other: no atomics.
+#define SHARED_BIAS 32768       // shared.rs `bias` of 1 .. SHARED_BIAS steps; both are 1 from there on
+__device__ __forceinline__ float4 f4add(float4 a, float4 b) { return make_float4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w); }
+__device__ __forceinline__ float box1(float x, float c) { return fminf(fmaxf(x, -c), c); }
+__device__ __forceinline__ float4 box4(float4 a, float c) { return make_float4(box1(a.x, c), box1(a.y, c), box1(a.z, c), box1(a.w, c)); }
+__device__ __forceinline__ void put4(float *w, float4 a) { *(float4 *)w = a; }
+__device__ __forceinline__ void put4(__half *w, float4 a) {
+    ((__half2 *)w)[0] = __floats2half2_rn(a.x, a.y);
+    ((__half2 *)w)[1] = __floats2half2_rn(a.z, a.w);
+}
+template <typename W>
+__device__ __forceinline__ void shared_merge_impl(const uint2 *rows, const uint32_t *of, const float *p, const float *gp, W *w, int S, float clip) {
+    uint32_t r = rows[blockIdx.x].x;
+    int q = threadIdx.x * 4;
+    put4(w + (size_t)r * S + q, box4(f4add(row4(p, (size_t)r * S + q), row4(gp, (size_t)of[r] * S + q)), clip));
+}
+extern "C" __global__ void shared_merge(const uint2 *rows, const uint32_t *of, const float *p, const float *gp, float *w, int S, float clip) { shared_merge_impl(rows, of, p, gp, w, S, clip); }
+extern "C" __global__ void shared_merge_h(const uint2 *rows, const uint32_t *of, const float *p, const float *gp, __half *w, int S, float clip) { shared_merge_impl(rows, of, p, gp, w, S, clip); }
+
+// The sum of `x` over a block of S / 4 threads, always in the same order, for every thread.
+__device__ __forceinline__ float block_sum(float x, float *s, int S) {
+    for (int o = 16; o; o >>= 1) x += __shfl_xor_sync(0xffffffffu, x, o);
+    if (threadIdx.x % 32 == 0) s[threadIdx.x / 32] = x;
+    __syncthreads();
+    x = 0.0f;
+    for (int i = 0; i < S / 128; i++) x += s[i];
+    return x;
+}
+// Blocks of 256 pairs: part[block] = their squared slopes on the relations' columns.
+extern "C" __global__ void shared_square(const float *dacc, int npairs, float *part, int H, int S) {
+    __shared__ float s[32];
+    const float *d = dacc + rel_col(threadIdx.x * 4, H, S);
+    float a = 0.0f;
+    for (int k = blockIdx.x * 256, e = min(k + 256, npairs); k < e; k++) {
+        float4 x = row4(d, (size_t)k * H);
+        a += x.x * x.x + x.y * x.y + x.z * x.z + x.w * x.w;
+    }
+    a = block_sum(a, s, S);
+    if (threadIdx.x == 0) part[blockIdx.x] = a;
+}
+// One thread. st = {running mean, pull} (shared.rs `State::begin`).
+extern "C" __global__ void shared_pull(const float *part, int blocks, int values, uint32_t step, float by, float *st) {
+    double a = 0.0;
+    for (int i = 0; i < blocks; i++) a += part[i];
+    a /= values;
+    float m = step == 1 ? (float)a : (float)(0.99 * st[0] + 0.01 * a);
+    st[0] = m;
+    st[1] = by * m;
+}
+
+// shared.rs `adam` for four columns without the group and the pull.
+__device__ __forceinline__ float shared_adam1(float p, float &m, float &v, float g, float2 c, float lr, float clip) {
+    m = 0.9f * m + 0.1f * g;
+    v = 0.999f * v + 0.001f * g * g;
+    return box1(p - lr * (m / c.x) / (sqrtf(v / c.y) + 1e-8f), clip);
+}
+__device__ __forceinline__ float4 shared_adam(float4 p, float4 &m, float4 &v, float4 g, float2 c, float lr, float clip) {
+    return make_float4(shared_adam1(p.x, m.x, v.x, g.x, c, lr, clip), shared_adam1(p.y, m.y, v.y, g.y, c, lr, clip),
+                       shared_adam1(p.z, m.z, v.z, g.z, c, lr, clip), shared_adam1(p.w, m.w, v.w, g.w, c, lr, clip));
+}
+// The step of row r of (p, m, v) with the summed slopes g; `with`: the group row that is added to it, or null.
+__device__ __forceinline__ void shared_step(float *p, float *m, float *v, uint32_t *n, uint32_t *last, uint32_t r, float4 g, const float *with,
+                                            const float2 *bias, uint32_t step, float lr, float inv, float clip, int S, const float *pull, float *s) {
+    int q = threadIdx.x * 4;
+    uint32_t k = n[r] + 1, was = last[r];
+    __syncthreads();        // every thread has read the old count and step
+    if (threadIdx.x == 0) {
+        n[r] = k;
+        last[r] = step;
+    }
+    float2 c = __ldg(bias + min(k, (uint32_t)SHARED_BIAS) - 1);
+    size_t at = (size_t)r * S + q;
+    float4 mm = *(float4 *)(m + at), vv = *(float4 *)(v + at);
+    g.x *= inv; g.y *= inv; g.z *= inv; g.w *= inv;
+    float4 pp = shared_adam(*(float4 *)(p + at), mm, vv, g, c, lr, clip);
+    if (with) {
+        float4 z = *(const float4 *)(with + q);
+        pp = box4(f4add(pp, z), clip);
+        pp.x -= z.x; pp.y -= z.y; pp.z -= z.z; pp.w -= z.w;
+    }
+    if (pull) {
+        float all = block_sum((vv.x + vv.y) + (vv.z + vv.w), s, S);
+        float f = expf(-(lr * pull[1] * (float)(step - was)) / (sqrtf(all / c.y / S) + 1e-8f));
+        pp.x *= f; pp.y *= f; pp.z *= f; pp.w *= f;
+    }
+    *(float4 *)(p + at) = pp;
+    *(float4 *)(m + at) = mm;
+    *(float4 *)(v + at) = vv;
+}
+__device__ __forceinline__ float4 shared_slopes(const float *part, uint32_t a, uint32_t e, int S, float4 s) {
+    for (; a < e; a++) s = f4add(s, row4(part, (size_t)a * S + threadIdx.x * 4));
+    return s;
+}
+extern "C" __global__ void shared_own(const uint2 *rows, const uint32_t *of, const float *part, float *p, float *m, float *v, uint32_t *n, uint32_t *last,
+                                      const float *gp, const float2 *bias, uint32_t step, float lr, float inv, float clip, int S, const float *pull) {
+    __shared__ float s[32];
+    uint2 r = rows[blockIdx.x];
+    float4 g = shared_slopes(part, r.y, rows[blockIdx.x + 1].y, S, make_float4(0.f, 0.f, 0.f, 0.f));
+    shared_step(p, m, v, n, last, r.x, g, gp + (size_t)of[r.x] * S, bias, step, lr, inv, clip, S, pull, s);
+}
+extern "C" __global__ void shared_group(const uint2 *gl, const uint32_t *gm, const uint2 *rows, const float *part, float *p, float *m, float *v, uint32_t *n,
+                                        uint32_t *last, const float2 *bias, uint32_t step, float lr, float inv, float clip, int S, const float *pull) {
+    __shared__ float s[32];
+    uint2 x = gl[blockIdx.x];
+    float4 g = make_float4(0.f, 0.f, 0.f, 0.f);
+    for (uint32_t i = x.y, e = gl[blockIdx.x + 1].y; i < e; i++) {
+        uint32_t k = __ldg(gm + i);
+        g = shared_slopes(part, rows[k].y, rows[k + 1].y, S, g);
+    }
+    shared_step(p, m, v, n, last, x.x, g, nullptr, bias, step, lr, inv, clip, S, pull, s);
 }

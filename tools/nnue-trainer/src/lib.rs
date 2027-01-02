@@ -79,6 +79,7 @@ mod outfit;
 pub mod pairs;
 pub mod pawns;
 pub mod rel;
+pub mod shared;
 mod remap;
 mod simd;
 pub mod stream;
@@ -2311,8 +2312,8 @@ fn adam_step(p: &mut [f32], opt: &mut Adam, grads: &[Vec<f32>], lr: f32, wd: f32
 /// (0 for `none`, so one-bucket checkpoints are unchanged). With the
 /// factoriser, `p`, `m` and `v` are the training vector (net params + F).
 fn ckpt_word1(sh: Shape, kl: &KingLayout, fac: Fac) -> u64 {
-    // Bit 48 is the threat id on threat-inputs-v2; the head takes bit 56.
-    sh.buckets as u64 | (kl.id() as u64) << 32 | (fac.on() as u64) << 40 | (sh.hd as u64) << 56
+    // Bit 41: `--rel-shared`, whose group rows are in a file of their own. Bit 48 is the threat id on threat-inputs-v2; the head takes bit 56.
+    sh.buckets as u64 | (kl.id() as u64) << 32 | (fac.on() as u64) << 40 | (shared::on() as u64) << 41 | (sh.hd as u64) << 56
 }
 
 fn save_ckpt(path: &Path, sh: Shape, kl: &KingLayout, fac: Fac, p: &[f32], opt: &Adam, seen: u64) {
@@ -2341,7 +2342,7 @@ fn ckpt_header_fits(word1: u64, sh: Shape, kl: &KingLayout, fac: Fac, id10: Opti
     }
     let id = (word1 >> 32 & 0xFF) as usize;
     if word1 & !(0xFF << 32) != ckpt_word1(sh, NO_BUCKETS, fac) {
-        return Err(format!("output buckets, factoriser or head differ (header {word1:#x})"));
+        return Err(format!("output buckets, factoriser, --rel-shared or head differ (header {word1:#x})"));
     }
     if id == 11 {
         return Err("king layout id 11 was written for kb64-b4 (branch nets-kbband-b4) and for kb16m-q4 (q4-remap-test); neither is read here".into());
@@ -3094,6 +3095,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         };
     }
     let total = epochs * epoch_size;
+    shared::TOTAL.store(total, std::sync::atomic::Ordering::Relaxed);
     let ckpt = ckpt.unwrap_or_else(|| out.with_extension("ckpt"));
 
     let mut rng = Rng::new(seed);
@@ -3150,10 +3152,29 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         }
     }
     let mut p = AVec::from(p);
-    // Effective (merged) net params; only a separate buffer with the factoriser.
-    let mut merged = if fac.on() { vec![0.0f32; sh.len()] } else { Vec::new() };
-    if fac.on() {
-        merge_factor(&p, sh, fac, &mut merged);
+    if shared::on() {
+        assert!(sh.pw() && wd == 0.0, "--rel-shared needs a pairwise head and no --wd");
+        assert!(std::env::var_os("NNUE_PAIR").is_none(), "--rel-shared: NNUE_PAIR is not supported");
+        if let Some(r) = &resume {
+            shared::load(r, rel::width(sh.h), seen);
+        }
+        println!("rel-shared: {} groups of relations, ridge {}", shared::groups().len(), shared::ridge());
+    }
+    // Effective (merged) net params; only a separate buffer with the factoriser or shared rows.
+    let apart = fac.on() || shared::on();
+    let mut merged = if apart { vec![0.0f32; sh.len()] } else { Vec::new() };
+    let effective = |p: &[f32], opt: &Adam, merged: &mut [f32]| {
+        if fac.on() {
+            merge_factor(p, sh, fac, merged);
+        } else {
+            merged.copy_from_slice(&p[..sh.len()]);
+        }
+        if shared::on() {
+            shared::fold(&mut merged[sh.rel_off()..], &opt.v[sh.rel_off()..sh.len()], rel::width(sh.h));
+        }
+    };
+    if apart {
+        effective(&p, &opt, &mut merged);
     }
     let val = val_path.as_deref().map(read_recs).unwrap_or_default();
     assert!(!keep_best || !val.is_empty(), "--keep-best needs --val");
@@ -3178,7 +3199,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         sh.len(),
         val.len()
     );
-    let pm0 = if fac.on() { &merged[..] } else { &p[..] };
+    let pm0 = if apart { &merged[..] } else { &p[..] };
     let (vl, ve) = validate(pm0, sh, kl, &val, lambda, threads);
     let q0 = quantize(pm0, sh);
     let (ql0, _) = validate(&dequantize(&q0, sh), sh, kl, &val, lambda, threads);
@@ -3304,10 +3325,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                 epoch_loss += bt.flush(&mut p, &mut opt);
                 let secs = started.elapsed().as_secs_f64();
                 bt.export(&mut p, &mut opt);
-                if fac.on() {
-                    merge_factor(&p, sh, fac, &mut merged);
+                if apart {
+                    effective(&p, &opt, &mut merged);
                 }
-                let pm = if fac.on() { &merged[..] } else { &p[..] };
+                let pm = if apart { &merged[..] } else { &p[..] };
                 let (vl, ve) = validate(pm, sh, kl, &val, lambda, threads);
                 let q = quantize(pm, sh);
                 let (ql, _) = validate(&dequantize(&q, sh), sh, kl, &val, lambda, threads);
@@ -3317,6 +3338,24 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     *b = (ql, ep, q.clone());
                 }
                 save_ckpt(&ckpt, sh, kl, fac, &p, &opt, seen);
+                if shared::on() {
+                    shared::save(&ckpt, rel::width(sh.h), seen);
+                }
+                // `NNUE_CKPT_RELOAD=1` (a test): go on from the files just written, with a new backend. Same batches, so same bytes.
+                if std::env::var_os("NNUE_CKPT_RELOAD").is_some() {
+                    let (q, o, s) = load_ckpt(&ckpt, sh, kl, fac, id10.as_deref());
+                    assert_eq!(s, seen);
+                    (p, opt) = (AVec::from(q), o);
+                    if shared::on() {
+                        shared::put(shared::State::new(rel::width(sh.h)));
+                        shared::load(&ckpt, rel::width(sh.h), seen);
+                    }
+                    bt = match gpu {
+                        Some(mk) => mk(&cfg),
+                        None => Box::new(batch::BatchTrainer::with_half(sh, sub_batch, exact, fac.fl, wd_active, half)),
+                    };
+                    println!("checkpoint read back after {seen} positions");
+                }
                 let mut extra = String::new();
                 if lambda_end.is_some() {
                     extra += &format!(" lambda {cur_lambda:.4}");
@@ -3339,10 +3378,10 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     });
     drop(rx);
     loader.join().unwrap();
-    if fac.on() {
-        merge_factor(&p, sh, fac, &mut merged);
+    if apart {
+        effective(&p, &opt, &mut merged);
     }
-    let mut q = quantize(if fac.on() { &merged } else { &p }, sh);
+    let mut q = quantize(if apart { &merged } else { &p }, sh);
     if let Some((bl, be, bq)) = best {
         println!("keep-best: epoch {be} (quantized val {bl:.6}) is the output");
         q = bq;
@@ -3634,6 +3673,12 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     rel::set_xray(xray);
     assert!(set == 0 || mode == 2 && width > 0 && !xray, "--pawn-pairs needs --rel full, --rel-width of half the columns, and no --xray");
     pairs::set(set);
+    // `--rel-shared` (no value) and `--rel-ridge K` (`shared.rs`).
+    let ridge = rest.iter().position(|a| a == "--rel-ridge").map(|i| rest.drain(i..i + 2).nth(1).unwrap());
+    let on_shared = rest.iter().position(|a| a == "--rel-shared").map(|i| rest.remove(i)).is_some();
+    assert!(!on_shared || mode == 2, "--rel-shared needs --rel full");
+    assert!(on_shared || ridge.is_none(), "--rel-ridge goes with --rel-shared");
+    shared::set(on_shared, ridge.map_or(0.0, |v| v.parse().expect("--rel-ridge")));
     set_rows(on.iter().fold(0, |m, a| m | 1 << FLAGS.iter().position(|f| f == a).unwrap()));
     assert!(rows_mode() & 6 != 6, "--pawns and --pawn-control exclude each other");
     rest
@@ -3668,7 +3713,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// `--threats` is process-wide, so its tests run in a child process
     /// (as `ft_clip_exports_an_i8_ft`).
@@ -4714,7 +4759,7 @@ mod tests {
     }
 
     /// `n` records cycling through a few positions with varied scores/results.
-    fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
+    pub(crate) fn test_recs(n: usize) -> (Vec<Rec>, Vec<bool>) {
         let mut fens = RESCALE_FENS.to_vec();
         fens.push("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
         fens.push("8/8/8/4k3/8/8/2K5/8 w - - 0 1");
