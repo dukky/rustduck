@@ -68,7 +68,7 @@ extern "C" {
 /// per-stage averages printed at every `flush` (epoch end).
 struct Prof {
     /// Per slot: events recorded on the compute stream before each stage.
-    ev: [Vec<Handle>; 2],
+    ev: Vec<Vec<Handle>>,
     names: Vec<&'static str>,
     ms: Vec<f64>,
     host_ms: f64,
@@ -84,8 +84,8 @@ impl Prof {
     const STAGES: [&'static str; 14] = [
         "catchup", "quant_w1", "forward", "head_forward", "plan_csr", "backward_ft", "backward_rest", "reduce_rest", "head_w1", "head_small", "reduce_head", "adam_ft", "adam_flat", "loss copy",
     ];
-    fn new() -> Self {
-        let mk = || {
+    fn new(slots: usize) -> Self {
+        let mk = |_| {
             (0..=Self::STAGES.len())
                 .map(|_| {
                     let mut e = std::ptr::null_mut();
@@ -94,7 +94,7 @@ impl Prof {
                 })
                 .collect::<Vec<_>>()
         };
-        Prof { ev: [mk(), mk()], names: Self::STAGES.to_vec(), ms: vec![0.0; Self::STAGES.len()], host_ms: 0.0, wait_ms: 0.0, n: 0, first: None, last: None }
+        Prof { ev: (0..slots).map(mk).collect(), names: Self::STAGES.to_vec(), ms: vec![0.0; Self::STAGES.len()], host_ms: 0.0, wait_ms: 0.0, n: 0, first: None, last: None }
     }
     fn mark(&self, slot: usize, i: usize, st: Handle) {
         ck(unsafe { cuEventRecord(self.ev[slot][i], st) }, "event record");
@@ -144,6 +144,81 @@ fn ck(r: CuResult, what: &str) {
     }
 }
 
+/// FNV-1a of `v`'s bytes, added to `h`.
+fn eat<T: Copy>(h: &mut u64, v: &[T]) {
+    // SAFETY: plain integers and floats, no padding.
+    for &b in unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) } {
+        *h = (*h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+}
+
+/// `NNUE_CUDA_HOSTONLY=1`: everything the host does for a batch, and nothing on
+/// the card: no context, no kernels, no uploads, no waits. A measurement of how
+/// fast batches can be prepared; the net it writes is the one it started from.
+fn host_only() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NNUE_CUDA_HOSTONLY").is_ok_and(|v| v == "1"))
+}
+
+/// Host time by part of a batch (`NNUE_CUDA_HOSTONLY`, `NNUE_CUDA_PROF`).
+/// `pool` parts run on the --threads workers, the others on the main thread
+/// alone. The first `WARM` batches are left out.
+#[derive(Default)]
+struct HostTime {
+    ms: [f64; NPARTS],
+    /// Between the end of one step and the start of the next: the wait for the loader.
+    between: f64,
+    /// From the start of the first counted step to the end of the last.
+    first: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
+    mark: Option<std::time::Instant>,
+    batches: u64,
+    counted: u64,
+    positions: u64,
+}
+
+const WARM: u64 = 20;
+const NPARTS: usize = 5;
+const PARTS: [&str; NPARTS] = ["decode + relations (pool)", "relation plan (pool)", "shared-row groups (serial)", "threat lists (serial)", "sample lists, sort, work items, lazy rows (pool, 3 jobs)"];
+
+impl HostTime {
+    fn start(&mut self) {
+        let now = std::time::Instant::now();
+        self.batches += 1;
+        if self.batches > WARM {
+            self.first.get_or_insert(now);
+            if let Some(l) = self.last {
+                self.between += (now - l).as_secs_f64() * 1e3;
+            }
+        }
+        self.mark = Some(now);
+    }
+    fn part(&mut self, i: usize) {
+        let now = std::time::Instant::now();
+        if self.batches > WARM {
+            self.ms[i] += (now - self.mark.unwrap()).as_secs_f64() * 1e3;
+        }
+        self.mark = Some(now);
+    }
+    fn end(&mut self, n: usize) {
+        if self.batches > WARM {
+            self.counted += 1;
+            self.positions += n as u64;
+            self.last = Some(std::time::Instant::now());
+        }
+    }
+    fn report(&self) {
+        let (Some(a), Some(b)) = (self.first, self.last) else { return };
+        let (k, wall) = (self.counted as f64, (b - a).as_secs_f64() * 1e3);
+        println!("host: {} batches, {:.3} ms each, {:.2}M pos/s", self.counted, wall / k, self.positions as f64 / wall / 1e3);
+        for (name, ms) in PARTS.iter().zip(self.ms) {
+            println!("host:   {:6.3} ms  {name}", ms / k);
+        }
+        println!("host:   {:6.3} ms  rest of the step (launch calls, waits for the card)", (wall - self.between - self.ms.iter().sum::<f64>()) / k);
+        println!("host:   {:6.3} ms  between steps (waiting for the loader)", self.between / k);
+    }
+}
+
 /// A device buffer of `n` elements of `T`.
 struct DBuf<T> {
     ptr: CuPtr,
@@ -155,16 +230,23 @@ impl<T: Copy> DBuf<T> {
     fn new(n: usize) -> Self {
         let mut ptr = 0;
         let bytes = (n * std::mem::size_of::<T>()).max(16);
+        if host_only() {
+            return DBuf { ptr, n, _t: std::marker::PhantomData };
+        }
         ck(unsafe { cuMemAlloc_v2(&mut ptr, bytes) }, "alloc");
         ck(unsafe { cuMemsetD8_v2(ptr, 0, bytes) }, "memset");
         DBuf { ptr, n, _t: std::marker::PhantomData }
     }
     fn up(&self, src: &[T]) {
         assert!(src.len() <= self.n);
+        if host_only() {
+            return;
+        }
         ck(unsafe { cuMemcpyHtoD_v2(self.ptr, src.as_ptr() as *const c_void, std::mem::size_of_val(src)) }, "upload");
     }
     fn down_at(&self, off: usize, dst: &mut [T]) {
         assert!(off + dst.len() <= self.n);
+        assert!(!host_only(), "NNUE_CUDA_HOSTONLY: nothing to download");
         let at = self.ptr + (off * std::mem::size_of::<T>()) as u64;
         ck(unsafe { cuMemcpyDtoH_v2(dst.as_mut_ptr() as *mut c_void, at, std::mem::size_of_val(dst)) }, "download");
     }
@@ -174,6 +256,9 @@ impl<T: Copy> DBuf<T> {
     /// Async upload from pinned memory on `stream`.
     fn up_async(&self, src: &HBuf<T>, n: usize, stream: Handle) {
         assert!(n <= self.n && n <= src.n);
+        if host_only() {
+            return;
+        }
         let bytes = n * std::mem::size_of::<T>();
         ck(unsafe { cuMemcpyHtoDAsync_v2(self.ptr, src.ptr as *const c_void, bytes, stream) }, "async upload");
     }
@@ -188,6 +273,11 @@ struct HBuf<T> {
 impl<T: Copy> HBuf<T> {
     fn new(n: usize) -> Self {
         let mut p = std::ptr::null_mut();
+        if host_only() {
+            // Ordinary memory, zeroed, aligned for every T used here, never freed.
+            let words = (n * std::mem::size_of::<T>()).div_ceil(8).max(2);
+            return HBuf { ptr: Box::leak(vec![0u64; words].into_boxed_slice()).as_mut_ptr() as *mut T, n };
+        }
         ck(unsafe { cuMemAllocHost_v2(&mut p, (n * std::mem::size_of::<T>()).max(16)) }, "pinned alloc");
         HBuf { ptr: p as *mut T, n }
     }
@@ -198,8 +288,9 @@ impl<T: Copy> HBuf<T> {
     }
 }
 
-/// One batch's inputs: pinned host staging and the device copies (two of
-/// these alternate, so batch k is prepared while batch k-1 runs).
+/// One batch's inputs: pinned host staging and the device copies. One more of
+/// these than `ahead` take turns, so batch k is prepared while k-1 (and, with
+/// `ahead` 2, k-2) is on the card.
 struct Slot {
     hs: HBuf<GSample>,
     horder: HBuf<u32>,
@@ -257,8 +348,10 @@ impl Slot {
         let chunks = b.div_ceil(CH);
         let (mut done, mut copied) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_EVENT_DISABLE_TIMING (2): cheaper events.
-        ck(unsafe { cuEventCreate(&mut done, 2) }, "event");
-        ck(unsafe { cuEventCreate(&mut copied, 2) }, "event");
+        if !host_only() {
+            ck(unsafe { cuEventCreate(&mut done, 2) }, "event");
+            ck(unsafe { cuEventCreate(&mut copied, 2) }, "event");
+        }
         Slot {
             hs: HBuf::new(b),
             horder: HBuf::new(b),
@@ -464,13 +557,17 @@ struct GpuTrainer {
     /// Dense head: the same two copies of W1 in f32.
     wf: DBuf<f32>,
     phead: DBuf<f32>,
-    slots: [Slot; 2],
+    slots: Vec<Slot>,
     /// Per range of R pairs: its (pair, feature) incidences by feature (plan_csr).
     csr: DBuf<u32>,
     slot: usize,
-    /// The last batch launched whose loss `step` has not returned yet:
-    /// (slot, positions).
-    pending: Option<(usize, usize)>,
+    /// The batches launched whose loss `step` has not returned yet, oldest
+    /// first: (slot, positions). At most `ahead` between two steps.
+    pending: std::collections::VecDeque<(usize, usize)>,
+    /// `NNUE_CUDA_AHEAD` (1 to 4, default 1): batches queued on the card when
+    /// `step` returns. More absorb a slow preparation now and then; the same
+    /// work in the same order either way.
+    ahead: usize,
     stream: Handle,
     /// Uploads run here, overlapping the previous batch's kernels.
     copy: Handle,
@@ -481,6 +578,8 @@ struct GpuTrainer {
     /// `--wd-active-only` row flags set by the decode.
     act: Vec<AtomicU8>,
     prof: Option<Prof>,
+    time: HostTime,
+    digest: u64,
     /// Lazy FT AdamW (exact, kernels.cu `adam_catchup`), on with the
     /// active-row flags; `NNUE_CUDA_NO_LAZY=1` keeps the dense update.
     lazy: bool,
@@ -526,21 +625,35 @@ impl GpuTrainer {
             assert_eq!(sh.threat_len(), THREAT_FEATURES * H1);
             off
         });
-        ck(unsafe { cuInit(0) }, "init");
-        let mut dev = 0;
-        ck(unsafe { cuDeviceGet(&mut dev, 0) }, "device");
-        let mut name = [0i8; 256];
-        ck(unsafe { cuDeviceGetName(name.as_mut_ptr(), 256, dev) }, "device name");
-        let device = unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy().into_owned();
-        let mut ctx = std::ptr::null_mut();
-        ck(unsafe { cuCtxCreate_v2(&mut ctx, 0, dev) }, "context");
-        let ptx = CString::new(include_str!(concat!(env!("OUT_DIR"), "/kernels.ptx"))).unwrap();
-        let mut module = std::ptr::null_mut();
-        ck(unsafe { cuModuleLoadData(&mut module, ptx.as_ptr() as *const c_void) }, "load PTX");
+        let (mut device, mut module) = (String::from("host only"), std::ptr::null_mut());
+        if !host_only() {
+            ck(unsafe { cuInit(0) }, "init");
+            let mut dev = 0;
+            ck(unsafe { cuDeviceGet(&mut dev, 0) }, "device");
+            let mut name = [0i8; 256];
+            ck(unsafe { cuDeviceGetName(name.as_mut_ptr(), 256, dev) }, "device name");
+            device = unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy().into_owned();
+            // How the main thread waits for the card. The default (0, AUTO) spins
+            // while there are fewer contexts than logical processors: a wait then
+            // looks like a busy core. Same results either way.
+            let flags = match std::env::var("NNUE_CUDA_SCHED").as_deref() {
+                Err(_) | Ok("auto") => 0,
+                Ok("spin") => 1,
+                Ok("yield") => 2,
+                Ok("block") => 4,
+                Ok(x) => panic!("NNUE_CUDA_SCHED: auto, spin, yield or block, not {x}"),
+            };
+            let mut ctx = std::ptr::null_mut();
+            ck(unsafe { cuCtxCreate_v2(&mut ctx, flags, dev) }, "context");
+            let ptx = CString::new(include_str!(concat!(env!("OUT_DIR"), "/kernels.ptx"))).unwrap();
+            ck(unsafe { cuModuleLoadData(&mut module, ptx.as_ptr() as *const c_void) }, "load PTX");
+        }
         let get = |n: &str| {
             let mut f = std::ptr::null_mut();
-            let c = CString::new(n).unwrap();
-            ck(unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) }, n);
+            if !host_only() {
+                let c = CString::new(n).unwrap();
+                ck(unsafe { cuModuleGetFunction(&mut f, module, c.as_ptr()) }, n);
+            }
             f
         };
         let k = Kernels {
@@ -592,9 +705,11 @@ impl GpuTrainer {
         let lazy = cfg.wd_active && std::env::var_os("NNUE_CUDA_NO_LAZY").is_none();
         let (mut stream, mut copy) = (std::ptr::null_mut(), std::ptr::null_mut());
         // CU_STREAM_NON_BLOCKING (1): no implicit sync with the null stream.
-        ck(unsafe { cuStreamCreate(&mut stream, 1) }, "stream");
-        ck(unsafe { cuStreamCreate(&mut copy, 1) }, "stream");
-        let side = std::env::var_os("NNUE_CUDA_NO_S2").is_none().then(|| {
+        if !host_only() {
+            ck(unsafe { cuStreamCreate(&mut stream, 1) }, "stream");
+            ck(unsafe { cuStreamCreate(&mut copy, 1) }, "stream");
+        }
+        let side = (!host_only() && std::env::var_os("NNUE_CUDA_NO_S2").is_none()).then(|| {
             // Higher priority (-1) for the side stream: measured 0.05 ms/batch better than 0.
             let prio = std::env::var("NNUE_CUDA_S2PRIO").ok().and_then(|v| v.parse().ok()).unwrap_or(-1);
             let (mut s2, mut fork, mut join) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
@@ -603,6 +718,7 @@ impl GpuTrainer {
             ck(unsafe { cuEventCreate(&mut join, 2) }, "event");
             (s2, fork, join)
         });
+        let ahead: usize = std::env::var("NNUE_CUDA_AHEAD").ok().map_or(1, |v| v.parse().ok().filter(|a| (1..=4).contains(a)).expect("NNUE_CUDA_AHEAD: 1 to 4"));
         GpuTrainer {
             sh,
             fl: cfg.fl,
@@ -637,15 +753,18 @@ impl GpuTrainer {
             qw: DBuf::new(if sh.hd >= 2 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             wf: DBuf::new(if sh.hd == 1 { 2 * sh.buckets * H1 * sh.head_in() } else { 0 }),
             phead: DBuf::new(if sh.hd > 0 { chunks * sh.buckets * sh.head_len() } else { 0 }),
-            slots: [Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, thr.is_some(), nrel > 0), Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, thr.is_some(), nrel > 0)],
+            slots: (0..ahead + 1).map(|_| Slot::new(b, max_items, max_ranges, sh.kb, sh.buckets, rows, hch, thr.is_some(), nrel > 0)).collect(),
+            ahead,
             csr: DBuf::new(max_ranges * CSRW),
             slot: 0,
-            pending: None,
+            pending: Default::default(),
             stream,
             copy,
             side,
             act: (0..rows).map(|_| AtomicU8::new(0)).collect(),
-            prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0").map(|_| Prof::new()),
+            prof: std::env::var("NNUE_CUDA_PROF").ok().filter(|v| v != "0" && !host_only()).map(|_| Prof::new(ahead + 1)),
+            time: Default::default(),
+            digest: 0xcbf2_9ce4_8422_2325,
             lazy,
             last: vec![0; if lazy { rows } else { 0 }],
             prev_c: AdamC { c1: 1.0, c2: 1.0, lr: 0.0, decay: 1.0, inv_batch: 0.0, ftc: nnue_trainer::ft_clip(), fts: nnue_trainer::ft_step() },
@@ -683,6 +802,9 @@ impl GpuTrainer {
 
     /// Uploads the training state from the host vectors.
     fn import(&mut self, p: &[f32], opt: &Adam) {
+        if host_only() {
+            return;
+        }
         let (ftb, ro, n) = (self.sh.ft_b(), self.sh.rel_off(), self.sh.len());
         if let Some(r) = &mut self.rel {
             r.last.fill(opt.step);
@@ -983,21 +1105,15 @@ impl RelSlot {
         }
     }
 
-    fn prepare(&mut self, pool: &Pool, recs: &[Rec], mirror: &[bool], buckets: usize, kl: &KingLayout) {
-        let n = recs.len();
-        const DB: usize = 512;
-        let rels = SyncAny(self.rels.as_mut_ptr());
-        par_units(pool, n.div_ceil(DB), &|u| {
-            for i in u * DB..((u + 1) * DB).min(n) {
-                // SAFETY: every unit writes its own samples.
-                rel::fill(&decode(&recs[i], 0.0, buckets, mirror[i], kl), unsafe { &mut *rels.at(i) });
-            }
-        });
+    /// The batch's plan from `rels[..n]`, which the decode filled.
+    fn prepare(&mut self, pool: &Pool, n: usize, time: &mut HostTime) {
         let o = rel::Plan { off: self.hoff.slice(), cut: self.hcut.slice(), list: self.hlist.slice(), pairs: self.hpairs.slice(), segs: self.hsegs.slice(), rows: self.hrows.slice() };
         (self.total, self.nseg, self.nrow) = rel::plan(pool, &self.rels[..n], o, &mut self.hist);
+        time.part(1);
         if let Some(g) = &mut self.groups {
             g.prepare(&self.hrows.slice()[..self.nrow]);
         }
+        time.part(2);
     }
 
     fn up(&self, n: usize, cs: Handle) {
@@ -1030,12 +1146,13 @@ impl Backend for GpuTrainer {
         let (sh, n) = (self.sh, recs.len());
         let (h, kb) = (sh.h, sh.kb);
         let si = self.slot;
-        self.slot ^= 1;
+        self.slot = (si + 1) % self.slots.len();
         let t_host = std::time::Instant::now();
+        self.time.start();
         let wd_active = self.wd_active;
-        // Prepare this batch on the CPU while the GPU runs the previous one
-        // (this slot's last batch, two steps ago, finished: `step` waited
-        // for the batch after it).
+        // Prepare this batch on the CPU while the GPU runs the previous ones
+        // (this slot's last batch, `ahead` + 1 steps ago, finished: the step
+        // before this one waited for it).
         let sl = &mut self.slots[si];
         assert!(n <= sl.hs.n, "batch larger than --batch");
         let thr_on = self.thr.is_some();
@@ -1043,6 +1160,8 @@ impl Backend for GpuTrainer {
             let hs = SyncPtr(sl.hs.ptr);
             let (tp, tn) = (SyncPtr16(sl.hthr.ptr), SyncPtr8(sl.hthrn.ptr));
             let act = &self.act;
+            // --rel: the relations from the same decoded sample.
+            let rels = sl.rel.as_mut().map(|r| SyncAny(r.rels.as_mut_ptr()));
             const DB: usize = 512;
             par_units(pool, n.div_ceil(DB), &|u| {
                 for i in u * DB..((u + 1) * DB).min(n) {
@@ -1059,6 +1178,10 @@ impl Backend for GpuTrainer {
                     }
                     // SAFETY: every unit writes its own samples.
                     unsafe { *hs.get().add(i) = GSample { f: s.f, n: s.n as u8, bucket: s.bucket as u8, pad: 0, target: s.target } };
+                    if let Some(rels) = rels {
+                        // SAFETY: as above.
+                        rel::fill(&s, unsafe { &mut *rels.at(i) });
+                    }
                     if thr_on {
                         // SAFETY: as above.
                         unsafe {
@@ -1069,8 +1192,9 @@ impl Backend for GpuTrainer {
                 }
             });
         }
+        self.time.part(0);
         if let Some(r) = sl.rel.as_mut() {
-            r.prepare(pool, recs, mirror, sh.buckets, kl);
+            r.prepare(pool, n, &mut self.time);
         }
         // --threats: per feature its samples, in sample order (counting sort).
         let mut ntl = 0;
@@ -1096,167 +1220,222 @@ impl Backend for GpuTrainer {
                 }
             }
         }
+        self.time.part(3);
         let hs = &sl.hs.slice()[..n];
         let chunks = n.div_ceil(CH);
+        // Three lists from the decoded samples, independent of each other: one
+        // job each on the pool. Head sample lists; forward order, pairs and work
+        // items; lazy AdamW rows.
         // Head gradient chunks (NNUE_CUDA_HEAD_CH samples).
         let (hch, hchunks) = (self.hch, n.div_ceil(self.hch));
-        if sh.hd > 0 {
-            let (bidx_h, bcnt_h) = (sl.hbidx.slice(), sl.hbcnt.slice());
-            bcnt_h[..sh.buckets * hchunks].fill(0);
-            for (j, s) in hs.iter().enumerate() {
-                let bi = s.bucket as usize * hchunks + j / hch;
-                let at = bi * hch + bcnt_h[bi] as usize;
-                bidx_h[at] = j as u32;
-                bcnt_h[bi] += 1;
+        let (grouped, runs) = (self.grouped, self.runs);
+        let (mut ng, mut ni, mut nr, mut ncu) = (0, 0, 0, 0);
+        let mut head_lists = || {
+            if sh.hd > 0 {
+                let (bidx_h, bcnt_h) = (sl.hbidx.slice(), sl.hbcnt.slice());
+                bcnt_h[..sh.buckets * hchunks].fill(0);
+                for (j, s) in hs.iter().enumerate() {
+                    let bi = s.bucket as usize * hchunks + j / hch;
+                    let at = bi * hch + bcnt_h[bi] as usize;
+                    bidx_h[at] = j as u32;
+                    bcnt_h[bi] += 1;
+                }
             }
-        }
-        // Grouped head forward (pairwise, H % 512 == 0): samples by output
-        // bucket (sample order within a bucket), groups of up to HG.
-        let grouped = self.grouped;
-        let mut ng = 0;
-        if grouped {
-            let mut bs = vec![0usize; sh.buckets + 1];
-            for s in hs {
-                bs[s.bucket as usize + 1] += 1;
-            }
-            for b in 0..sh.buckets {
-                bs[b + 1] += bs[b];
-            }
-            let (hord, grp) = (sl.hhord.slice(), sl.hgrp.slice());
-            let mut at = bs.clone();
-            for (j, s) in hs.iter().enumerate() {
-                hord[at[s.bucket as usize]] = j as u32;
-                at[s.bucket as usize] += 1;
-            }
-            if self.runs {
-                // A block per (output bucket, chunk): that chunk's samples of
-                // the bucket, a contiguous run of hord (sample order).
+            // Grouped head forward (pairwise, H % 512 == 0): samples by output
+            // bucket (sample order within a bucket), groups of up to HG.
+            if grouped {
+                let mut bs = vec![0usize; sh.buckets + 1];
+                for s in hs {
+                    bs[s.bucket as usize + 1] += 1;
+                }
                 for b in 0..sh.buckets {
-                    let mut a = bs[b];
-                    for k in 0..chunks {
-                        let mut e = a;
-                        while e < bs[b + 1] && (hord[e] as usize) < (k + 1) * CH {
-                            e += 1;
+                    bs[b + 1] += bs[b];
+                }
+                let (hord, grp) = (sl.hhord.slice(), sl.hgrp.slice());
+                let mut at = bs.clone();
+                for (j, s) in hs.iter().enumerate() {
+                    hord[at[s.bucket as usize]] = j as u32;
+                    at[s.bucket as usize] += 1;
+                }
+                if runs {
+                    // A block per (output bucket, chunk): that chunk's samples of
+                    // the bucket, a contiguous run of hord (sample order).
+                    for b in 0..sh.buckets {
+                        let mut a = bs[b];
+                        for k in 0..chunks {
+                            let mut e = a;
+                            while e < bs[b + 1] && (hord[e] as usize) < (k + 1) * CH {
+                                e += 1;
+                            }
+                            grp[ng] = a as u32 | ((e - a) as u32) << 16;
+                            ng += 1;
+                            a = e;
                         }
-                        grp[ng] = a as u32 | ((e - a) as u32) << 16;
-                        ng += 1;
-                        a = e;
                     }
-                }
-            } else {
-                for b in 0..sh.buckets {
-                    let mut a = bs[b];
-                    while a < bs[b + 1] {
-                        let c = HG.min(bs[b + 1] - a);
-                        grp[ng] = a as u32 | (c as u32) << 24;
-                        ng += 1;
-                        a += c;
+                } else {
+                    for b in 0..sh.buckets {
+                        let mut a = bs[b];
+                        while a < bs[b + 1] {
+                            let c = HG.min(bs[b + 1] - a);
+                            grp[ng] = a as u32 | (c as u32) << 24;
+                            ng += 1;
+                            a += c;
+                        }
                     }
                 }
             }
-        }
-        let kbk = |s: &GSample, side: usize| if s.n == 0 { 0 } else { s.f[side][0] as usize / INPUTS };
-        // Forward order: by (side-to-move bucket, other bucket); pairs and
-        // work items by king bucket (stable counting sorts).
-        let mut cnt = vec![0usize; kb * kb + 1];
-        for s in hs {
-            cnt[kbk(s, 0) * kb + kbk(s, 1) + 1] += 1;
-        }
-        for i in 0..kb * kb {
-            cnt[i + 1] += cnt[i];
-        }
-        let order = sl.horder.slice();
-        for (i, s) in hs.iter().enumerate() {
-            let c = &mut cnt[kbk(s, 0) * kb + kbk(s, 1)];
-            order[*c] = i as u32;
-            *c += 1;
-        }
-        let mut bc = vec![0usize; kb + 1];
-        for s in hs {
-            for side in 0..2 {
-                bc[kbk(s, side) + 1] += 1;
+        };
+        let mut sorts = || {
+            let kbk = |s: &GSample, side: usize| if s.n == 0 { 0 } else { s.f[side][0] as usize / INPUTS };
+            // Forward order: by (side-to-move bucket, other bucket); pairs and
+            // work items by king bucket (stable counting sorts).
+            let mut cnt = vec![0usize; kb * kb + 1];
+            for s in hs {
+                cnt[kbk(s, 0) * kb + kbk(s, 1) + 1] += 1;
             }
-        }
-        for b in 0..kb {
-            bc[b + 1] += bc[b];
-        }
-        let mut pos = bc[..kb].to_vec();
-        let pairs = sl.hpairs.slice();
-        for (i, s) in hs.iter().enumerate() {
-            for side in 0..2 {
-                let b = kbk(s, side);
-                pairs[pos[b]] = (i as u32) << 1 | side as u32;
-                pos[b] += 1;
+            for i in 0..kb * kb {
+                cnt[i + 1] += cnt[i];
             }
-        }
-        let (items, ilo, rs, rb) = (sl.hitems.slice(), sl.hilo.slice(), sl.hrs.slice(), sl.hrb.slice());
-        let (mut ni, mut nr) = (0, 0);
-        for b in 0..kb {
-            ilo[b] = ni as i32;
-            let mut a = bc[b];
-            while a < bc[b + 1] {
-                let e = (a + WI).min(bc[b + 1]);
-                items[ni] = Item { bucket: b as i32, start: a as i32, end: e as i32, range: nr as i32 };
-                ni += 1;
-                let mut r = a;
-                while r < e {
-                    (rs[nr], rb[nr]) = (r as i32, b as i32);
-                    nr += 1;
-                    r = (r + R).min(e);
+            let order = sl.horder.slice();
+            for (i, s) in hs.iter().enumerate() {
+                let c = &mut cnt[kbk(s, 0) * kb + kbk(s, 1)];
+                order[*c] = i as u32;
+                *c += 1;
+            }
+            let mut bc = vec![0usize; kb + 1];
+            for s in hs {
+                for side in 0..2 {
+                    bc[kbk(s, side) + 1] += 1;
                 }
-                a = e;
             }
-        }
-        ilo[kb] = ni as i32;
-        // Ranges tile 0..2n in order, so range r ends where r + 1 starts.
-        rs[nr] = (2 * n) as i32;
-        if wd_active {
-            for (d, a) in sl.hact.slice().iter_mut().zip(&self.act) {
-                *d = a.swap(0, Ordering::Relaxed);
+            for b in 0..kb {
+                bc[b + 1] += bc[b];
             }
-        }
-        // Lazy AdamW: this batch's rows that earlier batches skipped, to be
-        // replayed up to the last step (t) before the forward reads them; all
-        // stale rows every hist.n - 8 steps (the replay reads hist).
-        let mut ncu = 0;
-        if self.lazy {
-            let t = opt.step;
-            let full = t - self.last_full >= (self.hist.n - 8) as u64;
-            let act = sl.hact.slice();
-            ncu = lazy_list(&mut self.last, t, sl.hcu.slice(), |r| full || act[r] != 0);
-            if full {
-                self.last_full = t;
+            let mut pos = bc[..kb].to_vec();
+            let pairs = sl.hpairs.slice();
+            for (i, s) in hs.iter().enumerate() {
+                for side in 0..2 {
+                    let b = kbk(s, side);
+                    pairs[pos[b]] = (i as u32) << 1 | side as u32;
+                    pos[b] += 1;
+                }
             }
-            if let (Some(r), Some(x)) = (self.rel.as_mut().filter(|r| r.how.lazy), sl.rel.as_mut()) {
-                assert!(wd == 0.0, "NNUE_CUDA_REL=a needs --wd 0");
-                x.ncu = 0;
-                // `--rel-shared`: the relations wait for nothing, they step only when they occur.
-                let from = r.stepped_here();
-                let cu = x.hcu.slice();
-                let mut one = |row: usize, l: &mut u64| {
-                    if *l < t {
-                        (cu[2 * x.ncu], cu[2 * x.ncu + 1]) = (row as u32, *l as u32);
-                        x.ncu += 1;
-                        *l = t;
+            let (items, ilo, rs, rb) = (sl.hitems.slice(), sl.hilo.slice(), sl.hrs.slice(), sl.hrb.slice());
+            for b in 0..kb {
+                ilo[b] = ni as i32;
+                let mut a = bc[b];
+                while a < bc[b + 1] {
+                    let e = (a + WI).min(bc[b + 1]);
+                    items[ni] = Item { bucket: b as i32, start: a as i32, end: e as i32, range: nr as i32 };
+                    ni += 1;
+                    let mut r = a;
+                    while r < e {
+                        (rs[nr], rb[nr]) = (r as i32, b as i32);
+                        nr += 1;
+                        r = (r + R).min(e);
                     }
-                };
+                    a = e;
+                }
+            }
+            ilo[kb] = ni as i32;
+            // Ranges tile 0..2n in order, so range r ends where r + 1 starts.
+            rs[nr] = (2 * n) as i32;
+        };
+        let mut lazy_rows = || {
+            // The rows the decode flagged, and the flags cleared for the next batch.
+            if wd_active {
+                for (d, a) in sl.hact.slice().iter_mut().zip(&self.act) {
+                    *d = a.swap(0, Ordering::Relaxed);
+                }
+            }
+            // Lazy AdamW: this batch's rows that earlier batches skipped, to be
+            // replayed up to the last step (t) before the forward reads them; all
+            // stale rows every hist.n - 8 steps (the replay reads hist).
+            if self.lazy {
+                let t = opt.step;
+                let full = t - self.last_full >= (self.hist.n - 8) as u64;
+                let act = sl.hact.slice();
+                ncu = lazy_list(&mut self.last, t, sl.hcu.slice(), |r| full || act[r] != 0);
                 if full {
-                    r.last.iter_mut().enumerate().skip(from).for_each(|(row, l)| one(row, l));
+                    self.last_full = t;
                 }
-                for &[row, _] in x.hrows.slice()[..x.nrow].iter().filter(|r| r[0] as usize >= from) {
-                    one(row as usize, &mut r.last[row as usize]);
-                    r.last[row as usize] = t + 1;
+                if let (Some(r), Some(x)) = (self.rel.as_mut().filter(|r| r.how.lazy), sl.rel.as_mut()) {
+                    assert!(wd == 0.0, "NNUE_CUDA_REL=a needs --wd 0");
+                    x.ncu = 0;
+                    // `--rel-shared`: the relations wait for nothing, they step only when they occur.
+                    let from = r.stepped_here();
+                    let cu = x.hcu.slice();
+                    let mut one = |row: usize, l: &mut u64| {
+                        if *l < t {
+                            (cu[2 * x.ncu], cu[2 * x.ncu + 1]) = (row as u32, *l as u32);
+                            x.ncu += 1;
+                            *l = t;
+                        }
+                    };
+                    if full {
+                        r.last.iter_mut().enumerate().skip(from).for_each(|(row, l)| one(row, l));
+                    }
+                    for &[row, _] in x.hrows.slice()[..x.nrow].iter().filter(|r| r[0] as usize >= from) {
+                        one(row as usize, &mut r.last[row as usize]);
+                        r.last[row as usize] = t + 1;
+                    }
+                }
+                // adam_ft updates this batch's rows at step t + 1.
+                for (l, &a) in self.last.iter_mut().zip(act.iter()) {
+                    if a != 0 {
+                        *l = t + 1;
+                    }
                 }
             }
-            // adam_ft updates this batch's rows at step t + 1.
-            for (l, &a) in self.last.iter_mut().zip(act.iter()) {
-                if a != 0 {
-                    *l = t + 1;
+        };
+        side_by_side(pool, &mut [&mut sorts, &mut head_lists, &mut lazy_rows]);
+        self.time.part(4);
+        if host_only() {
+            if std::env::var_os("NNUE_CUDA_HOSTHASH").is_some() {
+                let (hch, hchunks) = (self.hch, n.div_ceil(self.hch));
+                let mut h = self.digest;
+                eat(&mut h, &sl.hs.slice()[..n]);
+                eat(&mut h, &sl.horder.slice()[..n]);
+                eat(&mut h, &sl.hpairs.slice()[..2 * n]);
+                eat(&mut h, &sl.hitems.slice()[..ni]);
+                eat(&mut h, &sl.hilo.slice()[..kb + 1]);
+                eat(&mut h, &sl.hrs.slice()[..nr + 1]);
+                eat(&mut h, &sl.hrb.slice()[..nr]);
+                if sh.hd > 0 {
+                    for bi in 0..sh.buckets * hchunks {
+                        let c = sl.hbcnt.slice()[bi];
+                        eat(&mut h, &[c]);
+                        eat(&mut h, &sl.hbidx.slice()[bi * hch..bi * hch + c as usize]);
+                    }
                 }
+                if self.grouped {
+                    eat(&mut h, &sl.hhord.slice()[..n]);
+                    eat(&mut h, &sl.hgrp.slice()[..ng]);
+                }
+                if wd_active {
+                    eat(&mut h, sl.hact.slice());
+                }
+                eat(&mut h, &sl.hcu.slice()[..2 * ncu]);
+                if let Some(x) = sl.rel.as_mut() {
+                    eat(&mut h, &x.hoff.slice()[..n + 1]);
+                    eat(&mut h, &x.hcut.slice()[..n]);
+                    eat(&mut h, &x.hlist.slice()[..x.total]);
+                    eat(&mut h, &x.hpairs.slice()[..x.total]);
+                    eat(&mut h, &x.hsegs.slice()[..x.nseg]);
+                    eat(&mut h, &x.hrows.slice()[..x.nrow + 1]);
+                    eat(&mut h, &x.hcu.slice()[..2 * x.ncu]);
+                    if let Some(g) = x.groups.as_mut() {
+                        g.eat(&mut h);
+                    }
+                }
+                self.digest = h;
             }
+            opt.step += 1;
+            self.time.end(n);
+            return 0.0;
         }
         let (st, cs) = (self.stream, self.copy);
-        // The slot's device inputs were last read by batch k-2 (done).
+        // The slot's device inputs were last read by batch k-ahead-1 (done).
         ck(unsafe { cuStreamWaitEvent(cs, sl.done, 0) }, "wait event");
         sl.ss.up_async(&sl.hs, n, cs);
         sl.order.up_async(&sl.horder, n, cs);
@@ -1555,15 +1734,27 @@ impl Backend for GpuTrainer {
             ck(unsafe { cuStreamSynchronize(st) }, "sync");
             self.check_threats(si, n, &rest);
         }
-        // Return the previous batch's loss (it runs ahead of this one).
-        let prev = self.pending.replace((si, n));
-        prev.map_or(0.0, |(ps, pn)| self.loss_of(ps, pn))
+        // Return the loss of the batch `ahead` before this one (waits for it).
+        self.pending.push_back((si, n));
+        let prev = (self.pending.len() > self.ahead).then(|| self.pending.pop_front().unwrap());
+        let loss = prev.map_or(0.0, |(ps, pn)| self.loss_of(ps, pn));
+        self.time.end(n);
+        loss
     }
 
     fn flush(&mut self, _p: &mut [f32], _opt: &mut Adam) -> f64 {
-        let l = self.pending.take().map_or(0.0, |(ps, pn)| self.loss_of(ps, pn));
+        let mut l = 0.0;
+        while let Some((ps, pn)) = self.pending.pop_front() {
+            l += self.loss_of(ps, pn);
+        }
         if let Some(p) = self.prof.as_mut() {
             p.report();
+        }
+        if host_only() && std::env::var_os("NNUE_CUDA_HOSTHASH").is_some() {
+            println!("host: digest of the upload buffers {:016x}", self.digest);
+        }
+        if host_only() || self.prof.is_some() {
+            self.time.report();
         }
         l
     }
@@ -1615,6 +1806,16 @@ impl Backend for GpuTrainer {
             self.vf.down_at(0, &mut opt.v[n..]);
         }
     }
+}
+
+/// Runs each job once, side by side on the pool's workers.
+fn side_by_side(pool: &Pool, jobs: &mut [&mut dyn FnMut()]) {
+    struct Job<'a, 'b>(std::sync::Mutex<&'a mut &'b mut dyn FnMut()>);
+    // SAFETY: a job is run by the one worker that pulls its unit, once, and
+    // `par_units` returns only after it: the jobs' borrows are exclusive.
+    unsafe impl Sync for Job<'_, '_> {}
+    let jobs: Vec<Job> = jobs.iter_mut().map(|j| Job(std::sync::Mutex::new(j))).collect();
+    par_units(pool, jobs.len(), &|u| (jobs[u].0.lock().unwrap())());
 }
 
 #[derive(Clone, Copy)]

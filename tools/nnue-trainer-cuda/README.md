@@ -212,6 +212,29 @@ Approaches that lost (1080 Ti, kb8m):
   the next range) run out of registers: the bucket's 768 x 32 gradient
   slice already takes 24 of the 64 registers per thread at 1024 threads.
 
+## The host beside a fast card (branch `trainer-host-speed-0102`, 2 Jan 2027)
+
+The main thread prepares batch k+1 while the card runs batch k, then waits.
+With the default context flags (`CU_CTX_SCHED_AUTO`) that wait spins while the
+process has fewer contexts than the machine has logical processors, so a main
+thread at 100% of a core is not by itself the limit. `NNUE_CUDA_PROF=1` gives
+"host prep" and "host wait" per batch.
+
+- `NNUE_CUDA_SCHED=auto|spin|yield|block`: how the main thread waits.
+- `NNUE_CUDA_AHEAD=1..4` (default 1): batches queued on the card.
+- `NNUE_CUDA_HOSTONLY=1`: the host's work alone, no context, no kernels, no
+  uploads; prints batches' time by part. `NNUE_CUDA_HOSTHASH=1` with it: a
+  digest of everything that would have been uploaded.
+- `hosttest.sh TRAINER train ARGS...` runs these over a training command.
+
+Relations are now filled from the sample the decode made (they decoded every
+record a second time), and the three lists made from the samples are made side
+by side. Host alone, 9600X with other programs using about half of it, 1,024
+columns with attack rows, pawn pairs and shared rows, `--threads 6`: 2.28M ->
+2.54M pos/s (medians of 3). The upload buffers' digest over 300 batches is the
+same as before, also with `NNUE_CUDA_AHEAD=3` and with `NNUE_CUDA_LAZY_CAP=64`.
+Not yet run on a card.
+
 ## Head speed (`--head pairwise`, branch `perf-cuda-pairwise`)
 
 Byte-identical to `trainer-head-pairwise` (8c9ff85): every net (`.e1`,

@@ -95,6 +95,11 @@ impl Groups {
             *c += 1;
         }
     }
+    /// This batch's lists, into the HOSTHASH digest.
+    pub fn eat(&mut self, h: &mut u64) {
+        crate::eat(h, &self.hgl.slice()[..self.ng + 1]);
+        crate::eat(h, &self.hgm.slice()[..self.own]);
+    }
     pub fn up(&self, cs: Handle) {
         self.gl.up_async(&self.hgl, self.ng + 1, cs);
         if self.own > 0 {
