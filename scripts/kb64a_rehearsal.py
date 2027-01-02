@@ -22,6 +22,8 @@ if "KB64A_BOX" in os.environ:       # no rented machine: this one plays both, wi
     if os.environ.get("KB64A_STANDIN"):     # and the CPU trainer plays the card
         q.REL_NARROW["gpu"] = q.REL_NARROW["cpu"]
         q.PAIR_NARROW["gpu"] = q.PAIR_NARROW["cpu"]
+        if b := os.environ.get("KB64A_BINS"):       # on another computer than the desktop: a trainer built there from the same source
+            q.PAIR_NARROW = {k: (Path(b) / "nnue-trainer", q.sha256(Path(b) / "nnue-trainer")) for k in ("cpu", "gpu")}
         q.right_kernels = lambda text, key: True
 
 listed = [q.MACHINES["rented"]["manifest"].parent / x for x in q.MACHINES["rented"]["manifest"].read_text().split()]

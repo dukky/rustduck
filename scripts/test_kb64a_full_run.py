@@ -230,16 +230,41 @@ class Run(unittest.TestCase):
         q.LEAD = D("50")        # no net leads by half
         rc, home = self.rented("h1024pp")
         self.assertEqual(rc, q.EXIT_RULE)
-        self.assertIn("STOPPED stop rule: main 8, lead over the full net without pairs (h1024)", (home / "summary.log").read_text())
+        self.assertIn("STOPPED stop rule: main 8, lead over main's net", (home / "summary.log").read_text())
         q.use("rented", "full")
         self.assertEqual(q.ROUTES["full"], ["main", "cont", "qat"])
+
+    def test_the_second_stage_afterwards(self):
+        q = self.q
+        for n in ("h1024pp", "h1024pp2"):
+            q.SHAPES[n].update(hidden=1536, bytes=128)
+        with self.assertRaisesRegex(q.Stop, "not at home"):
+            self.q.AGENTS = self.t
+            q.use("desktop", "h1024pp2")
+        rc, home = self.rented("h1024pp")
+        self.assertEqual(rc, 0)
+        before = {p.name: p.read_bytes() for p in home.iterdir()}
+        q.PAIR_ROWS = 2
+        r = json.loads((home / "main.json").read_text())        # the stand-in starts every stage at 0.0187
+        (home / "main.json").write_text(json.dumps(r | {"val-g13": "0.018700"}))
+        before["main.json"] = (home / "main.json").read_bytes()
+        (self.t / "starts").unlink()
+        self.assertEqual(self.desktop("h1024pp2"), 0)
+        new = self.t / "kb64a-h1024pp2/full"
+        self.assertEqual([x for x in (self.t / "starts").read_text().splitlines() if "smoke" not in x], ["cont.bin 0", "qat.bin 0"])
+        self.assertIn(f"cont: start --init {home}/main.e32.bin", (new / "summary.log").read_text())
+        self.assertIn(f"qat: start --init {new}/cont.e16.bin", (new / "summary.log").read_text())
+        self.assertTrue((new / "done.json").exists())
+        self.assertEqual(before, {p.name: p.read_bytes() for p in home.iterdir()})      # only read
+        (home / "main.e32.bin.rel").write_bytes(b"x")
+        with self.assertRaisesRegex(q.Stop, "not the ones of its receipt"):
+            q.use("desktop", "h1024pp2")
 
     def test_references_of_the_pairs(self):
         spec = importlib.util.spec_from_file_location("fresh", Path(__file__).with_name("kb64a_full_run.py"))
         q = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(q)
-        for r in q.PAIR_REF.values():
-            self.assertEqual(sorted(r), list(range(1, 33)))
+        self.assertEqual([sorted(r) for r in q.PAIR_REF.values()], [list(range(1, 33)), [4, 8, 12, 16], [1, 2, 3]])
         self.assertEqual(q.SHAPES["h1024"]["bytes"] + 2 * (q.REL_ROWS + q.PAIR_ROWS) * 512, 100969760 + 77768704)     # as the nets of pairs-s1 and -s2
         self.assertEqual(len(q.SOURCE_LIST.read_text().split()), 116)
 

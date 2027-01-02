@@ -832,6 +832,8 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     """The first machine and, when one is lost, the next, until the stages are done or the money is."""
     if is_rel(a.shape) and (a.arm or a.rehearse or a.stages != "all"):
         raise T.Stop("a run with relations goes as far as the money, and the desktop goes on: no --arm, --rehearse or --stages")
+    if "after" in launcher.SHAPES.get(a.shape, {}):
+        raise T.Stop(f"{a.shape} is for our own card: scripts/full-net-0102.sh {a.shape}")
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
     ledger = ledger_for(small, a.cap, True, a.shape)
     later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full" and not is_rel(n)]

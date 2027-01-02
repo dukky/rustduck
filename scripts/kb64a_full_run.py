@@ -6,7 +6,7 @@ run --pin F --pin-sha256 H               run, or go on after a stop or a reboot 
 adopt --shape S                          on the desktop: take over what a rented machine sent home, before `prepare`
 status --machine M                       the last lines of the log
 
---shape both|h16|skip|rel256|rel512|h1024|h1024bl|h1024pp|h1024ppbl trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
+--shape both|h16|skip|rel256|rel512|h1024|h1024bl|h1024pp|h1024pp2 trains the same recipe with another head (SHAPES), in its own folder; without it, the net of 23 December.
 Everything that differs between the desktop and a rented machine is in MACHINES. Each stage is the shipped
 net's stage (experts-s4, then net-expcont) with the same data, seeds, rates and batch order; only the
 king-bucket layout differs, so its logs are the control. rel256 and rel512 are `both` with relation inputs into 256 or
@@ -97,12 +97,14 @@ SHAPES["h1024"] = SHAPES["both"] | {"hidden": 1024, "bytes": 100969760, "rel": 5
 TEACHER_SCORES = "/mnt/e/rd-net-scores/shipped"
 SHAPES["h1024bl"] = SHAPES["h1024"] | {"teacher": ["--teacher-scores", TEACHER_SCORES, "--teacher-mix", "0.15,0.55,/t80/", "--teacher-mix", "0.4,0.6"]}
 # The same shape with the 906 pawn pairs on the 512 columns that the relations do not feed (docs/pawn-pairs.md): +6.2 [+2.3, +10.2] at 10+0.1, two seeds at 1/10
-# scale (2 January 2027). h1024pp has plain labels, as main's net; h1024ppbl the blended ones of h1024bl, desktop only.
+# scale (2 January 2027). Plain labels, as main's net.
 PAIR_ROWS = 906
 # They leave out the second stage: in the last two full nets it took a third of the time and brought 0.12 and 0.06% of val-g13's loss. `speed`: 0.85 of h1024's,
 # as on the 1080 Ti.
 SHAPES["h1024pp"] = SHAPES["h1024"] | {"pairs": True, "speed": 0.66}
-SHAPES["h1024ppbl"] = SHAPES["h1024bl"] | {"pairs": True, "speed": 0.66}
+# Afterwards at home, if wanted: the second stage that h1024pp leaves out, and then the rounding stage again, which must come last. It starts where that stage
+# always started, from the net at the end of the first one, with its rows, a new optimizer and its own seed; so main.e32.bin, .rel and main.json are all it needs.
+SHAPES["h1024pp2"] = SHAPES["h1024pp"] | {"after": "h1024pp"}
 SHAPE = "full"
 # The desktop's trainers with a 16-wide first layer, built from this branch (the 32-wide ones are the reviewed files of MACHINES).
 NARROW = {"cpu": (SPLIT / "bin16/nnue-trainer", "53adc85e0cb8d7893e02e55a982522a3bbf1340697a9491e3f94547843642ff4"), "gpu": (SPLIT / "bin16/nnue-trainer-cuda", "1564e22e06826c2e208a928c0878d2e10770ad81d6ad8d7aa2a8789753d5263c")}
@@ -169,10 +171,10 @@ STAGES = {
 FULL_REF = {"main": {4: "0.018895", 8: "0.018819", 12: "0.018745", 16: "0.018633", 20: "0.018504", 24: "0.018410", 28: "0.018360", 32: "0.018364"},
             "cont": {4: "0.018424", 8: "0.018390", 12: "0.018351", 16: "0.018348"}, "qat": {1: "0.018369", 2: "0.018370", 3: "0.018358"}}
 SHAPE_STOP = {"main": {8: D("0.000500"), 16: D("0.000400"), 32: D("0.000400")}, "cont": {8: D("0.000400")}, "qat": {}}
-# Shapes with pawn pairs are compared with the finished full net of the same labels, seed, data and order, which differs in nothing else: its quantised
-# val-g13 losses at every quarter epoch of the first stage (kb64a-h1024 and kb64a-h1024bl, main.log1).
-PAIR_REF = {"h1024pp": {1: "0.018791", 2: "0.018622", 3: "0.018546", 4: "0.018497", 5: "0.018492", 6: "0.018404", 7: "0.018425", 8: "0.018362", 9: "0.018365", 10: "0.018358", 11: "0.018310", 12: "0.018295", 13: "0.018260", 14: "0.018224", 15: "0.018177", 16: "0.018225", 17: "0.018162", 18: "0.018146", 19: "0.018131", 20: "0.018084", 21: "0.018099", 22: "0.018035", 23: "0.018035", 24: "0.018034", 25: "0.018022", 26: "0.018004", 27: "0.017990", 28: "0.017977", 29: "0.017970", 30: "0.017978", 31: "0.017963", 32: "0.017968"},
-            "h1024ppbl": {1: "0.018858", 2: "0.018689", 3: "0.018636", 4: "0.018568", 5: "0.018547", 6: "0.018472", 7: "0.018484", 8: "0.018422", 9: "0.018431", 10: "0.018424", 11: "0.018412", 12: "0.018372", 13: "0.018329", 14: "0.018296", 15: "0.018241", 16: "0.018288", 17: "0.018232", 18: "0.018232", 19: "0.018191", 20: "0.018166", 21: "0.018154", 22: "0.018125", 23: "0.018097", 24: "0.018095", 25: "0.018086", 26: "0.018064", 27: "0.018051", 28: "0.018019", 29: "0.018024", 30: "0.018040", 31: "0.018038", 32: "0.018026"}}
+# Shapes with pawn pairs are compared with main's net, whose run had the same labels, seeds, data and order: its quantised val-g13 losses (kb64a-h1024,
+# main.log1, cont.log1, qat.log1). Its last stage had the second one before it.
+PAIR_REF = {"main": {1: "0.018791", 2: "0.018622", 3: "0.018546", 4: "0.018497", 5: "0.018492", 6: "0.018404", 7: "0.018425", 8: "0.018362", 9: "0.018365", 10: "0.018358", 11: "0.018310", 12: "0.018295", 13: "0.018260", 14: "0.018224", 15: "0.018177", 16: "0.018225", 17: "0.018162", 18: "0.018146", 19: "0.018131", 20: "0.018084", 21: "0.018099", 22: "0.018035", 23: "0.018035", 24: "0.018034", 25: "0.018022", 26: "0.018004", 27: "0.017990", 28: "0.017977", 29: "0.017970", 30: "0.017978", 31: "0.017963", 32: "0.017968"},
+            "cont": {4: "0.018018", 8: "0.018003", 12: "0.017976", 16: "0.017947"}, "qat": {1: "0.017975", 2: "0.017965", 3: "0.017958"}}
 # The pairs' lead over it, the mean of the last four quarter epochs, in percent: under this at these points the run stops for a decision (at 1/10 scale
 # the lead was 0.41 to 0.78 at every epoch of both seeds).
 LEAD, LEAD_AT = D("0.3"), (8, 16)
@@ -244,10 +246,20 @@ def copy_synced(src, dst, size=None):
 
 # ---------------------------------------------------------------- inputs
 
+def before(s):
+    return AGENTS / f"kb64a-{s['after']}/full/main.e32.bin"
+
+
 def facts(shape):
     """(checksum, start loss) of a shape's warm start. That of `both` was made after this was written: heads-both.py put both numbers beside it,
     and full.py sends them along."""
     s = SHAPES[shape]
+    if "after" in s:        # the receipt of the first stage, which came home with the net
+        net = before(s)
+        need(net.with_name("main.json").exists() and net.exists() and rel_of(net).exists(), f"{net}, its rows or main.json are not at home")
+        r = json.loads(net.with_name("main.json").read_text())
+        need(Path(r["net"]).name == net.name and sha256(rel_of(net)) == r["rel_sha256"], f"the rows of {net} are not the ones of its receipt")
+        return r["sha256"], r["val-g13"]
     if "sha256" in s:
         return s["sha256"], s["start"]
     path = RENTED / f"inits/{shape}.json" if M is MACHINES["rented"] else s["init"].with_name("done.json")
@@ -289,7 +301,7 @@ def use(machine, shape="full"):
     global M, ROOT, RUN, SHAPE, NET_BYTES, PARAMS, REL_BYTES, HIDDEN, FT_WEIGHTS, FACTORISER
     M, SHAPE = MACHINES[machine], shape
     REL_BYTES = 0
-    ROUTES["full"] = ["main", "qat"] if SHAPES[shape].get("pairs") else ["main", "cont", "qat"]
+    ROUTES["full"] = ["cont", "qat"] if "after" in SHAPES[shape] else ["main", "qat"] if SHAPES[shape].get("pairs") else ["main", "cont", "qat"]
     if (width := SHAPES[shape].get("hidden", 1536)) != HIDDEN:
         HIDDEN, FT_WEIGHTS, FACTORISER = width, 64 * 768 * width, 768 * width
     if shape != "full":
@@ -300,9 +312,11 @@ def use(machine, shape="full"):
         for x, t in STAGES.items():
             t["ref"], t["stop"] = {k: D(v) for k, v in FULL_REF[x].items() if k in t["ref"]}, SHAPE_STOP[x]
         if s.get("pairs"):
-            STAGES["main"]["ref"], STAGES["main"]["stop"] = {k: D(v) for k, v in PAIR_REF[shape].items()}, {}
+            need(machine == "desktop" or "after" not in s, f"{shape} is for the desktop only")
+            for x, t in STAGES.items():
+                t["ref"], t["stop"] = {k: D(v) for k, v in PAIR_REF[x].items()}, {}
         if machine == "desktop":
-            M = M | {"root": AGENTS / f"kb64a-{shape}", "init-full": s["init"]} | ({"manifest": SOURCE_LIST, "data": DATA} if s.get("pairs") else {})
+            M = M | {"root": AGENTS / f"kb64a-{shape}", "init-full": before(s) if "after" in s else s["init"]} | ({"manifest": SOURCE_LIST, "data": DATA} if s.get("pairs") else {})
             if s["h1"] == 16:
                 for k, (path, want) in (PAIR_NARROW if s.get("pairs") else TEACH_NARROW if "teacher" in s else REL_NARROW if REL_BYTES else NARROW).items():
                     M[k], CHECKSUMS[k] = path, want
@@ -489,7 +503,7 @@ def end_trainer(proc):
 
 
 def control():
-    return f"the full net without pairs ({SHAPE.replace('pp', '')})" if SHAPES[SHAPE].get("pairs") else CONTROL[SHAPE != "full"]
+    return "main's net" if SHAPES[SHAPE].get("pairs") else CONTROL[SHAPE != "full"]
 
 
 def lead(k):
