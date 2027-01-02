@@ -11,7 +11,7 @@
 //!
 //! None of them names a square. They are added afresh at each evaluation, from the attack sets that the relations hold:
 //! nothing is kept from ply to ply, and nothing is looked for. Facts that go together have one entry for all their
-//! combinations, and an entry holds what both sides add, so there are as many entries as pieces and 14 more, whatever
+//! combinations, and an entry holds what both sides add, so there are as many entries as pieces and ten more, whatever
 //! the facts are, and no branch depends on them.
 
 use super::pairs::{self, Part};
@@ -95,7 +95,9 @@ const fn byte_of(lane: usize) -> usize {
 const KINGS: usize = 1;
 const OPEN: usize = KINGS + 2 * 81;
 const LOST: usize = OPEN + 2 * 256;
-const ENTRIES: usize = LOST + 2 * 5 * 16;
+/// For each side: 16 of pawns, then knights and bishops together, rooks and queens together.
+const PAIR: usize = 16 + 2 * 256;
+const ENTRIES: usize = LOST + 2 * PAIR;
 
 #[derive(Clone)]
 pub(crate) struct Table {
@@ -154,9 +156,11 @@ impl Table {
                 let on: Vec<usize> = std::iter::once(18 + open).chain((0..4).filter(|i| checks >> i & 1 == 1).map(|i| 34 + i)).collect();
                 put(OPEN + c * 256 + open * 16 + checks, c, &on);
             }
-            for (k, bare, hit) in (0..5).flat_map(|k| (0..16).map(move |x| (k, x / 4, x % 4))) {
-                let on: Vec<usize> = [(0, bare), (1, hit)].into_iter().filter(|x| x.1 > 0).map(|(i, n)| KING + MOB + (k * 2 + i) * 3 + n - 1).collect();
-                put(LOST + (c * 5 + k) * 16 + bare * 4 + hit, c, &on);
+            // `x`: two bits for how many are bare, two for how many are hit, of kind `k`.
+            let lost = |k: usize, x: usize| [(0, x / 4), (1, x % 4)].into_iter().filter(|x| x.1 > 0).map(move |(i, n)| KING + MOB + (k * 2 + i) * 3 + n - 1);
+            (0..16).for_each(|x| put(LOST + c * PAIR + x, c, &lost(0, x).collect::<Vec<_>>()));
+            for (i, k) in [(0, 1), (1, 3)] {
+                (0..256).for_each(|x| put(LOST + c * PAIR + 16 + i * 256 + x, c, &lost(k, x / 16).chain(lost(k + 1, x % 16)).collect::<Vec<_>>()));
             }
         }
         Ok(Table { e, reach, #[cfg(test)] raw })
@@ -200,7 +204,7 @@ impl Table {
             (hit[c * 8], hit[c * 8 + 5]) = (pawn[c], king_attacks(king[c]));
         }
         // Then which entries the others are, and their sum at the end.
-        let mut list = [0usize; 14];
+        let mut list = [0usize; 10];
         if PART > 2 {
             let men = [0, 8].map(|c| hit[c + 1] | hit[c + 2] | hit[c + 3] | hit[c + 4]);
             let all = [0, 1].map(|c| men[c] | pawn[c] | hit[c * 8 + 5]);
@@ -215,18 +219,19 @@ impl Table {
                 let safe = !all[c] & !b.occ[1 - c];
                 let on = |m: u64| (m & safe != 0) as usize;
                 let checks = on(knight_attacks(k) & hit[foe + 1]) | on(d & hit[foe + 2]) << 1 | on(r & hit[foe + 3]) << 2 | on((d | r) & hit[foe + 4]) << 3;
-                list[c * 7] = KINGS + c * 81 + ring.count_ones() as usize * 9 + weak.count_ones() as usize;
-                list[c * 7 + 1] = OPEN + c * 256 + open * 16 + checks;
+                list[c * 5] = KINGS + c * 81 + ring.count_ones() as usize * 9 + weak.count_ones() as usize;
+                list[c * 5 + 1] = OPEN + c * 256 + open * 16 + checks;
                 if PART == 3 {
                     continue;
                 }
                 let bare = all[1 - c] & !all[c];
                 let minor = pawn[1 - c] | hit[foe + 1] | hit[foe + 2];
-                for (k, lesser) in [0, pawn[1 - c], pawn[1 - c], minor, minor | hit[foe + 3]].into_iter().enumerate() {
-                    let n = |m: u64| (p[c][k] & m).count_ones().min(3) as usize;
-                    let x = n(bare) * 4 + n(lesser);
-                    list[c * 7 + 2 + k] = if x == 0 { 0 } else { LOST + (c * 5 + k) * 16 + x };
-                }
+                let n = |k: usize, m: u64| (p[c][k] & m).count_ones().min(3) as usize;
+                let two = |k: usize, lesser: u64| n(k, bare) * 4 + n(k, lesser);
+                let at = |from: usize, x: usize| if x == 0 { 0 } else { LOST + c * PAIR + from + x };
+                list[c * 5 + 2] = at(0, n(0, bare) * 4);
+                list[c * 5 + 3] = at(16, two(1, pawn[1 - c]) * 16 + two(2, pawn[1 - c]));
+                list[c * 5 + 4] = at(16 + 256, two(3, minor) * 16 + two(4, minor | hit[foe + 3]));
             }
         }
         let mut sum = moves.sum();
