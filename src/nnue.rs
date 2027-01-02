@@ -571,7 +571,7 @@ pub(crate) const NET_BYTES: usize = net_bytes(KB);
 // kernels unroll for it); a net of another width needs `H` changed with it,
 // which `netloop.py embed` does. A mismatch fails the build, not startup.
 const _: () = {
-    let n = split_joined(crate::EMBEDDED_NET_FILE).0.len();
+    let n = split_joined(crate::lanes::split(crate::EMBEDDED_NET_FILE).0).0.len();
     assert!(n == NET_BYTES || n == packed_i8_bytes(KB), "net/nnue.bin does not match H / KING_LAYOUT / HEAD in src/nnue.rs")
 };
 
@@ -1152,6 +1152,8 @@ pub(crate) struct Network {
     head: Option<Box<head::HeadNet>>,
     /// The relation rows of a net trained with `--rel`.
     rel: Option<crate::rel::Rows>,
+    /// Plain extra lanes into the head (`crate::lanes`), for nets that have them.
+    lanes: Option<crate::lanes::Lanes>,
     /// The feature weights as narrow rows: filled at load when every
     /// weight fits (`auto_kind`), else empty unless `FtStore` asks for it.
     ft8: I8Rows,
@@ -1184,8 +1186,10 @@ impl Network {
     /// and trainer round trips retain their original order.
     pub(crate) fn embedded() -> Self {
         let reorder = HEAD && H == 2 * layout::ORDER.len();
-        Self::decode(split_joined(crate::EMBEDDED_NET_FILE).0, KB, reorder)
-            .and_then(|net| if crate::rel::EMBEDDED.is_empty() { Ok(net) } else { net.with_rows(crate::rel::EMBEDDED, split_joined(crate::EMBEDDED_NET_FILE).0, reorder) })
+        let file = split_joined(crate::lanes::split(crate::EMBEDDED_NET_FILE).0).0;
+        Self::decode(file, KB, reorder)
+            .and_then(|mut net| net.with_lanes((!crate::lanes::EMBEDDED.is_empty()).then_some(crate::lanes::EMBEDDED)).map(|()| net))
+            .and_then(|net| if crate::rel::EMBEDDED.is_empty() { Ok(net) } else { net.with_rows(crate::rel::EMBEDDED, file, reorder) })
             .expect("embedded NNUE net")
     }
 
@@ -1207,12 +1211,24 @@ impl Network {
     }
 
     pub(crate) fn from_bytes_kb(bytes: &[u8], kb: usize) -> Result<Self, String> {
+        let (bytes, lanes) = crate::lanes::split(bytes);
         let (net, rows) = split_joined_kb(bytes, kb);
-        let decoded = Self::decode(net, kb, false)?;
+        let mut decoded = Self::decode(net, kb, false)?;
+        decoded.with_lanes(lanes)?;
         match rows {
             Some(rows) => decoded.with_rows(rows, net, false),
             None => Ok(decoded),
         }
+    }
+
+    fn with_lanes(&mut self, block: Option<&[u8]>) -> Result<(), String> {
+        if let Some(b) = block {
+            if !crate::lanes::ON {
+                return Err("this engine was built without lanes, which the net has: build it with this net (make EVALFILE=...)".into());
+            }
+            self.lanes = Some(crate::lanes::Lanes::from_bytes(b)?);
+        }
+        Ok(())
     }
 
     /// With the relation rows of `file`, this net's file.
@@ -1339,6 +1355,7 @@ impl Network {
             small_out,
             head,
             rel: None,
+            lanes: None,
             ft8: I8Rows::empty(),
             ft_kind: ROW_I16,
             auto: ROW_I16,
@@ -1406,6 +1423,7 @@ impl Network {
             small_out: self.small_out,
             head: self.head.clone(),
             rel: self.rel.clone(),
+            lanes: self.lanes.clone(),
             ft8: I8Rows::empty(),
             ft_kind: self.ft_kind,
             auto: self.auto,
@@ -1911,6 +1929,7 @@ pub(crate) struct NnueState<L: Layout = Active> {
     cache: RefCell<HugeBuf<CacheEntry>>,
     rel: RefCell<crate::rel::State>,
     pub(crate) pairs: RefCell<pairs::Cache>,
+    lanes: RefCell<crate::lanes::Cache>,
     _layout: PhantomData<L>,
 }
 
@@ -1934,6 +1953,7 @@ impl<L: Layout> NnueState<L> {
         let mut s = Self {
             rel: RefCell::new(crate::rel::State::new(net.rel.is_some())),
             pairs: RefCell::new(pairs::Cache::new(net.pairs().is_some())),
+            lanes: RefCell::new(crate::lanes::Cache::new(net.lanes.as_ref())),
             net,
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
@@ -2173,8 +2193,13 @@ impl<L: Layout> NnueState<L> {
     #[inline]
     pub(crate) fn evaluate_board(&self, board: &Board) -> i32 {
         let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
+        // What the lanes add to the head's sums.
+        let lanes = match &self.net.lanes {
+            Some(net) if crate::lanes::ON => self.lanes.borrow_mut().add(net, &board.bb.pieces, stm as usize, bucket(pieces)),
+            _ => [0; head::H1],
+        };
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
-        let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
+        let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None, &lanes) };
         let mut rel = self.rel.borrow_mut();
         let more = match self.net.pairs() {
             Some(rows) if pairs::ON => {
@@ -2199,7 +2224,7 @@ impl<L: Layout> NnueState<L> {
             }
         }
         let rel = rel.sums(self.top);
-        self.evaluate_with(stm, pieces, Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] })))
+        self.evaluate_with(stm, pieces, Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] })), &lanes)
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
@@ -2214,12 +2239,12 @@ impl<L: Layout> NnueState<L> {
     /// `evaluate_board` for a net without relations.
     #[cfg(test)]
     pub(crate) fn evaluate(&self, stm: Color, pieces: u32) -> i32 {
-        self.evaluate_with(stm, pieces, None)
+        self.evaluate_with(stm, pieces, None, &[0; head::H1])
     }
 
     /// `rel`: what relations and pawn pairs add to both perspectives, by colour.
     #[inline(always)]
-    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<[Adds; 2]>) -> i32 {
+    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<[Adds; 2]>, lanes: &[i32; head::H1]) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2252,6 +2277,9 @@ impl<L: Layout> NnueState<L> {
                 // SKIP, the linear output sum) in the same pass.
                 return head::with_scratch(|sc| {
                     sc.n = 0;
+                    if crate::lanes::ON {
+                        sc.lanes = *lanes;
+                    }
                     if crate::rel::ON {
                         sc.rel = rel.map_or([Adds::ZERO; 2], |r| [r[stm as usize], r[1 - stm as usize]]);
                     }
@@ -2271,11 +2299,11 @@ impl<L: Layout> NnueState<L> {
         self.materialise();
         let accs = &mut *self.accs.borrow_mut();
         match rel {
-            None => evaluate_acc(net, &accs[self.top], stm, pieces),
+            None => evaluate_acc_with(net, &accs[self.top], stm, pieces, lanes),
             Some(r) => {
                 let acc = &mut accs[self.top];
                 [0, 1].map(|p| r[p].to(&mut acc.v[p], false));
-                let e = evaluate_acc(net, acc, stm, pieces);
+                let e = evaluate_acc_with(net, acc, stm, pieces, lanes);
                 [0, 1].map(|p| r[p].to(&mut acc.v[p], true));
                 e
             }
@@ -2588,7 +2616,14 @@ pub(crate) fn bucket(pieces: u32) -> usize {
 }
 
 #[inline(never)]
+#[cfg(test)]
 pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces: u32) -> i32 {
+    evaluate_acc_with(net, acc, stm, pieces, &[0; head::H1])
+}
+
+/// `lanes`: what the lanes add to the head's sums (`crate::lanes`).
+#[inline(always)]
+fn evaluate_acc_with(net: &Network, acc: &Accumulator, stm: Color, pieces: u32, lanes: &[i32; head::H1]) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
         Color::Black => (&acc.v[1], &acc.v[0]),
@@ -2596,7 +2631,7 @@ pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces:
     let b = bucket(pieces);
     if HEAD {
         let sum = if head::SKIP { 0 } else { output_sum(net, b, us, them) };
-        return finish_head(net, b, sum, acc, stm);
+        return finish_head(net, b, sum, acc, stm, lanes);
     }
     finish(net, b, output_sum(net, b, us, them))
 }
@@ -2604,12 +2639,12 @@ pub(crate) fn evaluate_acc(net: &Network, acc: &Accumulator, stm: Color, pieces:
 /// `HEAD`: `finish` plus the deeper head on the accumulators (the one hook
 /// into `src/nnue_head.rs`).
 #[inline(always)]
-fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color) -> i32 {
+fn finish_head(net: &Network, b: usize, sum: i64, acc: &Accumulator, stm: Color, lanes: &[i32; head::H1]) -> i32 {
     let (us, them) = match stm {
         Color::White => (&acc.v[0], &acc.v[1]),
         Color::Black => (&acc.v[1], &acc.v[0]),
     };
-    let h = net.head.as_ref().expect("HEAD net without head").forward(b, us, them);
+    let h = net.head.as_ref().expect("HEAD net without head").forward_with(b, us, them, lanes);
     head::finish(net.out_b[b], net.out_scale[b], sum, h, EVAL_LIMIT)
 }
 

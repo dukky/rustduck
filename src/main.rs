@@ -8,6 +8,7 @@ mod evalcache;
 mod eval_params;
 mod hugebox;
 mod hugemem;
+mod lanes;
 mod movegen;
 mod nnue;
 mod picklist;
@@ -1266,7 +1267,7 @@ impl std::ops::Deref for EmbeddedNet {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
         static PLAIN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        let net = nnue::split_joined(EMBEDDED_NET_FILE).0;
+        let net = nnue::split_joined(lanes::split(EMBEDDED_NET_FILE).0).0;
         match nnue::unpack_i8(net) {
             None => net,
             Some(_) => PLAIN.get_or_init(|| nnue::unpack_i8(net).unwrap().expect("embedded 8-bit net")),

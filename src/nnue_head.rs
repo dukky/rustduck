@@ -79,7 +79,7 @@ const BUCKET_WORDS: usize = H1 * N_IN + H1 + H2 * H1 + H2 + H2 + 1;
 /// i16 words the head adds to the net file.
 pub(crate) const HEAD_WORDS: usize = BUCKET_WORDS * BUCKETS;
 /// z1 = Σ x w / Z1_DIV (x at 65025/512, w at 64).
-const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
+pub(crate) const Z1_DIV: f32 = 65025.0 / 512.0 * 64.0;
 /// L1 neurons that feed L2.
 const KA: usize = if SKIP { H1 - 1 } else { H1 };
 
@@ -260,11 +260,13 @@ pub(crate) struct Scratch {
     pub(crate) n: usize,
     /// What the update adds to the accumulators' lanes before their activation, side to move first (`crate::rel`).
     pub(crate) rel: [Adds; 2],
+    /// What the lanes add to the head's sums (`crate::lanes`).
+    pub(crate) lanes: [i32; H1],
 }
 
 impl Scratch {
     pub(crate) const fn new() -> Self {
-        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, rel: [Adds::ZERO; 2] }
+        Scratch { x: Input::new([0; N_IN]), nnz: [0; NNZ_BUF], n: 0, rel: [Adds::ZERO; 2], lanes: [0; H1] }
     }
 }
 
@@ -364,14 +366,21 @@ impl HeadNet {
 
     /// The head's output for bucket `b`, in trainer units (1.0 = 400 cp).
     #[inline]
+    #[allow(dead_code)] // tests
     pub(crate) fn forward(&self, b: usize, us: &[i16; H], them: &[i16; H]) -> f32 {
+        self.forward_with(b, us, them, &[0; H1])
+    }
+
+    /// `forward` with `lanes` added to the first layer's sums.
+    #[inline]
+    pub(crate) fn forward_with(&self, b: usize, us: &[i16; H], them: &[i16; H], lanes: &[i32; H1]) -> f32 {
         SCRATCH.with(|s| {
             // SAFETY: the only borrow of this thread's scratch; forward
             // does not re-enter.
             let s = unsafe { &mut *s.get() };
             let n = kernels::activate(us, &mut s.x.0[..HALF], 0, &mut s.nnz, 0);
             let n = kernels::activate(them, &mut s.x.0[HALF..], HALF / 4, &mut s.nnz, n);
-            self.l1_rest(b, &s.x, &mut s.nnz, n)
+            self.l1_rest(b, &s.x, &mut s.nnz, n, lanes)
         })
     }
 
@@ -379,18 +388,19 @@ impl HeadNet {
     #[inline]
     #[allow(dead_code)]
     pub(crate) fn forward_scratch(&self, b: usize, s: &mut Scratch) -> f32 {
-        self.l1_rest(b, &s.x, &mut s.nnz, s.n)
+        self.l1_rest(b, &s.x, &mut s.nnz, s.n, &s.lanes)
     }
 
     /// L1 on `x` (nonzero chunks `nnz[..n]`), then `rest`. On x86 one kernel
     /// per L1 flavour does both, so z1 stays in registers.
     #[inline(always)]
-    fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    fn l1_rest(&self, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, lanes: &[i32; H1]) -> f32 {
         #[cfg(target_arch = "x86_64")]
-        return kernels::l1_rest(self, b, x, nnz, n);
+        return kernels::l1_rest(self, b, x, nnz, n, lanes);
         #[cfg(not(target_arch = "x86_64"))]
         {
-            let z1 = kernels::l1(self, b, x, &nnz[..n]);
+            let mut z1 = kernels::l1(self, b, x, &nnz[..n]);
+            add_lanes(&mut z1, lanes);
             self.rest_fast(b, &z1)
         }
     }
@@ -615,6 +625,15 @@ impl HeadNet {
             out += z[H1 - 1];
         }
         out
+    }
+}
+
+/// What the lanes add to the first layer's sums (`crate::lanes`).
+#[inline(always)]
+#[allow(dead_code)] // x86 adds in its kernels
+fn add_lanes(z1: &mut [i32; H1], lanes: &[i32; H1]) {
+    if crate::lanes::ON {
+        z1.iter_mut().zip(lanes).for_each(|(z, l)| *z += l);
     }
 }
 
@@ -1208,28 +1227,42 @@ pub(crate) mod kernels {
         &nnz[..n.next_multiple_of(K)]
     }
 
+    /// `z1 + lanes`.
+    #[inline(always)]
+    unsafe fn plus(mut z1: [__m256i; NV], lanes: &[i32; H1]) -> [__m256i; NV] {
+        if crate::lanes::ON {
+            for (q, z) in z1.iter_mut().enumerate() {
+                // SAFETY: `H1` = 8 `NV` values; callers enable AVX2.
+                *z = unsafe { _mm256_add_epi32(*z, _mm256_loadu_si256(lanes.as_ptr().add(8 * q) as *const __m256i)) };
+            }
+        }
+        z1
+    }
+
     /// `net.rest(b, &l1(net, b, x, &nnz[..n]))`, one kernel per L1 flavour.
     #[inline(always)]
-    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    pub(crate) fn l1_rest(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, lanes: &[i32; H1]) -> f32 {
         if !avx2() {
-            return net.rest(b, &scalar::l1(net, b, x, &nnz[..n]));
+            let mut z1 = scalar::l1(net, b, x, &nnz[..n]);
+            super::add_lanes(&mut z1, lanes);
+            return net.rest(b, &z1);
         }
         // SAFETY: AVX2 (and, per branch, the VNNI flavour) is available;
         // pw512() == 2 implies AVX512-F, BW and VNNI.
         unsafe {
             if pw512() == 2 {
-                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n));
+                return l1_rest_v3(net, b, x, padded::<F512>(nnz, n), lanes);
             }
             match vnni() {
-                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n)),
-                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n)),
-                _ => l1_rest_v0(net, b, x, nnz, n),
+                1 => l1_rest_v1(net, b, x, padded::<{ in_flight(1) }>(nnz, n), lanes),
+                2 => l1_rest_v2(net, b, x, padded::<{ in_flight(2) }>(nnz, n), lanes),
+                _ => l1_rest_v0(net, b, x, nnz, n, lanes),
             }
         }
     }
 
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize) -> f32 {
+    unsafe fn l1_rest_v0(net: &HeadNet, b: usize, x: &Input, nnz: &mut [u16; NNZ_BUF], n: usize, lanes: &[i32; H1]) -> f32 {
         // SAFETY: AVX2 is enabled.
         unsafe {
             let z1 = match net.merged.get(b) {
@@ -1237,28 +1270,28 @@ pub(crate) mod kernels {
                 Some(Some(m)) => l1_avx2_merged::<2>(&net.w1[BUCKETS + b].0, m, x, padded::<2>(nnz, n)),
                 _ => l1_avx2::<0, 2>(&net.w1[b].0, x, padded::<2>(nnz, n)),
             };
-            net.rest_avx2_v::<false>(b, z1)
+            net.rest_avx2_v::<false>(b, plus(z1, lanes))
         }
     }
 
     #[target_feature(enable = "avx2,avxvnni")]
-    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v1(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], lanes: &[i32; H1]) -> f32 {
         // SAFETY: AVX-VNNI is enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, plus(l1_avx2::<1, { in_flight(1) }>(&net.w1[b].0, x, nnz), lanes)) }
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512vnni,avx512vl")]
-    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v2(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], lanes: &[i32; H1]) -> f32 {
         // SAFETY: AVX512-VNNI + VL are enabled.
-        unsafe { net.rest_avx2_v::<false>(b, l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<false>(b, plus(l1_avx2::<2, { in_flight(2) }>(&net.w1[b].0, x, nnz), lanes)) }
     }
 
     /// `l1_rest` with 512-bit AVX512-VNNI: used where the 512-bit fused
     /// update is (`pw512() == 2`, Zen 5), so the same CPUs.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
-    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16]) -> f32 {
+    unsafe fn l1_rest_v3(net: &HeadNet, b: usize, x: &Input, nnz: &[u16], lanes: &[i32; H1]) -> f32 {
         // SAFETY: AVX512-VNNI (+F, BW) is enabled.
-        unsafe { net.rest_avx2_v::<true>(b, l1_avx512(&net.w1[b].0, x, nnz)) }
+        unsafe { net.rest_avx2_v::<true>(b, plus(l1_avx512(&net.w1[b].0, x, nnz), lanes)) }
     }
 
     /// zmm vectors of a chunk's weights, and chunks per step in `l1_avx512`:
@@ -3559,7 +3592,7 @@ mod permute {
         let t = std::time::Instant::now();
         for _ in 0..reps {
             for (j, s) in scs.iter().enumerate() {
-                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n);
+                f += head.l1_rest(j % BUCKETS, std::hint::black_box(&s.x), &mut s.nnz.clone(), s.n, &[0; H1]);
             }
         }
         eprintln!("l1_rest: {:.1} ns {f}", t.elapsed().as_nanos() as f64 / n);

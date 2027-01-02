@@ -36,8 +36,8 @@ use crate::Piece;
 
 /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
 pub(crate) const EMBEDDED: &[u8] = {
-    let own = include_bytes!("../net/rel.bin");
-    match crate::nnue::split_joined(crate::EMBEDDED_NET_FILE).1 {
+    let own = crate::lanes::split(include_bytes!("../net/rel.bin")).0;
+    match crate::nnue::split_joined(crate::lanes::split(crate::EMBEDDED_NET_FILE).0).1 {
         Some(tail) => {
             assert!(own.is_empty(), "net/nnue.bin holds relation rows and net/rel.bin is not empty");
             tail
@@ -96,7 +96,7 @@ const fn known_len(bytes: usize, cols: usize) -> bool {
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
-fn adler32(parts: [&[u8]; 2]) -> u32 {
+pub(crate) fn adler32(parts: [&[u8]; 2]) -> u32 {
     const M: u32 = 65521;
     let (mut a, mut b) = (1u32, 0u32);
     for part in parts {
