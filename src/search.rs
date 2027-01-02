@@ -2542,45 +2542,32 @@ fn negamax_body(
     } else {
         None
     };
-    // The quiets left hold none that the gate refuses.
+    // The short cut below, and the move-count prune, drop all quiets left at once;
+    // with `keep_need` they leave those to ask about, and must not run twice.
+    // Unless a move is kept, the node goes on exactly as without the rule.
     let mut sifted = false;
+    let mut asked_late = false;
 
     loop {
-        if let (true, false, Some(need)) = (futile_node && idx > 0 && picker.quiets_next(), sifted, keep_need) {
-            // As below, but the moves to ask about stay too.
-            sifted = true;
-            let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
-            let before = picker.bufs.unscored_quiets.len();
-            let mut asks = false;
-            let maps = picker.maps;
-            picker.bufs.unscored_quiets.retain(|&mv| {
-                let m = Some(mv);
-                if keep::gate(board, engine, &maps, key, mv, need, alpha) {
-                    asks = true;
-                    return true;
-                }
-                m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
-            });
-            if !asks {
-                keep_need = None;
-            }
-            let lmp_limit = match depth {
-                1 => engine.search_params.lmp_limit_d1,
-                2 => engine.search_params.lmp_limit_d2,
-                3 => engine.search_params.lmp_limit_d3,
-                _ => usize::MAX,
-            };
-            if picker.bufs.unscored_quiets.len() < before && (best <= -(MATE_SCORE - 1000) || idx < lmp_limit.max(1)) {
-                best = best.max(node_futility);
-            }
-        } else if futile_node && idx > 0 && keep_need.is_none() && picker.quiets_next() {
+        if futile_node && idx > 0 && !sifted && picker.quiets_next() {
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
                 m == killers[0] || m == killers[1] || m == counter_move || m == excluded || ci.gives_check(board, mv)
             };
             if !picker.bufs.unscored_quiets.iter().any(|&mv| special(mv)) {
-                picker.bufs.unscored_quiets.clear();
+                // All are pruned here; those to ask about first stay, and come
+                // to the prunes below with the same searched count.
+                sifted = true;
+                if let Some(need) = keep_need {
+                    let maps = picker.maps;
+                    picker.bufs.unscored_quiets.retain(|&mv| keep::gate(board, engine, &maps, key, mv, need, alpha));
+                    if picker.bufs.unscored_quiets.is_empty() {
+                        keep_need = None;
+                    }
+                } else {
+                    picker.bufs.unscored_quiets.clear();
+                }
                 // As move by move: the move-count prune comes first and
                 // leaves `best` alone, the futility prune raises it.
                 let lmp_limit = match depth {
@@ -2735,8 +2722,8 @@ fn negamax_body(
                 // Killers and the counter move are in the priority bucket.
                 if let (Some(need), Some(se)) = (keep_need, static_eval) {
                     let maps = picker.maps;
-                    if !sifted && crate::tunables::lmp_hist_mul_16() == 0 {
-                        sifted = true;
+                    if !asked_late && crate::tunables::lmp_hist_mul_16() == 0 {
+                        asked_late = true;
                         picker.bufs.quiets.sift(|mv| keep::gate(board, engine, &maps, key, mv, need, alpha));
                     }
                     kept = keep::gate(board, engine, &maps, key, mv, need, alpha)
@@ -2795,12 +2782,22 @@ fn negamax_body(
                 }
                 if !kept && !ci.gives_check(board, mv) {
                     best = best.max(futility_value);
-                    if futile_node && keep_need.is_none() {
+                    if futile_node {
                         futile_node = false;
+                        let maps = picker.maps;
+                        let mut asks = false;
                         picker.retain_quiets(|mv| {
                             let m = Some(mv);
                             m == killers[0] || m == killers[1] || m == counter_move || ci.gives_check(board, mv)
+                                || keep_need.is_some_and(|need| {
+                                    let ask = keep::gate(board, engine, &maps, key, mv, need, alpha);
+                                    asks |= ask;
+                                    ask
+                                })
                         });
+                        if !asks {
+                            keep_need = None;
+                        }
                     }
                     continue;
                 }
