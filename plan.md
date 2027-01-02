@@ -11,6 +11,8 @@ How changes are tested and merged: [`docs/development.md`](docs/development.md).
 **https://rustduck-dash.dev.duk.im**. Update this file whenever work starts, lands or is closed; add dated
 detail to a new log file under `docs/archive/` rather than growing this one.
 
+[Cached neural experts, 2 January](https://github.com/dukky/rustduck/blob/a1922c4f8d6df748055df12f5b0b2f11bba34543/research/cached-experts/README.md) measured one new pawn or minor-piece vector per 5.6 evaluations and ~2% median extra search time with untrained weights. A simple approximation lost most cross-group signal. Next test whether these vectors help the full NNUE against a matched head on fresh openings before spending GPU money.
+
 [Codex audit, 26 December](docs/codex-audit-2026-12-26.md) gives reproductions for the Syzygy clock and UCI readiness bugs, checks the ladder and merge gates, and proposes two speed experiments.
 
 [Single-thread follow-up, 26 December](docs/one-cpu-2026-12-26.md) on 1.1 candidate `0172b9e0` found about 48% of cycles in evaluation on cache misses. The capture-key prototype showed no clear gain. At the next CPU speed pass, split accumulator updates, refreshes and activation on high-material positions before choosing a kernel to change.
