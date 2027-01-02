@@ -57,7 +57,9 @@ const _: () = {
 pub(super) const SLOTS: [usize; ORDER.len()] = {
     let first = if crate::rel::EMBEDDED.is_empty() { 0 } else { crate::rel::COLS / 2 };
     let most = if crate::rel::xray::NEURONS < first { crate::rel::xray::NEURONS } else { first };
-    let ends = [most, first, if crate::rel::EMBEDDED.is_empty() { 0 } else { first + crate::rel::pairs::NEURONS }, ORDER.len()];
+    let paired = if crate::rel::EMBEDDED.is_empty() { 0 } else { first + crate::rel::pairs::NEURONS };
+    // And behind those the few of the facts of pieces.
+    let ends = [most, first, paired, if crate::rel::men::ON { paired + crate::rel::men::NEURONS } else { paired }, ORDER.len()];
     let mut to = [0; ORDER.len()];
     let (mut n, mut k, mut from) = (0, 0, 0);
     while k < ends.len() {

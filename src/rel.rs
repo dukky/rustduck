@@ -254,14 +254,18 @@ impl Extra {
 pub(crate) struct Adds {
     pub(crate) rel: *const Extra,
     pub(crate) pairs: *const pairs::Part,
+    /// Instead of those of the pairs, on the lanes that the facts of pieces feed (nets with them).
+    pub(crate) men: *const men::Block,
 }
 
 impl Adds {
-    pub(crate) const ZERO: Adds = Adds { rel: &Extra::ZERO, pairs: &pairs::Part::ZERO };
+    pub(crate) const ZERO: Adds = Adds { rel: &Extra::ZERO, pairs: &pairs::Part::ZERO, men: &men::Block::ZERO };
 
     #[cfg(test)]
     pub(crate) fn of(rel: &Extra, pairs: &pairs::Part) -> Adds {
-        Adds { rel, pairs }
+        // The block is that of the pairs' own sums here.
+        let block = Box::leak(Box::new(men::Block::of(pairs)));
+        Adds { rel, pairs, men: block }
     }
 
     /// What is added to the lanes from `o` on, if there is anything. `o` is a multiple of 16; a whole vector of 32 lanes
@@ -274,7 +278,10 @@ impl Adds {
         if !pairs::ON {
             return None;
         }
-        pairs::Part::at(o).map(|r| (self.pairs as *const i16).wrapping_add(r))
+        pairs::Part::at(o).map(|r| match men::in_block(r) {
+            Some(i) if men::ON => (self.men as *const i16).wrapping_add(i),
+            _ => (self.pairs as *const i16).wrapping_add(r),
+        })
     }
 
     /// For the x86 kernels, which go through the lanes 64 or 128 at a time (so no part has fewer than 128): `p` such that what is added to each lane `l`
@@ -284,6 +291,8 @@ impl Adds {
     pub(crate) fn step(self, o: usize) -> *const i16 {
         if o < Extra::LANES {
             self.rel as *const i16
+        } else if men::ON && o >= pairs::RIGHT + 128 && o < pairs::RIGHT + 256 {
+            (self.men as *const i16).wrapping_sub(pairs::RIGHT + 128)
         } else if pairs::ON && o < pairs::RIGHT + pairs::Part::LANES {
             (self.pairs as *const i16).wrapping_sub(pairs::RIGHT)
         } else {
@@ -294,7 +303,7 @@ impl Adds {
     /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
     #[inline(always)]
     pub(crate) fn to(self, acc: &mut [i16; H], out: bool) {
-        const N: usize = pairs::Part::LANES / 2;
+        const N: usize = if men::ON { 32 } else { pairs::Part::LANES / 2 };
         for (o, v) in acc.chunks_exact_mut(N).enumerate() {
             let Some(p) = self.at(o * N) else { continue };
             // SAFETY: `N` lanes of a part start at each of these lanes.
@@ -377,7 +386,7 @@ impl Rows {
     pub(crate) fn from_bytes(b: &[u8], net: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         // Rows of a narrow build are not for a wide one, nor the reverse: a file with pawn pairs says so.
         let int = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        if !is_rows(b) || b[4] != 1 || [7, 8, 15 << 4].iter().any(|m| b[5] & m != 0 && b[5] & m != EMBEDDED_NARROW & m) {
+        if !is_rows(b) || b[4] != 1 || [7, 8, 16, 14 << 4].iter().any(|m| b[5] & m != 0 && b[5] & m != EMBEDDED_NARROW & m) {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
@@ -391,7 +400,7 @@ impl Rows {
                 return Err(format!("this engine was built without {what}, which the net has: build it with this net (make EVALFILE=...)"));
             }
         }
-        if has.xray && b[5] >> 4 != EMBEDDED_NARROW >> 4 {
+        if has.xray && b[5] >> 5 != EMBEDDED_NARROW >> 5 {
             return Err("inputs through a blocker on another number of columns than this engine was built for: build it with this net (make EVALFILE=...)".into());
         }
         if has.pairs > 0 && pairs::ON && b[5] & 7 != EMBEDDED_NARROW & 7 || has.files && b[5] & 8 != EMBEDDED_NARROW & 8 {
@@ -779,16 +788,15 @@ struct Seen {
     /// Whether each perspective's king is on files e-h.
     mirror: [bool; 2],
     hot: hot::Facts,
-    men: men::Bits,
     /// Bishops, rooks and queens, for the same nets.
     sliders: u64,
 }
 
 // The facts of files fit where there was padding; builds without inputs through a blocker do not pay for them.
-const _: () = assert!(hot::SETS > 1 || men::ON || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
+const _: () = assert!(hot::SETS > 1 || std::mem::size_of::<Seen>() == if xray::ON { 1152 } else { 640 });
 
 impl Seen {
-    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, men: men::NONE, sliders: 0 };
+    const EMPTY: Seen = Seen { att: [0; 64], ext: xray::NONE, codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2], hot: hot::Facts::EMPTY, sliders: 0 };
 }
 
 /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
@@ -798,12 +806,10 @@ struct Ply {
     sum: [Extra; 2],
     seen: [Seen; 2],
     last: usize,
-    /// Those of the facts of pieces.
-    men: men::Sums,
 }
 
 impl Ply {
-    const EMPTY: Ply = Ply { sum: [Extra::ZERO; 2], seen: [Seen::EMPTY; 2], last: 0, men: men::ZERO };
+    const EMPTY: Ply = Ply { sum: [Extra::ZERO; 2], seen: [Seen::EMPTY; 2], last: 0 };
 
     #[inline(always)]
     fn last(&self) -> &Seen {
@@ -837,13 +843,16 @@ pub(crate) struct State {
     /// `[perspective][king on files e-h]`: the last position the side was rebuilt for, and its sums.
     entries: Box<[[(Extra, Seen); 2]; 2]>,
     lists: Box<Lists>,
-    /// The pawns' sums and those of the facts of pieces together, for the position evaluated last.
-    free: Box<men::Sums>,
+    /// The pawns' sums and the facts of pieces together, on the lanes that these feed, for the position evaluated last.
+    men: Box<[men::Block; 2]>,
+    /// Its squares attacked, by code of the attacker, and its ply, for `maps`.
+    hit: [u64; 16],
+    hit_top: usize,
 }
 
 impl Clone for State {
     fn clone(&self) -> Self {
-        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new(), free: self.free.clone() }
+        State { plies: self.plies.clone(), entries: self.entries.clone(), lists: Lists::new(), men: self.men.clone(), hit: [0; 16], hit_top: usize::MAX }
     }
 }
 
@@ -855,7 +864,9 @@ impl State {
             plies: unsafe { HugeBuf::zeroed(0) },
             entries: Box::new([[(Extra::ZERO, Seen::EMPTY); 2]; 2]),
             lists: Lists::new(),
-            free: Box::new(men::ZERO),
+            men: Box::new([men::Block::ZERO; 2]),
+            hit: [0; 16],
+            hit_top: usize::MAX,
         };
         if used {
             s.grow(8);
@@ -878,21 +889,30 @@ impl State {
         &self.plies[top].sum
     }
 
-    /// What the free columns get at ply `top`: the pawns' sums `pawns`, with those of the facts of pieces if the net has
-    /// them. They stay until the next call.
+    /// What the lanes that the facts of pieces feed get at ply `top`, whose board is `b`, once `update` has worked it out:
+    /// those facts and the pawns' sums `pawns`. They stay until the next call.
     #[inline(always)]
-    pub(crate) fn free(&mut self, top: usize, pawns: [*const pairs::Part; 2]) -> [*const pairs::Part; 2] {
-        if !men::ON {
-            return pawns;
+    pub(crate) fn pieces(&mut self, rows: &Rows, b: &BoardBB, top: usize, pawns: [*const pairs::Part; 2]) -> [*const men::Block; 2] {
+        if let (true, Some(t)) = (men::ON, &rows.men) {
+            t.blocks(b, self.plies[top].last(), pawns, &mut self.men, &mut self.hit);
+            self.hit_top = top;
+        } else if men::ON {
+            // A net without them in a build that knows them.
+            men::alone(pawns, &mut self.men);
         }
-        men::both(pawns, &self.plies[top].men, &mut self.free);
-        let p = self.free.as_ptr();
+        let p = self.men.as_ptr();
         [p, p.wrapping_add(1)]
     }
 
     /// `movegen::threat_maps` for colour `by` of ply `top`, whose board is `b`, once `update` has worked it out.
     #[inline(always)]
     pub(crate) fn maps(&self, b: &BoardBB, top: usize, by: usize) -> ThreatMaps {
+        // Each position worked out is evaluated at once, so the last one evaluated on this ply is the one asked for.
+        if men::ON && men::SHARE && self.hit_top == top {
+            let h: &[u64; 8] = self.hit[by * 8..][..8].try_into().unwrap();
+            let minor = h[0] | h[1] | h[2];
+            return ThreatMaps { pawn: h[0], minor, rook: minor | h[3], all: minor | h[3] | h[4] | h[5] };
+        }
         let (att, p) = (&self.plies[top].last().att, &b.pieces[by]);
         let union = |mut x: u64| {
             let mut m = 0;
@@ -948,10 +968,6 @@ impl State {
             if hot::JOINED {
                 hot::join(old, new, l);
             }
-        }
-        if let (true, Some(t)) = (men::ON, &rows.men) {
-            men::facts(b, new);
-            unsafe { t.step(&old.men, &new.men, &raw const (*from).men, &raw mut (*ply).men) };
         }
         let same = [0, 1].map(|p| old.mirror[p] == mirror[p]);
         if same != [false; 2] {

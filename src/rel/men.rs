@@ -1,21 +1,22 @@
-//! Facts of pieces (nets trained with `--hot files,king,mob,loose --hot-side right`, docs/cheap-inputs-2027-01-01.md):
-//! 392 rows behind the 72 facts of files, on the same free columns (`pairs::FACTS`).
+//! Facts of pieces (nets trained with `--hot files,king,mob,loose --hot-side right --piece-cols 32`, docs/piece-facts.md):
+//! 392 rows behind the 72 facts of files, on the 32 free columns of each half next to those of the pawn pairs.
 //!
 //! - 76 of the kings, 38 each: how many squares round it the enemy attacks (0 to 8); how many of these no other man of its
 //!   side covers; half the squares a queen on its place would reach among pawns only (up to 15); a safe check by a
 //!   knight, bishop, rook or queen.
 //! - 256 of mobility: for each knight, bishop, rook and queen the squares it attacks, without its own side's men and those
-//!   that enemy pawns attack; by side, kind and number, at most three of a kind with the same number.
+//!   that enemy pawns attack; by side, kind and number.
 //! - 60 of loose pieces: by side and kind how many (1, 2, 3 or more) are attacked and not covered, or attacked by a
 //!   lesser man.
 //!
-//! None of them names a square, so a king that crosses the middle changes nothing. They come from the attack sets that the
-//! relations hold. A position's facts are bits; the rows of those that went and came turn the sums of the position it
-//! is worked out from into its own.
+//! None of them names a square. They are added afresh at each evaluation, from the attack sets that the relations hold:
+//! nothing is kept from ply to ply, and nothing is looked for. Facts that go together have one entry for all their
+//! combinations, and an entry holds what both sides add, so there are as many entries as pieces and 14 more, whatever
+//! the facts are, and no branch depends on them.
 
 use super::pairs::{self, Part};
-use super::{hot, place, sum, Extra, Found, Line, Seen, COLS, NOT_A, NOT_H, WORDS};
-use crate::bitboard::{bishop_attacks, king_attacks, knight_attacks, rook_attacks, BoardBB};
+use super::{hot, Seen, COLS, NOT_A, NOT_H};
+use crate::bitboard::{king_attacks, knight_attacks, lines_apart, BoardBB};
 use crate::hugemem::HugeBuf;
 use crate::nnue::head::lane;
 use crate::nnue::H;
@@ -27,180 +28,281 @@ const MOB: usize = 256;
 const LOOSE: usize = 60;
 /// Whether the embedded net has them.
 pub(crate) const ON: bool = super::HAS.pieces;
-const _: () = assert!(!ON || pairs::FACTS, "net/rel.bin: facts of pieces go with the facts of files behind narrow pawn pairs");
+/// The mark in the header's byte of column numbers.
+pub(super) const MARK: u8 = 16;
+const _: () = assert!(!ON || pairs::FACTS && pairs::NEURONS == 64 && super::EMBEDDED_NARROW & MARK != 0, "net/rel.bin: facts of pieces go with facts of files behind pawn pairs on 64 columns, and on 32 themselves");
 
-/// Two words of kings, one of loose pieces, and three times four of mobility: bit `n` of half `g & 1` of word `g / 2`, `g` a
-/// side and kind, says in the first four that at least one such piece reaches `n` squares, then at least two, three.
-const N: usize = 15;
-const PLANES: usize = 3;
-pub(super) type Bits = [u64; if ON { N } else { 0 }];
-pub(super) const NONE: Bits = [0; if ON { N } else { 0 }];
-/// The sums of a ply.
-pub(super) type Sums = [Part; if ON { 2 } else { 0 }];
-pub(super) const ZERO: Sums = [Part::ZERO; if ON { 2 } else { 0 }];
+/// For prices only (`MEN_PART`, with rows of zeros): 1 the pawns' lanes copied alone, 2 also the facts of mobility and the sets
+/// attacked, 3 also those of kings, 4 also of loose pieces, each worked out but not added; 5 all but the sharing with
+/// `State::maps`; without it all.
+const PART: u8 = match option_env!("MEN_PART") { Some(s) => s.as_bytes()[0] - b'0', None => 9 };
+pub(super) const SHARE: bool = PART > 5;
 
-/// The row of bit `i` of word `w` for perspective `p`.
-const fn row_of(p: usize, w: usize, i: usize) -> usize {
-    match w {
-        0 | 1 => if i < KING / 2 { (w ^ p) * (KING / 2) + i } else { usize::MAX },
-        2 => if i < LOOSE { KING + MOB + (i / 30 ^ p) * 30 + i % 30 } else { usize::MAX },
-        _ => KING + ((w - 3) % 4 / 2 ^ p) * 128 + (w - 3) % 2 * 64 + i,
+/// Neurons of a half that they feed, behind the pairs', and lanes of a sum.
+pub(crate) const NEURONS: usize = 32;
+const LANES: usize = 2 * NEURONS;
+/// Lanes of a `Block`: on x86 the kernels take 128 at a time, so the pawns' next 64 come along.
+const STEP: usize = if cfg!(target_arch = "x86_64") { 128 } else { LANES };
+/// The pawns' sums and those of the facts of pieces on the lanes of one perspective that these feed.
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+pub(crate) struct Block([i16; if ON { STEP } else { 0 }]);
+impl Block {
+    pub(crate) const ZERO: Block = Block([0; if ON { STEP } else { 0 }]);
+
+    #[cfg(test)]
+    pub(crate) fn of(part: &Part) -> Block {
+        let mut b = Block::ZERO;
+        if ON {
+            part.0.iter().enumerate().for_each(|(l, x)| if let Some(i) = in_block(l) { b.0[i] = *x });
+        }
+        b
     }
 }
-/// The bytes the rows start at.
-static ROW: [[u32; 64 * N]; 2] = {
-    let mut t = [[0; 64 * N]; 2];
-    let mut b = 0;
-    while b < 64 * N {
-        let r = row_of(0, b / 64, b % 64);
-        if r < ROWS {
-            t[0][b] = (r * COLS) as u32;
-            t[1][b] = (row_of(1, b / 64, b % 64) * COLS) as u32;
-        }
-        b += 1;
-    }
-    t
-};
 
-/// Works out `s.men` from the board and `s.att`.
+/// Where lane `l` of a `Part` is in a `Block`, if it is there.
 #[inline(always)]
-pub(super) fn facts(b: &BoardBB, s: &mut Seen) {
-    if !ON {
-        return;
-    }
-    let p = &b.pieces;
-    let pawn = [(p[0][0] << 7) & NOT_H | (p[0][0] << 9) & NOT_A, (p[1][0] >> 9) & NOT_H | (p[1][0] >> 7) & NOT_A];
-    let (occ, pawns) = (b.occ[0] | b.occ[1], p[0][0] | p[1][0]);
-    let king = [0, 1].map(|c| p[c][5].trailing_zeros() as usize & 63);
-    // Squares attacked, by side and kind.
-    let mut hit = [[0u64; 6]; 2];
-    let mut counts = [[0u32; PLANES]; 8];
-    for c in 0..2 {
-        let free = !b.occ[c] & !pawn[1 - c];
-        (hit[c][0], hit[c][5]) = (pawn[c], king_attacks(king[c]));
-        for k in 1..5 {
-            let (mut x, mut all, mut planes) = (p[c][k], 0, [0u32; PLANES]);
-            while x != 0 {
-                let a = s.att[x.trailing_zeros() as usize];
-                x &= x - 1;
-                all |= a;
-                let n = 1u32 << (a & free).count_ones();
-                planes[2] |= planes[1] & n;
-                planes[1] |= planes[0] & n;
-                planes[0] |= n;
-            }
-            (hit[c][k], counts[c * 4 + k - 1]) = (all, planes);
-        }
-    }
-    let men = [0, 1].map(|c| hit[c][1] | hit[c][2] | hit[c][3] | hit[c][4]);
-    let all = [0, 1].map(|c| men[c] | hit[c][0] | hit[c][5]);
-    let mut loose = 0u64;
-    for c in 0..2 {
-        let (k, foe) = (king[c], &hit[1 - c]);
-        let ring = hit[c][5] & all[1 - c];
-        let weak = ring & !men[c] & !hit[c][0];
-        let open = (bishop_attacks(k, pawns) | rook_attacks(k, pawns)).count_ones() / 2;
-        let (d, r) = (bishop_attacks(k, occ), rook_attacks(k, occ));
-        // Squares from which the enemy gives check, that he reaches and we do not cover.
-        let safe = !all[c] & !b.occ[1 - c];
-        let checks = [knight_attacks(k) & foe[1], d & foe[2], r & foe[3], (d | r) & foe[4]];
-        let checks = checks.iter().enumerate().fold(0, |w, (i, m)| w | ((m & safe != 0) as u64) << i);
-        s.men[c] = 1 << ring.count_ones() | 1 << (9 + weak.count_ones()) | 1 << (18 + open.min(15)) | checks << 34;
-        let (bare, minor) = (all[1 - c] & !all[c], foe[0] | foe[1] | foe[2]);
-        for (k, lesser) in [0, foe[0], foe[0], minor, minor | foe[3]].into_iter().enumerate() {
-            for (i, m) in [bare, lesser].into_iter().enumerate() {
-                let n = (p[c][k] & m).count_ones().min(3);
-                loose |= (1u64 << n >> 1) << (((c * 5 + k) * 2 + i) * 3);
-            }
-        }
-    }
-    s.men[2] = loose;
-    for plane in 0..PLANES {
-        for w in 0..4 {
-            s.men[3 + 4 * plane + w] = counts[2 * w][plane] as u64 | (counts[2 * w + 1][plane] as u64) << 32;
-        }
+pub(crate) const fn in_block(l: usize) -> Option<usize> {
+    const FROM: usize = pairs::NEURONS;
+    if cfg!(target_arch = "x86_64") {
+        if l >= 2 * FROM && l < 2 * FROM + STEP { Some(l - 2 * FROM) } else { None }
+    } else if l % (COLS / 2) >= FROM && l % (COLS / 2) < FROM + NEURONS {
+        Some(l / (COLS / 2) * NEURONS + l % (COLS / 2) - FROM)
+    } else {
+        None
     }
 }
 
-/// The rows, `COLS` bytes each, for the lanes of a `Part` in order, each at its `place`.
+/// What one entry adds: to white's sums, then to black's.
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+struct Entry([[i16; LANES]; 2]);
+
+// The entries: 32 for each code of a piece (`Codes`), by the number of squares; then by side for the king's squares
+// attacked and uncovered, for its open lines and checks, and by side and kind for its loose pieces.
+const KINGS: usize = 16 * 32;
+const OPEN: usize = KINGS + 2 * 81;
+const LOST: usize = OPEN + 2 * 256;
+const ENTRIES: usize = LOST + 2 * 5 * 16;
+
 #[derive(Clone)]
-pub(crate) struct Table(HugeBuf<Line>);
+pub(crate) struct Table {
+    e: HugeBuf<Entry>,
+    /// The file's rows by lane of a `Part`.
+    #[cfg(test)]
+    raw: Vec<[i16; COLS]>,
+}
 
 impl Table {
     /// `b`: the file's rows. `slot(q)`: the place of the file's pair `q` of neurons in the engine's order.
     pub(super) fn from_bytes(b: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
         assert_eq!(b.len(), ROWS * COLS);
-        let to: Vec<usize> = (0..COLS).map(|j| {
-            let l = lane(j / (COLS / 2) * (H / 2) + slot(COLS / 2 + j % (COLS / 2)));
-            Part::at(l).map(place).ok_or("the neuron order takes a free column out of its half's second")
-        }).collect::<Result<_, _>>()?;
+        let mut raw = vec![[0i16; COLS]; ROWS];
+        for (j, x) in (0..COLS).map(|j| (j, lane(j / (COLS / 2) * (H / 2) + slot(COLS / 2 + j % (COLS / 2))))) {
+            let l = Part::at(x).ok_or("the neuron order takes a free column out of its half's second")?;
+            for (raw, src) in raw.iter_mut().zip(b.chunks_exact(COLS)) {
+                raw[l] = src[j] as i8 as i16;
+                if src[j] as i8 == i8::MIN || src[j] != 0 && !(pairs::NEURONS..pairs::NEURONS + NEURONS).contains(&(j % (COLS / 2))) {
+                    return Err("facts of pieces: a value beyond -127 to 127, or in a column that they do not feed".into());
+                }
+                if src[j] != 0 && in_block(l).is_none_or(|i| i >= LANES) {
+                    return Err("the neuron order takes a column of the facts of pieces out of its place".into());
+                }
+            }
+        }
         // SAFETY: all-zero is valid.
-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(ROWS * COLS / 64) };
-        for (row, src) in w.chunks_exact_mut(COLS / 64).zip(b.chunks_exact(COLS)) {
-            for (j, (&x, &p)) in src.iter().zip(&to).enumerate() {
-                if x as i8 == i8::MIN || x != 0 && j % (COLS / 2) < pairs::NEURONS {
-                    return Err("facts of pieces: a value beyond -127 to 127, or in a column of the pawn pairs".into());
+        let mut e = unsafe { crate::nnue::head::hot_table::<Entry>(ENTRIES) };
+        // Entry `i`: the sum of some facts of side `c`, by their numbers as an own man's.
+        let mut put = |i: usize, c: usize, facts: &[usize]| {
+            for (p, to) in e[i].0.iter_mut().enumerate() {
+                for &f in facts {
+                    let other = if f < KING { KING / 2 } else if f < KING + MOB { MOB / 2 } else { LOOSE / 2 };
+                    let row = &raw[f + (c ^ p) * other];
+                    (0..COLS).filter_map(|l| in_block(l).filter(|&i| i < LANES).map(|i| (l, i))).for_each(|(l, i)| to[i] += row[l]);
                 }
-                row[p / 64].0[p % 64] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+            }
+        };
+        for c in 0..2 {
+            for (k, n) in (0..4).flat_map(|k| (0..32).map(move |n| (k, n))) {
+                put((c * 8 + k + 1) * 32 + n, c, &[KING + k * 32 + n]);
+            }
+            for (ring, weak) in (0..9).flat_map(|r| (0..9).map(move |w| (r, w))) {
+                put(KINGS + c * 81 + ring * 9 + weak, c, &[ring, 9 + weak]);
+            }
+            for (open, checks) in (0..16).flat_map(|o| (0..16).map(move |k| (o, k))) {
+                let on: Vec<usize> = std::iter::once(18 + open).chain((0..4).filter(|i| checks >> i & 1 == 1).map(|i| 34 + i)).collect();
+                put(OPEN + c * 256 + open * 16 + checks, c, &on);
+            }
+            for (k, bare, hit) in (0..5).flat_map(|k| (0..16).map(move |x| (k, x / 4, x % 4))) {
+                let on: Vec<usize> = [(0, bare), (1, hit)].into_iter().filter(|x| x.1 > 0).map(|(i, n)| KING + MOB + (k * 2 + i) * 3 + n - 1).collect();
+                put(LOST + (c * 5 + k) * 16 + bare * 4 + hit, c, &on);
             }
         }
-        Ok(Table(w))
+        Ok(Table { e, #[cfg(test)] raw })
     }
 
-    /// `to`, the sums of `new`, from `from`, those of `old`, for both sides.
-    ///
-    /// # Safety
-    /// Both are valid; they may be the same.
+    /// The blocks of both sides for the board `b`, whose attack sets and codes are in `s`: the pawns' sums `pawns` and all
+    /// facts of pieces. `hit`: the squares attacked, by code of the attacker, pawns and kings included.
     #[inline(always)]
-    pub(super) unsafe fn step(&self, old: &Bits, new: &Bits, from: *const Sums, to: *mut Sums) {
-        const MOST: usize = 2 * (4 + 4 + 20) + 2 * 32;
-        // By side, those to subtract and those to add.
-        let mut list = [[[0u32; MOST]; 2]; 2];
-        let mut n = [0usize; 2];
-        for (w, (&a, &b)) in old.iter().zip(new).enumerate() {
-            let mut x = a ^ b;
-            while x != 0 {
-                let i = x.trailing_zeros() as usize;
-                x &= x - 1;
-                let came = (b >> i & 1) as usize;
-                for side in 0..2 {
-                    list[side][came][n[came]] = ROW[side][w * 64 + i];
-                }
-                n[came] += 1;
+    pub(super) fn blocks(&self, b: &BoardBB, s: &Seen, pawns: [*const Part; 2], out: &mut [Block; 2], hit: &mut [u64; 16]) {
+        if !ON {
+            return;
+        }
+        let p = &b.pieces;
+        let pawn = [(p[0][0] << 7) & NOT_H | (p[0][0] << 9) & NOT_A, (p[1][0] >> 9) & NOT_H | (p[1][0] >> 7) & NOT_A];
+        let king = [0, 1].map(|c| p[c][5].trailing_zeros() as usize & 63);
+        let free = [!b.occ[0] & !pawn[1], !b.occ[1] & !pawn[0]];
+        *hit = [0; 16];
+        let e = self.e.as_ptr();
+        let mut sum = Sum::zero();
+        if PART == 1 {
+            // SAFETY: as below.
+            return unsafe { sum.with(pawns, out) };
+        }
+        let mut x = s.victims & !(p[0][0] | p[1][0]);
+        while x != 0 {
+            let q = x.trailing_zeros() as usize;
+            x &= x - 1;
+            let (code, a) = (s.codes[q] as usize & 15, s.att[q]);
+            hit[code] |= a;
+            // SAFETY (here and below): an entry of the table, by the numbers above; a set has at most 27 squares.
+            put(&mut sum, unsafe { &*e.add(code * 32 + (a & free[code >> 3]).count_ones() as usize) });
+        }
+        for c in 0..2 {
+            (hit[c * 8], hit[c * 8 + 5]) = (pawn[c], king_attacks(king[c]));
+        }
+        let men = [0, 8].map(|c| hit[c + 1] | hit[c + 2] | hit[c + 3] | hit[c + 4]);
+        let all = [0, 1].map(|c| men[c] | pawn[c] | hit[c * 8 + 5]);
+        if PART == 2 {
+            std::hint::black_box(&hit);
+            // SAFETY: as below.
+            return unsafe { sum.with(pawns, out) };
+        }
+        for c in 0..2 {
+            let (k, foe) = (king[c], (1 - c) * 8);
+            let ring = hit[c * 8 + 5] & all[1 - c];
+            let weak = ring & !men[c] & !pawn[c];
+            put(&mut sum, unsafe { &*e.add(KINGS + c * 81 + ring.count_ones() as usize * 9 + weak.count_ones() as usize) });
+            let (d, r) = lines_apart(k, p[0][0] | p[1][0]);
+            let open = ((d | r).count_ones() as usize / 2).min(15);
+            // Squares from which the enemy gives check, that he reaches and we do not cover.
+            let (d, r) = lines_apart(k, b.occ[0] | b.occ[1]);
+            let safe = !all[c] & !b.occ[1 - c];
+            let on = |m: u64| (m & safe != 0) as usize;
+            let checks = on(knight_attacks(k) & hit[foe + 1]) | on(d & hit[foe + 2]) << 1 | on(r & hit[foe + 3]) << 2 | on((d | r) & hit[foe + 4]) << 3;
+            put(&mut sum, unsafe { &*e.add(OPEN + c * 256 + open * 16 + checks) });
+            if PART == 3 {
+                continue;
+            }
+            let bare = all[1 - c] & !all[c];
+            let minor = pawn[1 - c] | hit[foe + 1] | hit[foe + 2];
+            for (k, lesser) in [0, pawn[1 - c], pawn[1 - c], minor, minor | hit[foe + 3]].into_iter().enumerate() {
+                let n = |m: u64| (p[c][k] & m).count_ones().min(3) as usize;
+                put(&mut sum, unsafe { &*e.add(LOST + (c * 5 + k) * 16 + n(bare) * 4 + n(lesser)) });
             }
         }
-        for side in 0..2 {
-            let [subs, adds] = &list[side];
-            // SAFETY: per the caller; rows of `COLS` bytes, as many lanes as a `Part` has with facts.
-            unsafe { sum::<COLS>(self.0.as_ptr() as *const u8, (from as *const Part).add(side) as *const i16, (to as *mut Part).add(side) as *mut i16, Found { subs: &subs[..n[0]], adds: &adds[..n[1]] }) };
-        }
-    }
-}
-
-/// `a + b`, for both sides: what the free columns get.
-#[inline(always)]
-pub(super) fn both(a: [*const Part; 2], b: &Sums, to: &mut Sums) {
-    for side in 0..b.len() {
         // SAFETY: the pawns' sums, which stay as they are during an evaluation (`pairs::Cache::sums`).
-        let a = unsafe { &*a[side] };
-        for ((t, x), y) in to[side].0.iter_mut().zip(&a.0).zip(&b[side].0) {
-            *t = x.wrapping_add(*y);
+        unsafe { sum.with(pawns, out) };
+    }
+}
+
+/// The pawns' sums alone.
+#[cold]
+pub(super) fn alone(pawns: [*const Part; 2], out: &mut [Block; 2]) {
+    // SAFETY: the pawns' sums, which stay as they are during an evaluation (`pairs::Cache::sums`).
+    unsafe { Sum::zero().with(pawns, out) }
+}
+
+/// Adds an entry; or only works out which, for prices.
+#[inline(always)]
+fn put(sum: &mut Sum, e: &Entry) {
+    if PART < 5 {
+        std::hint::black_box(e as *const Entry);
+    } else {
+        sum.add(e);
+    }
+}
+
+/// Both sides' sums of entries, in registers.
+#[cfg(target_feature = "avx2")]
+#[derive(Clone, Copy)]
+struct Sum([std::arch::x86_64::__m256i; 8]);
+#[cfg(target_feature = "avx2")]
+impl Sum {
+    #[inline(always)]
+    fn zero() -> Self {
+        // SAFETY: AVX2 is enabled for the whole build.
+        Sum(unsafe { [std::arch::x86_64::_mm256_setzero_si256(); 8] })
+    }
+    #[inline(always)]
+    fn add(&mut self, e: &Entry) {
+        use std::arch::x86_64::*;
+        let p = e as *const Entry as *const __m256i;
+        for (i, v) in self.0.iter_mut().enumerate() {
+            // SAFETY: AVX2 as above; an entry is eight aligned vectors.
+            *v = unsafe { _mm256_add_epi16(*v, _mm256_load_si256(p.add(i))) };
+        }
+    }
+    /// # Safety
+    /// `pawns` are valid.
+    #[inline(always)]
+    unsafe fn with(self, pawns: [*const Part; 2], out: &mut [Block; 2]) {
+        use std::arch::x86_64::*;
+        for side in 0..2 {
+            let (from, to) = ((pawns[side] as *const i16).wrapping_add(2 * pairs::NEURONS) as *const __m256i, out[side].0.as_mut_ptr() as *mut __m256i);
+            for i in 0..STEP / 16 {
+                // SAFETY: both are aligned to 64 bytes and as long.
+                unsafe {
+                    let v = _mm256_load_si256(from.add(i));
+                    _mm256_store_si256(to.add(i), if i < 4 { _mm256_add_epi16(v, self.0[side * 4 + i]) } else { v });
+                }
+            }
+        }
+    }
+}
+#[cfg(not(target_feature = "avx2"))]
+#[derive(Clone, Copy)]
+struct Sum(Entry);
+#[cfg(not(target_feature = "avx2"))]
+impl Sum {
+    #[inline(always)]
+    fn zero() -> Self {
+        Sum(Entry([[0; LANES]; 2]))
+    }
+    #[inline(always)]
+    fn add(&mut self, e: &Entry) {
+        for (a, b) in self.0.0.as_flattened_mut().iter_mut().zip(e.0.as_flattened()) {
+            *a = a.wrapping_add(*b);
+        }
+    }
+    /// # Safety
+    /// `pawns` are valid.
+    #[inline(always)]
+    unsafe fn with(self, pawns: [*const Part; 2], out: &mut [Block; 2]) {
+        for side in 0..2 {
+            // SAFETY: per the caller.
+            let from = unsafe { &(*pawns[side]).0 };
+            for l in (0..from.len()).step_by(16) {
+                let Some(i) = in_block(l) else { continue };
+                for j in 0..16 {
+                    out[side].0[i + j] = from[l + j].wrapping_add(if i < LANES { self.0.0[side][i + j] } else { 0 });
+                }
+            }
         }
     }
 }
 
-/// Both sides' sums from nothing, with the facts worked out piece by piece and square by square.
+/// `pawns` with the facts of pieces of `b`, if the net has them, worked out piece by piece and square by square.
 #[cfg(test)]
-pub(crate) fn from_scratch(rows: &Table, b: &crate::Board) -> Sums {
-    let mut out = ZERO;
-    for (p, out) in out.iter_mut().enumerate() {
-        for r in rows_of(b, p) {
-            let src = *out;
-            // SAFETY: two valid sums.
-            unsafe { super::sum_plain::<COLS>(rows.0.as_ptr() as *const u8, src.0.as_ptr(), out.0.as_mut_ptr(), Found { subs: &[], adds: &[(r * COLS) as u32] }) };
+pub(crate) fn with(mut pawns: [Part; 2], rows: &super::Rows, b: &crate::Board) -> [Part; 2] {
+    if let Some(t) = &rows.men {
+        for (p, x) in pawns.iter_mut().enumerate() {
+            for r in rows_of(b, p) {
+                x.0.iter_mut().zip(&t.raw[r]).for_each(|(x, y)| *x = x.wrapping_add(*y));
+            }
         }
     }
-    out
+    pawns
 }
 
 /// No more than this can the facts of pieces add to a column, `w(r)` the value of row `r` there: of each group that excludes
@@ -213,17 +315,6 @@ pub(crate) fn most(w: impl Fn(usize) -> i32) -> i32 {
         top(k..k + 9) + top(k + 9..k + 18) + top(k + 18..k + 34) + (k + 34..k + 38).map(|r| w(r).max(0)).sum::<i32>()
             + 15 * top(m..m + 128).max(0) + (0..10).map(|i| top(l + 3 * i..l + 3 * i + 3).max(0)).sum::<i32>()
     }).sum()
-}
-
-/// `pawns` with the facts of pieces of `b`, if the net has them.
-#[cfg(test)]
-pub(crate) fn with(mut pawns: [Part; 2], rows: &super::Rows, b: &crate::Board) -> [Part; 2] {
-    if let Some(t) = &rows.men {
-        for (x, y) in pawns.iter_mut().zip(&from_scratch(t, b)) {
-            x.0.iter_mut().zip(&y.0).for_each(|(x, y)| *x = x.wrapping_add(*y));
-        }
-    }
-    pawns
 }
 
 /// The rows of `b` for perspective `p`, by the words of this module's head.
@@ -282,10 +373,7 @@ pub(crate) fn rows_of(b: &crate::Board, p: usize) -> Vec<usize> {
             }
         } else if k > 0 {
             let n = reach(c, k, s, &any).into_iter().filter(|&t| at(t).is_none_or(|x| x.0 != c) && !on(t, 1 - c, &[0])).count();
-            let row = KING + side * 128 + (k - 1) * 32 + n;
-            if v.iter().filter(|x| **x == row).count() < 3 {
-                v.push(row);
-            }
+            v.push(KING + side * 128 + (k - 1) * 32 + n);
         }
     }
     for c in 0..2 {
@@ -302,22 +390,4 @@ pub(crate) fn rows_of(b: &crate::Board, p: usize) -> Vec<usize> {
         }
     }
     v
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each bit has its row, each row of kings and loose pieces one bit, each of mobility three; both sides use all.
-    #[test]
-    fn rows_are_apart() {
-        for p in 0..2 {
-            let mut times = vec![0; ROWS];
-            (0..64 * N).map(|b| row_of(p, b / 64, b % 64)).filter(|r| *r < ROWS).for_each(|r| times[r] += 1);
-            for (r, n) in times.into_iter().enumerate() {
-                assert_eq!(n, if (KING..KING + MOB).contains(&r) { PLANES } else { 1 }, "{r}");
-            }
-        }
-        let _ = (hot::FILES, std::mem::size_of::<Extra>());
-    }
 }

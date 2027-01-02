@@ -47,6 +47,8 @@ DIRECT_BYTES = 2 * 16 * 2 * PAIR_ROWS["near"]
 # In the header's byte of column numbers: the facts of files lie on the columns that relations and pairs leave (--hot-side
 # right), not on the relations'. Their number does not show it, and an engine that took the wrong side would play on.
 FILES_BEHIND = 8
+# The facts of pieces feed only the 32 columns of each half next to the pairs' (--piece-cols 32).
+PIECES_NARROW = 16
 REL_HEADER = struct.Struct("<4sBBHII")  # magic, version, columns of pawn pairs / 32 (0: all) + 16 x the same of triples through a blocker, columns, rows, Adler-32 of the net and the rows
 
 
@@ -107,6 +109,12 @@ def rows_to_engine(raw, net, direct=b"", pair_cols=256, xray_cols=256, files=Non
         narrow |= only_first(v[REL_ROWS * cols : first * cols], cols // 2, xray_cols, "triples through a blocker") << 4
     if count > first + n and (n or files is not None):
         narrow |= files_side(v[(first + n) * cols :], cols // 2, pair_cols if n else 256, files)
+    at = first + n + FILE_ROWS
+    if count > at:
+        # Not what the rows say by themselves: an engine is built for one width.
+        half, v3 = cols // 2, v[at * cols :]
+        if not any(any(v3[i : i + pair_cols]) or any(v3[i + pair_cols + 32 : i + half]) for i in range(0, len(v3), half)):
+            narrow |= PIECES_NARROW
     return REL_HEADER.pack(REL_MAGIC, 1, narrow, cols, count, zlib.adler32(body, zlib.adler32(net))) + body
 
 
@@ -114,7 +122,7 @@ def rows_to_trainer(rows, net):
     """The reverse; checks that they belong to `net`."""
     magic, version, narrow, cols, n, check = REL_HEADER.unpack_from(rows)
     body = rows[REL_HEADER.size:]
-    if (magic, version) != (REL_MAGIC, 1) or not {narrow & 7, narrow >> 4} <= {0, 2, 4} or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
+    if (magic, version) != (REL_MAGIC, 1) or not {narrow & 7, narrow >> 4 & 14} <= {0, 2, 4} or n not in REL_ROW_COUNTS or len(body) not in (n * cols, n * cols + DIRECT_BYTES):
         raise ValueError("not a file of relation rows")
     if narrow & FILES_BEHIND and (n == sum(KINDS[n]) or not narrow & 7):
         raise ValueError("facts of files marked as behind narrow pawn pairs, but the file lacks one of them")

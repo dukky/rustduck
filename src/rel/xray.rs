@@ -25,7 +25,7 @@ pub(super) const ON: bool = HAS.xray || cfg!(test);
 
 /// Neurons of a half of the accumulator that the triples feed: all that relations do, or only the first of them (nets
 /// trained with `--xray-cols`).
-pub(crate) const NEURONS: usize = if EMBEDDED_NARROW >> 4 == 0 { COLS / 2 } else { 32 * (EMBEDDED_NARROW >> 4) as usize };
+pub(crate) const NEURONS: usize = if EMBEDDED_NARROW >> 5 == 0 { COLS / 2 } else { 64 * (EMBEDDED_NARROW >> 5) as usize };
 const _: () = assert!(NEURONS == 64 || NEURONS == 128 || NEURONS == COLS / 2);
 /// Bytes of a row, and lanes.
 const WIDTH: usize = 2 * NEURONS;

@@ -26,7 +26,7 @@ def make(out, pairs, files, pieces, trainer):
     run([sys.executable, "scripts/diag/pawn-pairs/make_net.py", out, "--set", "near", "--cols", a.cols, "--most", str(pairs), "--files", str(files), "--files-side", a.side, *(["--pieces", str(pieces)] if a.pieces else []), *(["--trainer"] if trainer else [])])
 def theirs(fens, side):
     out = run([f"{T}/release/nnue-trainer", "fen-eval", "--net", f"{work}/trainer.bin", "--fens", fens, "--head", "pairwise-skip", "--buckets", "8", "--king-buckets", "kb64-a", "--rel", "full", "--rel-width", "512",
-               "--pawn-pairs", "near", "--pair-cols", a.cols, "--hot", "files,king,mob,loose" if a.pieces else "files", "--hot-side", side])
+               "--pawn-pairs", "near", "--pair-cols", a.cols, "--hot", "files,king,mob,loose" if a.pieces else "files", "--hot-side", side, *(["--piece-cols", "32"] if a.pieces and side == "right" else [])])
     return [float(x.rsplit("|", 1)[1]) for x in out.splitlines() if "|" in x]
 def far(x, y):
     d = [abs(p - q) for p, q in zip(x, y) if abs(p) < 19990]

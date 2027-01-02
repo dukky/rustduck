@@ -183,7 +183,10 @@ pub fn fed(f: usize, half: usize) -> std::ops::Range<usize> {
     } else if hot::opt().right {
         // Behind the columns of the pairs, if there are pairs.
         let past = if pairs::on() { pairs::cols(half) % half } else { 0 };
-        past..past + hot::cols(half - past)
+        match hot::opt().few {
+            n if n > 0 && f >= hot_base() + hot::FILES => past..past + n,
+            _ => past..past + hot::cols(half - past),
+        }
     } else {
         0..hot::cols(half)
     }
@@ -378,8 +381,10 @@ pub unsafe fn back(g: *mut f32, h: usize, r: &Rels, dacc: *const f32, c0: usize,
     let wd = width(h);
     let q = c0 % (h / 2);
     // The left rows and their first column of a half, then the right ones.
-    let hot = fed(hot_base(), wd / 2);
-    for (of, first, cols) in [(0..r.tri, 0, wd / 2), (r.tri..r.hot, 0, xray_cols(wd / 2)), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..r.n, wd / 2 + hot.start, hot.len())] {
+    let (hot, piece) = (fed(hot_base(), wd / 2), fed(hot_base() + hot::FILES, wd / 2));
+    // The facts of files come first among the hot rows.
+    let files = if hot == piece { r.n } else { r.hot2 + r.f[0][r.hot2..r.n].iter().take_while(|f| (**f as usize) < hot_base() + hot::FILES).count() };
+    for (of, first, cols) in [(0..r.tri, 0, wd / 2), (r.tri..r.hot, 0, xray_cols(wd / 2)), (r.hot..r.cut, hot.start, hot.len()), (r.cut..r.hot2, wd / 2, pairs::cols(wd / 2)), (r.hot2..files, wd / 2 + hot.start, hot.len()), (files..r.n, wd / 2 + piece.start, piece.len())] {
         let (a, e) = (q.max(first), (q + n).min(first + cols));
         if a >= e || of.is_empty() {
             continue;

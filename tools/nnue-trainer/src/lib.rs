@@ -3724,7 +3724,7 @@ mod tests {
     /// `--rel` is process-wide too.
     #[test]
     fn relations_gradients_and_files() {
-        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:1:p1", "2:32:127:1:p1", "2:32:0:1:p1c8", "2:32:0:8", "2:32:127:8:p1c8", "2:32:0:1:p2:h16", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r"] {
+        for mode in ["1:0:0", "2:32:0", "2:32:127", "2:32:127:1", "2:32:0:p1", "2:32:127:p1", "2:32:0:1:p1", "2:32:127:1:p1", "2:32:0:1:p1c8", "2:32:0:8", "2:32:127:8:p1c8", "2:32:0:1:p2:h16", "2:32:0:p2", "2:32:0:h0", "2:32:0:h16", "2:32:0:p1:h16", "2:32:0:p1:h0r", "2:64:0:p1:h0nr"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::relations_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_REL_CHILD", mode)
@@ -3742,7 +3742,8 @@ mod tests {
         let (m, hot) = m.split_once(":h").map_or((&m[..], None), |(m, n)| (m, Some(n.to_string())));
         hot::take(|name| match (name, &hot) {
             ("--hot", Some(_)) => Some("files,king,mob,loose,ctrl".into()),
-            ("--hot-cols", Some(n)) => Some(n.trim_end_matches('r').into()),
+            ("--hot-cols", Some(n)) => Some(n.trim_end_matches(['n', 'r']).into()),
+            ("--piece-cols", Some(n)) if n.ends_with("nr") => Some("4".into()),
             ("--hot-side", Some(n)) if n.ends_with('r') => Some("right".into()),
             _ => None,
         });

@@ -34,13 +34,15 @@ pub struct Opt {
     pub cols: usize,
     /// On the columns without relations, behind those of `--pair-cols`.
     pub right: bool,
+    /// `--piece-cols N`: on the right, the sets other than `files` feed only the first N columns of each half behind the pairs' (0: all).
+    pub few: usize,
     pub heads: u8,
     pub plant: f32,
     /// By piece count.
     pub donors: Vec<Vec<Rec>>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, heads: 0, plant: 0.0, donors: Vec::new() };
+static OFF: Opt = Opt { sets: 0, small: false, cols: 0, right: false, few: 0, heads: 0, plant: 0.0, donors: Vec::new() };
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -57,6 +59,8 @@ pub fn take(mut val: impl FnMut(&str) -> Option<String>) {
         _ => panic!("--hot-into m|s"),
     });
     o.right = val("--hot-side").is_some_and(|v| v == "right");
+    o.few = val("--piece-cols").map_or(0, |v| v.parse().expect("--piece-cols"));
+    assert!(o.few == 0 || o.right, "--piece-cols goes with --hot-side right");
     o.cols = val("--hot-cols").map_or(0, |v| v.parse().expect("--hot-cols"));
     o.heads = val("--heads").map_or(0, |v| 1 + ["wings", "rams"].iter().position(|n| *n == v).expect("--heads wings|rams") as u8);
     o.plant = val("--hot-plant").map_or(0.0, |v| v.parse().expect("--hot-plant"));
@@ -174,19 +178,13 @@ pub fn each(sets: u8, bb: &[[u64; 6]; 2], mut f: impl FnMut(usize)) {
     for c in 0..2 {
         hit[c][0] = pawn_attacks(bb[c][0], c == 1);
     }
-    // Of one kind no more than three with the same number of squares count: the engine keeps as many.
-    let mut same = [0u8; MOB];
     for c in 0..2 {
         for k in 1..6 {
             bits(bb[c][k], |s| {
                 let a = attacks(k, s, occ);
                 hit[c][k] |= a;
                 if sets & 4 != 0 && k < 5 {
-                    let x = c * 128 + (k - 1) * 32 + (a & !side[c] & !hit[1 - c][0]).count_ones() as usize;
-                    same[x] += 1;
-                    if same[x] <= 3 {
-                        f(FILES + KING + x);
-                    }
+                    f(FILES + KING + c * 128 + (k - 1) * 32 + (a & !side[c] & !hit[1 - c][0]).count_ones() as usize);
                 }
             });
         }

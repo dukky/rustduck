@@ -1492,7 +1492,9 @@ impl Backend for GpuTrainer {
         if let (Some(r), Some(x), true) = (&self.rel, &sl.rel, self.rel.as_ref().is_some_and(|r| r.how.lazy)) {
             let half = rw as usize / 2;
             let (pair, hot) = (if pairs::on() { rel::fed(rel::pair_base(), half) } else { 0..half }, rel::fed(rel::hot_base(), half));
-            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip()), I(rel::FULL as i32), I(rel::xray_cols(half) as i32), I(rel::pair_base() as i32), I(pair.end as i32), I(rel::hot_base() as i32), I(hot.start as i32), I(hot.end as i32)]);
+            let piece = rel::fed(rel::hot_base() + nnue_trainer::hot::FILES, half);
+            assert_eq!(piece.start, hot.start);
+            launch(k.rel_adam, ((rw as u32).div_ceil(128), x.nrow as u32), 128, st, &[C(c), P(r.p.ptr), P(r.m.ptr), P(r.v.ptr), P(r.part.ptr), P(x.rows.ptr), I(rw), F(rel::clip()), I(rel::FULL as i32), I(rel::xray_cols(half) as i32), I(rel::pair_base() as i32), I(pair.end as i32), I(rel::hot_base() as i32), I(hot.start as i32), I(hot.end as i32), I((rel::hot_base() + nnue_trainer::hot::FILES) as i32), I(piece.end as i32)]);
         } else if let Some(r) = &self.rel {
             let half = rw as usize / 2;
             assert!((rel::FULL..rel::rows()).all(|f| rel::fed(f, half) == (0..half)), "--xray-cols, --pair-cols, --hot-cols and --hot-side need NNUE_CUDA_REL with a");

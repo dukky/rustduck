@@ -364,6 +364,31 @@ impl Onto {
     }
 }
 
+/// Attacks of a bishop and of a rook on `sq`, the three slanted lines at once, as `Onto::sliders`.
+#[cfg(target_feature = "avx2")]
+#[inline(always)]
+pub(crate) fn lines_apart(sq: usize, occ: u64) -> (u64, u64) {
+    use std::arch::x86_64::*;
+    let l = &SQUARES[sq];
+    // SAFETY: AVX2 is enabled for the whole build; the load is of 32 aligned bytes.
+    unsafe {
+        let reverse = _mm256_set_epi8(8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7);
+        let line = _mm256_load_si256(l as *const Square as *const __m256i);
+        let blockers = _mm256_and_si256(_mm256_set1_epi64x(occ as i64), line);
+        let up = _mm256_sub_epi64(blockers, _mm256_set1_epi64x(1i64 << sq));
+        let down = _mm256_sub_epi64(_mm256_shuffle_epi8(blockers, reverse), _mm256_set1_epi64x(l.back as i64));
+        let seen = _mm256_and_si256(_mm256_xor_si256(up, _mm256_shuffle_epi8(down, reverse)), line);
+        let (diagonals, file) = (_mm256_castsi256_si128(seen), _mm256_extracti128_si256::<1>(seen));
+        let d = _mm_cvtsi128_si64(_mm_or_si128(diagonals, _mm_unpackhi_epi64(diagonals, diagonals))) as u64;
+        (d, _mm_cvtsi128_si64(file) as u64 | along_rank(sq, occ))
+    }
+}
+#[cfg(not(target_feature = "avx2"))]
+#[inline(always)]
+pub(crate) fn lines_apart(sq: usize, occ: u64) -> (u64, u64) {
+    (bishop_attacks(sq, occ), rook_attacks(sq, occ))
+}
+
 /// Attacks of the slider on `sq`; `kind`: 1 bishop, 2 rook, 3 queen. Its three slanted lines at once, as `Onto::sliders`.
 #[cfg(target_feature = "avx2")]
 #[inline(always)]
