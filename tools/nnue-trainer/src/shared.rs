@@ -7,7 +7,8 @@
 //! `--shared-queries K`: K questions a side, each with lanes of its own, through the same matrices.
 //! `--shared-query fixed`: the reads start from learned constants c; the head sees clip(q0 + q(R)).
 //! `--shared-plain` (R = 2): the control: the head sees clip(q0 + y), y_i = sum_j C_ij clip(W_0[i,j]) clip(W_1[i,j]), the same numbers and
-//! as many multiplications. With one matrix W_1 takes its sums from the other half, S[k ^ 128], or every product would be a square.
+//! as many multiplications. W_1 takes number k from S[k + 37 mod 256] (of S1, if there are two): S[k] times itself would be a square, and the net's own
+//! activation already multiplies S[k] with S[k ^ 128] (S0[k] with S1[k]).
 //! `--shared-rate`: of A, B and C; `--shared-qrate`: of q0's rows, b and c; `--shared-range Z` as `--dyn-range`.
 //!
 //! In whole numbers (`value`): S 16 bits in 1/255 as the engine holds it, A in 1/32768, B and W in 1/1024, all 16 bits; q in 1/2032.
@@ -89,7 +90,7 @@ pub fn take(rest: &mut Vec<String>) {
 /// Where number `k` of the matrix of read `m` lies in the sums.
 #[inline(always)]
 fn place(o: &Opt, m: usize, k: usize) -> usize {
-    if o.kind == Kind::Plain && o.sm == 1 && m == 1 { k ^ WW / 2 } else { m % o.sm * WW + k }
+    m % o.sm * WW + if o.kind == Kind::Plain && m == 1 { (k + 37) % WW } else { k }
 }
 
 const BASE: usize = 0;
@@ -230,12 +231,11 @@ pub fn scatter(h: usize, ds: &[f32], dacc: &mut [f32]) {
 #[inline(always)]
 fn matrices(o: &Opt, b: &[f32], a: &[f32], s: &[f32], w: &mut [[f32; WW]; R]) {
     for (m, w) in w[..o.r].iter_mut().enumerate() {
-        let at = place(o, m, 0);
         let (b, a) = (&b[m * WW..][..WW], &a[m * WW..][..WW]);
-        if at == WW / 2 {
-            (0..WW).for_each(|k| w[k] = b[k] + a[k] * T * s[k ^ WW / 2]);
+        if o.kind == Kind::Plain {
+            (0..WW).for_each(|k| w[k] = b[k] + a[k] * T * s[place(o, m, k)]);
         } else {
-            let s = &s[at..][..WW];
+            let s = &s[place(o, m, 0)..][..WW];
             (0..WW).for_each(|k| w[k] = b[k] + a[k] * T * s[k]);
         }
     }
@@ -598,7 +598,7 @@ mod tests {
             // Row i, column j of the matrix of read m.
             let w = |m: usize, i: usize, j: usize| {
                 let k = 16 * j + i;
-                let from = match (o.kind, o.sm, m) { (Kind::Plain, 1, 1) => (k + 128) % 256, (_, 2, 1 | 3) => 256 + k, _ => k };
+                let from = match (o.kind, o.sm, m) { (Kind::Plain, 1, 1) => (k + 37) % 256, (Kind::Plain, 2, 1) => 256 + (k + 37) % 256, (_, 2, 1 | 3) => 256 + k, _ => k };
                 t(BASE, m * 256 + k) + t(FACT, m * 256 + k) * s[from] as f64 * 255.0 / 256.0
             };
             let lane: Vec<f64> = (0..l).map(|i| c(t(BIAS, i) + men[p][..n].iter().map(|&f| t(MENS, f as usize * l + i)).sum::<f64>())).collect();
@@ -707,9 +707,11 @@ mod tests {
                 }
                 let o = pick(&g[t]).into_iter().map(|at| {
                     let old = st.t[t].w[at];
-                    let l = [1e-3, -1e-3].map(|e| { st.t[t].w[at] = old + e; loss(&p) });
+                    // A moves little: a longer step, or the loss's rounding shows.
+                    let e = if t == FACT { 1e-2 } else { 1e-3 };
+                    let l = [e, -e].map(|e| { st.t[t].w[at] = old + e; loss(&p) });
                     st.t[t].w[at] = old;
-                    off((l[0] - l[1]) / 2e-3, g[t][at])
+                    off((l[0] - l[1]) / 2.0 / e as f64, g[t][at])
                 }).collect();
                 judge(t, o);
             }

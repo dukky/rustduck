@@ -34,7 +34,7 @@ for s in seeds:
         more = args(a); W = 512 if '+h512' in a else 256; R[3], R[9] = str(W // 2), str(W // 16); name = f"{P}{a.replace(':', '-')}-s{s}-{em}"; net = f'{OUT}/nets/{name}.bin'; last = f'{OUT}/nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
         if a.startswith('old:'): last = f'old/{a[4:]}.e1.bin'
         else:
-            cmd = [T, 'train', '--data', L + ('/train' if PLANT else '/train8' if a.endswith('+s8') else '/train3'), '--stream-stride', '8' if a.endswith('+s8') else '3', '--out', net, '--hidden', str(W), '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
+            cmd = [T, 'train', '--data', L + ('/train' if PLANT else '/train8' if '+s8' in a else '/train3'), '--stream-stride', '8' if '+s8' in a else '3', '--out', net, '--hidden', str(W), '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
                    '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', str(s), '--shuffle-buffer', '1000000' if PLANT else '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null'] + S + R + more
             with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
             t = open(net + '.log').read(); m = re.search(r'^epoch 1 .* train ([0-9.]+)', t, re.M)
