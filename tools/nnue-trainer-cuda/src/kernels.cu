@@ -489,10 +489,10 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
     const int nwarps = HT / 32;
     extern __shared__ float dsm[];
     float *as_s = dsm, *in_s = dsm + 2 * H;
-    // b1 | W2 | b2 | W3 | b3 of the bucket; W2 also with rows padded to
-    // H1 + 1 (no bank conflicts for the row reads of L2 or the column reads
-    // of dz1).
-    __shared__ float hsm[HSMALL], w2p[H2][H1 + 1], obs, tgs, lins, gs;
+    // hsm: the bucket's small head params without W2 (b1 | b2 | W3 | b3); W2
+    // only in w2p, its rows padded to H1 + 1 (no bank conflicts for the row
+    // reads of L2 or the column reads of dz1).
+    __shared__ float hsm[HSMALL - H2 * H1], w2p[H2][H1 + 1], obs, tgs, lins, gs;
     __shared__ float z1s[H1], dz2s[H2], dz1s[H1];
     const GSample &s = ss[j];
     const int bk = s.bucket, nin = head_in(H, hd), half = H / 2;
@@ -574,8 +574,10 @@ extern "C" __global__ void __launch_bounds__(HT) head_forward(const GSample *ss,
     }
     __syncthreads();
     if (t < 32) {
-        const float *w2 = b1 + H1, *b2 = w2 + H2 * H1, *w3 = b2 + H2, *b3 = w3 + H2;
-        (void)w2;
+        // hsm has no W2. From 6 Dec (06e53e56) to 31 Dec 2026 this line still
+        // stepped over one, so b2, W3 and b3 were read from memory that nothing
+        // had written: every --head net without head_forward_g was trained wrong.
+        const float *b2 = b1 + H1, *w3 = b2 + H2, *b3 = w3 + H2;
         float z1 = (t < H1) ? z1s[t] : 0.f;
         // Lane m: z2[m] and its L3 term.
         float z2 = b2[t];
