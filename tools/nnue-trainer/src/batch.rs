@@ -331,7 +331,7 @@ impl BatchTrainer {
         let sb = sb.div_ceil(FB) * FB;
         let rows = sh.kb * INPUTS;
         let tiles = sh.h / TB;
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, contrast: 0.0 };
         assert!(sh.kb <= MAX_KB);
         BatchTrainer {
             sh,
@@ -491,7 +491,7 @@ impl BatchTrainer {
         assert_eq!(p.len(), self.sh.len() + self.fl);
         self.grad.resize(n, 0.0);
         self.loss.resize(n, 0.0);
-        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+        let blank = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, contrast: 0.0 };
         self.samples.resize(n, blank);
         if !self.wt_ok {
             self.sync_weights(p);
@@ -948,6 +948,7 @@ unsafe fn out_impl<V: Simd, const EXACT: bool>(a: &OutArgs) {
         let pred = sigmoid(out);
         let err = pred - s.target;
         let g = 2.0 * err * pred * (1.0 - pred);
+        let g = crate::ensemble::adjust(a.p, sh, s, out, g, &mut scr);
         *a.grad.add(j) = g;
         *a.loss.add(j) = err * err;
         if sh.hd > 0 {

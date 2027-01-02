@@ -59,6 +59,8 @@ that earn a gate. Revisit the split when a research bet improves equal-clock pla
 
 ## Now (31 December, 11:35 UTC; replaces older "running" notes below)
 
+[Shared-network ensemble screen](research/ensemble-0102/README.md) — branch ensemble-0102, 2 January. Parked after CPU tests. Fixed halves worsened g19 loss 0.48% on average, losing all three seeds. Weaker, specialised and separated variants missed too. The full-width frozen-feature check agreed. No GPU or games.
+
 [A small NNUE generated once per search, 2 January](docs/root-compiler-2027-01-02.md) — backlog after current bets. On 28 test roots, a linear table removed 29% of the squared error in nearby all-pairs changes. Keeping pair interactions with frozen blockers removed 86%. Check actual sibling scores before training. For nearer gains, continue shared rows and tune the winning net. No new jobs.
 
 [2 January progress audit](docs/codex-progress-2027-01-02.md) — check the lean export borrow and the disagreement budget calculation. Prioritise shared attack rows, measure the lean variant on its own, and check the outstanding OB 230 scale comparison.

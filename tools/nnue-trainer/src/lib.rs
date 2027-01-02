@@ -701,6 +701,8 @@ pub struct Sample {
     /// Output bucket.
     pub bucket: usize,
     pub target: f32,
+    /// Half the WDL minus score-probability difference for auxiliary supervision.
+    pub contrast: f32,
 }
 
 /// Output (material) bucket of a position with `n` pieces (kings included).
@@ -745,7 +747,7 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
     let occ0 = u64::from_le_bytes(r[..8].try_into().unwrap());
     let score = i16::from_le_bytes([r[24], r[25]]) as f32;
     let stm_black = r[27] == 1;
-    let mut s = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0 };
+    let mut s = Sample { f: [[0; 32]; 2], n: 0, bucket: 0, target: 0.0, contrast: 0.0 };
     let flip = if mirror { 7u16 } else { 0 };
     // King contexts of both perspectives (0 = side to move), from their own kings.
     let mut ctx = [(0u16, 0u16); 2];
@@ -800,7 +802,9 @@ pub fn decode(r: &Rec, lambda: f32, buckets: usize, mirror: bool, kl: &KingLayou
         wdl = 1.0 - wdl;
         sc = -sc;
     }
-    s.target = lambda * wdl + (1.0 - lambda) * sigmoid(sc / SCALE);
+    let prob = sigmoid(sc / SCALE);
+    s.target = lambda * wdl + (1.0 - lambda) * prob;
+    s.contrast = 0.5 * (wdl - prob);
     s
 }
 
@@ -1000,8 +1004,9 @@ pub const H1: usize = if cfg!(feature = "h1-32") { 32 } else { 16 };
 pub const H2: usize = 32;
 /// Export scale of head params (fine, not engine-shaped: for loss checks).
 const HEAD_Q: f32 = 8192.0;
-/// Head scratch per sample: [z1 (H1), z2 (H2), dz1 (H1), dz2 (H2)].
-pub const HS: usize = 2 * (H1 + H2);
+mod ensemble;
+/// Head scratch per sample (plus differential gradient and group mask): [z1 (H1), z2 (H2), dz1 (H1), dz2 (H2)].
+pub const HS: usize = 2 * (H1 + H2) + 2;
 
 impl Shape {
     pub fn ft_b(&self) -> usize {
@@ -1181,13 +1186,15 @@ fn train_sample(p: &[f32], sh: Shape, s: &Sample, g: &mut [f32], acc: &mut [f32]
     let grad = 2.0 * err * pred * (1.0 - pred);
 
     let ow0 = sh.out_w() + s.bucket * 2 * h;
-    g[sh.out_b() + s.bucket] += grad;
+    let mut grad = grad;
     let mut scr = [0.0f32; HS];
     if sh.hd > 0 {
         head_fwd_acc(p, sh, s.bucket, acc, None, &mut scr);
+        grad = ensemble::adjust(p, sh, s, out, grad, &mut scr);
         head_backward(p, sh, s.bucket, grad, &mut scr);
         head_small_grads(sh, s.bucket, grad, &scr, g, 0, 0, 1);
     }
+    g[sh.out_b() + s.bucket] += grad;
     let w1 = head_offs(sh, s.bucket)[0];
     if sh.pw() {
         let ow = &p[ow0..ow0 + 2 * h];
@@ -1684,7 +1691,7 @@ pub(crate) fn head_backward(p: &[f32], sh: Shape, b: usize, g: f32, scr: &mut [f
     let [_, _, w2, _, w3, _] = head_offs(sh, b);
     let (z, d) = scr.split_at_mut(H1 + H2);
     for m in 0..H2 {
-        d[H1 + m] = g * p[w3 + m] * dsq01(z[H1 + m]);
+        d[H1 + m] = ensemble::lane(g, d[H1+H2], d[H1+H2+1] as u16, m) * p[w3 + m] * dsq01(z[H1 + m]);
     }
     for k in 0..sh.h1_act() {
         let mut s = 0.0f32;
@@ -1713,7 +1720,7 @@ pub(crate) fn head_small_grads(sh: Shape, b: usize, g: f32, scr: &[f32; HS], gr:
     }
     let mut m = part;
     while m < H2 {
-        gr[w3 + m - base] += g * sq01(z[H1 + m]);
+        gr[w3 + m - base] += ensemble::lane(g, scr[HS-2], scr[HS-1] as u16, m) * sq01(z[H1 + m]);
         gr[b2 + m - base] += d[H1 + m];
         for k in 0..sh.h1_act() {
             gr[w2 + m * H1 + k - base] += d[H1 + m] * sq01(z[k]);
@@ -2801,6 +2808,14 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             (p, Adam { m: AVec::zeros(n), v: AVec::zeros(n), step: 0 }, 0)
         }
     };
+    let separate = std::env::var_os("RD_SEPARATE").is_some();
+    let (alpha, shuffle, split) = ensemble::config();
+    if separate || alpha > 0. {
+        assert!(gpu.is_none() && sh.skip(), "ensemble variants require the CPU pairwise-skip trainer");
+        assert!(!split || (lambda == 0.5 && lambda_end.is_none()));
+        eprintln!("ensemble aux={alpha} shuffle={shuffle} split={split} separate={separate}");
+    }
+    if separate { ensemble::separate(&mut p, sh); }
     if ft_clip() < CLIP {
         clip_ft(&mut p, sh, fac);
         assert!(std::env::var_os("NNUE_PAIR").is_none(), "--ft-clip: NNUE_PAIR is not supported");
@@ -2937,6 +2952,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             let cur_lambda = lambda_at(lambda, lambda_end, t);
             let (recs, flags) = rx.recv().unwrap();
             let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, cur_lambda, kl, cur_lr, wd);
+            if separate { ensemble::separate(&mut p, sh); }
             seen += recs.len() as u64;
             batches += 1;
             epoch_loss += loss;
@@ -3288,6 +3304,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "shuffle" => cmd_shuffle(rest),
         "train" => cmd_train(rest, gpu),
         "eval" => cmd_eval(rest),
+        "ensemble-probe" => ensemble::probe(rest),
         "fen-eval" => cmd_fen_eval(rest),
         "permute" => cmd_permute(rest),
         "pair-order" => cmd_pair_order(rest),
