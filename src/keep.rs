@@ -8,21 +8,24 @@ use super::*;
 use crate::bitboard::kind_index;
 use crate::movegen::piece_attacks;
 
-/// Deeper pruned quiets almost never survive.
-pub(super) const MAX_DEPTH: i32 = 3;
-/// The forecast value must clear alpha by this.
-const GATE: i32 = 10;
+/// Deeper pruned quiets almost never survive; at depth 1 the question costs
+/// most and brings least.
+pub(super) const DEPTHS: std::ops::RangeInclusive<i32> = 2..=3;
+/// The forecast value may miss alpha by this.
+const GATE: i32 = -20;
+/// So much further off, the move's own hash entry may still speak for it.
+const LOOK: i32 = 40;
 const ESCAPES: i32 = 72;
 const ATTACKS: i32 = 56;
 const GAIN_MAX: i32 = 300;
 /// No forecast adds more than this to the static value.
 const MOST: i32 = GAIN_MAX / 2 + ESCAPES + ATTACKS;
 
-/// What a move must add for the gate to open; None where none can.
+/// What a move must add for the gate to open; None where no move can add enough for a look.
 #[inline(always)]
 pub(super) fn needed(static_eval: Option<i32>, alpha: i32) -> Option<i32> {
     let need = alpha + GATE - static_eval?;
-    (need < MOST).then_some(need)
+    (need - LOOK < MOST).then_some(need)
 }
 
 #[inline(always)]
@@ -52,18 +55,40 @@ pub(super) fn arrived(board: &Board, engine: &mut EngineState, mv: Option<Move>,
     }
 }
 
-/// Is the move worth the question?
+/// Is the move worth the question? `key` is the node's.
 #[inline(always)]
-pub(super) fn gate(board: &Board, gains: &[i16; 768], maps: &ThreatMaps, mv: Move, need: i32) -> bool {
+pub(super) fn gate(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Move, need: i32, alpha: i32) -> bool {
     let Some(p) = board.squares[mv.from() as usize] else { return false };
-    let gain = (gains[slot(p, mv.to())] as i32).clamp(-150, GAIN_MAX) / 2;
+    let gain = (engine.gains[slot(p, mv.to())] as i32).clamp(-150, GAIN_MAX) / 2;
     let sum = gain + ESCAPES * (maps.by_lesser(p.kind) >> mv.from() & 1) as i32;
-    sum + ATTACKS > need && (sum > need || attacks_anew(board, maps, mv, p)) && see_ge(board, mv, 0)
+    sum + ATTACKS > need - LOOK && near(board, engine, maps, key, mv, p, sum - need, alpha)
+}
+
+/// The dearer part of the gate, for moves near it (`over`: by how much the
+/// forecast without a new attack clears it).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn near(board: &Board, engine: &EngineState, maps: &ThreatMaps, key: u64, mv: Move, p: Piece, mut over: i32, alpha: i32) -> bool {
+    if over <= 0 && attacks_anew(board, maps, mv, p) {
+        over += ATTACKS;
+    }
+    if over <= -LOOK {
+        return false;
+    }
+    // Searched before, the move may have its answer in the hash table.
+    if let Some(e) = engine.tt.probe(approx_child_hash(key, board, mv, &engine.zobrist)) {
+        match e.bound {
+            Bound::Upper if -e.score > alpha => return true,
+            Bound::Lower if -e.score <= alpha => return false,
+            _ => {}
+        }
+    }
+    over > 0 && see_ge(board, mv, 0)
 }
 
 /// The piece attacks from its new square, and did not before, a dearer piece
 /// or one that nothing guards.
-#[inline(never)]
+#[inline(always)]
 fn attacks_anew(board: &Board, maps: &ThreatMaps, mv: Move, p: Piece) -> bool {
     let occ = board.bb.occ_all();
     let after = occ & !(1u64 << mv.from()) | 1u64 << mv.to();
@@ -130,11 +155,20 @@ mod tests {
         let mut b = Board::new();
         b.set_fen("4k3/3r4/8/8/2N5/8/8/4K3 w - - 0 1");
         let maps = threat_maps(&b, Color::Black);
-        let gains = [0i16; 768];
+        let mut e = EngineState::new();
+        let key = board_hash(&b, &e.zobrist);
         let mv = |s: &str| crate::movegen::parse_uci_move(&mut b.clone(), s).unwrap();
-        assert!(gate(&b, &gains, &maps, mv("c4e5"), ATTACKS - 1)); // attacks the rook
-        assert!(!gate(&b, &gains, &maps, mv("c4e5"), ATTACKS));
-        assert!(!gate(&b, &gains, &maps, mv("c4a3"), 0)); // attacks nothing
-        assert!(!gate(&b, &gains, &maps, mv("c4d6"), -200)); // the rook takes it
+        let ask = |e: &EngineState, s: &str, need: i32| gate(&b, e, &maps, key, mv(s), need, 0);
+        assert!(ask(&e, "c4e5", ATTACKS - 1)); // attacks the rook
+        assert!(!ask(&e, "c4e5", ATTACKS));
+        assert!(!ask(&e, "c4a3", 0)); // attacks nothing
+        assert!(!ask(&e, "c4d6", -200)); // the rook takes it
+        // What the hash table knows of the position after the move decides near the gate.
+        let child = approx_child_hash(key, &b, mv("c4a3"), &e.zobrist);
+        e.tt.store(child, 0, -30, None, Bound::Upper, None, false);
+        assert!(ask(&e, "c4a3", LOOK - 1));
+        assert!(!ask(&e, "c4a3", LOOK));
+        e.tt.store(child, 1, 30, None, Bound::Lower, None, false);
+        assert!(!ask(&e, "c4a3", -50));
     }
 }

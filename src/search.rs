@@ -2537,7 +2537,7 @@ fn negamax_body(
     futile_node &= node_futility <= alpha;
     // What a quiet about to be pruned must add to the static value to be asked
     // about (`keep`); None once a move was kept, or where the rule is off.
-    let mut keep_need = if !in_check && beta - alpha <= 1 && depth <= keep::MAX_DEPTH && excluded.is_none() {
+    let mut keep_need = if !in_check && beta - alpha <= 1 && keep::DEPTHS.contains(&depth) && excluded.is_none() {
         keep::needed(static_eval, alpha)
     } else {
         None
@@ -2555,7 +2555,7 @@ fn negamax_body(
             let maps = picker.maps;
             picker.bufs.unscored_quiets.retain(|&mv| {
                 let m = Some(mv);
-                if keep::gate(board, &engine.gains, &maps, mv, need) {
+                if keep::gate(board, engine, &maps, key, mv, need, alpha) {
                     asks = true;
                     return true;
                 }
@@ -2737,9 +2737,9 @@ fn negamax_body(
                     let maps = picker.maps;
                     if !sifted && crate::tunables::lmp_hist_mul_16() == 0 {
                         sifted = true;
-                        picker.bufs.quiets.sift(|mv| keep::gate(board, &engine.gains, &maps, mv, need));
+                        picker.bufs.quiets.sift(|mv| keep::gate(board, engine, &maps, key, mv, need, alpha));
                     }
-                    kept = keep::gate(board, &engine.gains, &maps, mv, need)
+                    kept = keep::gate(board, engine, &maps, key, mv, need, alpha)
                         && keep::survives(board, search, engine, rep_stack, key, mv, alpha, ply, se);
                     if search.stop {
                         return 0;
@@ -2783,7 +2783,7 @@ fn negamax_body(
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
                     if let (Some(need), Some(se)) = (keep_need, static_eval) {
-                        kept = keep::gate(board, &engine.gains, &picker.maps, mv, need)
+                        kept = keep::gate(board, engine, &picker.maps, key, mv, need, alpha)
                             && keep::survives(board, search, engine, rep_stack, key, mv, alpha, ply, se);
                         if search.stop {
                             return 0;
