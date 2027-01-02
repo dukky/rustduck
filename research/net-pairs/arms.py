@@ -37,7 +37,7 @@ for a in arms:
         with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
         if r.returncode: print('FAILED', a, s, open(net + '.log').read()[-500:], flush=True); continue
         out = []
-        for k, v in (('H', 'H.bin'), ('V', 'val-g13.bin')):
+        for k, v in (('H', 'H8.bin' if os.environ.get('H8') else 'H.bin'), ('V', 'val-g13.bin')):
             o = subprocess.run([T, 'eval', '--net', last, '--val', f'{D}/{v}', '--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--best-scale', '--blocks', f'blocks/{name}.{k}', '--threads', N] + A, capture_output=True, text=True)
             m = re.search(r'best scale x[0-9.]+: loss ([0-9.]+)', o.stdout); out.append(m.group(1) if m else 'ERR ' + (o.stdout + o.stderr)[-300:].replace('\n', ' '))
         with open('results.tsv', 'a') as f: f.write('\t'.join([a, str(s), str(h), str(em)] + out + [str(int(time.time() - t0))]) + '\n')

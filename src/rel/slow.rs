@@ -142,7 +142,7 @@ pub(crate) fn add(b: &BoardBB, flips: [u8; 2], more: [*const Part; 2]) -> [*cons
 }
 
 /// Builds with `AP_COUNT` set: how often each pair of men (whatever stands between them, pawn with pawn left out) is active,
-/// comes and goes in the evaluations of a search. A side starts from the last position known below or the last one on this
+/// comes and goes in the updates of a search (evaluations, and plies related early for those above them). A side starts from the last position known below or the last one on this
 /// ply, whichever has fewer changes, if its king stands on the same half there; else it is a rebuild. Every 200,000
 /// evaluations the file named in the variable `AP_COUNT_FILE` gets: evaluations and rebuilds (u64), then for each pair its
 /// changes and its active cases (u32 each), then the same for each attack relation in the order of the file of rows (`file_row`).

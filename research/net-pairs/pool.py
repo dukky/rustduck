@@ -53,11 +53,11 @@ if sys.argv[1] == 'learn':
             open(n + '.log', 'w').write(r.stdout + r.stderr)
             if r.returncode: sys.exit(f'FAILED {lam} {r.stderr[-300:]}')
         w = array.array('b', open(n + '.e1.bin.ap', 'rb').read()); assert len(w) == 128 * len(at); sq = lambda q: sum(x * x for x in w[128 * at[name(q)]:128 * at[name(q)] + 128])
-        live = [(u, z) for u in units for z in [[sq(q) for q in u]] if any(z)]; total = sum(cost(u) for u, _ in live); print(f'lambda {lam}:', share([u for u, _ in live]), flush=True)
+        live = [(u, z) for u in units for z in [[sq(q) for q in dict.fromkeys(u)]] if any(z)]; total = sum(cost(u) for u, _ in live); print(f'lambda {lam}:', share([u for u, _ in live]), flush=True)
         if total >= BUDGET and (best is None or total < best[0]): best = (total, lam, live)
     if best is None: sys.exit('FAILED: no run leaves the budget; a smaller lambda is needed')
     # Cut: most squared weight x active cases for each change first.
     got, s = [], 0
-    for u, z in sorted(best[2], key=lambda e: -sum(y * (t[2 * q + 1] + .5) for q, y in zip(set(e[0]), e[1])) / max(cost(e[0]), 1e-9)):
+    for u, z in sorted(best[2], key=lambda e: -sum(y * (t[2 * q + 1] + .5) for q, y in zip(dict.fromkeys(e[0]), e[1])) / max(cost(e[0]), 1e-9)):
         if s + cost(u) <= BUDGET: s += cost(u); got.append(u)
     save('lists/pool-learned.ids', got); print(f'learned, from lambda {best[1]}:', share(got))

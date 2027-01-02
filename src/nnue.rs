@@ -1992,6 +1992,9 @@ impl<L: Layout> NnueState<L> {
         m.strangers.set(0);
         if let (Some(rows), false) = (&self.net.rel, m.related.get()) {
             self.rel.get_mut().update(rows, &board.bb, &board.squares, self.top, m.known, [0, 1].map(|p| m.ctx[p].flip != 0));
+            if crate::rel::slow::COUNT {
+                crate::rel::slow::count(&board.bb, [0, 1].map(|p| m.ctx[p].flip), self.top, m.known);
+            }
             m.related.set(true);
         }
     }
