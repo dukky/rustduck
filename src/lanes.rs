@@ -141,6 +141,9 @@ struct Entry {
     men: [[u64; 6]; 2],
 }
 
+/// For timing only: build with `LANES_PART=rows` to stop after the rows, `codes` after the codes.
+const PART: Option<&str> = option_env!("LANES_PART");
+
 /// The sums of an `NnueState`: `[side][its king on files e-h]`. They hold for the net, whatever the position.
 #[derive(Clone)]
 pub(crate) struct Cache {
@@ -191,9 +194,19 @@ impl Cache {
     pub(crate) fn add(&mut self, net: &Lanes, bb: &[[u64; 6]; 2], stm: usize, bucket: usize) -> [i32; OUT] {
         let mut codes = [Codes([0; C]); 2];
         for (side, codes) in codes.iter_mut().enumerate() {
-            kernels::codes(self.side(net, bb, stm ^ side), codes);
+            let s = self.side(net, bb, stm ^ side);
+            if PART != Some("rows") {
+                kernels::codes(s, codes);
+            }
         }
-        let sum = kernels::into_head(&codes, [&net.head[2 * bucket], &net.head[2 * bucket + 1]]);
+        let sum = match PART {
+            None => kernels::into_head(&codes, [&net.head[2 * bucket], &net.head[2 * bucket + 1]]),
+            // For timing the parts, with weights of zero: the work before this one is still done.
+            Some(_) => {
+                std::hint::black_box(&codes);
+                [0; OUT]
+            }
+        };
         const STEP: f32 = crate::nnue::head::Z1_DIV / (CODE * U);
         std::array::from_fn(|k| (sum[k] as f32 * STEP).round_ties_even() as i32)
     }
