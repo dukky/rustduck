@@ -244,6 +244,23 @@ impl Adds {
         p
     }
 
+    /// For the NEON kernels, which take lanes `i + a` of the first half and `H / 2 + i + a` of the second in a step
+    /// (`i` a multiple of 64, `a < 64`): `p` such that what is added to them is at `p.add(i + a)` and at
+    /// `p.add(i + a + COLS / 2)`. So a step chooses once, not every vector.
+    #[cfg(not(target_arch = "x86_64"))]
+    #[inline(always)]
+    pub(crate) fn halves(self, i: usize) -> Option<*const i16> {
+        if !ON {
+            None
+        } else if i < COLS / 2 {
+            Some(self.rel as *const i16)
+        } else if pairs::ON && i < 2 * pairs::RIGHT {
+            Some((self.pairs as *const i16).wrapping_sub(pairs::RIGHT))
+        } else {
+            None
+        }
+    }
+
     /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
     #[inline(always)]
     pub(crate) fn to(self, acc: &mut [i16; H], out: bool) {

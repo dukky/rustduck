@@ -139,12 +139,13 @@ unsafe fn add_row<const ADD: bool, T: FtRow>(v: [int16x8_t; 2], r: *const i8) ->
     }
 }
 
-/// Lanes `o..o + 16` as the activation sees them: with the relations' and the pawn pairs' part.
+/// 16 lanes as the activation sees them: with the relations' or the pawn pairs' part, `part` being the step's
+/// (`Adds::halves`) and `o` the place in it.
 #[inline(always)]
-unsafe fn plus(v: [int16x8_t; 2], rel: Adds, o: usize) -> [int16x8_t; 2] {
-    // SAFETY: `Adds::at` leaves room for 16 lanes.
+unsafe fn plus(v: [int16x8_t; 2], part: Option<*const i16>, o: usize) -> [int16x8_t; 2] {
+    // SAFETY: per `Adds::halves`.
     unsafe {
-        match rel.at(o) {
+        match part.map(|p| p.add(o)) {
             Some(p) => {
                 [vaddq_s16(v[0], vld1q_s16(p)), vaddq_s16(v[1], vld1q_s16(p.add(8)))]
             }
@@ -292,11 +293,12 @@ unsafe fn update_body<const MM: bool, const DOT: bool, const NA: usize, const NS
             // Pointers to this step's lanes, so that all offsets below are
             // constants (`ldp` / `stp` with one base register per array).
             let i = 64 * j;
+            let part = rel.halves(i);
             let (o, sp, w, x) = (out.as_mut_ptr().add(i), src.as_ptr().add(i), w.add(i), x.as_mut_ptr().add(i));
             // Macros: closures called this often are not inlined, and as
             // a loop over the four groups `xs` went through the stack.
             macro_rules! run {
-                ($at:expr) => {{
+                ($at:expr, $in_part:expr) => {{
                     let mut v = [vld1q_s16(sp.add($at)), vld1q_s16(sp.add($at + 8))];
                     for r in adds {
                         v = add_row::<true, T>(v, r.add(i + $at));
@@ -306,12 +308,12 @@ unsafe fn update_body<const MM: bool, const DOT: bool, const NA: usize, const NS
                     }
                     vst1q_s16(o.add($at), v[0]);
                     vst1q_s16(o.add($at + 8), v[1]);
-                    plus(v, rel, i + $at)
+                    plus(v, part, i + $in_part)
                 }};
             }
             macro_rules! pairs {
                 ($at:expr) => {{
-                    let (a, b) = (run!($at), run!($at + HALF));
+                    let (a, b) = (run!($at, $at), run!($at + HALF, $at + crate::rel::COLS / 2));
                     let v = act16::<DOT, MM>(&mut s, a, b, w.add($at));
                     vst1q_u8(x.add($at), v);
                     v
@@ -383,7 +385,8 @@ unsafe fn refresh_body<const MM: bool, const DOT: bool, const ACT: bool, T: FtRo
                 vst1q_s16(op.add(AT + 8), v[K][1]);
             });
             if ACT {
-                v = each!(AT, K => plus(v[K], rel, i + AT));
+                let part = rel.halves(i);
+                v = each!(AT, K => plus(v[K], part, i + if AT < HALF { AT } else { AT - HALF + crate::rel::COLS / 2 }));
                 let (w, x) = (w.add(i), x.as_mut_ptr().add(i));
                 macro_rules! pairs {
                     ($g:expr) => {{
