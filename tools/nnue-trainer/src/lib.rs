@@ -3102,7 +3102,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
     let (mut lambda_end, mut wdl_skip) = (None::<f32>, 0.0f32);
     // Streaming loader (`stream.rs`): packed files, directories, manifests,
     // or any data with `--shuffle-buffer`.
-    let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 1usize, 1u64);
+    let (mut shuffle_buffer, mut loader_threads, mut stride) = (None::<usize>, 0usize, 1u64);
     let mut data_weights = Vec::<f64>::new(); // `--data-weight`, one per --data
     let mut look = ahead::Ahead::OFF; // `ahead.rs`
     let mut teach = teacher::Teacher::default(); // `teacher.rs`
@@ -3298,13 +3298,11 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         None => Box::new(batch::BatchTrainer::with_half(sh, sub_batch, exact, fac.fl, wd_active, half)),
     };
     println!("{}", bt.describe());
-    // Loader thread: feed + shuffle + the per-batch mirror flags (the same
-    // RNG streams as before: `seed_b` from `rng`, one RNG per 256-record
-    // chunk), a few batches ahead of the trainer.
-    let (tx, rx) = std::sync::mpsc::sync_channel::<(Vec<Rec>, Vec<bool>)>(4);
+    // Research build. Load in the caller so two pool threads are the entire CPU budget.
+    assert_eq!(loader_threads, 0, "use --loader-threads 0");
     // --wdl-skip counters: records read, records dropped.
     let skip_stats = std::sync::Arc::new([std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)]);
-    let loader = {
+    let mut loader = {
         let mut feed: Box<dyn Feeder> = if streaming {
             let cap = shuffle_buffer.unwrap_or(stream::DEFAULT_BUFFER);
             if weighted {
@@ -3321,7 +3319,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
         let mut skip_rng = Rng::new(seed ^ 0x5EED_D15A_6EE0 ^ seen);
         let skip_stats = skip_stats.clone();
         let mut tmp = Vec::new();
-        std::thread::spawn(move || loop {
+        move || {
             let mut recs = Vec::with_capacity(batch);
             if wdl_skip > 0.0 {
                 let (mut read, mut dropped) = (0u64, 0u64);
@@ -3352,10 +3350,8 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
                     }
                 }
             }
-            if tx.send((recs, flags)).is_err() {
-                return;
-            }
-        })
+            (recs, flags)
+        }
     };
     let started = Instant::now();
     let start_seen = seen;
@@ -3374,7 +3370,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             let t = seen as f64 / total as f64;
             let cur_lr = lr_end + 0.5 * (lr - lr_end) * (1.0 + (std::f64::consts::PI * t).cos() as f32);
             let cur_lambda = lambda_at(lambda, lambda_end, t);
-            let (recs, flags) = rx.recv().unwrap();
+            let (recs, flags) = loader();
             let loss = bt.step(pool, &mut p, &mut opt, &recs, &flags, cur_lambda, kl, cur_lr, wd);
             seen += recs.len() as u64;
             batches += 1;
@@ -3446,8 +3442,7 @@ fn cmd_train(args: &[String], gpu: Option<&MakeBackend>) {
             }
         }
     });
-    drop(rx);
-    loader.join().unwrap();
+    drop(loader);
     if fac.on() {
         merge_factor(&p, sh, fac, &mut merged);
     }

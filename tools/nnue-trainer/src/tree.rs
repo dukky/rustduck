@@ -92,7 +92,9 @@ impl Geo {
     }
 }
 
+mod expert;
 struct Opt {
+    expert: Option<expert::Readout>,
     geo: Geo,
     c: usize,
     /// Leaves have a layer of their own (all but `lanes`).
@@ -144,7 +146,12 @@ fn one(tree: &str, rest: &mut Vec<String>, free: usize) -> Option<Opt> {
         "cols" => (false, cols),
         _ => panic!("{tree}-into both|head|cols"),
     };
-    Some(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0), ends: ends.unwrap_or(0).min(2), apart })
+    let expert = expert::Readout::parse(&name);
+    if expert.is_some() {
+        assert!(head && cols == 0 && ends.is_none() && c == 16);
+    }
+    let name = if expert.is_some() { "lanes".to_owned() } else { name };
+    Some(Opt { expert, geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0), ends: ends.unwrap_or(0).min(2), apart })
 }
 
 // ---------------------------------------------------------------- weights
@@ -164,6 +171,7 @@ const NAMES: [&str; N] = ["men", "leaf b", "matrices", "b", "U", "V", "attacks"]
 
 /// Rows and width of every table.
 fn shape(o: &Opt) -> [(usize, usize); N] {
+    if o.expert.is_some() { return expert::shape(); }
     let (c, g, n) = (o.c, &o.geo, o.geo.nodes());
     let (layers, mats) = if o.deep { (n, g.leaves + 2 * g.kids.len()) } else { (0, 0) };
     [(MEN * g.leaf.len(), 2 * c), (g.leaves, 2 * c), (mats * c, 2 * c), (layers, 2 * c), (if o.head { BUCKETS * 2 * n * c } else { 0 }, H1), (if o.cols > 0 { n * c } else { 0 }, (2 * o.cols).max(1)), (rel::FULL * g.leaf.len() * o.ends, 2 * c)]
@@ -220,7 +228,7 @@ unsafe fn state() -> &'static mut [State] {
         // Into the head near 0.06 in all, into a column near 0.04.
         let size = [men, 0.3, mat, 0.3, 0.06 * 3f32.sqrt() / (0.25 * (2.0 * side).sqrt()), 0.04 * 3f32.sqrt() / (0.25 * side.sqrt()), 0.0];
         let mut t: [Table; N] = std::array::from_fn(|i| Table::new(s[i].0, s[i].1, 8.0).random(&mut rng, size[i]));
-        t[MATS].w.iter_mut().skip(o.geo.leaves * 2 * o.c * o.c).for_each(|x| *x *= 0.25 / 0.3 / 2f32.sqrt());
+        if o.expert.is_none() { t[MATS].w.iter_mut().skip(o.geo.leaves * 2 * o.c * o.c).for_each(|x| *x *= 0.25 / 0.3 / 2f32.sqrt()); }
         State { t, n: 0, some: vec![], steps: 0, size: [0.0; N], men: vec![], nm: vec![], rel: vec![], nr: vec![], z: vec![], f: vec![], dz: vec![], df: vec![] }
     }).collect())
 }
@@ -438,6 +446,7 @@ struct Scratch {
 }
 /// The codes of the samples' both sides, `s.c`.
 fn codes(o: &Opt, t: &[&[f32]; N], x: Facts, s: &mut Scratch) {
+    if let Some(r) = o.expert { return expert::forward(r, t, x, s); }
     let (g, c) = (&o.geo, o.c);
     let (q, w) = (2 * x.men.len(), 2 * c);
     s.u0.resize(g.leaves * q * w, 0.0);
@@ -522,6 +531,7 @@ fn back(o: &Opt, t: &[&[f32]; N], x: Facts, dz: &[f32], df: &[f32], s: &mut Scra
             }
         }
     }
+    if let Some(r) = o.expert { return expert::backward(r, t, x, s, g); }
     if o.deep {
         for v in (0..nodes).rev() {
             let (low, dc) = s.dc.split_at_mut(v * q * c);
@@ -727,7 +737,7 @@ fn export_one(file: Option<std::path::PathBuf>, o: &Opt, st: &State) -> Vec<Vec<
     print!("tree: {} nodes, {} numbers; slopes, rms:", o.geo.nodes(), t.iter().map(Vec::len).sum::<usize>());
     (0..N).filter(|&i| !t[i].is_empty()).for_each(|i| print!(" {} {:.2e}", NAMES[i], st.size[i] / st.steps.max(1) as f64));
     println!();
-    if !st.some.is_empty() {
+    if o.expert.is_none() && !st.some.is_empty() {
         let (c, r) = (o.c, &st.t.each_ref().map(|t| &t.w[..]));
         let mut m = vec![[[0; 32]; 2]; st.some.len()];
         let nm: Vec<u8> = st.some.iter().zip(&mut m).map(|(r, m)| men(r, m) as u8).collect();
