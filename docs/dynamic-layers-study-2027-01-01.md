@@ -105,6 +105,21 @@ So `q2` joins two linked relations, and `d2` can in addition carry a fact about 
 on `open`, which needs a third fact, `d2` ahead; on chess `d2` ahead by a few tenths of a percent at most, because the relations already name both men and both squares, and the head can still multiply the lanes of q0 with what comes out. 55% that the interval of `d2` over `q2` holds zero.
 A tie is still a result: the board decides the connections through the matrices alone. And it is cheaper: W1 folds into 16 numbers a relation, so a relation's row has 272 numbers instead of 512, a changed relation moves 272 sums, and one of the two products a side (256 multiplications) goes away.
 
+### Does it last? 400 million positions (reading fixed on 2 January, 02:30 UTC, before any of these nets)
+
+Known by then, `madrid`, 100 million, H3 / V: `d2` +1.13 / +1.18%, `q2` +0.93 / +1.05%, `q1` +0.31 / +0.36%, `n2` +0.91 / +0.63%. The same night larger steps for the piece rows, +0.61% at 100 million, lost 0.33% at 400 million (`docs/factored-pairs-2027-01-01.md`, section 3): a small gain at 100 million can be a head start.
+So on `nuremberg` (8 threads, `long.sh`): `d2`, `q2`, then `n2` if it ends before 07:30 UTC, each on 400 million positions of `train8`, seed 1, beside the finished control of that length, data and seed. Judged on H8 (H without the positions in `train8`) and V; H beside them.
+
+| At 400 million | Reading | Next |
+|---|---|---|
+| `d2` keeps at least half (+0.56% on H8, +0.59% on V) and is above `q2` on both, 95% interval of that difference on H8 above zero | the idea lasts, question and all | seed 2 of `d2` and `q2` at 400 million; then width 32 and several questions |
+| `d2` and `q2` both keep half, but `d2` has no clear lead | the reads last, the question does not pay | go on with `q2`, the cheaper form; `n2` at 400 million decides whether two reads beat a plain product of the same sums |
+| `q2` keeps half, `d2` does not | the same, and the question hurts at length | `q2` as above; look at `d2`'s shrinking q0 before trying the question again |
+| `d2` gains, but less than half | mostly a head start | no step towards the engine; the generous form (width 32, several questions, the free columns as the way in) at 400 million before anything is closed |
+| no gain on H8 or on V | a head start | as the row above, once; if that gains nothing at 400 million either, propose closing to the owner |
+
+One seed, and no `d2` at 100 million on `train8`, so a change from 1.13% mixes length with data.
+
 **Expected** (guesses): `d2` +1.0%, `q2` +0.7%, `n2` +0.8%, `d0` +0.2%; 30% that `d2` is promising by the rule. Against it: 16 numbers cannot keep apart the men of a full board; larger heads have not paid here.
 
 **Hours on `madrid`** (from the control's 27 minutes of training for 100 million and the ratio measured on the Mac; the first net will correct it): short runs eleven of about 10 minutes, 1.8 h; long ones about 50 minutes, `n2` about 70, 4.5 h. In all **about 6.5 hours**.
