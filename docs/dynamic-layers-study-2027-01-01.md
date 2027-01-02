@@ -86,6 +86,7 @@ Judged on H3 (H without the positions that are in the training data) and V; H be
 
 **Changed after the review, before any net on the server (this replaces steps 1 and 2).** The reviewer trained nets of 12 million positions on a laptop (one seed, x3, Z = 4; gain on V / a held-out month): `d2` +3.7 / +1.4%, `q2` +2.0 / +0.9%, `n2` +1.0 / +0.7%,
 and `q1`, one read from a fixed question, +0.9 / +0.4%. `q1` is new: it folds into plain relation rows, so what it gains is faster learning of plain facts. So no short nets on the server. 100 million positions, all at x3 and Z = 4, in this order: `d2`, `q2`, `q1`, `n2`, then `d2` at x1, four reads `d4`, `d1`, `d0`.
+2 January, 02:45 UTC (coordinator): after `d4`, instead of `d1` and `d0`, `d2` on top of faster learning of plain piece facts (`+plain`: `--fac 1 --fac-plain --fac-rate 3`), against base+plain, which exists: `lin1r3` of the factored pairs, same data, recipe and seed. If `d2` keeps its lead there, its gain is not that head start.
 The price: the controls no longer get a rate of their own, and x10 is untried on chess. If `d2` leads a control by less than the rule asks, or only just, that control is trained at x1 and x10 before anything is concluded. `choose.py` is not used.
 
 **Promising:** `d2` gains at least 1.1% over the base on H3 and on V, **and** leads `q2`, `q1` and `n2` on both sets, the 95% interval of the difference on H3 above zero. Anything else chooses the next step and closes nothing:

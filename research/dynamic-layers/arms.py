@@ -13,9 +13,11 @@ R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs',
 A = {'base': [], 'd0': ['--dyn', '0'], 'd1': ['--dyn', '1'], 'd2': ['--dyn', '2'], 'd4': ['--dyn', '4'], 'q1': ['--dyn', '1', '--dyn-query', 'fixed'], 'q2': ['--dyn', '2', '--dyn-query', 'fixed'], 'n2': ['--dyn', '2', '--dyn-fixed'],
      'w2': ['--dyn', '2', '--dyn-width', '32'], 'flat': ['--ap', '32', '--ap-shared', '--ap-flat']}
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N] + (['--plant', PLANT, '--plant-only'] if PLANT else [])
+PLAIN = ['--fac', '1', '--fac-plain', '--fac-rate', '3']  # +plain: faster learning of plain piece facts (lin1r3 of the factored pairs)
 def args(a):
+    if a == 'old:plain': return PLAIN
     # +s8: the larger data train8, one position in eight.
-    k, x, z = re.fullmatch(r'(\w\d?|base|flat)(?:x([0-9.]+))?(?:z([0-9.]+))?', a.split(':')[-1].removesuffix('+s8')).groups(); return A[k] + (['--dyn-rate', x] if x else []) + (['--dyn-range', z] if z else [])
+    k, x, z = re.fullmatch(r'(\w\d?|base|flat)(?:x([0-9.]+))?(?:z([0-9.]+))?', a.split(':')[-1].removesuffix('+s8').removesuffix('+plain')).groups(); return A[k] + PLAIN * ('+plain' in a) + (['--dyn-rate', x] if x else []) + (['--dyn-range', z] if z else [])
 OUT = f"runs/{open('REV').read().split()[0]}-{'plants' if PLANT else os.environ.get('DATA', 'train3')}"; TSV = OUT + '/results.tsv'; P = PLANT.replace(':', '-') + '-' if PLANT else ''
 seeds, em, arms = [int(x) for x in sys.argv[1].split(',')], int(sys.argv[2]), sys.argv[3:]
 done = {tuple(l.split('\t')[:3]) for l in open(TSV)} if os.path.exists(TSV) else set()
