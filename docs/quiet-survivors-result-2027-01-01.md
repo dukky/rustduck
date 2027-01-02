@@ -2,6 +2,8 @@
 
 Tests the proposal of `quiet-survivors-2027-01-01.md`. Branch `quiet-survivors-0101`; the rule is in `src/survive.rs`, off by default (bench 134095), without any oracle code. Tools in `research/quiet-survivors-0101/`.
 
+**Reopened for one match, 2 January 02:50 UTC:** points 1 and 2 of the closing note were checked. The side effect was a real fault (85 of 200 positions off main's tree with the gate shut) and is mended; the gate does keep 70% of the same moves in play. See docs/keep-survivor.md on `keep-survivor-exact-0102`.
+
 ## Closing note (2 January 2027)
 **Closed by the rule fixed beforehand. The idea is real at fixed nodes, but no affordable form kept enough of it.** Form for depth 2 and 3 with the child's hash entry (1756812d): +4.0 [-1.6, 9.6] at 100,000 nodes, 4,024 games, where +9 was asked.
 
