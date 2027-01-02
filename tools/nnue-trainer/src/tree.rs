@@ -16,6 +16,8 @@
 //! `--tree-levels N`: merges up to N only (default 4; 0: the leaves alone, a flat bag of codes). `--tree-width C` (default 16).
 //! `--tree-rate R`: step of everything in the tree times the net's; U and V learn at the net's.
 //!
+//! `--tree2 GEOMETRY` with `--tree2-width`, `-levels`, `-into`, `-cols`, `-rate`: a second one beside the first, each as it would be alone.
+//!
 //! Start: all random (codes near 0.25 at every level, what goes into the net small), so that every part has a slope from the first batch.
 //! Nothing is rounded: `<net>.tree` holds the 32-bit numbers, and `value` (validation, `eval`) computes what training did.
 //! How it trains: `begin` computes for the batch what goes into the net, `finish` computes the codes again, a few samples at a time, and
@@ -98,8 +100,8 @@ struct Opt {
     at: usize,
     rate: f32,
 }
-static OPT: OnceLock<Opt> = OnceLock::new();
-fn opt() -> &'static Opt {
+static OPT: OnceLock<Vec<Opt>> = OnceLock::new();
+fn opts() -> &'static [Opt] {
     OPT.get().expect("--tree")
 }
 #[inline(always)]
@@ -108,23 +110,30 @@ pub fn on() -> bool {
 }
 /// Takes the switches out of the command line. `free`: first column of a half that relations do not feed.
 pub fn take(rest: &mut Vec<String>, free: usize) {
-    let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
-    let (name, into) = (val("--tree"), val("--tree-into"));
-    let rate = val("--tree-rate").map(|v| v.parse::<f32>().expect("--tree-rate"));
-    let [c, levels, cols] = ["--tree-width", "--tree-levels", "--tree-cols"].map(|n| val(n).map(|v| v.parse::<usize>().expect(n)));
+    let all: Vec<Option<Opt>> = ["--tree", "--tree2"].iter().map(|n| one(n, rest, free)).collect();
+    assert!(all[0].is_some() || all[1].is_none(), "--tree2 goes with --tree");
+    if all[0].is_some() {
+        let _ = OPT.set(all.into_iter().flatten().collect());
+    }
+}
+fn one(tree: &str, rest: &mut Vec<String>, free: usize) -> Option<Opt> {
+    let mut val = |name: &str| rest.iter().position(|a| *a == format!("{tree}{name}")).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
+    let (name, into) = (val(""), val("-into"));
+    let rate = val("-rate").map(|v| v.parse::<f32>().expect("--tree-rate"));
+    let [c, levels, cols] = ["-width", "-levels", "-cols"].map(|n| val(n).map(|v| v.parse::<usize>().expect(n)));
     let Some(name) = name else {
-        assert!(into.is_none() && rate.is_none() && c.is_none() && levels.is_none() && cols.is_none(), "the other --tree switches go with --tree GEOMETRY");
-        return;
+        assert!(into.is_none() && rate.is_none() && c.is_none() && levels.is_none() && cols.is_none(), "the other {tree} switches go with {tree} GEOMETRY");
+        return None;
     };
     let (c, levels, cols) = (c.unwrap_or(16), levels.unwrap_or(4), cols.unwrap_or(64));
-    assert!(c > 0 && c % 4 == 0 && levels <= 4 && cols > 0 && cols % 4 == 0, "--tree-width and --tree-cols: multiples of 4; --tree-levels 0..4");
+    assert!(c > 0 && c % 4 == 0 && levels <= 4 && cols > 0 && cols % 4 == 0, "{tree}-width and -cols: multiples of 4; -levels 0..4");
     let (head, cols) = match into.as_deref().unwrap_or("both") {
         "both" => (true, cols),
         "head" => (true, 0),
         "cols" => (false, cols),
-        _ => panic!("--tree-into both|head|cols"),
+        _ => panic!("{tree}-into both|head|cols"),
     };
-    let _ = OPT.set(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0) });
+    Some(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0) })
 }
 
 // ---------------------------------------------------------------- weights
@@ -140,8 +149,7 @@ const COLS: usize = 5;
 const NAMES: [&str; 6] = ["men", "leaf b", "matrices", "b", "U", "V"];
 
 /// Rows and width of every table.
-fn shape() -> [(usize, usize); 6] {
-    let o = opt();
+fn shape(o: &Opt) -> [(usize, usize); 6] {
     let (c, g, n) = (o.c, &o.geo, o.geo.nodes());
     let (layers, mats) = if o.deep { (n, g.leaves + 2 * g.kids.len()) } else { (0, 0) };
     [(MEN * g.leaf.len(), 2 * c), (g.leaves, 2 * c), (mats * c, 2 * c), (layers, 2 * c), (if o.head { BUCKETS * 2 * n * c } else { 0 }, H1), (if o.cols > 0 { n * c } else { 0 }, (2 * o.cols).max(1))]
@@ -161,7 +169,7 @@ struct State {
     dz: Vec<f32>,
     df: Vec<f32>,
 }
-struct Cell(UnsafeCell<Option<State>>);
+struct Cell(UnsafeCell<Option<Vec<State>>>);
 // SAFETY: see `state`.
 unsafe impl Sync for Cell {}
 static STATE: Cell = Cell(UnsafeCell::new(None));
@@ -174,21 +182,21 @@ struct View {
     dz: *mut f32,
     df: *mut f32,
 }
-struct ViewCell(UnsafeCell<Option<View>>);
+struct ViewCell(UnsafeCell<[Option<View>; 2]>);
 // SAFETY: written by `begin` alone, read by the workers after it.
 unsafe impl Sync for ViewCell {}
-static VIEW: ViewCell = ViewCell(UnsafeCell::new(None));
+static VIEW: ViewCell = ViewCell(UnsafeCell::new([None; 2]));
 /// SAFETY: between `begin` and `finish`.
-unsafe fn view() -> View {
-    (*VIEW.0.get()).expect("begin")
+unsafe fn view(k: usize) -> View {
+    (*VIEW.0.get())[k].expect("begin")
 }
 /// SAFETY of all uses: one trainer a process; `begin`, `finish`, `export` and `load` are called by its main thread, never at once.
 #[allow(clippy::mut_from_ref)]
-unsafe fn state() -> &'static mut State {
-    (*STATE.0.get()).get_or_insert_with(|| {
-        // A stream of its own, which depends on the run's `--seed`.
+unsafe fn state() -> &'static mut [State] {
+    (*STATE.0.get()).get_or_insert_with(|| opts().iter().map(|o| {
+        // A stream of its own, which depends on the run's `--seed`; the same for both, so that each starts as it would alone.
         let mut rng = Rng::new(0x7EEE_0101 ^ SEED.load(std::sync::atomic::Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let (o, s) = (opt(), shape());
+        let s = shape(o);
         let side = (o.geo.nodes() * o.c) as f32;
         // Sums u near 0.5: of about two men a leaf (thirty for `lanes`); of C codes near 0.25, of 2C near 0.3.
         let (men, mat) = (if o.deep { 0.6 } else { 0.15 }, 0.5 * 3f32.sqrt() / (0.25 * (o.c as f32).sqrt()));
@@ -197,7 +205,7 @@ unsafe fn state() -> &'static mut State {
         let mut t: [Table; 6] = std::array::from_fn(|i| Table::new(s[i].0, s[i].1, 8.0).random(&mut rng, size[i]));
         t[MATS].w.iter_mut().skip(o.geo.leaves * 2 * o.c * o.c).for_each(|x| *x *= 0.25 / 0.3 / 2f32.sqrt());
         State { t, n: 0, some: vec![], steps: 0, size: [0.0; 6], men: vec![], nm: vec![], z: vec![], f: vec![], dz: vec![], df: vec![] }
-    })
+    }).collect())
 }
 
 // ---------------------------------------------------------------- arithmetic
@@ -345,8 +353,8 @@ struct Scratch {
     du: Vec<f32>,
 }
 /// The codes of the samples' both sides, `s.c`.
-fn codes(t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], s: &mut Scratch) {
-    let (o, g, c) = (opt(), &opt().geo, opt().c);
+fn codes(o: &Opt, t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], s: &mut Scratch) {
+    let (g, c) = (&o.geo, o.c);
     let (q, w) = (2 * men.len(), 2 * c);
     s.u0.resize(g.leaves * q * w, 0.0);
     s.e.resize(g.leaves * q * c, 0.0);
@@ -387,35 +395,36 @@ fn codes(t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], s: &mut Scratch) {
     }
 }
 /// The part of U or V that node `v` uses.
-fn into(t: &[f32], b: usize, p: usize, v: usize) -> &[f32] {
-    let n = opt().c * H1;
-    &t[((b * 2 + p) * opt().geo.nodes() + v) * n..][..n]
+fn into<'a>(o: &Opt, t: &'a [f32], b: usize, p: usize, v: usize) -> &'a [f32] {
+    let n = o.c * H1;
+    &t[((b * 2 + p) * o.geo.nodes() + v) * n..][..n]
 }
-fn onto(t: &[f32], v: usize) -> &[f32] {
-    let n = opt().c * 2 * opt().cols;
+fn onto<'a>(o: &Opt, t: &'a [f32], v: usize) -> &'a [f32] {
+    let n = o.c * 2 * o.cols;
     &t[v * n..][..n]
 }
 fn bucket(nm: u8) -> usize {
     super::out_bucket(nm as usize, BUCKETS)
 }
 /// After `codes`: what nodes of the levels in `from` send into the net, added to z and f.
-fn send(t: &[&[f32]; 6], nm: &[u8], s: &Scratch, from: std::ops::Range<usize>, z: &mut [f32], f: &mut [f32]) {
-    let (o, c, q) = (opt(), opt().c, 2 * nm.len());
+fn send(o: &Opt, t: &[&[f32]; 6], nm: &[u8], s: &Scratch, from: std::ops::Range<usize>, z: &mut [f32], f: &mut [f32]) {
+    let (c, q) = (o.c, 2 * nm.len());
     for (v, code) in s.c.chunks_exact(q * c).enumerate().filter(|v| from.contains(&o.geo.level[v.0])) {
         for (i, code) in code.chunks_exact(c).enumerate() {
             if o.head {
-                mul(into(t[INTO], bucket(nm[i / 2]), i % 2, v), code, &mut z[i / 2 * H1..][..H1]);
+                mul(into(o, t[INTO], bucket(nm[i / 2]), i % 2, v), code, &mut z[i / 2 * H1..][..H1]);
             }
             if o.cols > 0 {
-                mul(onto(t[COLS], v), code, &mut f[i * 2 * o.cols..][..2 * o.cols]);
+                mul(onto(o, t[COLS], v), code, &mut f[i * 2 * o.cols..][..2 * o.cols]);
             }
         }
     }
 }
 /// After `codes`: adds the slopes of all tables to `g`.
-fn back(t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], dz: &[f32], df: &[f32], s: &mut Scratch, g: &mut [Vec<f32>; 6]) {
-    let (o, geo, c) = (opt(), &opt().geo, opt().c);
-    let (q, w, nodes, cols) = (2 * men.len(), 2 * c, opt().geo.nodes(), 2 * opt().cols);
+#[allow(clippy::too_many_arguments)]
+fn back(o: &Opt, t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], dz: &[f32], df: &[f32], s: &mut Scratch, g: &mut [Vec<f32>; 6]) {
+    let (geo, c) = (&o.geo, o.c);
+    let (q, w, nodes, cols) = (2 * men.len(), 2 * c, geo.nodes(), 2 * o.cols);
     s.dc.clear();
     s.dc.resize(nodes * q * c, 0.0);
     s.de.clear();
@@ -424,13 +433,13 @@ fn back(t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], dz: &[f32], df: &[f3
     for v in 0..nodes {
         let (code, dc) = (&s.c[v * q * c..(v + 1) * q * c], &mut s.dc[v * q * c..(v + 1) * q * c]);
         if o.cols > 0 {
-            dc.chunks_exact_mut(c).zip(df.chunks_exact(cols)).for_each(|(dc, df)| mul_t(onto(t[COLS], v), df, dc));
+            dc.chunks_exact_mut(c).zip(df.chunks_exact(cols)).for_each(|(dc, df)| mul_t(onto(o, t[COLS], v), df, dc));
             outer(&mut g[COLS][v * c * cols..(v + 1) * c * cols], df, code, c);
         }
         if o.head {
             for (i, (code, dc)) in code.chunks_exact(c).zip(dc.chunks_exact_mut(c)).enumerate() {
                 let (b, d) = (bucket(nm[i / 2]), &dz[i / 2 * H1..][..H1]);
-                mul_t(into(t[INTO], b, i % 2, v), d, dc);
+                mul_t(into(o, t[INTO], b, i % 2, v), d, dc);
                 outer(&mut g[INTO][((b * 2 + i % 2) * nodes + v) * c * H1..][..c * H1], d, code, c);
             }
         }
@@ -488,7 +497,14 @@ fn blocks(n: usize, k: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
 /// What goes into the net, for the whole batch.
 pub fn begin(pool: &Pool, recs: &[Rec]) {
     // SAFETY: see `state`.
-    let (o, st, n) = (opt(), unsafe { state() }, recs.len());
+    for (k, (o, st)) in opts().iter().zip(unsafe { state() }).enumerate() {
+        let v = begin_one(pool, recs, o, st);
+        // SAFETY: no worker runs.
+        unsafe { (*VIEW.0.get())[k] = Some(v) };
+    }
+}
+fn begin_one(pool: &Pool, recs: &[Rec], o: &Opt, st: &mut State) -> View {
+    let n = recs.len();
     let cols = 4 * o.cols;
     st.n = n;
     st.some = recs[..n.min(1024)].to_vec();
@@ -509,17 +525,16 @@ pub fn begin(pool: &Pool, recs: &[Rec]) {
             for i in 0..m {
                 nm[i] = men(&recs[a + i], &mut men_[i]) as u8;
             }
-            codes(&t, men_, nm, &mut s);
-            send(&t, nm, &s, 0..9, z, f);
+            codes(o, &t, men_, nm, &mut s);
+            send(o, &t, nm, &s, 0..9, z, f);
         }
     });
-    // SAFETY: no worker runs.
-    unsafe { *VIEW.0.get() = Some(View { nm: st.nm.as_ptr(), z: st.z.as_ptr(), f: st.f.as_ptr(), dz: st.dz.as_mut_ptr(), df: st.df.as_mut_ptr() }) };
+    View { nm: st.nm.as_ptr(), z: st.z.as_ptr(), f: st.f.as_ptr(), dz: st.dz.as_mut_ptr(), df: st.df.as_mut_ptr() }
 }
 /// Adds a side's share `f` to its free columns.
 #[inline]
-fn spread(f: &[f32], h: usize, acc: &mut [f32]) {
-    let (o, half) = (opt(), h / 2);
+fn spread(o: &Opt, f: &[f32], h: usize, acc: &mut [f32]) {
+    let half = h / 2;
     for (k, f) in f.chunks_exact(o.cols.max(1)).enumerate() {
         acc[k * half + o.at..][..f.len()].iter_mut().zip(f).for_each(|(a, f)| *a += *f);
     }
@@ -527,36 +542,42 @@ fn spread(f: &[f32], h: usize, acc: &mut [f32]) {
 /// Adds sample `i`'s share to its accumulators.
 #[inline]
 pub fn add(i: usize, h: usize, acc: &mut [f32]) {
-    let n = 4 * opt().cols;
-    // SAFETY: see `View`; nothing writes this before `finish`.
-    unsafe { spread(std::slice::from_raw_parts(view().f.add(i * n), n), h, acc) }
+    for (k, o) in opts().iter().enumerate() {
+        let n = 4 * o.cols;
+        // SAFETY: see `View`; nothing writes this before `finish`.
+        unsafe { spread(o, std::slice::from_raw_parts(view(k).f.add(i * n), n), h, acc) }
+    }
 }
 /// What sample `i` adds to the 16 sums of the head's first layer, on top of `more`.
 #[inline]
 pub fn add_head(i: usize, b: usize, more: Option<[f32; H1]>) -> [f32; H1] {
     let mut z = more.unwrap_or([0.0; H1]);
-    // SAFETY: as in `add`.
-    let (nm, s) = unsafe { (*view().nm.add(i), std::slice::from_raw_parts(view().z.add(i * H1), H1)) };
-    assert_eq!(b, bucket(nm), "--tree goes with eight heads by men");
-    z.iter_mut().zip(s).for_each(|(z, s)| *z += *s);
+    for k in 0..opts().len() {
+        // SAFETY: as in `add`.
+        let (nm, s) = unsafe { (*view(k).nm.add(i), std::slice::from_raw_parts(view(k).z.add(i * H1), H1)) };
+        assert_eq!(b, bucket(nm), "--tree goes with eight heads by men");
+        z.iter_mut().zip(s).for_each(|(z, s)| *z += *s);
+    }
     z
 }
 /// Keeps the slopes of these sums and of the accumulators.
 #[inline]
 pub fn keep(i: usize, h: usize, dz: &[f32], dacc: &[f32]) {
-    let (o, half) = (opt(), h / 2);
-    // SAFETY: see `View`; this sample's own places, `begin` made room.
-    unsafe {
-        std::slice::from_raw_parts_mut(view().dz.add(i * H1), H1).copy_from_slice(&dz[..H1]);
-        let f = std::slice::from_raw_parts_mut(view().df.add(i * 4 * o.cols), 4 * o.cols);
-        for (k, f) in f.chunks_exact_mut(o.cols.max(1)).enumerate() {
-            f.copy_from_slice(&dacc[k * half + o.at..][..f.len()]);
+    let half = h / 2;
+    for (k, o) in opts().iter().enumerate() {
+        // SAFETY: see `View`; this sample's own places, `begin` made room.
+        unsafe {
+            std::slice::from_raw_parts_mut(view(k).dz.add(i * H1), H1).copy_from_slice(&dz[..H1]);
+            let f = std::slice::from_raw_parts_mut(view(k).df.add(i * 4 * o.cols), 4 * o.cols);
+            for (k, f) in f.chunks_exact_mut(o.cols.max(1)).enumerate() {
+                f.copy_from_slice(&dacc[k * half + o.at..][..f.len()]);
+            }
         }
     }
 }
 /// The slopes of the batch's summed loss in all tables.
-fn slopes(pool: &Pool, st: &State) -> [Vec<f32>; 6] {
-    let cols = 4 * opt().cols;
+fn slopes(pool: &Pool, o: &Opt, st: &State) -> [Vec<f32>; 6] {
+    let cols = 4 * o.cols;
     let t = std::array::from_fn(|i| &st.t[i].w[..]);
     let mut all: Vec<[Vec<f32>; 6]> = (0..PARTS).map(|_| std::array::from_fn(|i| vec![0.0; st.t[i].w.len()])).collect();
     let to = P(all.as_mut_ptr());
@@ -564,9 +585,9 @@ fn slopes(pool: &Pool, st: &State) -> [Vec<f32>; 6] {
         let mut s = Scratch::default();
         for at in blocks(st.n, k) {
             let (men, nm) = (&st.men[at.clone()], &st.nm[at.clone()]);
-            codes(&t, men, nm, &mut s);
+            codes(o, &t, men, nm, &mut s);
             // SAFETY: each part its own tables.
-            back(&t, men, nm, &st.dz[at.start * H1..at.end * H1], &st.df[at.start * cols..at.end * cols], &mut s, unsafe { &mut *to.at(k) });
+            back(o, &t, men, nm, &st.dz[at.start * H1..at.end * H1], &st.df[at.start * cols..at.end * cols], &mut s, unsafe { &mut *to.at(k) });
         }
     });
     let mut sum = all.remove(0);
@@ -578,14 +599,16 @@ fn slopes(pool: &Pool, st: &State) -> [Vec<f32>; 6] {
 /// An Adam step of everything, as the other weights'.
 pub fn finish(pool: &Pool, n: usize, lr: f32) {
     // SAFETY: see `state`.
-    let st = unsafe { state() };
+    opts().iter().zip(unsafe { state() }).for_each(|(o, st)| finish_one(pool, n, lr, o, st));
+}
+fn finish_one(pool: &Pool, n: usize, lr: f32, o: &Opt, st: &mut State) {
     assert_eq!(st.n, n);
     st.steps += 1;
-    for (i, mut g) in slopes(pool, st).into_iter().enumerate() {
+    for (i, mut g) in slopes(pool, o, st).into_iter().enumerate() {
         st.size[i] += rms(&mut g.iter().copied());
         g.iter_mut().for_each(|g| *g /= n as f32);
         let (wid, open) = (st.t[i].wid, st.t[i].open());
-        let lr = lr * if i < INTO { opt().rate } else { 1.0 };
+        let lr = lr * if i < INTO { o.rate } else { 1.0 };
         for (f, g) in g.chunks_exact(wid).enumerate() {
             if g.iter().any(|g| *g != 0.0) {
                 // SAFETY: one thread.
@@ -598,11 +621,11 @@ pub fn finish(pool: &Pool, n: usize, lr: f32) {
 // ---------------------------------------------------------------- files and values
 
 /// The numbers that `value` reads.
-static TABLES: RwLock<Vec<Vec<f32>>> = RwLock::new(Vec::new());
+static TABLES: RwLock<Vec<Vec<Vec<f32>>>> = RwLock::new(Vec::new());
 
-fn path(net: &Path) -> std::path::PathBuf {
+fn path(net: &Path, k: usize) -> std::path::PathBuf {
     let mut s = net.as_os_str().to_owned();
-    s.push(".tree");
+    s.push([".tree", ".tree2"][k]);
     s.into()
 }
 /// Keeps the numbers for `value`, and writes `<net>.tree` if a name is given. Says what the nodes of the last batch did.
@@ -611,20 +634,24 @@ pub fn export(net: Option<&Path>) {
         return;
     }
     // SAFETY: see `state`.
-    let st = unsafe { state() };
+    let t = opts().iter().zip(unsafe { state() }).enumerate().map(|(k, (o, st))| export_one(net.map(|n| path(n, k)), o, st)).collect();
+    *TABLES.write().unwrap() = t;
+    check();
+}
+fn export_one(file: Option<std::path::PathBuf>, o: &Opt, st: &State) -> Vec<Vec<f32>> {
     let t: Vec<Vec<f32>> = st.t.iter().map(|t| t.w.clone()).collect();
-    if let Some(n) = net {
-        std::fs::write(path(n), t.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    if let Some(n) = file {
+        std::fs::write(n, t.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     }
-    print!("tree: {} nodes, {} numbers; slopes, rms:", opt().geo.nodes(), t.iter().map(Vec::len).sum::<usize>());
+    print!("tree: {} nodes, {} numbers; slopes, rms:", o.geo.nodes(), t.iter().map(Vec::len).sum::<usize>());
     (0..6).for_each(|i| print!(" {} {:.2e}", NAMES[i], st.size[i] / st.steps.max(1) as f64));
     println!();
     if !st.some.is_empty() {
-        let (o, c, r) = (opt(), opt().c, &st.t.each_ref().map(|t| &t.w[..]));
+        let (c, r) = (o.c, &st.t.each_ref().map(|t| &t.w[..]));
         let mut m = vec![[[0; 32]; 2]; st.some.len()];
         let nm: Vec<u8> = st.some.iter().zip(&mut m).map(|(r, m)| men(r, m) as u8).collect();
         let mut s = Scratch::default();
-        codes(r, &m, &nm, &mut s);
+        codes(o, r, &m, &nm, &mut s);
         let u = if o.deep { &s.u } else { &s.u0 };
         for l in 0..=*o.geo.level.iter().max().unwrap() {
             // Of the level: size of a code, sums past the clip, gates shut or wide open, and what it sends.
@@ -639,49 +666,58 @@ pub fn export(net: Option<&Path>) {
                 all += q;
             }
             let (mut z, mut f) = (vec![0.0; nm.len() * H1], vec![0.0; nm.len() * 4 * o.cols]);
-            send(r, &nm, &s, l..l + 1, &mut z, &mut f);
+            send(o, r, &nm, &s, l..l + 1, &mut z, &mut f);
             let pc = |n: usize| 100.0 * n as f64 / all as f64;
             println!("tree: level {l}: code {:.3}, {:.1}% past the clip, {:.1}% gates at an end; into the head {:.3}, a column {:.4}", (codes / all as f64).sqrt(), pc(past), pc(gate), rms(&mut z.iter().copied()), rms(&mut f.iter().copied()));
         }
     }
-    *TABLES.write().unwrap() = t;
-    if !st.some.is_empty() {
-        // The same records as training sees them (many at a time, in parts) and as `value` does.
-        let recs = std::mem::take(&mut st.some);
-        Pool::with(1, |pool| begin(pool, &recs));
-        let (h, mut worst) = (2 * (opt().at + opt().cols), 0.0f32);
-        for (i, r) in recs.iter().enumerate() {
-            let (mut a, mut b) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
-            add(i, h, &mut a);
-            a.extend(add_head(i, bucket(st.nm[i]), None));
-            let z = value(r, h, &mut b);
-            b.extend(z);
-            worst = a.iter().zip(&b).fold(worst, |m, (a, b)| m.max((a - b).abs()));
-        }
-        println!("tree: what goes into the net, in training and in validation: at most {worst:.1e} apart");
-        assert!(worst < 1e-3, "training and validation disagree");
+    t
+}
+/// Some records as training sees them (many at a time, in parts) and as `value` does: the same?
+fn check() {
+    // SAFETY: see `state`.
+    let recs = std::mem::take(&mut unsafe { state() }[0].some);
+    if recs.is_empty() {
+        return;
     }
+    Pool::with(1, |pool| begin(pool, &recs));
+    let (h, mut worst) = (2 * opts().iter().map(|o| o.at + o.cols).max().unwrap(), 0.0f32);
+    for (i, r) in recs.iter().enumerate() {
+        let (mut a, mut b) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
+        add(i, h, &mut a);
+        a.extend(add_head(i, bucket(men(r, &mut [[0; 32]; 2]) as u8), None));
+        let z = value(r, h, &mut b);
+        b.extend(z);
+        worst = a.iter().zip(&b).fold(worst, |m, (a, b)| m.max((a - b).abs()));
+    }
+    println!("tree: what goes into the net, in training and in validation: at most {worst:.1e} apart");
+    assert!(worst < 1e-3, "training and validation disagree");
 }
 /// Reads `<net>.tree`, for `value` and, with `start`, as the start of a training.
 pub fn load(net: &Path, start: bool) {
     if !on() {
         return;
     }
-    let p = path(net);
-    let Ok(b) = std::fs::read(&p) else {
-        assert!(start, "--tree: no {}", p.display());
-        println!("tree: no {}, its own start", p.display());
-        return;
-    };
-    let len = shape().map(|(n, w)| n * w);
-    assert_eq!(b.len(), 4 * len.iter().sum::<usize>(), "{}: size", p.display());
-    let mut x = b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap()));
-    let t: Vec<Vec<f32>> = len.iter().map(|&n| x.by_ref().take(n).collect()).collect();
-    if start {
-        // SAFETY: see `state`.
-        unsafe { state() }.t.iter_mut().zip(&t).for_each(|(a, b)| a.w.copy_from_slice(b));
-    }
-    *TABLES.write().unwrap() = t;
+    let all = opts().iter().enumerate().map(|(k, o)| {
+        let p = path(net, k);
+        let Ok(b) = std::fs::read(&p) else {
+            assert!(start, "--tree: no {}", p.display());
+            println!("tree: no {}, its own start", p.display());
+            // SAFETY: see `state`.
+            return unsafe { state() }[k].t.iter().map(|t| t.w.clone()).collect();
+        };
+        let len = shape(o).map(|(n, w)| n * w);
+        assert_eq!(b.len(), 4 * len.iter().sum::<usize>(), "{}: size", p.display());
+        let mut x = b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap()));
+        let t: Vec<Vec<f32>> = len.iter().map(|&n| x.by_ref().take(n).collect()).collect();
+        if start {
+            // SAFETY: see `state`.
+            let st = unsafe { &mut state()[k] };
+            st.t.iter_mut().zip(&t).for_each(|(a, b)| a.w.copy_from_slice(b));
+        }
+        t
+    }).collect();
+    *TABLES.write().unwrap() = all;
 }
 /// A record's share: adds it to the accumulators, and gives what goes into the head's 16 sums.
 pub fn value(r: &Rec, h: usize, acc: &mut [f32]) -> [f32; H1] {
@@ -689,16 +725,16 @@ pub fn value(r: &Rec, h: usize, acc: &mut [f32]) -> [f32; H1] {
     if tests::NAIVE.load(std::sync::atomic::Ordering::Relaxed) {
         return tests::naive(r, h, acc);
     }
-    let (mut z, mut f, mut m) = ([0.0f32; H1], vec![0.0; 4 * opt().cols], [[[0; 32]; 2]]);
-    let t = TABLES.read().unwrap();
-    if !t.is_empty() {
-        let (t, nm) = (std::array::from_fn(|i| &t[i][..]), [men(r, &mut m[0]) as u8]);
+    let (mut z, mut m) = ([0.0f32; H1], [[[0; 32]; 2]]);
+    let nm = [men(r, &mut m[0]) as u8];
+    for (o, t) in opts().iter().zip(TABLES.read().unwrap().iter()) {
+        let (t, mut f) = (std::array::from_fn(|i| &t[i][..]), vec![0.0; 4 * o.cols]);
         thread_local!(static S: std::cell::RefCell<Scratch> = std::cell::RefCell::default());
         S.with_borrow_mut(|s| {
-            codes(&t, &m, &nm, s);
-            send(&t, &nm, s, 0..9, &mut z, &mut f);
+            codes(o, &t, &m, &nm, s);
+            send(o, &t, &nm, s, 0..9, &mut z, &mut f);
         });
-        spread(&f, h, acc);
+        spread(o, &f, h, acc);
     }
     z
 }
@@ -710,7 +746,14 @@ mod tests {
     /// `value` from the numbers being trained, worked out plainly: a board of characters, recursion over sets of squares.
     pub(super) static NAIVE: AtomicBool = AtomicBool::new(false);
     pub(super) fn naive(r: &Rec, h: usize, acc: &mut [f32]) -> [f32; H1] {
-        let (o, st) = (opt(), unsafe { &*(state() as *const State) });
+        // SAFETY: nothing else runs.
+        let st = unsafe { (*STATE.0.get()).as_ref().unwrap() };
+        opts().iter().zip(st).fold([0.0; H1], |z, (o, st)| {
+            let one = naive_one(r, h, acc, o, st);
+            std::array::from_fn(|k| z[k] + one[k])
+        })
+    }
+    fn naive_one(r: &Rec, h: usize, acc: &mut [f32], o: &Opt, st: &State) -> [f32; H1] {
         let (c, g, nodes) = (o.c, &o.geo, o.geo.nodes());
         let w = |t: usize, row: usize, i: usize| st.t[t].w[row * st.t[t].wid + i] as f64;
         let glu = |u: &[f64]| (0..c).map(|i| u[i].clamp(-1.0, 1.0) * (0.5 + u[c + i]).clamp(0.0, 1.0)).collect::<Vec<f64>>();
@@ -809,7 +852,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn tree() {
-        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel"] {
+        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel", "lines --tree-width 12 --tree2 lanes --tree2-width 16 --tree2-rate 2 --tree2-cols 16", "lanes --tree-width 16 --tree2 lines --tree2-width 12 --tree2-cols 16"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "tree::tests::child", "--ignored", "--nocapture", "--test-threads", "1"]).env("NNUE_TREE_CHILD", mode).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout);
             assert!(o.status.success() && t.contains("CHILD DONE"), "{mode}: {t}{}", String::from_utf8_lossy(&o.stderr));
@@ -836,7 +879,9 @@ mod tests {
         p[sh.ft_b()..sh.out_w()].fill(0.3);
         let (recs, mirror) = crate::tests::test_recs(130);
         NO_QAT.with(|c| c.set(true));
-        let st = unsafe { state() };
+        // The part whose numbers are looked at: the last one.
+        let k = opts().len() - 1;
+        let (o, st) = (&opts()[k], &mut unsafe { state() }[k]);
         // The whole batch's loss by `forward`, a record at a time.
         let fwd = |p: &[f32], naive: bool| {
             NAIVE.store(naive, Relaxed);
@@ -856,17 +901,17 @@ mod tests {
             let size = |g: &[f32]| (g.iter().map(|x| (x * x) as f64).sum::<f64>()).sqrt();
             // At the start every part, and every node, has a slope.
             loss(&p);
-            let g = slopes(pool, st);
+            let g = slopes(pool, o, st);
             print!("slopes at the start:");
             for (i, g) in g.iter().enumerate().filter(|g| !g.1.is_empty()) {
                 print!(" {} {:.2e}", NAMES[i], size(g));
                 assert!(size(g) > 0.0, "{}", NAMES[i]);
             }
             println!();
-            assert!(g[BIAS].chunks(2 * opt().c).chain(g[LEAF].chunks(2 * opt().c)).all(|g| size(g) > 0.0));
+            assert!(g[BIAS].chunks(2 * o.c).chain(g[LEAF].chunks(2 * o.c)).all(|g| size(g) > 0.0));
             // Then with a part that matters more.
             for i in [INTO, COLS] {
-                let a = if opt().head { 3.0 } else { 15.0 };
+                let a = if o.head { 3.0 } else { 15.0 };
                 st.t[i].w.iter_mut().for_each(|x| *x *= a);
             }
             let base = loss(&p);
@@ -874,11 +919,11 @@ mod tests {
             assert!((base - f).abs() < 1e-5 * base, "{base} {f}");
             // Every level's codes reach the loss.
             let mut by = vec![];
-            for l in 0..=*opt().geo.level.iter().max().unwrap() {
+            for l in 0..=*o.geo.level.iter().max().unwrap() {
                 let keep: Vec<Vec<f32>> = [INTO, COLS].map(|i| st.t[i].w.clone()).into();
-                let n = opt().geo.nodes();
-                for (i, per) in [(INTO, opt().c * H1), (COLS, opt().c * 2 * opt().cols)] {
-                    st.t[i].w.chunks_exact_mut(per.max(1)).enumerate().filter(|v| opt().geo.level[v.0 % n] == l).for_each(|v| v.1.fill(0.0));
+                let n = o.geo.nodes();
+                for (i, per) in [(INTO, o.c * H1), (COLS, o.c * 2 * o.cols)] {
+                    st.t[i].w.chunks_exact_mut(per.max(1)).enumerate().filter(|v| o.geo.level[v.0 % n] == l).for_each(|v| v.1.fill(0.0));
                 }
                 let x = loss(&p);
                 assert!((x - base).abs() > 1e-5 * base, "level {l}: {x} {base}");
@@ -888,7 +933,7 @@ mod tests {
                 }
             }
             loss(&p);
-            let g = slopes(pool, st);
+            let g = slopes(pool, o, st);
             // Slopes against differences, in every table: the largest, and some at random.
             let mut worst = [0.0f64; 6];
             for t in 0..6 {
@@ -931,7 +976,7 @@ mod tests {
             st.t.iter_mut().for_each(|t| t.w.fill(0.0));
             load(&file, true);
             assert_eq!(base, loss(&p));
-            std::fs::remove_file(path(&file)).unwrap();
+            (0..=k).for_each(|k| std::fs::remove_file(path(&file, k)).unwrap());
             // Steps lower the loss.
             let first = loss(&p);
             for _ in 0..5 {
@@ -966,7 +1011,7 @@ mod tests {
             });
             println!("3000 positions, trained a little: loss {train:.5} in training, {plain:.5} in validation");
             assert!((train - plain).abs() < 1e-4 * plain);
-            unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
+            unsafe { state() }.iter().flat_map(|s| &s.t).flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
         }).collect();
         assert!(w[0] == w[1], "threads");
         println!("CHILD DONE");

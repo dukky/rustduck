@@ -152,4 +152,11 @@ The net uses the upper levels little: what a level sends into the columns falls 
 
 **Not settled:** one seed; one rate each (`lanes64` only at x3, the others only at x10); whether the gains of `lines12` and `lanes64` add up, which would mean that the tree sees something that columns do not.
 
-**Next, proposed:** 1. attacks in the leaves, with the plant `open` on the Mac first, as written in D. 2. `lines12` and `lanes64` in one net, 100 million, about 25 minutes: do they add up? 3. Only if one of these leads: 400 million with `base` and its best control.
+**Next** (agreed 2 January): F and G below, together.
+
+## F. Do the gains of tree and columns add up? (rule written before the nets)
+
+`nuremberg`, 100 million, `plain`, seed 1, as in E: `lines12x10+lanes64x3`, both parts in one net, each with the start it has alone; and `lanes128x3`, so that a gain of the pair cannot be just more columns. Base, `lanes64` and `lines12` are those of E (the trainer gives the same bytes for them).
+
+**The tree stays only if the pair beats both `lanes64` and `lanes128`, the 95% interval of each difference on H3 above zero.** Otherwise it goes, in this form; attacks in the leaves (G) are judged by themselves. If it stays, its gain is still under the eye of 400 million positions before it counts.
+Expected (guesses): pair +1.05%, `lanes128` +0.95%; 30% that the tree stays.

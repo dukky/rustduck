@@ -1,6 +1,6 @@
 #!/bin/bash
-# run.sh: on the server, in ~/tabletree: waits until no trainer has run for three minutes (at most 12 hours), stops the OpenBench worker once, trains five nets of 100 million,
-# and tiles16x10 if lines12x10 leads the base and all controls; the worker is started again however this ends. T = threads. Log: run.log
+# run.sh: on the server, in ~/tabletree: waits until no trainer has run for three minutes (at most 12 hours), stops the OpenBench worker once, trains the nets named in ARMS
+# at 100 million; the worker is started again however this ends. T = threads. (First screen: `base lines12x10 lanes64x3 twins12x10 flat32x10`, then `leads.py`.) Log: run.log
 cd ~/tabletree || exit 1
 exec 9> run.lock; flock -n 9 || { echo "already running"; exit 1; }
 say() { echo "$(date -u +%FT%TZ) $*" >> run.log; }
@@ -13,6 +13,5 @@ back() { sudo systemctl start ob-worker; say "worker $(systemctl is-active ob-wo
 trap back EXIT; trap '[ -n "$P" ] && kill -- -$P 2>/dev/null; exit 130' INT TERM HUP
 sudo systemctl stop ob-worker; sleep 3
 train() { say "$*"; setsid python3 arms.py "$@" >> arms.log 2>&1 9>&- & P=$!; wait $P; r=$?; P=; say "ended $r"; [ $r = 0 ] || say "FAILED"; }
-train 1 100 base lines12x10 lanes64x3 twins12x10 flat32x10
-if python3 leads.py "$(cat REV)-train3" >> run.log 2>&1; then train 1 100 tiles16x10; else say "lines12 does not lead all: no tiles16"; fi
+train 1 100 ${ARMS:?}
 say ALL DONE
