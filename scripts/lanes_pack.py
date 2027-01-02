@@ -18,7 +18,7 @@ C, MEN, OUT, BUCKETS = 128, 768, 16, 8
 ONE, U = 512, 8192
 
 
-def block(tree, zero_u=False):
+def block(tree, zero_u=False, width=C):
     f = array.array("f")
     f.frombytes(tree)
     if sys.byteorder == "big":
@@ -26,6 +26,13 @@ def block(tree, zero_u=False):
     rows, bias, head = MEN * 2 * C, 2 * C, BUCKETS * 2 * C * OUT
     if len(f) != rows + bias + head:
         sys.exit(f"not the numbers of plain lanes of width {C} into the head: {len(f)} floats, not {rows + bias + head}")
+    rows_, bias_, head_ = f[:rows], f[rows:rows + bias], f[rows + bias:]
+    if width < C:
+        # For timing only: the first `width` codes of the wider net.
+        def cut(x):
+            return array.array("f", [v for i in range(0, len(x), 2 * C) for v in x[i:i + width] + x[i + C:i + C + width]])
+        rows_, bias_ = cut(rows_), cut(bias_)
+        head_ = array.array("f", [v for i in range(0, len(head_), C * OUT) for v in head_[i:i + width * OUT]])
     clipped = 0
 
     def words(x, scale):
@@ -37,14 +44,14 @@ def block(tree, zero_u=False):
             out.append(max(-32767, min(32767, w)))
         return out
 
-    head_words = [0] * head if zero_u else words(f[rows + bias:], U)
-    data = array.array("h", words(f[rows:rows + bias], ONE) + words(f[:rows], ONE) + head_words)
+    head_words = [0] * len(head_) if zero_u else words(head_, U)
+    data = array.array("h", words(bias_, ONE) + words(rows_, ONE) + head_words)
     if sys.byteorder == "big":
         data.byteswap()
     data = data.tobytes()
     if clipped:
         sys.exit(f"{clipped} values do not fit 16 bits")
-    return struct.pack("<4sBBHII", b"RDLN", 1, 0, C, 0, zlib.adler32(data)) + data
+    return struct.pack("<4sBBHII", b"RDLN", 1, 0, width, 0, zlib.adler32(data)) + data
 
 
 def main():
@@ -54,12 +61,13 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--rel")
     ap.add_argument("--zero-u", action="store_true")
+    ap.add_argument("--width", type=int, default=C, choices=[64, C])
     a = ap.parse_args()
     data = open(a.net, "rb").read()
     if a.rel:
         data += open(a.rel, "rb").read()
     with open(a.out, "wb") as f:
-        f.write(data + block(open(a.tree, "rb").read(), a.zero_u))
+        f.write(data + block(open(a.tree, "rb").read(), a.zero_u, a.width))
 
 
 if __name__ == "__main__":
