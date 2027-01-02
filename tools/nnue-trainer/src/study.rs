@@ -7,7 +7,7 @@
 //!
 //! `rel-groups --net N --king-buckets K --val F [--val F2] --labels L --sets S [--every 8] [--threads 2]`: L: for each relation row a small number
 //! (u16); S: lines `name n n n ...`. What the net loses when the sums of these rows are replaced by their mean over all positions of the same side and output bucket.
-use crate::{allpairs, attacks, hot, pairs, *};
+use crate::{allpairs, hot, pairs, *};
 use std::path::{Path, PathBuf};
 
 struct Args<'a>(&'a [String]);
@@ -269,15 +269,21 @@ pub fn cmd_fit_groups(args: &[String]) {
         }
     }
     let (kept, all) = (u.iter().map(|x| (0..n).map(|r| x[r] * m[r * n..(r + 1) * n].iter().zip(x).map(|(a, b)| a * b).sum::<f32>()).sum::<f32>()).sum::<f32>(), (0..n).map(|i| m[i * n + i]).sum::<f32>());
-    let rows: Vec<Row> = threads(idx, nt, |v| {
+    // Filled in place: millions of rows, which must not exist twice.
+    let mut rows: Vec<Row> = (0..recs.len()).map(|_| Row { e: 0.0, s: 0.0, o: 0.0, t: 0.0, part: 0, z: [[0.0; D]; 2] }).collect();
+    let size = rows.len().div_ceil(nt);
+    let (jac, u, free, part) = (&jac, &u, &free, &part);
+    let (game, recs) = (&game, &recs);
+    std::thread::scope(|sc| rows.chunks_mut(size).enumerate().for_each(|(c, v)| drop(sc.spawn(move || {
         let (mut acc, mut j) = (vec![0.0; 2 * h], vec![0.0; 2 * h]);
-        v.into_iter().map(|i| {
+        for (q, row) in v.iter_mut().enumerate() {
+            let i = c * size + q;
             let (o, t) = jac(&recs[i], &mut acc, &mut j);
             let q = sigmoid(o * f);
             let z = [0, 1].map(|side| std::array::from_fn(|k| free.iter().zip(&u[k]).map(|(&c, x)| j[side * h + c] * x).sum()));
-            Row { e: t - q, s: f * q * (1.0 - q), o, t, part: part(i), z }
-        }).collect::<Vec<_>>()
-    }).into_iter().flatten().collect();
+            *row = Row { e: t - q, s: f * q * (1.0 - q), o, t, part: part(i), z };
+        }
+    }))));
     let judged = rows.iter().filter(|r| r.part == read).count();
     let base = [1, read].map(|k| rows.iter().filter(|r| r.part == k).map(|r| err(r.o, r.t, f)).sum::<f64>());
     println!("{} positions, {judged} of them judged, {id} games in all, {fits} positions to fit on, loss {:.6} at scale {f}; {D} of {n} directions hold {:.1}% of the slopes", rows.len(), base[1] / judged as f64, 100.0 * kept / all);
