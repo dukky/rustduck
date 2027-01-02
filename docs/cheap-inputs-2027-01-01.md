@@ -444,3 +444,20 @@ Asked for by the coordinator: the three on 32 of the 96 free columns of each hal
 The wider net loses less by narrowing. So the engine's second version, and by the coordinator's rule the next card arm, is this form: 64 of the 192 free columns of each half at full width, rows of 128 bytes instead of 512. One seed at each width.
 
 **Card arm `pieces-s2` (the full form):** all checks on the card passed at 23:19 UTC (the control's trainer byte for byte with the new sets off, the new rows against the host, engine against trainer on 2,000 positions, 238 of 258 possible facts with weights and none of the impossible); training since then, end about 04:00 UTC.
+
+### The night's other nets, 256 columns, over `pairs4+files-R` (2 January, 02:00 UTC)
+
+| | H | V |
+|---|---|---|
+| all three, all 48 free columns of each half, seeds 1, 2 | 2.03, 2.15 | 2.20, 2.22 |
+| **on 16 of them, seeds 1, 2** | **1.67, 1.93** | **1.87, 2.01** |
+| **on 8 of them, seed 1** | **1.63** | **1.78** |
+| on the relations' columns instead, seed 1 | 2.04 | 2.24 |
+| mobility and loose pieces | 1.46 | 1.55 |
+| king zone and mobility | 1.32 | 1.48 |
+| king zone and loose pieces | 1.20 | 1.10 |
+
+- **Narrower still holds:** 8 columns of each half keep as much as 16 in the same seed. At full width that is 32 of 192, so a row of 64 bytes: one line. Not yet trained at 512 columns.
+- **Two seeds for 16 columns:** mean 1.80 / 1.94, 86 / 88% of the full form.
+- **Place does not matter for these facts:** on the relations' columns they gain the same. File facts lost almost half there (0.35 against 0.53). That leaves a choice to the engine: rows in the relations' own pass and no sums of their own, but little 16-bit room, or a narrow block apart.
+- **No pair of sets replaces the three:** each set taken away costs 0.6 to 0.8 on H, more than it brought alone.
