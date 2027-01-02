@@ -1,0 +1,11 @@
+[package]
+name = "bullet-bench"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Speed of the public trainer Bullet (MIT, github.com/jw1912/bullet), used unmodified, at our net's shape. A benchmark tool, not part of the engine."
+
+[dependencies]
+bullet-trainer = { git = "https://github.com/jw1912/bullet", rev = "d8a6bee2654fa47c2ac826a5562d72287d703016", features = ["cuda"] }
+
+[workspace]
