@@ -4,6 +4,7 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
+- 2 Jan, 15:00 UTC: H and I read (J). Plain lanes last to 512 columns (0.70 of the gain); leaves with attacks fail their rule; the tree is parked, not closed. Nothing runs.
 - 2 Jan, 08:25 UTC: agreed: review of G, then H and I on `nuremberg`, after the net pairs' and the memory study's turns there. Plans and rules below, written before the nets.
 - 2 Jan, 08:10 UTC: F: the tree stays by the rule, narrowly (+0.26% over `lanes128` on H3). G: attacks at both ends bring the plant to 37%, but the leaves do it alone, merging adds nothing. Nothing runs. Waiting for the second review and the word on chess nets with G.
 - 2 Jan, 06:20 UTC: first screen done (E): `lines12` +0.69 / +0.73%, a tie with plain extra columns. Not promising by the rule, nothing closed. Next by the rule: attacks in the leaves, plant first. Nothing runs.
@@ -270,3 +271,41 @@ So they are rivals: **the cheaper in the engine wins**, if its gain at 400 milli
 | Table | 4.8 MB | 4.8 MB | 20.4 MB | none |
 
 The leaves are cheaper than `q2` only without the way into the columns, and never as cheap as the shared sums. If those keep the gain, they win. The leaf's own matrix could become a small table or go; untested.
+
+## J. Results of H and I (`nuremberg`, 11:18 to 14:56 UTC, trainer 0cd97fba, 100 million, seed 1)
+
+Gain over its own base [95%, positions only]:
+
+| Arm | H3 | V |
+|---|---|---|
+| `lanes128` x3, both ways in (F) | +1.01 [0.83, 1.18] | +1.32 [0.87, 1.77] |
+| x1 | +0.51 [0.34, 0.66] | +0.59 [0.24, 0.94] |
+| x3, columns only | +0.95 [0.76, 1.11] | +0.90 [0.48, 1.35] |
+| x3, head only | +0.79 [0.60, 0.96] | +1.05 [0.65, 1.46] |
+| `basew`, `plain` on all free columns | -0.03 [-0.19, +0.11] | -0.33 [-0.69, +0.06] |
+| **512 columns**, x3, both ways | **+0.83 [0.69, 0.98]** | **+0.80 [0.44, 1.14]** |
+| `tiles16l0` x3, attacks at both ends | +0.88 [0.71, 1.05] | +1.07 [0.67, 1.43] |
+| the same, kept apart (`a`) | +0.90 [0.73, 1.05] | +0.90 [0.55, 1.26] |
+| the same, head only | +0.93 [0.75, 1.08] | +0.70 [0.34, 1.07] |
+| the same, x10 | +0.89 [0.72, 1.06] | +1.06 [0.68, 1.45] |
+| `lanes24` x3, same relation rows in one sum | -0.03 [-0.20, +0.11] | +0.03 [-0.32, +0.40] |
+
+**Lanes, by the rule of H.**
+
+- *Rate:* x3 over x1 is +0.50 of the 1.01 points on H3, 0.73 of 1.32 on V: about half. On H3 just under my line of "more than half", on V over it. So a head start is not excluded.
+- *Not the plain learning that the base lacks:* `basew` gains nothing. The other half must come from the products or from rows without king buckets; these two were not separated.
+- *Way in:* each way alone keeps most of it. On H3 the columns keep 94%, the head 78%, just under my line of 80%; on V it is the other way round, 68 and 79%. The rule names the columns, but that form is far too dear. I would go on with the head.
+- *Width:* mean gain 1.16% at 256, 0.81% at 512: r = 0.70 (H3 alone 0.82, V alone 0.61), over the line of 0.6. Drawn out once more, about 0.55% at 1,024. At 512 only the form with both ways was trained.
+
+**Price of the head's way on paper**, full net. Each lane is the product of two sums, so it is 256 more sums a side, not 128, 2 to 4 rows a move and side. Percent of a node's time: AVX2 3 to 5, AVX-512 perhaps 2 to 3. The columns' way as trained: 50 or more.
+At the rough scale of the dynamic layers' notes (25 Elo for 1% of loss, 1.1 Elo for 1% of time) the head's way breaks even near 0.2% of loss.
+
+**Against it:** one seed; 100 million; half of the gain hangs on the rate, and larger steps for piece rows turned from +0.61% into -0.33% at 400 million; the head's way at 512 is untested; 1,024 is drawn out from two points.
+
+**Next test, proposed:** 400 million at 512 columns, seed 1, on `train8`: `base+h512` and `lanes128x3h+h512`, about 2.5 hours of `nuremberg`; with the form of both ways 1.5 hours more. Goes on if at least +0.4% is left on H8 and V.
+
+**Leaves, by the rule of I: not promising.** They miss 1.0% on H3, and they do not lead the same leaves with the two attacks kept apart (-0.02 [-0.14, +0.11] on H3, +0.16 [-0.11, +0.43] on V). They lead `lanes24` by 0.91 / 1.03 points, but that only shows that many small products beat one.
+The link that solves the plant is worth nothing measurable on chess at this length. `lanes128` gains as much without any relation row. The rule leaves one try, one group a square; after the tie with `a` I would not spend it, which is a departure from the rule and not mine to decide.
+
+**The tree: parked, not closed.** What speaks for it is the pair's +0.26 [0.11, 0.43] over `lanes128` on H3, not confirmed on V, at a far higher price. Not done of the list "before any closure": width 64, a geometry with diagonals, both ways in on chess, length.
+It reopens if the lanes last to 400 million and the pair then leads them on both sets with intervals above zero, or if a cheap form for its leaves and first merge turns up.
