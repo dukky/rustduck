@@ -1,6 +1,8 @@
 //! Measurement only, never to be merged: what position-dependent layers through the relations' sums would cost (docs/dynamic-layers-study-2027-01-01.md
 //! on dynamic-layers-0101). `RUSTDUCK_DYNPRICE`: 0 nothing; QR: Q questions a side, R reads (21 = two questions, one read). The numbers are random but for the
 //! last matrix, which is zero, so that every evaluation and so the tree stay the same. One program for all, so the code lies in the same place.
+//! 1QR: the lean form: every read multiplies by the same B + S, B being part of where the sums start (and taken off the men's), with its own factor for
+//! each row and each column: nothing to build, two multiplications more a read.
 //! Work at an evaluation, each side: the lanes of the men (the ply below's, a row out, a row in, stored again), W_r = B_r + A_r * S for each read, the reads,
 //! and both sides' results times the bucket's matrix into 16 sums.
 #![cfg(target_arch = "x86_64")]
@@ -16,7 +18,7 @@ struct Data {
     u: [[i16; 32 * 64]; 8],
     lanes: [[[i16; 64]; 2]; 256],
 }
-struct Place(*mut Data, usize, usize, bool);
+struct Place(*mut Data, usize, usize, bool, bool);
 unsafe impl Send for Place {}
 unsafe impl Sync for Place {}
 static AT: OnceLock<Place> = OnceLock::new();
@@ -37,7 +39,7 @@ fn place() -> &'static Place {
         d.b.iter_mut().flatten().for_each(|v| *v = next(100));
         d.men.iter_mut().flatten().for_each(|v| *v = next(400));
         let wide = is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512vnni") && crate::env_var("DYNPRICE_256").is_err();
-        Place(Box::into_raw(d), n / 10, n % 10, wide)
+        Place(Box::into_raw(d), n / 10 % 10, n % 10, wide, n >= 100)
     })
 }
 
@@ -49,7 +51,14 @@ pub(crate) fn run(top: usize, bucket: usize, key: usize, rel: &[Extra; 2]) -> i3
         return 0;
     }
     // SAFETY: one search thread while measuring; the features are checked.
-    unsafe { if p.3 { wide(p, top, bucket, key, rel) } else { narrow(p, top, bucket, key, rel) } }
+    unsafe {
+        match (p.3, p.4) {
+            (true, false) => wide(p, top, bucket, key, rel),
+            (false, false) => narrow(p, top, bucket, key, rel),
+            (true, true) => wide_lean(p, top, bucket, key, rel),
+            (false, true) => narrow_lean(p, top, bucket, key, rel),
+        }
+    }
 }
 
 /// The men's lanes of a side: the ply below's, one row out, one in.
@@ -151,4 +160,78 @@ unsafe fn wide(p: &Place, top: usize, bucket: usize, key: usize, rel: &[Extra; 2
     }
     let v = _mm512_reduce_or_epi32(z);
     std::hint::black_box(v)
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn narrow_lean(p: &Place, top: usize, bucket: usize, key: usize, rel: &[Extra; 2]) -> i32 {
+    let (d, qn, rn) = (p.0, p.1, p.2);
+    let most = _mm256_set1_epi16(2032);
+    let least = _mm256_set1_epi16(-2032);
+    let half = _mm256_set1_epi32(512);
+    let mut z = [_mm256_setzero_si256(); 2];
+    for side in 0..2 {
+        let q0 = lanes(d, top, side, key, qn);
+        for k in 0..qn {
+            let mut q = _mm256_max_epi16(least, _mm256_min_epi16(most, _mm256_loadu_si256(q0.add(k * 16) as _)));
+            for r in 0..rn {
+                let s = rel[side].0.as_ptr().add(r % 2 * 256);
+                let f = (*d).a[0].as_ptr().add(r * 32);
+                let mut t = [0i32; 8];
+                _mm256_storeu_si256(t.as_mut_ptr() as _, _mm256_mulhrs_epi16(q, _mm256_load_si256(f as _)));
+                let (mut lo, mut hi) = (half, half);
+                for j in 0..8 {
+                    let x = _mm256_set1_epi32(t[j]);
+                    lo = _mm256_add_epi32(lo, _mm256_madd_epi16(x, _mm256_loadu_si256(s.add(j * 32) as _)));
+                    hi = _mm256_add_epi32(hi, _mm256_madd_epi16(x, _mm256_loadu_si256(s.add(j * 32 + 16) as _)));
+                }
+                let y = _mm256_permute4x64_epi64::<0xD8>(_mm256_packs_epi32(_mm256_srai_epi32::<8>(lo), _mm256_srai_epi32::<8>(hi)));
+                let y = _mm256_mulhrs_epi16(y, _mm256_load_si256(f.add(16) as _));
+                q = _mm256_max_epi16(least, _mm256_min_epi16(most, _mm256_adds_epi16(q, y)));
+            }
+            let mut t = [0i32; 8];
+            _mm256_storeu_si256(t.as_mut_ptr() as _, q);
+            let u = (*d).u[bucket & 7].as_ptr().add((side * qn + k) * 256);
+            for j in 0..8 {
+                let x = _mm256_set1_epi32(t[j]);
+                z[0] = _mm256_add_epi32(z[0], _mm256_madd_epi16(x, _mm256_load_si256(u.add(j * 32) as _)));
+                z[1] = _mm256_add_epi32(z[1], _mm256_madd_epi16(x, _mm256_load_si256(u.add(j * 32 + 16) as _)));
+            }
+        }
+    }
+    let v = _mm256_or_si256(z[0], z[1]);
+    _mm_cvtsi128_si32(_mm256_castsi256_si128(v)) | _mm_cvtsi128_si32(_mm256_extracti128_si256::<1>(v))
+}
+
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512vnni,avx2")]
+unsafe fn wide_lean(p: &Place, top: usize, bucket: usize, key: usize, rel: &[Extra; 2]) -> i32 {
+    let (d, qn, rn) = (p.0, p.1, p.2);
+    let most = _mm256_set1_epi16(2032);
+    let least = _mm256_set1_epi16(-2032);
+    let half = _mm512_set1_epi32(512);
+    let mut z = _mm512_setzero_si512();
+    for side in 0..2 {
+        let q0 = lanes(d, top, side, key, qn);
+        for k in 0..qn {
+            let mut q = _mm256_max_epi16(least, _mm256_min_epi16(most, _mm256_loadu_si256(q0.add(k * 16) as _)));
+            for r in 0..rn {
+                let s = rel[side].0.as_ptr().add(r % 2 * 256);
+                let f = (*d).a[0].as_ptr().add(r * 32);
+                let mut t = [0i32; 8];
+                _mm256_storeu_si256(t.as_mut_ptr() as _, _mm256_mulhrs_epi16(q, _mm256_load_si256(f as _)));
+                let mut y = half;
+                for j in 0..8 {
+                    y = _mm512_dpwssd_epi32(y, _mm512_set1_epi32(t[j]), _mm512_loadu_si512(s.add(j * 32) as _));
+                }
+                let y = _mm256_mulhrs_epi16(_mm512_cvtsepi32_epi16(_mm512_srai_epi32::<8>(y)), _mm256_load_si256(f.add(16) as _));
+                q = _mm256_max_epi16(least, _mm256_min_epi16(most, _mm256_adds_epi16(q, y)));
+            }
+            let mut t = [0i32; 8];
+            _mm256_storeu_si256(t.as_mut_ptr() as _, q);
+            let u = (*d).u[bucket & 7].as_ptr().add((side * qn + k) * 256);
+            for j in 0..8 {
+                z = _mm512_dpwssd_epi32(z, _mm512_set1_epi32(t[j]), _mm512_load_si512(u.add(j * 32) as _));
+            }
+        }
+    }
+    std::hint::black_box(_mm512_reduce_or_epi32(z))
 }
