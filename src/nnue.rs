@@ -36,6 +36,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::hugemem::HugeBuf;
+use crate::rel::{pairs, Adds};
 use crate::{cold_path, Board, Color, Move, Piece, PieceType};
 
 pub(crate) const INPUTS: usize = 768;
@@ -1502,13 +1503,20 @@ impl Network {
         }
     }
 
-    /// Both accumulators from scratch, with what the relations add.
+    /// The rows of the pawn pairs, of a net trained with them (`crate::rel::pairs`).
+    #[inline(always)]
+    pub(crate) fn pairs(&self) -> Option<&pairs::Pairs> {
+        self.rel.as_ref()?.pairs.as_ref()
+    }
+
+    /// Both accumulators from scratch, with what the relations and the pawn pairs add.
     #[cfg(test)]
     pub(crate) fn refresh_with_relations(&self, board: &Board) -> Accumulator {
         let mut acc = Accumulator::refresh(self, board);
         if let Some(rows) = &self.rel {
             let r = crate::rel::from_scratch(rows, board);
-            acc.v = [0, 1].map(|p| r[p].plus(&acc.v[p]));
+            let more = pairs::from_scratch(self.pairs(), board);
+            acc.v = [0, 1].map(|p| Adds::of(&r[p], &more[p]).plus(&acc.v[p]));
         }
         acc
     }
@@ -1737,11 +1745,11 @@ fn refresh_fused<const EVAL: bool, R: FtRow>(
     let sum = if let Some(a) = act {
         let hx = head::CHUNKS * 2;
         let x = &mut a.x.0[half * hx..(half + 1) * hx];
-        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, to, adds, subs, w, unsafe { &*a.rel[half] }, x, half * hx / 4, &mut a.nnz, a.n)?;
+        let (sum, n) = head::kernels::refresh_pw_t::<EVAL, true, R>(&mut e.acc, out, to, adds, subs, w, a.rel[half], x, half * hx / 4, &mut a.nnz, a.n)?;
         a.n = n;
         sum
     } else {
-        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, to, adds, subs, w, &crate::rel::Extra::ZERO, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
+        head::kernels::refresh_pw_t::<false, false, R>(&mut e.acc, out, to, adds, subs, w, Adds::ZERO, &mut [], 0, &mut [0; head::NNZ_BUF], 0)?;
         if EVAL { simd::screlu_dot(out, &w.w) } else { 0 }
     };
     if keep {
@@ -1902,6 +1910,7 @@ pub(crate) struct NnueState<L: Layout = Active> {
     /// `L::REFRESH`.
     cache: RefCell<HugeBuf<CacheEntry>>,
     rel: RefCell<crate::rel::State>,
+    pub(crate) pairs: RefCell<pairs::Cache>,
     _layout: PhantomData<L>,
 }
 
@@ -1924,6 +1933,7 @@ impl<L: Layout> NnueState<L> {
         v.push(Slot::EMPTY);
         let mut s = Self {
             rel: RefCell::new(crate::rel::State::new(net.rel.is_some())),
+            pairs: RefCell::new(pairs::Cache::new(net.pairs().is_some())),
             net,
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
@@ -2166,6 +2176,13 @@ impl<L: Layout> NnueState<L> {
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };
         let Some(rows) = rows else { return self.evaluate_with(stm, pieces, None) };
         let mut rel = self.rel.borrow_mut();
+        let more = match self.net.pairs() {
+            Some(rows) if pairs::ON => {
+                let flips = self.stack.borrow()[self.top].ctx.map(|k| k.flip);
+                self.pairs.borrow_mut().sums(rows, &pairs::pawns(&board.bb), flips)
+            }
+            _ => [&crate::rel::Extra::ZERO as *const _; 2],
+        };
         {
             let stack = self.stack.borrow();
             let m = &stack[self.top];
@@ -2181,7 +2198,8 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
-        self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
+        let rel = rel.sums(self.top);
+        self.evaluate_with(stm, pieces, Some([0, 1].map(|p| Adds { rel: &rel[p], pairs: more[p] })))
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.
@@ -2199,9 +2217,9 @@ impl<L: Layout> NnueState<L> {
         self.evaluate_with(stm, pieces, None)
     }
 
-    /// `rel`: both perspectives' relation sums, by colour.
+    /// `rel`: what relations and pawn pairs add to both perspectives, by colour.
     #[inline(always)]
-    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<&[crate::rel::Extra; 2]>) -> i32 {
+    fn evaluate_with(&self, stm: Color, pieces: u32, rel: Option<[Adds; 2]>) -> i32 {
         let net = &*self.net;
         let stack = self.stack.borrow();
         let m = &stack[self.top];
@@ -2235,7 +2253,7 @@ impl<L: Layout> NnueState<L> {
                 return head::with_scratch(|sc| {
                     sc.n = 0;
                     if crate::rel::ON {
-                        sc.rel = rel.map_or([&crate::rel::Extra::ZERO; 2], |r| [&r[stm as usize], &r[1 - stm as usize]]);
+                        sc.rel = rel.map_or([Adds::ZERO; 2], |r| [r[stm as usize], r[1 - stm as usize]]);
                     }
                     let sum = if head::SKIP {
                         apply_delta_with::<L, false>(net, &lo[k], &mut dst, &self.cache, stm, b, Some(&mut *sc), BOTH)
@@ -2448,8 +2466,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
             }
             refresh_cached::<R>(net, &mut c[pi * 2 * L::KB + k.slot()], persp, k, &m.bb, &mut dst.acc.v[pi]);
             if let Some(a) = act.as_deref_mut() {
-                // SAFETY: set by `evaluate_with` for this evaluation.
-                let rel = unsafe { &*a.rel[half] };
+                let rel = a.rel[half];
                 let hx = head::CHUNKS * 2;
                 let v = &mut dst.acc.v[pi];
                 rel.to(v, false);
@@ -2469,8 +2486,7 @@ fn apply_delta_t<L: Layout, const EVAL: bool, R: FtRow>(
         let mut run = |o: &mut [i16; H], adds: &[&R], subs: &[&R]| -> i64 {
             if let Some(a) = act.as_deref_mut() {
                 let hx = head::CHUNKS * 2;
-                // SAFETY: set by `evaluate_with` for this evaluation.
-                let rel = unsafe { &*a.rel[half] };
+                let rel = a.rel[half];
                 let (x, nnz) = (&mut a.x.0[half * hx..(half + 1) * hx], &mut a.nnz);
                 #[cfg(target_arch = "x86_64")]
                 if !EVAL && !store {

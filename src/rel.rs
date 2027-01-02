@@ -16,11 +16,14 @@
 //!
 //! - `RDRL`, a version byte (1), a zero byte, the columns as u16 (256 or 512), the rows as u32 (`ROWS`), and the
 //!   Adler-32 of its `nnue.bin` followed by the row bytes as u32: so no other net's rows are taken;
-//! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order.
+//! - `ROWS` rows of `COLS` signed bytes, -127 to 127, in the trainer's order; behind them, in a net trained with
+//!   `--pawn-pairs`, those of its pawn pairs (`pairs`).
 //!
 //! The joined form, `nnue.bin` directly followed by `rel.bin`, is what `EvalFile` and the Makefile's `EVALFILE=` take.
 //! The embedded net decides about the build: without rows (`ON`) all of this compiles away, with rows their width is
 //! `COLS`.
+
+pub(crate) mod pairs;
 
 use crate::bitboard::{king_attacks, BoardBB};
 #[cfg(not(target_feature = "avx2"))]
@@ -46,9 +49,7 @@ pub(crate) const EMBEDDED: &[u8] = {
 pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 /// The trainer's `--rel-width`: the embedded rows'.
 pub(crate) const COLS: usize = if EMBEDDED.is_empty() { 512 } else { EMBEDDED[6] as usize | (EMBEDDED[7] as usize) << 8 };
-/// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
-pub(crate) const LANES: usize = if ON { COLS } else { 0 };
-const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && EMBEDDED.len() == HEADER + ROWS * COLS, "net/rel.bin: not relation rows, or cut short");
+const _: () = assert!(EMBEDDED.is_empty() || crate::nnue::HEAD && is_rows(EMBEDDED) && known_len(EMBEDDED.len(), COLS), "net/rel.bin: not relation rows, or cut short");
 const _: () = assert!((COLS == 256 || COLS == 512) && COLS <= H, "net/rel.bin: 256 or 512 columns");
 
 const fn reach(kind: usize, s: usize) -> u64 {
@@ -79,13 +80,19 @@ const fn reach(kind: usize, s: usize) -> u64 {
 /// (From, to) pairs of one colour's pieces on an empty board; there is a row for each of them, each colour and each of
 /// the ten victims.
 const PAIRS: usize = 3752;
-const ROWS: usize = 2 * PAIRS * 10;
+pub(crate) const ROWS: usize = 2 * PAIRS * 10;
 const MAGIC: [u8; 4] = *b"RDRL";
 const HEADER: usize = 16;
 
 /// Whether these bytes start as a file of rows does.
 pub(crate) const fn is_rows(b: &[u8]) -> bool {
     b.len() >= HEADER && b[0] == MAGIC[0] && b[1] == MAGIC[1] && b[2] == MAGIC[2] && b[3] == MAGIC[3]
+}
+
+/// Whether a file of rows of `cols` columns can be this long: relations alone, or with pawn pairs.
+const fn known_len(bytes: usize, cols: usize) -> bool {
+    let relations = HEADER + ROWS * cols;
+    bytes == relations || bytes > relations && 2 * cols == H && (bytes - relations) % cols == 0 && pairs::set_of((bytes - relations) / cols).is_some()
 }
 
 /// Adler-32 (RFC 1950) of the parts one after the other.
@@ -163,6 +170,9 @@ pub(crate) struct Extra(pub(crate) [i16; COLS]);
 
 impl Extra {
     pub(crate) const ZERO: Extra = Extra([0; COLS]);
+    /// Lanes of the accumulator from the first on that the relations add to (x86; `Extra::at` for others).
+    #[cfg(target_arch = "x86_64")]
+    const LANES: usize = if ON { COLS } else { 0 };
 
     /// Where the lanes from `o` on lie in here, if they do.
     #[inline(always)]
@@ -179,34 +189,71 @@ impl Extra {
             None
         }
     }
+}
 
-    /// Adds this part to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+/// What is added to one perspective's accumulator on the way to the activation: the sums of its relations, and on the
+/// other lanes those of its pawn pairs (nets with them). `Copy`, and used only while both are alive: during one
+/// evaluation (`NnueState::evaluate_board`), or in a test.
+#[derive(Clone, Copy)]
+pub(crate) struct Adds {
+    pub(crate) rel: *const Extra,
+    pub(crate) pairs: *const Extra,
+}
+
+impl Adds {
+    pub(crate) const ZERO: Adds = Adds { rel: &Extra::ZERO, pairs: &Extra::ZERO };
+
+    #[cfg(test)]
+    pub(crate) fn of(rel: &Extra, pairs: &Extra) -> Adds {
+        Adds { rel, pairs }
+    }
+
+    /// What is added to the lanes from `o` on, if there is anything. `o` is a multiple of 16; a whole vector of 32 lanes
+    /// lies in one part too if `o` is one of 32.
     #[inline(always)]
-    pub(crate) fn to(&self, acc: &mut [i16; H], out: bool) {
-        if !ON {
-            return;
+    pub(crate) fn at(self, o: usize) -> Option<*const i16> {
+        if let Some(r) = Extra::at(o) {
+            return Some((self.rel as *const i16).wrapping_add(r));
         }
-        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
-        let each = |v: &mut [i16], x: &[i16]| {
-            for (v, &x) in v[..n].iter_mut().zip(x) {
-                *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
-            }
-        };
-        each(acc, &self.0);
-        if n < COLS {
-            each(&mut acc[H / 2..], &self.0[n..]);
+        if !pairs::ON {
+            return None;
+        }
+        // The pairs' lanes are the relations', `RIGHT` further on.
+        Extra::at(o - pairs::RIGHT).map(|r| (self.pairs as *const i16).wrapping_add(r))
+    }
+
+    /// For the x86 kernels, which go through the lanes 64 or 128 at a time: `p` such that what is added to each lane `l`
+    /// of the step that starts at `o` is at `p.add(l)`, or null for nothing. So a step chooses once, not every vector.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    pub(crate) fn step(self, o: usize) -> *const i16 {
+        if o < Extra::LANES {
+            self.rel as *const i16
+        } else if pairs::ON {
+            (self.pairs as *const i16).wrapping_sub(pairs::RIGHT)
+        } else {
+            std::ptr::null()
         }
     }
 
-    /// The accumulator with this part.
-    #[allow(dead_code)]
-    pub(crate) fn plus(&self, acc: &[i16; H]) -> [i16; H] {
-        let mut v = *acc;
-        let n = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
-        v[..n].iter_mut().zip(&self.0).for_each(|(v, x)| *v = v.wrapping_add(*x));
-        if n < COLS {
-            v[H / 2..H / 2 + n].iter_mut().zip(&self.0[n..]).for_each(|(v, x)| *v = v.wrapping_add(*x));
+    /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
+    #[inline(always)]
+    pub(crate) fn to(self, acc: &mut [i16; H], out: bool) {
+        for (o, v) in acc.chunks_exact_mut(COLS / 2).enumerate() {
+            let Some(p) = self.at(o * COLS / 2) else { continue };
+            // SAFETY: half of a part starts at each of these lanes.
+            let x = unsafe { std::slice::from_raw_parts(p, COLS / 2) };
+            for (v, &x) in v.iter_mut().zip(x) {
+                *v = if out { v.wrapping_sub(x) } else { v.wrapping_add(x) };
+            }
         }
+    }
+
+    /// The accumulator with this added.
+    #[allow(dead_code)]
+    pub(crate) fn plus(self, acc: &[i16; H]) -> [i16; H] {
+        let mut v = *acc;
+        self.to(&mut v, false);
         v
     }
 }
@@ -234,6 +281,8 @@ struct Found<'a> {
 pub(crate) struct Rows {
     /// In the order of `row`.
     w: HugeBuf<Line>,
+    /// Those of the pawn pairs, if the net has them.
+    pub(crate) pairs: Option<pairs::Pairs>,
 }
 
 /// Whether the rows are in our own order (`fast::row`), whose numbers vector code works out; else in the file's.
@@ -259,8 +308,8 @@ impl Rows {
             return Err("relation rows: bad header".into());
         }
         let (cols, rows) = ((int(4) >> 16) as usize, int(8) as usize);
-        if rows != ROWS || b.len() != HEADER + rows * cols {
-            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows", b.len()));
+        if rows < ROWS || b.len() != HEADER + rows * cols || !known_len(b.len(), cols) {
+            return Err(format!("relation rows: {} bytes with {rows} rows of {cols}, not {ROWS} rows alone or with pawn pairs", b.len()));
         }
         if !ON || cols != COLS {
             let has = if ON { format!("rows of {COLS}") } else { "no relation inputs".into() };
@@ -307,7 +356,14 @@ impl Rows {
         if least == i8::MIN {
             return Err("relation rows: a value beyond -127 to 127".into());
         }
-        Ok(Rows { w })
+        let pairs = if b.len() == ROWS * COLS {
+            None
+        } else if pairs::ON {
+            Some(pairs::Pairs::from_bytes(&b[ROWS * COLS..], slot)?)
+        } else {
+            return Err("this engine was built without pawn pairs, which the net has: build it with this net (make EVALFILE=...)".into());
+        };
+        Ok(Rows { w, pairs })
     }
 
     /// `dst = src - Σ subs + Σ adds` (wrapping).
@@ -318,26 +374,39 @@ impl Rows {
     unsafe fn sum(&self, src: *const Extra, dst: *mut Extra, l: Found) {
         let w = self.w.as_ptr() as *const u8;
         #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-        // SAFETY: the rows are `COLS` bytes each (`Lists`), and the CPU features are checked or the build's.
-        unsafe {
-            if crate::nnue::head::kernels::pw512() != 0 {
-                sum512(w, src, dst, l)
-            } else if in_steps() {
-                sum256::<true>(w, src, dst, l)
-            } else {
-                sum256::<false>(w, src, dst, l)
-            }
+        if in_steps() && crate::nnue::head::kernels::pw512() == 0 {
+            // SAFETY: the rows are `COLS` bytes each (`Lists`).
+            return unsafe { sum256::<true>(w, src, dst, l) };
         }
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: the rows are `COLS` bytes each (`Lists`); NEON is baseline.
-        unsafe {
-            sum_neon(w, src, dst, l)
+        // SAFETY: as above.
+        unsafe { sum(w, src, dst, l) }
+    }
+}
+
+/// `dst = src - Σ subs + Σ adds` (wrapping), the rows at `w`.
+///
+/// # Safety
+/// Both must be valid, and `COLS` bytes at each place of `l`; they may be the same.
+#[inline(always)]
+unsafe fn sum(w: *const u8, src: *const Extra, dst: *mut Extra, l: Found) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    // SAFETY: per the caller, and the CPU features are checked or the build's.
+    unsafe {
+        if crate::nnue::head::kernels::pw512() != 0 {
+            sum512(w, src, dst, l)
+        } else {
+            sum256::<false>(w, src, dst, l)
         }
-        #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
-        // SAFETY: per the caller.
-        unsafe {
-            sum_plain(w, src, dst, l)
-        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: per the caller; NEON is baseline.
+    unsafe {
+        sum_neon(w, src, dst, l)
+    }
+    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "avx2"))))]
+    // SAFETY: per the caller.
+    unsafe {
+        sum_plain(w, src, dst, l)
     }
 }
 
@@ -1434,7 +1503,7 @@ pub(crate) fn from_scratch(rows: &Rows, b: &crate::Board) -> [Extra; 2] {
 
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::nnue::{evaluate_acc, Active, Network, NnueState};
     use crate::tt::splitmix64;
@@ -1455,9 +1524,14 @@ mod tests {
         b
     }
 
-    fn seal(b: &mut [u8], net: &[u8]) {
+    pub(super) fn seal(b: &mut [u8], net: &[u8]) {
         let sum = adler32([net, &b[HEADER..]]);
         b[12..16].copy_from_slice(&sum.to_le_bytes());
+    }
+
+    /// Rows of values up to `most` for the net `net`.
+    pub(super) fn random_file(net: &[u8], most: i64) -> Vec<u8> {
+        file(net, |r, c| value(r, c, most))
     }
 
     /// A value in -most..=most that looks random.
@@ -1632,7 +1706,7 @@ mod tests {
     }
 
     /// Evaluates the board as it stands and compares with a fresh state's and with the sums from the definition.
-    fn check(net: &Arc<Network>, board: &Board) -> i32 {
+    pub(super) fn check(net: &Arc<Network>, board: &Board) -> i32 {
         let e = board.nnue.as_ref().unwrap().evaluate_board(board);
         assert_eq!(e, NnueState::<Active>::new(net.clone(), board).evaluate_board(board));
         let all = net.refresh_with_relations(board);
@@ -1737,12 +1811,16 @@ mod tests {
         }
         let net = Network::embedded_as_file();
         let (rows, ft) = (&EMBEDDED[HEADER..], net.ft_i16());
-        let (mut most, mut loose) = (0, 0);
-        for sign in [1i32, -1] {
+        // By half of the columns, that of the relations first.
+        let (mut most, mut loose) = ([0; 2], [0; 2]);
+        // The columns that relations feed; with pawn pairs the others too.
+        let paired = rows.len() > ROWS * COLS;
+        for (sign, right) in [(1i32, false), (-1, false), (1, true), (-1, true)].into_iter().take(if paired { 4 } else { 2 }) {
+            let neuron = |c: usize| c / (COLS / 2) * (H / 2) + c % (COLS / 2) + if right { COLS / 2 } else { 0 };
             // What a piece adds by all it could attack, by code (the colour, 0 or 8, plus pawn, knight, bishop, rook,
             // queen, king), square and column.
             let mut attacks = vec![vec![[0i32; COLS]; 64]; 16];
-            for (code, from) in FROM.iter().enumerate().filter(|(c, _)| c % 8 < 6) {
+            for (code, from) in FROM.iter().enumerate().filter(|(c, _)| c % 8 < 6 && !right) {
                 for (a, f) in from.iter().enumerate() {
                     // A ray holds one victim at most, and so does each other square.
                     let mut rays = std::collections::BTreeMap::<(i32, i32), [i32; COLS]>::new();
@@ -1760,6 +1838,17 @@ mod tests {
                     }
                 }
             }
+            // Half of what each of its pairs adds goes to a pawn: 15 at most, one on a square.
+            if right {
+                for (code, a, near) in pairs::tests::by_pawn((rows.len() - ROWS * COLS) / COLS) {
+                    for (c, s) in attacks[code][a].iter_mut().enumerate() {
+                        let most = |square: &Vec<usize>| square.iter().map(|&r| sign * rows[(ROWS + r) * COLS + c] as i8 as i32).max().unwrap().max(0);
+                        let mut v: Vec<i32> = near.iter().map(most).collect();
+                        v.sort_unstable_by_key(|&x| -x);
+                        *s += (v.iter().take(15).sum::<i32>() + 1) / 2;
+                    }
+                }
+            }
             // The perspective's own king is in one bucket, for all pieces.
             for kb in 0..net.king_buckets() {
                 let mut by_piece = attacks.clone();
@@ -1767,12 +1856,12 @@ mod tests {
                     for a in 0..64 {
                         let own = net.most_of_piece(&ft, kb, code, a, sign);
                         for (c, x) in by_piece[code][a].iter_mut().enumerate() {
-                            *x += own[c / (COLS / 2) * (H / 2) + c % (COLS / 2)];
+                            *x += own[neuron(c)];
                         }
                     }
                 }
                 for c in 0..COLS {
-                    let bias = sign * net.bias(c / (COLS / 2) * (H / 2) + c % (COLS / 2)) as i32;
+                    let bias = sign * net.bias(neuron(c)) as i32;
                     let mut by_square: Vec<i32> = (0..64)
                         .map(|a| (0..16).filter(|p| p % 8 < 6).map(|p| by_piece[p][a][c]).max().unwrap())
                         .collect();
@@ -1793,12 +1882,12 @@ mod tests {
                         more.sort_unstable_by_key(|&x| -x);
                         game += more[..8].iter().map(|&x| x.max(0)).sum::<i32>();
                     }
-                    loose = loose.max(bias + any);
-                    most = most.max(bias + any.min(game));
+                    loose[right as usize] = loose[right as usize].max(bias + any);
+                    most[right as usize] = most[right as usize].max(bias + any.min(game));
                 }
             }
         }
-        eprintln!("no lane can go beyond {most} of 32767 ({loose} with any 32 pieces)");
-        assert!(most <= 32767, "an accumulator lane could overflow ({most})");
+        eprintln!("no lane can go beyond {} of 32767 ({} with any 32 pieces); with pawn pairs, the other columns: {} ({})", most[0], loose[0], most[1], loose[1]);
+        assert!(most.iter().all(|&m| m <= 32767), "an accumulator lane could overflow ({most:?})");
     }
 }

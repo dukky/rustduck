@@ -1,0 +1,541 @@
+//! Pawn-pair inputs (nets trained with `--pawn-pairs`, docs/pawn-pairs.md): one feature per pair of pawns, of either
+//! colour, on the same file or on neighbouring ones, seen from each perspective like its pieces: its own first rank at
+//! the bottom, mirrored with its king. The king buckets do not apply. Two sets are known:
+//!
+//! - `near`, 906 pairs: those that can still matter to each other. Of one colour: on one file, or at most two ranks
+//!   apart on neighbouring files. Of both: those that have not passed each other, each ahead of the other.
+//! - `files`, 1,488 pairs: all of them.
+//!
+//! Their rows go to the `H / 2` neurons that the relations do not feed: the second quarter and the fourth. Their sums are
+//! kept apart from the accumulators, like those of the relations, and added with them on the way to the activation
+//! (`Adds`). They depend on the pawns alone, and few of the pawn structures of a search are new: `Cache` keeps those
+//! seen lately, and works a new one out from the last one used by the pairs that went and came.
+//!
+//! In the file of relation rows (`rel`) they follow those, `H / 2` bytes each. The number of rows tells the set.
+
+use super::{place, sum, Extra, Found, Line, COLS, EMBEDDED, HEADER, ROWS, WORDS};
+use crate::bitboard::BoardBB;
+use crate::hugemem::HugeBuf;
+use crate::nnue::head::lane;
+use crate::nnue::H;
+use std::mem::MaybeUninit;
+
+/// Whether this build knows pawn pairs: the embedded net has them (tests always do).
+pub(crate) const ON: bool = EMBEDDED.len() > HEADER + ROWS * COLS || cfg!(test);
+/// How far behind the lanes that relations add to (`Extra::at`) those of the pawn pairs are.
+pub(super) const RIGHT: usize = if cfg!(target_arch = "x86_64") { COLS } else { COLS / 2 };
+
+/// Pawns of both sides, by colour.
+pub(crate) type Pawns = [u64; 2];
+#[inline(always)]
+pub(crate) fn pawns(b: &BoardBB) -> Pawns {
+    [0, 1].map(|c| b.pieces[c][crate::PieceType::Pawn as usize])
+}
+/// A pawn is a number: its square less 8, and 48 more for the other side's.
+const PAWNS: usize = 96;
+/// Pairs that 16 pawns can form.
+const MOST: usize = 120;
+
+/// Whether pawns `a` < `b` make a pair of the set `near` or, with `all`, `files`.
+const fn counts(a: usize, b: usize, all: bool) -> bool {
+    let (ra, rb) = (a % 48 / 8, b % 48 / 8);
+    let files = (a % 8).abs_diff(b % 8);
+    if files > 1 || a % 48 == b % 48 {
+        return false;
+    }
+    if a / 48 == b / 48 {
+        all || files == 0 || ra.abs_diff(rb) <= 2
+    } else {
+        // `a` is one of our own, which go up.
+        all || rb > ra
+    }
+}
+const fn count(all: bool) -> usize {
+    let (mut n, mut a) = (0, 0);
+    while a < PAWNS {
+        let mut b = a + 1;
+        while b < PAWNS {
+            n += counts(a, b, all) as usize;
+            b += 1;
+        }
+        a += 1;
+    }
+    n
+}
+/// Pairs of the sets `near` and `files`.
+const PAIRS: [usize; 2] = [count(false), count(true)];
+
+/// The set of a file with `rows` rows behind those of the relations: 0 `near`, 1 `files`.
+pub(super) const fn set_of(rows: usize) -> Option<usize> {
+    if rows == PAIRS[0] {
+        Some(0)
+    } else if rows == PAIRS[1] {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Start loading `COLS` bytes, on x86 past the L2 cache: these lines are used once or twice, and with a normal hint they
+/// pushed out what the next nodes need (1% of the time on a server with 256 KB of L2). A hint.
+#[inline(always)]
+fn request(p: *const u8) {
+    #[cfg(target_arch = "x86_64")]
+    for i in 0..COLS / 64 {
+        // SAFETY: a hint.
+        unsafe { std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_NTA }>(p.wrapping_add(64 * i) as *const i8) };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    super::prefetch::<0, { COLS / 64 }>(p);
+}
+
+#[derive(Clone)]
+pub(crate) struct Pairs {
+    /// The rows, `COLS` bytes each, for the lanes of an `Extra` in order, each at its `place`.
+    w: HugeBuf<Line>,
+    /// Number of each pair, in either order: ascending by the smaller of its two pawns, then by the other.
+    row: Box<[[u16; PAWNS]; PAWNS]>,
+    /// By square: those of the pawns of its colour that it makes pairs with; a white pawn's black ones; a black one's
+    /// white ones.
+    near: [[u64; 64]; 3],
+}
+
+impl Pairs {
+    /// `b`: the file's bytes behind the relation rows. `slot(q)`: the place of the file's pair `q` of neurons in the
+    /// engine's order.
+    pub(super) fn from_bytes(b: &[u8], slot: impl Fn(usize) -> usize) -> Result<Self, String> {
+        let files = set_of(b.len() / COLS).ok_or("pawn pairs: not as many rows as any set has")? == 1;
+        // As White sees them.
+        let near = std::array::from_fn(|k| {
+            std::array::from_fn(|s| {
+                let on = |t: &usize| match k {
+                    _ if !(8..56).contains(&s) => false,
+                    0 => counts(s.min(*t) - 8, s.max(*t) - 8, files),
+                    1 => counts(s - 8, t - 8 + 48, files),
+                    _ => counts(t - 8, s - 8 + 48, files),
+                };
+                (8..56).filter(on).fold(0u64, |m, t| m | 1 << t)
+            })
+        });
+        let (mut row, mut n) = (Box::new([[0u16; PAWNS]; PAWNS]), 0);
+        for x in 0..PAWNS {
+            for y in (x + 1..PAWNS).filter(|&y| counts(x, y, files)) {
+                (row[x][y], row[y][x]) = (n as u16, n as u16);
+                n += 1;
+            }
+        }
+        assert_eq!(n * COLS, b.len());
+        if b.iter().any(|&x| x as i8 == i8::MIN) {
+            return Err("pawn pairs: a value beyond -127 to 127".into());
+        }
+        // Where each byte of a file's row goes: the second quarter of the neurons, then the fourth.
+        let mut to = [0; COLS];
+        for (j, to) in to.iter_mut().enumerate() {
+            let l = lane(j / (COLS / 2) * (H / 2) + slot(COLS / 2 + j % (COLS / 2)));
+            let c = if l < RIGHT { None } else { Extra::at(l - RIGHT) };
+            *to = place(c.ok_or("the neuron order takes a column of the pawn pairs out of its half's second")?);
+        }
+        // SAFETY: all-zero is valid.
+        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(b.len() / 64) };
+        // SAFETY: as many bytes were allocated.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, b.len()) };
+        for (src, dst) in b.chunks_exact(COLS).zip(bytes.chunks_exact_mut(COLS)) {
+            for (&x, &p) in src.iter().zip(&to) {
+                dst[p] = x ^ if WORDS && p % 2 == 0 { 0x80 } else { 0 };
+            }
+        }
+        Ok(Pairs { w, row, near })
+    }
+
+    /// `dst = src`, whose pawns are `before`, with the pairs of `after` instead: both sides' sums, each side's squares
+    /// mirrored by its `flips` (0 or 7).
+    ///
+    /// # Safety
+    /// Both must be valid; they may be the same.
+    unsafe fn replace(&self, src: *const [Extra; 2], dst: *mut [Extra; 2], before: &Pawns, after: &Pawns, flips: [u8; 2]) {
+        let turn = [flips[0] as usize, flips[1] as usize ^ 56];
+        let code = |side: usize, c: usize, s: usize| (s ^ turn[side]) - 8 + if c == side { 0 } else { 48 };
+        let w = self.w.as_ptr() as *const u8;
+        let mut now = *before;
+        // By side; first the rows to subtract, then those to add.
+        let mut list = [[[const { MaybeUninit::<u32>::uninit() }; MOST]; 2]; 2];
+        // A pair counts for both sides or for neither, so it is looked for once.
+        let mut pairs = |now: &Pawns, c: usize, s: usize, list_of: usize, mut n: usize| {
+            let of = [0, 1].map(|side| &self.row[code(side, c, s)]);
+            for (d, pawns) in now.iter().enumerate() {
+                let mut m = pawns & self.near[if c == d { 0 } else { 1 + c }][s];
+                while m != 0 {
+                    let t = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    for side in 0..2 {
+                        let at = of[side][code(side, d, t)] as usize * COLS;
+                        request(w.wrapping_add(at));
+                        list[side][list_of][n].write(at as u32);
+                    }
+                    n += 1;
+                }
+            }
+            n
+        };
+        let (mut gone, mut came) = (0, 0);
+        for c in 0..2 {
+            let mut m = before[c] & !after[c];
+            while m != 0 {
+                now[c] ^= m & m.wrapping_neg();
+                gone = pairs(&now, c, m.trailing_zeros() as usize, 0, gone);
+                m &= m - 1;
+            }
+        }
+        for c in 0..2 {
+            let mut m = after[c] & !before[c];
+            while m != 0 {
+                came = pairs(&now, c, m.trailing_zeros() as usize, 1, came);
+                now[c] |= m & m.wrapping_neg();
+                m &= m - 1;
+            }
+        }
+        for (side, [subs, adds]) in list.iter().enumerate() {
+            // SAFETY: the first `gone` and `came` were written, and a `MaybeUninit<u32>` is laid out as a `u32`; per the
+            // caller; rows of `COLS` bytes.
+            unsafe {
+                let found = Found { subs: std::slice::from_raw_parts(subs.as_ptr().cast(), gone), adds: std::slice::from_raw_parts(adds.as_ptr().cast(), came) };
+                sum(w, (src as *const Extra).add(side), (dst as *mut Extra).add(side), found)
+            }
+        }
+    }
+
+    /// The numbers of the pairs of `b`, from the tables that updates use.
+    #[cfg(test)]
+    pub(crate) fn rows_of(&self, b: &crate::Board, persp: usize, flip: u8) -> Vec<usize> {
+        let turn = flip as usize ^ if persp == 1 { 56 } else { 0 };
+        let p = pawns(&b.bb);
+        let on: Vec<(usize, usize)> = (0..128).filter(|x| p[x / 64] >> (x % 64) & 1 == 1).map(|x| (x / 64, x % 64)).collect();
+        let code = |(c, s): (usize, usize)| (s ^ turn) - 8 + if c == persp { 0 } else { 48 };
+        let mut v = Vec::new();
+        for (i, &x) in on.iter().enumerate() {
+            for &y in on[..i].iter().filter(|y| self.near[if x.0 == y.0 { 0 } else { 1 + x.0 }][x.1] >> y.1 & 1 == 1) {
+                v.push(self.row[code(x)][code(y)] as usize);
+            }
+        }
+        v
+    }
+}
+
+/// A pawn structure and the mirroring of the two sides. All zeros: no pawns.
+#[derive(Clone, Copy, PartialEq)]
+#[repr(C, align(32))]
+struct Key {
+    pawns: Pawns,
+    flips: [u8; 2],
+}
+/// Structures kept: 8 MB. In the bench positions 10% of the evaluations meet a new one, 13% with 1,024.
+const KEPT: usize = 4096;
+/// How many of the structures used last are looked at for a start: the best of 16 is 5.9 rows away on average, the last
+/// one 8.2.
+const RECENT: usize = 16;
+
+/// The sums of the pawn structures seen lately.
+pub(crate) struct Cache {
+    /// By entry, its structure: apart from the sums, so that looking for one reads a few lines that stay near.
+    keys: Box<[Key]>,
+    /// The sums of its pairs, by side. Both are empty for a net without pawn pairs.
+    sums: HugeBuf<[Extra; 2]>,
+    /// The structures used last, each change in the place of the oldest, and their entries (which may hold others by now).
+    recent: [(Key, usize); RECENT],
+    next: usize,
+}
+
+impl Clone for Cache {
+    /// Empty: it fills up again soon.
+    fn clone(&self) -> Self {
+        Cache::new(!self.keys.is_empty())
+    }
+}
+
+impl Cache {
+    pub(crate) fn new(used: bool) -> Self {
+        let (n, none) = (if used { KEPT } else { 0 }, Key { pawns: [0; 2], flips: [0; 2] });
+        // SAFETY: all-zero is valid, and right for a structure without pawns.
+        Cache { keys: vec![none; n].into(), sums: unsafe { HugeBuf::zeroed(n) }, recent: [(none, 0); RECENT], next: 0 }
+    }
+
+    /// Both sides' sums for the pawns `p`, the squares of each side mirrored by its `flips` (0 or 7). They stay as they
+    /// are until the next call.
+    #[inline(always)]
+    pub(crate) fn sums(&mut self, rows: &Pairs, p: &Pawns, flips: [u8; 2]) -> [*const Extra; 2] {
+        let key = Key { pawns: *p, flips };
+        if self.recent[self.next].0 != key {
+            self.other(rows, key);
+        }
+        let sums = &self.sums[self.recent[self.next].1] as *const [Extra; 2] as *const Extra;
+        [sums, sums.wrapping_add(1)]
+    }
+
+    /// Makes `key`, which is not that of the last call, the structure used last.
+    #[inline(never)]
+    fn other(&mut self, rows: &Pairs, key: Key) {
+        let p = &key.pawns;
+        let hash = p[0].wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ p[1].wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(29);
+        let hash = hash.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        let at = ((hash >> 48) as usize ^ (key.flips[0] as usize & 1 | key.flips[1] as usize & 2) << 10) % KEPT;
+        // Finding the relations comes first, long enough to hide these loads.
+        let sums = &self.sums[at] as *const _ as *const u8;
+        for half in 0..4 {
+            request(sums.wrapping_add(half * COLS));
+        }
+        if self.keys[at] != key {
+            self.work_out(rows, key, at);
+        }
+        self.next = (self.next + 1) % RECENT;
+        self.recent[self.next] = (key, at);
+    }
+
+    /// Fills entry `at`, starting from the most similar of the structures used last, if it has fewer pawns elsewhere than
+    /// there are pawns.
+    #[cold]
+    #[inline(never)]
+    fn work_out(&mut self, rows: &Pairs, key: Key, at: usize) {
+        let p = &key.pawns;
+        let changes = |old: &Pawns| (old[0] ^ p[0]).count_ones() + (old[1] ^ p[1]).count_ones();
+        let (mut from, mut least) = (None, changes(&[0; 2]));
+        for (old, i) in &self.recent {
+            let n = changes(&old.pawns);
+            if n < least && old.flips == key.flips && self.keys[*i] == *old {
+                (from, least) = (Some(*i), n);
+            }
+        }
+        const NONE: [Extra; 2] = [Extra::ZERO; 2];
+        let sums = self.sums.as_mut_ptr();
+        // SAFETY: both are entries of the table, or the one read is the constant; `replace` lets them be the same.
+        unsafe {
+            let (src, before) = match from {
+                Some(i) => (sums.add(i) as *const _, self.keys[i].pawns),
+                None => (&NONE as *const _, [0; 2]),
+            };
+            rows.replace(src, sums.add(at), &before, p, key.flips);
+        }
+        self.keys[at] = key;
+    }
+}
+
+/// Both perspectives' sums for `b`, not from updates.
+#[cfg(test)]
+pub(crate) fn from_scratch(rows: Option<&Pairs>, b: &crate::Board) -> [Extra; 2] {
+    let mut out = [Extra::ZERO; 2];
+    if let Some(rows) = rows {
+        let flips = [0, 1].map(|p| if b.bb.pieces[p][5].trailing_zeros() & 7 >= 4 { 7 } else { 0 });
+        // SAFETY: two valid pairs of sums.
+        unsafe { rows.replace(&[Extra::ZERO; 2], &mut out, &[0; 2], &pawns(&b.bb), flips) };
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::super::tests::{check, random_file, seal};
+    use super::super::Adds;
+    use super::*;
+    use crate::nnue::Network;
+    use crate::tt::splitmix64;
+    use crate::{Board, Color};
+    use std::sync::Arc;
+
+    /// Rows by a definition of its own: a list of all pawns, own first, a2 to h7, and of its pairs in order.
+    fn listed(files: bool) -> Vec<[(bool, i32, i32); 2]> {
+        let pawns: Vec<_> = [true, false].into_iter().flat_map(|own| (1..7).flat_map(move |r| (0..8).map(move |f| (own, r as i32, f as i32)))).collect();
+        let mut v = Vec::new();
+        for (i, a) in pawns.iter().enumerate() {
+            v.extend(pawns[i + 1..].iter().filter(|b| {
+                let (up, side) = (b.1 - a.1, (b.2 - a.2).abs());
+                let same = a.0 == b.0;
+                side <= 1 && (up, side) != (0, 0) && (files || same && (side == 0 || up.abs() < 3) || !same && up > 0)
+            }).map(|b| [*a, *b]));
+        }
+        v
+    }
+
+    /// For each pawn (its code in `rel`, colour * 8, and square): by square, the pairs it can make there.
+    pub(crate) fn by_pawn(rows: usize) -> Vec<(usize, usize, Vec<Vec<usize>>)> {
+        let all = listed(set_of(rows).unwrap() == 1);
+        let mut out = Vec::new();
+        for (own, a) in [true, false].into_iter().flat_map(|own| (8..56).map(move |a| (own, a))) {
+            let me = (own, a as i32 / 8, a as i32 % 8);
+            let mut near = vec![Vec::new(); 64];
+            for (r, p) in all.iter().enumerate().filter(|(_, p)| p.contains(&me)) {
+                let other = if p[0] == me { p[1] } else { p[0] };
+                near[(other.1 * 8 + other.2) as usize].push(r);
+            }
+            near.retain(|v| !v.is_empty());
+            out.push((if own { 0 } else { 8 }, a, near));
+        }
+        out
+    }
+
+    /// The rows of `board` by looking at every pair.
+    pub(crate) fn defined(board: &Board, persp: Color, files: bool) -> Vec<usize> {
+        let mirror = board.king_square(persp).unwrap() % 8 >= 4;
+        let mut on = Vec::new();
+        for s in 0..64u8 {
+            if let Some(p) = board.squares[s as usize].filter(|p| p.kind == crate::PieceType::Pawn) {
+                let (r, f) = ((s / 8) as i32, (s % 8) as i32);
+                on.push((p.color == persp, if persp == Color::White { r } else { 7 - r }, if mirror { 7 - f } else { f }));
+            }
+        }
+        listed(files).iter().enumerate().filter(|(_, [a, b])| on.contains(a) && on.contains(b)).map(|(i, _)| i).collect()
+    }
+
+    /// The embedded net with pseudo-random rows for relations (up to 9) and pawn pairs (up to `most`), as one file.
+    pub(crate) fn net_file(files: bool, most: i64) -> Vec<u8> {
+        let net = crate::nnue::split_joined(crate::EMBEDDED_NET_FILE).0;
+        let mut rows = random_file(net, 9);
+        let mut x = 77;
+        rows.extend((0..PAIRS[files as usize] * COLS).map(|_| ((splitmix64(&mut x) >> 1) as i64 % (2 * most + 1) - most) as i8 as u8));
+        rows[8..12].copy_from_slice(&((ROWS + PAIRS[files as usize]) as u32).to_le_bytes());
+        seal(&mut rows, net);
+        [net, &rows].concat()
+    }
+
+    /// For comparing with the trainer (scripts/diag/pawn-pairs/agree.py): 2,000 positions from random games that start
+    /// at the bench positions, and this engine's evaluations.
+    #[test]
+    #[ignore = "a tool: PAIRS_NET names the file"]
+    fn agreement() {
+        let net = Arc::new(Network::from_bytes(&std::fs::read(std::env::var("PAIRS_NET").unwrap()).unwrap()).unwrap());
+        let (mut seed, mut left, mut moves) = (3, 2000, Vec::new());
+        for fen in crate::uci::BENCH_FENS.iter().cycle() {
+            let mut b = Board::new();
+            b.set_fen(fen);
+            b.attach_nnue(Some(net.clone()));
+            for _ in 0..splitmix64(&mut seed) % 30 {
+                b.generate_legal_moves(false, &mut moves);
+                if moves.is_empty() {
+                    break;
+                }
+                b.make_move(moves[(splitmix64(&mut seed) >> 1) as usize % moves.len()]);
+            }
+            println!("EVAL {} | {}", crate::tune::board_to_fen(&b), b.nnue.as_ref().unwrap().evaluate_board(&b));
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!((PAIRS, set_of(0), set_of(906), set_of(1488)), ([906, 1488], None, Some(0), Some(1)));
+        for files in [false, true] {
+            assert_eq!(listed(files).len(), PAIRS[files as usize]);
+        }
+    }
+
+    #[test]
+    fn fixture() {
+        for line in include_str!("../../scripts/diag/pawn-pairs/fixture.txt").lines() {
+            let parts: Vec<&str> = line.split('|').collect();
+            let mut board = Board::new();
+            board.set_fen(parts[0]);
+            for (part, persp) in [(1, board.side_to_move), (2, board.side_to_move.opposite())] {
+                for files in [false, true] {
+                    let want: Vec<usize> = parts[part + 2 * files as usize].split_whitespace().map(|x| x.parse().unwrap()).collect();
+                    assert_eq!(defined(&board, persp, files), want, "{line}");
+                }
+            }
+        }
+    }
+
+    /// The sums the cache gives over random games against those by the definition, and evaluations against fresh ones.
+    #[test]
+    fn updates_match_the_definition() {
+        for files in [false, true] {
+            // Rows of up to 127 for the sums; with small ones the evaluations stay below their limit.
+            for most in [127, 3] {
+                games(files, most);
+            }
+        }
+    }
+
+    fn games(files: bool, most: i64) {
+        let file = net_file(files, most);
+        let count = PAIRS[files as usize];
+        let net = Arc::new(Network::from_bytes(&file).unwrap());
+        let pairs = net.pairs().expect("pawn pairs");
+        let rows = &file[file.len() - count * COLS..];
+        // Weights of row `r` by lane: those of the file at the neurons that relations do not feed, else 0.
+        let weights = |r: usize| {
+            let mut v = [0i16; H];
+            for n in (0..H).filter(|n| n % (H / 2) >= H / 4) {
+                v[lane(n)] = rows[r * COLS + n / (H / 2) * (H / 4) + n % (H / 4)] as i8 as i16;
+            }
+            v
+        };
+        let mut seed = 5;
+        let mut random = |n: usize| (splitmix64(&mut seed) >> 1) as usize % n;
+        // En passant, promotions, castling, pairs, kings that crossed the middle.
+        let mut seen = [0usize; 5];
+        let mut moves = Vec::new();
+        for game in 0..30 {
+            let mut board = Board::new();
+            board.set_fen(
+                [
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    "4k3/PPPPPPPP/8/8/8/8/pppppppp/4K3 w - - 0 1",
+                    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+                    "4k3/2p1p1p1/8/1P1P1P2/1p1p1p2/8/2P1P1P1/4K3 w - - 0 1",
+                    "3k4/pp5p/8/8/8/8/PP5P/4K3 w - - 0 1",
+                ][game % 5],
+            );
+            board.attach_nnue(Some(net.clone()));
+            let mut undo = Vec::new();
+            for ply in 0..150 {
+                board.generate_legal_moves(false, &mut moves);
+                if !undo.is_empty() && (moves.is_empty() || random(6) == 0) {
+                    let (mv, u) = undo.pop().unwrap();
+                    board.undo_move(mv, u);
+                } else if moves.is_empty() {
+                    break;
+                } else {
+                    let mut mv = moves[random(moves.len())];
+                    if random(2) == 0 {
+                        mv = moves.iter().copied().find(|m| m.is_en_passant() || m.is_castle()).unwrap_or(mv);
+                    }
+                    let king = board.squares[mv.from() as usize].unwrap().kind == crate::PieceType::King;
+                    for (n, is) in [mv.is_en_passant(), mv.promotion().is_some(), mv.is_castle(), king && (mv.from() % 8 >= 4) != (mv.to() % 8 >= 4)].into_iter().enumerate() {
+                        seen[n] += is as usize;
+                    }
+                    let u = board.make_move(mv);
+                    undo.push((mv, u));
+                }
+                match random(4) {
+                    // Not evaluated: later updates go over several plies.
+                    0 | 1 => continue,
+                    2 => {
+                        check(&net, &board);
+                    }
+                    _ => {}
+                }
+                let mut want = [[0i16; H]; 2];
+                for (want, persp) in want.iter_mut().zip([Color::White, Color::Black]) {
+                    for r in defined(&board, persp, files) {
+                        seen[4] += 1;
+                        want.iter_mut().zip(weights(r)).for_each(|(v, x)| *v = v.wrapping_add(x));
+                    }
+                }
+                let flips = [Color::White, Color::Black].map(|c| if board.king_square(c).unwrap() % 8 >= 4 { 7 } else { 0 });
+                let now = pawns(&board.bb);
+                let state = board.nnue.as_ref().unwrap();
+                state.evaluate_board(&board);
+                let got = state.pairs.borrow_mut().sums(pairs, &now, flips);
+                let fresh = from_scratch(Some(pairs), &board);
+                for p in 0..2 {
+                    // SAFETY: entries of the table, not changed since.
+                    let got = unsafe { &*got[p] };
+                    let all = Adds::of(&Extra::ZERO, got).plus(&[0; H]);
+                    assert!(all == want[p] && fresh[p].0 == got.0, "files {files}, game {game}, ply {ply}, side {p}");
+                }
+                check(&net, &board);
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+    }
+}
