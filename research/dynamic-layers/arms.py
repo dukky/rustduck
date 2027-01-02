@@ -16,6 +16,7 @@ S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--l
 PLAIN = ['--fac', '1', '--fac-plain', '--fac-rate', '3']  # +plain: faster learning of plain piece facts (lin1r3 of the factored pairs)
 def args(a):
     if a == 'old:plain': return PLAIN
+    a = a.removesuffix('+h512')  # 512 columns, half of them fed by relations, 32 of each half by pawn pairs
     # +s8: the larger data train8, one position in eight.
     k, x, z = re.fullmatch(r'(\w\d?|base|flat)(?:x([0-9.]+))?(?:z([0-9.]+))?', a.split(':')[-1].removesuffix('+s8').removesuffix('+plain')).groups(); return A[k] + PLAIN * ('+plain' in a) + (['--dyn-rate', x] if x else []) + (['--dyn-range', z] if z else [])
 OUT = f"runs/{open('REV').read().split()[0]}-{'plants' if PLANT else os.environ.get('DATA', 'train3')}"; TSV = OUT + '/results.tsv'; P = PLANT.replace(':', '-') + '-' if PLANT else ''
@@ -26,10 +27,10 @@ bad = 0
 for s in seeds:
     for a in arms:
         if (P + a, str(s), str(em)) in done: continue
-        more = args(a); name = f"{P}{a.replace(':', '-')}-s{s}-{em}"; net = f'{OUT}/nets/{name}.bin'; last = f'{OUT}/nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
+        more = args(a); W = 512 if '+h512' in a else 256; R[3], R[9] = str(W // 2), str(W // 16); name = f"{P}{a.replace(':', '-')}-s{s}-{em}"; net = f'{OUT}/nets/{name}.bin'; last = f'{OUT}/nets/{name}.e1.bin'; t0 = time.time(); loss = '-'
         if a.startswith('old:'): last = f'old/{a[4:]}.e1.bin'
         else:
-            cmd = [T, 'train', '--data', L + ('/train' if PLANT else '/train8' if a.endswith('+s8') else '/train3'), '--stream-stride', '8' if a.endswith('+s8') else '3', '--out', net, '--hidden', '256', '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
+            cmd = [T, 'train', '--data', L + ('/train' if PLANT else '/train8' if a.endswith('+s8') else '/train3'), '--stream-stride', '8' if a.endswith('+s8') else '3', '--out', net, '--hidden', str(W), '--factorise', '--mirror', '--epochs', '1', '--epoch-size', str(em * 1000000),
                    '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', str(s), '--shuffle-buffer', '1000000' if PLANT else '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null'] + S + R + more
             with open(net + '.log', 'w') as f: r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
             t = open(net + '.log').read(); m = re.search(r'^epoch 1 .* train ([0-9.]+)', t, re.M)

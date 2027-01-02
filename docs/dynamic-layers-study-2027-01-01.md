@@ -122,6 +122,16 @@ So on `nuremberg` (8 threads, `long.sh`): `d2`, `q2`, then `n2` if it ends befor
 
 One seed, and no `d2` at 100 million on `train8`, so a change from 1.13% mixes length with data.
 
+### 400 million: read at 04:15 UTC, 2 January
+
+`d2` +1.13 / +1.44%, `q2` +1.01 / +1.58% (H8 / V); the difference +0.12 [-0.04, +0.28] and -0.13 [-0.51, +0.23]. Second row: the reads last, the question does not pay. On with `q2`.
+
+### Width (fixed before any of these nets)
+
+Small nets flatter new inputs: three cheap inputs gained 2.1% at 256 columns and 0.45% in the full-width net, all pairs lost about two thirds. So the control and `q2` at its better rate at **512 columns**, 100 million, `train3`, seed 1 (`run4.sh`), on H3 and V.
+With g256 and g512 the mean gains of H3 and V, and r = g512 / g256: if each doubling costs the same factor, a net of 1,024 columns keeps g256 x r x r. Above 0.6% there: worth a card arm. Between 0.3 and 0.6%: only if the engine's price is small. Below 0.3%: no card arm of this form.
+If r is under one half, the prediction at 1,024 is under a quarter of the small net's gain, that is under about 0.3%.
+
 **Expected** (guesses): `d2` +1.0%, `q2` +0.7%, `n2` +0.8%, `d0` +0.2%; 30% that `d2` is promising by the rule. Against it: 16 numbers cannot keep apart the men of a full board; larger heads have not paid here.
 
 **Hours on `madrid`** (from the control's 27 minutes of training for 100 million and the ratio measured on the Mac; the first net will correct it): short runs eleven of about 10 minutes, 1.8 h; long ones about 50 minutes, `n2` about 70, 4.5 h. In all **about 6.5 hours**.
