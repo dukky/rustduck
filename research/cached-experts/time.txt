@@ -1,0 +1,13 @@
+misses 863580
+kind false cap 256 miss % [14.3, 24.9, 25.2, 62.1, 62.9, 73.1, 98.1], singleton sum 0.644, pair sum 1.981
+kind false cap 2048 miss % [9.2, 15.5, 15.9, 53.1, 53.8, 63.3, 96.2], singleton sum 0.407, pair sum 1.702
+kind false cap 16384 miss % [8.0, 13.0, 13.2, 47.4, 47.9, 56.6, 93.4], singleton sum 0.342, pair sum 1.518
+kind true cap 256 miss % [14.3, 15.3, 38.1, 45.3, 74.1, 73.1, 98.1], singleton sum 0.677, pair sum 1.925
+kind true cap 2048 miss % [9.2, 10.2, 28.3, 37.1, 66.7, 63.3, 96.2], singleton sum 0.477, pair sum 1.671
+kind true cap 16384 miss % [8.0, 8.6, 24.3, 32.9, 61.3, 56.6, 93.4], singleton sum 0.409, pair sum 1.507
+mode 0, ns/eval [282.9, 283.0, 283.1, 284.0, 286.6]
+mode 1, ns/eval [88.3, 88.3, 88.6, 88.8, 88.9]
+mode 2, ns/eval [69.1, 69.2, 69.2, 69.9, 70.7]
+mode 3, ns/eval [309.0, 310.1, 310.3, 311.6, 311.7]
+mode 4, ns/eval [223.2, 225.0, 225.7, 228.1, 230.2]
+mode 5, ns/eval [201.2, 201.4, 201.5, 209.9, 229.6]
