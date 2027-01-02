@@ -1,6 +1,6 @@
 #!/bin/bash
 # commit-check: no net is trained: a few dozen batches a run, under 3 minutes of the card a part; the alternative is an unchecked trainer
-# check.sh PART: cpu (no card, first), then off, host, same, reload, speed on the card, each through turn.sh. Last line: PART OK or PART FAILED.
+# check.sh PART: cpu (no card, first), then off, host, same, reload, fold, speed on the card, each through turn.sh. Last line: PART OK or PART FAILED.
 # --rel-shared on the card at full width: 1,024 columns, relations on 512, pawn pairs on the others.
 cd ~/agent-runs/rel-shared || exit 1
 unset NNUE_CUDA_REL
@@ -55,6 +55,10 @@ reload) # 4. three epochs in one go, and the same read back from the checkpoint 
   echo "last epoch:  $(grep '^epoch 3' chk/back.log | cut -c1-90)"; echo "started from: $(grep '^start' chk/on.log)"; grep '^epoch' chk/on.log | cut -c1-90
   timeout 60 $N $NEW train $C --epochs 4 --epoch-size 500000 --checkpoint /dev/null --resume chk/back.ckpt $S $P --max-batches 1 --out chk/net-no.bin > chk/no.log 2>&1 && bad "a checkpoint with group rows was read without the switch"; grep -o "checkpoint does not match.*" chk/no.log | cut -c1-100
   rm -f chk/back.ckpt chk/back.ckpt.shared;;
+fold) # the merged rows where the limit binds, and the file against own and group rows added up by a script that knows nothing of the trainer's code
+  [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 27 ] || bad disk
+  NNUE_CUDA_REL_CHECK=12 NNUE_CUDA_REL=f,a t $NEW fold --epochs 1 --epoch-size 500000 --checkpoint chk/fold.ckpt --half --lr 1e-2 --lr-end 1e-2 --rel-clip 20 $P --rel-shared --rel-ridge 1e10; host fold; grep -E 'merged|own:|group:|without' chk/fold.log | cut -c1-170
+  timeout 100 python3 -I fold.py chk/fold.ckpt chk/net-fold.bin.rel 20; rc=$?; rm -f chk/fold.ckpt chk/fold.ckpt.shared; [ $rc = 0 ] || bad "the file is not own row + group row";;
 speed) # 5. alone on the card, in turns
   export NNUE_CUDA_REL=f,a
   for i in 1 2 3; do t $NEW ctl$i $K $S $P --max-batches 600; speed ctl$i; t $NEW shr$i $K $S $P $R --max-batches 600; speed shr$i; done

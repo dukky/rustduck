@@ -78,6 +78,7 @@ pub mod attacks;
 mod outfit;
 pub mod pairs;
 pub mod pawns;
+mod rare;
 pub mod rel;
 pub mod shared;
 mod remap;
@@ -3708,6 +3709,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "stream-plan" => stream::cmd_stream_plan(rest),
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "buckets" => cmd_buckets(rest),
+        "rel-rare" => rare::cmd_rel_rare(rest),
         _ => panic!("{usage}"),
     }
 }

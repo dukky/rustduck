@@ -200,17 +200,18 @@ impl Shared {
     pub fn check_merge(&self, p: &mut [f32], rows: &[[u32; 2]]) {
         let (g, s, c) = (all(&self.gp, self.gp.n), self.s, rel::clip());
         let w: Vec<f32> = if self.half { all(&self.wh, self.wh.n).into_iter().map(half_to_f32).collect() } else { all(&self.w, self.w.n) };
-        let (mut worst, mut shared_in) = (0.0f32, 0);
+        let (mut worst, mut shared_in, mut at_box) = (0.0f32, 0, 0);
         for &[r, _] in rows {
             let (r, k) = (r as usize, shared::groups().of[r as usize] as usize);
             for i in 0..s {
                 let x = (p[r * s + i] + g[k * s + i]).clamp(-c, c);
                 worst = worst.max((x - w[r * s + i]).abs());
+                at_box += (x.abs() >= c) as usize;
                 shared_in += ((x - p[r * s + i]).abs() > 1e-4) as usize;
                 p[r * s + i] = w[r * s + i];
             }
         }
-        eprintln!("rel-check merged: {} rows, max diff {worst:.2e}; {shared_in} values differ from the own rows", rows.len());
+        eprintln!("rel-check merged: {} rows, max diff {worst:.2e}; {shared_in} values differ from the own rows, {at_box} at the limit", rows.len());
         // Half a unit of the last place of fp16 at the box of +-0.5 (more with a wider box), nothing with f32.
         assert!(worst <= if self.half { c.max(0.5) / 2048.0 } else { 0.0 }, "rel-check: merged rows");
     }
