@@ -12,7 +12,7 @@ T, L = './nnue-trainer', 'data'; N = os.environ.get('T', '4'); PLANT = os.enviro
 VAL = [(v, L + '/' + f) for v, f in (('H', 'H.bin'), ('H3', 'H3.bin'), ('V', 'val-g13.bin'), ('H8', 'H8.bin')) if os.path.exists(L + '/' + f)]  # H8: H without the positions in train8
 R = ['--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right']
 A = {'base': [], 'd0': ['--dyn', '0'], 'd1': ['--dyn', '1'], 'd2': ['--dyn', '2'], 'd4': ['--dyn', '4'], 'q1': ['--dyn', '1', '--dyn-query', 'fixed'], 'q2': ['--dyn', '2', '--dyn-query', 'fixed'], 'n2': ['--dyn', '2', '--dyn-fixed'],
-     's1': ['--shared', '1'], 's2': ['--shared', '2'], 's4': ['--shared', '4'], 'f2': ['--shared', '2', '--shared-query', 'fixed'], 'p2': ['--shared', '2', '--shared-plain'],
+     's1': ['--shared', '1'], 's2': ['--shared', '2'], 's4': ['--shared', '4'], 'f2': ['--shared', '2', '--shared-query', 'fixed'], 'f1': ['--shared', '1', '--shared-query', 'fixed'], 'p2': ['--shared', '2', '--shared-plain'],
      't2': ['--shared', '2', '--shared-queries', '2'], 't4': ['--shared', '2', '--shared-queries', '4'],  # only with +h512: the net's own relation columns as the matrix
      'w2': ['--dyn', '2', '--dyn-width', '32'], 'flat': ['--ap', '32', '--ap-shared', '--ap-flat']}
 S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', N] + (['--plant', PLANT, '--plant-only'] if PLANT else [])
