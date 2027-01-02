@@ -403,6 +403,12 @@ pub(crate) struct Search {
     static_evals: [i32; MAX_PLY],
     /// Move skipped by a singular-extension verification search at this ply.
     excluded: [Option<Move>; MAX_PLY],
+    /// Research (dis.rs): the move that led to each ply, whether a node dropped quiets, and the plies
+    /// whose node goes without reverse futility / without dropping quiets by count and futility.
+    came: [dis::Came; MAX_PLY + 1],
+    dropped: [bool; MAX_PLY],
+    no_rfp: usize,
+    no_drop: usize,
     move_buf: Vec<Move>,
     /// Nodes spent under each root move (from * 64 + to) over the whole search,
     /// for node-fraction time management. Allocated by the first search_root.
@@ -449,6 +455,10 @@ impl Search {
             killers: [[None; 2]; MAX_PLY],
             static_evals: [NO_EVAL; MAX_PLY],
             excluded: [None; MAX_PLY],
+            came: [dis::Came::default(); MAX_PLY + 1],
+            dropped: [false; MAX_PLY],
+            no_rfp: usize::MAX,
+            no_drop: usize::MAX,
             se_ext: [0; MAX_PLY],
             move_buf: Vec::with_capacity(256),
             root_nodes: Vec::new(),
@@ -1199,6 +1209,9 @@ fn prefetch_captures(key: u64, board: &Board, picker: &MovePicker, engine: &Engi
     }
 }
 
+#[path = "dis.rs"]
+pub(crate) mod dis;
+
 const DARK_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 /// Score of a node whose halfmove clock reached 100: a draw, unless the move
@@ -1431,6 +1444,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     };
 
     engine.prepare_for_search();
+    dis::start(engine);
 
     let start = Instant::now();
     let mut search = Search::new(deadline);
@@ -1634,6 +1648,7 @@ pub(crate) fn handle_go(cmd: &str, board: &mut Board, engine: &mut EngineState) 
     if infinite {
         wait_for_infinite_stop();
     }
+    dis::finish(engine, search.nodes);
     LAST_SEARCH_SCORE.with(|s| s.set(best_score));
     LAST_SEARCH_DEPTH.with(|s| s.set(completed_depth));
     best_move.map(move_to_uci)
@@ -2108,11 +2123,16 @@ fn negamax(
         (alpha, floor) = (0, 0);
     }
     // One call site, so the body is inlined and its 13 arguments stay put.
-    negamax_body(
+    let (mark, entry) = (dis::mark(engine), search.nodes);
+    let score = negamax_body(
         board, depth, alpha, beta, ply, search, engine, rep_stack, key, prev_move, allow_null,
         known_in_check, cut_node,
     )
-    .max(floor)
+    .max(floor);
+    if engine.dis.is_some() {
+        dis::leave(board, search, engine, rep_stack, key, depth, ply, prev_move, allow_null, cut_node, mark, score, search.nodes - entry);
+    }
+    score
 }
 
 /// negamax after the draw and repetition checks.
@@ -2184,6 +2204,8 @@ fn negamax_body(
     if ply + 1 < MAX_PLY {
         search.se_ext[ply + 1] = search.se_ext[ply];
     }
+    search.came[ply + 1] = dis::Came::default();
+    search.dropped[ply] = false;
     let in_check = known_in_check.unwrap_or_else(|| board.is_in_check(board.side_to_move));
     if in_check {
         cold_path();
@@ -2293,6 +2315,20 @@ fn negamax_body(
             }
         }
 
+        if engine.dis.is_some() && excluded.is_none() && beta - alpha <= 1 && depth <= 8 {
+            let mut margin = match depth {
+                1 => engine.search_params.reverse_futility_margin_d1,
+                2 => engine.search_params.reverse_futility_margin_d2,
+                d => engine.search_params.reverse_futility_margin_d3 + (d - 3) * crate::tunables::rfp_deep_step(),
+            };
+            if improving {
+                margin -= margin / 4;
+            }
+            margin = by_fullness(margin, full);
+            let n = dis::Node { depth, alpha, beta, raw: raw_static_eval.unwrap_or(0), corr: corr_eval.unwrap_or(0), se, improving, tt_pv, cut_node, margin };
+            dis::node(board, search, engine, rep_stack, key, ply, prev_move, allow_null, &n);
+        }
+
         if excluded.is_none()
             && beta - alpha <= 1
             && depth <= RFP_MAX_DEPTH
@@ -2307,7 +2343,7 @@ fn negamax_body(
                 margin -= margin / 4;
             }
             margin = by_fullness(margin, full);
-            if se - margin >= beta {
+            if se - margin >= beta && ply != search.no_rfp {
                 return se;
             }
         }
@@ -2520,7 +2556,9 @@ fn negamax_body(
     // a move has been searched, either no ordinary quiet passes or all do.
     // Where none does, only quiet checks, killers and the counter move are
     // left to look at, so the others need no scoring, selection or prefetch.
+    let drops = ply != search.no_drop;
     let mut futile_node = !in_check
+        && drops
         && beta - alpha <= 1
         && depth <= crate::tunables::futility_max_depth()
         && crate::tunables::futility_hist_mul() == 0
@@ -2532,6 +2570,7 @@ fn negamax_body(
 
     loop {
         if futile_node && idx > 0 && picker.quiets_next() {
+            search.dropped[ply] = true;
             let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
             let special = |mv: Move| {
                 let m = Some(mv);
@@ -2670,6 +2709,7 @@ fn negamax_body(
             && !in_check
             && beta - alpha <= 1
             && depth <= 3
+            && drops
             && best > -(MATE_SCORE - 1000)
         {
             let mut limit = match depth {
@@ -2687,6 +2727,7 @@ fn negamax_body(
             // prune the first move, and a node with every move pruned returns
             // -INF to its parent.
             if idx >= limit.max(1) {
+                search.dropped[ply] = true;
                 // The searched count and best score can only rise. With a
                 // fixed limit every remaining ordinary quiet will also fail.
                 // Killers and the counter move are in the priority bucket.
@@ -2706,6 +2747,7 @@ fn negamax_body(
             && !in_check
             && beta - alpha <= 1
             && depth <= crate::tunables::futility_max_depth()
+            && drops
             && idx > 0
         {
             // Good history widens the margin (harder to prune), bad history narrows it.
@@ -2721,6 +2763,7 @@ fn negamax_body(
             if futility_value <= alpha {
                 let ci = check_info.get_or_insert_with(|| CheckInfo::new(board));
                 if !ci.gives_check(board, mv) {
+                    search.dropped[ply] = true;
                     best = best.max(futility_value);
                     if futile_node {
                         futile_node = false;
@@ -2805,6 +2848,7 @@ fn negamax_body(
         rep_stack.push(child_key);
         let gives_check = board.is_in_check(board.side_to_move);
 
+        search.came[ply + 1] = dis::Came { history: quiet_history + quiet_continuation, idx: idx as i32 + 1, stage: stage as i32 + 1, less: 0 };
         let mut score;
         if idx == 0 {
             score = -negamax(
@@ -2879,6 +2923,7 @@ fn negamax_body(
             } else {
                 0
             };
+            search.came[ply + 1].less = reduction;
             let reduced = reduction > 0;
             let reduced_depth = (depth - 1 - reduction).max(0);
 
