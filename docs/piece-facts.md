@@ -35,3 +35,27 @@ Set by the coordinator, in the small nets at 256 columns: **the shuffled twin of
 | below +4 | the three do not pay at full width even at the floor of their time (4 to 4.5%, about 5 Elo): into the drawer, with the small nets' result beside them |
 
 Time is no condition for the arm or for its first games (owner's rule). Expected: +12 (80% between +3 and +22).
+
+## Result of the training (2 January, 02:53 UTC)
+
+| Epoch | `pieces-s2` | `pf-s2` | lower by |
+|---|---|---|---|
+| 1 | 0.018615 | 0.018757 | 0.76% |
+| 2 | 0.018281 | 0.018376 | 0.52% |
+| 3 | 0.018088 | 0.018159 | 0.39% |
+| **4** | **0.018017** | **0.018098** | **0.45%** |
+
+- **Below what I expected** (0.8 to 1.4%; 2.1% in small nets): a net of full width and 68 times the training knows most of these facts by itself. For comparison, same seed and recipe: pawn pairs on all free columns 0.018060 (0.53% below the net without any of this, 0.018157), file facts beside narrow pairs 0.018098. All of it together is 0.77% below.
+- Pawn pairs' 0.53 to 0.74% were worth +16.1 at 100,000 nodes; at that rate 0.45% is about +11, in the middle of the bars. The games decide.
+- After training: engine against trainer 2,000 positions, mean 0.25 centipawns, most 0.50, AVX-512 and AVX2. 16-bit bound 12,517 (relations' columns) and 10,778 (free ones) of 32,767. All rows fit a byte. 213 minutes.
+
+## The games
+
+| | |
+|---|---|
+| source, both sides | `piece-facts-0101` at 38cd84ab |
+| arm | `run/pieces-s2/joined.bin`, sha256 546606be…f0c6, bench **142122** |
+| control | `nets/pf-s2-pad.bin` (`pf-s2` with 392 rows of zeros), sha256 b0f03444…6080, bench **139645**, the same as `pf-s2` in its own engine |
+| first match | 4,000 games, 100,000 nodes, Threads 1, Hash 256, UHO_Lichess_4852_v1 |
+
+No timed match with this engine: its first form costs +34.5% on AVX2.
