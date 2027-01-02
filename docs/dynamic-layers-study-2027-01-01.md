@@ -137,3 +137,48 @@ If r is under one half, the prediction at 1,024 is under a quarter of the small 
 **Hours on `madrid`** (from the control's 27 minutes of training for 100 million and the ratio measured on the Mac; the first net will correct it): short runs eleven of about 10 minutes, 1.8 h; long ones about 50 minutes, `n2` about 70, 4.5 h. In all **about 6.5 hours**.
 
 **Doubts known beforehand.** Larger steps for the net's own piece rows alone gained 0.5 to 0.6% in the factored-pairs study. So the lead of `d2` over `q1` and `q2`, which hold the same table or its folded form at the same rate, is what counts, not the gain over the base. One seed: the intervals speak for the positions, not for the luck of a training. The table is four times as wide as the net's own relation rows; faster learning of plain facts can look like a gain (the factored pairs' lesson), which is why all controls hold the same table at their own best rate.
+
+## D. What the cheaper form would cost in the engine (on paper, 2 January)
+
+**The form.** Fixed question: the first read folds, c + B1 c + sum over relations of (their W1 row x c), 16 numbers a relation; the second row keeps 256. So 272 bytes a relation beside the 512 that it has now, for the same 75,040 relations: 20.4 MB more in the net (19.2 and 1.2).
+At each evaluation, each side: q1 = clip of 16 sums; one product of 16 x 16; then 32 numbers times the bucket's 32 x 16 matrix into the 16 sums of the head. Nothing new has to be found out about the board: the lists of changed relations exist.
+
+**Basis, all measured before by others here** (`docs/attack-inputs-cheaper-2027-01-01.md`, branch `attack-cheap-0101`): 18.6 changed rows an update on bench positions, 13.6 in whole games, both sides together; 0.56 evaluations a node; the relations take 37% of the time a node on AVX2 (Broadwell) and 30% on AVX-512 (Zen 5),
+of which waiting for rows 13.6 / 8.4, adding them 6.9 / 5.8, loading and storing the sums 4.8 / 1.5. A row is 512 bytes, 8 cache lines; 272 more bytes are 53% more.
+
+| Percent of a node's time, estimated | AVX2 | AVX-512 |
+|---|---|---|
+| Waiting for 53% more bytes, if they lie behind today's row | 7 | 4.5 |
+| Adding them | 3.7 | 3 |
+| 272 more sums to load and store a side | 2.5 | 0.8 |
+| Products: 2 x 256 + 512 multiplications, about 48 / 24 vector multiplications with their sums, 100 to 150 / 60 to 90 cycles an evaluation | 1.5 | 1 |
+| **All, bench positions** | **about 15** | **about 9** |
+| whole games (rows x 0.73) | about 12 | about 7 |
+
+These are proportions, not measurements; each line may be off by half. At 1.1 Elo for 1% of time that is about 13 Elo (AVX2) or 8 (AVX-512) to win back before the first gain.
+What a loss gain is worth: all pairs at 1/10 scale gave -0.51% of loss and +12.8 [+7.1, +18.5] Elo at 100,000 nodes, so very roughly 25 Elo for 1%. Then `q2` with a table of its own breaks even at **about 0.5% of loss on AVX2, 0.3% on AVX-512**, in the full-width net. Half of the time cost is the 256 numbers' way through the caches, not the arithmetic.
+
+**Without a table: shared sums.** The engine holds the relations' 512 sums a side apart from the men's (`Extra` in `src/rel.rs`). Read 256 of them as the matrix W2, and 16 others (times a learned factor each) as the first read. Then no row grows, and only the products stay: **about 1.5% on AVX2, 1% on AVX-512**, 1.5 Elo; it breaks even below 0.1% of loss.
+The price is paid in quality: the same rows must serve as ordinary columns and as a matrix. Whether they can is one small training: `s2`, the net's own relation columns read as the matrix, the table of its own left out. Two forms in between: 16 numbers of their own for the first read and the matrix shared (16 bytes a row: about 1 to 2% more); or the matrix from part of the columns that now go only into the activation.
+
+## E. Plan for the card (a plan, no code)
+
+**Arm.** `q2-s2`: the recipe of `pairs-s2` (wide pawn pairs, 1,024 columns, 1/10 scale, seed 2) plus the fixed question; control `pairs-s2`, as it is. In the form that the small nets choose: shared sums if `s2` holds, a table of its own if not.
+
+**To build in `tools/nnue-trainer-cuda`** (shared matrices marked S, own table T):
+
+1. *(T)* A second relation table with its moments. The kernels for relations (`rel_forward`, `rel_backward`, `rel_reduce`, `rel_adam`, `rel_catchup`) work on rows of any width, lists and plan are the same; call them once more with rows of 512 floats (or 272 in the folded form), into a buffer of sums of its own instead of the accumulators. 75,040 x 512 floats, three times: 0.46 GB, which fits.
+   *(S)* Nothing of that: a pointer to the relations' sums before they join the men's, which the forward kernels now add in place: one more buffer.
+2. *(both)* One kernel for the reads (batch x 2 sides: clip, matrix, clip, times the bucket's matrix) before `head_forward_g`; `head_forward_g` gets the 16 extra sums, as it has for the threat rows; it already keeps the slopes of these 16.
+3. *(both)* One kernel for the way back: the slopes of q, of the sums (an outer product, 256 numbers a side), of c, b, the men's rows, U. *(T)* these feed the second `rel_backward`; *(S)* they are added to the slopes of the accumulators' columns before the existing one.
+4. Small tables (men's 768 x 16, c, b, B, U) stepped by `adam_flat`; export through `dynamic.rs`, so that the files and the scoring are the CPU trainer's.
+5. Host check as `NNUE_CUDA_AP_CHECK` has: every N-th batch done again on the CPU from the card's inputs, each stage compared; then a short training on both, from the same start, compared by outputs.
+
+**Hours.** Building and checks about 4 to 6 hours of an agent's work without the card, then about half an hour on it. The arm: the 1/10 recipe takes about 2.8 hours on the card today; (S) perhaps 10% more, (T) 25 to 40% more: **3 to 4 hours**. Then the usual paired games.
+
+**Risks.**
+- The gain of small nets shrinks with width (factor 3 to 5 for other inputs). The run at 512 columns decides whether the arm is worth its night at all.
+- The card trains from a warm start at a fifth of the rate (2e-4): a new part that starts at zero may need a rate of its own. A short trial at x1, x3, x5 first.
+- Half precision in the card's forward pass: products of sums are more sensitive than sums. The reads should run in full precision.
+- The engine's order of neurons (permuted for speed) must leave the shared 256 + 16 columns in a known place.
+- Numbers near the byte limit: 0.06 to 0.09% at 127 after 400 million; longer training may press more against it.
