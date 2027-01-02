@@ -12,7 +12,7 @@
 //! Both are sums over nodes, so an engine could carry them along: a changed node replaces its share.
 //! Geometries: `tiles`: 2x2, then 2x4, 4x4, 4x8, the board. `lines`: two such trees, one from halves of ranks over whole ranks to pairs
 //! of ranks and so on, one the same with files. `rand`, `rand2`, ...: as `tiles`, over squares dealt out at random (the same in every run).
-//! `lanes`: one node that sees all squares, its rows and glu only: ordinary columns and their product.
+//! `twins`: two such random trees, the control of `lines`. `lanes`: one node that sees all squares, its rows and glu only: ordinary columns and their product.
 //! `--tree-levels N`: merges up to N only (default 4; 0: the leaves alone, a flat bag of codes). `--tree-width C` (default 16).
 //! `--tree-rate R`: step of everything in the tree times the net's; U and V learn at the net's.
 //!
@@ -60,10 +60,15 @@ impl Geo {
             "tiles" => vec![each(&tile)],
             "lines" => vec![each(&|f, r| r << 1 | f >> 2), each(&|f, r| 16 + (f << 1 | r >> 2))],
             _ => {
-                let n = name.strip_prefix("rand").and_then(|n| if n.is_empty() { Some(1) } else { n.parse::<u64>().ok() }).expect("--tree tiles|lines|rand|randN|lanes");
-                let mut s: Vec<usize> = (0..64).collect();
-                super::shuffle(&mut s, &mut Rng::new(0x7EEE_0000 + n));
-                vec![each(&|f, r| s[r * 8 + f] / 4)]
+                let deal = |n: u64, first: usize| {
+                    let mut s: Vec<usize> = (0..64).collect();
+                    super::shuffle(&mut s, &mut Rng::new(0x7EEE_0000 + n));
+                    each(&|f, r| first + s[r * 8 + f] / 4)
+                };
+                match name {
+                    "twins" => vec![deal(1, 0), deal(2, 16)],
+                    _ => vec![deal(name.strip_prefix("rand").and_then(|n| if n.is_empty() { Some(1) } else { n.parse().ok() }).expect("--tree tiles|lines|rand|randN|twins|lanes"), 0)],
+                }
             }
         };
         let trees = leaf.len();
@@ -778,7 +783,7 @@ mod tests {
 
     #[test]
     fn geometry() {
-        for (name, levels, nodes) in [("tiles", 4, 31), ("tiles", 0, 16), ("tiles", 2, 28), ("lines", 4, 62), ("rand", 4, 31), ("lanes", 4, 1)] {
+        for (name, levels, nodes) in [("tiles", 4, 31), ("tiles", 0, 16), ("tiles", 2, 28), ("lines", 4, 62), ("rand", 4, 31), ("twins", 4, 62), ("lanes", 4, 1)] {
             let g = Geo::new(name, levels);
             assert_eq!(g.nodes(), nodes);
             let mut set = vec![0u64; nodes];

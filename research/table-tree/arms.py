@@ -1,7 +1,7 @@
 """arms.py SEEDS MILLIONS ARM...: as research/dynamic-layers/arms.py (same data, recipe, seed, 256 columns): trains each arm on data/train3, one position in three, then the
 losses at the best scale on H, H3 (H without the positions that are in the training data) and V, and by men on H3. A line a net in runs/REV-DATA/results.tsv: arm, seed, millions,
 training loss, H, H3, V, H3 by men (3-12, 13-24, 25-32), seconds. What is there is not done again. T = threads.
-Arms: base, or GEOMETRY WIDTH [l LEVELS] [x RATE] [h|c]: tiles16, tiles64x3, lines12, rand16, flat32 (= tiles32l0: a bag of the same codes), lanes64, tiles16l2 (merges up to level
+Arms: base, or GEOMETRY WIDTH [l LEVELS] [x RATE] [h|c]: tiles16, tiles64x3, lines12, rand16, twins12 (two random trees, the control of lines12), flat32 (= tiles32l0: a bag of the same codes), lanes64, tiles16l2 (merges up to level
 2); h, c: into the head only, into the free columns only. `old:base`, `old:flat`: judges old/ARM.e1.bin, trains nothing.
 PLANT=ray:0.5 etc.: target = the plant alone (`links.rs`), data/train, judged on V only: loss, the share of the plant's variance that the net misses, and of pairs of boards that
 agree in the key of `links::pairs` the share put in the right order (50 = knows nothing); then V by men, seconds. REL=0: the net without rows for relations (for `ray`)."""
@@ -13,7 +13,7 @@ S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--l
 def args(a):
     if a in ('base', 'old:base'): return []
     if a == 'old:flat': return ['--ap', '32', '--ap-shared', '--ap-flat']
-    g, w, l, x, i = re.fullmatch(r'(tiles|lines|rand(?:\d_)?|flat|lanes)(\d+)(?:l(\d))?(?:x([0-9.]+))?([hc])?', a).groups()
+    g, w, l, x, i = re.fullmatch(r'(tiles|lines|twins|rand(?:\d_)?|flat|lanes)(\d+)(?:l(\d))?(?:x([0-9.]+))?([hc])?', a).groups()
     if g == 'flat': g, l = 'tiles', '0'
     return ['--tree', g.rstrip('_'), '--tree-width', w] + (['--tree-levels', l] if l else []) + (['--tree-rate', x] if x else []) + (['--tree-into', {'h': 'head', 'c': 'cols'}[i]] if i else [])
 OUT = f"runs/{open('REV').read().split()[0]}-{'plants' if PLANT else 'train3'}"; TSV = OUT + '/results.tsv'; P = (PLANT.replace(':', '-') + '-' + ('' if R else 'norel-')) if PLANT else ''
