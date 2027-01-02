@@ -1,0 +1,81 @@
+
+== 25k nodes: 418 searches, 549149 pruned quiets, 0.84 a node; survivors 4.40, right 2.69 a thousand nodes; right also 2 deeper 57% of survivors
+   by depth: 1: moves 46% right 1.843/1000 (64% of survivors); 2: moves 29% right 0.677/1000 (60% of survivors); 3: moves 20% right 0.171/1000 (47% of survivors); 4: moves 3% right 0.000/1000 (0% of survivors); 5: moves 1% right 0.000/1000 (0% of survivors); 6: moves 0% right 0.000/1000 (0% of survivors); 7: moves 0% right 0.000/1000 (0% of survivors);
+   gate of caaf166b: asks 3.77% = 31.7/1000, finds 43.4% of the right, 1.168/1000; by depth 1: 41% 2: 50% 3: 40%
+   gain table: mean -77, over 100: 0.9%, over 300: 0.2%; explains 0.165 of the change of value; static value explains 0.676 of value
+     a reply check after the move    47.0% of moves,  46.8% of right, 3.19 right a thousand; of survivors right 58%
+     none                            53.0% of moves,  53.2% of right, 3.21 right a thousand; of survivors right 64%
+     value of the child known        23.9% of moves,  14.1% of right, 1.89 right a thousand; of survivors right 52%
+     unknown                         76.1% of moves,  85.9% of right, 3.61 right a thousand; of survivors right 63%
+     child entry says good            0.0% of moves,   7.5% of right, 507.75 right a thousand; of survivors right 54%
+     child entry says bad             1.0% of moves,   0.0% of right, 0.00 right a thousand; of survivors right nan%
+     expected cut node               24.6% of moves,  50.6% of right, 6.58 right a thousand; of survivors right 64%
+     expected all node               75.4% of moves,  49.4% of right, 2.10 right a thousand; of survivors right 59%
+     was on the main line             1.2% of moves,   0.4% of right, 1.04 right a thousand; of survivors right 47%
+     node has an entry, says low     39.7% of moves,  20.1% of right, 1.62 right a thousand; of survivors right 59%
+     after a null move                0.8% of moves,   1.3% of right, 5.33 right a thousand; of survivors right 79%
+
+== 100k nodes: 418 searches, 565854 pruned quiets, 0.87 a node; survivors 3.52, right 2.30 a thousand nodes; right also 2 deeper 61% of survivors
+   by depth: 1: moves 43% right 1.500/1000 (67% of survivors); 2: moves 29% right 0.605/1000 (64% of survivors); 3: moves 21% right 0.184/1000 (59% of survivors); 4: moves 4% right 0.006/1000 (57% of survivors); 5: moves 1% right 0.000/1000 (0% of survivors); 6: moves 0% right 0.000/1000 (0% of survivors); 7: moves 1% right 0.000/1000 (0% of survivors);
+   gate of caaf166b: asks 3.44% = 29.8/1000, finds 42.0% of the right, 0.963/1000; by depth 1: 40% 2: 48% 3: 44%
+   gain table: mean -84, over 100: 0.9%, over 300: 0.2%; explains 0.159 of the change of value; static value explains 0.698 of value
+     a reply check after the move    47.6% of moves,  46.0% of right, 2.56 right a thousand; of survivors right 62%
+     none                            52.4% of moves,  54.0% of right, 2.73 right a thousand; of survivors right 69%
+     value of the child known        23.3% of moves,  17.3% of right, 1.97 right a thousand; of survivors right 61%
+     unknown                         76.7% of moves,  82.7% of right, 2.86 right a thousand; of survivors right 66%
+     child entry says good            0.0% of moves,   9.4% of right, 594.94 right a thousand; of survivors right 62%
+     child entry says bad             1.4% of moves,   0.0% of right, 0.00 right a thousand; of survivors right nan%
+     expected cut node               25.6% of moves,  48.6% of right, 5.03 right a thousand; of survivors right 65%
+     expected all node               74.4% of moves,  51.4% of right, 1.83 right a thousand; of survivors right 65%
+     was on the main line             1.0% of moves,   0.3% of right, 0.85 right a thousand; of survivors right 62%
+     node has an entry, says low     37.6% of moves,  21.1% of right, 1.49 right a thousand; of survivors right 65%
+     after a null move                1.9% of moves,   2.5% of right, 3.49 right a thousand; of survivors right 79%
+
+== 300k nodes: 418 searches, 575007 pruned quiets, 0.88 a node; survivors 2.89, right 1.81 a thousand nodes; right also 2 deeper 59% of survivors
+   by depth: 1: moves 41% right 1.200/1000 (63% of survivors); 2: moves 29% right 0.478/1000 (65% of survivors); 3: moves 23% right 0.130/1000 (54% of survivors); 4: moves 4% right 0.002/1000 (33% of survivors); 5: moves 2% right 0.000/1000 (0% of survivors); 6: moves 1% right 0.002/1000 (100% of survivors); 7: moves 1% right 0.000/1000 (0% of survivors);
+   gate of caaf166b: asks 3.21% = 28.2/1000, finds 38.3% of the right, 0.694/1000; by depth 1: 38% 2: 38% 3: 41%
+   gain table: mean -89, over 100: 0.9%, over 300: 0.2%; explains 0.160 of the change of value; static value explains 0.704 of value
+     a reply check after the move    49.3% of moves,  46.4% of right, 1.94 right a thousand; of survivors right 61%
+     none                            50.7% of moves,  53.6% of right, 2.18 right a thousand; of survivors right 64%
+     value of the child known        23.6% of moves,  19.3% of right, 1.68 right a thousand; of survivors right 59%
+     unknown                         76.4% of moves,  80.7% of right, 2.17 right a thousand; of survivors right 63%
+     child entry says good            0.0% of moves,  10.6% of right, 589.62 right a thousand; of survivors right 61%
+     child entry says bad             1.8% of moves,   0.0% of right, 0.00 right a thousand; of survivors right nan%
+     expected cut node               25.4% of moves,  48.0% of right, 3.88 right a thousand; of survivors right 63%
+     expected all node               74.6% of moves,  52.0% of right, 1.43 right a thousand; of survivors right 62%
+     was on the main line             0.8% of moves,   0.3% of right, 0.83 right a thousand; of survivors right 40%
+     node has an entry, says low     37.0% of moves,  22.7% of right, 1.26 right a thousand; of survivors right 64%
+     after a null move                2.7% of moves,   3.0% of right, 2.24 right a thousand; of survivors right 74%
+
+shares are of the quiets pruned at these depths (0.01, 0.02, 0.03, 0.04, 0.06, 0.08, 0.1, 0.15)
+depth 1 25k: 0.389 moves a node
+   caaf166b              15.4  22.0  28.1  34.5  43.3  50.1  54.8  62.0
+   + entry good first, bad out  18.6  25.6  31.6  38.0  46.0  52.4  57.1  63.3
+   trees now             12.6  22.2  29.0  33.3  40.1  47.3  52.2  63.5
+   trees + entry, node   19.8  27.5  35.4  39.0  46.5  55.7  59.9  68.9
+depth 1 100k: 0.374 moves a node
+   caaf166b              15.3  21.3  27.4  31.4  40.4  45.8  51.3  59.2
+   + entry good first, bad out  19.7  25.7  32.4  35.6  43.9  50.0  55.0  62.8
+   trees now             15.1  24.3  27.6  32.8  39.5  45.4  49.6  59.4
+   trees + entry, node   19.0  27.6  35.4  38.9  46.7  54.4  57.1  67.2
+depth 1 300k: 0.362 moves a node
+   caaf166b              12.0  17.9  23.7  29.6  37.1  41.3  49.1  56.3
+   + entry good first, bad out  19.2  24.8  31.2  35.5  42.9  48.8  53.6  59.7
+   trees now             12.5  20.8  26.7  30.4  37.6  45.1  48.3  56.5
+   trees + entry, node   16.3  24.8  32.8  37.9  44.8  52.0  57.1  63.5
+depth 2-3 25k: 0.410 moves a node
+   caaf166b              25.1  42.0  47.7  53.9  62.6  68.3  72.8  80.2
+   + entry good first, bad out  39.9  53.9  59.3  65.4  72.0  77.4  80.7  87.7
+   trees now             26.7  36.6  43.6  50.2  59.7  65.4  68.7  78.2
+   trees + entry, node   42.0  53.5  61.3  64.6  72.4  77.4  81.5  87.7
+depth 2-3 100k: 0.435 moves a node
+   caaf166b              21.0  34.5  42.9  51.7  61.8  66.8  74.8  82.4
+   + entry good first, bad out  33.2  45.8  55.9  63.9  72.7  76.5  81.1  88.2
+   trees now             25.6  38.2  43.7  48.7  60.1  68.1  72.3  81.1
+   trees + entry, node   39.9  51.7  56.7  61.8  68.5  74.4  78.2  86.6
+depth 2-3 300k: 0.452 moves a node
+   caaf166b              21.7  33.7  44.6  52.4  60.2  66.9  71.1  80.7
+   + entry good first, bad out  41.6  52.4  59.6  65.7  73.5  77.1  78.3  85.5
+   trees now             26.5  34.9  41.6  46.4  54.2  59.6  68.1  78.9
+   trees + entry, node   42.8  49.4  56.0  63.9  71.1  74.7  79.5  88.0
+gate alone, as many kept at 25k: threshold 93.0
