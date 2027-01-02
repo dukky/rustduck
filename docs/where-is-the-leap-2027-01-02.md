@@ -15,9 +15,9 @@ Since then: pawn pairs are in the net now playing; never-read Leela months in a 
 
 **Not done, and the most telling: that page's experiment 3, everything at once with speed ignored.** It asks whether shape can close the gap at all. Under +25 at equal nodes, shape is closed and data is what is left.
 
-## One net per move, chosen at the root (owner's idea; no record of a test found)
+## One net per move, chosen at the root (Claude, 2 January, as the simpler cousin of Codex's [net that writes a net](root-compiler-2027-01-02.md); not tested)
 
-Train several nets that specialise, and choose one before each search. Inside the search it is an ordinary net: no extra inputs, no extra memory traffic, no switch when pieces come off. Our material blocks choose at every position and can do that only by things cheap to follow.
+Train several nets that specialise, and choose one before each search. It is the cheap test for the generated net too: if a net made for the kind of position does not help with a perfect choice, writing one for each position hardly will. Inside the search it is an ordinary net: no extra inputs, no extra memory traffic, no switch when pieces come off. Our material blocks choose at every position and can do that only by things cheap to follow.
 
 - **For:** several times the weights at no cost in time; the class can be anything, however dear to compute, since it is computed once a move. Codex's root study found that knowing the root keeps 80% of one layer's sibling information.
 - **Against:** the search leaves the root's class; each net sees fewer positions; the gap is in no one kind of position; scores in the hash table are of another net after a change, as is the learned correction.
