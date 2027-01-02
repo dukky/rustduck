@@ -51,11 +51,12 @@ class Limits:
         self.label, self.disk, self.traffic, self.traffic_price = label, disk, traffic, traffic_price
         self.reliability, self.inet_down, self.gpu_ram = reliability, inet_down, gpu_ram      # Mbit/s, MB
         self.machine = None     # only this one
+        self.lease = None       # hours the offer must last, instead of the usual (full.py split --lease-hours, with a named machine)
         self.bid = bid          # interruptible machines, at a price we name (full.py split)
 
     def seconds(self, minutes):
         """How long the offer must last."""
-        return max(86400, 2 * 60 * minutes)
+        return 3600 * self.lease if self.lease else max(86400, 2 * 60 * minutes)
 
 
 TRIAL = Limits()

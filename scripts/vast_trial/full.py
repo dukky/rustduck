@@ -60,7 +60,7 @@ SHAPE_WAIT, ARM_WAIT = 2400, 1200    # seconds on a paid machine without a shape
 # that goes and end at home; there is no top-up, no rehearsal on a rented machine and no end after a stage.
 REL_CAP = 5.60      # the owner topped up $5 on 28 Dec, 19:33 UTC; about $2 stays on the account
 # Runs with pawn pairs (2 January 2027): a ledger of their own (ledger-pairs.json). --cap says what one may cost; this is only the upper bound.
-PAIR_CAP = 5.60
+PAIR_CAP = 6.00
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
@@ -837,6 +837,8 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         raise T.Stop(f"{a.shape} is for our own card: scripts/full-net-0102.sh {a.shape}")
     if is_pairs(a.shape) and a.rent and not a.on_demand:
         raise T.Stop("a run with pawn pairs rents only machines that nobody can take away: add --on-demand")
+    if a.lease_hours is not None and not (a.machine and a.on_demand and a.machines == 1 and a.lease_hours > 0):
+        raise T.Stop("--lease-hours is for one named machine at its full price: --machine ID --machines 1 --on-demand")
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
     ledger = ledger_for(small, a.cap, True, a.shape)
     later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full" and not is_rel(n)]
@@ -876,7 +878,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
     if set(gpus) - set(CHEAP if small else GPUS | SMALLER):
         raise T.Stop(f"no measured speed or price for {gpus}")
     only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, a.reliability or lim.reliability, lim.inet_down, lim.gpu_ram, lim.bid)
-    only.machine = a.machine
+    only.machine, only.lease = a.machine, a.lease_hours
     seen, no, r, top, turn, refused = set(NEVER), set(), None, None, 0, 0       # machines that were lost; offers that were refused
     if a.rent:      # everything slow comes before the offers are read: a cheap one lasts seconds
         values, _ = r2.read_env(r2.ENV, "READ")
@@ -894,7 +896,7 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             (T.STATE / "split-shape").write_text(a.shape)
 
     def money():
-        return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT - a.reserve, SPLIT_REHEARSAL if small else SPLIT_CAP)
+        return min(ledger.limit - ledger.total(), float(api.credit()) - SPLIT_CREDIT - a.reserve, SPLIT_REHEARSAL if small else rel_money(a.shape)[1] if is_rel(a.shape) else SPLIT_CAP)
 
     while turn < (1 if small else a.machines):
         if not small and turn and (T.STATE / "split-shape").exists() and launcher.ready((T.STATE / "split-shape").read_text().strip()):        # an earlier machine was lost after a shape was named
@@ -906,6 +908,8 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
             print("Everything asked for is at home already.")
             return 0
         rows = rehearsal_plan(api, gpus, lim) if small else split_plan(api, gpus, dollars, done, stages, only if a.machine and turn == 0 else lim, a.bid, 0.45 if a.arm and turn == 0 else 0.0)
+        if a.lease_hours:       # whatever was asked for: the host must keep the machine an hour longer than our deadline
+            rows = [x for x in rows if float(x[1].get("duration") or 0) >= 60 * (x[4] + 60)]
         fresh = [x for x in rows if x[1]["id"] not in no]      # the same machine often has another offer; the list may be stale for a while
         no = no if fresh else set()
         rows = [x for x in fresh or rows if x[1].get("machine_id") not in seen and T.worst(x[1], x[4], lim) <= dollars and (small or x[0] >= min(WORTH, whole - done))]
@@ -1148,6 +1152,7 @@ def main(argv):
     x.add_argument("--on-demand", action="store_true", help="machines nobody can take away, at their full price")
     x.add_argument("--arm", action="store_true", help="first the 1/10-scale net with both changes, seed 1 (about 25 minutes)")
     x.add_argument("--machine", type=int, help="this Vast machine first; any other only if it is lost")
+    x.add_argument("--lease-hours", type=float, help="take the named machine although its host offers it for only so many hours more (else 48); never less than our deadline and one hour")
     x.add_argument("--reserve", type=float, default=0.0, help="dollars of the credit that belong to something else")
     x.add_argument("--reliability", type=float, help="the least reliability of the machine named with --machine (default 0.98, as for all)")
     x.add_argument("--bid", type=float, help="dollars per hour without the disk, instead of the tool's own choice")

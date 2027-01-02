@@ -482,7 +482,7 @@ class Case(test_trial.Case):
         rc, text = self.split_cli("--shape", n, "--cap", "5.60", "--gpu", "RTX 4090")
         self.assertEqual((rc, "Dry run" in text), (0, True), text)
         self.assertIn("of 74.7 billion", text)
-        self.assertIn("5.60 at most", self.split_cli("--shape", n, "--cap", "5.61")[1])
+        self.assertIn("6.00 at most", self.split_cli("--shape", n, "--cap", "6.01")[1])
         self.assertEqual(full.rel_money(n)[0].name, "ledger-pairs.json")
         self.assertIn("add --on-demand", self.split_cli("--shape", n, "--cap", "5.50", "--gpu", "RTX 4090", "--rent")[1])
         self.assertEqual(self.vast.machines, {})
@@ -495,6 +495,17 @@ class Case(test_trial.Case):
             trained, need = full.reach(BIG, gpu, 0, 0, 3)
             self.assertEqual(trained, 0)
             self.assertAlmostEqual(full.reach(BIG, gpu, need * 60, 0, 3)[0] / sum(full.positions()), 1, 6)
+
+    def test_a_named_machine_that_is_offered_for_a_day(self):
+        n = self.pairs()
+        good = BIG | {"cpu_cores_effective": 32, "inet_down_cost": 0.002, "inet_up_cost": 0.002, "machine_id": 77}
+        name = ["--shape", n, "--cap", "5.50", "--gpu", "RTX 4090", "--on-demand", "--machines", "1", "--machine", str(good["machine_id"])]
+        for hours, more, want in ((28.7, [], False), (28.7, ["--lease-hours", "24"], True), (23.9, ["--lease-hours", "24"], False), (5, ["--lease-hours", "1"], False)):
+            self.vast.offers = [good | {"duration": hours * 3600}]
+            rc, text = self.split_cli(*name, *more)
+            self.assertEqual("Dry run" in text, want, (hours, more, text))
+        for bad in (name[:-2], [x for x in name if x != "--on-demand"], ["2" if name[i - 1] == "--machines" else x for i, x in enumerate(name)]):
+            self.assertIn("one named machine", self.split_cli(*bad, "--lease-hours", "24")[1])
 
     def test_pawn_pairs_end_with_the_money_and_go_home(self):
         n = self.pairs()
