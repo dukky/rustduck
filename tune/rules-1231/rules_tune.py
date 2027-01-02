@@ -58,7 +58,9 @@ NUMBERS = [("ReverseFutilityMarginD1", 10, 120, 10), ("RazorMarginD1", 20, 300, 
            ("NmpEvalMargin", 0, 60, 6), ("CorrScalePct", 40, 180, 20), ("CorrBonusDepthDiv", 2, 12, 1),
            ("AspirationWindow", 10, 50, 4), ("LmrPriority1024", 0, 2048, 250),
            ("LmrChildEval1024", 0, 2048, 220), ("LmrTableBase", -900, 400, 80), ("StaleIirGap", 3, 12, 1),
-           ("NmpGapDiv", 50, 400, 40)]     # acts only in the engine that has OnNmpGap, one of each pair
+           ("NmpGapDiv", 50, 400, 40),      # acts only in the engine that has OnNmpGap, one of each pair
+           # 2 January: the singular values and the hash slack, which an audit found still where they first stood
+           ("SeMarginPerDepth16", 8, 96, 4), ("SeDoubleMargin", 10, 120, 6), ("SeTtDepthSlack", 0, 8, 1)]
 
 
 # ---- Inputs ----------------------------------------------------------------
