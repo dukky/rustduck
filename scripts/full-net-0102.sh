@@ -15,9 +15,10 @@ die() { say "FAILED: $*"; exit 1; }
 # 30 GB before a start: the run wants 29 (22 and 7), and 7 of them are its checkpoints
 [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 30 ] || die "less than 30 GB free on /"
 nice -n 19 python3 "$here/scripts/kb64a_full_run.py" prepare --machine desktop --route full --shape $S > pin.new || die "pin"
-if [ -s pin.json ]; then cmp -s pin.new pin.json || die "inputs or script differ from pin.json (the one that was read)"; rm pin.new; else mv pin.new pin.json; fi
-h=$(sha256sum pin.json | cut -d' ' -f1); say "pin $h, script $(git -C "$here" rev-parse --short=8 HEAD)"
-[ "${2:-}" = check ] && { say "CHECK OK, nothing started"; exit 0; }
+if [ "${2:-}" != check ] && [ -s pin.json ]; then cmp -s pin.new pin.json || die "inputs or script differ from pin.json (the one that was read)"; rm pin.new; elif [ "${2:-}" != check ]; then mv pin.new pin.json; fi
+p=pin.json; [ "${2:-}" != check ] || p=pin.new; h=$(sha256sum $p | cut -d' ' -f1); say "pin $h, script $(git -C "$here" rev-parse --short=8 HEAD)"
+# a pin that stays would tell kb64a_split_home.sh that the run is this computer's already
+[ "${2:-}" = check ] && { rm -f pin.new; say "CHECK OK, nothing started"; exit 0; }
 say "waiting for the card"
 $G/turn.sh kb64a-$S now python3 "$here/scripts/kb64a_full_run.py" run --wait --pin "$R/pin.json" --pin-sha256 $h >> run.out 2>&1
 say "ENDED rc $?"
