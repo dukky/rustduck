@@ -4,6 +4,7 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 
 ## State
 
+- 2 Jan, 08:45 UTC: shared form built, reviewed (f2b016e3) and training on `madrid` at 512 columns (`go.sh`; more lists can be put into its file `next`); `d2` x1 at 400 million on `canada` until about 10:40. First price measured: section G.
 - 2 Jan, 07:40 UTC: all nets of the night in, both servers handed back. Results and proposal in section F. Next, if approved: shared sums.
 - 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server.
 - 2 Jan, 05:00 UTC: `n2` at 400 million in (+0.78 / +1.22%, `q2` ahead by 0.23 [+0.09, +0.39] and 0.36 [+0.02, +0.69]); `nuremberg` handed on. `d2+plain` over base+plain +1.14 / +1.19%, as without it: not faster plain learning. `madrid`: `q2`, `n2` at x1, then 512 columns (`run4.sh`).
@@ -224,3 +225,34 @@ By the reading fixed beforehand this lies between 0.3 and 0.6%: a card arm only 
 3. **Of the other steps, several questions a side first:** with shared sums a further question costs one more product and 16 lanes, no row grows, and 16 numbers for a whole board are the narrowest place of the design. Then four reads at x1 (one net; x3 drove a quarter of the numbers to the clip). Width 32 last: it takes four times the sums, which cannot be shared.
 
 **Doubts.** One seed, and the differences between the forms (0.1 to 0.4 points) are of the size that a second seed can turn. `n2` is close to `d2`, and a fixed control that learns to mix the same numbers has not been tried. The price is paper.
+
+## G. Shared sums (from 2 January, 07:45 UTC; written before any net of 100 million)
+
+**Form** (`tools/nnue-trainer/src/shared.rs`, `--shared R`). At 512 columns the relations feed 256 columns; their sums S of a side, without the men's share, are one 16 x 16 matrix. Read r has W_r = B_r + A_r x S, number by number, A_r and B_r learned constants. q0, clips, rounding and the way into the head as before.
+The relations' rows get slopes from both their uses. No table is added: 35 KB of numbers in all.
+
+| Arm | What |
+|---|---|
+| `s2` | two reads, the question from the men |
+| `f2`, `f1` | two reads, one read from a fixed question; `f1` measures what the raw sums gain by reaching the head past the activation |
+| `p2` | the plain product of matching entries: y_i = sum of C_ij clip(W_0[i,j]) clip(W_1[i,j]); the second factor from S[k + 37 mod 256], because S[k ^ 128] would repeat the net's own products (review). At x10, its better rate in the reviewer's short nets |
+| `l2` | `s2` in a lean form: W_r[i,j] = a_r[i] c_r[j] (B[i,j] + S[i,j]); an engine keeps B in the sums, and nothing has to be built at an evaluation |
+| `t2`, `t4` | two and four questions a side; later |
+
+Judged as in section C, on H3 and V. Seed 2 for the control, the best read form and `p2`. **Registered by the coordinator:** to the card if the shared form keeps at least 0.30% at 512 columns on H3 and V together over two seeds, and its measured time leaves at least 3 Elo at 1,024 by the trend of section F.
+
+**Price, measured** (branch `dynamic-price-0102`, never to be merged): main's engine does the work with random numbers and adds zero, so all modes search the same tree (checked). 60 positions of whole games, 30,000 nodes each, processor time, one program, `madrid` (Ice Lake, AVX2), 95%:
+
+| Two runs | 16 rounds | 20 rounds |
+|---|---|---|
+| null (the same mode again) | -1.1% [-2.1, -0.0] | +0.3% [-0.9, +1.5] |
+| **two reads** | +7.5% [+6.2, +8.8] | **+7.7% [+6.3, +9.2]** |
+| one read | +5.6% [+4.4, +6.9] | |
+| two questions, two reads | +10.0% [+8.8, +11.1] | |
+| four questions, two reads | +14.0% [+12.3, +15.7] | |
+| **lean, two reads** | | **+5.5% [+4.2, +6.9]** |
+| lean, one read | | +4.1% [+2.6, +5.8] |
+| lean, two questions, two reads | | +7.6% [+5.8, +9.5] |
+
+**So the paper's 1.5% was wrong by a factor of four to five.** A lean read costs about 1.4%; about 2.7% is there before the first read: the men's lanes, which here are updated apart from the accumulators with two rows from a table of their own, and the last matrix. Not measured apart yet; built into the accumulators the first should cost little. AVX-512 not measured.
+By the trend, 0.30% at 512 is 0.18% at 1,024, about 4.5 Elo at fixed nodes, against 6 Elo for 5.5% of time. **To leave 3 Elo at today's measured price the lean form needs about 0.6% at 512 columns; at 4% of time about 0.5%.**
