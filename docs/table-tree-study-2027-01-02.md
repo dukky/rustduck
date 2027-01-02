@@ -4,7 +4,7 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
-- 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Plan for D below. Nothing has trained on a server. Waiting for the review.
+- 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Plan for D below. Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. Waiting for the review.
 
 ## A. The part (`tools/nnue-trainer/src/tree.rs`, switch `--tree GEOMETRY`)
 
@@ -103,7 +103,7 @@ Judged on H3 and V, H beside them; intervals by bootstrap over groups of 8,192 n
 
 | Outcome | Next |
 |---|---|
-| promising | second seed of the tree, `flat32` and its random control; merges up to levels 1, 2, 3; then width 64 with `flat128` on a card or the fastest server; only then discrete codes and the engine's price |
+| promising | **400 million positions** of the tree and its best control beside the finished control of that length: this week a gain of 0.61% at 100 million turned into a loss at 400. If half of it lasts: second seed of the tree, `flat32` and its random control; merges up to levels 1, 2, 3; then width 64 with `flat128` on a card or the fastest server; only then discrete codes and the engine's price |
 | leads the controls, gains under 1.1% | width 64; leaves that hold the attacks on their squares; into the columns only and into the head only |
 | `flat32` as good, both well over the base | merging pays nothing as posed: the bag of tile codes is a cheap input of its own, compare it with the pairs and the cheap inputs; attacks in the leaves before the tree is judged again |
 | `lanes64` as good | more ordinary columns are the better use; attacks in the leaves |
@@ -124,7 +124,10 @@ Judged on H3 and V, H beside them; intervals by bootstrap over groups of 8,192 n
 | other tree and its control | 85-115 each | 2.8-3.8 |
 | **In all** | | **about 11** |
 
+The dynamic layers' reviewer dropped the short nets and trained everything at x3: that would save 2.3 hours here, but the plants want x10 or more, so I would keep the sweep.
 After the first two rows (about 8 hours) the rule can be read. `tiles64` with `flat128` would take about 15 hours more on `madrid`: not asked for now.
+
+Before the first net there: `cargo test --release -- --ignored --nocapture tree::tests::speed` (built for the machine) must show about 10 G/s or more a loop; on x86 the compiler spoilt similar loops of the dynamic layers.
 
 **Doubts.** One seed: the intervals speak for the positions, not for the luck of a training. The codes go into the net through many numbers (U and V, 127 K and 64 K for `tiles16`), so part of a gain may be capacity; that is what the controls are for.
 `lanes64` sends 64 codes, not 496; `lanes` of 496 would have 15 times the tree's numbers. An engine has to hold two trees, one for each side's view, and a king that crosses the middle mirrors a whole one.
