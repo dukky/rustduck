@@ -46,7 +46,7 @@ pub fn on() -> bool {
 }
 
 /// Whether pawns `a` < `b` make a pair.
-fn counts(a: usize, b: usize, files: bool) -> bool {
+pub(crate) fn counts(a: usize, b: usize, files: bool) -> bool {
     if a % 48 == b % 48 || (a % 8).abs_diff(b % 8) > 1 {
         return false;
     }

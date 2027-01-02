@@ -75,6 +75,7 @@ pub mod ahead;
 pub mod batch;
 pub mod packed;
 pub mod allpairs;
+mod study;
 pub mod attacks;
 pub mod hot;
 mod outfit;
@@ -3751,6 +3752,8 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
+        "fit-groups" => study::cmd_fit_groups(rest),
+        "rel-groups" => study::cmd_rel_groups(rest),
         "ap-groups" => allpairs::cmd_groups(rest),
         "ap-count" => allpairs::cmd_count(rest),
         "buckets" => cmd_buckets(rest),
