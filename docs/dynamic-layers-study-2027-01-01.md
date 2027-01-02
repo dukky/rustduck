@@ -5,6 +5,7 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 ## State
 
 - 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server.
+- 2 Jan, 03:50 UTC: seven nets at 100 million in, and `d2` at 400 million: its gain lasts there (+1.14% H8, +1.45% V). `q2` at 400 million trains on `nuremberg` (then `n2`); `madrid` trains `d2+plain`, then `q2` and `n2` at x1 (`run2.sh`, `run3.sh`).
 - 2 Jan: review done, trainer 4bdbfebf approved; the server run starts.
 - 1 Jan, 23:40 UTC: plants at 12 million in. The review's first point (rounding of q0) mended; its full report awaited, then `madrid`.
   To start there: put `tools/nnue-trainer` of the approved commit into `~/dynlayers/src`, build it with `RUSTFLAGS="-C target-cpu=native"`, copy the binary to `~/dynlayers/nnue-trainer`, copy `research/dynamic-layers/{arms,choose,table}.py` and `run.sh` beside it,
