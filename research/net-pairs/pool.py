@@ -44,12 +44,13 @@ if sys.argv[1] == 'calm':
 if sys.argv[1] == 'learn':
     S = ['--buckets', '8', '--king-buckets', 'kb8m', '--head', 'pairwise-skip', '--lambda', '0.5', '--threads', os.environ.get('T', '4'), '--rel', 'full', '--rel-width', '128', '--rel-clip', '127', '--pawn-pairs', 'near', '--pair-cols', '16', '--hot', 'files', '--hot-side', 'right',
          '--ap', '64', '--ap-at', '0', '--ap-rel', '--ap-mute-rel', '--ap-flat', '--ap-list', 'lists/pool.ids']
+    EM = os.environ.get('EM', '100')  # millions of positions; less only to try the script
     at = {x: i for i, x in enumerate(array.array('I', open('lists/pool.ids', 'rb').read()))}; best = None
     for lam in sys.argv[3:]:
-        n = f'nets/pool-{lam}'
+        n = f'nets/pool-{lam}-{EM}'
         if not os.path.exists(n + '.e1.bin.ap'):
-            r = subprocess.run([T, 'train', '--data', 'data/train8', '--stream-stride', '8', '--out', n + '.bin', '--hidden', '256', '--factorise', '--mirror', '--epochs', '1', '--epoch-size', '100000000', '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', '12',
-                '--shuffle-buffer', '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null', '--init', 'nets/base+norel+s8-s2-h256-100.e1.bin', *S, '--ap-price', 'pool-price.bin', '--ap-lambda', lam], capture_output=True, text=True)
+            r = subprocess.run([T, 'train', '--data', 'data/train8', '--stream-stride', '8', '--out', n + '.bin', '--hidden', '256', '--factorise', '--mirror', '--epochs', '1', '--epoch-size', EM + '000000', '--lr', '1e-3', '--lr-end', '1e-5', '--wdl-skip', '4', '--seed', '12',
+                '--shuffle-buffer', '8388608', '--ft-clip', '0.498039', '--checkpoint', '/dev/null', '--init', f'nets/base+norel+s8-s2-h256-{EM}.e1.bin', *S, '--ap-price', 'pool-price.bin', '--ap-lambda', lam], capture_output=True, text=True)
             open(n + '.log', 'w').write(r.stdout + r.stderr)
             if r.returncode: sys.exit(f'FAILED {lam} {r.stderr[-300:]}')
         w = array.array('b', open(n + '.e1.bin.ap', 'rb').read()); assert len(w) == 128 * len(at); sq = lambda q: sum(x * x for x in w[128 * at[name(q)]:128 * at[name(q)] + 128])
