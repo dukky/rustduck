@@ -1,0 +1,10 @@
+ln -sf ~/factored/nets/base+s8-s1-400.e1.bin nets/base+s8-s1-h256-400.e1.bin; ln -sf ~/factored/nets/base+s8-s1-400.e1.bin.rel nets/base+s8-s1-h256-400.e1.bin.rel
+python3 arms.py 1 256 400 base+pool+sh+k5+list:lists/rel.ids+s8
+python3 judge.py 256 400 1 base+s8 base+pool+sh+k5+list:lists/rel.ids+s8
+python3 arms.py 1 256 100 base+s8 base+ap32+sh+k5+flat+list:lists/g-front1.ids+s8 base+ap32+sh+k5+flat+list:lists/r-front1.ids+s8
+python3 judge.py 256 100 1 base+s8 base+ap32+sh+k5+flat+list:lists/g-front1.ids+s8 base+ap32+sh+k5+flat+list:lists/r-front1.ids+s8
+python3 judge.py 256 100 1 base+ap32+sh+k5+flat+list:lists/r-front1.ids+s8 base+ap32+sh+k5+flat+list:lists/g-front1.ids+s8
+python3 arms.py 2 256 100 base+pool+k5+list:lists/rel.ids+s8
+python3 judge.py 256 100 2 base+s8 base+pool+k5+list:lists/rel.ids+s8
+python3 judge.py 256 100 2 base+pool+sh+k5+list:lists/rel.ids+s8 base+pool+k5+list:lists/rel.ids+s8
+STOP
