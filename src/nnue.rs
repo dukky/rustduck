@@ -2181,7 +2181,11 @@ impl<L: Layout> NnueState<L> {
                 }
             }
         }
-        self.evaluate_with(stm, pieces, Some(rel.sums(self.top)))
+        let e = self.evaluate_with(stm, pieces, Some(rel.sums(self.top)));
+        // Measurement: always zero.
+        #[cfg(target_arch = "x86_64")]
+        let e = e + crate::dynprice::run(self.top, bucket(pieces), board.bb.occ_all() as usize % 5003 * 7, rel.sums(self.top));
+        e
     }
 
     /// `movegen::threat_maps` of `board`, the current position, for colour `by`, if its evaluation left them.

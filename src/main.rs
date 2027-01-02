@@ -2,6 +2,8 @@ mod bitboard;
 mod book;
 mod cycle;
 mod datagen;
+#[cfg(target_arch = "x86_64")]
+mod dynprice;
 mod emit;
 mod eval;
 mod evalcache;
