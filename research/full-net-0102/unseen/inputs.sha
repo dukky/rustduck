@@ -1,0 +1,8 @@
+c2eea13b3f8f53ea39dfe807d9f4708d2aa55af34a57ca6a697055279cd00311  /home/andreas/agent-runs/pawn-pairs/bin16/nnue-trainer
+7ac16c1138176e3c005729e7cd1979eea0b6e57a3ec6a36b5c82ae56d771f996  /home/andreas/agent-runs/pawn-pairs/bin16/nnue-trainer-cuda
+6fc7690de8e36f397ef329b087b1893265681e986ce4742c27caadb9606fbe42  /home/andreas/agent-runs/kb64a-h1024/full/main.e32.bin
+4f402f065610c0ba61a02334c83abe7d08d8d869cfc1dea33bfa89bd48782948  /home/andreas/agent-runs/kb64a-h1024/full/main.e32.bin.rel
+d4b4c857ea0b3d508af2eb0df37cc27d11505bfb9da6e95750dfc1a1e0f5da58  /home/andreas/agent-runs/net-data/counts.txt
+8534f98f187cab6558d8132ad2132d8cece349d403bb64bd39ae498c25aed139  /home/andreas/rustduck-data/val-g13.bin
+cc197d3b6c0d5de90a9a200e436e0db1f2aeb68cea2b5b97c1ea23fe2f2fcc29  /home/andreas/rustduck-data/val-g19.bin
+4a9e293275e1b1eab286a6073918bcd7d6de42498f999cbcd9ae99105ea7e095  /home/andreas/rustduck-data/t80/val-t80-mar.bin
