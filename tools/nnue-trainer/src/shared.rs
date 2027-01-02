@@ -9,6 +9,8 @@
 //! `--shared-plain` (R = 2): the control: the head sees clip(q0 + y), y_i = sum_j C_ij clip(W_0[i,j]) clip(W_1[i,j]), the same numbers and
 //! as many multiplications. W_1 takes number k from S[k + 37 mod 256] (of S1, if there are two): S[k] times itself would be a square, and the net's own
 //! activation already multiplies S[k] with S[k ^ 128] (S0[k] with S1[k]).
+//! `--shared-lean`: W_r[i,j] = a_r[i] c_r[j] (B[i,j] + S[i,j]): one B for all reads, which an engine keeps in the sums themselves, and 32 factors a read
+//! instead of 256 numbers A_r and 256 B_r: nothing has to be built at an evaluation.
 //! `--shared-rate`: of A, B and C; `--shared-qrate`: of q0's rows, b and c; `--shared-range Z` as `--dyn-range`.
 //!
 //! In whole numbers (`value`): S 16 bits in 1/255 as the engine holds it, A in 1/32768, B and W in 1/1024, all 16 bits; q in 1/2032.
@@ -31,6 +33,10 @@ const SM: usize = 2;
 const T: f32 = QA / 256.0;
 const UNITS: [f32; 6] = [1024.0, 32768.0, 8128.0, 8128.0, 4096.0, 4096.0];
 const QQ: f32 = 2032.0;
+/// B of the lean form lies in the sums, and counts as they do.
+fn unit(i: usize) -> f32 {
+    if i == BASE && opt().lean { 256.0 } else { UNITS[i] }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -49,9 +55,19 @@ pub struct Opt {
     rate: f32,
     qrate: f32,
     z: f32,
+    lean: bool,
+}
+impl Opt {
+    /// Numbers of B, and of A for one read.
+    fn base(&self) -> usize {
+        if self.lean { self.sm * WW } else { self.r * WW }
+    }
+    fn fact(&self) -> usize {
+        if self.lean { 2 * W } else { WW }
+    }
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { on: false, r: 0, k: 0, sm: 0, kind: Kind::Men, rate: 1.0, qrate: 1.0, z: 1.0 };
+static OFF: Opt = Opt { on: false, r: 0, k: 0, sm: 0, kind: Kind::Men, rate: 1.0, qrate: 1.0, z: 1.0, lean: false };
 fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
 }
@@ -71,8 +87,9 @@ pub fn take(rest: &mut Vec<String>) {
     let (rate, qrate, z) = (f("--shared-rate"), f("--shared-qrate"), f("--shared-range"));
     let query = val("--shared-query");
     let plain = rest.iter().position(|a| a == "--shared-plain").map(|i| rest.remove(i)).is_some();
+    let lean = rest.iter().position(|a| a == "--shared-lean").map(|i| rest.remove(i)).is_some();
     let Some(r) = r else {
-        assert!(k.is_none() && rate.is_none() && qrate.is_none() && z.is_none() && query.is_none() && !plain, "the other --shared switches go with --shared R");
+        assert!(!lean && k.is_none() && rate.is_none() && qrate.is_none() && z.is_none() && query.is_none() && !plain, "the other --shared switches go with --shared R");
         return;
     };
     let kind = match (query.as_deref(), plain) {
@@ -84,8 +101,9 @@ pub fn take(rest: &mut Vec<String>) {
     let (k, wd) = (k.unwrap_or(1), rel::width(1 << 20));
     assert!((1..=R).contains(&r) && (1..=K).contains(&k), "--shared 1..{R}, --shared-queries 1..{K}");
     assert!(kind != Kind::Plain || r == 2 && k == 1, "--shared-plain goes with --shared 2 and one query");
+    assert!(!lean || kind != Kind::Plain, "--shared-lean: for the reads");
     assert!(wd == WW || wd == SM * WW, "--shared needs --rel-width 256 or 512");
-    let _ = OPT.set(Opt { on: true, r, k, sm: wd / WW, kind, rate: rate.unwrap_or(1.0), qrate: qrate.unwrap_or(1.0), z: z.unwrap_or(1.0) });
+    let _ = OPT.set(Opt { on: true, r, k, sm: wd / WW, kind, rate: rate.unwrap_or(1.0), qrate: qrate.unwrap_or(1.0), z: z.unwrap_or(1.0), lean });
 }
 /// Where number `k` of the matrix of read `m` lies in the sums.
 #[inline(always)]
@@ -155,8 +173,13 @@ unsafe fn state() -> &'static mut State {
         let mut rng = Rng::new(0x54A2_0102 ^ SEED.load(std::sync::atomic::Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let t = [
             // The sums start at zero, and a product of two zeros has no slope.
-            Table::new(1, o.r * WW, 8.0).random(&mut rng, if plain { 0.3 } else { 0.0 }),
-            Table::new(1, o.r * WW, 32767.0 / 32768.0).random(&mut rng, 0.25),
+            Table::new(1, o.base(), 8.0).random(&mut rng, if plain { 0.3 } else { 0.0 }),
+            {
+                let mut t = Table::new(1, o.r * o.fact(), 32767.0 / 32768.0).random(&mut rng, if o.lean { 0.1 } else { 0.25 });
+                // Products of two near 0.5.
+                t.w.iter_mut().for_each(|x| *x += if o.lean { 0.5 } else { 0.0 });
+                t
+            },
             Table::new(MEN, l, 1.0).random(&mut rng, 0.1 / o.z),
             Table::new(1, 2 * l, 4.0).random(&mut rng, 0.5 / o.z),
             Table::new(BUCKETS, 2 * l * H1, 32767.0 / UNITS[OUT]).random(&mut rng, 0.06 * o.z),
@@ -230,6 +253,18 @@ pub fn scatter(h: usize, ds: &[f32], dacc: &mut [f32]) {
 /// The matrices of one side.
 #[inline(always)]
 fn matrices(o: &Opt, b: &[f32], a: &[f32], s: &[f32], w: &mut [[f32; WW]; R]) {
+    if o.lean {
+        for (m, w) in w[..o.r].iter_mut().enumerate() {
+            let at = m % o.sm * WW;
+            let (b, s, (ai, aj)) = (&b[at..][..WW], &s[at..][..WW], a[m * 2 * W..][..2 * W].split_at(W));
+            for j in 0..W {
+                for i in 0..W {
+                    w[j * W + i] = ai[i] * aj[j] * (b[j * W + i] + T * s[j * W + i]);
+                }
+            }
+        }
+        return;
+    }
     for (m, w) in w[..o.r].iter_mut().enumerate() {
         let (b, a) = (&b[m * WW..][..WW], &a[m * WW..][..WW]);
         if o.kind == Kind::Plain {
@@ -237,6 +272,37 @@ fn matrices(o: &Opt, b: &[f32], a: &[f32], s: &[f32], w: &mut [[f32; WW]; R]) {
         } else {
             let s = &s[place(o, m, 0)..][..WW];
             (0..WW).for_each(|k| w[k] = b[k] + a[k] * T * s[k]);
+        }
+    }
+}
+
+/// From the slope `g` of the matrix of read `m` to those of the sums, or else to those of B and A.
+#[inline(always)]
+fn through(o: &Opt, m: usize, g: &[f32; WW], b: &[f32], a: &[f32], s: &[f32], ds: Option<&mut [f32]>, own: Option<(&mut [f32], &mut [f32])>) {
+    if o.lean {
+        let at = m % o.sm * WW;
+        let (ai, aj) = a[m * 2 * W..][..2 * W].split_at(W);
+        if let Some(ds) = ds {
+            let ds = &mut ds[at..][..WW];
+            (0..WW).for_each(|k| ds[k] += g[k] * T * ai[k % W] * aj[k / W]);
+        }
+        if let Some((gb, ga)) = own {
+            for k in 0..WW {
+                let (i, j, v) = (k % W, k / W, b[at + k] + T * s[at + k]);
+                gb[at + k] += g[k] * ai[i] * aj[j];
+                ga[m * 2 * W + i] += g[k] * aj[j] * v;
+                ga[m * 2 * W + W + j] += g[k] * ai[i] * v;
+            }
+        }
+        return;
+    }
+    if let Some(ds) = ds {
+        (0..WW).for_each(|k| ds[place(o, m, k)] += g[k] * T * a[m * WW + k]);
+    }
+    if let Some((gb, ga)) = own {
+        for k in 0..WW {
+            gb[m * WW + k] += g[k];
+            ga[m * WW + k] += g[k] * T * s[place(o, m, k)];
         }
     }
 }
@@ -256,7 +322,7 @@ pub fn add(i: usize, bucket: usize, sums: &[f32]) -> [f32; H1] {
             let s = &sums[p * sw..][..sw];
             std::slice::from_raw_parts_mut(v.sums.add(q * sw), sw).copy_from_slice(s);
             let mut w = [[0.0f32; WW]; R];
-            matrices(o, t(BASE, 0, o.r * WW), t(FACT, 0, o.r * WW), s, &mut w);
+            matrices(o, t(BASE, 0, o.base()), t(FACT, 0, o.r * o.fact()), s, &mut w);
             let lane = std::slice::from_raw_parts(v.lane.add(q * l), l);
             let x = std::slice::from_raw_parts_mut(v.x.add(q * l * (o.r + 1)), l * (o.r + 1));
             let out = std::slice::from_raw_parts_mut(v.o.add(q * l), l);
@@ -311,8 +377,8 @@ pub fn keep(i: usize, bucket: usize, dz: &[f32], ds: &mut [f32]) {
             let q = 2 * i + p;
             let (s, ds) = (std::slice::from_raw_parts(v.sums.add(q * sw), sw), &mut ds[p * sw..][..sw]);
             let mut w = [[0.0f32; WW]; R];
-            let a = t(FACT, 0, o.r * WW);
-            matrices(o, t(BASE, 0, o.r * WW), a, s, &mut w);
+            let (b, a) = (t(BASE, 0, o.base()), t(FACT, 0, o.r * o.fact()));
+            matrices(o, b, a, s, &mut w);
             let x = std::slice::from_raw_parts(v.x.add(q * l * (o.r + 1)), l * (o.r + 1));
             let out = std::slice::from_raw_parts(v.o.add(q * l), l);
             let d = std::slice::from_raw_parts_mut(v.d.add(q * l * o.r), l * o.r);
@@ -331,7 +397,7 @@ pub fn keep(i: usize, bucket: usize, dz: &[f32], ds: &mut [f32]) {
                 let mut g = [[0.0f32; WW]; 2];
                 plain_back(t(MIX, 0, WW), &w, dx, &mut g, None);
                 for m in 0..2 {
-                    (0..WW).for_each(|k| ds[place(o, m, k)] += g[m][k] * T * a[m * WW + k]);
+                    through(o, m, &g[m], b, a, s, Some(&mut *ds), None);
                 }
                 continue;
             }
@@ -346,8 +412,7 @@ pub fn keep(i: usize, bucket: usize, dz: &[f32], ds: &mut [f32]) {
                     mul_t::<W>(&w[r], d, dx);
                     outer::<W>(&mut g, d, from);
                 }
-                let (a, ds) = (&a[r * WW..][..WW], &mut ds[place(o, r, 0)..][..WW]);
-                (0..WW).for_each(|k| ds[k] += g[k] * T * a[k]);
+                through(o, r, &g, b, a, s, Some(&mut *ds), None);
             }
             if o.kind == Kind::Men { dl.copy_from_slice(dx) } else { dc.copy_from_slice(dx) }
         }
@@ -399,10 +464,7 @@ fn slopes(pool: &Pool, st: &State) -> [Vec<f32>; 6] {
                 }
             }
             for m in 0..o.r {
-                for k in 0..WW {
-                    gb[m * WW + k] += g[m][k];
-                    ga[m * WW + k] += g[m][k] * T * s[place(o, m, k)];
-                }
+                through(o, m, &g[m], &st.t[BASE].w, &st.t[FACT].w, s, None, Some((&mut *gb, &mut *ga)));
             }
             let mut d = [0.0f32; K * W];
             for i in 0..l {
@@ -465,7 +527,7 @@ pub fn export(net: Option<&Path>) {
     }
     // SAFETY: see `state`.
     let st = unsafe { state() };
-    let w = [0, 1, 2, 3, 4, 5].map(|i| st.t[i].w.iter().map(|x| (x * UNITS[i]).round().clamp(-32767.0, 32767.0) as i16).collect::<Vec<_>>());
+    let w = [0, 1, 2, 3, 4, 5].map(|i| st.t[i].w.iter().map(|x| (x * unit(i)).round().clamp(-32767.0, 32767.0) as i16).collect::<Vec<_>>());
     if st.n > 0 {
         let (o, l) = (opt(), opt().k * W);
         let out = |v: &[f32]| 100.0 * v.iter().filter(|x| live(**x) == 0.0).count() as f64 / v.len().max(1) as f64;
@@ -520,7 +582,7 @@ pub fn load(net: &Path, start: bool) {
     };
     let o = opt();
     let l = o.k * W;
-    let len = [o.r * WW, o.r * WW, MEN * l, 2 * l, BUCKETS * 2 * l * H1, if o.kind == Kind::Plain { WW } else { 0 }];
+    let len = [o.base(), o.r * o.fact(), MEN * l, 2 * l, BUCKETS * 2 * l * H1, if o.kind == Kind::Plain { WW } else { 0 }];
     assert_eq!(b.len(), 2 * len.iter().sum::<usize>(), "{}: size", p.display());
     let mut at = 0;
     let w = len.map(|n| {
@@ -531,7 +593,7 @@ pub fn load(net: &Path, start: bool) {
         // SAFETY: see `state`.
         let t = unsafe { &mut state().t };
         for (i, w) in w.iter().enumerate() {
-            t[i].w = w.iter().map(|&x| x as f32 / UNITS[i]).collect();
+            t[i].w = w.iter().map(|&x| x as f32 / unit(i)).collect();
         }
     }
     *WHOLE.write().unwrap() = Some(w);
@@ -564,6 +626,19 @@ pub fn value(r: &Rec, bucket: usize, sums: &[f32]) -> [f32; H1] {
         } else {
             q = if o.kind == Kind::Fixed { bias[l..].iter().map(|&b| near(b as i32, 2).clamp(-2032, 2032)).collect() } else { lane.clone() };
             for r in 0..o.r {
+                if o.lean {
+                    let (at, by) = (r % o.sm * WW, &scale[r * 2 * W..][..2 * W]);
+                    let short = |x: i32| x.clamp(-32768, 32767);
+                    for q in q.chunks_exact_mut(W) {
+                        let c: [i32; W] = std::array::from_fn(|j| near(8 * q[j] * by[W + j] as i32, 15));
+                        for i in 0..W {
+                            // In 1/256 x 1/16256; cut to 16 bits at 1/16256, two times the clip.
+                            let y: i32 = (0..W).map(|j| short(base[at + j * W + i] as i32 + s[at + j * W + i]) * c[j]).sum();
+                            q[i] = (q[i] + near(near(short(near(y, 8)) * by[i] as i32, 15), 3)).clamp(-2032, 2032);
+                        }
+                    }
+                    continue;
+                }
                 let m: Vec<i32> = (0..WW).map(|k| w(r, k)).collect();
                 for q in q.chunks_exact_mut(W) {
                     let y: [i32; W] = std::array::from_fn(|i| (0..W).map(|j| m[j * W + i] * q[j]).sum());
@@ -599,6 +674,10 @@ mod tests {
             let w = |m: usize, i: usize, j: usize| {
                 let k = 16 * j + i;
                 let from = match (o.kind, o.sm, m) { (Kind::Plain, 1, 1) => (k + 37) % 256, (Kind::Plain, 2, 1) => 256 + (k + 37) % 256, (_, 2, 1 | 3) => 256 + k, _ => k };
+                if o.lean {
+                    let at = m % o.sm * 256 + k;
+                    return t(FACT, m * 32 + i) * t(FACT, m * 32 + 16 + j) * (t(BASE, at) + s[at] as f64 * 255.0 / 256.0);
+                }
                 t(BASE, m * 256 + k) + t(FACT, m * 256 + k) * s[from] as f64 * 255.0 / 256.0
             };
             let lane: Vec<f64> = (0..l).map(|i| c(t(BIAS, i) + men[p][..n].iter().map(|&f| t(MENS, f as usize * l + i)).sum::<f64>())).collect();
@@ -626,7 +705,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn shared() {
-        for mode in ["256 1", "256 2", "512 2", "512 4", "256 2 --shared-queries 3", "256 2 --shared-range 4", "256 2 --shared-query fixed", "256 2 --shared-plain", "512 2 --shared-plain"] {
+        for mode in ["256 1", "256 2", "512 2", "512 4", "256 2 --shared-queries 3", "256 2 --shared-range 4", "256 2 --shared-query fixed", "256 2 --shared-plain", "512 2 --shared-plain", "256 2 --shared-lean", "512 2 --shared-lean --shared-queries 2", "256 2 --shared-lean --shared-query fixed"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "shared::tests::child", "--ignored", "--nocapture", "--test-threads", "1"]).env("NNUE_SHARED_CHILD", mode).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout);
             assert!(o.status.success() && t.contains("CHILD DONE"), "{mode}: {t}{}", String::from_utf8_lossy(&o.stderr));
@@ -681,7 +760,7 @@ mod tests {
             let base = loss(&p);
             let f = fwd(&p, false);
             assert!((base - f).abs() < 1e-5 * base, "{base} {f}");
-            let keep = std::mem::replace(&mut st.t[FACT].w, vec![0.0; opt().r * 256]);
+            let keep = std::mem::replace(&mut st.t[FACT].w, vec![0.0; opt().r * opt().fact()]);
             let none = loss(&p);
             st.t[FACT].w = keep;
             assert!((none - base).abs() > 1e-5 * base, "no effect: {none} {base}");
