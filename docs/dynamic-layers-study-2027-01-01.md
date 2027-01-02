@@ -4,6 +4,7 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 
 ## State
 
+- 2 Jan, 10:20 UTC: **sharing costs nothing in quality:** at 512 columns, 100 million, `s2` +0.58 [+0.44, +0.70] / +0.76% [+0.47, +1.08] (H3 / V), `q2` with its own table +0.52 / +0.68%. `p2` +0.35 / +0.35%; `s2` ahead by 0.22 [+0.09, +0.36] and 0.41 [+0.07, +0.74]. `f1`, `f2`, then `l2` run on `madrid`; the price by parts on `canada` after its net (about 11:30).
 - 2 Jan, 08:45 UTC: shared form built, reviewed (f2b016e3) and training on `madrid` at 512 columns (`go.sh`; more lists can be put into its file `next`); `d2` x1 at 400 million on `canada` until about 10:40. First price measured: section G.
 - 2 Jan, 07:40 UTC: all nets of the night in, both servers handed back. Results and proposal in section F. Next, if approved: shared sums.
 - 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server.
