@@ -15,3 +15,5 @@ Lower loss in percent, mean of two seeds, each export at its own best scale, 95%
 Limits: 8.4 million positions a net, where the speed of learning may decide; the experts must train an encoder first, the lanes need not. Not tried: experts beside the lanes, more data, other learning rates for the encoders. Each of them would be needed before closing the idea.
 
 `python3 -B research/expert-fit/analyse.py` from the worktree root prints the table.
+
+The pending test `cache_inputs_and_derivatives` does not compile yet (three borrow errors, E0506 and E0597, around line 206 of `tree/expert.rs`): gradients and cache isolation are unchecked. Mend it first.
