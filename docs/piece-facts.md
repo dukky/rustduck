@@ -59,3 +59,45 @@ Time is no condition for the arm or for its first games (owner's rule). Expected
 | first match | 4,000 games, 100,000 nodes, Threads 1, Hash 256, UHO_Lichess_4852_v1 |
 
 No timed match with this engine: its first form costs +34.5% on AVX2.
+
+## Games of the full form (2 January, OpenBench 256)
+
+`pieces-s2` against `pf-s2` at 100,000 nodes: **+4.5 [-1.3, +10.3]**, 4,000 games. The middle band: a second seed, if the price allows one.
+
+## The price of the narrow form (2 January, 05:46 UTC): about 10%
+
+Branch `piece-narrow-0102` (7a4c4b0c). 32 columns of each half instead of 192, nothing kept from ply to ply, all facts added afresh from a table with one entry for each piece and ten more, both sides in one entry, the sets attacked shared with the move ordering. Exact against the trainer with random rows (20,000 positions, ARM and AVX2) and against a definition by walking; same tree with rows of zeros.
+`plumstead`, AVX2, 56 positions of our own games, 30,000 nodes, 16 rounds, percent of time over the same engine without the facts:
+
+| Form | run 1 | run 2 |
+|---|---|---|
+| a copy of the base | +0.1 ± 0.5 | +0.8 ± 0.7 |
+| first form, all free columns | +35.3 ± 1.3 | |
+| second: narrow, added afresh, entries of words | +11.5 ± 0.6 | +9.1 ± 0.9 |
+| third: mobility in bytes, one empty entry (half the added misses by counters) | | +11.2 ± 0.9 |
+| **fourth: loose pieces in three entries a side** | | **+10.4 ± 0.6** |
+| the fourth without sharing the attacked sets | | +9.6 ± 1.0 |
+
+One form reads 9.1 and 11.5 in two runs, so **the forms are not told apart: 9 to 11.5%.** The third and fourth brought nothing that can be measured, nor did the sharing.
+
+**Where it goes** (fourth form, parts left out in turn, errors about 0.8): copying the pawns' block 1.4; mobility and the sets attacked about 0.3; facts of kings about 3.2; loose pieces about 0; **adding the entries about 5**. In run 1 the facts split the other way round (mobility 3.3, kings 0), so only their sum is safe: **3 to 4% for working out the facts, 5 to 6% for adding them, 1% for the block.**
+
+**Floor.** Measured: with the adding left out entirely, 4.5 to 5.0% remain. Reckoned: 4%, if the facts took half as long and all entries always lay in the first-level cache. My two earlier reckonings were five and two times too low, so the measured figure is the one to use.
+
+## What it would take
+
+Worth of the narrow form at equal nodes: **about +5 ± 3** (the games' +4.5 and the loss together, 88% kept by narrowing, a seed's noise of 2). At 1.1 Elo a percent:
+
+| Time | needs | chance that the narrow form is worth it |
+|---|---|---|
+| 10%, today | +11 | 2% |
+| 7% | +7.7 | 16% |
+| 5%, the adding free | +5.5 | 40% |
+| 4%, reckoned floor | +4.4 | 55% |
+
+Reaching 5% is itself unlikely after three rounds (I say one in five). **All in all about one in ten that these three end as a gain on the clock, and then a small one, 1 to 3 Elo.** Three things could change that: a full-size net that gets twice as much from them; AVX-512, not measured; facts defined anew so that few change with a move (today 98% of the evaluations see other mobility).
+
+## The card arm in the narrow form: ready, not started, not recommended now
+
+`~/agent-runs/piece-narrow`, built and pinned at 7a4c4b0c: 205 engine tests on AVX-512 and AVX2, dry run and the checks without a card passed. Arms `narrow-s2`, `narrow-s1`.
+**Second control?** `narrow-s2` against `pf-s2` needs none, but it is the same seed again: it tells whether narrowing keeps the gain, not whether the gain is real. An independent second seed is `narrow-s1`, and it needs its own control `pf-s1` (3.2 h more): a net of one seed against a control of another carries the seeds' difference, about 4 Elo, as large as what is to be measured.
