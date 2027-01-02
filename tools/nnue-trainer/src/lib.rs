@@ -3725,6 +3725,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     const FLAGS: [&str; 5] = ["--threats", "--pawns", "--pawn-control", "--wide", "--pawns-direct"];
     let (on, mut rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
     let whole = rest.iter().position(|a| a == "--wings-whole").map(|i| rest.remove(i)).is_some();
+    let facts = rest.iter().position(|a| a == "--wings-facts").map(|i| rest.remove(i)).is_some();
     let told = rest.iter().position(|a| a == "--wings-told").map(|i| rest.remove(i)).is_some();
     // `--rel kinds|full`, `--rel-width W` and `--rel-clip C` (`rel.rs`).
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
@@ -3748,7 +3749,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // `--hot ...` (`hot.rs`).
     hot::take(&mut val);
     // `--wings ...` (`wings.rs`).
-    wings::take(&mut val, whole, told);
+    wings::take(&mut val, whole, told, facts);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
@@ -4033,7 +4034,7 @@ mod tests {
     /// `--wings` is process-wide too.
     #[test]
     fn wings_gradients_and_files() {
-        for mode in ["gate", "gate:f", "gate:g4", "gate:g0:w", "col", "col:w", "sum", "add", "sum,add", "gate,col,sum,add", "gate,col,sum,add:g0:w"] {
+        for mode in ["gate", "gate:f", "gate:g4", "gate:g0:w", "gate,col:w:x", "col", "col:w", "sum", "add", "sum,add", "gate,col,sum,add", "gate,col,sum,add:g0:w"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::wings_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_WINGS_CHILD", mode)
@@ -4055,7 +4056,7 @@ mod tests {
             "--wings-size" => Some("32,16".into()),
             "--wings-fast" if parts.contains(&"f") => Some("4".into()),
             _ => None,
-        }, parts.contains(&"w"), false);
+        }, parts.contains(&"w"), false, parts.contains(&"x"));
         pairs::set(1);
         pairs::set_cols(8);
         for (h, buckets, kl, factorise) in [(64, 2, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb8m"), true)] {
@@ -4084,6 +4085,21 @@ mod tests {
             // The same position with colours swapped, and mirrored where the layout mirrors.
             let t = decode(&encode("rnbqk2r/1ppp1pp1/p4n2/2b1p3/1P2P3/2N2N2/P1PP1PPP/R1BQKB1R b KQkq - 4 4 | -35 | 0.0").unwrap(), 0.5, buckets, false, kl);
             let val = |p: &[f32], s: &Sample| forward(p, sh, s, &mut vec![0.0; 2 * h]);
+            if parts.contains(&"x") {
+                // The same pairs as the rows for pairs of pawns.
+                for (r, &m) in recs.iter().zip(&mirror) {
+                    let s = decode(r, 0.5, buckets, m, KingLayout::by_name("kb8m"));
+                    let mut x = rel::Rels::NONE;
+                    rel::fill(&s, &mut x);
+                    for v in 0..2 {
+                        let mut want: Vec<usize> = x.f[v][..x.n].iter().filter(|&&f| f as usize >= rel::pair_base()).map(|&f| f as usize - rel::pair_base()).collect();
+                        let mut got = wings::pairs_of(r, v);
+                        want.sort();
+                        got.sort();
+                        assert_eq!(got, want);
+                    }
+                }
+            }
             let full = if factorise { let mut m = vec![0.0; sh.len()]; merge_factor(&p, sh, fac, &mut m); m } else { p.clone() };
             let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4 && a != 0.0, "{a} {b}");
             near(val(&full, &s), val(&full, &t));

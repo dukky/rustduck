@@ -7,7 +7,7 @@ F = ['--rel', 'full', '--rel-width', str(h // 2), '--rel-clip', '127', '--pawn-p
 def W(forms, *more): return F + ['--wings', forms, *more]
 WHOLE, ALL = ['--wings-whole', '--wings-size', '128,64'], 'gate,col,sum,add'
 A = {'F': F, 'whole-gate1': W('gate', '--wings-gates', '0', *WHOLE), 'whole-col': W('col', *WHOLE), 'whole-all': W(ALL, '--wings-gates', '0', *WHOLE),
-     'gate': W('gate'), 'gate1': W('gate', '--wings-gates', '0'), 'col': W('col'), 'sum': W('sum'), 'add': W('add'), 'gate+col': W('gate,col'), 'gate+sum': W('gate,sum'), 'all': W(ALL), 'rams': F + ['--heads', 'rams'], 'heads16': F}
+     'gate': W('gate'), 'gate1': W('gate', '--wings-gates', '0'), 'col': W('col'), 'sum': W('sum'), 'add': W('add'), 'gate+col': W('gate,col'), 'gate+sum': W('gate,sum'), 'all': W(ALL), 'facts-gate': W('gate', '--wings-whole', '--wings-facts'), 'facts-col': W('col', '--wings-whole', '--wings-facts'), 'rams': F + ['--heads', 'rams'], 'heads16': F}
 for k in list(A): A['told-' + k], A['fast-' + k] = A[k] + ['--wings-told'], A[k] + ['--wings-fast', '4']
 for k in list(A): A['twin-' + k] = A[k] + ['--wings-donor', 'data/donor.bin']
 for k in list(A): A['plant-' + k] = A[k] + ['--wings-plant', '0.15']

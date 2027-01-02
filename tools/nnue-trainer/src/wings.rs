@@ -36,9 +36,11 @@ pub struct Opt {
     fast: f32,
     /// `--wings-told`: the encoder is told the sign in `planted`: what the forms can do if it finds it.
     told: bool,
+    /// `--wings-facts` (with `--wings-whole`): the encoder reads the pairs of pawns (`near`) and the facts of files too.
+    facts: bool,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { forms: 0, gates: 0, n1: 0, n2: 0, whole: false, donors: Vec::new(), plant: 0.0, fast: 1.0, told: false };
+static OFF: Opt = Opt { forms: 0, gates: 0, n1: 0, n2: 0, whole: false, donors: Vec::new(), plant: 0.0, fast: 1.0, told: false, facts: false };
 #[inline(always)]
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
@@ -54,8 +56,9 @@ pub fn plant() -> bool {
 }
 
 /// Takes the options out of the arguments (`val(name)` gives the value that follows a name).
-pub fn take(mut val: impl FnMut(&str) -> Option<String>, whole: bool, told: bool) {
-    let mut o = Opt { whole, told, ..Opt::default() };
+pub fn take(mut val: impl FnMut(&str) -> Option<String>, whole: bool, told: bool, facts: bool) {
+    assert!(!facts || whole, "--wings-facts needs --wings-whole");
+    let mut o = Opt { whole, told, facts, ..Opt::default() };
     o.fast = val("--wings-fast").map_or(1.0, |v| v.parse().expect("--wings-fast"));
     for s in val("--wings").iter().flat_map(|s| s.split(',')) {
         o.forms |= 1 << NAMES.iter().position(|n| *n == s).expect("--wings gate,col,sum,add");
@@ -126,6 +129,55 @@ fn sign(r: &Rec, bb: &[[u64; 6]; 2], p: usize) -> bool {
     (o << 8 & e != 0) != (o.count_ones() >= 3)
 }
 
+/// Pairs of pawns of the set `near` (`pairs.rs`), numbered alike, apart from that code.
+const NEAR: usize = 906;
+/// Calls `f` with every pair of pawns and, from `NEAR` on, every fact of files of a view.
+fn facts(o: [u64; 2], mut f: impl FnMut(usize)) {
+    static NUMBER: OnceLock<Vec<u16>> = OnceLock::new();
+    let number = NUMBER.get_or_init(|| {
+        let (mut t, mut n) = (vec![u16::MAX; 96 * 96], 0);
+        for a in 0..96usize {
+            for b in a + 1..96 {
+                let ((ra, rb), files) = ((a % 48 / 8, b % 48 / 8), (a % 8).abs_diff(b % 8));
+                let same = a / 48 == b / 48;
+                if files <= 1 && a % 48 != b % 48 && (if same { files == 0 || ra.abs_diff(rb) <= 2 } else { rb > ra }) {
+                    t[a * 96 + b] = n;
+                    n += 1;
+                }
+            }
+        }
+        assert_eq!(n as usize, NEAR);
+        t
+    });
+    let (mut men, mut n) = ([0usize; 16], 0);
+    for c in 0..2 {
+        let mut b = o[c] & 0x00FF_FFFF_FFFF_FF00;
+        while b != 0 && n < 16 {
+            men[n] = b.trailing_zeros() as usize - 8 + 48 * c;
+            b &= b - 1;
+            n += 1;
+        }
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            let x = number[men[i] * 96 + men[j]];
+            if x != u16::MAX {
+                f(x as usize);
+            }
+        }
+    }
+    for (i, m) in super::hot::file_facts(o[0], o[1]).into_iter().enumerate() {
+        (0..8).filter(|k| m >> k & 1 == 1).for_each(|k| f(NEAR + i * 8 + k));
+    }
+}
+
+#[cfg(test)]
+pub fn pairs_of(r: &Rec, v: usize) -> Vec<usize> {
+    let (bb, mut out) = (boards(r), vec![]);
+    facts(seen(r, &bb, [bb[0][0], bb[1][0]], v), |f| if f < NEAR { out.push(f) });
+    out
+}
+
 /// What `--wings-plant D` adds to the logit of the target: D x (F(mover) - F(other)); F = own knights less own bishops,
 /// with the sign of (a blocked pair on the own king's wing) XOR (three or more own pawns there).
 pub fn planted(r: &Rec) -> f32 {
@@ -161,11 +213,11 @@ pub fn plan(h: usize) -> Plan {
     assert!(gates == 0 || (h / 2) % gates == 0, "--wings-gates must divide H / 2");
     assert!(o.forms & COL == 0 || free > 0, "--wings col needs columns without relations");
     let (nh, nf) = if o.whole { (1, 96) } else { (2, 48) };
-    let nf = nf + o.told as usize;
+    let nf = nf + o.told as usize + if o.facts { NEAR + super::hot::FILES } else { 0 };
     Plan { h, nf, nh, n1: o.n1, n2: o.n2, gates, free, no: gates + 2 * free, ns: if o.forms & (SUM | ADD) != 0 { 2 * H1 } else { 0 }, forms: o.forms }
 }
 /// Pawns a view keeps.
-const MEN: usize = 17;
+const MEN: usize = 17 + 120 + 72;
 impl Plan {
     // Parameters: E [nf][n1], its bias, R [nh n1][n2], its bias, O [n2][no], S [2 n2][ns].
     fn be(&self) -> usize { self.nf * self.n1 }
@@ -190,10 +242,14 @@ impl Plan {
             for (i, a) in a.iter_mut().enumerate() {
                 *a = w[self.be() + i % self.n1];
             }
-            each(seen(&s.rec, &bb, pawns, v), |wing, f| {
+            let mut put = |wing: usize, f: usize| {
                 let (e, f) = if self.nh == 2 { (wing, f) } else { (0, wing * 48 + f) };
                 (0..self.n1).for_each(|k| a[e * self.n1 + k] += w[f * self.n1 + k]);
-            });
+            };
+            each(seen(&s.rec, &bb, pawns, v), &mut put);
+            if opt().facts {
+                facts(seen(&s.rec, &bb, pawns, v), |f| put(0, 96 + f));
+            }
             let m: Vec<i32> = (0..self.n2).map(|k| {
                 let t: i32 = a.iter().enumerate().map(|(j, a)| a.clamp(&0, &64) * w[self.r() + j * self.n2 + k]).sum();
                 ((w[self.br() + k] * 64 + t + 32) >> 6).clamp(0, 64)
@@ -245,7 +301,7 @@ pub(crate) fn init(h: usize, p: &mut [f32], rng: &Rng) {
     let l = plan(h);
     p.fill(0.0);
     for x in &mut p[..l.be()] {
-        *x = rng.uniform(0.45);
+        *x = rng.uniform(if opt().facts { 0.25 } else { 0.45 });
     }
     p[l.be()..l.r()].fill(0.5);
     let a = 1.0 / ((l.nh * l.n1) as f32 / 2.0).sqrt();
@@ -306,6 +362,9 @@ pub fn forward(l: &Plan, w: &[f32], s: &Sample, acc: &mut [f32], ws: &mut [f32])
             }
         };
         each(seen(&s.rec, &bb, pawns, v), &mut put);
+        if opt().facts {
+            facts(seen(&s.rec, &bb, pawns, v), |f| put(0, 96 + f));
+        }
         if opt().told && sign(&s.rec, &bb, v) {
             put(0, l.nf - 1);
         }
