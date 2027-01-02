@@ -119,8 +119,9 @@ const POS_BITS: u32 = 8;
 const _: () = assert!(PICK_CAP == 1 << POS_BITS);
 
 /// Largest size of a quiet's score: what is left above the position. The
-/// largest possible one is two histories (i16), a refutation bonus, the escape
-/// bonus and a promotion, together below a quarter of this.
+/// largest possible one is two histories (i16), the two of `MoreQuiet` at twice
+/// their value, a refutation bonus, the escape bonus and a promotion, together
+/// below a quarter of this.
 const QUIET_SCORE_MAX: i32 = (1 << (31 - POS_BITS)) - 1;
 
 impl Default for QuietList {
@@ -254,6 +255,28 @@ pub(crate) struct QuietInputs<'a> {
     pub(crate) refutations: [(u16, i32); 3],
     /// Added per move kind (`Move` bits 12..15) and to every move.
     pub(crate) kind_bonus: [i32; 8],
+    /// Read by `avx2::score::<true>` only.
+    pub(crate) more: Option<MoreQuiet<'a>>,
+}
+
+/// What rules that are off by default add to a quiet's score (`search::switches`).
+#[derive(Copy, Clone)]
+pub(crate) struct MoreQuiet<'a> {
+    /// Follow-up history row [moving kind][to] and its weight, 1024 = 1.
+    pub(crate) follow: &'a [[i16; 64]; 6],
+    pub(crate) follow_weight: i32,
+    /// History of this ply [from][to] and its weight, 1024 = 1.
+    pub(crate) low: &'a [[i16; 64]; 64],
+    pub(crate) low_weight: i32,
+    /// Quiets no table favours are ranked by the sum, not by at least their main history.
+    pub(crate) plain_sum: bool,
+}
+
+impl MoreQuiet<'_> {
+    #[inline(always)]
+    pub(crate) fn score(&self, kind: usize, from: usize, to: usize) -> i32 {
+        ((self.follow[kind][to] as i32 * self.follow_weight) >> 10) + ((self.low[from][to] as i32 * self.low_weight) >> 10)
+    }
 }
 
 /// How the quiets are scored. Every kernel gives the same lists.
@@ -274,6 +297,15 @@ impl Kernel {
         if crate::emit::vector_lists() {
             return Kernel::Avx512;
         }
+        #[cfg(target_feature = "avx2")]
+        return Kernel::Avx2;
+        #[cfg(not(target_feature = "avx2"))]
+        Kernel::Scalar
+    }
+
+    /// The fastest one that knows `MoreQuiet`.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn below_avx512() -> Self {
         #[cfg(target_feature = "avx2")]
         return Kernel::Avx2;
         #[cfg(not(target_feature = "avx2"))]
@@ -323,18 +355,20 @@ pub(crate) mod avx2 {
 
     /// As `avx512::score`: 16 quiets at a time, the two histories read one
     /// entry after the other (gathers are slow on many of these CPUs).
-    pub(crate) fn score(q: &QuietInputs, quiets: &Vec<Move>, first: &mut QuietList, second: &mut QuietList) {
+    /// `MORE`: with the terms of `q.more`.
+    pub(crate) fn score<const MORE: bool>(q: &QuietInputs, quiets: &Vec<Move>, first: &mut QuietList, second: &mut QuietList) {
         let len = quiets.len();
         assert!(len <= PICK_CAP && quiets.capacity() >= len + 16);
         let p = q.pieces;
         let row = q.cont.map_or(NO_ROW.as_ptr(), |(table, row)| table[row].as_ptr()) as *const i16;
         let hist = q.hist.as_ptr() as *const i16;
         let plain = q.kind_bonus[0];
+        let more = q.more.filter(|_| MORE);
         // SAFETY: AVX2 is enabled for the whole build. The moves are loaded
         // from inside the vector's allocation. Whatever a lane past the end
         // holds, its squares are below 64 and its piece kind below 6 (`pieces`
         // are disjoint), so the history indices are below 4 * 4096 and 6 * 64,
-        // the sizes of the two tables. Fewer than `len` entries precede a
+        // the sizes of the two tables (`more.low`: 4096, the bits below the threats). Fewer than `len` entries precede a
         // store of eight, and the lists have 16 more than the most quiets.
         unsafe {
             let bytes = |set: u64| _mm256_set1_epi64x(set as i64);
@@ -376,6 +410,10 @@ pub(crate) mod avx2 {
                     _mm256_set_m128i(_mm_set_epi16(e(15), e(14), e(13), e(12), e(11), e(10), e(9), e(8)), low)
                 };
                 let (h, ch) = (read(hist, &his.0), read(row, &cis.0));
+                let extra = more.map(|x| {
+                    let squares = his.0.map(|i| i & 4095);
+                    (read(x.follow.as_ptr() as *const i16, &cis.0), read(x.low.as_ptr() as *const i16, &squares))
+                });
 
                 let refutation = _mm256_or_si256(
                     _mm256_or_si256(_mm256_cmpeq_epi16(m, refutations[0]), _mm256_cmpeq_epi16(m, refutations[1])),
@@ -413,7 +451,14 @@ pub(crate) mod avx2 {
                     let wide = |v: __m256i| _mm256_cvtepi16_epi32(part(v));
                     let (h, priority) = (wide(h), wide(priority));
                     let s = _mm256_add_epi32(_mm256_add_epi32(h, wide(ch)), _mm256_add_epi32(add, _mm256_set1_epi32(plain)));
-                    let s = _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority);
+                    let s = match (more, extra) {
+                        (Some(x), Some((follow, low))) => {
+                            let term = |v, weight| _mm256_srai_epi32::<10>(_mm256_mullo_epi32(wide(v), _mm256_set1_epi32(weight)));
+                            _mm256_add_epi32(s, _mm256_add_epi32(term(follow, x.follow_weight), term(low, x.low_weight)))
+                        }
+                        _ => s,
+                    };
+                    let s = if more.is_some_and(|x| x.plain_sum) { s } else { _mm256_blendv_epi8(_mm256_max_epi32(s, h), s, priority) };
                     let s = _mm256_add_epi32(s, _mm256_and_si256(wide(escapes), _mm256_set1_epi32(q.escape)));
                     let (k, m) = (_mm256_slli_epi32::<{ POS_BITS as i32 }>(s), _mm256_cvtepu16_epi32(part(m)));
                     let live = if count - half * 8 >= 8 { 0xff } else { (1usize << (count - half * 8)) - 1 };
