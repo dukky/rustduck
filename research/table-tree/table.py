@@ -1,9 +1,9 @@
-"""table.py REV-DATA BASE ARM...: for runs/REV-DATA (FROM=REV-DATA: nets that are not there are read from that folder): gain of each arm over BASE in percent of its loss on H3, V, and H beside them, with 95% by bootstrap over
+"""table.py REV-DATA BASE ARM...: for runs/REV-DATA (FROM=REV-DATA,REV-DATA: nets that are not there are read from these folders): gain of each arm over BASE in percent of its loss on H3, V, and H beside them, with 95% by bootstrap over
 groups of 8,192 neighbouring positions, paired between arms; then the differences between the arms named, the first against each other one. SEED, M: seed 1, 100 millions."""
 import array, os, random, sys
 d, base, arms = 'runs/' + sys.argv[1], sys.argv[2], sys.argv[3:]; s, m = os.environ.get('SEED', '1'), os.environ.get('M', '100')
 def load(a, k):
-    p = f"blocks/{a.replace(':', '-')}-s{s}-{m}.{k}"; p = next(q for q in (f'{d}/{p}', f"runs/{os.environ.get('FROM')}/{p}") if os.path.exists(q))
+    p = f"blocks/{a.replace(':', '-')}-s{s}-{m}.{k}"; p = next(q for q in [f'{d}/{p}'] + [f'runs/{x}/{p}' for x in os.environ.get('FROM', '').split(',')] if os.path.exists(q))
     v = array.array('d', open(p, 'rb').read()); return [sum(v[i:i + 16]) for i in range(0, len(v), 16)]
 def ci(z): z = sorted(z); return f'[{z[25]:+.2f}, {z[974]:+.2f}]'
 for k in ('H3', 'V', 'H'):

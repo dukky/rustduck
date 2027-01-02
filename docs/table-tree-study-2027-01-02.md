@@ -4,6 +4,7 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
+- 2 Jan, 08:25 UTC: agreed: review of G, then H and I on `nuremberg`, after the net pairs' and the memory study's turns there. Plans and rules below, written before the nets.
 - 2 Jan, 08:10 UTC: F: the tree stays by the rule, narrowly (+0.26% over `lanes128` on H3). G: attacks at both ends bring the plant to 37%, but the leaves do it alone, merging adds nothing. Nothing runs. Waiting for the second review and the word on chess nets with G.
 - 2 Jan, 06:20 UTC: first screen done (E): `lines12` +0.69 / +0.73%, a tie with plain extra columns. Not promising by the rule, nothing closed. Next by the rule: attacks in the leaves, plant first. Nothing runs.
 - 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Review: the trainer is right, the plan was not; D is rewritten (`plain` in every arm, no short nets). Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. The run on `nuremberg` was armed.
@@ -204,3 +205,63 @@ Controls: `lanes24` with the same rows summed over the whole board (as many numb
 4. Dynamic layers were not run at x10 at this length, so 37% against 41% is no fair race.
 
 **For chess, proposed, after the second review:** the leaves alone with both ends (`tiles16l0`, x3 and x10), not the whole tree. Controls: the same rows summed over the board (`lanes24` with both ends, which shows how much is only faster learning of the relations), `tiles16` with merges, and the base, all with `plain`. An engine would hold 16 sums a side and work out a leaf again when a relation begins or ends there.
+
+## H. Why do plain lanes gain? (written before the nets)
+
+`lanes128` at x3 gained 1.01 / 1.32%, while a net simply 32 columns wider gained nothing (+0.01 / +0.05%, `w288` in `docs/factored-pairs-2027-01-01.md`). Both are sums over the men. What differs:
+
+1. **Rate.** Lanes learn at x3, `w288` at x1. Larger steps for the piece rows alone gave +0.61% at 100 million and **-0.33% at 400 million**. The base has `plain` at x3, but only on 64 of a side's 128 free columns; the lanes reach all of them.
+2. **No king buckets.** One row a man instead of eight, so each learns from all positions. (The net's shared rows do that too, at x1.)
+3. **The way in.** An ordinary column meets one partner and the head. A lane is multiplied with a partner of its own, and the product then goes into every free column *before* their product (products of products) as well as into the head.
+4. **Number.** 256 more sums a side against 32.
+
+| Arm (256 columns unless said) | Tells |
+|---|---|
+| `lanes128` at x1 | the rate |
+| `lanes128x3c`, into the columns only; `lanes128x3h`, into the head only | the way in. The head alone is nearly what ordinary columns do |
+| `basew`: the base, `plain` on all 128 free columns | how much is the same plain learning on the columns that the base's `plain` leaves out. Added by me |
+| `base+h512`, `lanes128x3+h512` | what is left at twice the width; rows, pairs, `plain` and the lanes' columns grow in proportion, the lanes stay 128 |
+
+**Reading, on H3 and V, one seed:** *head start* if `basew` or the change from x1 to x3 makes up more than half of the lanes' 1.01% on H3; then nothing counts before 400 million, and lanes are parked if that shows a loss. *The way in*: the form that keeps at least 80% of the gain on H3 goes on alone.
+*Width*: r = gain at 512 over gain at 256 (means of H3 and V); above 0.6, as the dynamic layers, 400 million at 512; below 0.3 parked.
+Expected (guesses): x1 +0.5%, `c` +0.8%, `h` +0.5%, `basew` +0.3%, at 512 +0.5%.
+
+**Price on paper**, full net (1,024 columns a side), AVX2, percent of a node's time; scale as in the dynamic layers' notes (about 4,700 cycles a node, 0.56 evaluations a node). Each line may be off by half.
+
+| `lanes128` | Into the head | Into the columns |
+|---|---|---|
+| 256 more sums a side, no king bucket: 2 to 4 rows a move and side | 1 to 2 | 1 to 2 |
+| 128 products a side | 0.5 | 0.5 |
+| 128 codes x 16 head sums, two sides | 1.5 to 2 | |
+| 128 codes x 512 free columns, two sides: 131,000 multiplications an evaluation, 8,000 vector ones | | 50 or more |
+| **In all** | **3 to 5** | **out of reach as it is** |
+
+So only the head's way is cheap, and there a lane is little else than an ordinary pair of columns. If the gain sits in the columns' way, it needs a thin form (each code into a few columns) before it is worth anything.
+
+## I. Screen of the leaves with attacks at both ends (written before the nets)
+
+100 million, `plain`, seed 1, base of E. Trains only after the second independent review (the script waits for a file `REVIEWED`).
+
+`tiles16l0` with both ends at x3 and x10, **leaves alone**; `tiles16` with both ends at x3, with merges; `lanes24` with both ends at x3, the same relation rows in one sum: how much is only faster learning of relations; and `tiles16l0x3hb`, into the head only, the cheap form.
+
+**Promising:** the better leaves gain at least 1.0% over the base on H3 and V **and** lead `lanes24` on both, the 95% interval on H3 above zero. If `tiles16` with merges leads the leaves with its interval above zero, merging stays in; otherwise it is dropped for this form.
+Then, in this order: beside the dynamic layers' `q2` at 400 million and at 512 columns; no engine work before that. If not promising: one try with more, smaller groups (one a square, its man and its relations), since the plant says that many small products matter; then parked.
+Expected (guesses): leaves +1.1%, `lanes24` +0.5%, `tiles16` +1.1%, head only +0.7%; 35% promising.
+
+**The same idea as the dynamic layers' two reads?** Largely. There a relation's row is a 16 x 16 matrix; the sum of all rows, applied twice, multiplies what one relation says with what another says, and the 16 lanes keep apart *whom* they are about: a learned address, as one matrix's column must meet the other's row. Here the address is given: the leaf where a relation begins or ends. Both are products of two relation sums, kept apart by place, so that only facts about the same man meet.
+What differs: the reads have a learned address, and can pass a question from the men through both links. The leaves have 16 fixed places, no matrix and no question, and 64 numbers a relation and side instead of 272 (`q2`) or 512 (`d2`). On the plant they are equal or better (37.6% at x10 against 41.0%, which was at x3).
+So they are rivals: **the cheaper in the engine wins**, if its gain at 400 million and 512 columns is not clearly smaller.
+
+**Price of the leaves on paper**, same basis (18.6 changed rows an update, both sides together; the relations' rows now have 512 bytes):
+
+| Percent of a node's time, AVX2 | Leaves, both ways in | Leaves, into the head only | `q2`, own table (its notes) | Shared sums (its notes) |
+|---|---|---|---|---|
+| Rows: 2 x 32 bytes behind each relation row, 12% more | 2 to 3 | 2 to 3 | | |
+| 16 x 32 sums a side kept and carried along | 1 to 3 | 1 to 3 | | |
+| A changed leaf again (about 14 of 32): product, 16 x 32 matrix, product | 3 to 4 | 3 to 4 | | |
+| Its 16 codes into 16 head sums; if the output bucket changes, all leaves | 1 to 2 | 1 to 2 | | |
+| Its 16 codes into the free columns (512 at full width) | 25 or more | | | |
+| **In all** | **over 30** | **7 to 12** | **about 12** | **about 1.5** |
+| Table | 4.8 MB | 4.8 MB | 20.4 MB | none |
+
+The leaves are cheaper than `q2` only without the way into the columns, and never as cheap as the shared sums. If those keep the gain, they win. The leaf's own matrix could become a small table or go; untested.
