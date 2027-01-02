@@ -4,6 +4,7 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
+- 2 Jan, 08:10 UTC: F: the tree stays by the rule, narrowly (+0.26% over `lanes128` on H3). G: attacks at both ends bring the plant to 37%, but the leaves do it alone, merging adds nothing. Nothing runs. Waiting for the second review and the word on chess nets with G.
 - 2 Jan, 06:20 UTC: first screen done (E): `lines12` +0.69 / +0.73%, a tie with plain extra columns. Not promising by the rule, nothing closed. Next by the rule: attacks in the leaves, plant first. Nothing runs.
 - 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Review: the trainer is right, the plan was not; D is rewritten (`plain` in every arm, no short nets). Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. The run on `nuremberg` was armed.
 
@@ -161,6 +162,18 @@ The net uses the upper levels little: what a level sends into the columns falls 
 **The tree stays only if the pair beats both `lanes64` and `lanes128`, the 95% interval of each difference on H3 above zero.** Otherwise it goes, in this form; attacks in the leaves (G) are judged by themselves. If it stays, its gain is still under the eye of 400 million positions before it counts.
 Expected (guesses): pair +1.05%, `lanes128` +0.95%; 30% that the tree stays.
 
+**Result** (2 January, 07:04 UTC, trainer 4b6607da). Gain over the base [95%]:
+
+| Arm | H3 | V | H | Pair over it, H3 | V | Training |
+|---|---|---|---|---|---|---|
+| `lines12` and `lanes64` together | **+1.27 [1.10, 1.45]** | +1.48 [1.08, 1.86] | +1.27 | | | 23 min |
+| `lanes128` | +1.01 [0.83, 1.18] | +1.32 [0.87, 1.77] | +1.01 | **+0.26 [0.11, 0.43]** | +0.17 [-0.23, +0.52] | 10 min |
+| `lanes64` | +0.74 [0.59, 0.89] | +0.79 | +0.73 | **+0.53 [0.37, 0.70]** | +0.70 [0.30, 1.09] | 9 min |
+| `lines12` | +0.69 [0.53, 0.85] | +0.73 | +0.69 | +0.58 [0.42, 0.73] | +0.75 [0.36, 1.12] | 20 min |
+
+The tree stays by the rule: both intervals on H3 are above zero. The gains nearly add up (0.69 + 0.74 = 1.43, together 1.27). But 0.26% over twice the columns is small, V does not confirm it by itself, and it is one seed.
+`lanes128` shows something of its own: 64 more columns with a product are worth another 0.27%.
+
 ## G. Attacks in the leaves (written before the runs)
 
 `--tree-attacks end`: a leaf's first sum also gets a row of 2C numbers for every relation of the net (who attacks or defends whom, kinds and squares) that **ends** on one of its squares; 75,040 rows a tree, zero at the start.
@@ -169,3 +182,25 @@ The price for an engine: a move changes every leaf where a relation begins or en
 
 Plant `open`, full recipe without `plain` (as the dynamic layers' runs), 12 million, on the Mac. **No chess net unless a form misses less than 48%** (base 54.5%, two reads of the dynamic layers 41%), and a second independent review before that.
 Controls: `lanes24` with the same rows summed over the whole board (as many numbers as `lines12` has with `end`), the leaves alone without merges, random squares.
+
+**Result** (2 January, 08:10 UTC, trainer 998e4e53). Share missed / matched pairs in order; base 54.5% / 80.0%, `d2` of the dynamic layers 41.0% / 87.4% (at x3).
+
+| Arm | Attacks | x3 | x10 |
+|---|---|---|---|
+| `lines12` | both ends | 41.8% / 86.9% | **37.1% / 89.7%** |
+| `tiles16` | both ends | 41.8% / 87.3% | 37.5% / 89.6% |
+| `tiles16`, leaves alone, no merges | both ends | 42.3% / 86.6% | 37.6% / 89.5% |
+| `rand16` | both ends | 44.1% / 86.2% | 38.3% / 89.1% |
+| `lanes24`, one sum over the board | both ends | 48.2% / 83.9% | 51.2% / 83.0% |
+| `lanes24` | end only | 48.6% / 83.2% | |
+| `tiles16` | end only | 49.2% / 82.9% | |
+| `lines12` | end only | 50.4% / 82.2% | |
+
+**Reading.**
+
+1. The bar of 48% is passed by every form with small leaves and both ends, and by none with the end only. So the fact needed is the one foreseen: that the attack *on* a man and the attack *by* the same man meet in one small place.
+2. **Merging is not what does it.** The leaves alone are as good as the whole tree at both rates, and random groups of four squares are nearly as good. Here the hierarchy is not needed; the useful thing is *many small sums, each with a product of its own*. This is no evidence for depth.
+3. `lanes24` has as many numbers as `lines12` with the end only, but 24 codes against 256 of the leaves. So part of its distance may be the number of codes, not the small place. A wider one was not run.
+4. Dynamic layers were not run at x10 at this length, so 37% against 41% is no fair race.
+
+**For chess, proposed, after the second review:** the leaves alone with both ends (`tiles16l0`, x3 and x10), not the whole tree. Controls: the same rows summed over the board (`lanes24` with both ends, which shows how much is only faster learning of the relations), `tiles16` with merges, and the base, all with `plain`. An engine would hold 16 sums a side and work out a leaf again when a relation begins or ends there.
