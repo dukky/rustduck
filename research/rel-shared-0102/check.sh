@@ -57,7 +57,8 @@ reload) # 4. three epochs in one go, and the same read back from the checkpoint 
   rm -f chk/back.ckpt chk/back.ckpt.shared;;
 fold) # the merged rows where the limit binds, and the file against own and group rows added up by a script that knows nothing of the trainer's code
   [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 27 ] || bad disk
-  NNUE_CUDA_REL_CHECK=12 NNUE_CUDA_REL=f,a t $NEW fold --epochs 1 --epoch-size 500000 --checkpoint chk/fold.ckpt --half --lr 1e-2 --lr-end 1e-2 --rel-clip 20 $P --rel-shared --rel-ridge 1e10; host fold; grep -E 'merged|own:|group:|without' chk/fold.log | cut -c1-170
+  # the hold-back goes by K / positions of the run: 7e5 here pulls as hard as 1e10 in the other parts
+  NNUE_CUDA_REL_CHECK=12 NNUE_CUDA_REL=f,a t $NEW fold --epochs 1 --epoch-size 500000 --checkpoint chk/fold.ckpt --half --lr 1e-2 --lr-end 1e-2 --rel-clip 20 $P --rel-shared --rel-ridge 7e5; host fold; grep -E 'merged|own:|group:|without' chk/fold.log | cut -c1-170
   timeout 100 python3 -I fold.py chk/fold.ckpt chk/net-fold.bin.rel 20; rc=$?; rm -f chk/fold.ckpt chk/fold.ckpt.shared; [ $rc = 0 ] || bad "the file is not own row + group row";;
 speed) # 5. alone on the card, in turns
   export NNUE_CUDA_REL=f,a
