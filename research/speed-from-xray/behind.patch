@@ -1,0 +1,173 @@
+--- a/src/rel.rs	2027-01-02 07:15:21
++++ b/src/rel.rs	2027-01-02 06:33:52
+@@ -30,6 +30,8 @@
+ use crate::nnue::head::lane;
+ use crate::nnue::H;
+ use crate::Piece;
++
++mod behind;
+ 
+ /// The embedded net's rows: `net/rel.bin`, or what follows the net in a joined `net/nnue.bin`; empty for none.
+ pub(crate) const EMBEDDED: &[u8] = {
+@@ -284,7 +286,7 @@
+         #[cfg(not(target_arch = "x86_64"))]
+         let rows = ROWS;
+         // SAFETY: all-zero is valid.
+-        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(rows * COLS / 64) };
++        let mut w = unsafe { crate::nnue::head::hot_table::<Line>(3 * rows * COLS / 64) };
+         // SAFETY: as many bytes were allocated.
+         let bytes = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u8, rows * COLS) };
+         let mut least = 0i8;
+@@ -307,6 +309,13 @@
+         if least == i8::MIN {
+             return Err("relation rows: a value beyond -127 to 127".into());
+         }
++        // The flagged rows: the same again, so that nothing changes; in tests others.
++        let n = rows * COLS / 64;
++        for k in 1..3 {
++            for i in 0..n {
++                w[k * n + i] = if cfg!(test) { let mut l = w[i]; l.0.rotate_left(2 * k); l } else { w[i] };
++            }
++        }
+         Ok(Rows { w })
+     }
+ 
+@@ -577,12 +586,14 @@
+     occ: u64,
+     /// What a relation can point at: all but the kings.
+     victims: u64,
++    white: u64,
++    sliders: [u64; 2],
+     /// Whether each perspective's king is on files e-h.
+     mirror: [bool; 2],
+ }
+ 
+ impl Seen {
+-    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, mirror: [false; 2] };
++    const EMPTY: Seen = Seen { att: [0; 64], codes: [0; 64], occ: 0, victims: 0, white: 0, sliders: [0; 2], mirror: [false; 2] };
+ }
+ 
+ /// The last two positions evaluated on a ply, and the sums of the later one, `seen[last]`.
+@@ -697,6 +708,9 @@
+         let new = unsafe { &mut (*ply).seen[((*ply).last & 1) ^ 1] };
+         new.occ = b.occ[0] | b.occ[1];
+         new.victims = new.occ & !(b.pieces[0][5] | b.pieces[1][5]);
++        new.white = b.occ[0];
++        let both = |k: usize| b.pieces[0][k] | b.pieces[1][k];
++        new.sliders = [both(2) | both(4), both(3) | both(4)];
+         codes(b, squares, &mut new.codes);
+         new.mirror = mirror;
+         // Start from the position with fewer squares changed: the last one known below, or the last one on this ply.
+@@ -901,10 +915,30 @@
+         lost += (was ^ stays).count_ones() as usize;
+         came.add(is ^ stays, new.codes[s], s);
+     }
++    let mut flips = [const { std::mem::MaybeUninit::uninit() }; 65];
++    let more = behind::flips(old, new, at, &mut flips);
+     // What came first: its rows load while the numbers of the others are worked out.
+-    l.n = if in_steps() { came.rows::<STEP>(&new.codes, flip, l, lost, rows) } else { came.rows::<{ COLS / 64 }>(&new.codes, flip, l, lost, rows) };
+-    gone.rows::<0>(&old.codes, flip, l, 0, rows);
+-    l.gone = lost;
++    let n = if in_steps() { came.rows::<STEP>(new, flip, l, lost + more, rows) } else { came.rows::<{ COLS / 64 }>(new, flip, l, lost + more, rows) };
++    gone.rows::<0>(old, flip, l, 0, rows);
++    for (i, f) in flips[..more].iter().enumerate() {
++        // SAFETY: the first `more` were written.
++        let f = unsafe { f.assume_init() };
++        for p in 0..2 {
++            let from = (new.codes[f.s as usize & 63] as usize & 15) << 6 | f.s as usize;
++            let seen = [flip[0], flip[1] | 8 << 6];
++            let e = &FROM_BYTE[(from ^ seen[p]) & (16 * 64 - 1)];
++            let v = f.v as usize & 63;
++            let nth = (e.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
++            let at = e.row + nth * 10 * COLS as u32 + BY_VICTIM[new.codes[v] as usize & 15][p];
++            l.row[p][lost + i] = at + behind_bytes(f.was as usize);
++            let row = at + behind_bytes(f.is as usize);
++            l.row[p][n + i] = row;
++            let w = (rows.w.as_ptr() as *const u8).wrapping_add(row as usize);
++            if in_steps() { prefetch::<0, STEP>(w) } else { prefetch::<0, { COLS / 64 }>(w) }
++        }
++    }
++    l.gone = lost + more;
++    l.n = n + more;
+ }
+ 
+ /// Attack sets of pawns, knights and kings by code and square, none for the others.
+@@ -961,6 +995,12 @@
+     t
+ };
+ 
++/// How far behind the plain rows those with this flag are.
++#[inline(always)]
++fn behind_bytes(k: usize) -> u32 {
++    (k * ROWS * COLS) as u32
++}
++
+ impl Changes {
+     #[inline(always)]
+     fn new() -> Self {
+@@ -979,8 +1019,9 @@
+     /// loading so many lines of each (elsewhere than on x86 whole rows, if any). A number at a time: vectors would have to
+     /// wait for what is written here piece by piece.
+     #[inline(always)]
+-    fn rows<const LOAD: usize>(&mut self, codes: &Codes, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
++    fn rows<const LOAD: usize>(&mut self, board: &Seen, flip: [usize; 2], l: &mut Lists, mut n: usize, rows: &Rows) -> usize {
+         assert!(n <= LIST);
++        let codes = &board.codes;
+         // Black sees the other colour, and the board turned.
+         let seen = [flip[0], flip[1] | 8 << 6];
+         let w = rows.w.as_ptr() as *const u8;
+@@ -993,10 +1034,11 @@
+             while left != 0 {
+                 let v = left.trailing_zeros() as usize;
+                 let victim = &BY_VICTIM[codes[v] as usize & 15];
++                let more = behind_bytes(behind::class(codes, board.occ, board.white, (*e).from as usize & 63, v));
+                 for p in 0..2 {
+                     let f = &FROM_BYTE[((*e).from as usize ^ seen[p]) & (16 * 64 - 1)];
+                     let nth = (f.reach & !(!0u64 << (v ^ flip[p] & 63))).count_ones();
+-                    let at = f.row + nth * 10 * COLS as u32 + victim[p];
++                    let at = f.row + nth * 10 * COLS as u32 + victim[p] + more;
+                     *l.row.get_unchecked_mut(p).get_unchecked_mut(n) = at;
+                     if LOAD != 0 {
+                         prefetch::<0, LOAD>(w.wrapping_add(at as usize));
+@@ -1021,6 +1063,7 @@
+     /// Ice Lake, Zen 4 and later. `RUSTDUCK_NO_AVX512` turns it off with the other AVX-512 kernels.
+     #[inline(always)]
+     pub(super) fn enabled() -> bool {
++        if true { return false }
+         static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+         *HAVE.get_or_init(|| {
+             crate::nnue::avx512::enabled()
+@@ -1414,7 +1457,15 @@
+                     if let Some((cv, kv)) = at(v) {
+                         if kv != 5 {
+                             let own = |c: usize, k: usize| (c != p) as usize * 8 + k;
+-                            let row = row(own(c, k), a ^ flip, own(cv, kv), v ^ flip);
++                            let (mut g, mut q, mut flag) = (f + df, r + dr, 0);
++                            while far && (0..8).contains(&g) && (0..8).contains(&q) {
++                                if let Some((c, _)) = at((8 * q + g) as usize) {
++                                    flag = 2 - c;
++                                    break;
++                                }
++                                (g, q) = (g + df, q + dr);
++                            }
++                            let row = row(own(c, k), a ^ flip, own(cv, kv), v ^ flip) + flag * ROWS;
+                             let src = *out;
+                             let one = Found { subs: &[], adds: &[(row * COLS) as u32] };
+                             // SAFETY: two valid sums.
+--- a/src/bitboard.rs	2027-01-02 07:15:21
++++ b/src/bitboard.rs	2027-01-02 06:33:52
+@@ -227,7 +227,14 @@
+     t
+ };
+ 
++/// The diagonals, and the file and rank, through a square, without it.
+ #[inline(always)]
++pub(crate) fn lines(sq: usize) -> [u64; 2] {
++    let l = &SQUARES[sq & 63];
++    [l.diag | l.anti, l.file | 0xFF << (sq & 56) & !(1 << sq)]
++}
++
++#[inline(always)]
+ pub(crate) fn knight_attacks(sq: usize) -> u64 {
+     SQUARES[sq].knight
+ }
