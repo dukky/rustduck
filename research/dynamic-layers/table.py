@@ -5,7 +5,7 @@ d, base, arms = 'runs/' + sys.argv[1], sys.argv[2], sys.argv[3:]; s, m = os.envi
 def load(a, k):
     v = array.array('d', open(f"{d}/blocks/{a.replace(':', '-')}-s{s}-{m}.{k}", 'rb').read()); return [sum(v[i:i + 16]) for i in range(0, len(v), 16)]
 def ci(z): z = sorted(z); return f'[{z[25]:+.2f}, {z[974]:+.2f}]'
-for k in ('H3', 'V', 'H'):
+for k in os.environ.get('SETS', 'H3 V H').split():
     L = {a: load(a, k) for a in [base] + arms}; n = len(L[base]); r = random.Random(1); D = [[r.randrange(n) for _ in range(n)] for _ in range(1000)]
     B = {a: [sum(x[j] for j in i) for i in D] for a, x in L.items()}; g = {a: 100 * (1 - sum(L[a]) / sum(L[base])) for a in arms}
     G = {a: [100 * (1 - y / x) for x, y in zip(B[base], B[a])] for a in arms}

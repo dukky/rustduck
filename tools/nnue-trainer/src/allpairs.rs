@@ -316,7 +316,7 @@ impl Rows {
     }
 }
 /// Zeros, in huge pages where Linux gives them on request.
-fn big(n: usize) -> Vec<f32> {
+pub(crate) fn big(n: usize) -> Vec<f32> {
     let v = vec![0.0f32; n];
     #[cfg(target_os = "linux")]
     if n > 1 << 20 {
@@ -404,7 +404,7 @@ impl<T> P<T> {
     }
 }
 #[inline(always)]
-fn fetch(p: *const f32, n: usize) {
+pub(crate) fn fetch(p: *const f32, n: usize) {
     #[cfg(target_arch = "x86_64")]
     for k in (0..n).step_by(16) {
         // SAFETY: a hint; never faults.

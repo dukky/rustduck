@@ -14,15 +14,15 @@
 //! Start: the rows and B zero, so that the net starts as one with W more plain lanes; q0's rows and U random, so that both the
 //! matrices and U have slopes from the first batch. (For `--dyn-fixed` B is random: a product of two zeros has no slope.)
 //!
-//! In whole numbers, what an engine would hold and `value` computes: q in 1/1016, 16 bits; q0's rows and sums 16 bits in 1/508, like the piece
-//! sums; the matrices' rows signed bytes in 1/256, sums in 16 bits; (sum_j W_ij q_j + 128) >> 8 in 32 bits. U and A in 1/4096, 16 bits. Training does not round.
+//! In whole numbers, what an engine would hold and `value` computes: q in 1/2032, 16 bits; q0's rows and sums 16 bits in 1/8128 (the
+//! sum fits while it is within 4 of the clip's 1; `export` prints the largest seen); the matrices' rows signed bytes in 1/256, sums in 16 bits; (sum_j W_ij q_j + 128) >> 8 in 32 bits. U and A in 1/4096, 16 bits. Training does not round.
 //! File `<net>.dyn`: the rows of the relations (matrix, column j, row i), then 16-bit numbers: B, men's rows, b and c, U, A.
 //!
 //! How it trains: nothing here depends on the rest of the net but the slopes that come back from the head, so `begin` does all reads of
 //! the batch before the net's own pass, and `finish` all of the way back. Both go by relation: a row, held in the nearest cache, meets all
 //! its samples, and only the W numbers of q travel. So 512 numbers a relation cost arithmetic, not memory traffic.
 
-use super::allpairs::P;
+use super::allpairs::{big, fetch, P};
 use super::batch::{par_units, Pool};
 use super::{rel, Rec, Rng, Sample, H1};
 use std::cell::UnsafeCell;
@@ -33,9 +33,11 @@ const REL: usize = rel::FULL;
 const MEN: usize = 768;
 const BUCKETS: usize = 8;
 const PARTS: usize = 8;
+/// Samples of a relation that are fetched ahead.
+const AHEAD: usize = 8;
 /// Units of q, of q0's rows, of the matrices, of U and A.
-const QQ: f32 = 1016.0;
-const QL: f32 = 508.0;
+const QQ: f32 = 2032.0;
+const QL: f32 = 8128.0;
 const QM: f32 = 256.0;
 const QU: f32 = 4096.0;
 const WIDE: f32 = 32767.0 / QU;
@@ -113,7 +115,7 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn new(rows: usize, wid: usize, clip: f32) -> Self {
         let n = rows * wid;
-        Table { w: vec![0.0; n], m: vec![0.0; n], v: vec![0.0; n], n: vec![0; rows], wid, clip }
+        Table { w: big(n), m: big(n), v: big(n), n: vec![0; rows], wid, clip }
     }
     pub(super) fn random(mut self, rng: &mut Rng, a: f32) -> Self {
         self.w.iter_mut().for_each(|x| *x = rng.uniform(a));
@@ -248,28 +250,67 @@ fn mul<const W: usize>(m: &[f32], x: &[f32], y: &mut [f32]) {
     }
     *y = a;
 }
+/// Left to itself the compiler turns the loops over whole matrices below inside out and gathers and scatters single numbers where there is
+/// AVX-512, several times slower. So these two are spelt out for x86; the same operations in the same order, the same bits.
+#[inline(always)]
+fn dot<const W: usize>(a: &[f32; W], b: &[f32; W]) -> f32 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx"))]
+    // SAFETY: W is a multiple of 8; the build's target has AVX.
+    unsafe {
+        use std::arch::x86_64::*;
+        let mut s = _mm256_setzero_ps();
+        for i in (0..W).step_by(8) {
+            s = _mm256_add_ps(s, _mm256_mul_ps(_mm256_loadu_ps(a.as_ptr().add(i)), _mm256_loadu_ps(b.as_ptr().add(i))));
+        }
+        let h = _mm_add_ps(_mm256_castps256_ps128(s), _mm256_extractf128_ps::<1>(s));
+        let h = _mm_add_ps(h, _mm_movehl_ps(h, h));
+        _mm_cvtss_f32(_mm_add_ss(h, _mm_shuffle_ps::<1>(h, h)))
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx")))]
+    {
+        let mut s = [0.0f32; 8];
+        for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+            for k in 0..8 {
+                s[k] += a[k] * b[k];
+            }
+        }
+        let h: [f32; 4] = std::array::from_fn(|k| s[k] + s[k + 4]);
+        (h[0] + h[2]) + (h[1] + h[3])
+    }
+}
+/// g += d x.
+#[inline(always)]
+fn axpy<const W: usize>(g: &mut [f32; W], d: &[f32; W], x: f32) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx"))]
+    // SAFETY: as in `dot`.
+    unsafe {
+        use std::arch::x86_64::*;
+        let x = _mm256_set1_ps(x);
+        for i in (0..W).step_by(8) {
+            let g = g.as_mut_ptr().add(i);
+            _mm256_storeu_ps(g, _mm256_add_ps(_mm256_loadu_ps(g), _mm256_mul_ps(_mm256_loadu_ps(d.as_ptr().add(i)), x)));
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx")))]
+    for i in 0..W {
+        g[i] += d[i] * x;
+    }
+}
 /// y += M' d.
 #[inline(always)]
 fn mul_t<const W: usize>(m: &[f32], d: &[f32], y: &mut [f32]) {
     let (m, d, y): (&[f32], &[f32; W], &mut [f32; W]) = (&m[..W * W], d.try_into().unwrap(), y.try_into().unwrap());
-    for j in 0..W {
-        let mut s = [0.0f32; 8];
-        for i in (0..W).step_by(8) {
-            for k in 0..8 {
-                s[k] += m[j * W + i + k] * d[i + k];
-            }
-        }
-        y[j] += ((s[0] + s[4]) + (s[2] + s[6])) + ((s[1] + s[5]) + (s[3] + s[7]));
+    for (m, y) in m.chunks_exact(W).zip(y) {
+        let m: &[f32; W] = m.try_into().unwrap();
+        *y += dot::<W>(m, d);
     }
 }
 /// The slope of M: g += d x'.
 #[inline(always)]
 fn outer<const W: usize>(g: &mut [f32], d: &[f32], x: &[f32]) {
-    let (g, d, x): (&mut [f32], &[f32; W], &[f32; W]) = (&mut g[..W * W], d.try_into().unwrap(), x.try_into().unwrap());
-    for j in 0..W {
-        for i in 0..W {
-            g[j * W + i] += d[i] * x[j];
-        }
+    let (d, x): (&[f32; W], &[f32; W]) = (d.try_into().unwrap(), x.try_into().unwrap());
+    for (g, x) in g[..W * W].chunks_exact_mut(W).zip(x) {
+        axpy::<W>(g.try_into().unwrap(), d, *x);
     }
 }
 #[inline(always)]
@@ -436,7 +477,11 @@ fn pass<const W: usize, const T: bool>(pool: &Pool, st: &State, buf: &mut [Vec<f
         y.fill(0.0);
         for (f, qs) in rows(st, k) {
             let row = &w[f * s + at..f * s + at + W * W];
-            for &q in qs {
+            for (k, &q) in qs.iter().enumerate() {
+                if let Some(&n) = qs.get(k + AHEAD) {
+                    fetch(x.as_ptr().wrapping_add(n as usize * W), W);
+                    fetch(y.as_ptr().wrapping_add(n as usize * W), W);
+                }
                 let q = q as usize * W;
                 if T { mul_t::<W>(row, &x[q..q + W], &mut y[q..q + W]) } else { mul::<W>(row, &x[q..q + W], &mut y[q..q + W]) }
             }
@@ -624,7 +669,13 @@ fn each_row<const W: usize>(pool: &Pool, st: &State, row: &(dyn Fn(usize, &mut [
             let mut g = vec![0.0f32; s];
             for (f, qs) in rows(st, k) {
                 g.fill(0.0);
-                for &q in qs {
+                for (k, &q) in qs.iter().enumerate() {
+                    if let Some(&n) = qs.get(k + AHEAD).filter(|_| o.kind != Kind::FixedNet) {
+                        for r in 0..o.r {
+                            fetch(st.d[r].as_ptr().wrapping_add(n as usize * W), W);
+                            fetch(st.x[r].as_ptr().wrapping_add(n as usize * W), W);
+                        }
+                    }
                     let q = q as usize;
                     if o.kind == Kind::FixedNet {
                         g.iter_mut().zip(&st.sums[q * s..]).for_each(|(g, d)| *g += *d);
@@ -744,7 +795,15 @@ pub fn export(net: Option<&Path>) {
                 (a, b) = (a + (x * x) as f64, b + ((x - y) * (x - y)) as f64);
             }
         }
-        println!("dynamic: into the head {:.4}, rounding {:.5}", (a / (recs.len() * H1) as f64).sqrt(), (b / (recs.len() * H1) as f64).sqrt());
+        let (mut men, mut most) = ([[0u16; 32]; 2], 0.0f32);
+        let mut x = Box::new(rel::Rels::NONE);
+        for r in &recs {
+            let n = facts(r, &mut x, &mut men);
+            for m in &men {
+                (0..opt().w).for_each(|i| most = most.max((st.t[BIAS].w[i] + m[..n].iter().map(|&f| st.t[MENS].w[f as usize * opt().w + i]).sum::<f32>()).abs()));
+            }
+        }
+        println!("dynamic: largest sum for q0 {most:.2}; into the head {:.4}, rounding {:.5}", (a / (recs.len() * H1) as f64).sqrt(), (b / (recs.len() * H1) as f64).sqrt());
     }
 }
 /// Reads `<net>.dyn`, for `value` and, with `start`, as the start of a training.
@@ -798,31 +857,31 @@ pub fn value(r: &Rec, bucket: usize) -> [f32; H1] {
             lane.iter_mut().zip(&rows[f as usize * w..]).for_each(|(l, w)| *l += *w as i32);
         }
         debug_assert!(lane.iter().all(|l| l.abs() <= 32767));
-        let twice = |l: i32| (2 * l).clamp(-1016, 1016);
-        lane.iter_mut().for_each(|l| *l = twice(*l));
+        let quarter = |l: i32| ((l + 2) >> 2).clamp(-2032, 2032);
+        lane.iter_mut().for_each(|l| *l = quarter(*l));
         let mut sum: Vec<i16> = base.clone();
         for &f in &x.f[p][..x.tri] {
             // Within 16 bits: 192 rows of 127 and B within 8 x 256.
             sum.iter_mut().zip(&t.rows[f as usize * s..]).for_each(|(s, w)| *s += *w as i16);
         }
-        let mut q = if o.kind == Kind::FixedQuery { bias[w..].iter().map(|&b| twice(b as i32)).collect() } else { lane.clone() };
+        let mut q = if o.kind == Kind::FixedQuery { bias[w..].iter().map(|&b| quarter(b as i32)).collect() } else { lane.clone() };
         if o.kind == Kind::FixedNet {
             q = (0..w).map(|i| {
                 let y: i32 = (0..w).map(|j| (sum[j * w + i] as i32).clamp(-256, 256) * (sum[w * w + j * w + i] as i32).clamp(-256, 256) / 256 * a[j * w + i] as i32).sum();
-                // In 1/256 x 1/4096, to 1/1016.
-                ((y as i64 * 1016 + (1 << 19)) >> 20) as i32
+                // In 1/256 x 1/4096, to 1/2032.
+                ((y as i64 * 2032 + (1 << 19)) >> 20) as i32
             }).collect();
         } else {
             for r in 0..o.r {
                 let m = &sum[r % o.m * w * w..][..w * w];
                 q = (0..w).map(|i| {
                     let y: i32 = (0..w).map(|j| m[j * w + i] as i32 * q[j]).sum();
-                    (q[i] + ((y + 128) >> 8)).clamp(-1016, 1016)
+                    (q[i] + ((y + 128) >> 8)).clamp(-2032, 2032)
                 }).collect();
             }
         }
         if o.kind != Kind::Dyn {
-            q.iter_mut().zip(&lane).for_each(|(q, l)| *q = (*q + *l).clamp(-1016, 1016));
+            q.iter_mut().zip(&lane).for_each(|(q, l)| *q = (*q + *l).clamp(-2032, 2032));
         }
         for (u, q) in u[(bucket * 2 + p) * w * H1..].chunks_exact(H1).zip(&q) {
             z.iter_mut().zip(u).for_each(|(z, u)| *z += *u as f32 / QU * (*q as f32 / QQ));
