@@ -16,7 +16,7 @@ if "KB64A_BOX" in os.environ:       # no rented machine: this one plays both, wi
     q.SOURCE_LIST, q.DATA = q.MACHINES["rented"]["manifest"], q.MACHINES["rented"]["manifest"].parent      # shapes with pawn pairs read these at home
     for m in q.MACHINES.values():
         m["prefix"] = ["nice", "-n", "19", "taskset", "-c", os.environ["KB64A_CPUS"]]
-        m["threads"] = 4
+        m["threads"] = int(os.environ.get("KB64A_THREADS", 4))
         m["libraries"] = q.MACHINES["desktop"]["libraries"]
         m["smi"] = os.environ.get("KB64A_SMI") or q.MACHINES["desktop"]["smi"]
     if os.environ.get("KB64A_STANDIN"):     # and the CPU trainer plays the card
