@@ -1,0 +1,1 @@
+relsh-s2 2 --rel-width 512 --pawn-pairs near --rel-shared --rel-ridge 100000
