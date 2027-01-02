@@ -101,3 +101,5 @@ On the desktop, `~/agent-runs/rel-shared`; `DRY=1 bash run.sh relsh-s2` checks e
     ~/agent-runs/gpu-search/turn.sh rel-shared-arm now bash ~/agent-runs/rel-shared/run.sh relsh-s2 > ~/agent-runs/rel-shared/run.out 2>&1
 
 Then `bash judge.sh relsh-s2`, and if the bar is passed `bash games.sh relsh-s2 7854fa37049d1befb04bbbef403fd01c2a46f831`. A scale of the scores more than 2% off goes to the coordinator before any game.
+
+**Settled before the start (coordinator, 2 Jan, 13:20 UTC, from the review):** where two bars fit, "under 0.05%" wins over "lower end below 0". The arm judges the package: shared rows, hold-back and a step size per row.
