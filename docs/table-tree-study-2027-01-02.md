@@ -201,6 +201,7 @@ Controls: `lanes24` with the same rows summed over the whole board (as many numb
 
 1. The bar of 48% is passed by every form with small leaves and both ends, and by none with the end only. So the fact needed is the one foreseen: that the attack *on* a man and the attack *by* the same man meet in one small place.
 2. **Merging is not what does it.** The leaves alone are as good as the whole tree at both rates, and random groups of four squares are nearly as good. Here the hierarchy is not needed; the useful thing is *many small sums, each with a product of its own*. This is no evidence for depth.
+   Added 2 January, 09:00 UTC: the reviewer's control `tiles16l0x3a`, the same leaves with the two attacks of a man kept apart: 50.31% / 82.33%, against 42.3% / 86.6% with both in one leaf.
 3. `lanes24` has as many numbers as `lines12` with the end only, but 24 codes against 256 of the leaves. So part of its distance may be the number of codes, not the small place. A wider one was not run.
 4. Dynamic layers were not run at x10 at this length, so 37% against 41% is no fair race.
 
