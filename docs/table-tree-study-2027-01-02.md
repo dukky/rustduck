@@ -244,7 +244,9 @@ So only the head's way is cheap, and there a lane is little else than an ordinar
 
 `tiles16l0` with both ends at x3 and x10, **leaves alone**; `tiles16` with both ends at x3, with merges; `lanes24` with both ends at x3, the same relation rows in one sum: how much is only faster learning of relations; and `tiles16l0x3hb`, into the head only, the cheap form.
 
-**Promising:** the better leaves gain at least 1.0% over the base on H3 and V **and** lead `lanes24` on both, the 95% interval on H3 above zero. If `tiles16` with merges leads the leaves with its interval above zero, merging stays in; otherwise it is dropped for this form.
+**Added after the reviewer's first reading, before any net:** `lanes24` differs from the leaves in two ways, one place against sixteen and 24 codes against 256. The sharper control is `tiles16l0x3a`: the same leaves, rows, codes and rate, but the row of a relation's start goes to another leaf, five further on. So what attacks a man and what he attacks never meet. It takes the place that `lanes24` had in the rule; `lanes24` stays beside it.
+
+**Promising:** the better leaves gain at least 1.0% over the base on H3 and V **and** the leaves at x3 lead `tiles16l0x3a` on both, the 95% interval on H3 above zero. If the gain is there without that lead, it is many small sums over relations that pay, not linked attacks. If `tiles16` with merges leads the leaves with its interval above zero, merging stays in; otherwise it is dropped for this form.
 Then, in this order: beside the dynamic layers' `q2` at 400 million and at 512 columns; no engine work before that. If not promising: one try with more, smaller groups (one a square, its man and its relations), since the plant says that many small products matter; then parked.
 Expected (guesses): leaves +1.1%, `lanes24` +0.5%, `tiles16` +1.1%, head only +0.7%; 35% promising.
 

@@ -13,8 +13,9 @@
 //! Geometries: `tiles`: 2x2, then 2x4, 4x4, 4x8, the board. `lines`: two such trees, one from halves of ranks over whole ranks to pairs
 //! of ranks and so on, one the same with files. `rand`, `rand2`, ...: as `tiles`, over squares dealt out at random (the same in every run).
 //! `twins`: two such random trees, the control of `lines`. `lanes`: one node that sees all squares, its rows and glu only: ordinary columns and their product.
-//! `--tree-attacks end|both` (with `--rel full`): a leaf's first sum also gets a row for every relation of the net (`rel.rs`: who attacks or
+//! `--tree-attacks end|both|apart` (with `--rel full`): a leaf's first sum also gets a row for every relation of the net (`rel.rs`: who attacks or
 //! defends whom, kinds and squares) that ends on one of its squares, `both`: and another for every one that starts there. Rows start at zero.
+//! `apart`, the control of `both`: the second row goes to another leaf, five further on, so that what attacks a man and what he attacks never meet.
 //! `--tree-levels N`: merges up to N only (default 4; 0: the leaves alone, a flat bag of codes). `--tree-width C` (default 16).
 //! `--tree-rate R`: step of everything in the tree times the net's; U and V learn at the net's.
 //!
@@ -103,6 +104,8 @@ struct Opt {
     rate: f32,
     /// Ends of a relation that bring it to a leaf: 0, 1 (the man attacked or defended) or 2.
     ends: usize,
+    /// The leaf of the start is moved by five.
+    apart: bool,
 }
 static OPT: OnceLock<Vec<Opt>> = OnceLock::new();
 fn opts() -> &'static [Opt] {
@@ -123,7 +126,9 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
 fn one(tree: &str, rest: &mut Vec<String>, free: usize) -> Option<Opt> {
     let mut val = |name: &str| rest.iter().position(|a| *a == format!("{tree}{name}")).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
     let (name, into) = (val(""), val("-into"));
-    let ends = val("-attacks").map(|v| 1 + ["end", "both"].iter().position(|m| *m == v).expect("--tree-attacks end|both"));
+    let ends = val("-attacks").map(|v| 1 + ["end", "both", "apart"].iter().position(|m| *m == v).expect("--tree-attacks end|both|apart"));
+    let apart = ends == Some(3);
+    assert!(!apart || name.as_deref() != Some("lanes"), "one leaf cannot be kept apart");
     assert!(ends.is_none() || rel::mode() == 2, "{tree}-attacks needs --rel full");
     let rate = val("-rate").map(|v| v.parse::<f32>().expect("--tree-rate"));
     let [c, levels, cols] = ["-width", "-levels", "-cols"].map(|n| val(n).map(|v| v.parse::<usize>().expect(n)));
@@ -139,7 +144,7 @@ fn one(tree: &str, rest: &mut Vec<String>, free: usize) -> Option<Opt> {
         "cols" => (false, cols),
         _ => panic!("{tree}-into both|head|cols"),
     };
-    Some(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0), ends: ends.unwrap_or(0) })
+    Some(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0), ends: ends.unwrap_or(0).min(2), apart })
 }
 
 // ---------------------------------------------------------------- weights
@@ -405,7 +410,11 @@ impl Facts<'_> {
                 for &x in &rel[..n as usize] {
                     for (tree, leaf) in o.geo.leaf.iter().enumerate() {
                         for e in 0..o.ends {
-                            f(ATT, (tree * o.ends + e) * rel::FULL + x as usize, leaf[at[x as usize][e] as usize], 2 * i + p);
+                            let mut v = leaf[at[x as usize][e] as usize];
+                            if o.apart && e == 1 {
+                                v = v / 16 * 16 + (v + 5) % 16;
+                            }
+                            f(ATT, (tree * o.ends + e) * rel::FULL + x as usize, v, 2 * i + p);
                         }
                     }
                 }
@@ -858,7 +867,8 @@ mod tests {
                 if y % 6 < 5 && hits >> v & 1 == 1 {
                     let row = rel::index(true, x / 6, x % 6, a, y / 6, y % 6, v);
                     for (t, e) in (0..g.leaf.len()).flat_map(|t| (0..o.ends).map(move |e| (t, e))) {
-                        rels.push((g.leaf[t][[v, a][e]], (t * o.ends + e) * rel::FULL + row));
+                        let l = g.leaf[t][[v, a][e]] - 16 * t;
+                        rels.push((16 * t + if o.apart && e == 1 && l < 11 { l + 5 } else if o.apart && e == 1 { l - 11 } else { l }, (t * o.ends + e) * rel::FULL + row));
                     }
                 }
             }
@@ -943,7 +953,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn tree() {
-        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel", "lines --tree-width 12 --tree2 lanes --tree2-width 16 --tree2-rate 2 --tree2-cols 16", "lanes --tree-width 16 --tree2 lines --tree2-width 12 --tree2-cols 16", "tiles --tree-attacks end", "lines --tree-width 12 --tree-attacks both", "lanes --tree-width 24 --tree-attacks end"] {
+        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel", "lines --tree-width 12 --tree2 lanes --tree2-width 16 --tree2-rate 2 --tree2-cols 16", "lanes --tree-width 16 --tree2 lines --tree2-width 12 --tree2-cols 16", "tiles --tree-attacks end", "lines --tree-width 12 --tree-attacks both", "lanes --tree-width 24 --tree-attacks end", "lines --tree-width 12 --tree-attacks apart"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "tree::tests::child", "--ignored", "--nocapture", "--test-threads", "1"]).env("NNUE_TREE_CHILD", mode).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout);
             assert!(o.status.success() && t.contains("CHILD DONE"), "{mode}: {t}{}", String::from_utf8_lossy(&o.stderr));
