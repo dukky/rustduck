@@ -1,0 +1,23 @@
+1 cut rows 412377 weighted 236808800 saved/all nodes 61.46% wrong+0 3.51% wrong+2 2.96% costly 2.46% (10124) unknown 0
+1 kept rows 126991 weighted 50796400 saved/all nodes 18.58% wrong+0 38.83% wrong+2 36.12% costly 9.12% (11581) unknown 0
+1 Q rows 33165 weighted 26532000 saved/all nodes 17.10% wrong+0 28.19% wrong+2 28.22% costly 20.42% (6771) unknown 0
+2 cut rows 204137 weighted 87798480 saved/all nodes 28.97% wrong+0 1.94% wrong+2 2.08% costly 1.76% (3602) unknown 0
+2 kept rows 163671 weighted 39281040 saved/all nodes 29.20% wrong+0 26.27% wrong+2 27.54% costly 9.97% (16322) unknown 0
+2 Q rows 46114 weighted 18445600 saved/all nodes 14.39% wrong+0 19.87% wrong+2 17.37% costly 13.82% (6372) unknown 0
+3 cut rows 52979 weighted 24576480 saved/all nodes 7.40% wrong+0 0.21% wrong+2 0.21% costly 0.19% (99) unknown 0
+3 kept rows 266640 weighted 32439600 saved/all nodes 33.90% wrong+0 15.66% wrong+2 15.18% costly 6.66% (17749) unknown 0
+3 Q rows 56748 weighted 11349600 saved/all nodes 10.23% wrong+0 12.19% wrong+2 12.37% costly 9.75% (5533) unknown 0
+4 cut rows 35020 weighted 13447680 saved/all nodes 3.81% wrong+0 0.05% wrong+2 0.04% costly 0.04% (13) unknown 0
+4 kept rows 326373 weighted 23468672 saved/all nodes 22.81% wrong+0 14.62% wrong+2 14.70% costly 7.03% (22933) unknown 0
+4 Q rows 49037 weighted 3922960 saved/all nodes 4.06% wrong+0 9.02% wrong+2 9.21% costly 6.02% (2953) unknown 0
+5 cut rows 19986 weighted 7674624 saved/all nodes 2.65% wrong+0 0.03% wrong+2 0.03% costly 0.03% (5) unknown 0
+5 kept rows 230692 weighted 18234688 saved/all nodes 30.61% wrong+0 16.35% wrong+2 17.10% costly 6.80% (15687) unknown 0
+5 Q rows 52596 weighted 2103840 saved/all nodes 2.43% wrong+0 1.60% wrong+2 1.61% costly 0.96% (504) unknown 0
+6 cut rows 14310 weighted 5495040 saved/all nodes 1.80% wrong+0 0.00% wrong+2 0.00% costly 0.00% (0) unknown 0
+6 kept rows 180647 weighted 15438528 saved/all nodes 27.84% wrong+0 14.29% wrong+2 14.36% costly 7.08% (12793) unknown 0
+6 Q rows 25159 weighted 1006360 saved/all nodes 1.17% wrong+0 1.23% wrong+2 1.26% costly 0.68% (172) unknown 0
+7 cut rows 9448 weighted 3628032 saved/all nodes 1.23% wrong+0 0.01% wrong+2 0.02% costly 0.02% (2) unknown 0
+7 kept rows 127599 weighted 11338496 saved/all nodes 33.50% wrong+0 15.74% wrong+2 15.58% costly 8.03% (10243) unknown 0
+7 Q rows 12213 weighted 488520 saved/all nodes -0.40% wrong+0 5.50% wrong+2 4.50% costly 3.35% (409) unknown 0
+8 Q rows 13163 weighted 526520 saved/all nodes -0.80% wrong+0 4.25% wrong+2 3.41% costly 2.53% (333) unknown 0
+nodes 1453556106 not from the move loop 1294

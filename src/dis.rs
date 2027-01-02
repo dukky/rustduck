@@ -13,8 +13,11 @@ const UNKNOWN: i32 = -99_999;
 /// Lowest static value recorded, from beta.
 const BAND: i32 = -50;
 /// One in so many, by depth 1, 2, 3, 4, 5 and more.
-const EVERY_RFP: [u64; 5] = [200, 100, 50, 20, 10];
-const EVERY_QUIET: [u64; 5] = [200, 100, 50, 20, 10];
+const EVERY_RFP: [u64; 5] = [50, 30, 15, 8, 8];
+/// So many times fewer where the static value is more than FAR over beta: hardly any cut is wrong there.
+const FAR: i32 = 200;
+const FEWER: u64 = 6;
+const EVERY_QUIET: [u64; 5] = [100, 50, 25, 10, 5];
 
 pub(crate) fn set(name: &str, v: i32) -> bool {
     if name == "dismode" {
@@ -44,6 +47,8 @@ pub(crate) struct Dis {
     s: Search,
     rows: Vec<Row>,
     rng: u64,
+    /// Everything so many times fewer (RUSTDUCK_DISRATE), for long searches.
+    rate: u64,
     out: std::io::BufWriter<std::fs::File>,
 }
 
@@ -89,7 +94,8 @@ pub(crate) fn start(e: &mut EngineState) {
         let path = crate::env_var("DISLOG").ok().expect("RUSTDUCK_DISLOG=file");
         let out = std::io::BufWriter::new(std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap());
         let seed = crate::env_var("DISSEED").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1);
-        e.dis = Some(Box::new(Dis { e: h, s: Search::new(None), rows: Vec::new(), rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, out }));
+        let rate = crate::env_var("DISRATE").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1);
+        e.dis = Some(Box::new(Dis { e: h, s: Search::new(None), rows: Vec::new(), rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, rate, out }));
     }
     let d = e.dis.as_mut().unwrap();
     d.e.prepare_for_search();
@@ -129,8 +135,10 @@ impl Dis {
 pub(crate) fn node(board: &mut Board, search: &Search, e: &mut EngineState, rep: &mut Vec<u64>, key: u64, ply: usize, prev: Option<Move>, allow_null: bool, n: &Node) {
     let Some(mut d) = e.dis.take() else { return };
     let band = (n.depth.clamp(1, 5) - 1) as usize;
-    let rfp = n.depth <= RFP_MAX_DEPTH && n.se - n.beta >= BAND && rand(&mut d.rng) % EVERY_RFP[band] == 0;
-    let quiet = n.depth <= 8 && n.se - n.margin < n.beta && rand(&mut d.rng) % EVERY_QUIET[band] == 0;
+    let every_rfp = EVERY_RFP[band] * d.rate * if n.se - n.beta > FAR { FEWER } else { 1 };
+    let every_quiet = EVERY_QUIET[band] * d.rate;
+    let rfp = n.depth <= RFP_MAX_DEPTH && n.se - n.beta >= BAND && rand(&mut d.rng) % every_rfp == 0;
+    let quiet = n.depth <= 8 && n.se - n.margin < n.beta && rand(&mut d.rng) % every_quiet == 0;
     if (rfp || quiet) && ply >= 2 && ply + 4 < MAX_PLY && n.beta.abs() < MATE_SCORE - 1000 {
         let came = search.came[ply];
         let maps = node_threat_maps(board, &e.search_params);
@@ -161,7 +169,7 @@ pub(crate) fn node(board: &mut Board, search: &Search, e: &mut EngineState, rep:
             v: [UNKNOWN; 2], n: [0; 2], live: 0, live_nodes: 0,
         };
         if rfp && prev.is_some() && search.excluded[ply - 1].is_none() {
-            let mut r = row(false, EVERY_RFP[band]);
+            let mut r = row(false, every_rfp);
             d.follow(search, ply);
             d.s.no_rfp = ply;
             for i in 0..2 {
@@ -172,7 +180,7 @@ pub(crate) fn node(board: &mut Board, search: &Search, e: &mut EngineState, rep:
             d.rows.push(r);
         }
         if quiet {
-            d.rows.push(row(true, EVERY_QUIET[band]));
+            d.rows.push(row(true, every_quiet));
         }
     }
     e.dis = Some(d);

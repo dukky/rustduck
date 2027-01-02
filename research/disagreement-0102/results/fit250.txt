@@ -1,0 +1,25 @@
+
+== reverse futility: 1475571 rows, 50968 costly (5381 where today's rule prunes), unknown 0
+today's rule saves % of all nodes (nested counted again): 107.6
+what the node knows                    auc 0.9046 loss 0.10439 | where pruned today auc 0.8758, d' over the first +0.00 | level x0.5: 111.80%, x1: 133.14%, x2: 156.71% | less the first: +0.00 [+0.00, +0.00], +0.00 [+0.00, +0.00], +0.00 [+0.00, +0.00]
++ difference of the two nets           auc 0.9066 loss 0.10377 | where pruned today auc 0.8840, d' over the first +0.44 | level x0.5: 115.00%, x1: 134.44%, x2: 159.55% | less the first: +3.19 [-3.08, +6.26], +1.30 [-3.02, +5.86], +2.84 [-3.18, +6.10]
+control: differences shuffled          auc 0.9043 loss 0.10448 | where pruned today auc 0.8752, d' over the first -0.12 | level x0.5: 113.81%, x1: 133.34%, x2: 157.80% | less the first: +2.01 [-3.41, +4.45], +0.19 [-2.36, +3.55], +1.09 [-1.81, +3.21]
+margins of the mean, no difference     auc 0.9052 loss 0.10423 | where pruned today auc 0.8819, d' over the first +0.38 | level x0.5: 117.19%, x1: 137.25%, x2: 159.29% | less the first: +5.38 [-2.81, +9.85], +4.10 [-1.36, +9.41], +2.58 [-1.87, +6.60]
+margins of the mean + difference       auc 0.9066 loss 0.10385 | where pruned today auc 0.8843, d' over the first +0.45 | level x0.5: 115.13%, x1: 137.32%, x2: 160.96% | less the first: +3.32 [-3.21, +7.66], +4.17 [-0.55, +8.24], +4.25 [-1.61, +6.74]
+same net, other side to move           auc 0.9097 loss 0.10291 | where pruned today auc 0.8945, d' over the first +0.68 | level x0.5: 115.83%, x1: 135.32%, x2: 159.17% | less the first: +4.02 [-1.62, +7.04], +2.18 [-1.85, +7.34], +2.46 [-1.63, +6.21]
++ absolute difference only             auc 0.9054 loss 0.10416 | where pruned today auc 0.8790, d' over the first +0.27 | level x0.5: 114.72%, x1: 134.71%, x2: 158.50% | less the first: +2.91 [-3.43, +5.34], +1.56 [-2.48, +4.67], +1.78 [-2.04, +2.88]
+planted: answer blurred to d' 0.3      auc 0.9069 loss 0.10335 | where pruned today auc 0.8779, d' over the first +0.22 | level x0.5: 113.29%, x1: 134.94%, x2: 159.86% | less the first: +1.48 [-1.24, +3.59], +1.80 [-0.89, +3.91], +3.14 [-0.94, +4.73]
++ difference of the two nets LESS control: differences shuffled: +1.19 [-3.14, +6.80], +1.11 [-4.62, +6.21], +1.75 [-3.96, +6.04]
+margins of the mean + difference LESS margins of the mean, no difference: -2.06 [-4.79, +3.42], +0.07 [-4.36, +2.46], +1.67 [-2.54, +3.15]
+
+== late quiets: 187154 rows, 20141 costly (20141 where today's rule prunes), unknown 0
+what the node knows                    auc 0.8839 loss 0.23163 | where pruned today auc 0.8839, d' over the first +0.00 | level x0.25: -1.01%, x0.5: -4.01%, x0.75: -11.72% | less the first: +0.00 [+0.00, +0.00], +0.00 [+0.00, +0.00], +0.00 [+0.00, +0.00]
++ difference of the two nets           auc 0.8862 loss 0.23033 | where pruned today auc 0.8862, d' over the first +0.24 | level x0.25: -1.00%, x0.5: -3.97%, x0.75: -11.38% | less the first: +0.00 [-0.05, +0.04], +0.04 [-0.04, +0.14], +0.34 [+0.09, +0.53]
+control: differences shuffled          auc 0.8835 loss 0.23208 | where pruned today auc 0.8835, d' over the first -0.10 | level x0.25: -1.01%, x0.5: -4.04%, x0.75: -11.72% | less the first: -0.01 [-0.05, +0.01], -0.03 [-0.09, +0.05], -0.00 [-0.18, +0.13]
+margins of the mean, no difference     auc 0.8835 loss 0.23190 | where pruned today auc 0.8835, d' over the first -0.10 | level x0.25: -1.00%, x0.5: -4.02%, x0.75: -11.55% | less the first: +0.00 [-0.04, +0.06], -0.01 [-0.13, +0.22], +0.16 [-0.25, +0.39]
+margins of the mean + difference       auc 0.8863 loss 0.22935 | where pruned today auc 0.8863, d' over the first +0.24 | level x0.25: -0.94%, x0.5: -3.94%, x0.75: -11.42% | less the first: +0.06 [+0.00, +0.11], +0.06 [-0.06, +0.21], +0.30 [+0.04, +0.46]
+same net, other side to move           auc 0.8891 loss 0.22730 | where pruned today auc 0.8891, d' over the first +0.36 | level x0.25: -0.94%, x0.5: -3.84%, x0.75: -11.26% | less the first: +0.06 [+0.01, +0.13], +0.17 [+0.04, +0.35], +0.45 [-0.01, +1.00]
++ absolute difference only             auc 0.8849 loss 0.23087 | where pruned today auc 0.8849, d' over the first +0.16 | level x0.25: -1.00%, x0.5: -4.00%, x0.75: -11.64% | less the first: +0.01 [-0.02, +0.03], +0.01 [-0.06, +0.10], +0.07 [-0.12, +0.27]
+planted: answer blurred to d' 0.3      auc 0.8853 loss 0.23025 | where pruned today auc 0.8853, d' over the first +0.18 | level x0.25: -0.95%, x0.5: -3.87%, x0.75: -11.49% | less the first: +0.06 [+0.01, +0.09], +0.14 [+0.02, +0.26], +0.22 [-0.04, +0.43]
++ difference of the two nets LESS control: differences shuffled: +0.01 [-0.03, +0.05], +0.07 [-0.02, +0.16], +0.34 [+0.09, +0.54]
+margins of the mean + difference LESS margins of the mean, no difference: +0.06 [-0.00, +0.09], +0.07 [-0.04, +0.17], +0.14 [-0.02, +0.46]

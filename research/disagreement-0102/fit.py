@@ -1,5 +1,5 @@
 """The comparison of docs/disagreement-study-2027-01-02.md. fit.py NPZ VALUES(nets.py, pass) [seeds]"""
-import sys
+import sys, time
 import numpy as np
 from scipy.stats import norm
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
@@ -45,24 +45,30 @@ def study(quiet):
             t = np.flatnonzero(FOLD[g] != f); v = FOLD[g] == f
             for s in range(SEEDS):
                 p[v] += HC(max_iter=250, learning_rate=.06, max_leaf_nodes=31, min_samples_leaf=200, early_stopping=False, random_state=s).fit(x[t], y[t]).predict_proba(x[v])[:, 1] / SEEDS
-        P[name] = p
+        P[name] = p; print("fitted", name, time.strftime("%X"), file=sys.stderr, flush=True)
     groups = [C["depth"] == 1, C["depth"] == 2, C["depth"] == 3, C["depth"] >= 4]
     M = np.vstack([np.ones(G, np.float32), MULT]); tot = M @ nodes
-    def saved(p, level):
-        """nodes saved, % of all, in each resample: reverse futility at level times today's errors; late quiets: minus the cost of undoing the prune until level of its errors are gone"""
-        out = np.zeros(len(M))
+    levels = (.25, .5, .75) if quiet else (.5, 1, 2)
+    def saved(p):
+        """for each level, nodes saved, % of all, in each resample: reverse futility at level times today's errors; late quiets: minus the cost of undoing the prune until level of its errors are gone"""
+        out = np.zeros((len(levels), len(M)))
         for m in groups:
             i = np.flatnonzero(m); i = i[np.argsort((p / nh)[i] * (-1 if quiet else 1), kind="stable")]
             if not len(i): continue
-            e = (w * y)[i]; c = (w * cost)[i]; gi = g[i]; lr = rule[i]
-            for b in range(len(M)):
-                mm = M[b][gi]; ce = np.cumsum(e * mm, dtype=np.float64); cc = np.cumsum(c * mm, dtype=np.float64)
-                target = level * (ce[-1] if quiet else float((e * mm)[lr].sum()))
-                k = np.searchsorted(ce, target, side="left" if quiet else "right")
-                out[b] += (-1 if quiet else 1) * (cc[min(k, len(cc) - 1)] if k else 0)
+            e = (w * y)[i].astype(np.float32); c = (w * cost)[i].astype(np.float32); gi = g[i]; lr = rule[i]
+            # Only rows with an error and the cost up to each of them matter: sums per step between errors, by game.
+            at = np.flatnonzero(e); step = np.searchsorted(at, np.arange(len(i)), side="left"); ne = len(at)
+            gc = [np.bincount(step[gi == h], c[gi == h], minlength=ne + 1) for h in range(G)]
+            gc = np.stack(gc).astype(np.float32); ge = gi[at]; ea = e[at]; la = lr[at]
+            for s in range(0, len(M), 20):
+                cc = np.cumsum(M[s:s + 20] @ gc, 1, dtype=np.float64); ew = ea * M[s:s + 20][:, ge]; ce = np.cumsum(ew, 1, dtype=np.float64)
+                for b in range(len(cc)):
+                    full = ce[b, -1] if quiet else (ew[b] * la).sum(dtype=np.float64)
+                    for j, l in enumerate(levels):
+                        k = np.searchsorted(ce[b], l * full, side="left" if quiet else "right")
+                        out[j, s + b] += (-1 if quiet else 1) * cc[b, min(k, ne)]
         return 100 * out / tot
-    levels = (.25, .5, .75) if quiet else (.5, 1, 2)
-    S = {k: [saved(p, l) for l in levels] for k, p in P.items()}
+    S = {k: saved(p) for k, p in P.items()}
     if not quiet:
         print("today's rule saves % of all nodes (nested counted again):", f"{100 * (w * cost)[rule].sum() / TOTAL:.1f}")
     b = P["what the node knows"]; near = rule
