@@ -2,7 +2,7 @@
 
 **Verdict (23:35 UTC): no pass; parked.** Two products a lane keep 57% (H) and 48% (V) of what a table of all pairs gains; the bar was 70%. By the letter this lies between the bars, and the coordinator chose not to spend the one change allowed there.
 About three quarters of even that gain is not pairs: the same numbers without a product gain 0.69 / 0.60%, and no extra numbers at all, just larger steps for the piece rows, 0.61 / 0.46%. One seed throughout.
-**The find:** in our 256-column test nets the shared piece rows learn too slowly. Larger steps are free in the engine. In the big nets this is unlikely to be worth as much: see the last section.
+**The larger steps do not last** (2 January, section 3): a gain at 100 million positions, a loss of 0.33% at 400 million. Nothing to change in the big nets' recipe.
 
 Branch `factored-pairs-0101`, from `net-pairs-0101`. The idea is the one in `docs/bets-review-pairs-2027-01-01.md`, "Next architecture experiment"; the nets to compare with are in `docs/net-pairs-2027-01-01.md`.
 
@@ -146,3 +146,19 @@ Scored on H, H3, V and H8 (H without the positions that are in `train8`). If bot
 
 **Rule:** `fast3` gained +0.61% on H at 100 million. At 400 million: +0.30% or less on H8, or no gain on V: it does not last, stop, leave the big recipe alone. More: prepare the switch in the CUDA trainer and the arm at 1/10 scale (shared piece rows at three times the step on all columns, against `pf-s2`) for a review; nothing runs on the card before that.
 Should seed 2 at 100 million give another size than +0.61%, half of the mean of the 100 million runs takes the place of 0.30.
+
+### 2 January, 02:20 UTC: it does not last. Stop
+
+Gain of `fast3` over its control, `nuremberg`:
+
+| Positions | Seed, data | H | H8 | V | H3: 3 to 12 men | 13 to 24 | 25 to 32 |
+|---|---|---|---|---|---|---|---|
+| 100 million (yesterday, `madrid`) | 1, `train3` | +0.61% [+0.45, +0.80] | | +0.46% [+0.08, +0.84] | +1.59% | +0.77% | +0.04% |
+| 100 million | 2, `train3` | +0.44% [+0.28, +0.60] | +0.44% [+0.27, +0.59] | +0.09% [-0.33, +0.54] | +1.53% | +0.30% | +0.15% |
+| 100 million | 2, `train8` | +0.39% [+0.22, +0.55] | +0.39% [+0.22, +0.55] | -0.05% [-0.40, +0.30] | +0.98% | +0.56% | -0.03% |
+| **400 million** | 1, `train8` | **-0.33%** [-0.50, -0.14] | **-0.33%** [-0.49, -0.16] | -0.27% [-0.65, +0.16] | -0.37% | -0.30% | -0.34% |
+
+- By the rule (at most half of the mean of the 100 million runs, 0.24% on H8, or no gain on V): **stop**. No switch in the CUDA trainer, no arm on the card. The big nets train far longer still.
+- At 100 million positions larger steps are a head start, seen on H in all runs; on V the second seed shows none. With four times the positions the control has passed them. Its loss on H at 400 million is 4 to 5% lower than at 100 million, so these test nets are far from finished at their usual length.
+- **What this says about small-net tests:** at 100 million positions, a gain of up to about 0.6% in H can be a head start that later turns round. An input that overlaps with the piece rows should be read at 400 million too. The pairs' table (+1.63%) is larger than any head start seen here, but its size at 400 million is not known.
+- One seed at 400 million; the intervals cover the positions, not the luck of a training.
