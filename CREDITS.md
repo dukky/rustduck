@@ -65,6 +65,11 @@ If you believe something is missing or wrong, please open an issue.
   In 1.1 one of the 16 neurons of the first small layer goes straight to the output instead of a separate linear output;
   that split is known from Stockfish's networks.
   Many of them are described with [Stockfish's nnue-pytorch](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue.md).
+- **Attack inputs of the network** ("which piece attacks which", on main since the end of December 2026, in no release yet):
+  the idea is known as threat inputs and was made widely known by [Stockfish 18](https://stockfishchess.org/blog/2026/stockfish-18/);
+  several engines use it. Our choice of relations, the update code (`src/rel.rs`) and the training are our own.
+- **Pawn pairs as network inputs** (in a net being trained in January 2027, in no release yet): also used by other
+  engines, among them Stockfish 19, by their own descriptions; own inputs, code and training.
 - **Material experts in the network's input layer** (after 1.0): the idea comes from the public write-ups of
   [Triumviratus](https://github.com/Tors3/Triumviratus) 8.0 (input weights chosen by the material on the board) and
   8.1 (chosen separately for each side, by the material it faces), and splitting those sets by whether the side faces a
