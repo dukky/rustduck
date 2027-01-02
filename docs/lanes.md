@@ -42,13 +42,27 @@ zero change no value. Run on ARM (NEON) and, under Rosetta, x86 AVX2. **AVX-512 
 
 ## Price in time
 
-**Form of 2 January, evening (sums per ply): not yet timed on x86.** Floor on paper for AVX2, 128 lanes, per evaluation:
+**Form of 2 January, evening (sums per ply).** Floor on paper for AVX2, 128 lanes, per evaluation:
 rows and sums some 40 lines from the shared cache, about 200 cycles; codes and additions 80; into the head 256
 multiply-adds on one port, 300. About 600 of the node's 6,400 cycles at 0.55 evaluations a node: **about 5%**. The head
 alone measured 4.9% in the first form, so 8 to 11% is expected. `research/lanes-0102/price.sh` now times lanes, rows
 only, codes only and no early requests.
 
-### The first form (compare bitboards)
+### Sums per ply, measured on AVX2 (2 January, 19:27 UTC)
+
+A Haswell-family server with its worker off, one core, `bench 13`, one tree, 32 rounds in random order. The machine is
+noisy: the identical copy read +1.5% [-2.7, +7.8] (paired median, 90%).
+
+| Build | Time over the base | Ratio of lower quartiles |
+|---|---|---|
+| 128 lanes | +16.6% [13.5, 18.5] | +18.7% [14.7, 23.2] |
+| 128 lanes, rows only | +5.8% [4.6, 11.2] | +6.6% [2.3, 13.7] |
+| 64 lanes (`LANES_C=64`) | +9.5% [5.5, 13.9] | +10.1% [5.1, 14.6] |
+
+A first run of 16 rounds was too noisy to use for more than this: without the early requests of the rows +14.3%
+against +14.9% with them. Tests on this machine: 202 pass, lane tests with 128 and 64 lanes, selftest, bench 134095.
+**Both widths are over 7%; the way into the head is most of it.**
+
 
 **AVX2, measured: 19.5% more time a node [18.6, 19.9]** (an idle Broadwell server, one core, `bench 13`, one tree of
 1,039,898 nodes, 20 rounds in random order against pawn-pairs rows of zeros; identical copy +0.5% [-1.9, +4.9]).
