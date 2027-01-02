@@ -227,13 +227,21 @@ impl Adds {
     #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     pub(crate) fn step(self, o: usize) -> *const i16 {
-        if o < Extra::LANES {
+        // With pawn pairs every lane has a part, and an `Adds` is made of live sums: saying so removes the kernels'
+        // null checks, one per vector.
+        let p = if o < Extra::LANES {
             self.rel as *const i16
         } else if pairs::ON {
             (self.pairs as *const i16).wrapping_sub(pairs::RIGHT)
         } else {
             std::ptr::null()
+        };
+        // With pawn pairs every lane has a part: saying so removes the kernels' null checks, one per vector.
+        if pairs::ON {
+            // SAFETY: an `Adds` holds live sums, and `RIGHT` lanes (1 KB) below one of them is not address 0.
+            unsafe { std::hint::assert_unchecked(!p.is_null()) };
         }
+        p
     }
 
     /// Adds this to an accumulator, or takes it `out` again: a copy of all lanes would cost more.
