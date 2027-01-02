@@ -2997,12 +2997,12 @@ mod tests {
 
     #[test]
     fn finish_rounds_to_nearest() {
-        assert_eq!(finish(0, 1.0, 0, 1.0, 20000), 400);
-        assert_eq!(finish(0, 1.0, 0, -1.0, 20000), -400);
+        assert_eq!(finish(0, 1.0, 0, 1.0, 20000), SCALE);
+        assert_eq!(finish(0, 1.0, 0, -1.0, 20000), -SCALE);
         let sum = 123_456_789i64;
         let lin = (sum / QA as i64 + 77) as f64 * SCALE as f64 / (QA as i64 * QB as i64) as f64;
         assert_eq!(finish(77, 1.0, sum, 0.0, 20000) as i64, lin.round() as i64);
-        assert_eq!(finish(0, 1.0, 0, 1.0 / 800.0 + 1e-6, 20000), 1);
+        assert_eq!(finish(0, 1.0, 0, 0.5 / SCALE as f32 + 1e-6, 20000), 1);
         assert_eq!(finish(0, 1.0, 0, 100.0, 20000), 20000);
     }
 
@@ -3030,12 +3030,12 @@ mod tests {
             check(0, sum * QA as i64, 0.0);
             check(3, sum, 0.0);
         }
-        // Exact ties: h = (2i + 1) / 32 gives y = 12.5 (2i + 1).
+        // Exact ties with a SCALE of 400: h = (2i + 1) / 32 gives y = 12.5 (2i + 1).
         for i in -200..200 {
             let h = (2 * i + 1) as f32 / 32.0;
             check(0, 0, h);
             assert_eq!(finish(0, 1.0, 0, h, 20000), finish_reference(0, 1.0, 0, h, 20000));
-            assert_eq!(finish(0, 1.0, 0, h, 20000) as f64, (12.5 * (2 * i + 1) as f64).round());
+            assert_eq!(finish(0, 1.0, 0, h, 20000) as f64, (SCALE as f64 / 32.0 * (2 * i + 1) as f64).round());
         }
         check(0, 0, 0.0);
         check(0, 0, -0.0);
