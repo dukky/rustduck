@@ -1,8 +1,8 @@
 //! Studies of a finished net without training (docs/net-pairs-2027-01-01.md, section 6).
 //!
 //! `fit-groups --net N --king-buckets K --val F [--val F2] [--pair-labels FILE:NAMES]... [--threads 2] [--only NAME,NAME]`: what rows for a group of facts could take off the loss of the
-//! frozen net, each group alone: least squares in 64 directions of the free columns, fitted on six tenths of the games, held back like K cases (K chosen on two
-//! tenths), judged on the other two. `shuffled`: the same with the facts of another position with as many men.
+//! frozen net, each group alone: least squares in 64 directions of the free columns, fitted on four fifths of the positions of `--fit F` (each from another game), held back
+//! like K cases (K chosen on the last fifth), judged on all of `--val`. `shuffled`: the same with the facts of another position with as many men.
 //!
 //! `rel-groups --net N --king-buckets K --val F [--val F2] --labels L --sets S [--every 8] [--threads 2]`: L: for each relation row a small number
 //! (u16); S: lines `name n n n ...`. What the net loses when the sums of these rows are replaced by their mean over all positions of the same side and output bucket.
@@ -204,7 +204,10 @@ pub fn cmd_fit_groups(args: &[String]) {
     let kl = KingLayout::by_name(&a.get("--king-buckets").unwrap());
     let (p, sh) = load_net(&PathBuf::from(a.get("--net").unwrap()), 8, kl.kb());
     let (h, nt) = (sh.h, a.num("--threads", 2));
-    let recs: Vec<Rec> = a.all("--val").iter().flat_map(|f| read_recs(Path::new(f))).collect();
+    let (fit, mut recs) = (a.all("--fit").iter().flat_map(|f| read_recs(Path::new(f))).collect::<Vec<Rec>>(), Vec::new());
+    let fits = fit.len();
+    recs.extend(fit);
+    recs.extend(a.all("--val").iter().flat_map(|f| read_recs(Path::new(f))));
     // Games: a new one starts where there are more men than before.
     let count = |r: &Rec| u64::from_le_bytes(r[..8].try_into().unwrap()).count_ones();
     let (mut game, mut last, mut id) = (Vec::with_capacity(recs.len()), 0, 0u64);
@@ -213,7 +216,7 @@ pub fn cmd_fit_groups(args: &[String]) {
         last = count(r);
         game.push(id);
     }
-    let part = |g: u64| [0u8, 0, 0, 0, 0, 0, 1, 1, 2, 2][(g.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33) as usize % 10];
+    let part = |i: usize| if i >= fits { 2u8 } else { (i % 5 == 4) as u8 };
     // The columns that relations do not feed, in both halves.
     let free: Vec<usize> = (0..h).filter(|i| i % (h / 2) >= rel::width(h) / 2).collect();
     let n = free.len();
@@ -225,11 +228,11 @@ pub fn cmd_fit_groups(args: &[String]) {
         (o, s.target)
     };
     let f = {
-        let some = threads(idx.iter().copied().step_by(23).collect(), nt, |v| v.into_iter().map(|i| { let s = decode(&recs[i], 0.5, 8, false, kl); (forward(&p, sh, &s, &mut vec![0.0; 2 * h]), s.target) }).collect::<Vec<_>>());
+        let some = threads((fits..recs.len()).step_by(23).collect(), nt, |v| v.into_iter().map(|i| { let s = decode(&recs[i], 0.5, 8, false, kl); (forward(&p, sh, &s, &mut vec![0.0; 2 * h]), s.target) }).collect::<Vec<_>>());
         scale(&some.concat())
     };
     // The directions in which the output reacts most: orthogonal iteration on E[s^2 J J'], from positions of the fitting part.
-    let m = threads(idx.iter().copied().filter(|&i| part(game[i]) == 0).step_by(31).collect(), nt, |v| {
+    let m = threads(idx.iter().copied().filter(|&i| part(i) == 0).step_by(41).collect(), nt, |v| {
         let (mut m, mut acc, mut j) = (vec![0.0f32; n * n], vec![0.0; 2 * h], vec![0.0; 2 * h]);
         for i in v {
             let (o, _) = jac(&recs[i], &mut acc, &mut j);
@@ -269,12 +272,12 @@ pub fn cmd_fit_groups(args: &[String]) {
             let (o, t) = jac(&recs[i], &mut acc, &mut j);
             let q = sigmoid(o * f);
             let z = [0, 1].map(|side| std::array::from_fn(|k| free.iter().zip(&u[k]).map(|(&c, x)| j[side * h + c] * x).sum()));
-            Row { e: t - q, s: f * q * (1.0 - q), o, t, part: part(game[i]), z }
+            Row { e: t - q, s: f * q * (1.0 - q), o, t, part: part(i), z }
         }).collect::<Vec<_>>()
     }).into_iter().flatten().collect();
     let judged = rows.iter().filter(|r| r.part == 2).count();
     let base = [1, 2].map(|k| rows.iter().filter(|r| r.part == k).map(|r| err(r.o, r.t, f)).sum::<f64>());
-    println!("{} positions, {id} games, {judged} judged, loss {:.6} at scale {f}; {D} of {n} directions hold {:.1}% of the slopes", rows.len(), base[1] / judged as f64, 100.0 * kept / all);
+    println!("{} positions, {judged} of them judged, {id} games in all, {fits} positions to fit on, loss {:.6} at scale {f}; {D} of {n} directions hold {:.1}% of the slopes", rows.len(), base[1] / judged as f64, 100.0 * kept / all);
     // Another position with as many men, at least 3,000 further on.
     let donor: Vec<u32> = {
         let (mut next, mut d) = (vec![Vec::<u32>::new(); 33], vec![0; recs.len()]);
@@ -377,25 +380,31 @@ pub fn cmd_fit_groups(args: &[String]) {
         };
         let mut cases = vec![0.0f32; k];
         let mut mk = [0.0f64; D];
-        let mut fits = 0.0;
+        let mut seen = 0.0;
         for (i, r) in rows.iter().enumerate().filter(|r| r.1.part == 0) {
             (0..2).for_each(|side| of(i, side).iter().for_each(|&x| cases[x as usize] += 1.0));
             (0..D).for_each(|d| mk[d] += (r.s * r.s * (r.z[0][d].powi(2) + r.z[1][d].powi(2)) / 2.0) as f64);
-            fits += 1.0;
+            seen += 1.0;
         }
-        let mk: Vec<f32> = mk.iter().map(|x| (x / fits) as f32).collect();
+        let mk: Vec<f32> = mk.iter().map(|x| (x / seen) as f32).collect();
         let b = back(&|_, r| r.s * r.e);
         let loss = |w: &[f32], part: u8| -> Vec<(f64, f64)> {
             threads((0..rows.len()).collect(), nt, |q: Vec<usize>| q.into_iter().filter(|&i| rows[i].part == part).map(|i| { let r = &rows[i]; (err(r.o, r.t, f), err(r.o + change(w, i, r), r.t, f)) }).collect::<Vec<_>>()).concat()
         };
         let mut best: Option<(f64, f32, Vec<f32>)> = None;
-        for hold in [300.0f32, 3000.0, 30000.0, 300000.0] {
+        let mut w = vec![0.0f32; k * D];
+        // From the strongest on, each from where the last one ended.
+        for hold in [1e7f32, 1e6, 1e5, 1e4, 1e3] {
             let diag = |x: usize| (cases[x / D] + hold) * mk[x % D];
-            let (mut w, mut r) = (vec![0.0f32; k * D], b.clone());
+            let mut r = b.clone();
+            if w.iter().any(|x| *x != 0.0) {
+                let q = back(&|i, r| r.s * r.s * change(&w, i, r));
+                (0..k * D).for_each(|i| r[i] -= q[i] + hold * mk[i % D] * w[i]);
+            }
             let mut z: Vec<f32> = r.iter().enumerate().map(|(i, x)| x / diag(i)).collect();
             let mut d = z.clone();
             let mut rz: f64 = r.iter().zip(&z).map(|(a, b)| (a * b) as f64).sum();
-            for _ in 0..12 {
+            for _ in 0..6 {
                 let mut q = back(&|i, r| r.s * r.s * change(&d, i, r));
                 q.iter_mut().enumerate().for_each(|(i, x)| *x += hold * mk[i % D] * d[i]);
                 let al = (rz / d.iter().zip(&q).map(|(a, b)| (a * b) as f64).sum::<f64>().max(1e-30)) as f32;
@@ -409,8 +418,9 @@ pub fn cmd_fit_groups(args: &[String]) {
             }
             let g: f64 = loss(&w, 1).iter().map(|x| x.0 - x.1).sum::<f64>() / base[0];
             if best.as_ref().is_none_or(|x| g > x.0) {
-                best = Some((g, hold, w));
+                best = Some((g, hold, w.clone()));
             }
+            eprintln!("  {name} K {hold}: {:.3}% on the part that chooses", 100.0 * g);
         }
         let (tuned, hold, w) = best.unwrap();
         let d: Vec<f64> = loss(&w, 2).chunks(1024).map(|c| c.iter().map(|x| x.0 - x.1).sum()).collect();
