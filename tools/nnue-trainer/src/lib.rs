@@ -1392,6 +1392,12 @@ fn forward(p: &[f32], sh: Shape, s: &Sample, acc: &mut [f32]) -> f32 {
             allpairs::value(&s.rec, h, acc);
         }
     }
+    after_acc(p, sh, s, acc)
+}
+/// The rest of `forward`, from finished accumulators on.
+#[inline]
+fn after_acc(p: &[f32], sh: Shape, s: &Sample, acc: &[f32]) -> f32 {
+    let h = sh.h;
     let ow = &p[sh.out_w() + s.bucket * 2 * h..sh.out_w() + (s.bucket + 1) * 2 * h];
     let mut out = p[sh.out_b() + s.bucket];
     let mut sum = 0.0f32;
@@ -3745,6 +3751,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "teacher-score" => teacher::cmd_teacher_score(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
+        "ap-groups" => allpairs::cmd_groups(rest),
         "ap-count" => allpairs::cmd_count(rest),
         "buckets" => cmd_buckets(rest),
         _ => panic!("{usage}"),

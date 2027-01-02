@@ -145,7 +145,7 @@ pub(crate) fn add(b: &BoardBB, flips: [u8; 2], more: [*const Part; 2]) -> [*cons
 /// comes and goes in the evaluations of a search. A side starts from the last position known below or the last one on this
 /// ply, whichever has fewer changes, if its king stands on the same half there; else it is a rebuild. Every 200,000
 /// evaluations the file named in the variable `AP_COUNT_FILE` gets: evaluations and rebuilds (u64), then for each pair its
-/// changes and its active cases (u32 each).
+/// changes and its active cases (u32 each), then the same for each attack relation in the order of the file of rows (`file_row`).
 pub(crate) const COUNT: bool = option_env!("AP_COUNT").is_some();
 pub(crate) struct Counted {
     plies: Vec<[(bool, u8, Vec<u32>); 2]>,
@@ -157,7 +157,7 @@ pub(crate) struct Counted {
 pub(crate) fn count(b: &BoardBB, flips: [u8; 2], top: usize, known: Option<usize>) {
     static C: std::sync::Mutex<Option<Counted>> = std::sync::Mutex::new(None);
     let mut c = C.lock().unwrap();
-    let c = c.get_or_insert_with(|| Counted { plies: Vec::new(), changed: vec![0; IDS / 3], active: vec![0; IDS / 3], evals: 0, rebuilt: 0 });
+    let c = c.get_or_insert_with(|| Counted { plies: Vec::new(), changed: vec![0; IDS / 3 + super::ROWS], active: vec![0; IDS / 3 + super::ROWS], evals: 0, rebuilt: 0 });
     while c.plies.len() <= top {
         c.plies.push(Default::default());
     }
@@ -181,7 +181,28 @@ pub(crate) fn count(b: &BoardBB, flips: [u8; 2], top: usize, known: Option<usize
                 }
             }
         }
-        // In rising order already: the first man decides, then the second.
+        let occ = men.iter().fold(0u64, |o, m| o | 1 << (m & 63));
+        let pairs = now.len();
+        for &a in &men {
+            let (c, k, x, y) = (a / 384, a % 384 / 64, a as i32 % 8, a as i32 % 64 / 8);
+            for &v in men.iter().filter(|v| *v % 384 / 64 < 5 && **v != a) {
+                let (dx, dy) = (v as i32 % 8 - x, v as i32 % 64 / 8 - y);
+                let (ax, ay) = (dx.abs(), dy.abs());
+                let hit = match k {
+                    0 => ax == 1 && dy == if c == 0 { 1 } else { -1 },
+                    1 => ax * ay == 2,
+                    2 => ax == ay,
+                    3 => ax * ay == 0,
+                    4 => ax == ay || ax * ay == 0,
+                    _ => ax.max(ay) == 1,
+                };
+                if hit && BETWEEN[a & 63][v & 63] & occ == 0 {
+                    now.push((IDS / 3 + super::file_row(c * 8 + k, a & 63, v / 384 * 8 + v % 384 / 64, v & 63)) as u32);
+                }
+            }
+        }
+        now[pairs..].sort_unstable();
+        // The pairs are in rising order already: the first man decides, then the second.
         let diff = |old: &[u32]| {
             let (mut i, mut j, mut d) = (0, 0, Vec::new());
             while i < old.len() || j < now.len() {

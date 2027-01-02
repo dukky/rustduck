@@ -93,6 +93,7 @@ impl Ap {
         let o = ap::opt();
         let (rows, wd) = (o.ids.len(), 2 * o.c);
         assert!(o.lambda == 0.0, "--ap-lambda: the CPU trainer only");
+        assert!(!o.pool, "--ap-rel: the CPU trainer only");
         assert!(!o.flat, "--ap-flat: the CPU trainer only");
         assert!(!o.twin(), "--ap-twin: the CPU trainer only");
         assert!(256 % wd == 0, "--ap 16|32|64 on the card");
@@ -113,7 +114,7 @@ impl Ap {
             d.up(v);
             d
         }
-        let most = 2 * b * ap::MOST;
+        let most = 2 * b * 496;
         let blocks = rows.div_ceil(1024);
         let s = Ap {
             f: Fns { list: get("ap_list"), scan: [get("ap_scan1"), get("ap_scan2"), get("ap_scan3")], scatter: get("ap_scatter"), merge: get("ap_merge"), forward: get("ap_forward"), step: get("ap_step"), group: get("ap_group"), square: get("ap_square"), pull: get("ap_pull") },

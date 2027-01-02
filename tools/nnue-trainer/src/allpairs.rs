@@ -28,10 +28,15 @@ use std::sync::OnceLock;
 
 pub const MEN: usize = 768;
 pub const IDS: usize = 3 * (MEN * (MEN - 1) / 2);
+/// `--ap-rel`: the attack relations are facts of the same pool, numbered behind the pairs as `rel::index` numbers them. With `--ap-mute-rel` the
+/// ordinary relation rows are empty, so that relations live only here and pay and learn like any pair.
+pub const ALL: usize = IDS + super::rel::FULL;
+/// Groups of pairs, and behind them those of relations: attacker, victim, step.
 /// Groups: both men's colour and kind, the step between them, the class.
-pub const GROUPS: usize = 12 * 12 * 225 * 3;
+pub const PAIR_GROUPS: usize = 12 * 12 * 225 * 3;
+pub const GROUPS: usize = PAIR_GROUPS + 12 * 12 * 225;
 /// Most facts of a position for one side.
-pub const MOST: usize = 496;
+pub const MOST: usize = 496 + super::rel::MOST;
 const ERR2: f32 = 0.0225;
 /// Positions of the whole training, for `--ap-ridge`.
 pub static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -122,6 +127,8 @@ pub struct Opt {
     pub mute: bool,
     /// `--ap-flat`: a pair counts whatever stands between its men: always class 0.
     pub flat: bool,
+    /// `--ap-rel`: see `ALL`.
+    pub pool: bool,
     pub lambda: f32,
     pub ridge: f32,
     /// `--ap-score FILE` (with `train --init NET --lr 0`): nothing is trained; for each row what leaving it out would add to the
@@ -136,7 +143,7 @@ pub struct Opt {
     plant: Vec<(u32, f32)>,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, flat: false, lambda: 0.0, ridge: 0.0, score: None, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
+static OFF: Opt = Opt { c: 0, at: 0, shared: false, mute: false, flat: false, pool: false, lambda: 0.0, ridge: 0.0, score: None, price: Vec::new(), row: Vec::new(), ids: Vec::new(), twin: None, plant: Vec::new() };
 impl Opt {
     pub fn twin(&self) -> bool {
         self.twin.is_some()
@@ -154,7 +161,16 @@ pub fn on() -> bool {
     opt().c > 0
 }
 pub fn mute() -> bool {
+    #[cfg(test)]
+    if MUTE_OFF.with(|c| c.get()) {
+        return false;
+    }
     opt().mute
+}
+#[cfg(test)]
+thread_local! {
+    /// Tests: the ordinary relations although the command line mutes them.
+    static MUTE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn read<T>(path: &str, f: impl Fn([u8; 4]) -> T) -> Vec<T> {
@@ -170,25 +186,9 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
     if let Some(a) = val("--ap-at") {
         o.at = a.parse().expect("--ap-at");
     }
-    o.ids = match val("--ap-list") {
-        Some(f) => read(&f, u32::from_le_bytes),
-        None => (0..IDS as u32).collect(),
-    };
-    o.row = vec![NONE; IDS];
-    for (i, &x) in o.ids.iter().enumerate() {
-        assert!(o.row[x as usize] == NONE, "--ap-list: id {x} twice");
-        o.row[x as usize] = i as u32;
-    }
-    if let Some(f) = val("--ap-price") {
-        // By id, so that one file serves every list.
-        let p = read(&f, f32::from_le_bytes);
-        assert_eq!(p.len(), IDS, "--ap-price");
-        o.price = o.ids.iter().map(|&i| p[i as usize]).collect();
-    }
+    let list = val("--ap-list");
+    let price = val("--ap-price");
     o.lambda = val("--ap-lambda").map_or(0.0, |v| v.parse().expect("--ap-lambda"));
-    if o.lambda > 0.0 && o.price.is_empty() {
-        o.price = vec![1.0; o.ids.len()];
-    }
     o.ridge = val("--ap-ridge").map_or(0.0, |v| v.parse().expect("--ap-ridge"));
     o.score = val("--ap-score");
     o.twin = val("--ap-twin").map(|f| Twin::new(&f));
@@ -197,6 +197,23 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
     }
     let mut flag = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.remove(i)).is_some();
     (o.shared, o.mute, o.flat) = (flag("--ap-shared"), flag("--ap-mute-rel"), flag("--ap-flat"));
+    o.pool = flag("--ap-rel");
+    assert!(!o.pool || o.mute, "--ap-rel goes with --ap-mute-rel: a relation has one row");
+    let space = if o.pool { ALL } else { IDS };
+    o.ids = list.map_or_else(|| (0..space as u32).collect(), |f| read(&f, u32::from_le_bytes));
+    o.row = vec![NONE; space];
+    for (i, &x) in o.ids.iter().enumerate() {
+        assert!((x as usize) < space && o.row[x as usize] == NONE, "--ap-list: id {x} twice, or a relation without --ap-rel");
+        o.row[x as usize] = i as u32;
+    }
+    if let Some(f) = price {
+        // By id, so that one file serves every list.
+        let p = read(&f, f32::from_le_bytes);
+        assert_eq!(p.len(), space, "--ap-price");
+        o.price = o.ids.iter().map(|&i| p[i as usize]).collect();
+    } else if o.lambda > 0.0 {
+        o.price = vec![1.0; o.ids.len()];
+    }
     let _ = OPT.set(o);
 }
 
@@ -272,7 +289,11 @@ pub fn planted(r: &Rec) -> f32 {
 pub fn groups() -> &'static [u32] {
     static G: OnceLock<Vec<u32>> = OnceLock::new();
     G.get_or_init(|| {
-        let mut g = vec![0; IDS];
+        let mut g = vec![0; ALL];
+        for (i, x) in g[IDS..].iter_mut().enumerate() {
+            let ((a, v), step) = (unrel()[i], |a: usize, v: usize| (v / 8 % 8 + 7 - a / 8 % 8) * 15 + v % 8 + 7 - a % 8);
+            *x = (PAIR_GROUPS + (a as usize / 64 * 12 + v as usize / 64) * 225 + step(a as usize % 64, v as usize % 64)) as u32;
+        }
         for a in 0..MEN {
             for b in a + 1..MEN {
                 for c in 0..3 {
@@ -282,6 +303,48 @@ pub fn groups() -> &'static [u32] {
         }
         g
     })
+}
+
+/// Attacker and victim, as men, of each relation.
+fn unrel() -> &'static [(u16, u16)] {
+    static U: OnceLock<Vec<(u16, u16)>> = OnceLock::new();
+    U.get_or_init(|| {
+        let mut u = vec![(0, 0); super::rel::FULL];
+        for a in 0..MEN {
+            let (ca, ka, sa) = (a / 384, a % 384 / 64, a % 64);
+            let on = if ka == 0 { if sa / 8 % 7 == 0 { 0 } else { super::attacks::pawn_attacks(1 << sa, ca == 1) } } else { super::attacks::attacks(ka, sa, 0) };
+            for v in (0..64).filter(|v| on >> v & 1 == 1) {
+                for (cv, kv) in (0..2).flat_map(|c| (0..5).map(move |k| (c, k))) {
+                    u[super::rel::index(true, ca, ka, sa, cv, kv, v)] = (a as u16, (cv * 384 + kv * 64 + v) as u16);
+                }
+            }
+        }
+        u
+    })
+}
+/// Calls `f(number)` for every attack relation of a board as `super::hot::seen` gives it: who attacks or guards whom (no king is a victim).
+#[inline]
+pub fn each_rel(bb: &[[u64; 6]; 2], mut f: impl FnMut(usize)) {
+    let occ = bb.iter().flatten().fold(0, |a, b| a | b);
+    for ca in 0..2 {
+        for ka in 0..6 {
+            let mut x = bb[ca][ka];
+            while x != 0 {
+                let a = x.trailing_zeros() as usize;
+                x &= x - 1;
+                let hit = if ka == 0 { super::attacks::pawn_attacks(1 << a, ca == 1) } else { super::attacks::attacks(ka, a, occ) };
+                for cv in 0..2 {
+                    for kv in 0..5 {
+                        let mut t = hit & bb[cv][kv];
+                        while t != 0 {
+                            f(super::rel::index(true, ca, ka, a, cv, kv, t.trailing_zeros() as usize));
+                            t &= t - 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Rows of both sides of a record.
@@ -295,6 +358,15 @@ pub fn rows_of(r: &Rec, out: &mut [[u32; MOST]; 2]) -> [usize; 2] {
             out[p][n[p]] = x;
             n[p] += (x != NONE) as usize;
         });
+        if o.pool {
+            each_rel(&super::hot::seen(r, p), |i| {
+                let x = o.row[IDS + i];
+                if x != NONE && n[p] < MOST {
+                    out[p][n[p]] = x;
+                    n[p] += 1;
+                }
+            });
+        }
     }
     n
 }
@@ -800,7 +872,7 @@ pub fn load(net: &Path, start: bool) {
         *TABLE.write().unwrap() = vec![0.0; want];
         return;
     };
-    let (wd, full) = (2 * opt().c, b.len() == IDS * 2 * opt().c);
+    let (wd, full) = (2 * opt().c, b.len() == opt().row.len() * 2 * opt().c);
     assert!(b.len() == want || full, "{}: {} bytes, not {want}", path(net).display(), b.len());
     // A file of all rows also serves a list.
     let t: Vec<f32> = if b.len() == want {
@@ -839,6 +911,86 @@ pub fn value(r: &Rec, h: usize, acc: &mut [f32]) {
             spread(&s, c, at, h, &mut acc[side * h..(side + 1) * h]);
         }
     })
+}
+
+/// `ap-groups --net N --val F --labels L [--n 300000] [--threads 4]` with the net's switches: what whole groups of facts are worth in a finished net. L: for
+/// each id its group (u16, 65535: none). For each group a line: the mean loss without its rows, and with its rows alone of all pairs; before them the loss with all and
+/// with none; all at the output scale that is best with all rows. Then for each group the spread of both differences over blocks of 4,096 positions in a row (standard errors).
+pub fn cmd_groups(args: &[String]) {
+    use super::*;
+    let get = |n: &str| args.iter().position(|a| a == n).map(|i| args[i + 1].clone());
+    let kl = KingLayout::by_name("kb8m");
+    let net = std::path::PathBuf::from(get("--net").unwrap());
+    let (p, sh) = load_net(&net, 8, kl.kb());
+    load(&net, false);
+    let recs = read_recs(Path::new(&get("--val").unwrap()));
+    let recs: Vec<Rec> = recs.into_iter().take(get("--n").map_or(300_000, |x| x.parse().unwrap())).collect();
+    let label: Vec<u16> = std::fs::read(get("--labels").unwrap()).unwrap().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    assert_eq!(label.len(), opt().row.len(), "--labels");
+    let of: Vec<u16> = opt().ids.iter().map(|&i| label[i as usize]).collect();
+    let g = label.iter().filter(|&&x| x != u16::MAX).map(|&x| x as usize + 1).max().unwrap();
+    let (c, at, h, wd) = (opt().c, opt().at, sh.h, 2 * opt().c);
+    let table = TABLE.read().unwrap().clone();
+    // For each position: target, outputs with all, with none, without each group, with each alone (the last two only where the group occurs).
+    let part = |rs: &[Rec]| -> Vec<(f32, f32, f32, Vec<(u16, f32, f32)>)> {
+        let (mut acc, mut rows, mut out) = (vec![0.0f32; 2 * h], Box::new([[0u32; MOST]; 2]), Vec::new());
+        for r in rs {
+            let s = decode(r, 0.5, 8, false, kl);
+            let all = forward(&p, sh, &s, &mut acc);
+            let n = rows_of(r, &mut rows);
+            let mut sums: std::collections::BTreeMap<u16, Vec<f32>> = Default::default();
+            let mut total = vec![0.0f32; 2 * wd];
+            for side in 0..2 {
+                for &x in &rows[side][..n[side]] {
+                    let w = &table[x as usize * wd..(x as usize + 1) * wd];
+                    total[side * wd..][..wd].iter_mut().zip(w).for_each(|(a, b)| *a += *b);
+                    if of[x as usize] != u16::MAX {
+                        sums.entry(of[x as usize]).or_insert_with(|| vec![0.0; 2 * wd])[side * wd..][..wd].iter_mut().zip(w).for_each(|(a, b)| *a += *b);
+                    }
+                }
+            }
+            let with = |d: &dyn Fn(usize) -> f32| {
+                let mut a = acc.clone();
+                for side in 0..2 {
+                    for k in 0..wd {
+                        a[side * h + k / c * (h / 2) + at + k % c] += d(side * wd + k);
+                    }
+                }
+                after_acc(&p, sh, &s, &a)
+            };
+            let none = with(&|i| -total[i]);
+            let gs = sums.iter().map(|(&g, v)| (g, with(&|i| -v[i]), with(&|i| v[i] - total[i]))).collect();
+            out.push((s.target, all, none, gs));
+        }
+        out
+    };
+    let threads: usize = get("--threads").map_or(4, |x| x.parse().unwrap());
+    let all: Vec<_> = std::thread::scope(|sc| {
+        let hs: Vec<_> = recs.chunks(recs.len().div_ceil(threads)).map(|r| sc.spawn(|| part(r))).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    let e = |o: f32, t: f32, f: f32| ((sigmoid(o * f) - t) as f64).powi(2);
+    let f = (60..130).map(|k| k as f32 / 100.0).min_by(|a, b| all.iter().map(|x| e(x.1, x.0, *a)).sum::<f64>().total_cmp(&all.iter().map(|x| e(x.1, x.0, *b)).sum::<f64>())).unwrap();
+    let n = all.len() as f64;
+    println!("scale {f}\nall {:.7}\nnone {:.7}", all.iter().map(|x| e(x.1, x.0, f)).sum::<f64>() / n, all.iter().map(|x| e(x.2, x.0, f)).sum::<f64>() / n);
+    let blocks = all.len().div_ceil(4096);
+    let mut d = vec![[0.0f64; 2]; g * blocks];
+    for (i, (t, a, z, gs)) in all.iter().enumerate() {
+        for &(q, without, alone) in gs {
+            let x = &mut d[q as usize * blocks + i / 4096];
+            x[0] += e(without, *t, f) - e(*a, *t, f);
+            x[1] += e(*z, *t, f) - e(alone, *t, f);
+        }
+    }
+    for q in 0..g {
+        let s = |k: usize| {
+            let v: Vec<f64> = d[q * blocks..(q + 1) * blocks].iter().map(|x| x[k]).collect();
+            let m = v.iter().sum::<f64>();
+            (m / n, (v.iter().map(|x| (x - m / blocks as f64).powi(2)).sum::<f64>()).sqrt() / n)
+        };
+        let (a, b) = (s(0), s(1));
+        println!("{q}\t{:.3e}\t{:.1e}\t{:.3e}\t{:.1e}", a.0, a.1, b.0, b.1);
+    }
 }
 
 /// `ap-count FILE N`: how often each id and each group holds in N positions of a file (32-byte records), as text for the
@@ -929,7 +1081,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn gradients() {
-        for mode in ["", "--ap-shared"] {
+        for mode in ["", "--ap-shared", "--ap-shared --ap-flat --ap-rel --ap-mute-rel --ap-at 0"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "allpairs::tests::child", "--ignored", "--test-threads", "1"]).env("NNUE_AP_CHILD", mode).output().unwrap();
             assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         }
@@ -942,7 +1094,7 @@ mod tests {
         let Ok(mode) = std::env::var("NNUE_AP_CHILD") else { return };
         rel::set(2, 32);
         let mut a: Vec<String> = ["--ap", "16"].map(String::from).to_vec();
-        a.extend((!mode.is_empty()).then(|| mode.clone()));
+        a.extend(mode.split_whitespace().map(String::from));
         take(&mut a, 16);
         assert!(a.is_empty());
         let kl = KingLayout::by_name("kb8m");
@@ -951,6 +1103,28 @@ mod tests {
         let mut p = init_params(sh, &mut rng);
         p[sh.ft_b()..sh.out_w()].fill(0.3);
         let (recs, mirror) = crate::tests::test_recs(130);
+        if opt().pool {
+            // The pool's relations are those of the ordinary rows, by another path: board turned first, then attacks.
+            MUTE_OFF.with(|c| c.set(true));
+            let mut some = 0;
+            for (r, &m) in recs.iter().zip(&mirror) {
+                let mut x = rel::Rels::NONE;
+                rel::fill(&decode(r, 0.5, 8, m, kl), &mut x);
+                for p in 0..2 {
+                    let (mut want, mut got) = (x.f[p][..x.tri].iter().map(|&f| f as usize).collect::<Vec<_>>(), Vec::new());
+                    each_rel(&hot::seen(r, p), |i| got.push(i));
+                    want.sort_unstable();
+                    got.sort_unstable();
+                    assert_eq!(got, want);
+                    some += got.len();
+                }
+            }
+            assert!(some > 1000);
+            MUTE_OFF.with(|c| c.set(false));
+            let mut n: Vec<usize> = (0..rel::FULL).filter(|&i| unrel()[i] == (0, 0)).collect();
+            n.dedup();
+            assert!(n.is_empty(), "relations without men: {n:?}");
+        }
         NO_QAT.with(|c| c.set(true));
         let st = unsafe { state() };
         for x in st.own.w.iter_mut().chain(st.grp.iter_mut().flat_map(|g| g.w.iter_mut())) {
@@ -967,7 +1141,7 @@ mod tests {
             // The batch's loss is that of `forward` with the same rows.
             let base = loss(&p);
             let wd = 32;
-            *TABLE.write().unwrap() = (0..IDS * wd).map(|i| (st.own.w[i] + st.grp.as_ref().map_or(0.0, |g| g.w[groups()[i / wd] as usize * wd + i % wd])).clamp(-BOX, BOX)).collect();
+            *TABLE.write().unwrap() = (0..opt().ids.len() * wd).map(|i| (st.own.w[i] + st.grp.as_ref().map_or(0.0, |g| g.w[groups()[i / wd] as usize * wd + i % wd])).clamp(-BOX, BOX)).collect();
             let fwd = || recs.iter().zip(&mirror).map(|(r, &m)| {
                 let s = decode(r, 0.5, 8, m, kl);
                 let e = sigmoid(forward(&p, sh, &s, &mut vec![0.0; 128])) - s.target;

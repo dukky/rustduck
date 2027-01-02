@@ -25,4 +25,5 @@ ts = [threading.Thread(target=drive, args=a) for a in ps]; [t.start() for t in t
 e = q = 0; v = None
 for t in range(4):
     b = open(f'count.{t}', 'rb').read(); m, w = struct.unpack('<QQ', b[:16]); e += m; q += w; u = array.array('I', b[16:]); v = u if v is None else array.array('I', (x + y for x, y in zip(v, u))); os.unlink(f'count.{t}')
-open(sys.argv[1], 'wb').write(struct.pack('<QQ', e, q) + v.tobytes()); print(e, 'evaluations, rebuilt', q / e, 'changed', sum(v[::2]) / e, 'active', sum(v[1::2]) / e, 'pairs seen', sum(x > 0 for x in v[1::2]))
+open(sys.argv[1], 'wb').write(struct.pack('<QQ', e, q) + v.tobytes()); P = 768 * 767 // 2
+for n, u in (('pairs of men', v[:2 * P]), ('attack relations', v[2 * P:])): print(n, e, 'evaluations, rebuilt', q / e, 'changed', sum(u[::2]) / e, 'active', sum(u[1::2]) / e, 'seen', sum(x > 0 for x in u[1::2]))
