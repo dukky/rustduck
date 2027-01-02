@@ -15,7 +15,7 @@
       "bench": 177847,
       "url": "https://github.com/dukky/rustduck/releases/tag/v1.0",
       "summary": "First release: H1536 NNUE, Lazy SMP, Syzygy, binaries for Linux, Windows and macOS.",
-      "ccrl": null
+      "ccrl": {"list": "40/15", "rating": 3554, "ci": [3504, 3604], "url": "https://computerchess.org.uk/ccrl/4040/"}
     },
     {
       "version": "1.1",
@@ -31,7 +31,7 @@
       "bench": 146525,
       "url": "https://github.com/dukky/rustduck/releases/tag/v1.1",
       "summary": "Larger network with material, queen and king bands, +89 Elo against 1.0 at 60+0.6, 48-61% more positions per second, fixes.",
-      "ccrl": null
+      "ccrl": {"list": "40/15", "rating": 3576, "ci": [3487, 3665], "url": "https://computerchess.org.uk/ccrl/4040/"}
     }
   ]
 }
