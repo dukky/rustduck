@@ -4,6 +4,7 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 
 ## State
 
+- 2 Jan, 07:40 UTC: all nets of the night in, both servers handed back. Results and proposal in section F. Next, if approved: shared sums.
 - 1 Jan, 22:50 UTC: trainer done and tested (A), plan for B and C below, first plants run. Nothing has trained on a server.
 - 2 Jan, 05:00 UTC: `n2` at 400 million in (+0.78 / +1.22%, `q2` ahead by 0.23 [+0.09, +0.39] and 0.36 [+0.02, +0.69]); `nuremberg` handed on. `d2+plain` over base+plain +1.14 / +1.19%, as without it: not faster plain learning. `madrid`: `q2`, `n2` at x1, then 512 columns (`run4.sh`).
 - 2 Jan, 03:50 UTC: seven nets at 100 million in, and `d2` at 400 million: its gain lasts there (+1.14% H8, +1.45% V). `q2` at 400 million trains on `nuremberg` (then `n2`); `madrid` trains `d2+plain`, then `q2` and `n2` at x1 (`run2.sh`, `run3.sh`).
@@ -183,3 +184,43 @@ The price is paid in quality: the same rows must serve as ordinary columns and a
 - Half precision in the card's forward pass: products of sums are more sensitive than sums. The reads should run in full precision.
 - The engine's order of neurons (permuted for speed) must leave the shared 256 + 16 columns in a known place.
 - Numbers near the byte limit: 0.06 to 0.09% at 127 after 400 million; longer training may press more against it.
+
+## F. Results of the night, and the proposal (2 January, 07:40 UTC)
+
+One seed everywhere; 95% intervals over the positions, not over the luck of a training. Gains over the control of the same width, length and data.
+
+**100 million positions, 256 columns, `train3`**
+
+| Net | H3 | V |
+|---|---|---|
+| `d2` x1 | **+1.32%** [+1.13, +1.50] | **+1.34%** [+0.90, +1.79] |
+| `d2` x3 | +1.13% [+0.95, +1.32] | +1.18% [+0.65, +1.65] |
+| `n2` x1 | +1.09% [+0.94, +1.23] | +1.00% [+0.64, +1.37] |
+| `n2` x3 | +0.91% [+0.76, +1.07] | +0.62% [+0.26, +1.01] |
+| `q2` x3 | +0.93% [+0.77, +1.08] | +1.05% [+0.66, +1.45] |
+| `q2` x1 | +0.75% [+0.61, +0.89] | +0.60% [+0.24, +0.96] |
+| `q1` x3 | +0.31% | +0.36% |
+| `d4` x3 | +0.28% | +0.51% |
+| `d2+plain` x3 over base+plain | +1.14% [+0.96, +1.30] | +1.19% [+0.73, +1.65] |
+
+Each form at its better rate of the two: `d2` leads `q2` by 0.39 [+0.23, +0.57] on H3 and 0.29 [-0.14, +0.70] on V, and `n2` by 0.23 [+0.07, +0.40] and 0.33 [-0.05, +0.73]. By the rule of section C: promising on H3, and ahead on V without certainty.
+The better rate was picked on the same positions that judge it, which flatters all three a little.
+
+**400 million, `train8`, all at x3:** H8 / V: `d2` +1.13 / +1.44%, `q2` +1.01 / +1.58%, `n2` +0.78 / +1.22%. The gain lasts. `d2` and `q2` tie there.
+**So "the question does not pay", read at 04:15, holds for x3 only.** `d2` at x1 was not trained at 400 million; until it is, the question is open.
+
+**512 columns, 100 million, `train3`:** `q2` x3 +0.52% [+0.37, +0.65] on H3, +0.68% [+0.37, +0.98] on V.
+Mean gain 0.99% at 256 columns, 0.60% at 512: r = 0.61, more than half. At the same factor once more, 1,024 columns keep **about 0.36%**. That is one step drawn out from two points of one seed; the intervals allow roughly 0.1 to 0.8%.
+By the reading fixed beforehand this lies between 0.3 and 0.6%: a card arm only if the engine's price is small.
+
+**Against the price (section D):** a table of its own breaks even at about 0.5% of loss on AVX2 and 0.3% on AVX-512. So `q2` with its own table would about break even at best, before any work on its speed. Shared sums break even below 0.1%.
+
+**Proposal**
+
+1. **Shared sums first, no card arm yet.** At 512 columns the net's own relation columns are 256 sums: exactly one 16 x 16 matrix. Train at 512: `s2`, two reads through that one matrix with the question from the men (16 more lanes of the men's sums, no table); and the same with a matrix table of its own, to see what sharing costs.
+   The control and `q2` at 512 are there. At 1,024 columns the 512 sums are two matrices, the form that the idea started from, and with no second table the cheaper question of `q2` saves nothing: `d2` comes back.
+   Goes on to the card if `s2` keeps at least half of `q2`'s 0.60% there. About 1 day with the code (half of it training on one server).
+2. **`d2` at x1, 400 million**, beside the finished control: is the question worth anything at length? About 1 hour on `nuremberg`.
+3. **Of the other steps, several questions a side first:** with shared sums a further question costs one more product and 16 lanes, no row grows, and 16 numbers for a whole board are the narrowest place of the design. Then four reads at x1 (one net; x3 drove a quarter of the numbers to the clip). Width 32 last: it takes four times the sums, which cannot be shared.
+
+**Doubts.** One seed, and the differences between the forms (0.1 to 0.4 points) are of the size that a second seed can turn. `n2` is close to `d2`, and a fixed control that learns to mix the same numbers has not been tried. The price is paper.
