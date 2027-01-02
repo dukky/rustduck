@@ -160,3 +160,12 @@ The net uses the upper levels little: what a level sends into the columns falls 
 
 **The tree stays only if the pair beats both `lanes64` and `lanes128`, the 95% interval of each difference on H3 above zero.** Otherwise it goes, in this form; attacks in the leaves (G) are judged by themselves. If it stays, its gain is still under the eye of 400 million positions before it counts.
 Expected (guesses): pair +1.05%, `lanes128` +0.95%; 30% that the tree stays.
+
+## G. Attacks in the leaves (written before the runs)
+
+`--tree-attacks end`: a leaf's first sum also gets a row of 2C numbers for every relation of the net (who attacks or defends whom, kinds and squares) that **ends** on one of its squares; 75,040 rows a tree, zero at the start.
+`both`: and another row for every relation that **starts** there. For the linked plant that matters: a man that is attacked and defends another has both facts in its own leaf only with `both`; with `end` a merge has to find out that they belong to the same man.
+The price for an engine: a move changes every leaf where a relation begins or ends, not two to four tiles.
+
+Plant `open`, full recipe without `plain` (as the dynamic layers' runs), 12 million, on the Mac. **No chess net unless a form misses less than 48%** (base 54.5%, two reads of the dynamic layers 41%), and a second independent review before that.
+Controls: `lanes24` with the same rows summed over the whole board (as many numbers as `lines12` has with `end`), the leaves alone without merges, random squares.

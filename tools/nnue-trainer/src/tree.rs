@@ -13,6 +13,8 @@
 //! Geometries: `tiles`: 2x2, then 2x4, 4x4, 4x8, the board. `lines`: two such trees, one from halves of ranks over whole ranks to pairs
 //! of ranks and so on, one the same with files. `rand`, `rand2`, ...: as `tiles`, over squares dealt out at random (the same in every run).
 //! `twins`: two such random trees, the control of `lines`. `lanes`: one node that sees all squares, its rows and glu only: ordinary columns and their product.
+//! `--tree-attacks end|both` (with `--rel full`): a leaf's first sum also gets a row for every relation of the net (`rel.rs`: who attacks or
+//! defends whom, kinds and squares) that ends on one of its squares, `both`: and another for every one that starts there. Rows start at zero.
 //! `--tree-levels N`: merges up to N only (default 4; 0: the leaves alone, a flat bag of codes). `--tree-width C` (default 16).
 //! `--tree-rate R`: step of everything in the tree times the net's; U and V learn at the net's.
 //!
@@ -26,7 +28,7 @@
 use super::allpairs::P;
 use super::batch::{par_units, Pool};
 use super::dynamic::{rms, Table, SEED};
-use super::{Rec, Rng, H1};
+use super::{attacks, rel, Rec, Rng, Sample, H1};
 use std::cell::UnsafeCell;
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
@@ -99,6 +101,8 @@ struct Opt {
     cols: usize,
     at: usize,
     rate: f32,
+    /// Ends of a relation that bring it to a leaf: 0, 1 (the man attacked or defended) or 2.
+    ends: usize,
 }
 static OPT: OnceLock<Vec<Opt>> = OnceLock::new();
 fn opts() -> &'static [Opt] {
@@ -119,10 +123,12 @@ pub fn take(rest: &mut Vec<String>, free: usize) {
 fn one(tree: &str, rest: &mut Vec<String>, free: usize) -> Option<Opt> {
     let mut val = |name: &str| rest.iter().position(|a| *a == format!("{tree}{name}")).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
     let (name, into) = (val(""), val("-into"));
+    let ends = val("-attacks").map(|v| 1 + ["end", "both"].iter().position(|m| *m == v).expect("--tree-attacks end|both"));
+    assert!(ends.is_none() || rel::mode() == 2, "{tree}-attacks needs --rel full");
     let rate = val("-rate").map(|v| v.parse::<f32>().expect("--tree-rate"));
     let [c, levels, cols] = ["-width", "-levels", "-cols"].map(|n| val(n).map(|v| v.parse::<usize>().expect(n)));
     let Some(name) = name else {
-        assert!(into.is_none() && rate.is_none() && c.is_none() && levels.is_none() && cols.is_none(), "the other {tree} switches go with {tree} GEOMETRY");
+        assert!(into.is_none() && ends.is_none() && rate.is_none() && c.is_none() && levels.is_none() && cols.is_none(), "the other {tree} switches go with {tree} GEOMETRY");
         return None;
     };
     let (c, levels, cols) = (c.unwrap_or(16), levels.unwrap_or(4), cols.unwrap_or(64));
@@ -133,36 +139,42 @@ fn one(tree: &str, rest: &mut Vec<String>, free: usize) -> Option<Opt> {
         "cols" => (false, cols),
         _ => panic!("{tree}-into both|head|cols"),
     };
-    Some(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0) })
+    Some(Opt { geo: Geo::new(&name, levels), c, deep: name != "lanes", head, cols, at: free, rate: rate.unwrap_or(1.0), ends: ends.unwrap_or(0) })
 }
 
 // ---------------------------------------------------------------- weights
 
 /// Tables of `State::t`, and what they are: rows of 2C for every man (by tree); the leaves' b; the matrices, by column: the leaves' L, then A, B
-/// of every merge; the nodes' b; U by bucket, side, node, code; V by node, code.
+/// of every merge; the nodes' b; U by bucket, side, node, code; V by node, code;
+/// rows of 2C for every relation (by tree, then end).
 const ROWS: usize = 0;
 const LEAF: usize = 1;
 const MATS: usize = 2;
 const BIAS: usize = 3;
 const INTO: usize = 4;
 const COLS: usize = 5;
-const NAMES: [&str; 6] = ["men", "leaf b", "matrices", "b", "U", "V"];
+const ATT: usize = 6;
+const N: usize = 7;
+const NAMES: [&str; N] = ["men", "leaf b", "matrices", "b", "U", "V", "attacks"];
 
 /// Rows and width of every table.
-fn shape(o: &Opt) -> [(usize, usize); 6] {
+fn shape(o: &Opt) -> [(usize, usize); N] {
     let (c, g, n) = (o.c, &o.geo, o.geo.nodes());
     let (layers, mats) = if o.deep { (n, g.leaves + 2 * g.kids.len()) } else { (0, 0) };
-    [(MEN * g.leaf.len(), 2 * c), (g.leaves, 2 * c), (mats * c, 2 * c), (layers, 2 * c), (if o.head { BUCKETS * 2 * n * c } else { 0 }, H1), (if o.cols > 0 { n * c } else { 0 }, (2 * o.cols).max(1))]
+    [(MEN * g.leaf.len(), 2 * c), (g.leaves, 2 * c), (mats * c, 2 * c), (layers, 2 * c), (if o.head { BUCKETS * 2 * n * c } else { 0 }, H1), (if o.cols > 0 { n * c } else { 0 }, (2 * o.cols).max(1)), (rel::FULL * g.leaf.len() * o.ends, 2 * c)]
 }
 
 struct State {
-    t: [Table; 6],
+    t: [Table; N],
     n: usize,
     some: Vec<Rec>,
     steps: u32,
-    size: [f64; 6],
+    size: [f64; N],
     men: Vec<[[u16; 32]; 2]>,
     nm: Vec<u8>,
+    /// With `--tree-attacks`: both sides' relations.
+    rel: Vec<[[u32; rel::MOST]; 2]>,
+    nr: Vec<u8>,
     /// Of every sample: what goes into the head, and into each side's free columns; the slopes of both.
     z: Vec<f32>,
     f: Vec<f32>,
@@ -201,10 +213,10 @@ unsafe fn state() -> &'static mut [State] {
         // Sums u near 0.5: of about two men a leaf (thirty for `lanes`); of C codes near 0.25, of 2C near 0.3.
         let (men, mat) = (if o.deep { 0.6 } else { 0.15 }, 0.5 * 3f32.sqrt() / (0.25 * (o.c as f32).sqrt()));
         // Into the head near 0.06 in all, into a column near 0.04.
-        let size = [men, 0.3, mat, 0.3, 0.06 * 3f32.sqrt() / (0.25 * (2.0 * side).sqrt()), 0.04 * 3f32.sqrt() / (0.25 * side.sqrt())];
-        let mut t: [Table; 6] = std::array::from_fn(|i| Table::new(s[i].0, s[i].1, 8.0).random(&mut rng, size[i]));
+        let size = [men, 0.3, mat, 0.3, 0.06 * 3f32.sqrt() / (0.25 * (2.0 * side).sqrt()), 0.04 * 3f32.sqrt() / (0.25 * side.sqrt()), 0.0];
+        let mut t: [Table; N] = std::array::from_fn(|i| Table::new(s[i].0, s[i].1, 8.0).random(&mut rng, size[i]));
         t[MATS].w.iter_mut().skip(o.geo.leaves * 2 * o.c * o.c).for_each(|x| *x *= 0.25 / 0.3 / 2f32.sqrt());
-        State { t, n: 0, some: vec![], steps: 0, size: [0.0; 6], men: vec![], nm: vec![], z: vec![], f: vec![], dz: vec![], df: vec![] }
+        State { t, n: 0, some: vec![], steps: 0, size: [0.0; N], men: vec![], nm: vec![], rel: vec![], nr: vec![], z: vec![], f: vec![], dz: vec![], df: vec![] }
     }).collect())
 }
 
@@ -339,6 +351,69 @@ fn men(r: &Rec, out: &mut [[u16; 32]; 2]) -> usize {
     n
 }
 
+/// The relations of both sides, `rel::relations` with each side's own king on files a-d; how many.
+fn relations(r: &Rec, x: &mut rel::Rels, out: &mut [[u32; rel::MOST]; 2]) -> usize {
+    let kings = attacks::boards(r).map(|b| b[5]);
+    let stm = (r[27] == 1) as usize;
+    let kflip = [kings[stm], kings[1 - stm]].map(|k| if k & 0xF0F0_F0F0_F0F0_F0F0 != 0 { 7 } else { 0 });
+    (x.n, x.tri) = (0, 0);
+    rel::relations(&Sample { rec: *r, kflip, ..Sample::BLANK }, x);
+    (0..2).for_each(|p| out[p][..x.tri].copy_from_slice(&x.f[p][..x.tri]));
+    x.tri
+}
+/// Of every relation row the square where it ends, and where it starts.
+fn squares() -> &'static [[u8; 2]] {
+    static S: OnceLock<Vec<[u8; 2]>> = OnceLock::new();
+    S.get_or_init(|| {
+        let mut s = vec![[0; 2]; rel::FULL];
+        for (c, k, a) in (0..2).flat_map(|c| (0..6).flat_map(move |k| (0..64).map(move |a| (c, k, a)))) {
+            let to = if k == 0 { attacks::pawn_attacks(1 << a, c == 1) } else { attacks::attacks(k, a, 0) };
+            for v in (0..64).filter(|v| to >> v & 1 == 1) {
+                (0..10).for_each(|x| s[rel::index(true, c, k, a, x / 5, x % 5, v)] = [v as u8, a as u8]);
+            }
+        }
+        s
+    })
+}
+/// What is known of some samples.
+#[derive(Clone, Copy)]
+struct Facts<'a> {
+    men: &'a [[[u16; 32]; 2]],
+    nm: &'a [u8],
+    rel: &'a [[[u32; rel::MOST]; 2]],
+    nr: &'a [u8],
+}
+impl Facts<'_> {
+    /// `f(table, row, leaf, sample and side)` for every row that goes into a leaf.
+    #[inline(always)]
+    fn each(&self, o: &Opt, mut f: impl FnMut(usize, usize, usize, usize)) {
+        for (i, (men, &n)) in self.men.iter().zip(self.nm).enumerate() {
+            for (p, men) in men.iter().enumerate() {
+                for &m in &men[..n as usize] {
+                    for (tree, leaf) in o.geo.leaf.iter().enumerate() {
+                        f(ROWS, tree * MEN + m as usize, leaf[m as usize % 64], 2 * i + p);
+                    }
+                }
+            }
+        }
+        if o.ends == 0 {
+            return;
+        }
+        let at = squares();
+        for (i, (rel, &n)) in self.rel.iter().zip(self.nr).enumerate() {
+            for (p, rel) in rel.iter().enumerate() {
+                for &x in &rel[..n as usize] {
+                    for (tree, leaf) in o.geo.leaf.iter().enumerate() {
+                        for e in 0..o.ends {
+                            f(ATT, (tree * o.ends + e) * rel::FULL + x as usize, leaf[at[x as usize][e] as usize], 2 * i + p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- forward and back, a few samples at a time
 
 /// By node, then sample and side: sums and codes of the leaves' first step (u0, e), sums and codes of every node; slopes.
@@ -353,9 +428,9 @@ struct Scratch {
     du: Vec<f32>,
 }
 /// The codes of the samples' both sides, `s.c`.
-fn codes(o: &Opt, t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], s: &mut Scratch) {
+fn codes(o: &Opt, t: &[&[f32]; N], x: Facts, s: &mut Scratch) {
     let (g, c) = (&o.geo, o.c);
-    let (q, w) = (2 * men.len(), 2 * c);
+    let (q, w) = (2 * x.men.len(), 2 * c);
     s.u0.resize(g.leaves * q * w, 0.0);
     s.e.resize(g.leaves * q * c, 0.0);
     s.u.resize(g.nodes() * q * w, 0.0);
@@ -363,16 +438,10 @@ fn codes(o: &Opt, t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], s: &mut Sc
     for (u, b) in s.u0.chunks_exact_mut(q * w).zip(t[LEAF].chunks_exact(w)) {
         u.chunks_exact_mut(w).for_each(|u| u.copy_from_slice(b));
     }
-    for (i, (men, &n)) in men.iter().zip(nm).enumerate() {
-        for (p, men) in men.iter().enumerate() {
-            for &m in &men[..n as usize] {
-                for (tree, leaf) in g.leaf.iter().enumerate() {
-                    let at = (leaf[m as usize % 64] * q + 2 * i + p) * w;
-                    s.u0[at..at + w].iter_mut().zip(&t[ROWS][(tree * MEN + m as usize) * w..]).for_each(|(u, r)| *u += *r);
-                }
-            }
-        }
-    }
+    x.each(o, |tab, row, leaf, u| {
+        let at = (leaf * q + u) * w;
+        s.u0[at..at + w].iter_mut().zip(&t[tab][row * w..]).for_each(|(u, r)| *u += *r);
+    });
     if !o.deep {
         return glu(&s.u0, &mut s.c, c);
     }
@@ -407,7 +476,7 @@ fn bucket(nm: u8) -> usize {
     super::out_bucket(nm as usize, BUCKETS)
 }
 /// After `codes`: what nodes of the levels in `from` send into the net, added to z and f.
-fn send(o: &Opt, t: &[&[f32]; 6], nm: &[u8], s: &Scratch, from: std::ops::Range<usize>, z: &mut [f32], f: &mut [f32]) {
+fn send(o: &Opt, t: &[&[f32]; N], nm: &[u8], s: &Scratch, from: std::ops::Range<usize>, z: &mut [f32], f: &mut [f32]) {
     let (c, q) = (o.c, 2 * nm.len());
     for (v, code) in s.c.chunks_exact(q * c).enumerate().filter(|v| from.contains(&o.geo.level[v.0])) {
         for (i, code) in code.chunks_exact(c).enumerate() {
@@ -422,9 +491,9 @@ fn send(o: &Opt, t: &[&[f32]; 6], nm: &[u8], s: &Scratch, from: std::ops::Range<
 }
 /// After `codes`: adds the slopes of all tables to `g`.
 #[allow(clippy::too_many_arguments)]
-fn back(o: &Opt, t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], dz: &[f32], df: &[f32], s: &mut Scratch, g: &mut [Vec<f32>; 6]) {
+fn back(o: &Opt, t: &[&[f32]; N], x: Facts, dz: &[f32], df: &[f32], s: &mut Scratch, g: &mut [Vec<f32>; N]) {
     let (geo, c) = (&o.geo, o.c);
-    let (q, w, nodes, cols) = (2 * men.len(), 2 * c, geo.nodes(), 2 * o.cols);
+    let (q, w, nodes, cols, nm) = (2 * x.men.len(), 2 * c, geo.nodes(), 2 * o.cols, x.nm);
     s.dc.clear();
     s.dc.resize(nodes * q * c, 0.0);
     s.de.clear();
@@ -477,16 +546,10 @@ fn back(o: &Opt, t: &[&[f32]; 6], men: &[[[u16; 32]; 2]], nm: &[u8], dz: &[f32],
             g[LEAF][v * w..].iter_mut().zip(d).for_each(|(g, d)| *g += *d);
         }
     }
-    for (i, (men, &n)) in men.iter().zip(nm).enumerate() {
-        for (p, men) in men.iter().enumerate() {
-            for &m in &men[..n as usize] {
-                for (tree, leaf) in geo.leaf.iter().enumerate() {
-                    let at = (leaf[m as usize % 64] * q + 2 * i + p) * w;
-                    g[ROWS][(tree * MEN + m as usize) * w..].iter_mut().zip(&du0[at..at + w]).for_each(|(g, d)| *g += *d);
-                }
-            }
-        }
-    }
+    x.each(o, |tab, row, leaf, u| {
+        let at = (leaf * q + u) * w;
+        g[tab][row * w..].iter_mut().zip(&du0[at..at + w]).for_each(|(g, d)| *g += *d);
+    });
 }
 /// The samples of part `k`, a few at a time.
 fn blocks(n: usize, k: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
@@ -510,22 +573,30 @@ fn begin_one(pool: &Pool, recs: &[Rec], o: &Opt, st: &mut State) -> View {
     st.some = recs[..n.min(1024)].to_vec();
     st.men.resize(n, [[0; 32]; 2]);
     st.nm.resize(n, 0);
+    let m = if o.ends > 0 { n } else { 0 };
+    st.rel.resize(m, [[0; rel::MOST]; 2]);
+    st.nr.resize(m, 0);
     for (v, w) in [(&mut st.z, H1), (&mut st.dz, H1), (&mut st.f, cols), (&mut st.df, cols)] {
         v.clear();
         v.resize(n * w, 0.0);
     }
+    let (rp, rn) = (P(st.rel.as_mut_ptr()), P(st.nr.as_mut_ptr()));
     let (mp, np, zp, fp) = (P(st.men.as_mut_ptr()), P(st.nm.as_mut_ptr()), P(st.z.as_mut_ptr()), P(st.f.as_mut_ptr()));
     let t = std::array::from_fn(|i| &st.t[i].w[..]);
     par_units(pool, PARTS, &|k| {
-        let mut s = Scratch::default();
+        let (mut s, mut rels) = (Scratch::default(), Box::new(rel::Rels::NONE));
         for at in blocks(n, k) {
             let (a, m) = (at.start, at.len());
+            let r = if o.ends > 0 { m } else { 0 };
+            // SAFETY: each sample once.
+            let (rl, nr) = unsafe { (rp.s(a * (r > 0) as usize, r), rn.s(a * (r > 0) as usize, r)) };
+            (0..r).for_each(|i| nr[i] = relations(&recs[a + i], &mut rels, &mut rl[i]) as u8);
             // SAFETY: each sample once.
             let (men_, nm, z, f) = unsafe { (mp.s(a, m), np.s(a, m), zp.s(a * H1, m * H1), fp.s(a * cols, m * cols)) };
             for i in 0..m {
                 nm[i] = men(&recs[a + i], &mut men_[i]) as u8;
             }
-            codes(o, &t, men_, nm, &mut s);
+            codes(o, &t, Facts { men: men_, nm, rel: rl, nr }, &mut s);
             send(o, &t, nm, &s, 0..9, z, f);
         }
     });
@@ -576,18 +647,19 @@ pub fn keep(i: usize, h: usize, dz: &[f32], dacc: &[f32]) {
     }
 }
 /// The slopes of the batch's summed loss in all tables.
-fn slopes(pool: &Pool, o: &Opt, st: &State) -> [Vec<f32>; 6] {
+fn slopes(pool: &Pool, o: &Opt, st: &State) -> [Vec<f32>; N] {
     let cols = 4 * o.cols;
     let t = std::array::from_fn(|i| &st.t[i].w[..]);
-    let mut all: Vec<[Vec<f32>; 6]> = (0..PARTS).map(|_| std::array::from_fn(|i| vec![0.0; st.t[i].w.len()])).collect();
+    let mut all: Vec<[Vec<f32>; N]> = (0..PARTS).map(|_| std::array::from_fn(|i| vec![0.0; st.t[i].w.len()])).collect();
     let to = P(all.as_mut_ptr());
     par_units(pool, PARTS, &|k| {
         let mut s = Scratch::default();
         for at in blocks(st.n, k) {
-            let (men, nm) = (&st.men[at.clone()], &st.nm[at.clone()]);
-            codes(o, &t, men, nm, &mut s);
+            let rl = if o.ends > 0 { at.clone() } else { 0..0 };
+            let x = Facts { men: &st.men[at.clone()], nm: &st.nm[at.clone()], rel: &st.rel[rl.clone()], nr: &st.nr[rl] };
+            codes(o, &t, x, &mut s);
             // SAFETY: each part its own tables.
-            back(o, &t, men, nm, &st.dz[at.start * H1..at.end * H1], &st.df[at.start * cols..at.end * cols], &mut s, unsafe { &mut *to.at(k) });
+            back(o, &t, x, &st.dz[at.start * H1..at.end * H1], &st.df[at.start * cols..at.end * cols], &mut s, unsafe { &mut *to.at(k) });
         }
     });
     let mut sum = all.remove(0);
@@ -608,7 +680,7 @@ fn finish_one(pool: &Pool, n: usize, lr: f32, o: &Opt, st: &mut State) {
         st.size[i] += rms(&mut g.iter().copied());
         g.iter_mut().for_each(|g| *g /= n as f32);
         let (wid, open) = (st.t[i].wid, st.t[i].open());
-        let lr = lr * if i < INTO { o.rate } else { 1.0 };
+        let lr = lr * if i == INTO || i == COLS { 1.0 } else { o.rate };
         for (f, g) in g.chunks_exact(wid).enumerate() {
             if g.iter().any(|g| *g != 0.0) {
                 // SAFETY: one thread.
@@ -644,14 +716,16 @@ fn export_one(file: Option<std::path::PathBuf>, o: &Opt, st: &State) -> Vec<Vec<
         std::fs::write(n, t.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     }
     print!("tree: {} nodes, {} numbers; slopes, rms:", o.geo.nodes(), t.iter().map(Vec::len).sum::<usize>());
-    (0..6).for_each(|i| print!(" {} {:.2e}", NAMES[i], st.size[i] / st.steps.max(1) as f64));
+    (0..N).filter(|&i| !t[i].is_empty()).for_each(|i| print!(" {} {:.2e}", NAMES[i], st.size[i] / st.steps.max(1) as f64));
     println!();
     if !st.some.is_empty() {
         let (c, r) = (o.c, &st.t.each_ref().map(|t| &t.w[..]));
         let mut m = vec![[[0; 32]; 2]; st.some.len()];
         let nm: Vec<u8> = st.some.iter().zip(&mut m).map(|(r, m)| men(r, m) as u8).collect();
-        let mut s = Scratch::default();
-        codes(o, r, &m, &nm, &mut s);
+        let (mut s, mut rels) = (Scratch::default(), Box::new(rel::Rels::NONE));
+        let mut rl = vec![[[0; rel::MOST]; 2]; if o.ends > 0 { nm.len() } else { 0 }];
+        let nr: Vec<u8> = rl.iter_mut().zip(&st.some).map(|(x, r)| relations(r, &mut rels, x) as u8).collect();
+        codes(o, r, Facts { men: &m, nm: &nm, rel: &rl, nr: &nr }, &mut s);
         let u = if o.deep { &s.u } else { &s.u0 };
         for l in 0..=*o.geo.level.iter().max().unwrap() {
             // Of the level: size of a code, sums past the clip, gates shut or wide open, and what it sends.
@@ -727,11 +801,15 @@ pub fn value(r: &Rec, h: usize, acc: &mut [f32]) -> [f32; H1] {
     }
     let (mut z, mut m) = ([0.0f32; H1], [[[0; 32]; 2]]);
     let nm = [men(r, &mut m[0]) as u8];
+    let (mut rl, mut nr) = ([[[0; rel::MOST]; 2]], [0]);
+    if opts().iter().any(|o| o.ends > 0) {
+        nr[0] = relations(r, &mut Box::new(rel::Rels::NONE), &mut rl[0]) as u8;
+    }
     for (o, t) in opts().iter().zip(TABLES.read().unwrap().iter()) {
         let (t, mut f) = (std::array::from_fn(|i| &t[i][..]), vec![0.0; 4 * o.cols]);
         thread_local!(static S: std::cell::RefCell<Scratch> = std::cell::RefCell::default());
         S.with_borrow_mut(|s| {
-            codes(o, &t, &m, &nm, s);
+            codes(o, &t, Facts { men: &m, nm: &nm, rel: &rl, nr: &nr }, s);
             send(o, &t, &nm, s, 0..9, &mut z, &mut f);
         });
         spread(o, &f, h, acc);
@@ -771,6 +849,19 @@ mod tests {
                     }
                 }
             }
+            // Leaf and row of every relation at each end, from the squares themselves.
+            let occ = (0..64).filter(|&s| board[s].is_some()).fold(0u64, |o, s| o | 1 << s);
+            let mut rels = vec![];
+            for (a, v) in (0..64).flat_map(|a| (0..64).map(move |v| (a, v))) {
+                let (Some(x), Some(y)) = (board[a], board[v]) else { continue };
+                let hits = if x % 6 == 0 { attacks::pawn_attacks(1 << a, x == 6) } else { attacks::attacks(x % 6, a, occ) };
+                if y % 6 < 5 && hits >> v & 1 == 1 {
+                    let row = rel::index(true, x / 6, x % 6, a, y / 6, y % 6, v);
+                    for (t, e) in (0..g.leaf.len()).flat_map(|t| (0..o.ends).map(move |e| (t, e))) {
+                        rels.push((g.leaf[t][[v, a][e]], (t * o.ends + e) * rel::FULL + row));
+                    }
+                }
+            }
             fn code(v: usize, g: &Geo, leaf: &dyn Fn(usize) -> Vec<f64>, join: &dyn Fn(usize, &[usize], &[Vec<f64>]) -> Vec<f64>) -> Vec<f64> {
                 if v < g.leaves {
                     return leaf(v);
@@ -783,7 +874,7 @@ mod tests {
             let leaf = |v: usize| {
                 let (t, e) = (v / 16, (0..64).filter(|&s| g.leaf[v / 16][s] == v));
                 let men: Vec<usize> = e.filter_map(|s| board[s].map(|k| t * MEN + k * 64 + s)).collect();
-                let e = glu(&(0..2 * c).map(|i| w(LEAF, v, i) + men.iter().map(|&m| w(ROWS, m, i)).sum::<f64>()).collect::<Vec<_>>());
+                let e = glu(&(0..2 * c).map(|i| w(LEAF, v, i) + men.iter().map(|&m| w(ROWS, m, i)).sum::<f64>() + rels.iter().filter(|x| x.0 == v).map(|x| w(ATT, x.1, i)).sum::<f64>()).collect::<Vec<_>>());
                 if o.deep { join(v, &[v], &[e]) } else { e }
             };
             let b = super::super::out_bucket(board.iter().flatten().count(), 8);
@@ -852,7 +943,7 @@ mod tests {
     /// Process-wide state, so each case runs in a child.
     #[test]
     fn tree() {
-        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel", "lines --tree-width 12 --tree2 lanes --tree2-width 16 --tree2-rate 2 --tree2-cols 16", "lanes --tree-width 16 --tree2 lines --tree2-width 12 --tree2-cols 16"] {
+        for mode in ["tiles", "tiles --tree-width 64", "lines --tree-width 12", "rand", "tiles --tree-levels 0 --tree-width 32", "tiles --tree-levels 2", "lanes --tree-width 64", "tiles --tree-into head", "tiles --tree-into cols", "tiles --tree-cols 20 norel", "lines --tree-width 12 --tree2 lanes --tree2-width 16 --tree2-rate 2 --tree2-cols 16", "lanes --tree-width 16 --tree2 lines --tree2-width 12 --tree2-cols 16", "tiles --tree-attacks end", "lines --tree-width 12 --tree-attacks both", "lanes --tree-width 24 --tree-attacks end"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "tree::tests::child", "--ignored", "--nocapture", "--test-threads", "1"]).env("NNUE_TREE_CHILD", mode).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout);
             assert!(o.status.success() && t.contains("CHILD DONE"), "{mode}: {t}{}", String::from_utf8_lossy(&o.stderr));
@@ -909,7 +1000,8 @@ mod tests {
             }
             println!();
             assert!(g[BIAS].chunks(2 * o.c).chain(g[LEAF].chunks(2 * o.c)).all(|g| size(g) > 0.0));
-            // Then with a part that matters more.
+            // Then with a part that matters more, and attacks that count.
+            st.t[ATT].w.iter_mut().for_each(|x| *x += rng.uniform(0.1));
             for i in [INTO, COLS] {
                 let a = if o.head { 3.0 } else { 15.0 };
                 st.t[i].w.iter_mut().for_each(|x| *x *= a);
@@ -935,8 +1027,8 @@ mod tests {
             loss(&p);
             let g = slopes(pool, o, st);
             // Slopes against differences, in every table: the largest, and some at random.
-            let mut worst = [0.0f64; 6];
-            for t in 0..6 {
+            let mut worst = [0.0f64; N];
+            for t in 0..N {
                 let mut at: Vec<usize> = (0..g[t].len()).filter(|&i| g[t][i] != 0.0).collect();
                 if at.is_empty() {
                     continue;
