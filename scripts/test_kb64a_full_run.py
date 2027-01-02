@@ -22,6 +22,8 @@ if a[0] == "eval":
     print("H=1536 buckets=8 king-buckets=kb64-a val positions 10 loss 0.018000 mean|eval| 1.0cp"); sys.exit()
 out = Path(o["--out"]); qat = "--ft-step" in a; fac = "--factorise" in a; smoke = "--max-batches" in a
 print("kernels cuda (stub)" if "cuda" in sys.argv[0] else "kernels cpu")
+if os.environ.get("NNUE_CUDA_REL_CHECK"):
+    for i in range(4): print("rel-check backward: 5 rows, 5 segments, max diff", "2.00e-1" if i == 3 and (Path(__file__).parent / "wrong").exists() else "4.05e-6", "of 3.03e0, zero on one side only 0")
 size, epochs, batch = int(o["--epoch-size"]), int(o["--epochs"]), int(o["--batch"])
 seen = struct.unpack("<8s4Q", Path(o["--resume"]).read_bytes()[:40])[4] if "--resume" in a else 0
 (here / "starts").open("a").write(f"{out.name} {seen}\n")
@@ -220,6 +222,19 @@ class Run(unittest.TestCase):
                 self.assertFalse((home / "cont.json").exists())
                 self.assertTrue((home / "done.json").exists())
                 home.rename(self.t / f"pp-{fault}-{last}")
+
+    def test_wrong_rows_on_the_card_stop_the_run(self):
+        self.q.SHAPES["h1024pp"]["hidden"] = 1536
+        (self.t / "wrong").touch()
+        rc, home = self.rented("h1024pp")
+        self.assertEqual(rc, 1)
+        self.assertIn("are not the processor's", (home / "summary.log").read_text())
+        self.assertNotIn("main: start", (home / "summary.log").read_text())
+        line = "rel-check forward: 16384 samples, 527779 relations, max diff 0.00e0 of 0.00e0\nrel-check backward: 33643 rows, 35987 segments, max diff 4.05e-6 of 3.03e0, zero on one side only 0\n"
+        self.assertTrue(self.q.kernels_agree(2 * line))      # two lines of pawn-pairs/chk/hosta.log
+        self.assertFalse(self.q.kernels_agree(line))
+        self.assertFalse(self.q.kernels_agree(3 * line + line.replace("4.05e-6", "NaN")))
+        self.assertFalse(self.q.kernels_agree(3 * line + line.replace("4.05e-6", "4.05e-4")))
 
     def test_the_pairs_lead(self):
         q = self.q

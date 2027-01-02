@@ -429,6 +429,12 @@ def right_kernels(text, key):
     return ("kernels cuda (" in text) == (key == "gpu")
 
 
+def kernels_agree(text):
+    """NNUE_CUDA_REL_CHECK: the card's sums and gradients of the relation and pawn-pair rows against the processor's, as host() of the arms' check.sh wants it."""
+    rows = [(float(d), float(top)) for d, top in re.findall(r"^rel-check .*?max diff (\S+) of ([0-9.e+-]+)", text, re.M)]
+    return len(rows) >= 4 and len(rows) == text.count("rel-check") and all(d <= 1e-4 * top for d, top in rows)
+
+
 def smoke(pin, stage, start, lock):
     """Eight batches on the CPU and on the GPU must agree, and the QAT export must be on its grid."""
     val = RUN / "smoke-val.bin"
@@ -441,10 +447,11 @@ def smoke(pin, stage, start, lock):
         begin = begin or ["--init", str(RUN / "smoke-gpu.bin")]
         with (RUN / f"smoke-{name}.log").open("w") as f:
             r = subprocess.run(command(pin, st, begin, out, key, val), stdout=f, stderr=subprocess.STDOUT,
-                               stdin=subprocess.DEVNULL, env=environment(), pass_fds=(lock.fileno(),))
+                               stdin=subprocess.DEVNULL, env=environment() | ({"NNUE_CUDA_REL_CHECK": "2"} if name == "gpu" and REL_BYTES else {}), pass_fds=(lock.fileno(),))
         text = (RUN / f"smoke-{name}.log").read_text()
         need(r.returncode == 0, f"smoke test {name} failed: {text[-300:]}")
         need(right_kernels(text, key), f"smoke test {name} used the wrong backend")
+        need(name != "gpu" or not REL_BYTES or kernels_agree(text), "the card's rows or gradients of relations and pawn pairs are not the processor's: smoke-gpu.log")
         begin_loss = one(rf"^start val loss {NUM} \(quantized {NUM}\)", text, "start loss")
         rows[name] = [number(x, "smoke loss") for x in (*begin_loss, *one(EPOCH.pattern, text, "epoch")[1:])]
         check_rows(out)
@@ -455,7 +462,7 @@ def smoke(pin, stage, start, lock):
     with (RUN / "smoke-qat.bin").open("rb") as f:
         w.fromfile(f, FT_WEIGHTS)
     need(max(w) <= 508 and min(w) >= -508 and not any(x & 3 for x in w), "the QAT export is off its grid")
-    log(f"smoke test passed: start {rows['gpu'][0]}, CPU {rows['cpu'][3]} GPU {rows['gpu'][3]}, QAT on its grid")
+    log(f"smoke test passed: start {rows['gpu'][0]}, CPU {rows['cpu'][3]} GPU {rows['gpu'][3]}, QAT on its grid" + (", the card's rows and gradients are the processor's" if REL_BYTES else ""))
     for p in made:
         p.unlink(missing_ok=True)
 

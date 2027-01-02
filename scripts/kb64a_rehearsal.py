@@ -25,6 +25,7 @@ if "KB64A_BOX" in os.environ:       # no rented machine: this one plays both, wi
         if b := os.environ.get("KB64A_BINS"):       # on another computer than the desktop: a trainer built there from the same source
             q.PAIR_NARROW = {k: (Path(b) / "nnue-trainer", q.sha256(Path(b) / "nnue-trainer")) for k in ("cpu", "gpu")}
         q.right_kernels = lambda text, key: True
+        q.kernels_agree = lambda text: True         # the processor has nothing to compare itself with
 
 listed = [q.MACHINES["rented"]["manifest"].parent / x for x in q.MACHINES["rented"]["manifest"].read_text().split()]
 assert len(listed) == 3

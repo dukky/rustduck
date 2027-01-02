@@ -64,6 +64,7 @@ PAIR_CAP = 5.60
 SPLIT_PULL, PAUSED, WORTH = 1200, 1500, 8e9     # seconds; seconds; positions below which another machine is not worth its set-up
 # Highest price per hour with disk; positions per second in the first and in the later stages (trial, 23 December).
 GPUS = {"RTX 4090": (0.60, 3.30e6, 3.50e6), "RTX 5090": (0.90, 5.50e6, 5.83e6)}
+NEVER = (35115,)            # machines that failed us (28 December)
 SMALLER = {"RTX 5070 Ti": (0.35, *RATES["RTX 5070 Ti"]), "RTX 5080": (0.45, *RATES["RTX 5080"])}      # only when named with --gpu; 16 GB
 CHEAP = {g: 0.40 for g in ("RTX 3060", "RTX 3080", "RTX 3090", "RTX 4070", "RTX 4070S Ti", "RTX 4080", "RTX 4090")}
 POSITIONS = [launcher.STAGES[x]["epochs"] * launcher.SUB for x in ("main", "cont", "qat")]
@@ -834,6 +835,8 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         raise T.Stop("a run with relations goes as far as the money, and the desktop goes on: no --arm, --rehearse or --stages")
     if "after" in launcher.SHAPES.get(a.shape, {}):
         raise T.Stop(f"{a.shape} is for our own card: scripts/full-net-0102.sh {a.shape}")
+    if is_pairs(a.shape) and a.rent and not a.on_demand:
+        raise T.Stop("a run with pawn pairs rents only machines that nobody can take away: add --on-demand")
     small, lim = a.rehearse, (SMALL_BID if not a.on_demand else SMALL) if a.rehearse else SPLIT[not a.on_demand]
     ledger = ledger_for(small, a.cap, True, a.shape)
     later, shapes = a.shape == "later", [n for n in launcher.SHAPES if n != "full" and not is_rel(n)]
@@ -869,12 +872,12 @@ def split(a, make_shell=Shell, watchdog=T.start_watchdog):
         raise T.Stop(f"the desktop has taken {home} over already")
     if used and (small or not a.go_on):
         raise T.Stop(f"{home} is not empty; " + ("move it away first" if small else "--go-on continues that run, else move it away first"))
-    gpus = a.gpu or list(CHEAP if small else GPUS)
+    gpus = a.gpu or (["RTX 5090"] if is_pairs(a.shape) else list(CHEAP if small else GPUS))
     if set(gpus) - set(CHEAP if small else GPUS | SMALLER):
         raise T.Stop(f"no measured speed or price for {gpus}")
     only = T.Limits(lim.label, lim.disk, lim.traffic, lim.traffic_price, a.reliability or lim.reliability, lim.inet_down, lim.gpu_ram, lim.bid)
     only.machine = a.machine
-    seen, no, r, top, turn, refused = set(), set(), None, None, 0, 0       # machines that were lost; offers that were refused
+    seen, no, r, top, turn, refused = set(NEVER), set(), None, None, 0, 0       # machines that were lost; offers that were refused
     if a.rent:      # everything slow comes before the offers are read: a cheap one lasts seconds
         values, _ = r2.read_env(r2.ENV, "READ")
         stored_data(r2.R2(*values))

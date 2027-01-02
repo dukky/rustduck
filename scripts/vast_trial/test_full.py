@@ -484,6 +484,11 @@ class Case(test_trial.Case):
         self.assertIn("of 74.7 billion", text)
         self.assertIn("5.60 at most", self.split_cli("--shape", n, "--cap", "5.61")[1])
         self.assertEqual(full.rel_money(n)[0].name, "ledger-pairs.json")
+        self.assertIn("add --on-demand", self.split_cli("--shape", n, "--cap", "5.50", "--gpu", "RTX 4090", "--rent")[1])
+        self.assertEqual(self.vast.machines, {})
+        self.assertIn("No machine", self.split_cli("--shape", n, "--cap", "5.50")[1])       # a 5090 unless named otherwise
+        self.vast.offers[0]["machine_id"] = 35115
+        self.assertIn("No machine", self.split_cli("--shape", n, "--cap", "5.50", "--gpu", "RTX 4090")[1])
         full.launcher.use("desktop", n)
         self.assertEqual([round(x / 1e9, 1) for x in full.positions()], [68.3, 0, 6.4])
         for gpu in ("RTX 5090", "RTX 5080", "RTX 5070 Ti"):
@@ -503,7 +508,7 @@ class Case(test_trial.Case):
         Shell.pull = pull
         shell = Shell(self, minutes=1e6)
         try:
-            rc, text = self.split_cli("--shape", n, "--cap", "2.00", "--gpu", "RTX 4090", "--rent", "--machines", "1", shells=[shell])
+            rc, text = self.split_cli("--shape", n, "--cap", "2.00", "--gpu", "RTX 4090", "--on-demand", "--rent", "--machines", "1", shells=[shell])
         finally:
             full.launcher.checkpoint_seen, Shell.pull = seen, pulls
         self.assertEqual((rc, self.vast.machines), (0, {}), text)
