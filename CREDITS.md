@@ -66,8 +66,8 @@ If you believe something is missing or wrong, please open an issue.
   that split is known from Stockfish's networks.
   Many of them are described with [Stockfish's nnue-pytorch](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue.md).
 - **Attack inputs of the network** ("which piece attacks which", on main since the end of December 2026, in no release yet):
-  the idea is known as threat inputs and was made widely known by [Stockfish 18](https://stockfishchess.org/blog/2026/stockfish-18/);
-  several engines use it. Our choice of relations, the update code (`src/rel.rs`) and the training are our own.
+  the idea is known as threat inputs. By Stockfish's own [account](https://github.com/official-stockfish/Stockfish/commit/8e5392d79a36aba5b997cf6fb590937e3e624e80)
+  it came from the engines Monty (first), Yukari and PlentyChess, and was made widely known by [Stockfish 18](https://stockfishchess.org/blog/2026/stockfish-18/). Our choice of relations, the update code (`src/rel.rs`) and the training are our own.
 - **Pawn pairs as network inputs** (in a net being trained in January 2027, in no release yet): also used by other
   engines, among them Stockfish 19, by their own descriptions; own inputs, code and training.
 - **Material experts in the network's input layer** (after 1.0): the idea comes from the public write-ups of
