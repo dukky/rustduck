@@ -1879,6 +1879,8 @@ struct Slot {
     known: Option<usize>,
     /// How many of the positions one move on were evaluated while this one's sums were not known (`relate_for_more`).
     strangers: Cell<u8>,
+    /// Which perspectives' lane sums of this ply are worked out (bit `pi`).
+    lanes: Cell<u8>,
     bb: PieceBBs,
 }
 
@@ -1892,6 +1894,7 @@ impl Slot {
         related: Cell::new(false),
         known: None,
         strangers: Cell::new(0),
+        lanes: Cell::new(0),
         bb: [[0; 6]; 2],
     };
 
@@ -1929,7 +1932,9 @@ pub(crate) struct NnueState<L: Layout = Active> {
     cache: RefCell<HugeBuf<CacheEntry>>,
     rel: RefCell<crate::rel::State>,
     pub(crate) pairs: RefCell<pairs::Cache>,
-    lanes: RefCell<crate::lanes::Cache>,
+    /// The lanes' sums of each ply of `stack`, by colour (`Slot::lanes` says which are worked out), and what a side
+    /// whose king crossed the middle starts from. Empty for a net without lanes.
+    lanes: RefCell<(Vec<[crate::lanes::Sums; 2]>, crate::lanes::Cache)>,
     _layout: PhantomData<L>,
 }
 
@@ -1953,7 +1958,7 @@ impl<L: Layout> NnueState<L> {
         let mut s = Self {
             rel: RefCell::new(crate::rel::State::new(net.rel.is_some())),
             pairs: RefCell::new(pairs::Cache::new(net.pairs().is_some())),
-            lanes: RefCell::new(crate::lanes::Cache::new(net.lanes.as_ref())),
+            lanes: RefCell::new((Vec::new(), crate::lanes::Cache::new(net.lanes.as_ref()))),
             net,
             stack: RefCell::new(v),
             accs: RefCell::new(accs),
@@ -1986,6 +1991,51 @@ impl<L: Layout> NnueState<L> {
         if L::REFRESH {
             stack[0].ctx = [board_ctx::<L>(board, Color::White), board_ctx::<L>(board, Color::Black)];
         }
+        if let (true, Some(net)) = (crate::lanes::ON, &self.net.lanes) {
+            assert!(L::REFRESH && L::L.mirror, "lanes follow the mirroring of the king layout");
+            let (plies, cache) = self.lanes.get_mut();
+            plies.clear();
+            plies.push([0, 1].map(|p| *cache.side(net, &board.bb.pieces, p)));
+            stack[0].lanes.set(BOTH);
+        }
+    }
+
+    /// Bring the lane sums of the current ply up to date, each side from the nearest ply below that has them or on which
+    /// its king crossed the middle, and give what they add to the head's sums.
+    #[inline(always)]
+    fn lanes_head(&self, net: &crate::lanes::Lanes, stm: usize, bucket: usize) -> [i32; head::H1] {
+        let stack = self.stack.borrow();
+        let (plies, cache) = &mut *self.lanes.borrow_mut();
+        if plies.len() <= self.top {
+            cold_path();
+            plies.resize(stack.len(), plies[0]);
+        }
+        for pi in 0..2 {
+            let crossed = |k: usize| stack[k].ctx[pi].flip != stack[k - 1].ctx[pi].flip;
+            let mut k = self.top;
+            while stack[k].lanes.get() >> pi & 1 == 0 && !crossed(k) {
+                k -= 1;
+            }
+            if stack[k].lanes.get() >> pi & 1 == 0 {
+                cold_path();
+                // A crossing is a change of king context, so the ply has its pieces.
+                plies[k][pi] = *cache.side(net, &stack[k].bb, pi);
+                stack[k].lanes.set(stack[k].lanes.get() | 1 << pi);
+            }
+            for k in k + 1..=self.top {
+                let (below, above) = plies.split_at_mut(k);
+                let d = &stack[k].delta;
+                net.step(&below[k - 1][pi], &mut above[0][pi], d.feats[pi], d.n, stack[k].ctx[pi].flip as usize);
+                stack[k].lanes.set(stack[k].lanes.get() | 1 << pi);
+            }
+        }
+        net.head(&plies[self.top], stm, bucket)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lanes_add(&self, board: &Board) -> [i32; head::H1] {
+        let net = self.net.lanes.as_ref().unwrap();
+        self.lanes_head(net, board.side_to_move as usize, bucket(board.bb.occ_all().count_ones()))
     }
 
     /// The (materialised) accumulator of the current position.
@@ -2031,6 +2081,9 @@ impl<L: Layout> NnueState<L> {
         let slot = &mut above[0];
         slot.delta = move_delta(board, mv);
         slot.valid.set(0);
+        if crate::lanes::ON {
+            slot.lanes.set(0);
+        }
         if crate::rel::ON {
             slot.related.set(false);
             slot.strangers.set(0);
@@ -2136,6 +2189,9 @@ impl<L: Layout> NnueState<L> {
                 continue;
             }
             let k = if L::REFRESH { slot.ctx[pi] } else { KingCtx::ZERO };
+            if let (true, Some(net)) = (crate::lanes::ON, &self.net.lanes) {
+                net.prefetch(d.feats[pi], d.n, k.flip as usize);
+            }
             for i in 0..d.n {
                 let row = rows.wrapping_add(d.row(pi, i, k) * stride);
                 prefetch_row(row);
@@ -2195,7 +2251,7 @@ impl<L: Layout> NnueState<L> {
         let (stm, pieces) = (board.side_to_move, board.bb.occ_all().count_ones());
         // What the lanes add to the head's sums.
         let lanes = match &self.net.lanes {
-            Some(net) if crate::lanes::ON => self.lanes.borrow_mut().add(net, &board.bb.pieces, stm as usize, bucket(pieces)),
+            Some(net) if crate::lanes::ON => self.lanes_head(net, stm as usize, bucket(pieces)),
             _ => [0; head::H1],
         };
         let rows = if crate::rel::ON { self.net.rel.as_ref() } else { None };

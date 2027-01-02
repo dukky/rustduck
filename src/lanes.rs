@@ -7,8 +7,12 @@
 //! `Σ U[bucket][side][i] * code[i]` over both sides (side 0 = to move).
 //!
 //! Everything is in 16 bits: sums at 512 (so a sum holds -64 to 64), codes at 8192, `U` at 8192, and the sum of
-//! products in 32 bits. The sums are kept by side and by half of the board its king is on, each with the bitboards it was
-//! worked out from; an evaluation adds and subtracts the rows of the men that changed since, whatever led there.
+//! products in 32 bits.
+//!
+//! The sums of both sides are kept for every ply beside its accumulator and worked out from the same change of men
+//! (`NnueState`'s record of the move), when an evaluation needs them. Only a king that crosses the middle changes the
+//! rows of the men that stayed: that side then starts from the last sums it had with its king there (`Cache`), which
+//! remember their bitboards.
 //!
 //! The tables are a block at the very end of the net file (`scripts/lanes_pack.py` appends it), little-endian:
 //! `RDLN`, a version byte (1), a zero byte, the codes as u16 (128), four zero bytes, the Adler-32 of the data as u32;
@@ -57,9 +61,10 @@ pub(crate) const EMBEDDED: &[u8] = match split(include_bytes!("../net/rel.bin"))
 /// Whether this build knows lanes (tests always do).
 pub(crate) const ON: bool = !EMBEDDED.is_empty() || cfg!(test);
 
+/// One side's sums.
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
-struct Sums([i16; SUMS]);
+pub(crate) struct Sums([i16; SUMS]);
 
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
@@ -134,6 +139,86 @@ impl Lanes {
     }
 }
 
+impl Lanes {
+    /// One side's sums after a move: `src`, plus the rows of the men in places 0 and 3 of `feats`, less those in places
+    /// 1 and 2. `feats`, `n`: that side's half of the record of the move (`nnue::Delta`), four 16-bit numbers of a man
+    /// as the side sees him, before the mirroring `flip`.
+    #[inline(always)]
+    pub(crate) fn step(&self, src: &Sums, dst: &mut Sums, feats: u64, n: usize, flip: usize) {
+        let row = |i: usize| &self.rows[(feats >> (16 * i)) as usize & 0xffff ^ flip];
+        match n {
+            2 => fused(dst, src, [row(0)], [row(1)]),
+            3 => fused(dst, src, [row(0)], [row(1), row(2)]),
+            4 => fused(dst, src, [row(0), row(3)], [row(1), row(2)]),
+            _ => unreachable!("a move changes 2 to 4 places"),
+        }
+    }
+
+    /// Start loading the rows `step` will read. A hint.
+    #[inline]
+    pub(crate) fn prefetch(&self, feats: u64, n: usize, flip: usize) {
+        // For timing only: `LANES_NOFETCH=1` leaves the requests out.
+        if option_env!("LANES_NOFETCH").is_some() {
+            return;
+        }
+        for i in 0..n {
+            let p = self.rows.as_ptr().wrapping_add((feats >> (16 * i)) as usize & 0xffff ^ flip) as *const u8;
+            for line in 0..std::mem::size_of::<Sums>() / 64 {
+                let p = p.wrapping_add(64 * line);
+                // SAFETY: prefetches are hints that never fault or write memory.
+                unsafe {
+                    #[cfg(target_arch = "aarch64")]
+                    std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p, options(nostack, readonly, preserves_flags));
+                    #[cfg(target_arch = "x86_64")]
+                    std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p as *const i8);
+                }
+                #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+                let _ = p;
+            }
+        }
+    }
+
+    /// What the lanes add to the head's 16 sums, in the steps of its first layer (1 / `Z1_DIV`): `sums` of white's and
+    /// black's side, `stm` to move, output bucket `bucket`.
+    #[inline(always)]
+    pub(crate) fn head(&self, sums: &[Sums; 2], stm: usize, bucket: usize) -> [i32; OUT] {
+        if PART == Some("rows") {
+            std::hint::black_box(sums);
+            return [0; OUT];
+        }
+        let mut codes = [Codes([0; C]); 2];
+        for (side, codes) in codes.iter_mut().enumerate() {
+            kernels::codes(&sums[stm ^ side], codes);
+        }
+        if PART == Some("codes") {
+            std::hint::black_box(&codes);
+            return [0; OUT];
+        }
+        let sum = kernels::into_head(&codes, [&self.head[2 * bucket], &self.head[2 * bucket + 1]]);
+        const STEP: f32 = crate::nnue::head::Z1_DIV / (CODE * U);
+        std::array::from_fn(|k| (sum[k] as f32 * STEP).round_ties_even() as i32)
+    }
+}
+
+/// For timing only, with weights into the head of zero (values then stay): build with `LANES_PART=rows` to stop after the
+/// rows, `codes` after the codes.
+const PART: Option<&str> = option_env!("LANES_PART");
+
+/// `dst = src + Σ adds - Σ subs`, a vector at a time with the rows as memory operands.
+#[inline(always)]
+fn fused<const A: usize, const S: usize>(dst: &mut Sums, src: &Sums, adds: [&Sums; A], subs: [&Sums; S]) {
+    for i in 0..SUMS {
+        let mut v = src.0[i];
+        for a in adds {
+            v = v.wrapping_add(a.0[i]);
+        }
+        for s in subs {
+            v = v.wrapping_sub(s.0[i]);
+        }
+        dst.0[i] = v;
+    }
+}
+
 /// One side's sums and the men they are of.
 #[derive(Clone, Copy)]
 struct Entry {
@@ -141,10 +226,8 @@ struct Entry {
     men: [[u64; 6]; 2],
 }
 
-/// For timing only: build with `LANES_PART=rows` to stop after the rows, `codes` after the codes.
-const PART: Option<&str> = option_env!("LANES_PART");
-
-/// The sums of an `NnueState`: `[side][its king on files e-h]`. They hold for the net, whatever the position.
+/// What a side starts from when its king crossed the middle: `[side][its king on files e-h]`, the last sums worked out
+/// there. They hold for the net, whatever the position.
 #[derive(Clone)]
 pub(crate) struct Cache {
     entries: Box<[[Entry; 2]; 2]>,
@@ -158,7 +241,7 @@ impl Cache {
 
     /// Side `p`'s sums of the position, brought up to date.
     #[inline(always)]
-    fn side(&mut self, net: &Lanes, bb: &[[u64; 6]; 2], p: usize) -> &Sums {
+    pub(crate) fn side(&mut self, net: &Lanes, bb: &[[u64; 6]; 2], p: usize) -> &Sums {
         let mirror = (bb[p][5].trailing_zeros() & 7 >= 4) as usize;
         let e = &mut self.entries[p][mirror];
         let flip = p * 56 ^ mirror * 7;
@@ -189,26 +272,11 @@ impl Cache {
         &e.sum
     }
 
-    /// What the lanes add to the head's 16 sums, in the steps of its first layer (1 / `Z1_DIV`): `stm` to move,
-    /// output bucket `bucket`.
-    pub(crate) fn add(&mut self, net: &Lanes, bb: &[[u64; 6]; 2], stm: usize, bucket: usize) -> [i32; OUT] {
-        let mut codes = [Codes([0; C]); 2];
-        for (side, codes) in codes.iter_mut().enumerate() {
-            let s = self.side(net, bb, stm ^ side);
-            if PART != Some("rows") {
-                kernels::codes(s, codes);
-            }
-        }
-        let sum = match PART {
-            None => kernels::into_head(&codes, [&net.head[2 * bucket], &net.head[2 * bucket + 1]]),
-            // For timing the parts, with weights of zero: the work before this one is still done.
-            Some(_) => {
-                std::hint::black_box(&codes);
-                [0; OUT]
-            }
-        };
-        const STEP: f32 = crate::nnue::head::Z1_DIV / (CODE * U);
-        std::array::from_fn(|k| (sum[k] as f32 * STEP).round_ties_even() as i32)
+    /// Both sides' sums of a position from these alone, and what they add (tests).
+    #[cfg(test)]
+    fn add(&mut self, net: &Lanes, bb: &[[u64; 6]; 2], stm: usize, bucket: usize) -> [i32; OUT] {
+        let sums = [0, 1].map(|p| *self.side(net, bb, p));
+        net.head(&sums, stm, bucket)
     }
 }
 
@@ -394,29 +462,6 @@ mod kernels {
         out
     }
 
-    /// A list of pairs of codes, with room for `push8`'s last store.
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    type List = [u16; crate::nnue::head::NNZ_BUF];
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    const ALL: List = [0; crate::nnue::head::NNZ_BUF];
-    /// Build with `LANES_SPARSE=1`: leave out the pairs of codes that are both zero (about a quarter). To be timed.
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    const SPARSE: bool = option_env!("LANES_SPARSE").is_some();
-
-    /// The pairs of codes of which one is not zero, and how many.
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    #[inline(always)]
-    unsafe fn pairs(codes: &Codes) -> (List, usize) {
-        use std::arch::x86_64::*;
-        let (mut list, mut n) = (ALL, 0);
-        for q in 0..C / 16 {
-            // SAFETY: 16 codes from `16 q` on; AVX2 is the build's.
-            let zero = unsafe { _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(_mm256_load_si256((codes.0.as_ptr() as *const __m256i).add(q)), _mm256_setzero_si256()))) };
-            n = crate::nnue::head::push8(&mut list, n, 8 * q, !zero as u32);
-        }
-        (list, n)
-    }
-
     #[allow(dead_code)] // tests: the reference
     pub(super) fn into_plain(codes: &[Codes; 2], u: [&Into; 2], out: &mut [i32; OUT]) {
         for (codes, u) in codes.iter().zip(u) {
@@ -435,9 +480,7 @@ mod kernels {
         unsafe {
             let mut a = [_mm256_setzero_si256(); 2];
             for (codes, u) in codes.iter().zip(u) {
-                let (list, n) = if SPARSE { pairs(codes) } else { (ALL, C / 2) };
-                for j in 0..n {
-                    let j = if SPARSE { list[j] as usize } else { j };
+                for j in 0..C / 2 {
                     let c = _mm256_set1_epi32((codes.0.as_ptr().add(2 * j) as *const i32).read_unaligned());
                     let w = u.0.as_ptr().add(2 * OUT * j) as *const __m256i;
                     a[0] = _mm256_add_epi32(a[0], _mm256_madd_epi16(c, _mm256_load_si256(w)));
@@ -457,12 +500,10 @@ mod kernels {
         unsafe {
             let mut a = [_mm512_setzero_si512(); 2];
             for (codes, u) in codes.iter().zip(u) {
-                let (list, n) = if SPARSE { pairs(codes) } else { (ALL, C / 2) };
-                for i in 0..n {
-                    let j = if SPARSE { list[i] as usize } else { i };
+                for j in 0..C / 2 {
                     let c = _mm512_set1_epi32((codes.0.as_ptr().add(2 * j) as *const i32).read_unaligned());
                     let w = _mm512_load_si512(u.0.as_ptr().add(2 * OUT * j) as *const __m512i);
-                    a[i % 2] = _mm512_add_epi32(a[i % 2], _mm512_madd_epi16(c, w));
+                    a[j % 2] = _mm512_add_epi32(a[j % 2], _mm512_madd_epi16(c, w));
                 }
             }
             _mm512_storeu_si512(out.as_mut_ptr() as *mut __m512i, _mm512_add_epi32(a[0], a[1]));
@@ -652,7 +693,8 @@ mod tests {
                 let want = defined(&b, &board);
                 assert_eq!(cache.add(&tables, &board.bb.pieces, stm, bucket), want, "game {game}");
                 assert_eq!(Cache::new(Some(&tables)).add(&tables, &board.bb.pieces, stm, bucket), want);
-                // The whole evaluation: the state that went along against a fresh one.
+                // The sums carried from ply to ply, then the whole evaluation against a fresh state.
+                assert_eq!(board.nnue.as_ref().unwrap().lanes_add(&board), want, "game {game}");
                 let e = board.nnue.as_ref().unwrap().evaluate_board(&board);
                 assert_eq!(e, NnueState::<crate::nnue::Active>::new(with.clone(), &board).evaluate_board(&board), "game {game}");
                 seen[6] += (e != NnueState::<crate::nnue::Active>::new(without.clone(), &board).evaluate_board(&board)) as usize;

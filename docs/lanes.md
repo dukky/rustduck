@@ -14,9 +14,17 @@ both sides into the 16 sums of the head's first layer, before their activation.
 of 1/64, against a median size of 0.15, and were not tried. With trained tables the engine's whole numbers are off the
 floats by 0.0017 rms (at most 0.011) in sums of 1.4 rms.
 
-**Updates:** the sums are kept by side and by the half of the board its king is on, with the bitboards they were worked
-out from; an evaluation applies the rows of the men that differ. No hooks in make or undo. About 4.4 rows a side and
-evaluation in `bench 13`. Nodes that are not evaluated cost nothing.
+**Updates:** each ply of the accumulator stack has both sides' sums, worked out from the record of its move (the same
+2 to 4 places the accumulator uses) when an evaluation needs them; the rows are requested with the accumulator's. Only a
+king that crosses the middle starts a side again, from the sums last seen on that half and the men that differ. (The
+first form compared bitboards at every evaluation and cost 19.5%, below.) Nothing in the trained form stands in the way:
+a row depends on man, side's view and mirroring alone. One table for both sides' rows side by side would not help: which
+two rows go together changes with the two mirrorings.
+
+**Into the head** stays a dense step of its own. The trained form does not fit the first layer's sparse 8-bit path:
+codes are signed and in floats, and codes in steps of 1/127 with `U` in steps of 1/64 are off the floats by 0.019 rms
+(at most 0.10) in the head's sums, against 0.0017 now. A form for that path would be trained with codes clipped to 0 to 1
+and with `U` rounded to 1/64.
 
 ## The file
 
@@ -33,6 +41,14 @@ zero change no value. Run on ARM (NEON) and, under Rosetta, x86 AVX2. **AVX-512 
 `against_floats` (ignored by default) compares a trained `.tree` with the floats.
 
 ## Price in time
+
+**Form of 2 January, evening (sums per ply): not yet timed on x86.** Floor on paper for AVX2, 128 lanes, per evaluation:
+rows and sums some 40 lines from the shared cache, about 200 cycles; codes and additions 80; into the head 256
+multiply-adds on one port, 300. About 600 of the node's 6,400 cycles at 0.55 evaluations a node: **about 5%**. The head
+alone measured 4.9% in the first form, so 8 to 11% is expected. `research/lanes-0102/price.sh` now times lanes, rows
+only, codes only and no early requests.
+
+### The first form (compare bitboards)
 
 **AVX2, measured: 19.5% more time a node [18.6, 19.9]** (an idle Broadwell server, one core, `bench 13`, one tree of
 1,039,898 nodes, 20 rounds in random order against pawn-pairs rows of zeros; identical copy +0.5% [-1.9, +4.9]).
