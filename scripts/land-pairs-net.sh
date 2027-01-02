@@ -83,7 +83,7 @@ if ! python3 -c "import sys; sys.exit(abs($factor - 1) > 0.02)"; then
   STEP="the scores are $factor of the other net's, more than 2% off: RESCALE=1 brings them to its scale"
   [ "${RESCALE:-0}" = 1 ]
   # The last layer and the skip times one number are the whole score times it, so it goes into the one constant the sum is
-  # multiplied by: exact, where weights of the skip in steps of 1/64 would move scores by several centipawns.
+  # multiplied by: exact. Done in the weights, the skip's steps of 1/64 moved scores by 25 centipawns (rms, factor 1.03).
   scale=$(python3 -c "print(round($scale0 / $factor))"); say "scores brought to the other net's scale: SCALE $scale0 -> $scale"
 fi
 ratio=$(python3 -c "print($scale / $scale0)")

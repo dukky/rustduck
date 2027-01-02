@@ -137,3 +137,35 @@ The set of pairs, their order, the columns and the engine code are our own, desi
 in the task. No other engine's code, paper or forum post was opened for it. Two things about another family were seen: `docs/peer-analysis-2026-11-19.md` in this repository, found by a search, gives a
 row count of 4,560 and the product it comes from, and the task and the owner's size survey mention "about 4,500" rows. That is all pairs of 96 pawn squares; ours are 906 (or 1,488) chosen by what the
 pawns can still do to each other, and numbered in our own order.
+
+## On today's main (branch `pawn-pairs-engine-0102`, 2 January 2027)
+
+The engine of this page at 0e5a0fd4, for the full net: 906 pairs on the 256 columns of each half that relations leave free. Nothing else of the later branches (narrow pairs, facts of files, triples). `docs/pawn-pairs-speed.md` on `pawn-speed-0101` found no faster exact form.
+
+One change against that engine: main's new rows of relations are requested in steps on some CPUs; the pairs keep their own request.
+
+| Check | Result |
+|---|---|
+| main's own net: bench, evaluation hash | 134095, as main (ARM) |
+| `pairs-s2`, engine against trainer, 2,000 positions of random games | mean 0.26 centipawns, most 0.50: rounding |
+| the same net: bench 129162 and one evaluation hash | ARM, AVX2 (Broadwell), AVX-512 and AVX2 on Zen 5 |
+| a stand-in on the 8-bit grid (`pairs-s2` with its piece rows rounded), before rounding, 6,000 positions walked by updates | mean 0.0001, most 0.0015 centipawns |
+| all unit tests, perft, selftest 200 | ARM, AVX-512, AVX2, x86-64-v2 and no flags |
+| an engine without pairs, given a net with them | says so and keeps its own net; so never test through `EvalFile` |
+
+**Time a node against main** (Broadwell, worker off, 60 game positions, two arrangements of the code, one search tree; an identical copy -0.1 and -0.3 ± 0.3):
+
+| | A | B |
+|---|---|---|
+| this branch with main's net, no pairs | +0.8 ± 0.2% | +0.5 ± 0.3% |
+| with main's net and pair rows of zeros | +6.5 ± 0.2% | +6.7 ± 0.3% |
+
+The pair rows are memory of their own (zeros are stored as 0x80 and 0 bytes, all written), so the caches see them. Real rows were not timed: they change the tree. On AVX-512 and ARM nothing was timed here.
+
+**From the finished net to a match:** `scripts/land-pairs-net.sh NET NAME` checks the files and the disk, measures the scale of the scores against the other side's net, has the trainer evaluate 8,000 positions, packs, embeds, tests, benches and commits, and prints both commits and benches. 3 to 6 minutes, some 4 more with the neuron order fitted (the default). It pushes only with `PUSH=1`. The exit code says whether it worked.
+Planted faults were caught: wrong checksum, wrong file, no trainer, rows beyond a byte, a trainer that evaluates another net, scores 10% too large.
+
+**Scale of the scores** (`scripts/net_scale.py`): the ratio of the root mean squares on 40,000 positions each of val-g19 and T80 March, where the mean of both nets' scores is under 400. `pairs-s2` against main's net: 1.006. A straight-line fit reads 0.93 there, and 1.09 the other way round, because two nets differ by some 50 centipawns on such positions; a factor fitted in one direction would call nets of equal scale 7% apart.
+More than 2% off, the script stops. `RESCALE=1` then sets `SCALE` in `src/nnue.rs`, the one number the whole output is multiplied by: the last layer and the skip scaled together, without rounding. Done in the weights, the skip's steps of 1/64 moved scores by 25 centipawns (rms, factor 1.03).
+
+Not covered: `scripts/netref.py` and `net/desc` know no pawn pairs, so the third implementation does not check this net. A position with 48 pawns, which no game has, crashes a build with pairs.
