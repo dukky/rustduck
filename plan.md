@@ -11,6 +11,8 @@ How changes are tested and merged: [`docs/development.md`](docs/development.md).
 **https://rustduck-dash.dev.duk.im**. Update this file whenever work starts, lands or is closed; add dated
 detail to a new log file under `docs/archive/` rather than growing this one.
 
+[Where is the next leap? 2 January](docs/where-is-the-leap-2027-01-02.md) — **the questions for Codex at 21:00 UTC are at its end.** What the net gap says, why plain lanes keep winning, and a ceiling test for one net per move chosen at the root.
+
 [Piece-specific neural lookups, 2 January](https://github.com/dukky/rustduck/blob/ff3a6953582cbadab31ee2b27a3a7c8017ff2202/research/pawn-query/README.md) follow up cached experts. Each piece reads a pawn table, transforms the answer and queries a minor-piece table before summing. Untrained search probe +3.8% median time. At the next open architecture screen compare hard exported lookups against pooled contexts, ordinary lanes and direct composition before considering wider or attack-row queries. No strength result yet.
 
 [Cached neural experts, 2 January](https://github.com/dukky/rustduck/blob/a1922c4f8d6df748055df12f5b0b2f11bba34543/research/cached-experts/README.md) measured one new pawn or minor-piece vector per 5.6 evaluations. [Joint training screen](https://github.com/dukky/rustduck/tree/expert-fit-0102/research/expert-fit) running on two threads, two seeds from scratch with wide pawn pairs, comparing base, plain lanes, additive experts and interacting experts. Separate from Claude’s lookup-train-0102.
