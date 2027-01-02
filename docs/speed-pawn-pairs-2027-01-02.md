@@ -93,3 +93,18 @@ Time a node; negative is faster. Same tree in every arm, fresh copy of each file
 | 4, neuron order refit | not tried | | | 0.1% at most, needs the net rewritten |
 
 In rows 2 and 3 the base is the build with change 1. The instruction count behind change 1: each 512-bit update kernel lost 8 tests and 20 to 40 instructions, each AVX2 one 24 tests.
+
+## Total, built again from scratch (ab7bcf44 against d78cd84a, the same code as this branch's head)
+
+Two code arrangements: A as built, B with every function aligned to 64 bytes (`-C llvm-args=-align-all-functions=6`).
+
+| Machine | A | B | Controls |
+|---|---|---|---|
+| Broadwell server (AVX2), 200 rounds | -0.58 [-0.93, -0.22] | -0.73 [-1.11, -0.34] | -0.08, -0.09 |
+| Apple M3 (NEON), 60 rounds | -0.95 [-1.66, -0.40] | about -1.0 (newB -0.49 against baseB +0.51) | +0.19 |
+| Zen 5 server, AVX-512, 300 rounds | -0.18 [-0.89, +0.60] | -0.02 | +0.09 |
+| Zen 5 server, AVX2 only, 250 rounds | -0.18 [-0.87, +0.52] | +0.16 | +0.18 |
+
+Bench 141727 and both evaluation hashes as at the start on NEON, AVX2, AVX-512 and `RUSTDUCK_NO_AVX512=1`. All unit tests pass on ARM and x86 (AVX2), perft and selftest 200 on ARM.
+
+**So: about 0.65% on an older Intel server, about 1% on Apple silicon, nothing measurable on Zen 5. No other change found.**
