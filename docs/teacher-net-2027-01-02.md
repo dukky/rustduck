@@ -28,7 +28,7 @@ Other engines measure here; nothing of ours is trained on their output.
 - (c) a fitted formula on what (b2) knows (best, second and third move, soft minima over moves, number of good moves) beside (a): the bound for a layer that looks at replies inside the net.
 - **No such layer is needed in a teacher if** 30 to 200 evaluations already bring at least two thirds of what 5,000 nodes bring over (a), blended with the label. **It has a reason again if** that takes thousands **and** (c) brings at least two thirds of it from two plies. If it takes thousands and (c) falls short, two plies are not enough for a layer either.
 
-## 2. Result (2 January, 11:50 UTC): no. A net alone will not make our labels better in a way that matters
+## 2. Result (2 January, 11:27 UTC): no. A net alone will not make our labels better in a way that matters
 
 One half fits, the other is read; percent of the squared error of today's label; minus is better; 95%. Judge S got through 1,803 of the 11,904 positions (the laptop was needed), spread evenly over the sources.
 
