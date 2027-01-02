@@ -492,24 +492,44 @@ pub fn begin(pool: &Pool, recs: &[Rec]) {
         }
     });
     st.d.resize(2 * recs.len() * wd, 0.0);
+    // SAFETY: no thread is between `add` and `keep` now.
+    unsafe { *VIEW.0.get() = View { off: st.off.as_ptr(), samples: recs.len(), list: st.list.as_ptr(), facts: total, dense: st.dense.as_ptr(), rows: st.used.len(), d: st.d.as_mut_ptr() } };
 }
+
+/// The places of the batch that `add` reads and `keep` writes, from many threads at once: pointers that `begin` takes, so that no thread makes a
+/// reference to the whole `State` while others use it. Good until the next `begin`; `finish` runs after the last `keep`.
+#[derive(Clone, Copy)]
+struct View {
+    off: *const u32,
+    samples: usize,
+    list: *const u32,
+    facts: usize,
+    dense: *const f32,
+    rows: usize,
+    d: *mut f32,
+}
+struct ViewCell(UnsafeCell<View>);
+unsafe impl Sync for ViewCell {}
+static VIEW: ViewCell = ViewCell(UnsafeCell::new(View { off: std::ptr::null(), samples: 0, list: std::ptr::null(), facts: 0, dense: std::ptr::null(), rows: 0, d: std::ptr::null_mut() }));
 
 /// Adds the facts of sample `i` of the batch to its accumulators (2H).
 #[inline]
 pub fn add(i: usize, h: usize, acc: &mut [f32]) {
     let (c, at) = (opt().c, opt().at);
-    // SAFETY: see `state`.
-    let st = unsafe { &*(state() as *const State) };
+    // SAFETY: written by `begin` alone, before the threads that call this start; nothing writes these three until the next `begin`.
+    let v = unsafe { *VIEW.0.get() };
+    assert!(i < v.samples);
+    let (off, list, dense) = unsafe { (std::slice::from_raw_parts(v.off, 2 * v.samples + 1), std::slice::from_raw_parts(v.list, v.facts), std::slice::from_raw_parts(v.dense, v.rows * 2 * c)) };
     let mut sum = [0.0f32; 1024];
     for side in 0..2 {
         let s = &mut sum[..2 * c];
         s.fill(0.0);
-        let l = &st.list[st.off[2 * i + side] as usize..st.off[2 * i + side + 1] as usize];
+        let l = &list[off[2 * i + side] as usize..off[2 * i + side + 1] as usize];
         for (k, &x) in l.iter().enumerate() {
             if let Some(&y) = l.get(k + 12) {
-                fetch(st.dense.as_ptr().wrapping_add(y as usize * 2 * c), 2 * c);
+                fetch(dense.as_ptr().wrapping_add(y as usize * 2 * c), 2 * c);
             }
-            let row = &st.dense[x as usize * 2 * c..(x as usize + 1) * 2 * c];
+            let row = &dense[x as usize * 2 * c..(x as usize + 1) * 2 * c];
             for (x, y) in s.iter_mut().zip(row) {
                 *x += *y;
             }
@@ -528,8 +548,10 @@ fn spread(s: &[f32], c: usize, at: usize, h: usize, acc: &mut [f32]) {
 #[inline]
 pub fn keep(i: usize, h: usize, dacc: &[f32]) {
     let (c, at) = (opt().c, opt().at);
-    // SAFETY: see `state`.
-    let d = P(unsafe { state() }.d.as_mut_ptr());
+    // SAFETY: as in `add`.
+    let v = unsafe { *VIEW.0.get() };
+    assert!(i < v.samples);
+    let d = P(v.d);
     for side in 0..2 {
         for half in 0..2 {
             // SAFETY: this sample's own places, `begin` made room.
