@@ -76,3 +76,20 @@ Updates are lazy already. Folding a single-use ancestor into its child would sav
 | make and unmake | 2.6% | |
 
 Nothing here is work that could be left out; the one large miss is needed and already requested early. **Closed for this round.**
+
+## Tried
+
+Time a node; negative is faster. Same tree in every arm, fresh copy of each file a run, an identical copy as control, 95% intervals.
+
+| Change | Broadwell server (AVX2) | Zen 5 server (AVX-512) | Apple M3 | Verdict |
+|---|---|---|---|---|
+| 1, x86: no null check of the added part | -0.66 [-1.04, -0.28], control -0.15 | -0.25 [-1.04, +0.53], control +0.07 | | kept |
+| 1, NEON: the part chosen once per 64 lanes | | | -1.52 [-1.96, -1.09], control +0.17 | kept |
+| 2, no request for a structure's sums | +0.9 [+0.3, +1.5] | +2.0 [+1.0, +3.0] | | worse |
+| 2, every other line | +0.5 [-0.1, +1.2] | +0.6 [-0.3, +1.5] | | no gain |
+| 2, into all cache levels | +0.2 [-0.3, +0.7] | +0.3 [-0.8, +1.3] | | no gain |
+| 3, no request for a new structure's rows | +0.1 [-0.4, +0.7] (control +0.4) | | | no gain |
+| 3, its rows requested in steps, as for relations | +0.1 [-0.4, +0.6] | | | no gain |
+| 4, neuron order refit | not tried | | | 0.1% at most, needs the net rewritten |
+
+In rows 2 and 3 the base is the build with change 1. The instruction count behind change 1: each 512-bit update kernel lost 8 tests and 20 to 40 instructions, each AVX2 one 24 tests.
