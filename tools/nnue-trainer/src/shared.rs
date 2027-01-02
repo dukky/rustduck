@@ -553,7 +553,8 @@ pub fn export(net: Option<&Path>) {
         std::fs::write(path(n), w.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     }
     *WHOLE.write().unwrap() = Some(w);
-    // What rounding of everything but the relations' rows does, on the first samples of the batch with their sums.
+    // What rounding of everything but the relations' rows does, on the first samples of the batch with their sums. `begin` and `add` take
+    // the state for themselves, so `st` ends before them; what is read after them comes from a fresh borrow.
     let (sw, m) = (width(), st.some.len());
     if m > 0 {
         let sums: Vec<f32> = st.sums[..2 * m * sw].iter().map(|s| (s * QA).round() / QA).collect();
@@ -568,6 +569,8 @@ pub fn export(net: Option<&Path>) {
         }
         if opt().lean {
             // `value` cuts a read at twice the clip before the factors a; training does not.
+            // SAFETY: see `state`; `begin` is over, and `add` left no borrow.
+            let st = unsafe { &*(state() as *const State) };
             let (o, l) = (opt(), opt().k * W);
             let (b, f) = (&st.t[BASE].w, &st.t[FACT].w);
             let (mut past, mut all, mut most) = (0, 0, 0.0f32);
@@ -868,6 +871,31 @@ mod tests {
             unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
         }).collect();
         assert!(w[0] == w[1], "threads");
+        // The net's outputs, rounded part and all, as bits.
+        let fwd_all = |p: &[f32]| -> Vec<u32> { many[..200].iter().map(|r| forward(p, sh, &decode(r, 0.5, 8, false, kl), &mut vec![0.0; 2 * sh.h]).to_bits()).collect() };
+        // Two exports after a batch larger than what they look at, and a reload, change nothing: the files agree, and the next step gives the same numbers as
+        // without them.
+        let w: Vec<Vec<u32>> = [false, true].iter().map(|&look| {
+            unsafe { *STATE.0.get() = None };
+            let (mut p, mut bt) = (p.clone(), BatchTrainer::new(sh, 64, false, 0, false));
+            let mut ad = Adam { m: AVec::zeros(p.len()), v: AVec::zeros(p.len()), step: 0 };
+            let file = std::env::temp_dir().join(format!("shared-twice-{}.bin", std::process::id()));
+            batch::Pool::with(2, |pool| (0..3).for_each(|i| {
+                if look && i == 2 {
+                    export(Some(&file));
+                    let (a, seen) = (std::fs::read(path(&file)).unwrap(), fwd_all(&p));
+                    export(Some(&file));
+                    assert!(a == std::fs::read(path(&file)).unwrap() && seen == fwd_all(&p));
+                    load(&file, false);
+                    assert!(seen == fwd_all(&p), "reload");
+                    std::fs::remove_file(path(&file)).unwrap();
+                }
+                bt.step(pool, &mut p, &mut ad, &many, &flags, 0.5, kl, 3e-4, 0.0);
+            }));
+            bt.export(&mut p, &mut ad);
+            unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
+        }).collect();
+        assert!(w[0] == w[1], "exports");
         println!("CHILD DONE");
     }
 }

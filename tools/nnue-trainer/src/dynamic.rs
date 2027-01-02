@@ -793,6 +793,7 @@ pub fn export(net: Option<&Path>) {
     if !st.some.is_empty() {
         // What rounding does: the 16 sums of some records, unrounded and rounded.
         let recs = std::mem::take(&mut st.some);
+        // `begin` takes the state for itself: `st` ends here, and what is read later comes from a fresh borrow.
         Pool::with(1, |pool| begin(pool, &recs));
         let (mut a, mut b) = (0.0, 0.0);
         for (i, r) in recs.iter().enumerate() {
@@ -800,6 +801,8 @@ pub fn export(net: Option<&Path>) {
                 (a, b) = (a + (x * x) as f64, b + ((x - y) * (x - y)) as f64);
             }
         }
+        // SAFETY: see `state`; `add` left no borrow.
+        let st = unsafe { &*(state() as *const State) };
         let (mut men, mut most) = ([[0u16; 32]; 2], 0.0f32);
         let mut x = Box::new(rel::Rels::NONE);
         for r in &recs {
@@ -1089,6 +1092,31 @@ mod tests {
             unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
         }).collect();
         assert!(w[0] == w[1], "threads");
+        // The net's outputs, rounded part and all, as bits.
+        let fwd_all = |p: &[f32]| -> Vec<u32> { many[..200].iter().map(|r| forward(p, sh, &decode(r, 0.5, 8, false, kl), &mut vec![0.0; 2 * sh.h]).to_bits()).collect() };
+        // Two exports after a batch larger than what they look at, and a reload, change nothing: the files agree, and the next step gives the same numbers as
+        // without them.
+        let w: Vec<Vec<u32>> = [false, true].iter().map(|&look| {
+            unsafe { *STATE.0.get() = None };
+            let (mut p, mut bt) = (p.clone(), BatchTrainer::new(sh, 64, false, 0, false));
+            let mut ad = Adam { m: AVec::zeros(p.len()), v: AVec::zeros(p.len()), step: 0 };
+            let file = std::env::temp_dir().join(format!("dyn-twice-{}.bin", std::process::id()));
+            batch::Pool::with(2, |pool| (0..3).for_each(|i| {
+                if look && i == 2 {
+                    export(Some(&file));
+                    let (a, seen) = (std::fs::read(path(&file)).unwrap(), fwd_all(&p));
+                    export(Some(&file));
+                    assert!(a == std::fs::read(path(&file)).unwrap() && seen == fwd_all(&p));
+                    load(&file, false);
+                    assert!(seen == fwd_all(&p), "reload");
+                    std::fs::remove_file(path(&file)).unwrap();
+                }
+                bt.step(pool, &mut p, &mut ad, &many, &flags, 0.5, kl, 3e-4, 0.0);
+            }));
+            bt.export(&mut p, &mut ad);
+            unsafe { state() }.t.iter().flat_map(|t| t.w.iter().chain(&t.m).chain(&t.v)).chain(&p).map(|x| x.to_bits()).collect()
+        }).collect();
+        assert!(w[0] == w[1], "exports");
         println!("CHILD DONE");
     }
 }
