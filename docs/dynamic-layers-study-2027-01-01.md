@@ -47,7 +47,7 @@ with the switch off, the same bytes as the trainer of `factored-pairs-0101` (1 m
 After an audit by Codex: workers no longer take a second exclusive reference to the shared state, here and in `factored.rs` and `allpairs.rs`. The files before and after that change are the same for the base, `d2`, `q2`, `n2`, `--fac` and `--ap` (`research/dynamic-layers/same.sh`).
 `factored.rs` still starts every seed alike; left so because its nets are finished.
 
-**Training cost.** The reads are worked out relation by relation: a row stays in the nearest cache and meets all its positions. A two-read net takes about 1.85 times as long as the control, one read 1.6 times, not the four times that its table suggests.
+**Training cost** (before 2 January, 02:30 UTC; since then two products are spelt out for x86, because the compiler had turned them into gathers of single numbers: 125,000 positions a second instead of 72,000 on `nuremberg`, the same bytes). The reads are worked out relation by relation: a row stays in the nearest cache and meets all its positions. A two-read net takes about 1.85 times as long as the control, one read 1.6 times, not the four times that its table suggests.
 
 ## B. Plants: does two-step learning work at all? (`--plant`, on this Mac)
 

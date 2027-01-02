@@ -22,7 +22,7 @@
 //! the batch before the net's own pass, and `finish` all of the way back. Both go by relation: a row, held in the nearest cache, meets all
 //! its samples, and only the W numbers of q travel. So 512 numbers a relation cost arithmetic, not memory traffic.
 
-use super::allpairs::P;
+use super::allpairs::{big, fetch, P};
 use super::batch::{par_units, Pool};
 use super::{rel, Rec, Rng, Sample, H1};
 use std::cell::UnsafeCell;
@@ -33,6 +33,8 @@ const REL: usize = rel::FULL;
 const MEN: usize = 768;
 const BUCKETS: usize = 8;
 const PARTS: usize = 8;
+/// Samples of a relation that are fetched ahead.
+const AHEAD: usize = 8;
 /// Units of q, of q0's rows, of the matrices, of U and A.
 const QQ: f32 = 2032.0;
 const QL: f32 = 8128.0;
@@ -113,7 +115,7 @@ struct Table {
 impl Table {
     fn new(rows: usize, wid: usize, clip: f32) -> Self {
         let n = rows * wid;
-        Table { w: vec![0.0; n], m: vec![0.0; n], v: vec![0.0; n], n: vec![0; rows], wid, clip }
+        Table { w: big(n), m: big(n), v: big(n), n: vec![0; rows], wid, clip }
     }
     fn random(mut self, rng: &mut Rng, a: f32) -> Self {
         self.w.iter_mut().for_each(|x| *x = rng.uniform(a));
@@ -248,28 +250,67 @@ fn mul<const W: usize>(m: &[f32], x: &[f32], y: &mut [f32]) {
     }
     *y = a;
 }
+/// Left to itself the compiler turns the loops over whole matrices below inside out and gathers and scatters single numbers where there is
+/// AVX-512, several times slower. So these two are spelt out for x86; the same operations in the same order, the same bits.
+#[inline(always)]
+fn dot<const W: usize>(a: &[f32; W], b: &[f32; W]) -> f32 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx"))]
+    // SAFETY: W is a multiple of 8; the build's target has AVX.
+    unsafe {
+        use std::arch::x86_64::*;
+        let mut s = _mm256_setzero_ps();
+        for i in (0..W).step_by(8) {
+            s = _mm256_add_ps(s, _mm256_mul_ps(_mm256_loadu_ps(a.as_ptr().add(i)), _mm256_loadu_ps(b.as_ptr().add(i))));
+        }
+        let h = _mm_add_ps(_mm256_castps256_ps128(s), _mm256_extractf128_ps::<1>(s));
+        let h = _mm_add_ps(h, _mm_movehl_ps(h, h));
+        _mm_cvtss_f32(_mm_add_ss(h, _mm_shuffle_ps::<1>(h, h)))
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx")))]
+    {
+        let mut s = [0.0f32; 8];
+        for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+            for k in 0..8 {
+                s[k] += a[k] * b[k];
+            }
+        }
+        let h: [f32; 4] = std::array::from_fn(|k| s[k] + s[k + 4]);
+        (h[0] + h[2]) + (h[1] + h[3])
+    }
+}
+/// g += d x.
+#[inline(always)]
+fn axpy<const W: usize>(g: &mut [f32; W], d: &[f32; W], x: f32) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx"))]
+    // SAFETY: as in `dot`.
+    unsafe {
+        use std::arch::x86_64::*;
+        let x = _mm256_set1_ps(x);
+        for i in (0..W).step_by(8) {
+            let g = g.as_mut_ptr().add(i);
+            _mm256_storeu_ps(g, _mm256_add_ps(_mm256_loadu_ps(g), _mm256_mul_ps(_mm256_loadu_ps(d.as_ptr().add(i)), x)));
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx")))]
+    for i in 0..W {
+        g[i] += d[i] * x;
+    }
+}
 /// y += M' d.
 #[inline(always)]
 fn mul_t<const W: usize>(m: &[f32], d: &[f32], y: &mut [f32]) {
     let (m, d, y): (&[f32], &[f32; W], &mut [f32; W]) = (&m[..W * W], d.try_into().unwrap(), y.try_into().unwrap());
-    for j in 0..W {
-        let mut s = [0.0f32; 8];
-        for i in (0..W).step_by(8) {
-            for k in 0..8 {
-                s[k] += m[j * W + i + k] * d[i + k];
-            }
-        }
-        y[j] += ((s[0] + s[4]) + (s[2] + s[6])) + ((s[1] + s[5]) + (s[3] + s[7]));
+    for (m, y) in m.chunks_exact(W).zip(y) {
+        let m: &[f32; W] = m.try_into().unwrap();
+        *y += dot::<W>(m, d);
     }
 }
 /// The slope of M: g += d x'.
 #[inline(always)]
 fn outer<const W: usize>(g: &mut [f32], d: &[f32], x: &[f32]) {
-    let (g, d, x): (&mut [f32], &[f32; W], &[f32; W]) = (&mut g[..W * W], d.try_into().unwrap(), x.try_into().unwrap());
-    for j in 0..W {
-        for i in 0..W {
-            g[j * W + i] += d[i] * x[j];
-        }
+    let (d, x): (&[f32; W], &[f32; W]) = (d.try_into().unwrap(), x.try_into().unwrap());
+    for (g, x) in g[..W * W].chunks_exact_mut(W).zip(x) {
+        axpy::<W>(g.try_into().unwrap(), d, *x);
     }
 }
 #[inline(always)]
@@ -436,7 +477,11 @@ fn pass<const W: usize, const T: bool>(pool: &Pool, st: &State, buf: &mut [Vec<f
         y.fill(0.0);
         for (f, qs) in rows(st, k) {
             let row = &w[f * s + at..f * s + at + W * W];
-            for &q in qs {
+            for (k, &q) in qs.iter().enumerate() {
+                if let Some(&n) = qs.get(k + AHEAD) {
+                    fetch(x.as_ptr().wrapping_add(n as usize * W), W);
+                    fetch(y.as_ptr().wrapping_add(n as usize * W), W);
+                }
                 let q = q as usize * W;
                 if T { mul_t::<W>(row, &x[q..q + W], &mut y[q..q + W]) } else { mul::<W>(row, &x[q..q + W], &mut y[q..q + W]) }
             }
@@ -624,7 +669,13 @@ fn each_row<const W: usize>(pool: &Pool, st: &State, row: &(dyn Fn(usize, &mut [
             let mut g = vec![0.0f32; s];
             for (f, qs) in rows(st, k) {
                 g.fill(0.0);
-                for &q in qs {
+                for (k, &q) in qs.iter().enumerate() {
+                    if let Some(&n) = qs.get(k + AHEAD).filter(|_| o.kind != Kind::FixedNet) {
+                        for r in 0..o.r {
+                            fetch(st.d[r].as_ptr().wrapping_add(n as usize * W), W);
+                            fetch(st.x[r].as_ptr().wrapping_add(n as usize * W), W);
+                        }
+                    }
                     let q = q as usize;
                     if o.kind == Kind::FixedNet {
                         g.iter_mut().zip(&st.sums[q * s..]).for_each(|(g, d)| *g += *d);
