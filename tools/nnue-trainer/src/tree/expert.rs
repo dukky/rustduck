@@ -131,3 +131,78 @@ pub(super) fn backward(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cache_inputs_and_derivatives() {
+        let mut ids = [[[0; 32]; 2]; 1];
+        ids[0][0][..6].copy_from_slice(&[8, 92, 142, 300, 392, 511]);
+        ids[0][1][..6].copy_from_slice(&[12, 400, 503, 557, 701, 759]);
+        let facts = |men| Facts {
+            men,
+            nm: &[6],
+            rel: &[],
+            nr: &[],
+        };
+        let shape = shape();
+        let mut weights: [Vec<f32>; N] = std::array::from_fn(|i| {
+            (0..shape[i].0 * shape[i].1)
+                .map(|j| ((j * 107 + i * 307) % 991) as f32 * 0.0002 - 0.099)
+                .collect()
+        });
+        for r in [Readout::Add, Readout::Interact] {
+            let mut s = Scratch::default();
+            let x = facts(&ids);
+            let t = weights.each_ref().map(|a| a.as_slice());
+            forward(r, &t, x, &mut s);
+            let mut variant = ids;
+            variant[0][0][3] += 1;
+            let mut b = Scratch::default();
+            forward(r, &t, facts(&variant), &mut b);
+            assert_eq!(b.c, s.c, "irrelevant piece");
+            variant[0][0][0] += 1;
+            forward(r, &t, facts(&variant), &mut b);
+            assert_ne!(b.u[..C], s.u[..C]);
+            assert_eq!(b.u[C..], s.u[C..], "pawn edit changed minor context");
+            variant = ids;
+            variant[0][0][1] += 1;
+            forward(r, &t, facts(&variant), &mut b);
+            assert_eq!(b.u[..C], s.u[..C], "knight edit changed pawn context");
+            assert_ne!(b.u[C..2 * C], s.u[C..2 * C]);
+            s.dc = (0..2 * C).map(|j| (j as f32 - 14.) / 23.).collect();
+            let mut grad = weights.each_ref().map(|a| vec![0.; a.len()]);
+            backward(r, &t, x, &mut s, &mut grad);
+            let loss = |w: &[Vec<f32>; N]| {
+                let mut v = Scratch::default();
+                forward(r, &w.each_ref().map(|a| a.as_slice()), x, &mut v);
+                v.c.iter()
+                    .zip(&s.dc)
+                    .map(|(&a, &d)| a as f64 * d as f64)
+                    .sum::<f64>()
+            };
+            for k in [ROWS, LEAF, MATS, BIAS] {
+                let mut checked = 0;
+                for (j, &d) in grad[k].iter().enumerate() {
+                    if d == 0. {
+                        continue;
+                    }
+                    let old = weights[k][j];
+                    weights[k][j] = old + 0.001;
+                    let hi = loss(&weights);
+                    weights[k][j] = old - 0.001;
+                    let lo = loss(&weights);
+                    weights[k][j] = old;
+                    let approx = (hi - lo) / 0.002;
+                    assert!(
+                        (approx - d as f64).abs() < 0.00015,
+                        "{k} {j} {approx} vs {d}"
+                    );
+                    checked += 1;
+                }
+                assert!(checked >= 2 * C);
+            }
+        }
+    }
+}
