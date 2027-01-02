@@ -28,3 +28,51 @@ Broadwell server (AVX2), software clock sampling, 13 bench positions at 250,000 
 | 4 | Neuron order refitted (84.3 against 85.7 nonzero chunks): same values, less work in the first layer. Needs the net file rewritten | 0.1% | 50% |
 
 Not listed because earlier rounds closed them and the profile shows nothing new: finding relations, refreshes, feature-row requests, move choice, exchanges, table layouts of the pawn pairs.
+
+## The big parts: how much work, and how much of it is needed
+
+Counted with a throwaway build (same search; `bench 16`, 3.91 M nodes), shares from the sampling above.
+
+### Relations, 23% together
+
+| Per node | Number |
+|---|---|
+| positions whose relations are worked out | 0.61 (0.59 evaluated, 0.026 for their children's sake; 96% of those are used) |
+| rows per such update, both sides | 9.9 subtracted, 8.2 added |
+| rows per node, 512 bytes each | 11.1 (89 cache lines) |
+| rows that cancel within one update | 0 |
+| rows subtracted that the base's own update had added | 36% (a move takes back what the one before made: real changes) |
+| rows added that the base's own update had subtracted | 7% |
+| best of the other bases instead (oracle) | 2.9% fewer rows; with the ply two below too, 4.3% |
+| base one ply below | 83% (two: 9%, more: 8%) |
+| added rows used again within the last 32 / 128 / 512 / 4,096 additions | 9 / 29 / 56 / 85% |
+
+- **Adding.** AVX2: 16 vectors a row, about 64 operations with the byte split, 18 rows: about 300 cycles of shifts (one port on Broadwell). That is about 3% of the time against 13% measured; the difference is waiting: 512
+  rows are the whole L2 of a Broadwell, so about half of all added rows or more come from L3 or memory. Every row added is needed. **Closed unless the net gets fewer or narrower relations.**
+- **Finding.** 10% of the time for 18 rows listed an update. No clean floor; earlier rounds went through it. Not split further.
+- **Rows not needed:** an oracle choice of base saves 3 to 4% of rows, under 0.5% of time before paying for the choice. **Closed.**
+
+### Updates, refreshes and activation, 20%
+
+| Per node | Number |
+|---|---|
+| evaluation look-ups / computed | 1.12 / 0.60 (47% served by the cache) |
+| evaluations of a position already computed in this search | 0.3% of computed |
+| accumulator updates of one side | 1.21 ordinary, 0.12 refreshes of 7.0 rows |
+| of those, for positions that are never evaluated themselves | 11% (ancestors a child starts from; nothing else is computed without an evaluation) |
+| such ancestors that serve one descendant only | 60% |
+
+Updates are lazy already. Folding a single-use ancestor into its child would save at most some 0.5%, and when it is computed nobody knows whether a second child comes. **Closed.**
+
+### Search and moves, 34%
+
+| Part | Share of all | Misses |
+|---|---|---|
+| search body without the hash | about 10.5% | no other line above 0.7% |
+| move choice (scores, picking) | 5.5% | histories, spread |
+| transposition table: the request for the child's bucket, and the probe | 4.3% + | one line a node from memory. Already asked for before the move is made; the request itself waits for the address (a virtual server, 2 MB pages in use) |
+| quiescence body | 3.4% | |
+| move generation | 2.8% | |
+| make and unmake | 2.6% | |
+
+Nothing here is work that could be left out; the one large miss is needed and already requested early. **Closed for this round.**
