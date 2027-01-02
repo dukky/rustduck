@@ -4,7 +4,8 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
-- 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Review: the trainer is right, the plan was not; D is rewritten (`plain` in every arm, no short nets). Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. The run on `nuremberg` is armed.
+- 2 Jan, 06:20 UTC: first screen done (E): `lines12` +0.69 / +0.73%, a tie with plain extra columns. Not promising by the rule, nothing closed. Next by the rule: attacks in the leaves, plant first. Nothing runs.
+- 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Review: the trainer is right, the plan was not; D is rewritten (`plain` in every arm, no short nets). Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. The run on `nuremberg` was armed.
 
 ## A. The part (`tools/nnue-trainer/src/tree.rs`, switch `--tree GEOMETRY`)
 
@@ -132,3 +133,23 @@ Before the first net: `cargo test --release -- --ignored --nocapture tree::tests
 
 **Doubts.** One seed: the intervals speak for the positions, not for the luck of a training. Only `lines12` was tried at x10 on chess; `flat32`, `twins12` and `lanes64` get one rate each, and a close result asks for another rate of the control first.
 The controls are not equal in every respect: `lanes64` sends 64 codes against 744 of `lines12`, `flat32` 512 with more numbers of its own; `twins12` is the equal one. An engine has to hold the trees for each side's view, and a king that crosses the middle mirrors a whole view.
+
+## E. First screen: result (2 January, 06:17 UTC; `nuremberg`, trainer 4e448288, 100 million, seed 1)
+
+Gain over the base, which has `plain` too; 95% intervals for the positions only.
+
+| Arm | H3 | V | H | `lines12` over it, H3 | V | Training |
+|---|---|---|---|---|---|---|
+| `lanes64` x3 | +0.74 [0.59, 0.89] | +0.79 [0.41, 1.17] | +0.73 | -0.05 [-0.21, +0.10] | -0.06 [-0.52, +0.38] | 9 min |
+| `lines12` x10 | +0.69 [0.53, 0.85] | +0.73 [0.32, 1.10] | +0.69 | | | 20 min |
+| `flat32` x10 | +0.30 [0.14, 0.45] | +0.37 [0.00, 0.76] | +0.29 | +0.40 [+0.25, +0.54] | +0.36 [0.00, +0.72] | 17 min |
+| `twins12` x10 | +0.12 [-0.03, +0.28] | +0.24 [-0.13, +0.60] | +0.12 | +0.58 [+0.41, +0.74] | +0.50 [+0.18, +0.83] | 22 min |
+
+`tiles16` was not trained: `lines12` does not lead every control.
+
+**Reading, by the table in D:** the row "`lanes64` as good or better". The tree does not pay more than a few ordinary columns with a product of their own, which are far cheaper. But geometry is real on chess too: the same tree over random squares gains nothing certain, and the tree of ranks and files leads it and the bag of tiles on H3 with room.
+The net uses the upper levels little: what a level sends into the columns falls from 0.154 (leaves) over 0.055, 0.032 and 0.015 to 0.009 (the board). All gains are under 1%, so none counts before 400 million.
+
+**Not settled:** one seed; one rate each (`lanes64` only at x3, the others only at x10); whether the gains of `lines12` and `lanes64` add up, which would mean that the tree sees something that columns do not.
+
+**Next, proposed:** 1. attacks in the leaves, with the plant `open` on the Mac first, as written in D. 2. `lines12` and `lanes64` in one net, 100 million, about 25 minutes: do they add up? 3. Only if one of these leads: 400 million with `base` and its best control.
