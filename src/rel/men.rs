@@ -78,9 +78,21 @@ pub(crate) const fn in_block(l: usize) -> Option<usize> {
 #[derive(Clone, Copy)]
 struct Entry([[i16; LANES]; 2]);
 
-// The entries: 32 for each code of a piece (`Codes`), by the number of squares; then by side for the king's squares
-// attacked and uncovered, for its open lines and checks, and by side and kind for its loose pieces.
-const KINGS: usize = 16 * 32;
+/// The same of a piece's mobility, one row for each side, in bytes: of 32 lanes, lane `j` is the low byte of word `j`, plus
+/// 128, lane `16 + j` the high byte (as `super::WORDS`; elsewhere than on x86 the lanes in order). 32 entries for each code
+/// of a piece (`Codes`), by the number of squares.
+#[repr(C, align(128))]
+#[derive(Clone, Copy)]
+struct Reach([[u8; LANES]; 2]);
+const BYTES: bool = cfg!(target_feature = "avx2");
+const fn byte_of(lane: usize) -> usize {
+    if BYTES { lane / 32 * 32 + lane % 16 * 2 + lane % 32 / 16 } else { lane }
+}
+
+// The entries: the first is empty, and stands for all loose pieces that are none, so that these stay one entry's lines. Then
+// by side for the king's squares attacked and uncovered, for its open lines and checks, and by side and kind for its loose
+// pieces.
+const KINGS: usize = 1;
 const OPEN: usize = KINGS + 2 * 81;
 const LOST: usize = OPEN + 2 * 256;
 const ENTRIES: usize = LOST + 2 * 5 * 16;
@@ -88,6 +100,7 @@ const ENTRIES: usize = LOST + 2 * 5 * 16;
 #[derive(Clone)]
 pub(crate) struct Table {
     e: HugeBuf<Entry>,
+    reach: HugeBuf<Reach>,
     /// The file's rows by lane of a `Part`.
     #[cfg(test)]
     raw: Vec<[i16; COLS]>,
@@ -112,20 +125,28 @@ impl Table {
         }
         // SAFETY: all-zero is valid.
         let mut e = unsafe { crate::nnue::head::hot_table::<Entry>(ENTRIES) };
+        // SAFETY: as above.
+        let mut reach = unsafe { crate::nnue::head::hot_table::<Reach>(16 * 32) };
+        for (i, to) in reach[..16 * 32].iter_mut().enumerate() {
+            let (c, k, n) = (i / 256, i / 32 % 8, i % 32);
+            for (p, to) in to.0.iter_mut().enumerate() {
+                for l in 0..LANES {
+                    let x = if (1..5).contains(&k) { let row = &raw[KING + (c ^ p) * (MOB / 2) + (k - 1) * 32 + n]; (0..COLS).find(|&f| in_block(f) == Some(l)).map_or(0, |f| row[f]) } else { 0 };
+                    to[byte_of(l)] = x as u8 ^ if BYTES && byte_of(l) % 2 == 0 { 0x80 } else { 0 };
+                }
+            }
+        }
         // Entry `i`: the sum of some facts of side `c`, by their numbers as an own man's.
         let mut put = |i: usize, c: usize, facts: &[usize]| {
             for (p, to) in e[i].0.iter_mut().enumerate() {
                 for &f in facts {
-                    let other = if f < KING { KING / 2 } else if f < KING + MOB { MOB / 2 } else { LOOSE / 2 };
+                    let other = if f < KING { KING / 2 } else { LOOSE / 2 };
                     let row = &raw[f + (c ^ p) * other];
                     (0..COLS).filter_map(|l| in_block(l).filter(|&i| i < LANES).map(|i| (l, i))).for_each(|(l, i)| to[i] += row[l]);
                 }
             }
         };
         for c in 0..2 {
-            for (k, n) in (0..4).flat_map(|k| (0..32).map(move |n| (k, n))) {
-                put((c * 8 + k + 1) * 32 + n, c, &[KING + k * 32 + n]);
-            }
             for (ring, weak) in (0..9).flat_map(|r| (0..9).map(move |w| (r, w))) {
                 put(KINGS + c * 81 + ring * 9 + weak, c, &[ring, 9 + weak]);
             }
@@ -138,7 +159,7 @@ impl Table {
                 put(LOST + (c * 5 + k) * 16 + bare * 4 + hit, c, &on);
             }
         }
-        Ok(Table { e, #[cfg(test)] raw })
+        Ok(Table { e, reach, #[cfg(test)] raw })
     }
 
     /// The blocks of both sides for the board `b`, whose attack sets and codes are in `s`: the pawns' sums `pawns` and all
@@ -153,52 +174,68 @@ impl Table {
         let king = [0, 1].map(|c| p[c][5].trailing_zeros() as usize & 63);
         let free = [!b.occ[0] & !pawn[1], !b.occ[1] & !pawn[0]];
         *hit = [0; 16];
-        let e = self.e.as_ptr();
-        let mut sum = Sum::zero();
         if PART == 1 {
             // SAFETY: as below.
-            return unsafe { sum.with(pawns, out) };
+            return unsafe { Sum::zero().with(pawns, out) };
         }
+        let (e, reach) = (self.e.as_ptr(), self.reach.as_ptr());
+        // Mobility, in a loop of its own, so that its sums stay in registers.
+        let mut moves = Moves::zero();
         let mut x = s.victims & !(p[0][0] | p[1][0]);
         while x != 0 {
             let q = x.trailing_zeros() as usize;
             x &= x - 1;
             let (code, a) = (s.codes[q] as usize & 15, s.att[q]);
             hit[code] |= a;
-            // SAFETY (here and below): an entry of the table, by the numbers above; a set has at most 27 squares.
-            put(&mut sum, unsafe { &*e.add(code * 32 + (a & free[code >> 3]).count_ones() as usize) });
+            // SAFETY: an entry of the table; a set has at most 27 squares.
+            let one = unsafe { reach.add(code * 32 + (a & free[code >> 3]).count_ones() as usize) };
+            if PART < 5 {
+                std::hint::black_box(one);
+            } else {
+                // SAFETY: as above.
+                moves.add(unsafe { &*one });
+            }
         }
         for c in 0..2 {
             (hit[c * 8], hit[c * 8 + 5]) = (pawn[c], king_attacks(king[c]));
         }
-        let men = [0, 8].map(|c| hit[c + 1] | hit[c + 2] | hit[c + 3] | hit[c + 4]);
-        let all = [0, 1].map(|c| men[c] | pawn[c] | hit[c * 8 + 5]);
-        if PART == 2 {
-            std::hint::black_box(&hit);
-            // SAFETY: as below.
-            return unsafe { sum.with(pawns, out) };
-        }
-        for c in 0..2 {
-            let (k, foe) = (king[c], (1 - c) * 8);
-            let ring = hit[c * 8 + 5] & all[1 - c];
-            let weak = ring & !men[c] & !pawn[c];
-            put(&mut sum, unsafe { &*e.add(KINGS + c * 81 + ring.count_ones() as usize * 9 + weak.count_ones() as usize) });
-            let (d, r) = lines_apart(k, p[0][0] | p[1][0]);
-            let open = ((d | r).count_ones() as usize / 2).min(15);
-            // Squares from which the enemy gives check, that he reaches and we do not cover.
-            let (d, r) = lines_apart(k, b.occ[0] | b.occ[1]);
-            let safe = !all[c] & !b.occ[1 - c];
-            let on = |m: u64| (m & safe != 0) as usize;
-            let checks = on(knight_attacks(k) & hit[foe + 1]) | on(d & hit[foe + 2]) << 1 | on(r & hit[foe + 3]) << 2 | on((d | r) & hit[foe + 4]) << 3;
-            put(&mut sum, unsafe { &*e.add(OPEN + c * 256 + open * 16 + checks) });
-            if PART == 3 {
-                continue;
+        // Then which entries the others are, and their sum at the end.
+        let mut list = [0usize; 14];
+        if PART > 2 {
+            let men = [0, 8].map(|c| hit[c + 1] | hit[c + 2] | hit[c + 3] | hit[c + 4]);
+            let all = [0, 1].map(|c| men[c] | pawn[c] | hit[c * 8 + 5]);
+            for c in 0..2 {
+                let (k, foe) = (king[c], (1 - c) * 8);
+                let ring = hit[c * 8 + 5] & all[1 - c];
+                let weak = ring & !men[c] & !pawn[c];
+                let (d, r) = lines_apart(k, p[0][0] | p[1][0]);
+                let open = ((d | r).count_ones() as usize / 2).min(15);
+                // Squares from which the enemy gives check, that he reaches and we do not cover.
+                let (d, r) = lines_apart(k, b.occ[0] | b.occ[1]);
+                let safe = !all[c] & !b.occ[1 - c];
+                let on = |m: u64| (m & safe != 0) as usize;
+                let checks = on(knight_attacks(k) & hit[foe + 1]) | on(d & hit[foe + 2]) << 1 | on(r & hit[foe + 3]) << 2 | on((d | r) & hit[foe + 4]) << 3;
+                list[c * 7] = KINGS + c * 81 + ring.count_ones() as usize * 9 + weak.count_ones() as usize;
+                list[c * 7 + 1] = OPEN + c * 256 + open * 16 + checks;
+                if PART == 3 {
+                    continue;
+                }
+                let bare = all[1 - c] & !all[c];
+                let minor = pawn[1 - c] | hit[foe + 1] | hit[foe + 2];
+                for (k, lesser) in [0, pawn[1 - c], pawn[1 - c], minor, minor | hit[foe + 3]].into_iter().enumerate() {
+                    let n = |m: u64| (p[c][k] & m).count_ones().min(3) as usize;
+                    let x = n(bare) * 4 + n(lesser);
+                    list[c * 7 + 2 + k] = if x == 0 { 0 } else { LOST + (c * 5 + k) * 16 + x };
+                }
             }
-            let bare = all[1 - c] & !all[c];
-            let minor = pawn[1 - c] | hit[foe + 1] | hit[foe + 2];
-            for (k, lesser) in [0, pawn[1 - c], pawn[1 - c], minor, minor | hit[foe + 3]].into_iter().enumerate() {
-                let n = |m: u64| (p[c][k] & m).count_ones().min(3) as usize;
-                put(&mut sum, unsafe { &*e.add(LOST + (c * 5 + k) * 16 + n(bare) * 4 + n(lesser)) });
+        }
+        let mut sum = moves.sum();
+        if PART < 5 {
+            std::hint::black_box(&list);
+        } else {
+            for i in list {
+                // SAFETY: entries of the table, by the numbers above.
+                sum.add(unsafe { &*e.add(i) });
             }
         }
         // SAFETY: the pawns' sums, which stay as they are during an evaluation (`pairs::Cache::sums`).
@@ -213,13 +250,65 @@ pub(super) fn alone(pawns: [*const Part; 2], out: &mut [Block; 2]) {
     unsafe { Sum::zero().with(pawns, out) }
 }
 
-/// Adds an entry; or only works out which, for prices.
-#[inline(always)]
-fn put(sum: &mut Sum, e: &Entry) {
-    if PART < 5 {
-        std::hint::black_box(e as *const Entry);
-    } else {
-        sum.add(e);
+/// Both sides' sums of mobility, in registers: of bytes, as `super::sum256` has them.
+#[cfg(target_feature = "avx2")]
+struct Moves {
+    all: [std::arch::x86_64::__m256i; 4],
+    hi: [std::arch::x86_64::__m256i; 4],
+    n: i16,
+}
+#[cfg(target_feature = "avx2")]
+impl Moves {
+    #[inline(always)]
+    fn zero() -> Self {
+        // SAFETY: AVX2 is enabled for the whole build.
+        let z = unsafe { [std::arch::x86_64::_mm256_setzero_si256(); 4] };
+        Moves { all: z, hi: z, n: 0 }
+    }
+    #[inline(always)]
+    fn add(&mut self, r: &Reach) {
+        use std::arch::x86_64::*;
+        for i in 0..4 {
+            // SAFETY: AVX2 as above; four aligned vectors.
+            unsafe {
+                let v = _mm256_load_si256((r as *const Reach as *const __m256i).add(i));
+                self.all[i] = _mm256_add_epi16(self.all[i], v);
+                self.hi[i] = _mm256_add_epi16(self.hi[i], _mm256_srai_epi16::<8>(v));
+            }
+        }
+        self.n += 128;
+    }
+    #[inline(always)]
+    fn sum(self) -> Sum {
+        use std::arch::x86_64::*;
+        let mut s = Sum::zero();
+        for i in 0..4 {
+            // SAFETY: AVX2 as above.
+            unsafe {
+                s.0[2 * i] = _mm256_sub_epi16(_mm256_sub_epi16(self.all[i], _mm256_slli_epi16::<8>(self.hi[i])), _mm256_set1_epi16(self.n));
+                s.0[2 * i + 1] = self.hi[i];
+            }
+        }
+        s
+    }
+}
+#[cfg(not(target_feature = "avx2"))]
+struct Moves(Sum);
+#[cfg(not(target_feature = "avx2"))]
+impl Moves {
+    #[inline(always)]
+    fn zero() -> Self {
+        Moves(Sum::zero())
+    }
+    #[inline(always)]
+    fn add(&mut self, r: &Reach) {
+        for (a, b) in self.0.0.0.as_flattened_mut().iter_mut().zip(r.0.as_flattened()) {
+            *a = a.wrapping_add(*b as i8 as i16);
+        }
+    }
+    #[inline(always)]
+    fn sum(self) -> Sum {
+        self.0
     }
 }
 
