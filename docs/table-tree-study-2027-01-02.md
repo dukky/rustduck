@@ -4,7 +4,7 @@ Branch `table-tree-0101`, from `dynamic-layers-0101`. The idea: `docs/table-tree
 
 ## State
 
-- 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Plan for D below. Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. Waiting for the review.
+- 2 Jan, 02:45 UTC: A to C done. Trees learn blocked lines and depth is what does it; they do **not** learn the linked attacks (C). Review: the trainer is right, the plan was not; D is rewritten (`plain` in every arm, no short nets). Merged with `dynamic-layers-0101` at e958d21c. Nothing has trained on a server. The run on `nuremberg` is armed.
 
 ## A. The part (`tools/nnue-trainer/src/tree.rs`, switch `--tree GEOMETRY`)
 
@@ -90,44 +90,45 @@ Width 64 at x10: `tiles64` 42.5%, `flat128` 59.0%.
 
 **Training cost**, this Mac, 2 threads, extra time a position over the base: `lanes64` 2 us, `tiles16` and `rand16` 20 us, `flat32` 21 us, `lines12` 30 us, `tiles64` 120 us, `flat128` 160 us (base 9 us).
 
-## D. First screen on chess (rule written before any net)
+## D. First screen on chess (rule written before any net; changed after the review, 2 January)
 
-256 columns, data `train3`, one position in three, seed 1, recipe of the finished nets. Base: the finished control (base+s3), judged again by this build. All pairs without classes gain 1.63% / 1.61% there. Results in a folder named by commit and data. Scripts: `research/table-tree/run.sh`, `arms.py`, `choose.py`, `table.py`.
+**What the review found.** It trained nets of 12 million positions on a laptop (one seed). Gain over the base, on `val-g13` and on a held-out month (T80, March):
 
-1. **Short runs, 12 million:** `base`; `tiles16`, `lines12`, `flat32`, `lanes64` at x1, x3, x10: 13 nets. Each form keeps its own best rate by the mean gain on H3 and V; the lowest rate within 0.2 points of the best, since short runs flatter high rates. Random controls take their tree's rate.
-2. **100 million:** the better tree, its random control, `flat32`, `lanes64`; then the other tree and its control.
+| | val-g13 | March |
+|---|---|---|
+| `lines12` x3 / x10 | +1.5 / +4.1% | +0.3 / +1.5% |
+| `twins12` x3 | -0.7% | -0.9% |
+| `lanes64` x3 | +7.8% | +3.3% |
+| `plain`: `--fac 1 --fac-plain --fac-rate 3`, one more sum a piece with larger steps | +8.6% | +3.9% |
+| over `plain`: `lines12` x3 / x10 | +0.1 / +0.4% | +0.2 / +0.2% |
+| over `plain`: `lanes64` x3 | +1.2% | +0.5% |
 
-Judged on H3 and V, H beside them; intervals by bootstrap over groups of 8,192 neighbouring positions, paired.
+So most of what a tree gains in a short run looks like faster learning of plain piece facts, a head start of the kind that turned into a loss at 400 million. My first plan would have taken it for a gain. Therefore **every arm and the base now have `plain`** (default of `arms.py` on chess; the finished control no longer serves), and there are no short nets.
+Rounding: codes in steps of 1/127 cost 0.1% of loss; in steps of 1/7, four bits, 31% in a net not trained for it. At x10 about half the gates of the upper levels are shut or saturated.
 
-**Promising:** the better tree gains at least 1.1% over the base on H3 and on V, **and** leads `flat32`, `lanes64` and its random control on both, the 95% interval of the difference on H3 above zero for each. Anything else chooses the next step and closes nothing:
+256 columns, data `train3`, one position in three, seed 1, recipe of the finished nets, 100 million positions. In this order: `base`, `lines12x10`, `lanes64x3`, `twins12x10`, `flat32x10`. `tiles16x10` only if `lines12` leads (its own control `rand16x10` then by hand). Judged on H3 and V, H beside them; intervals by bootstrap over groups of 8,192 neighbouring positions, paired (`table.py`).
+
+**Promising:** `lines12` gains at least 1.0% over the base on H3 and on V, **and** leads `twins12`, `lanes64` and `flat32` on both, the 95% interval of each difference on H3 above zero. Anything else chooses the next step and closes nothing:
 
 | Outcome | Next |
 |---|---|
-| promising | **400 million positions** of the tree and its best control beside the finished control of that length: this week a gain of 0.61% at 100 million turned into a loss at 400. If half of it lasts: second seed of the tree, `flat32` and its random control; merges up to levels 1, 2, 3; then width 64 with `flat128` on a card or the fastest server; only then discrete codes and the engine's price |
-| leads the controls, gains under 1.1% | width 64; leaves that hold the attacks on their squares; into the columns only and into the head only |
-| `flat32` as good, both well over the base | merging pays nothing as posed: the bag of tile codes is a cheap input of its own, compare it with the pairs and the cheap inputs; attacks in the leaves before the tree is judged again |
-| `lanes64` as good | more ordinary columns are the better use; attacks in the leaves |
-| the random control as good | the gain is capacity, not geometry: same as the line above |
-| all gain little | the net's relations already hold what a tree finds (plant `open`): attacks in the leaves, then a tree in the place of relations instead of beside them |
-| the lead grows from 12 to 100 million | length: 400 million, or a card |
+| promising | 400 million of `base`, `lines12` and its best control; if at least half of the lead lasts, a second seed, then levels 1, 2, 3, then discrete codes trained as such, then the engine's price |
+| leads the controls, gains under 1.0% | does not count before the same three nets at 400 million; `tiles16`, `rand16`; width 64 on a card |
+| `lanes64` as good or better (the review's short nets point there) | the codes of squares pay no more than ordinary columns: attacks in the leaves, before the tree is judged again |
+| `twins12` as good | capacity, not geometry: as the line above |
+| `flat32` as good, both over `lanes64` | merging pays nothing as posed: the bag as a cheap input of its own, at 400 million first; attacks in the leaves |
+| all near the base | the net's relations already hold what a tree finds (plant `open`): attacks in the leaves, then a tree in the place of relations |
 
-**Before any closure:** rates and both ways in swept; width 64; both geometries, and one that holds diagonals; attacks in the leaves; a longer run if the lead grows with length.
+*Attacks in the leaves*, what would be built next in the cases above: every leaf's first sum also gets a row for each relation of the net (attack or defence, kinds and squares) that ends on one of its squares. Controls: the same rows summed over the whole board (`lanes`), the same leaves without merges, relations dealt to random leaves. Plant first: `open` must fall clearly below the net's 54.5% and near the dynamic layers' 41%, before any chess net.
 
-**Expected** (guesses): `lines12` +0.7%, `tiles16` +0.5%, `flat32` +0.4%, `lanes64` +0.2%; 15% that one is promising by the rule. For it: blocked lines beyond the first man are in no relation of ours. Against it: the plant on linked attacks, and larger heads have not paid here.
+**Before any closure:** rates and both ways in swept on chess; width 64; both geometries, and one that holds diagonals; attacks in the leaves; 400 million if the lead grows with length.
 
-**Hours on `madrid`** (from the base's 27 minutes for 100 million and the extra cost above, scaled by the base; the first nets will correct it, since these loops are not yet measured on AVX2):
+**Expected** (guesses, after the review): over the base with `plain`, `lines12` +0.3%, `lanes64` +0.4%, `twins12` 0, `flat32` +0.2%; 5% that `lines12` is promising.
 
-| Nets | Minutes each | Hours |
-|---|---|---|
-| 13 short | 3 to 14 | 2.3 |
-| better tree, random control, `flat32`, `lanes64` | 85-115, 85-115, 90, 34 | 4.9-5.9 |
-| other tree and its control | 85-115 each | 2.8-3.8 |
-| **In all** | | **about 11** |
+**Where:** `nuremberg`, 8 threads, after the dynamic layers' nets there; `run.sh` waits for them. `tiles16x10` follows by itself if `lines12` leads the base and all controls on both sets (`leads.py`).
 
-The dynamic layers' reviewer dropped the short nets and trained everything at x3: that would save 2.3 hours here, but the plants want x10 or more, so I would keep the sweep.
-After the first two rows (about 8 hours) the rule can be read. `tiles64` with `flat128` would take about 15 hours more on `madrid`: not asked for now.
+**Hours on `madrid`** for comparison (27 minutes for the finished base, extra cost scaled from this Mac; `plain` not included, AVX2 not measured): `base` 0.5, `lines12` 1.9, `lanes64` 0.6, `twins12` 1.9, `flat32` 1.5: **about 6.5**; `tiles16` and `rand16` 2.8 more.
+Before the first net: `cargo test --release -- --ignored --nocapture tree::tests::speed`, built for the machine, should show about 10 G/s or more a loop; on x86 the compiler spoilt similar loops of the dynamic layers.
 
-Before the first net there: `cargo test --release -- --ignored --nocapture tree::tests::speed` (built for the machine) must show about 10 G/s or more a loop; on x86 the compiler spoilt similar loops of the dynamic layers.
-
-**Doubts.** One seed: the intervals speak for the positions, not for the luck of a training. The codes go into the net through many numbers (U and V, 127 K and 64 K for `tiles16`), so part of a gain may be capacity; that is what the controls are for.
-`lanes64` sends 64 codes, not 496; `lanes` of 496 would have 15 times the tree's numbers. An engine has to hold two trees, one for each side's view, and a king that crosses the middle mirrors a whole one.
+**Doubts.** One seed: the intervals speak for the positions, not for the luck of a training. Only `lines12` was tried at x10 on chess; `flat32`, `twins12` and `lanes64` get one rate each, and a close result asks for another rate of the control first.
+The controls are not equal in every respect: `lanes64` sends 64 codes against 744 of `lines12`, `flat32` 512 with more numbers of its own; `twins12` is the equal one. An engine has to hold the trees for each side's view, and a king that crosses the middle mirrors a whole view.
