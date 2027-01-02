@@ -4,6 +4,7 @@ Branch `dynamic-layers-0101`, from `factored-pairs-0101`. The idea: `docs/dynami
 
 ## State
 
+- **2 Jan, 13:00 UTC: parked, not closed.** No variant goes to the card. Results, decision and what reopens it: section H. Nothing of ours runs.
 - 2 Jan, 10:50 UTC: **`d2` at x1, 400 million: +1.40 [+1.20, +1.60] / +1.88% [+1.35, +2.42]** (H8 / V), more than at 100 million. Over `q2` x3: 0.39 [+0.23, +0.55] and 0.30 [-0.12, +0.75]; over `d2` x3: 0.26 [+0.14, +0.40] and 0.44 [+0.11, +0.81]. At its better rate the question from the men pays at length on H8, and is ahead on V without certainty (`q2` at x1 was worse at 100 million and is not known at 400). Corrects section F.
 - 2 Jan, 10:20 UTC: **sharing costs nothing in quality:** at 512 columns, 100 million, `s2` +0.58 [+0.44, +0.70] / +0.76% [+0.47, +1.08] (H3 / V), `q2` with its own table +0.52 / +0.68%. `p2` +0.35 / +0.35%; `s2` ahead by 0.22 [+0.09, +0.36] and 0.41 [+0.07, +0.74]. `f1`, `f2`, then `l2` run on `madrid`; the price by parts on `canada` after its net (about 11:30).
 - 2 Jan, 08:45 UTC: shared form built, reviewed (f2b016e3) and training on `madrid` at 512 columns (`go.sh`; more lists can be put into its file `next`); `d2` x1 at 400 million on `canada` until about 10:40. First price measured: section G.
@@ -275,3 +276,44 @@ By the trend, 0.30% at 512 is 0.18% at 1,024, about 4.5 Elo at fixed nodes, agai
 **What the 2.7% before the first read were:** the men's lanes kept apart from the accumulators (1.0 to 1.8%: a load, two rows, a store, and the reads wait for them) and the last matrix (1.1 to 1.2%). Nothing is lost in the call, in a second pass over the sums or in conversions.
 With the lanes as 16 more columns of the accumulators only their share of those updates is left (16 of 1,024 columns; not measured, of the order of 0.3%). Floor of this form: 2.5% for the reads; **believed when built in: 4 to 4.5% on AVX2**, 4.4 to 5 Elo. Building A_r x S + B_r for each read costs another 4 to 5 points: **only the lean form can go into an engine.**
 AVX-512 is not measured yet. The differences between modes are of the size of their intervals.
+
+## H. Shared sums: result and decision (2 January, 13:00 UTC)
+
+512 columns, 100 million, `train3`, seed 1, against the control, 95% over the positions:
+
+| Net | H3 | V | `s2` over it, H3 | `s2` over it, V |
+|---|---|---|---|---|
+| **`s2`** two reads, question from the men, shared sums | **+0.58** [+0.44, +0.70] | **+0.76** [+0.47, +1.08] | | |
+| `q2` x3, fixed question, a table of its own | +0.52 | +0.68 | +0.05 [-0.09, +0.20] | +0.08 [-0.29, +0.47] |
+| `p2` x10, plain product | +0.35 | +0.35 | +0.22 [+0.09, +0.36] | +0.41 [+0.07, +0.74] |
+| `f2`, fixed question | +0.31 | +0.50 | +0.27 [+0.15, +0.40] | +0.26 [-0.06, +0.59] |
+| `f1`, fixed question, one read | +0.17 | +0.05 | +0.41 [+0.26, +0.55] | +0.71 [+0.40, +1.01] |
+| **`l2`**, the lean form | **+0.26** [+0.13, +0.40] | **+0.16** [-0.15, +0.45] | +0.32 [+0.18, +0.45] | +0.60 [+0.24, +0.94] |
+
+`s2` against `f2` is the only clean test of the question at this width. `s2` against `q2` changes the question as well as the sharing (audit), so "sharing costs nothing" in the state above is too strong: `d2` at x1 with its own table was never trained at 512.
+
+**The registered rule.** Mean gain of H3 and V; 61% of it kept per doubling of the width (section F, one seed, two points); 76 Elo for a doubling of time; 25 or 10 Elo for 1% of loss (two calibrations by games).
+
+| | mean at 512 | at 1,024 | Elo at equal nodes, 25 / 10 | time, AVX2 | Elo it costs | left |
+|---|---|---|---|---|---|---|
+| `l2` | 0.21% | 0.13% | 3 / 1 | 4.2% (proxy) | 4.5 | -1 / -3 |
+| `s2` | 0.67% | 0.41% | 10 / 4 | 7.7% (`madrid`), 10.1% (`canada`) | 8 to 10.5 | +2 to -0.5 / -4 to -6 |
+
+`l2` misses the 0.30% (one seed). `s2` passes it but does not leave 3 Elo. **No variant goes to the card, and no second seed is spent.** Parked.
+
+**What reopens it**
+1. **A form between the two:** one matrix for both reads, W = B + A x S with a full A, B kept in the sums, and the 32 factors a read of `l2`. One multiplication a vector is added to the lean price: a guess of 5.5%, 6 Elo. It must then keep about 0.6% at 512 columns, nearly all of `s2` (at 25 Elo). Odds 15 to 20%. About 1.5 hours of code, 10 minutes of price first, then one net of 55 minutes.
+2. `s2`'s price built into the engine at 6% or less, lanes and last matrix included. The proxy's 7.7% has up to 1.2 points of those in it.
+3. A matched test by games that shows 25 Elo or more for 1% of loss for this kind of gain.
+
+**Promised steps that were not done** (owner: not to be dropped on a first screen; one seed, 100 million, 512 columns, `madrid`)
+
+| Step | Code | Training | Added time in the engine |
+|---|---|---|---|
+| two or four questions a side (`t2`, `t4`) | there, tested | 1 hour each | about 2 to 2.5% for the second, 6.5% for four (`madrid`) |
+| four reads at x1 (`s4`; `d4` was only tried at x3, where a quarter of its numbers stood at the clip) | there, tested | 1 hour | about 3%, from 1.4% a read |
+| width 32 | own table only (`w2`); shared it needs 1,024 sums | 1.5 to 2 hours at 256 columns | not measured; four times the products |
+| a fixed control with learned mixing; the result fed into the free columns before the product | not written | half a day each with the code | not known |
+
+Also open: `s2` at 400 million (`d2` x1 grew from +1.32 / +1.34 to +1.40 / +1.88% there, other data), a second seed of anything, AVX-512, 1,024 columns (two matrices instead of one).
+All of them add time to a form whose time is the problem, except the longer training. So they are quality questions: worth doing if a net may be slow (scoring positions for training data), and not for the playing net before point 1, 2 or 3.
