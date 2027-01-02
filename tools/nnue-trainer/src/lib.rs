@@ -2050,6 +2050,7 @@ fn quantize(p: &[f32], sh: Shape) -> Vec<u8> {
     let mut out = Vec::with_capacity(sh.file_bytes());
     let (fc, ftb) = (ft_clip(), sh.ft_b());
     for (i, &x) in p[..sh.len()].iter().enumerate() {
+        let x = if i >= sh.win_off() && i < sh.rel_off() { x * wings::fast() } else { x };
         let x = if i < sh.rel_off() && (is_pw_w1(sh, i) || i >= sh.file_len()) { q_w1(x) } else { x };
         // `--ft-clip`: training keeps these in the box already (a guard).
         let x = if fc < CLIP && i < ftb { x.clamp(-fc, fc) } else { x };
@@ -2141,9 +2142,18 @@ fn load_net(path: &Path, buckets: usize, kb: usize) -> (Vec<f32>, Shape) {
         }
     }
     if sh.win_len() > 0 {
-        let t = std::fs::read(side_path(path, "win")).expect("<net>.win");
-        assert_eq!(t.len(), 2 * sh.win_len(), "{}: not the --wings of this net", side_path(path, "win").display());
-        p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / HEAD_Q));
+        match std::fs::read(side_path(path, "win")) {
+            Ok(t) => {
+                assert_eq!(t.len(), 2 * sh.win_len(), "{}: not the --wings of this net", side_path(path, "win").display());
+                p.extend(t.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / HEAD_Q / wings::fast()));
+            }
+            // A start from a net without: the output layers are zero, so its values stay.
+            _ => {
+                println!("wings: {} has none, fresh ones", path.display());
+                p.resize(sh.rel_off(), 0.0);
+                wings::init(sh.h, &mut p[sh.win_off()..sh.rel_off()], &Rng::new(1));
+            }
+        }
     }
     if sh.rel_len() > 0 {
         // Relation rows: likewise, zero without a file.
@@ -2646,6 +2656,32 @@ fn cmd_eval(args: &[String]) {
 /// The output scale `f` minimising validation loss (evals multiplied by `f`,
 /// as `rescale --factor f` does up to rounding), and that loss. Comparing
 /// nets at their own best scale measures quality with scale profiled out.
+/// `wings-look NET VAL BUCKETS LAYOUT LAMBDA N` (with the net's own switches): what the encoder of `--wings` does on the
+/// first N records, and how much of `--wings-plant` the net lacks: the best multiple of the planted term added to its output.
+fn cmd_wings_look(a: &[String]) {
+    let kl = KingLayout::by_name(&a[3]);
+    let (p, sh) = load_net(Path::new(&a[0]), a[2].parse().unwrap(), kl.kb());
+    let (lambda, n): (f32, usize) = (a[4].parse().unwrap(), a[5].parse().unwrap());
+    let recs = read_recs_n(Path::new(&a[1]), n);
+    let mut acc = vec![0.0f32; 2 * sh.h];
+    let (mut rows, mut look) = (Vec::new(), wings::Look::default());
+    for r in &recs {
+        let s = decode(r, lambda, sh.buckets, false, kl);
+        let mut ws = Vec::new();
+        let o = forward_with(&p, sh, &s, &mut acc, &mut ws);
+        if !ws.is_empty() {
+            look.add(&wings::plan(sh.h), &ws, r);
+        }
+        rows.push((o, wings::planted(r), s.target));
+    }
+    let loss = |a: f32| rows.iter().map(|&(o, t, y)| ((sigmoid(o + a * t) - y) as f64).powi(2)).sum::<f64>() / rows.len() as f64;
+    let l0 = loss(0.0);
+    for k in 0..=8 {
+        let a = k as f32 / 4.0;
+        println!("planted term x{a:.2} added: loss {:.6} ({:+.2}%)", loss(a), 100.0 * (loss(a) / l0 - 1.0));
+    }
+    look.print();
+}
 fn best_scale_loss(p: &[f32], sh: Shape, kl: &KingLayout, val: &[Rec], lambda: f32, threads: usize) -> (f64, f64) {
     let chunk = val.len().div_ceil(threads.max(1));
     let ot: Vec<(f32, f32)> = std::thread::scope(|sc| {
@@ -3689,6 +3725,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     const FLAGS: [&str; 5] = ["--threats", "--pawns", "--pawn-control", "--wide", "--pawns-direct"];
     let (on, mut rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| FLAGS.contains(&a.as_str()));
     let whole = rest.iter().position(|a| a == "--wings-whole").map(|i| rest.remove(i)).is_some();
+    let told = rest.iter().position(|a| a == "--wings-told").map(|i| rest.remove(i)).is_some();
     // `--rel kinds|full`, `--rel-width W` and `--rel-clip C` (`rel.rs`).
     let mut val = |name: &str| rest.iter().position(|a| a == name).map(|i| rest.drain(i..i + 2).nth(1).unwrap());
     let mode = val("--rel").map_or(0, |v| 1 + ["kinds", "full"].iter().position(|m| *m == v).expect("--rel kinds|full") as u32);
@@ -3711,7 +3748,7 @@ fn threat_args(args: Vec<String>) -> Vec<String> {
     // `--hot ...` (`hot.rs`).
     hot::take(&mut val);
     // `--wings ...` (`wings.rs`).
-    wings::take(&mut val, whole);
+    wings::take(&mut val, whole, told);
     // `--xray` (no value): rows for triples through one blocker, behind the relation rows.
     let xray = rest.iter().position(|a| a == "--xray").map(|i| rest.remove(i)).is_some();
     assert!(!xray || mode == 2, "--xray needs --rel full");
@@ -3756,6 +3793,7 @@ pub fn cli(gpu: Option<&MakeBackend>) {
         "stream" => stream::cmd_stream(rest),
         "stream-plan" => stream::cmd_stream_plan(rest),
         "teacher-score" => teacher::cmd_teacher_score(rest),
+        "wings-look" => cmd_wings_look(rest),
         "holdout" => hot::cmd_holdout(rest),
         "rights" => hot::cmd_rights(rest),
         "buckets" => cmd_buckets(rest),
@@ -3995,7 +4033,7 @@ mod tests {
     /// `--wings` is process-wide too.
     #[test]
     fn wings_gradients_and_files() {
-        for mode in ["gate", "gate:g4", "gate:g0:w", "col", "col:w", "sum", "add", "sum,add", "gate,col,sum,add", "gate,col,sum,add:g0:w"] {
+        for mode in ["gate", "gate:f", "gate:g4", "gate:g0:w", "col", "col:w", "sum", "add", "sum,add", "gate,col,sum,add", "gate,col,sum,add:g0:w"] {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::wings_child", "--ignored", "--test-threads", "1"])
                 .env("NNUE_WINGS_CHILD", mode)
@@ -4015,8 +4053,9 @@ mod tests {
             "--wings" => Some(parts[0].into()),
             "--wings-gates" => gates.map(|g| g.into()),
             "--wings-size" => Some("32,16".into()),
+            "--wings-fast" if parts.contains(&"f") => Some("4".into()),
             _ => None,
-        }, parts.contains(&"w"));
+        }, parts.contains(&"w"), false);
         pairs::set(1);
         pairs::set_cols(8);
         for (h, buckets, kl, factorise) in [(64, 2, NO_BUCKETS, false), (128, 2, KingLayout::by_name("kb8m"), true)] {
@@ -4032,7 +4071,7 @@ mod tests {
             // The output layers start at zero and would pass nothing back.
             for x in &mut p[wo..ro] {
                 if *x == 0.0 {
-                    *x = rng.uniform(0.15);
+                    *x = rng.uniform(0.15 / wings::fast());
                 }
             }
             for x in &mut p[ro..sh.len()] {
@@ -4081,8 +4120,9 @@ mod tests {
                         (loss(&a) - loss(&b)) / (2.0 * d as f64)
                     };
                     // A step may cross the end of a clip: a second, smaller one counts too.
-                    let off = [4e-3, 1e-3].map(|d| { let x = num(d); (x - g[i] as f64).abs() - 3e-2 * x.abs() });
-                    bad += (off[0].min(off[1]) > 1e-4) as usize;
+                    let want = g[i] as f64 * if (wo..ro).contains(&i) { wings::fast() as f64 } else { 1.0 };
+                    let off = [4e-3, 1e-3, 2.5e-4].map(|d| { let x = num(d); (x - want).abs() - 3e-2 * x.abs() });
+                    bad += (off[0].min(off[1]).min(off[2]) > 1e-4) as usize;
                 }
                 assert!(bad == 0, "{bad} of {} differ", some.len());
                 NO_QAT.with(|c| c.set(false));
@@ -4090,8 +4130,8 @@ mod tests {
                 write_net(&path, &quantize(&p, sh), sh);
                 HEAD_SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
                 let (back, _) = load_net(&path, sh.buckets, sh.kb);
-                assert_eq!(back, dequantize(&quantize(&p, sh), sh));
-                assert_eq!(back[wo..ro], wings::quantised(&p[wo..ro])[..]);
+                assert!(back[..wo] == dequantize(&quantize(&p, sh), sh)[..wo] && back[ro..] == dequantize(&quantize(&p, sh), sh)[ro..]);
+                assert_eq!(wings::quantised(&back[wo..ro]), wings::quantised(&p[wo..ro]));
                 // The quantised net in integers alone, as an engine would do it: the same inputs of the head, bit for bit.
                 for (r, &m) in recs.iter().zip(&mirror) {
                     let s = decode(r, 0.5, buckets, m, kl);
@@ -4109,7 +4149,7 @@ mod tests {
                     rel::fill(&s, &mut x);
                     rel::add(&back[ro..sh.len()], h, &x, &mut plain);
                     let sums: Vec<i32> = plain.iter().map(|x| (x * QA).round() as i32).collect();
-                    let bytes: Vec<i32> = back[wo..ro].iter().map(|x| (x * 64.0).round() as i32).collect();
+                    let bytes: Vec<i32> = back[wo..ro].iter().map(|x| (x * 64.0 * wings::fast()).round() as i32).collect();
                     let want = l.in_integers(&bytes, &s, &sums);
                     for i in 0..h {
                         assert_eq!((ws[i] * PW_QX).round() as i32, want[i], "input {i}");

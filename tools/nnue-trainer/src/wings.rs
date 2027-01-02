@@ -8,7 +8,7 @@
 //! - `sum`, `add`: scales of the head's 16 sums, and additions to them, from both views' small layers.
 //!
 //! `--wings-size N1,N2` (64,32). `--wings-whole`: one encoder of all pawns at once. `--wings-donor FILE`: the pawns of
-//! another position with as many on each side, the same for the same structure. `--wings-plant D`: see `planted`.
+//! another position with as many on each side, the same for the same structure. `--wings-plant D`: see `planted`; `--wings-told`, `--wings-fast M`: see `Opt`.
 //!
 //! All weights are multiples of 1/64 within +-127/64 in the forward pass (`q_w1`), activations and scales multiples of
 //! 1/64, additions to columns multiples of 1/255; gradients pass the roundings. Exported to `<net>.win`.
@@ -32,12 +32,19 @@ pub struct Opt {
     /// By the numbers of White's and Black's pawns.
     donors: Vec<Vec<[u64; 2]>>,
     plant: f32,
+    /// `--wings-fast M`: M times the learning rate for these weights: kept as M-ths of their value.
+    fast: f32,
+    /// `--wings-told`: the encoder is told the sign in `planted`: what the forms can do if it finds it.
+    told: bool,
 }
 static OPT: OnceLock<Opt> = OnceLock::new();
-static OFF: Opt = Opt { forms: 0, gates: 0, n1: 0, n2: 0, whole: false, donors: Vec::new(), plant: 0.0 };
+static OFF: Opt = Opt { forms: 0, gates: 0, n1: 0, n2: 0, whole: false, donors: Vec::new(), plant: 0.0, fast: 1.0, told: false };
 #[inline(always)]
 pub fn opt() -> &'static Opt {
     OPT.get().unwrap_or(&OFF)
+}
+pub fn fast() -> f32 {
+    opt().fast
 }
 pub fn on() -> bool {
     opt().forms != 0
@@ -47,8 +54,9 @@ pub fn plant() -> bool {
 }
 
 /// Takes the options out of the arguments (`val(name)` gives the value that follows a name).
-pub fn take(mut val: impl FnMut(&str) -> Option<String>, whole: bool) {
-    let mut o = Opt { whole, ..Opt::default() };
+pub fn take(mut val: impl FnMut(&str) -> Option<String>, whole: bool, told: bool) {
+    let mut o = Opt { whole, told, ..Opt::default() };
+    o.fast = val("--wings-fast").map_or(1.0, |v| v.parse().expect("--wings-fast"));
     for s in val("--wings").iter().flat_map(|s| s.split(',')) {
         o.forms |= 1 << NAMES.iter().position(|n| *n == s).expect("--wings gate,col,sum,add");
     }
@@ -112,16 +120,20 @@ fn each(o: [u64; 2], mut f: impl FnMut(usize, usize)) {
     }
 }
 
+/// A blocked pair on view `p`'s king's wing XOR three or more own pawns there.
+fn sign(r: &Rec, bb: &[[u64; 6]; 2], p: usize) -> bool {
+    let [o, e] = seen(r, bb, [bb[0][0], bb[1][0]], p).map(|b| b & 0x0F0F_0F0F_0F0F_0F0F);
+    (o << 8 & e != 0) != (o.count_ones() >= 3)
+}
+
 /// What `--wings-plant D` adds to the logit of the target: D x (F(mover) - F(other)); F = own knights less own bishops,
 /// with the sign of (a blocked pair on the own king's wing) XOR (three or more own pawns there).
 pub fn planted(r: &Rec) -> f32 {
     let bb = boards(r);
     let f = |p: usize| {
         let c = ((r[27] == 1) != (p == 1)) as usize;
-        let [o, e] = seen(r, &bb, [bb[0][0], bb[1][0]], p).map(|b| b & 0x0F0F_0F0F_0F0F_0F0F);
-        let t = (o << 8 & e != 0) != (o.count_ones() >= 3);
         let u = bb[c][1].count_ones() as f32 - bb[c][2].count_ones() as f32;
-        if t { u } else { -u }
+        if sign(r, &bb, p) { u } else { -u }
     };
     opt().plant * (f(0) - f(1))
 }
@@ -149,10 +161,11 @@ pub fn plan(h: usize) -> Plan {
     assert!(gates == 0 || (h / 2) % gates == 0, "--wings-gates must divide H / 2");
     assert!(o.forms & COL == 0 || free > 0, "--wings col needs columns without relations");
     let (nh, nf) = if o.whole { (1, 96) } else { (2, 48) };
+    let nf = nf + o.told as usize;
     Plan { h, nf, nh, n1: o.n1, n2: o.n2, gates, free, no: gates + 2 * free, ns: if o.forms & (SUM | ADD) != 0 { 2 * H1 } else { 0 }, forms: o.forms }
 }
 /// Pawns a view keeps.
-const MEN: usize = 16;
+const MEN: usize = 17;
 impl Plan {
     // Parameters: E [nf][n1], its bias, R [nh n1][n2], its bias, O [n2][no], S [2 n2][ns].
     fn be(&self) -> usize { self.nf * self.n1 }
@@ -197,10 +210,10 @@ impl Plan {
         }
         x
     }
-    // Scratch of a sample: the gated inputs x [H], the products p [H], their scales [H], pawns [1 + 2 MEN], the sums before their scales
+    // Scratch of a sample: the gated inputs x [H], the products p [H], their scales [H], pawns [1 + 2 MEN + 2], the sums before their scales
     // [H1], scales and additions [2 H1], their gradients [2 H1]; then for each view a1, m, out and the gradients of each.
     fn men(&self) -> usize { 3 * self.h }
-    fn sums(&self) -> usize { self.men() + 1 + 2 * MEN }
+    fn sums(&self) -> usize { self.men() + 3 + 2 * MEN }
     fn sc(&self) -> usize { self.sums() + H1 }
     fn dsc(&self) -> usize { self.sc() + 2 * H1 }
     fn view(&self, v: usize) -> usize { self.dsc() + 2 * H1 + v * 2 * (self.nh * self.n1 + self.n2 + self.no) }
@@ -240,11 +253,14 @@ pub(crate) fn init(h: usize, p: &mut [f32], rng: &Rng) {
         *x = rng.uniform(a);
     }
     p[l.br()..l.o()].fill(0.25);
+    for x in p {
+        *x /= opt().fast;
+    }
 }
 
 /// The weights as the forward pass reads them.
 pub fn quantised(w: &[f32]) -> Vec<f32> {
-    w.iter().map(|&x| q_w1(x)).collect()
+    w.iter().map(|&x| q_w1(x * opt().fast)).collect()
 }
 
 #[inline(always)]
@@ -281,16 +297,19 @@ pub fn forward(l: &Plan, w: &[f32], s: &Sample, acc: &mut [f32], ws: &mut [f32])
             ws[a1 + e * l.n1..a1 + (e + 1) * l.n1].copy_from_slice(&w[l.be()..l.r()]);
         }
         let mut n = 0;
-        each(seen(&s.rec, &bb, pawns, v), |wing, f| {
+        let mut put = |wing: usize, f: usize| {
             let (e, f) = if l.nh == 2 { (wing, f) } else { (0, wing * 48 + f) };
             if n < MEN {
                 ws[men + 1 + v * MEN + n] = (e * l.nf + f) as f32;
                 axpy(&mut ws[a1 + e * l.n1..a1 + (e + 1) * l.n1], 1.0, &w[f * l.n1..(f + 1) * l.n1]);
                 n += 1;
             }
-        });
-        debug_assert!(v == 0 || ws[men] == n as f32);
-        ws[men] = n as f32;
+        };
+        each(seen(&s.rec, &bb, pawns, v), &mut put);
+        if opt().told && sign(&s.rec, &bb, v) {
+            put(0, l.nf - 1);
+        }
+        ws[men + 1 + 2 * MEN + v] = n as f32;
         // The sums themselves stay in `a1`, for the slopes.
         let (head, rest) = ws.split_at_mut(l.m(v));
         let a = &head[a1..];
@@ -453,8 +472,8 @@ pub fn backward(l: &Plan, w: &[f32], ws: &mut [f32], dz: &[f32], ex: impl Fn(usi
 /// Adds one sample's gradient to `g` (the block's), rows `r` of each matrix with `r % parts == part`; part 0 the biases.
 #[inline]
 pub fn grads(l: &Plan, ws: &[f32], g: &mut [f32], part: usize, parts: usize) {
-    let n = ws[l.men()] as usize;
     for v in 0..2 {
+        let n = ws[l.men() + 1 + 2 * MEN + v] as usize;
         let (a1, da1, m, dm, dout) = (l.a1(v), l.da1(v), l.m(v), l.dm(v), l.dout(v));
         for &x in &ws[l.men() + 1 + v * MEN..][..n] {
             let (e, f) = (x as usize / l.nf, x as usize % l.nf);
@@ -481,6 +500,52 @@ pub fn grads(l: &Plan, ws: &[f32], g: &mut [f32], part: usize, parts: usize) {
                 let at = l.s() + (v * l.n2 + j) * l.ns;
                 axpy(&mut g[at..at + l.ns], x, &ws[l.dsc()..l.dsc() + l.ns]);
             }
+        }
+    }
+}
+
+/// What `wings-look` gathers: mean and square of every activation and output, for each place of a view, with T of `planted`.
+#[derive(Default)]
+pub struct Look {
+    n: f64,
+    parts: Vec<(&'static str, Vec<[f64; 4]>)>,
+    t: [f64; 2],
+}
+impl Look {
+    pub fn add(&mut self, l: &Plan, ws: &[f32], r: &Rec) {
+        for v in 0..2 {
+            let bb = boards(r);
+            let t = if sign(r, &bb, v) { 1.0 } else { -1.0 };
+            self.n += 1.0;
+            self.t[0] += t;
+            self.t[1] += 1.0;
+            let of = [("encoder", l.a1(v), l.nh * l.n1, 1.0), ("mix", l.m(v), l.n2, 1.0), ("gate", l.out(v), l.gates, TOP), ("col", l.out(v) + l.gates, 2 * l.free, 99.0), ("sums", l.sc(), if v == 0 { l.ns } else { 0 }, 99.0)];
+            self.parts.resize(5, ("", vec![]));
+            for (p, (name, at, n, top)) in self.parts.iter_mut().zip(of) {
+                p.0 = name;
+                if p.1.len() < n {
+                    p.1.resize(n, [0.0; 4]);
+                }
+                for (q, x) in p.1.iter_mut().zip(&ws[at..at + n]) {
+                    let x = (if top > 9.0 { *x } else { x.clamp(0.0, top) }) as f64;
+                    *q = [q[0] + x, q[1] + x * x, q[2] + x * t, q[3] + 1.0];
+                }
+            }
+        }
+    }
+    /// For each layer: units that move, and the means over units of mean, spread between positions, and |correlation| with T.
+    pub fn print(&self) {
+        let mt = self.t[0] / self.t[1];
+        println!("T = +1 in {:.1}%", 50.0 * (1.0 + mt));
+        for (name, q) in self.parts.iter().filter(|p| !p.1.is_empty()) {
+            let s: Vec<[f64; 3]> = q.iter().map(|q| {
+                let (m, sd) = (q[0] / q[3], (q[1] / q[3] - (q[0] / q[3]).powi(2)).max(0.0).sqrt());
+                [m, sd, if sd > 0.0 { (q[2] / q[3] - m * mt) / sd / (1.0 - mt * mt).sqrt() } else { 0.0 }]
+            }).collect();
+            let n = s.len() as f64;
+            let mean = |f: &dyn Fn(&[f64; 3]) -> f64| s.iter().map(f).sum::<f64>() / n;
+            println!("{name}: {} units, {} move; mean {:.3}, spread {:.3} (most {:.3}), |correlation with T| {:.3} (most {:.3})", s.len(), s.iter().filter(|x| x[1] > 1e-3).count(), mean(&|x| x[0]), mean(&|x| x[1]),
+                s.iter().map(|x| x[1]).fold(0.0, f64::max), mean(&|x| x[2].abs()), s.iter().map(|x| x[2].abs()).fold(0.0, f64::max));
         }
     }
 }
